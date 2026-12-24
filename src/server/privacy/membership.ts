@@ -7,7 +7,7 @@
 import { MODEL_KEY_VARS } from '../agentEnv';
 import { t } from '../i18n';
 import { isLoopbackUrl, privateLevelAllowed, privateMemberProblem, type PrivateEndpoint } from '../../shared/privacy';
-import { PROVIDER_LABEL, type PermissionLevel, type PrivacyMode, type PrivacyReadiness, type Provider } from '../../shared/types';
+import { providerLabel, type PermissionLevel, type PrivacyMode, type PrivacyReadiness, type Provider } from '../../shared/types';
 import { PrivacyRefusal } from './channels';
 
 /** What readiness is read from: the server's own environment, where it listens, and the system. */
@@ -66,7 +66,7 @@ export function assertMember(
 ): void {
   if (!privacy) return;
   const problem = privateMemberProblem(member, endpoints, level);
-  if (problem) throw new PrivacyRefusal('member', t().privateMember(member.name || PROVIDER_LABEL[member.provider], problem));
+  if (problem) throw new PrivacyRefusal('member', t().privateMember(member.name || providerLabel(member.provider), problem));
 }
 
 /** Refuses a private chat's settings at a permission level it may not have: full access, or Approve for me. */

@@ -8,7 +8,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { stuck } from './timeouts';
-import type { OutboxItem, Permission, Provider, RelayToolGroup } from '../src/shared/types';
+import type { BuiltinProvider, OutboxItem, Permission, Provider, RelayToolGroup } from '../src/shared/types';
 import { AgentRunError } from '../src/server/agents/types';
 import type { GatewayContext, GatewayTool, GrantOptions, ToolGateway } from '../src/server/gateway';
 import { Outbox } from '../src/server/outbox';
@@ -88,7 +88,7 @@ describe("Harness Relay's own tools in a turn", () => {
       // How each CLI gets it: over HTTP where the token stays in its memory (OpenCode, Codex, Copilot), with
       // the stdio program as a stand-in only where it could run; Grok, Muse Code, Goose, Cline, OpenHands and
       // Pi in full access only, over stdio; the rest over stdio.
-      const as = async (provider: Provider, permission: Permission) => {
+      const as = async (provider: BuiltinProvider, permission: Permission) => {
         const saved = runners[provider];
         runners[provider] = { ...runners.claude, provider };
         try {

@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { validateCustomAcpInput } from '../shared/customAcp';
+import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
 import { roundUsd } from '../shared/budget';
 import { commitPatternError, hasRules, tidyFolder, tidyPattern } from '../shared/checks';
@@ -34,7 +36,16 @@ import {
   NATIVE_ON_PARTS,
   NATIVE_PARTS,
   PERMISSION_ORDER,
+  CUSTOM_ACP_LIMITS,
   PROVIDERS,
+  isBuiltinProvider,
+  isCustomAcpProvider,
+  providerLabel,
+  type BuiltinProvider,
+  type CustomAcpAuthMode,
+  type CustomAcpCreateRequest,
+  type CustomAcpProbeRequest,
+  type CustomAcpUpdateRequest,
   SCHEDULE_KINDS,
   SCHEDULE_LIMITS,
   WATCH_LIMITS,
@@ -80,6 +91,8 @@ import {
   type Mode,
   type Permission,
   type Provider,
+  type RecommendationApplyRequest,
+  type RecommendationDisableRequest,
   type RelayToolGroup,
   type CalendarAccountUpdate,
   type MailAccountUpdate,
@@ -312,7 +325,9 @@ function validAccount(input: unknown): { account?: string } {
 /** The lead agent (auto team) from a settings update. */
 export function validateLead(input: unknown): LeadAgentSettings {
   const l = (input ?? {}) as Partial<Record<keyof LeadAgentSettings, unknown>>;
-  if (!PROVIDERS.includes(l.provider as Provider)) bad(t().unknownProvider(String(l.provider)));
+  if (typeof l.provider !== 'string' || (!isBuiltinProvider(l.provider) && !isCustomAcpProvider(l.provider))) {
+    bad(t().unknownProvider(String(l.provider)));
+  }
   const provider = l.provider as Provider;
   let native: LeadNativeConfig | undefined;
   if (l.native !== undefined && l.native !== null) {
@@ -467,7 +482,7 @@ export function validateAccountUpdate(input: unknown, provider: Provider): Provi
     } else if (typeof u.defaultLimits !== 'object' || Array.isArray(u.defaultLimits)) {
       bad(t().invalidField('defaultLimits'));
     } else {
-      const { limits } = validAgentLimits(provider, u.defaultLimits, PROVIDER_LABEL[provider]);
+      const { limits } = validAgentLimits(provider, u.defaultLimits, providerLabel(provider));
       out.defaultLimits = limits ?? null;
     }
   }
@@ -567,7 +582,9 @@ export function validateAgents(input: unknown, max = CONFIG.maxTeamAgents): Agen
     if (name.toLowerCase() === 'user' || name.toLowerCase() === 'system') bad(t().reservedName(name));
     if (names.has(name.toLowerCase())) bad(t().duplicateName(name));
     names.add(name.toLowerCase());
-    if (!PROVIDERS.includes(a.provider as never)) bad(t().badProvider(name));
+    if (typeof a.provider !== 'string' || (!isBuiltinProvider(a.provider) && !isCustomAcpProvider(a.provider))) {
+      bad(t().badProvider(name));
+    }
     let id = String(a.id ?? '').trim();
     // The id built-in skills run the lead member as (`LEAD_SKILL_AGENT_ID`) is never a member's: its runs take the lead's config.
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || ids.has(id) || id === LEAD_SKILL_AGENT_ID) id = randomUUID();
@@ -619,9 +636,9 @@ const TOOL_KEY_RE = new RegExp(
 );
 
 /** The CLIs a library item is on for by default; absent = all of them. */
-function validProviders(input: unknown, field: string): Provider[] {
+function validProviders(input: unknown, field: string): BuiltinProvider[] {
   if (input === undefined || input === null) return [...PROVIDERS];
-  if (!Array.isArray(input) || input.some((p) => !PROVIDERS.includes(p as Provider))) bad(t().invalidField(field));
+  if (!Array.isArray(input) || input.some((p) => typeof p !== 'string' || !isBuiltinProvider(p))) bad(t().invalidField(field));
   return PROVIDERS.filter((p) => input.includes(p));
 }
 
@@ -663,7 +680,12 @@ export function validateMcpServer(nameInput: unknown, input: unknown): { name: s
   if (reservedMcpName(name)) bad(t().mcpNameReserved(name));
   const b = (input ?? {}) as Partial<Record<keyof McpServerUpdate, unknown>>;
   const transport = b.transport === 'http' ? 'http' : b.transport === 'stdio' ? 'stdio' : bad(t().invalidField('transport'));
-  const update: McpServerUpdate = { transport, providers: validProviders(b.providers, 'providers') };
+  const providers = validProviders(b.providers, 'providers');
+  const update: McpServerUpdate = {
+    transport,
+    providers,
+    ...(b.onDemand === true && !providers.length ? { onDemand: true } : {}),
+  };
   if (transport === 'stdio') {
     const command = String(b.command ?? '').trim();
     if (!command || command.length > 1000 || /[\0\r\n]/.test(command)) bad(t().mcpNeedsCommand);
@@ -804,10 +826,11 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
   if (b.skills !== undefined) {
     if (!Array.isArray(b.skills) || b.skills.length > TOOL_LIMITS.maxSkills) bad(t().invalidField('skills'));
     out.skills = b.skills.map((raw) => {
-      const s = (raw ?? {}) as { path?: unknown; providers?: unknown };
+      const s = (raw ?? {}) as { path?: unknown; providers?: unknown; onDemand?: unknown };
       const path = String(s.path ?? '').trim();
       if (!path || path.length > 4000 || path.includes('\0')) bad(t().invalidField('skills'));
-      return { path: expandPath(path), providers: validProviders(s.providers, 'providers') };
+      const providers = validProviders(s.providers, 'providers');
+      return { path: expandPath(path), providers, ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}) };
     });
   }
   if (b.relayTools !== undefined) {
@@ -818,6 +841,19 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
       groups[group as RelayToolGroup] = validProviders(providers, 'relayTools');
     }
     out.relayTools = groups;
+  }
+  if (b.relayToolsOnDemand !== undefined) {
+    if (!b.relayToolsOnDemand || typeof b.relayToolsOnDemand !== 'object' || Array.isArray(b.relayToolsOnDemand)) {
+      bad(t().invalidField('relayToolsOnDemand'));
+    }
+    const flags: Partial<Record<RelayToolGroup, boolean>> = {};
+    for (const [group, flag] of Object.entries(b.relayToolsOnDemand)) {
+      if (!(RELAY_TOOL_GROUPS as readonly string[]).includes(group) || typeof flag !== 'boolean') {
+        bad(t().invalidField('relayToolsOnDemand'));
+      }
+      flags[group as RelayToolGroup] = flag;
+    }
+    out.relayToolsOnDemand = flags;
   }
   if (b.browser !== undefined) {
     if (typeof b.browser !== 'string' || b.browser.length > 4000 || b.browser.includes('\0')) bad(t().invalidField('browser'));
@@ -837,6 +873,82 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
     }
   }
   return out;
+}
+
+export function validateRecommendationApply(input: unknown): RecommendationApplyRequest {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemIds'));
+  if (!Array.isArray(b.itemIds) || !b.itemIds.length || b.itemIds.length > 50) bad(t().invalidField('itemIds'));
+  const itemIds: string[] = [];
+  for (const raw of b.itemIds) {
+    if (typeof raw !== 'string' || !recommendedToolById(raw)) bad(t().invalidField('itemIds'));
+    itemIds.push(raw);
+  }
+  const mode =
+    b.mode === 'always' ? 'always' : b.mode === 'on-demand' || b.mode === undefined ? 'on-demand' : bad(t().invalidField('mode'));
+  const providers = b.providers !== undefined ? validProviders(b.providers, 'providers') : undefined;
+  return { itemIds, mode, ...(providers ? { providers } : {}) };
+}
+
+export function validateRecommendationDisable(input: unknown): RecommendationDisableRequest {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemId'));
+  if (typeof b.itemId !== 'string' || !recommendedToolById(b.itemId)) bad(t().invalidField('itemId'));
+  if (typeof b.disabled !== 'boolean') bad(t().invalidField('disabled'));
+  return { itemId: b.itemId, disabled: b.disabled };
+}
+
+export function validateRecommendationId(input: unknown): string {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemId'));
+  if (typeof b.itemId !== 'string' || !recommendedToolById(b.itemId)) bad(t().invalidField('itemId'));
+  return b.itemId;
+}
+
+export function validateRecommendationRemove(input: unknown): string[] {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemIds'));
+  if (Array.isArray(b.itemIds)) {
+    if (!b.itemIds.length || b.itemIds.length > 50) bad(t().invalidField('itemIds'));
+    const ids: string[] = [];
+    for (const raw of b.itemIds) {
+      if (typeof raw !== 'string' || !recommendedToolById(raw)) bad(t().invalidField('itemIds'));
+      ids.push(raw);
+    }
+    return [...new Set(ids)];
+  }
+  return [validateRecommendationId(input)];
+}
+
+export function validateSkillContentUpdate(input: unknown): { path: string; content: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('path'));
+  if (typeof b.path !== 'string' || !b.path.trim()) bad(t().invalidField('path'));
+  if (typeof b.content !== 'string' || !b.content.trim() || b.content.includes('\0') || Buffer.byteLength(b.content, 'utf8') > 256 * 1024) {
+    bad(t().invalidField('content'));
+  }
+  return { path: b.path, content: b.content };
+}
+
+export function validateSkillReset(input: unknown): { path: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('path'));
+  if (typeof b.path !== 'string' || !b.path.trim()) bad(t().invalidField('path'));
+  return { path: b.path };
+}
+
+export function validateConfirmPlanBody(input: unknown): { applyRecommendations?: string[] } {
+  if (input === undefined || input === null || input === '') return {};
+  if (typeof input !== 'object' || Array.isArray(input)) bad(t().invalidField('applyRecommendations'));
+  const b = input as Record<string, unknown>;
+  if (b.applyRecommendations === undefined) return {};
+  if (!Array.isArray(b.applyRecommendations) || b.applyRecommendations.length > 10) bad(t().invalidField('applyRecommendations'));
+  const ids: string[] = [];
+  for (const raw of b.applyRecommendations) {
+    if (typeof raw !== 'string' || !recommendedToolById(raw)) bad(t().invalidField('applyRecommendations'));
+    ids.push(raw);
+  }
+  return { applyRecommendations: [...new Set(ids)] };
 }
 
 /**
@@ -1363,11 +1475,37 @@ export function validatePushSubscription(input: unknown): { subscription: PushSu
   const auth = typeof keys.auth === 'string' ? keys.auth : '';
   if (!subscriptionKeys({ p256dh, auth })) bad(t().pushBadKeys);
   const p = (u.prefs ?? {}) as Record<string, unknown>;
-  const flag = (name: keyof AlertPrefs) => {
+  const flag = (name: 'done' | 'needs' | 'sound') => {
     if (typeof p[name] !== 'boolean') bad(t().invalidField(`prefs.${name}`));
     return p[name] as boolean;
   };
-  return { subscription: { endpoint, keys: { p256dh, auth } }, prefs: { done: flag('done'), needs: flag('needs'), sound: flag('sound') } };
+  let quietHours: AlertPrefs['quietHours'];
+  if (p.quietHours !== undefined && p.quietHours !== null) {
+    if (typeof p.quietHours !== 'object' || Array.isArray(p.quietHours)) bad(t().invalidField('prefs.quietHours'));
+    const q = p.quietHours as Record<string, unknown>;
+    if (typeof q.enabled !== 'boolean') bad(t().invalidField('prefs.quietHours.enabled'));
+    if (typeof q.startHour !== 'number' || !Number.isInteger(q.startHour) || q.startHour < 0 || q.startHour > 23) {
+      bad(t().invalidField('prefs.quietHours.startHour'));
+    }
+    if (typeof q.endHour !== 'number' || !Number.isInteger(q.endHour) || q.endHour < 0 || q.endHour > 23) {
+      bad(t().invalidField('prefs.quietHours.endHour'));
+    }
+    let timeZone: string | undefined;
+    if (q.timeZone !== undefined && q.timeZone !== null && q.timeZone !== '') {
+      if (typeof q.timeZone !== 'string' || !validTimeZone(q.timeZone)) bad(t().invalidField('prefs.quietHours.timeZone'));
+      timeZone = q.timeZone;
+    }
+    quietHours = {
+      enabled: q.enabled,
+      startHour: q.startHour,
+      endHour: q.endHour,
+      ...(timeZone ? { timeZone } : {}),
+    };
+  }
+  return {
+    subscription: { endpoint, keys: { p256dh, auth } },
+    prefs: { done: flag('done'), needs: flag('needs'), sound: flag('sound'), ...(quietHours ? { quietHours } : {}) },
+  };
 }
 
 // --- Mail accounts and calendars (the mail and calendar tools) ------------------------------------
@@ -1507,4 +1645,94 @@ export function validateCalendarAccount(input: unknown, own: readonly string[] =
     ...(address ? { address } : {}),
     ...(password !== undefined ? { password } : {}),
   };
+}
+
+function customAcpErrorMessage(code: NonNullable<ReturnType<typeof validateCustomAcpInput>>): string {
+  const m = t().customAcp.invalidInput;
+  if (code === 'nameTooLong') return m.nameTooLong(CUSTOM_ACP_LIMITS.maxNameLength);
+  if (code === 'binTooLong') return m.binTooLong(CUSTOM_ACP_LIMITS.maxBinLength);
+  if (code === 'tooManyArgs') return m.tooManyArgs(CUSTOM_ACP_LIMITS.maxArgs);
+  return m[code];
+}
+
+function parseCustomAcpArgs(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) bad(t().customAcp.invalidInput.argInvalid);
+  return raw.map((x) => {
+    if (typeof x !== 'string') bad(t().customAcp.invalidInput.argInvalid);
+    return x;
+  });
+}
+
+function parseCustomAcpAuthMode(raw: unknown): CustomAcpAuthMode {
+  if (raw === undefined || raw === null || raw === 'own') return 'own';
+  if (raw === 'backend') return 'backend';
+  bad(t().invalidField('authMode'));
+}
+
+export function validateCustomAcpProbe(
+  input: unknown,
+): Required<Pick<CustomAcpProbeRequest, 'bin' | 'args' | 'authMode'>> & { name?: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  const bin = typeof b.bin === 'string' ? b.bin.trim() : '';
+  const args = parseCustomAcpArgs(b.args);
+  const authMode = parseCustomAcpAuthMode(b.authMode);
+  const name = typeof b.name === 'string' ? b.name.trim() : undefined;
+  const err = validateCustomAcpInput({ name, bin, args, requireName: false });
+  if (err) bad(customAcpErrorMessage(err));
+  return { ...(name ? { name } : {}), bin, args, authMode };
+}
+
+export function validateCustomAcpCreate(input: unknown): CustomAcpCreateRequest {
+  const b = (input ?? {}) as Record<string, unknown>;
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  const bin = typeof b.bin === 'string' ? b.bin.trim() : '';
+  const args = parseCustomAcpArgs(b.args);
+  const authMode = parseCustomAcpAuthMode(b.authMode);
+  const err = validateCustomAcpInput({ name, bin, args, requireName: true });
+  if (err) bad(customAcpErrorMessage(err));
+  const id = typeof b.id === 'string' && b.id.trim() ? b.id.trim().toLowerCase() : undefined;
+  const probeId = typeof b.probeId === 'string' && b.probeId.trim() ? b.probeId.trim() : undefined;
+  const defaultModel = optionalString(b.defaultModel, 'defaultModel');
+  const defaultEffort = optionalString(b.defaultEffort, 'defaultEffort');
+  return {
+    ...(id ? { id } : {}),
+    name,
+    bin,
+    args,
+    authMode,
+    ...(defaultModel ? { defaultModel } : {}),
+    ...(defaultEffort ? { defaultEffort } : {}),
+    ...(probeId ? { probeId } : {}),
+    acknowledgeWarnings: b.acknowledgeWarnings === true,
+  };
+}
+
+export function validateCustomAcpUpdate(input: unknown): CustomAcpUpdateRequest {
+  const b = (input ?? {}) as Record<string, unknown>;
+  const out: CustomAcpUpdateRequest = {};
+  if (b.name !== undefined) {
+    const name = typeof b.name === 'string' ? b.name.trim() : '';
+    if (!name) bad(t().customAcp.invalidInput.needName);
+    if (name.length > CUSTOM_ACP_LIMITS.maxNameLength) bad(t().customAcp.invalidInput.nameTooLong(CUSTOM_ACP_LIMITS.maxNameLength));
+    out.name = name;
+  }
+  if (b.bin !== undefined) {
+    const bin = typeof b.bin === 'string' ? b.bin.trim() : '';
+    const err = validateCustomAcpInput({ bin, args: [], requireName: false });
+    if (err) bad(customAcpErrorMessage(err));
+    out.bin = bin;
+  }
+  if (b.args !== undefined) {
+    const args = parseCustomAcpArgs(b.args);
+    const err = validateCustomAcpInput({ bin: 'x', args, requireName: false });
+    if (err) bad(customAcpErrorMessage(err));
+    out.args = args;
+  }
+  if (b.authMode !== undefined) out.authMode = parseCustomAcpAuthMode(b.authMode);
+  if (b.defaultModel !== undefined) out.defaultModel = optionalString(b.defaultModel, 'defaultModel') ?? '';
+  if (b.defaultEffort !== undefined) out.defaultEffort = optionalString(b.defaultEffort, 'defaultEffort') ?? '';
+  if (typeof b.probeId === 'string' && b.probeId.trim()) out.probeId = b.probeId.trim();
+  if (b.acknowledgeWarnings === true) out.acknowledgeWarnings = true;
+  return out;
 }

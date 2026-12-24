@@ -14,10 +14,11 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 import {
   LEAD_SKILL_AGENT_ID,
-  PROVIDER_LABEL,
+  providerLabel,
   TASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
+  normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
   planSavable,
   type AgentConfig,
@@ -57,6 +58,7 @@ import { cardEntry } from '../memory';
 import { approvalExplanation } from '../commandExplain';
 import { api } from '../api';
 import { hashFor, settingsHref } from '../route';
+import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 import {
   aroundNames,
   activityCounts,
@@ -86,7 +88,7 @@ import {
 } from '../chat';
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
 import { useI18n, useT } from '../i18n';
-import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials, leadLabel } from '../util';
+import { providerColor, formatBytes, formatDuration, formatTokens, initials, leadLabel } from '../util';
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
@@ -98,6 +100,7 @@ import { ChecksCard } from './ChecksCard';
 import { CopyButton } from './CopyButton';
 import { GrokTrustNote, asksGrokTrust } from './GrokTrust';
 import {
+  ArrowUpRightIcon,
   BranchIcon,
   LockIcon,
   ClockIcon,
@@ -603,8 +606,11 @@ function TaskPartCard({ part }: { part: TaskPart }) {
         <BoardIcon size={15} />
         <span>{p.title(part.name)}</span>
         {part.groupId && (
-          <a className="task-part-board" href={hashFor({ page: 'task', id: part.groupId, section: 'board' })}>
-            {p.openBoard}
+          <a className="task-part-board task-inline-link" href={hashFor({ page: 'task', id: part.groupId, section: 'board' })}>
+            <span className="task-link-text">{p.openBoard}</span>
+            <span className="task-link-icon" aria-hidden="true">
+              <ArrowUpRightIcon size={13} />
+            </span>
           </a>
         )}
       </header>
@@ -632,6 +638,8 @@ function TaskPartCard({ part }: { part: TaskPart }) {
               <li key={i}>
                 {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}
                 {a.held && <span className="task-tag task-message-held">{k.heldMessage}</span>}
+                {a.expectReply && <span className="task-tag">{k.expectReplyMessage}</span>}
+                {a.replyCycle && <span className="task-tag task-message-held">{k.replyCycleMessage}</span>}
                 <span className="task-part-quote">{a.text}</span>
                 {hidden}
               </li>
@@ -1084,7 +1092,11 @@ interface Props {
   /** Replace a user message and run the team again from it; resolves true once sent. */
   onResend: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
-  onConfirmPlan: (messageId: string) => Promise<void>;
+  onConfirmPlan: (messageId: string, applyRecommendations?: string[]) => Promise<void>;
+  /** Apply recommended tools from an already-confirmed (or auto-confirmed) plan card. */
+  onApplyPlanRec?: (messageId: string, itemIds: string[]) => Promise<void>;
+  /** Dismiss a recommended tool on a plan card (optionally disabling it globally). */
+  onDismissPlanRec?: (messageId: string, itemId: string, disable?: boolean) => Promise<void>;
   /** Decline it: the current team answers instead. */
   onDeclinePlan: (messageId: string) => Promise<void>;
   /** The conversation's latest team design: one used at once still says how Grok trusts the folder. */
@@ -1114,10 +1126,12 @@ interface Props {
   onRetry: (messageId: string) => Promise<void>;
   /** Have the replies reviewed again (a failed or skipped review's card that ends the chat, the team not working). */
   onReviewAgain?: (messageId: string) => void;
-  /** Process waiting project messages directly from an active `task-wakes` hand-back note. */
+  /** Process waiting project messages directly from an active `task-wakes`, `task-permission`, or `task-reply-cycle` hand-back note. */
   onReadTaskMessages?: () => Promise<void>;
   /** Approve the task's finished work from its active `task-review` hand-back note: the project goes on. */
   onApproveTask?: () => Promise<void>;
+  /** Share the task's unshared worktree changes directly from an active `task-unshared` hand-back note. */
+  onShareTask?: () => Promise<void>;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
@@ -1184,6 +1198,8 @@ function PlanCard({
   fallbackStatus,
   scheduleText,
   onConfirmPlan,
+  onApplyPlanRec,
+  onDismissPlanRec,
   onDeclinePlan,
   onSavePlan,
   onAdjustTeam,
@@ -1204,6 +1220,8 @@ function PlanCard({
   | 'fallbackStatus'
   | 'scheduleText'
   | 'onConfirmPlan'
+  | 'onApplyPlanRec'
+  | 'onDismissPlanRec'
   | 'onDeclinePlan'
   | 'onSavePlan'
   | 'onAdjustTeam'
@@ -1214,9 +1232,27 @@ function PlanCard({
   const { t, lang } = useI18n();
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [recBusy, setRecBusy] = useState<string | null>(null);
   /** A folded design opened by the user (its details: the members, saving it as a template, lead review). */
   const [open, setOpen] = useState(false);
   const plan = msg.plan!;
+  const [selectedRecs, setSelectedRecs] = useState<string[]>(() =>
+    (plan.recommendedTools ?? []).filter((r) => r.auth === 'none' && !r.appliedAt && !r.skipped).map((r) => r.id),
+  );
+  const seenRecIdsRef = useRef<Set<string>>(new Set((plan.recommendedTools ?? []).map((r) => r.id)));
+  const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
+  useEffect(() => {
+    const recs = plan.recommendedTools ?? [];
+    const valid = new Set(recs.filter((r) => !r.appliedAt && !r.skipped).map((r) => r.id));
+    const newlyAddedDefaults = recs
+      .filter((r) => !seenRecIdsRef.current.has(r.id) && r.auth === 'none' && !r.appliedAt && !r.skipped)
+      .map((r) => r.id);
+    for (const r of recs) seenRecIdsRef.current.add(r.id);
+    setSelectedRecs((prev) => {
+      const kept = prev.filter((id) => valid.has(id));
+      return newlyAddedDefaults.length ? [...kept, ...newlyAddedDefaults.filter((id) => !kept.includes(id))] : kept;
+    });
+  }, [plan.recommendedTools]);
   const lead = leadLabel(plan.lead);
   const wording = planWording(plan, t, lead);
   const changeLead = plan.leadUnavailable && <a href={settingsHref('lead')}>{t.plan.leadUnavailableHint}</a>;
@@ -1307,10 +1343,136 @@ function PlanCard({
     }
   };
 
+  const toggleRec = (id: string) => {
+    setSelectedRecs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const activeRecs = plan.declinedAt ? [] : (plan.recommendedTools ?? []).filter((r) => !r.skipped || r.appliedAt);
+  const canApplyPostConfirm = Boolean(plan.confirmedAt) && !awaiting && !plan.declinedAt;
+  const recCopyMap = t.tools.recommendations.items as Record<string, { name: string; description: string } | undefined>;
+  const recommendationsBlock = activeRecs.length > 0 && (
+    <div className="plan-recommendations">
+      <div className="plan-recommendations-head">
+        <strong>{t.plan.recommendedTitle}</strong>
+        <span className="muted small">
+          {awaiting
+            ? t.plan.recommendedHint
+            : activeRecs.every((r) => Boolean(r.appliedAt))
+              ? t.plan.recommendedHintApplied
+              : t.plan.recommendedHintAfter}
+        </span>
+      </div>
+      <ul className="plan-recommendations-list">
+        {activeRecs.map((rec) => {
+          const itemCopy = recCopyMap[rec.id];
+          const label = itemCopy?.name ?? rec.slug;
+          const checked = selectedRecs.includes(rec.id);
+          const membersText = rec.members.map((m) => `@${m}`).join(t.common.listSeparator);
+          const authNote =
+            rec.auth === 'oauth' ? t.plan.recommendedNeedsSignIn : rec.auth === 'connection' ? t.plan.recommendedNeedsConnection : '';
+          const attachedOnPlan = (plan.attachedTools ?? []).some(
+            (a) => a.kind === rec.kind && (a.name === `${rec.kind}:${rec.slug}` || a.name === rec.slug),
+          );
+          const showAuthNote = Boolean(authNote) && (!rec.appliedAt || (rec.auth === 'oauth' && !attachedOnPlan));
+          return (
+            <li key={rec.id} className={`plan-rec-row${rec.appliedAt ? ' applied' : ''}`}>
+              <div className="plan-rec-main">
+                {awaiting && !rec.appliedAt ? (
+                  <label className="plan-rec-check">
+                    <input type="checkbox" checked={checked} onChange={() => toggleRec(rec.id)} disabled={confirming || running} />
+                    <span className="plan-rec-name">{label}</span>
+                  </label>
+                ) : (
+                  <span className="plan-rec-name">{label}</span>
+                )}
+                <span className="badge rec-kind">{t.tools.recommendations.kind[rec.kind]}</span>
+                <span className="muted small">{t.plan.recommendedFor(membersText)}</span>
+                {rec.appliedAt && <span className="badge plan-rec-applied">✓ {t.plan.recommendedApplied}</span>}
+              </div>
+              <p className="plan-rec-reason small muted">
+                {rec.reason}
+                {showAuthNote ? ` · ${authNote}` : ''}
+              </p>
+              {(!rec.appliedAt || rec.kind === 'skill') && (
+                <div className="plan-rec-actions">
+                  {rec.kind === 'skill' && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      onClick={() => setPreviewTarget({ kind: 'recommended', itemId: rec.id, title: label })}
+                    >
+                      {t.tools.recommendations.actions.preview}
+                    </button>
+                  )}
+                  {!rec.appliedAt && canApplyPostConfirm && onApplyPlanRec && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={recBusy !== null}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onApplyPlanRec(msg.id, [rec.id]);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {recBusy === rec.id ? t.plan.recommendedApplying : t.plan.recommendedApplyNow}
+                    </button>
+                  )}
+                  {!rec.appliedAt && canApplyPostConfirm && onDismissPlanRec && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={recBusy !== null}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onDismissPlanRec(msg.id, rec.id, false);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {t.plan.recommendedDismiss}
+                    </button>
+                  )}
+                  {!rec.appliedAt && (awaiting || canApplyPostConfirm) && onDismissPlanRec && (
+                    <button
+                      type="button"
+                      className="link-button small-button"
+                      disabled={recBusy !== null || confirming}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onDismissPlanRec(msg.id, rec.id, true);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {t.plan.recommendedNeverSuggest}
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+
   const confirmation = awaiting && (
     <div className="plan-confirm">
       <span className="small">{plan.checkOnConfirm ? t.plan.checkOnConfirm : wording.confirmHint}</span>
-      <button type="button" className="primary small-button" onClick={() => answer(onConfirmPlan)} disabled={confirming || running}>
+      <button
+        type="button"
+        className="primary small-button"
+        onClick={() => answer((id) => onConfirmPlan(id, selectedRecs.length ? selectedRecs : undefined))}
+        disabled={confirming || running}
+      >
         {confirming || msg.status === 'streaming' ? t.plan.confirming : t.plan.confirm}
       </button>
       {adjust}
@@ -1406,13 +1568,18 @@ function PlanCard({
       )}
       <ul className="plan-members">
         {plan.agents?.map((a) => {
-          const cap = permission ? normalizePlannedMemberPermission(permission, a.permission) : a.permission;
+          const keepsManualCaps = plan.source === 'kept' || (plan.source === 'fallback' && !plan.presetId);
+          const cap = permission
+            ? keepsManualCaps
+              ? normalizePlannedMemberPermission(permission, a.permission)
+              : normalizeAutoTeamMemberPermission(permission, a.permission)
+            : a.permission;
           return (
-            <li key={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+            <li key={a.id} style={{ ['--accent' as string]: providerColor(a.provider) }}>
               <div className="plan-member-head">
                 <span className="avatar sm">{initials(a.name)}</span>
                 <strong>@{a.name}</strong>
-                <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
+                <span className="provider-tag">{providerLabel(a.provider)}</span>
                 {cap && (
                   <span className="round-tag plan-perm" title={t.permissions[cap].hint}>
                     {t.permissions[cap].label}
@@ -1424,6 +1591,14 @@ function PlanCard({
                   .map((k) => (
                     <span key={k.name} className="queued-tag plan-skill">
                       /{k.name}
+                    </span>
+                  ))}
+                {/* On-demand library tools the lead member attached to this member for this task. */}
+                {plan.attachedTools
+                  ?.filter((tool) => tool.members.includes(a.name))
+                  .map((tool) => (
+                    <span key={tool.name} className="queued-tag plan-attached-tool" title={t.plan.attachedTools}>
+                      {tool.name}
                     </span>
                   ))}
               </div>
@@ -1440,6 +1615,7 @@ function PlanCard({
       )}
       {/* Before the user lets a team with a Grok member answer: Grok may not load this project's own setup. */}
       {(awaiting || (plan.autoConfirmed && latestPlan)) && asksGrokTrust(plan.agents ?? [], cwd) && <GrokTrustNote cwd={cwd} />}
+      {recommendationsBlock}
       {!fallback && confirmation}
       <div className="plan-actions">
         {plan.confirmedAt && <span className="small plan-saved">✓ {plan.autoConfirmed ? t.plan.autoConfirmed : t.plan.confirmed}</span>}
@@ -1466,6 +1642,7 @@ function PlanCard({
           {foldedSummary}
         </div>
       )}
+      {!copy && previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
     </PlanCardLayout>
   );
   if (foldable && !open) {
@@ -2000,6 +2177,8 @@ export const MessageItem = memo(function MessageItem({
   worktreesKey,
   onResend,
   onConfirmPlan,
+  onApplyPlanRec,
+  onDismissPlanRec,
   onDeclinePlan,
   latestPlan,
   answeredBy,
@@ -2042,6 +2221,7 @@ export const MessageItem = memo(function MessageItem({
   onReviewAgain,
   onReadTaskMessages,
   onApproveTask,
+  onShareTask,
 }: Props) {
   const t = useT();
 
@@ -2074,6 +2254,8 @@ export const MessageItem = memo(function MessageItem({
           fallbackStatus={fallbackStatus}
           scheduleText={scheduleText}
           onConfirmPlan={onConfirmPlan}
+          onApplyPlanRec={onApplyPlanRec}
+          onDismissPlanRec={onDismissPlanRec}
           onDeclinePlan={onDeclinePlan}
           onSavePlan={onSavePlan}
           onAdjustTeam={onAdjustTeam}
@@ -2095,7 +2277,11 @@ export const MessageItem = memo(function MessageItem({
     return (
       <div
         className={
-          changed.length || block ? 'msg-system with-card' : onReadTaskMessages || onApproveTask ? 'msg-system with-action' : 'msg-system'
+          changed.length || block
+            ? 'msg-system with-card'
+            : onReadTaskMessages || onApproveTask || onShareTask
+              ? 'msg-system with-action'
+              : 'msg-system'
         }
       >
         {block ? (
@@ -2113,6 +2299,7 @@ export const MessageItem = memo(function MessageItem({
         )}
         {onReadTaskMessages && <SystemReadNowButton onRead={onReadTaskMessages} label={t.taskGroup.readNow} />}
         {onApproveTask && <SystemReadNowButton onRead={onApproveTask} label={t.taskGroup.approve} primary />}
+        {onShareTask && <SystemReadNowButton onRead={onShareTask} label={t.taskGroup.share} primary />}
         {changed.map((p, i) => (
           <CommandChangedCard key={`${p.commandId}-${i}`} part={p} convId={convId} />
         ))}
@@ -2538,13 +2725,13 @@ function AgentMessage({
       ref={root}
       className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}`}
       id={replyElementId(msg.id)}
-      style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
+      style={{ ['--accent' as string]: providerColor(provider) }}
     >
       <span className="avatar">{initials(name)}</span>
       <div className="msg-body" ref={body}>
         <div className="msg-head">
           <strong>{isLead ? name : `@${name}`}</strong>
-          <span className="provider-tag">{PROVIDER_LABEL[provider]}</span>
+          <span className="provider-tag">{providerLabel(provider)}</span>
           {m?.round && showRound && <span className="round-tag">{t.message.round(m.round)}</span>}
           {live && <span className="live-tag">{t.message.live}</span>}
           {msg.asked && !waitingAnswer && <span className="round-tag">{t.message.askedTag}</span>}

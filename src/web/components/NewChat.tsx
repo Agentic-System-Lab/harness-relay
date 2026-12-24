@@ -9,6 +9,7 @@ import {
   type PrivacyView,
   type ProviderModels,
   type ProviderStatus,
+  type TaskThreadRole,
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import type { DraftApp } from '../../shared/apps';
@@ -25,7 +26,6 @@ import { leadLabel } from '../util';
 import { folderName } from '../memory';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
-import { TemplateLibrary } from './TemplateLibrary';
 import { CreationPage } from './CreationPage';
 import { CreationChecks, CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { teamProblems, type Team } from './TeamEditor';
@@ -48,6 +48,8 @@ export interface NewChatDraft {
   teamFor?: string;
   /** New task in a project: the project's tasks it depends on (used only in that project). */
   dependsOn?: { project: string; ids: string[] };
+  /** Whether a new task with dependencies waits for them to finish before sending its first message. */
+  waitForDepends?: boolean;
   /** Skills picked with `/` in the question (those still typed are sent with it). */
   skills?: SkillPick[];
 }
@@ -67,7 +69,7 @@ interface Props {
   /** Started from a project's board: the chat joins it before its first turn. */
   project?: ConversationGroup;
   /** That project's tasks, in its order: the new one may depend on them. */
-  tasks?: readonly { id: string; title: string }[];
+  tasks?: readonly { id: string; title: string; taskRole?: TaskThreadRole }[];
 }
 
 export function NewChat({
@@ -106,7 +108,8 @@ export function NewChat({
   const root = project?.task?.root;
   const projectId = project?.id;
   const projectPermission = project?.task?.permission;
-  const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}` : undefined;
+  const projectLeadReview = Boolean(project?.task?.leadReview);
+  const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}:${projectLeadReview ? '1' : '0'}` : undefined;
   // A private project (docs/architecture.md, "Private projects"): a team the user picks, of open agents on a model on
   // this computer, Read only or Edit; no lead member, template, skill or app. What this computer offers for it, asked.
   const privateProject = Boolean(project?.task?.privacy);
@@ -158,6 +161,7 @@ export function NewChat({
                 settings.checksDefault,
                 editRefused,
                 projectId && !editRefused ? (projectPermission ?? (root ? 'auto' : undefined)) : undefined,
+                projectId ? projectLeadReview : false,
               ),
         );
       })
@@ -167,7 +171,7 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [lang, root, projectId, projectPermission, privateProject]);
+  }, [lang, root, projectId, projectPermission, projectLeadReview, privateProject]);
 
   if (!team || !lead || (privateProject && !privacy)) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
@@ -186,9 +190,15 @@ export function NewChat({
   const leadText = leadLabel(lead);
 
   const firstMessage = taskWithApps(draft.question, draft.apps ?? [], t);
-  // Those of the project's tasks still in it: a task may have left while the page was open.
+  const selectableTasks = tasks.filter((task) => task.taskRole !== 'discovery');
+  // Those of the project's execution tasks still in it: a task may have left while the page was open.
   const dependsOn =
-    project && draft.dependsOn?.project === project.id ? draft.dependsOn.ids.filter((id) => tasks.some((task) => task.id === id)) : [];
+    project && draft.dependsOn?.project === project.id
+      ? draft.dependsOn.ids.filter((id) => selectableTasks.some((task) => task.id === id))
+      : [];
+  const plannedSkills = skillRequests(firstMessage, draft.skills ?? []);
+  const canDeferOpening = dependsOn.length > 0 && draft.files.length === 0 && !plannedSkills?.length;
+  const waitForDepends = canDeferOpening && draft.waitForDepends === true;
   const canStart = Boolean(firstMessage) && !busy && !appChoices.checkingSelection && problems.length === 0;
   const start = async () => {
     if (!canStart) return;
@@ -210,6 +220,7 @@ export function NewChat({
             createCwd,
             ...(project ? { groupId: project.id } : {}),
             ...(dependsOn.length ? { dependsOn } : {}),
+            ...(waitForDepends && !attachments.length && !skills?.length ? { waitForDepends: true } : {}),
             ...(skills ? { skills } : {}),
             ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
           });
@@ -299,14 +310,32 @@ export function NewChat({
         </div>
       )}
       {/* A new task of a project: what it depends on, at once on the project's map and told to both sides. */}
-      {project && tasks.length > 0 && (
-        <DependsPicker
-          tasks={tasks}
-          value={dependsOn}
-          onChange={(ids) => update({ dependsOn: { project: project.id, ids } })}
-          legend={t.taskGroup.depends.legend}
-          disabled={busy}
-        />
+      {project && selectableTasks.length > 0 && (
+        <>
+          <DependsPicker
+            tasks={selectableTasks}
+            value={dependsOn}
+            onChange={(ids) => update({ dependsOn: { project: project.id, ids } })}
+            legend={t.taskGroup.depends.legend}
+            disabled={busy}
+          />
+          {dependsOn.length > 0 && (
+            <div className="task-wait-depends">
+              <label className="task-plan-rename">
+                <span className="task-plan-box">
+                  <input
+                    type="checkbox"
+                    checked={waitForDepends}
+                    disabled={busy || !canDeferOpening}
+                    onChange={(e) => update({ waitForDepends: e.target.checked })}
+                  />
+                </span>
+                <span>{t.taskGroup.waitForDepends}</span>
+              </label>
+              {!canDeferOpening && <p className="muted small">{t.taskGroup.waitForDependsDisabled}</p>}
+            </div>
+          )}
+        </>
       )}
       {/* A private project's chat: its members first, picked here, as no lead member designs them. */}
       {privateChat && (
@@ -353,7 +382,7 @@ export function NewChat({
             inProject={Boolean(project?.task?.root)}
           />
         )}
-        {/* How the team starts and its review, then soft budget, then templates, then team checks. */}
+        {/* How the team starts and its review, then soft budget, then team checks. */}
         {!privateChat && (
           <CreationTeamOptions
             team={team}
@@ -362,7 +391,6 @@ export function NewChat({
           />
         )}
         <BudgetFields value={budgetDraft} onChange={(budget) => update({ budget })} disabled={busy} error={parsedBudget.error} />
-        {!privateChat && <TemplateLibrary providers={providers} catalog={catalog} />}
         <CreationChecks
           team={team}
           onTeam={(next) => update({ team: next, teamFor: teamKey })}

@@ -283,10 +283,13 @@ describe("the landing page's definition and common questions", () => {
   it('says what Harness Relay is in the sentence under the headline, after who it is for', () => {
     const said = {
       en: {
-        reader: 'For power users of agents',
-        lead: 'Harness Relay is a highly customizable task assistant built from your agents:',
+        reader: 'Built for AI-native users',
+        lead: 'Harness Relay is a local workspace built for AI-native users:',
       },
-      'zh-TW': { reader: '給已經在用 agent 的進階使用者', lead: 'Harness Relay 是可以高度客製化 agent 的任務助理：' },
+      'zh-TW': {
+        reader: '專為 AI-native user 打造',
+        lead: 'Harness Relay 是專為 AI-native user 打造的本機工作區：',
+      },
     };
     for (const { file, lang } of PAGES) {
       const hero = read(file).match(/<section class="hero"[\s\S]*?<form class="ask"/)![0];
@@ -301,7 +304,9 @@ describe("the landing page's definition and common questions", () => {
       expect(text('hero-story').startsWith(said[lang as 'en'].lead), file).toBe(true);
       // The meta description defines it the same way.
       expect(page(file).description, file).toMatch(
-        lang === 'en' ? /^Harness Relay is a highly customizable task assistant / : /^Harness Relay 是.*可以高度客製化的任務助理/,
+        lang === 'en'
+          ? /^Harness Relay is a local workspace built for AI-native users:/
+          : /^Harness Relay 是專為 AI-native user 打造的本機工作區：/,
       );
     }
   });
@@ -347,9 +352,9 @@ describe("the landing page's definition and common questions", () => {
       .replace(/） 與 /, '）和 ');
     expect(zh[5]).toContain(`桌面 App 支援 ${zhSystems}。`);
     // How many agents, in words, is how many there are.
-    expect(Object.keys(PROVIDER_LABEL)).toHaveLength(12);
-    expect(en[2]).toMatch(/^Twelve: /);
-    expect(zh[2]).toMatch(/^十二種：/);
+    expect(Object.keys(PROVIDER_LABEL)).toHaveLength(11);
+    expect(en[2]).toMatch(/^Eleven: /);
+    expect(zh[2]).toMatch(/^十一種：/);
     // The open-source members' API keys are the backends Settings takes, every one of them.
     const backends = Object.values(API_BACKEND_LABEL);
     expect(en[3]).toContain(`${backends.slice(0, -1).join(', ')} or ${backends.at(-1)} API key`);
@@ -422,9 +427,7 @@ describe('site/llms.txt', () => {
     expect(text).toContain('on native Windows they run only with full access, and so does OpenCode on Linux.');
     const [en, zh] = PAGES.map(({ file }) => read(file));
     expect(en).toContain('on native Windows they run only with full access, and so does OpenCode on Linux.');
-    expect(en).toContain('(on native\n              Windows, and for OpenCode on Linux, they run only with full access)');
     expect(zh).toContain('在原生 Windows 上只能以完全存取執行，Linux 上的 OpenCode 也是。');
-    expect(zh).toContain('（在原生 Windows 上，以及 Linux 上的 OpenCode，只能以完全存取執行）');
   });
 
   it('links to the pages at their canonical addresses, and to files that are in the repository', () => {

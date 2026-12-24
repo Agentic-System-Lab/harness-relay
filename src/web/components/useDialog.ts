@@ -24,7 +24,7 @@ export function useDialog(
     if (!enabled || !dialog) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const first = dialog.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)');
-    (first ?? dialog).focus();
+    (first ?? dialog).focus({ preventScroll: true });
     const entry = openDialog();
 
     const onKey = (e: KeyboardEvent) => {

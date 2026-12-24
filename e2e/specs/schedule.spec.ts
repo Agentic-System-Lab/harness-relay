@@ -10,6 +10,7 @@ import {
   chooseChatAction,
   chooseWhen,
   confirmTeam,
+  eventBlockLine,
   finishedReply,
   flowNext,
   openFlowMore,
@@ -277,6 +278,17 @@ test.describe('schedules', () => {
     await expect(sent).toContainText('Automation');
     await sent.getByText('What the webhook sent').click();
     await expect(sent.locator('.event-block pre')).toContainText('"event": "ci-failed"');
+    // Opened, its line stays at the message's right edge, its arrow beside the words.
+    const size = page.viewportSize()!;
+    for (const width of [1280, 1680]) {
+      await page.setViewportSize({ width, height: 800 });
+      const line = await eventBlockLine(sent);
+      expect(Math.abs(line.fromRight), `${width}px, from the right edge`).toBeLessThanOrEqual(1);
+      expect(line.beforeWords, `${width}px, the arrow's room`).toBeGreaterThan(5);
+      expect(line.beforeWords, `${width}px, the arrow's room`).toBeLessThanOrEqual(24);
+      expect(line.overflow, `${width}px, sideways`).toBe(0);
+    }
+    await page.setViewportSize(size);
     await expect(await finishedReply(page, 'Codex')).toContainText('You said: “CI reported');
 
     // Shown once: opened again, the drawer has no token, only the way to make a new one.
@@ -345,7 +357,7 @@ test.describe('schedules', () => {
     await task.fill('Summarize merged pull requests');
     await choices.getByRole('link', { name: en.apps.manageConnections }).click();
     await expect(
-      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Apps', exact: true }),
+      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Tools', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
     await page.getByRole('listitem', { name: 'Google Drive', exact: true }).locator('summary').first().click();
     await page.getByRole('link', { name: en.newSchedule.returnToDraft }).press('Enter');
@@ -367,11 +379,12 @@ test.describe('schedules', () => {
     await openMoreSettings(page);
     const more = page.locator('details.flow-more').first();
     await expect(more.locator('.budget-fields')).toHaveCount(1);
-    const [budgetBox, templatesBox] = await Promise.all([
+    await expect(more.locator('.template-library')).toHaveCount(0);
+    const [budgetBox, checksBox] = await Promise.all([
       more.locator('.budget-fields').boundingBox(),
-      more.locator('.template-library').boundingBox(),
+      more.locator('.checks-editor').boundingBox(),
     ]);
-    expect(budgetBox!.y + budgetBox!.height).toBeLessThanOrEqual(templatesBox!.y + 1);
+    expect(budgetBox!.y + budgetBox!.height).toBeLessThanOrEqual(checksBox!.y + 1);
     await more.getByLabel(en.budget.costLabel).fill('8');
     await expect(more.locator('> summary')).toContainText('Soft budget limit $8');
     await page.getByRole('checkbox', { name: en.schedule.newChat }).check();

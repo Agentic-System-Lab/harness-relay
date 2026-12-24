@@ -23,6 +23,7 @@ export function autoTeam(
   checksDefault?: CheckList,
   editRefused = false,
   level?: PermissionLevel,
+  leadReview = false,
 ): Team {
   const checks = startingChecks(checksDefault);
   const { permission, approvals } = levelSettings(level ?? startingLevel(editRefused), {});
@@ -37,6 +38,7 @@ export function autoTeam(
       ...cwdSettings(cwds),
       autoTeam: true,
       ...(autoConfirm ? { autoConfirm } : {}),
+      ...(leadReview ? { leadReview: true } : {}),
       ...(checks ? { checks } : {}),
     },
   };

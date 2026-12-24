@@ -827,7 +827,7 @@ export async function runCode(
     }
     if (size > GATEWAY_MAX_CALL) return notMade(`The call's arguments are longer than ${GATEWAY_MAX_CALL} characters; it was not made.`);
     const tool = scope.tools.find((t) => t.name === name);
-    const decision = tool && gatewayDecision(tool.tier, ctx.permission, Boolean(ctx.ask));
+    const decision = tool && gatewayDecision(tool.tier, ctx.permission, Boolean(ctx.ask), ctx.unattended);
     if ((decision === 'ask' || decision === 'outbox') && ++confirmations > RUN_CODE_LIMITS.confirmations)
       return notMade(
         `${RUN_CODE_TOOL} makes at most ${RUN_CODE_LIMITS.confirmations} calls that ask the user or use the outbox in one run; this one was not made. Call ${name.slice(0, NAME_MAX)} directly instead.`,

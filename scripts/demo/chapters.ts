@@ -5,7 +5,7 @@
  * When the agents do something new in a recording, change the sentences here (review.md, written
  * next to the recording, lists what they did).
  */
-import { PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
 import type { DemoLang, Timeline, TimelineMark } from './common';
 
 export interface ChapterSpec {
@@ -58,7 +58,7 @@ export const RAILS: Record<DemoLang, RailSpec> = {
         at: 'q2-confirmed',
         kind: 'team',
         team: 'q2',
-        say: 'Cursor drafts a short relay-mode paragraph for README.md.',
+        say: 'Claude Code drafts a short relay-mode paragraph for README.md.',
       },
       {
         at: 'files',
@@ -88,7 +88,7 @@ export const RAILS: Record<DemoLang, RailSpec> = {
         at: 'q2-confirmed',
         kind: 'team',
         team: 'q2',
-        say: 'Cursor 對照繁中 README 的用詞，寫出一段可直接刊用的接力模式說明。',
+        say: 'Claude Code 對照繁中 README 的用詞，寫出一段可直接刊用的接力模式說明。',
       },
       { at: 'files', kind: 'you', say: '打開「檔案」，直接在對話的資料夾裡看 orchestrator.ts 中接力模式交棒的程式碼。' },
       { at: 'search', kind: 'you', say: '搜尋「{term}」，依對話內容找回這段對話。' },

@@ -120,18 +120,81 @@ def surfaces_adjustment(state: AdjustmentState, has_items: Bool, is_retry: Bool)
     case _ _ _:
       False{}
 
+# Mirrors `quiescenceHasSignal()` in src/server/projectAdjustments.ts:
+# a quiet project produces a stall/coordination signal ONLY when a blocked card exists, an open
+# unanswered `expect-reply` wait exists, or execution threads have exchanged named cross-thread
+# messages while a `doing` card remains. A lone idle `doing` card with no block, reply wait, or
+# cross-thread exchange never produces a signal, and cross-thread history alone without unfinished
+# work or reply waits never produces a signal.
+def quiescence_has_signal(
+  has_blocked: Bool,
+  has_open_reply_wait: Bool,
+  has_doing: Bool,
+  has_cross_thread_msgs: Bool
+) -> Bool:
+  match has_blocked has_open_reply_wait has_doing has_cross_thread_msgs:
+    case True{} _ _ _:
+      True{}
+    case False{} True{} _ _:
+      True{}
+    case False{} False{} True{} True{}:
+      True{}
+    case False{} False{} _ _:
+      False{}
+
+# Mirrors `shouldTriggerQuiescenceReview()` in src/server/projectAdjustments.ts:
+# an automatic read-only lead review triggers at full project quiescence only when there are execution
+# threads, all of them are idle, a concrete stall/coordination signal remains (`quiescence_has_signal`),
+# no user decision/hand-back/stop or pending wake is waiting, cooldown elapsed, and no plan or
+# adjustment review is already active or proposed.
+def quiescence_triggers_review(
+  has_exec: Bool,
+  all_idle: Bool,
+  has_signal: Bool,
+  has_user_decision: Bool,
+  has_pending_wake: Bool,
+  cooldown_elapsed: Bool,
+  busy_or_proposed: Bool
+) -> Bool:
+  match has_exec all_idle has_signal has_user_decision has_pending_wake cooldown_elapsed busy_or_proposed:
+    case True{} True{} True{} False{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Mirrors `canTargetAdjustmentMessage()` in src/server/projectAdjustments.ts:
+# a `kind: 'message'` adjustment may target only an existing, non-discovery, non-held execution thread
+# that is not handed back and has no unread incoming agent named messages (preventing stale applies
+# from clearing a hand-back or letting blocked/tainted unread agent messages piggyback on a user wake).
+def adjustment_message_target_allowed(
+  exists: Bool,
+  is_discovery: Bool,
+  is_held: Bool,
+  is_handed_back: Bool,
+  has_unread_agent_wake: Bool
+) -> Bool:
+  match exists is_discovery is_held is_handed_back has_unread_agent_wake:
+    case True{} False{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
 # Project start mode when creating a new project or converting a sidebar group into a project
 # (`normalizeProjectStart()` in src/web/taskGroups.ts). Converting a group that already holds
-# conversations NEVER auto-starts or auto-mutates tasks without user review: `StartAuto` falls
-# back to `StartReview`, while `StartReview` and `StartManual` stay as chosen.
+# conversations NEVER auto-starts or opens a fresh blank clarification chat without reviewing
+# existing chats: `StartAuto` and `StartClarify` fall back to `StartReview`, while `StartReview`
+# and `StartManual` stay as chosen.
 type ProjectStartMode is Data:
   StartReview{}
+  StartClarify{}
   StartAuto{}
   StartManual{}
 
 def effective_project_start(chosen: ProjectStartMode, has_existing_chats: Bool) -> ProjectStartMode:
   match chosen has_existing_chats:
     case StartAuto{} True{}:
+      StartReview{}
+    case StartClarify{} True{}:
       StartReview{}
     case mode _:
       mode
@@ -147,6 +210,23 @@ def edits_plan(current_version: Bool, proposed: Bool, reserved: Bool) -> Bool:
       False{}
     case True{} True{}:
       Bool.not(reserved)
+
+# The user edits a proposed project adjustment by hand only on the version the page shows,
+# while the adjustment plan is proposed, none of its items is reserved (applying/retrying),
+# the item's kind is editable (`add`/`purpose`/`message`/`goal`/`brief`, never `reopen`), and its
+# target still matches the reviewed board snapshot (so editing can never launder a stale proposal).
+def edits_adjustment(
+  current_version: Bool,
+  proposed: Bool,
+  reserved: Bool,
+  editable_kind: Bool,
+  target_current: Bool
+) -> Bool:
+  match current_version proposed reserved editable_kind:
+    case True{} True{} False{} True{}:
+      target_current
+    case _ _ _ _:
+      False{}
 
 # The manual board action can start an idle task for unread project messages.
 # A stale row cannot submit a generic reply to an outstanding user decision.
@@ -211,20 +291,32 @@ def write_owned_field(current: Owner, actor: Actor) -> WriteOutcome:
 def project_writes_in_root(in_project_folder: Bool) -> Bool:
   Bool.not(in_project_folder)
 
-# Who writes a project's goal: the user only (New project, Make it a project, the board's goal: the route
-# `PUT /api/groups/:id/task`). The lead member's plan and reviews and an agent's reply NEVER do (`applyTaskOps()` has no
-# goal op, and nothing else writes `task_goal`), so the Approve-for-me reviewer may read it as the user's words
-# (`Perm.is_user_words_for_approval`).
+# Who writes a project's goal (and its lossless brief `project-brief.md`): the user directly (New project, Make it a
+# project, the board's goal, and saving from the discovery brief dialog: `PUT /api/groups/:id/task`), OR an explicit
+# user-approved project adjustment apply (`POST /api/groups/:id/task/adjustments/apply` with `current_version`,
+# `selected`, and `targets_current` all true: `applies_adjustment`).
+# The lead member's plan and reviews (proposals alone), an agent's reply, and discovery synthesis
+# (`POST .../task/clarify/synthesize`, which returns a read-only draft for user confirmation) NEVER do (`applyTaskOps()`
+# has no goal op, and nothing else writes `task_goal` or `project-brief.md`), so the Approve-for-me reviewer may read
+# the goal as the user's words (`Perm.is_user_words_for_approval`).
 type GoalWriter is Data:
   GoalByUser{}
+  GoalByAdjustmentApply{current_version: Bool, selected: Bool, targets_current: Bool}
   GoalByLead{}
   GoalByAgentReply{}
+  GoalByDiscoverySynthesis{}
 
 def may_write_project_goal(writer: GoalWriter) -> Bool:
   match writer:
     case GoalByUser{}:
       True{}
-    case _:
+    case GoalByAdjustmentApply{current_version, selected, targets_current}:
+      applies_adjustment(current_version, selected, targets_current)
+    case GoalByLead{}:
+      False{}
+    case GoalByAgentReply{}:
+      False{}
+    case GoalByDiscoverySynthesis{}:
       False{}
 
 # A project chat's member may read the project's folder below full access without asking (`projectReadDirs()`) only
@@ -617,6 +709,38 @@ def wake_permission_hands_back(
               Bool.and(Bool.not(has_queue),
                 Bool.and(Bool.not(stopped_last), has_team))))))
 
+# Explicit reply-expectation contract (`expectReplyOutcome()` in src/server/taskGroups.ts,
+# `applyTaskOps()`): `expect-reply="yes"` applies only to a named-thread message; when adding
+# the wait edge would close a direct or transitive wait-for cycle (`closes_wait_loop`), the
+# message is delivered without opening a cyclic wait edge and flagged `ExpectReplyCycle`.
+type ExpectReplyOutcome is Data:
+  ExpectReplyIgnored{}
+  ExpectReplyCycle{}
+  ExpectReplyOpen{}
+
+def expect_reply_outcome(to_named_thread: Bool, closes_wait_loop: Bool) -> ExpectReplyOutcome:
+  match to_named_thread:
+    case False{}:
+      ExpectReplyIgnored{}
+    case True{}:
+      match closes_wait_loop:
+        case True{}:
+          ExpectReplyCycle{}
+        case False{}:
+          ExpectReplyOpen{}
+
+# Cross-thread reply-wait cycle gate (`wakeReplyCycleBlocked()` in src/server/taskGroups.ts,
+# `Orchestrator.wakeThread()`): an agent-originated wake (`by_user = False{}`) hands the chat
+# back (`handBack: 'task-reply-cycle'`) whenever any unread named message carries `replyCycle`,
+# and a newer agent `replyCycle` message arriving after an unreceipted user board message
+# (`has_newer_agent_cycle = True{}`) cannot piggyback on `by_user = True{}`.
+def wake_reply_cycle_hands_back(by_user: Bool, has_reply_cycle: Bool, has_newer_agent_cycle: Bool) -> Bool:
+  match by_user:
+    case True{}:
+      has_newer_agent_cycle
+    case False{}:
+      has_reply_cycle
+
 # The protected parent hides every goal copy from ordinary sandbox profiles. A reader's
 # sibling boundaries instead grant the uniquely numbered node that holds that run's files.
 def may_read_goal_copy(has_reader_slot: Bool, same_slot: Bool) -> Bool:
@@ -650,9 +774,12 @@ def may_set_depends(writer: DependsWriter) -> Bool:
       True{}
 
 # Mirrors `dependsProblem()`: only tasks of the same project, at most `TASK_LIMITS.dependsOn`,
-# and never a loop (the task itself, or a task depending on it, directly or not).
+# never a loop, and never targeting a requirements-clarification (`discovery`) chat.
 def depends_accepted(in_project: Bool, closes_loop: Bool, within_limit: Bool) -> Bool:
   Bool.and(in_project, Bool.and(Bool.not(closes_loop), within_limit))
+
+def depends_accepted_target(in_project: Bool, closes_loop: Bool, within_limit: Bool, target_is_discovery: Bool) -> Bool:
+  Bool.and(depends_accepted(in_project, closes_loop, within_limit), Bool.not(target_is_discovery))
 
 # Mirrors `Store.relocate()` and `Store.setTaskGroup(false)`: a dependency survives only while
 # both of its tasks stay in the project, and the project stays one.
@@ -673,6 +800,15 @@ def holds_task_message(mode: TaskReviewMode, to_user: Bool) -> Bool:
       Bool.not(to_user)
     case ReviewAuto{}:
       False{}
+
+# A discovery (requirements clarification) chat never enters task-review, so a project message
+# it emits is never held waiting for task approval (`holdsTaskMessage(..., discovery = true)`).
+def task_holds_message(mode: TaskReviewMode, to_user: Bool, discovery: Bool) -> Bool:
+  match discovery:
+    case True{}:
+      False{}
+    case False{}:
+      holds_task_message(mode, to_user)
 
 # A held message is read by no task and wakes none (`held IS NULL` in `Store.taskMessagesFor()`, `taskWaiting()`,
 # `pendingTaskWake()`) until `Store.releaseTaskMessages()` sends it out.
@@ -697,6 +833,7 @@ type RunEndStep is Data:
   StepNone{}
   StepReview{}
   StepRelease{}
+  StepUnshared{}
 
 def run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool) -> RunEndStep:
   match mode:
@@ -720,6 +857,39 @@ def run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool) -> RunE
               StepNone{}
             case False{}:
               StepRelease{}
+
+# A requirements-clarification (discovery) chat is a 1-on-1 Q&A with the lead member, never an
+# execution task waiting for approval or holding dependent tasks (`runEndStep(..., discovery = true)`).
+def task_run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool, discovery: Bool) -> RunEndStep:
+  match discovery:
+    case True{}:
+      StepNone{}
+    case False{}:
+      run_end_step(mode, settled, handed_back)
+
+# Share gate (`runEndStep(..., discovery, unsharedBlocksAuto)`): in auto mode, a settled task with
+# unshared worktree changes and waiting downstream dependents hands back (`StepUnshared{}`) rather
+# than releasing downstream tasks onto stale project files.
+def task_run_end_step_unshared(
+  mode: TaskReviewMode,
+  settled: Bool,
+  handed_back: Bool,
+  discovery: Bool,
+  unshared_blocks_auto: Bool
+) -> RunEndStep:
+  match mode settled handed_back discovery unshared_blocks_auto:
+    case _ _ _ True{} _:
+      StepNone{}
+    case _ False{} _ False{} _:
+      StepNone{}
+    case _ True{} True{} False{} _:
+      StepNone{}
+    case ReviewManual{} True{} False{} False{} _:
+      StepReview{}
+    case ReviewAuto{} True{} False{} False{} True{}:
+      StepUnshared{}
+    case ReviewAuto{} True{} False{} False{} False{}:
+      StepRelease{}
 
 def releases_dependents(step: RunEndStep) -> Bool:
   match step:
@@ -823,6 +993,107 @@ def undone_line_kept(not_taken: Bool, passed_alone: Bool) -> Bool:
 def opening_starts(waits_for_depends: Bool, by_user: Bool) -> Bool:
   Bool.or(by_user, Bool.not(waits_for_depends))
 
+# Mirrors `openingAutoGoes()`: a held opening that already failed automatic delivery is not silently
+# retried on background release ticks unless `retry_failed` (startup) or `by_user` (explicit retry/start).
+def opening_auto_starts(waits_for_depends: Bool, has_failed_error: Bool, retry_failed: Bool, by_user: Bool) -> Bool:
+  match waits_for_depends has_failed_error retry_failed by_user:
+    case _ _ _ True{}:
+      True{}
+    case True{} _ _ False{}:
+      False{}
+    case False{} False{} _ False{}:
+      True{}
+    case False{} True{} True{} False{}:
+      True{}
+    case False{} True{} False{} False{}:
+      False{}
+
+# Mirrors `jobEndChecksTask()`: a silent or stopped background job finishing re-checks `taskRunEnded()`
+# when no run is active, no remaining jobs are running for this chat, and the job end did not wake the team.
+def job_end_checks_task(replying: Bool, has_remaining_jobs: Bool, woke: Bool) -> Bool:
+  Bool.and(Bool.not(replying), Bool.and(Bool.not(has_remaining_jobs), Bool.not(woke)))
+
+# Mirrors `taskStallReason()`: classifies an idle upstream task that blocks downstream held tasks without
+# already surfacing via an existing user decision or hand-back.
+type StallKind is Data:
+  StallNone{}
+  StallError{}
+  StallStopped{}
+  StallNotStarted{}
+  StallAwaitingReply{}
+
+def task_stalled_blocker(
+  has_dependents: Bool,
+  active_or_decided: Bool,
+  last_error: Bool,
+  stopped: Bool,
+  has_agent_reply: Bool
+) -> StallKind:
+  match has_dependents active_or_decided:
+    case False{} _:
+      StallNone{}
+    case True{} True{}:
+      StallNone{}
+    case True{} False{}:
+      match last_error:
+        case True{}:
+          StallError{}
+        case False{}:
+          match stopped:
+            case True{}:
+              StallStopped{}
+            case False{}:
+              match has_agent_reply:
+                case False{}:
+                  StallNotStarted{}
+                case True{}:
+                  StallNone{}
+
+# Mirrors `taskStallReason()` with `hasAwaitingReplies`: an idle task with unanswered `expect-reply`
+# senders (or downstream held dependents) surfaces its stall reason unless active/decided; when it
+# finished cleanly without replying, it surfaces `StallAwaitingReply`.
+def task_stalled_with_replies(
+  has_dependents: Bool,
+  has_awaiting_replies: Bool,
+  active_or_decided: Bool,
+  last_error: Bool,
+  stopped: Bool,
+  has_agent_reply: Bool
+) -> StallKind:
+  match has_dependents has_awaiting_replies active_or_decided:
+    case False{} False{} _:
+      StallNone{}
+    case _ _ True{}:
+      StallNone{}
+    case True{} False{} False{}:
+      match last_error:
+        case True{}:
+          StallError{}
+        case False{}:
+          match stopped:
+            case True{}:
+              StallStopped{}
+            case False{}:
+              match has_agent_reply:
+                case False{}:
+                  StallNotStarted{}
+                case True{}:
+                  StallNone{}
+    case _ True{} False{}:
+      match last_error:
+        case True{}:
+          StallError{}
+        case False{}:
+          match stopped:
+            case True{}:
+              StallStopped{}
+            case False{}:
+              match has_agent_reply:
+                case False{}:
+                  StallNotStarted{}
+                case True{}:
+                  StallAwaitingReply{}
+
 # Walks whose result protects something (src/server/treeScan.ts: a project's secret files, `secretScan()`;
 # the team's protected paths as names, `scanGuard()`; the `.env` files `knownSecrets()` reads).
 # What a walk knows of a folder, as `Walk.mayRead()`, `Walk.begin()` and `Walk.failed()` decide it.
@@ -898,4 +1169,81 @@ def evidence_kind_eq(a: EvidenceKind, b: EvidenceKind) -> Bool:
 
 def may_set_card_evidence(actor: EvidenceActor, requested: EvidenceKind) -> Bool:
   evidence_kind_eq(requested, card_evidence_kind_for(actor))
+
+# Post-save follow-up action when saving a clarified project goal & brief from `ProjectBriefDialog`
+# (`briefSaveAction()` in src/web/briefFormat.ts): when the project already has execution tasks,
+# saving NEVER triggers a fresh initial task plan (`BriefSavePlan{}`) — it reviews & adjusts existing
+# tasks (`BriefSaveAdjust{}`) when follow-up is enabled, or saves only (`BriefSaveNone{}`).
+type BriefSaveAction is Data:
+  BriefSaveNone{}
+  BriefSavePlan{}
+  BriefSaveAdjust{}
+
+def brief_save_action(has_execution_tasks: Bool, run_follow_up: Bool) -> BriefSaveAction:
+  match has_execution_tasks run_follow_up:
+    case _ False{}:
+      BriefSaveNone{}
+    case False{} True{}:
+      BriefSavePlan{}
+    case True{} True{}:
+      BriefSaveAdjust{}
+
+def is_brief_save_plan(action: BriefSaveAction) -> Bool:
+  match action:
+    case BriefSavePlan{}:
+      True{}
+    case BriefSaveNone{}:
+      False{}
+    case BriefSaveAdjust{}:
+      False{}
+
+# Whether a conversation's member automatically tracks global `settings.lead` changes
+# (`tracksDiscoveryLead()` in src/server/projectDiscovery.ts): only a sole default lead member
+# in a discovery chat tracks `settings.lead`; a user-customized/pinned member (`LeadFollowPinned{}`),
+# any multi-member team, or any non-discovery chat is NEVER overwritten.
+type LeadFollowMode is Data:
+  LeadFollowOn{}
+  LeadFollowPinned{}
+  LeadFollowLegacy{}
+
+def discovery_lead_tracks(is_discovery: Bool, sole_member: Bool, mode: LeadFollowMode, legacy_name: Bool) -> Bool:
+  match is_discovery sole_member mode:
+    case False{} _ _:
+      False{}
+    case True{} False{} _:
+      False{}
+    case True{} True{} LeadFollowOn{}:
+      True{}
+    case True{} True{} LeadFollowPinned{}:
+      False{}
+    case True{} True{} LeadFollowLegacy{}:
+      legacy_name
+
+# Whether a cross-thread project wake propagates unattended provenance (`pendingTaskWake()` + `wakeThread()`):
+# an agent-originated wake from an unattended sender always stays unattended, and a newer unattended agent
+# message sent after an unreceipted user board message cannot piggyback into an interactive wake.
+def wake_propagates_unattended(by_user: Bool, sender_unattended: Bool, newer_agent_unattended: Bool) -> Bool:
+  match by_user:
+    case False{}:
+      sender_unattended
+    case True{}:
+      newer_agent_unattended
+
+# Permission stamped onto `task_messages.from_permission` by `applyTaskOps()` / `shareWork()`:
+# uses the sender turn's clamped effective permission, never unclamped `Full{}` in an unattended run.
+def wake_stamped_permission(member_perm: P.Permission, sender_unattended: Bool, edit_allowed: Bool) -> P.Permission:
+  P.unattended_turn_permission(member_perm, sender_unattended, edit_allowed)
+
+# Whether opening a user-approved project plan/adjustment chat (`openPlannedChat()`) runs unattended
+# (`projectOpeningUnattended()` in src/shared/types.ts): FALSE whenever started directly by the user
+# (`by_user == True{}`, e.g. Start now) or when no upstream dependency ran unattended; TRUE whenever
+# released automatically (`by_user == False{}`) with durable unattended taint from any upstream dependency
+# (`any_dep_unattended == True{}`), including multi-dependency fan-in and startup retries.
+def project_opening_unattended(by_user: Bool, any_dep_unattended: Bool) -> Bool:
+  match by_user:
+    case True{}:
+      False{}
+    case False{}:
+      any_dep_unattended
+
 

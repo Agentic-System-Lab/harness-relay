@@ -225,13 +225,15 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                 <p className="warn-line">{engine.problem ?? engine.installerNote}</p>
               ) : status.provided ? (
                 <span className="muted small">{t.voice.notIncluded}</span>
-              ) : (
+              ) : engine.installer === 'homebrew' ? (
+                <span className="muted small">{t.voice.engineMissingHomebrew}</span>
+              ) : engine.installer === 'download' ? (
                 <span className="muted small">
-                  {engine.installer === 'homebrew'
-                    ? t.voice.engineMissingHomebrew
+                  {engine.accel === 'metal'
+                    ? t.voice.engineMissingDownloadMetal(formatBytes(engine.downloadSize ?? 0))
                     : t.voice.engineMissingDownload(formatBytes(engine.downloadSize ?? 0))}
                 </span>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -341,7 +343,7 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
       </div>
 
       {status.diarization && diarizationOffers && (
-        <div className="voice-row">
+        <div className="voice-row" id="settings-voice-diarization">
           <span className="voice-label">{t.voice.diarization.label}</span>
           <div className="voice-value">
             <p className="muted small">{t.voice.diarization.hint}</p>

@@ -97,19 +97,19 @@ describe('a template the lead agent drafts', () => {
   });
 
   it("takes a new template's starting members on every CLI ready here, more than a team may have, and keeps the team within the limit", async () => {
-    const twelve = Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, name: `Member${i}`, provider: 'claude', role: '' }));
+    const eleven = Array.from({ length: 11 }, (_, i) => ({ id: `m${i}`, name: `Member${i}`, provider: 'claude', role: '' }));
     fake.draftReply = json({
       name: 'Big',
-      agents: twelve.map((a) => ({ name: a.name, provider: 'claude', role: 'Do it.' })),
+      agents: eleven.map((a) => ({ name: a.name, provider: 'claude', role: 'Do it.' })),
       reason: 'ok',
     });
-    const r = await orchestrator.drafts.template({ request: 'a team', ...blank, agents: twelve });
+    const r = await orchestrator.drafts.template({ request: 'a team', ...blank, agents: eleven });
     expect(r.agents).toHaveLength(8);
     await expect(
       orchestrator.drafts.template({
         request: 'a team',
         ...blank,
-        agents: [...twelve, { id: 'x', name: 'X', provider: 'claude', role: '' }],
+        agents: [...eleven, { id: 'x', name: 'X', provider: 'claude', role: '' }],
       }),
     ).rejects.toMatchObject({
       status: 400,

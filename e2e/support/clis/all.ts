@@ -8,7 +8,6 @@ import { claude } from './claude';
 import { cline } from './cline';
 import { codex } from './codex';
 import { copilot } from './copilot';
-import { cursor } from './cursor';
 import { goose } from './goose';
 import { grok } from './grok';
 import { muse } from './muse';
@@ -23,7 +22,6 @@ export const FACTS: Record<Provider, CliFacts> = {
   claude,
   codex,
   grok,
-  cursor,
   antigravity,
   copilot,
   muse,

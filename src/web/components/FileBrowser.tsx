@@ -30,8 +30,9 @@ import {
   type CopyPlace,
   type FileTouch,
 } from '../files';
+import { delimitedDelimiter, delimitedShowsSourceToggle, delimitedViewMode, readDelimited } from '../delimited';
 import { readNotebook } from '../notebook';
-import { PROVIDER_COLOR, formatBytes, relativeTime } from '../util';
+import { providerColor, formatBytes, relativeTime } from '../util';
 import { CopyButton } from './CopyButton';
 import { DiscardConfirm } from './DiscardConfirm';
 import { FileEditor, useFolderWrites } from './FileEditing';
@@ -46,6 +47,7 @@ import {
   PreviewIcon,
   TrashIcon,
 } from './icons';
+import { DelimitedPreview } from './DelimitedPreview';
 import { NotebookPreview } from './NotebookPreview';
 import { useAfter } from './useAfter';
 import { useDialog } from './useDialog';
@@ -64,7 +66,7 @@ export function FileBrowser({
 }: {
   conv: Conversation;
   onClose: () => void;
-  /** Absent where there is no chat to preview an app in (a project's board). */
+  /** Opens an app preview for an HTML page, folder, or project recipe (chat and project board). */
   onPreview?: (target: PreviewSelection) => void;
 }) {
   const t = useT();
@@ -456,7 +458,7 @@ export function FileBrowser({
                               <span className="file-sub" id={subId}>
                                 <i
                                   className="file-sub-dot"
-                                  style={{ background: touch.provider ? PROVIDER_COLOR[touch.provider] : undefined }}
+                                  style={{ background: touch.provider ? providerColor(touch.provider) : undefined }}
                                 />
                                 {(e.kind === 'dir' ? t.files.changedInside : t.files.changedBy)(touch.name, relativeTime(touch.at, t))}
                               </span>
@@ -737,6 +739,12 @@ function Preview({
 
   const notebookText = /\.ipynb$/i.test(name) && preview?.kind === 'text' && !preview.truncated ? preview.text : undefined;
   const notebook = useMemo(() => (notebookText ? readNotebook(notebookText) : null), [notebookText]);
+  const delimiter = delimitedDelimiter(name);
+  const delimitedText = delimiter && preview?.kind === 'text' && preview.text ? preview.text : undefined;
+  const delimited = useMemo(
+    () => (delimitedText && delimiter ? readDelimited(delimitedText, delimiter, { truncated: Boolean(preview?.truncated) }) : null),
+    [delimitedText, delimiter, preview?.truncated],
+  );
 
   const load = useCallback(() => {
     setError('');
@@ -759,6 +767,16 @@ function Preview({
   /** Editing, while the file can still be edited (not once a reload found it too large or gone). */
   const inEditor = editing && editable;
   const showNotebook = notebook && !source && !inEditor;
+  const delimitedInput = {
+    isDelimited: Boolean(delimiter),
+    isText: preview?.kind === 'text',
+    isEmpty: !preview?.text?.trim(),
+    parsed: Boolean(delimited),
+    showSource: source,
+    editing: inEditor,
+  };
+  const delimitedView = delimitedViewMode(delimitedInput);
+  const showDelimited = delimitedView === 'table' && delimited !== null;
   // A file just made opens in the editor, once.
   const started = useRef(false);
   useEffect(() => {
@@ -788,7 +806,8 @@ function Preview({
   // A text file read whole and without loss, as it came (files.ts): none for media, what cannot be shown,
   // an empty, truncated or not UTF-8 file, a PDF, after a failed reload, or while editing.
   const copyable = copyableText(preview, { editing: inEditor, pdf: isPdf, failed: Boolean(error) });
-  const sourceToggle = !inEditor && preview?.kind === 'text' && Boolean(isMarkdown(name) || notebook);
+  const sourceToggle =
+    !inEditor && preview?.kind === 'text' && Boolean(isMarkdown(name) || notebook || delimitedShowsSourceToggle(delimitedInput));
   // Named, an icon, or under ⋯: whatever keeps the actions on one line.
   const head = useRef<HTMLDivElement>(null);
   const actions = useRef<HTMLDivElement>(null);
@@ -818,9 +837,11 @@ function Preview({
                   : ''
                 : showNotebook
                   ? ` · ${t.files.cells(notebook.cells.length)}`
-                  : preview.kind === 'text' && preview.text
-                    ? ` · ${t.files.lines(lineCount(preview.text))}`
-                    : ''}{' '}
+                  : showDelimited
+                    ? ` · ${t.files.tableShape(delimited.rows.length, delimited.headers.length, Boolean(preview.truncated))}`
+                    : preview.kind === 'text' && preview.text
+                      ? ` · ${t.files.lines(lineCount(preview.text))}`
+                      : ''}{' '}
               · {relativeTime(preview.mtime, t)}
             </span>
           )}
@@ -923,9 +944,15 @@ function Preview({
         <MediaPreview key={`${raw}:${preview.mtime}`} video={preview.kind === 'video'} src={raw} name={name} download={download} />
       ) : showNotebook ? (
         <NotebookPreview key={`${preview.size}:${preview.mtime}`} notebook={notebook} />
+      ) : showDelimited ? (
+        <>
+          {preview.truncated && <p className="warn-line small">{t.files.truncatedText(formatBytes(FILE_LIMITS.maxPreviewBytes))}</p>}
+          <DelimitedPreview key={`${preview.size}:${preview.mtime}:${preview.version ?? ''}`} table={delimited} name={name} />
+        </>
       ) : (
         <>
           {notebookText && !notebook && <p className="warn-line small">{t.files.notebookUnreadable}</p>}
+          {delimitedView === 'unreadable' && <p className="warn-line small">{t.files.tableUnreadable}</p>}
           <TextContent name={name} preview={preview} source={source} download={download} />
         </>
       )}

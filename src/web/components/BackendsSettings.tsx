@@ -6,7 +6,16 @@ import {
   type ApiBackend,
   type ModelBackendsView,
   type ModelEndpointView,
+  type OllamaStatusView,
 } from '../../shared/types';
+import {
+  estimateMemoryFromModelName,
+  evaluateMemoryFit,
+  formatMemoryBytes,
+  ollamaDisconnectAllowed,
+  sameOllamaModel,
+  validOllamaModelName,
+} from '../../shared/ollama';
 import { api, ApiError } from '../api';
 import {
   endpointDraft,
@@ -62,12 +71,14 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
   };
 
   const b = t.settings.backends;
+  const [ollamaOpen, setOllamaOpen] = useState(false);
+  const endpointsSig = view ? view.endpoints.map((e) => `${e.id}:${e.baseUrl}:${e.models.join(',')}`).join('|') : '';
   const firstStorage = view?.apis[0]?.keyStorage;
   const sharedStorage = view?.apis.every((a) => a.keyStorage === firstStorage) && firstStorage;
   return (
     <section className="card" id={sectionId('backends')}>
       <SectionTitle section="backends">{b.title}</SectionTitle>
-      <details className="sub model-connection backend-keys">
+      <details className="sub model-connection backend-keys" id="settings-backends-keys">
         <summary aria-labelledby="model-keys-title" aria-describedby="model-keys-access">
           <span className="connection-title" id="model-keys-title">
             {b.providerKeys}
@@ -90,7 +101,32 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
           {sharedStorage && <p className="muted small">{t.settings.keyStorage(t.settings.keyStorageName[sharedStorage])}</p>}
         </div>
       </details>
-      <details className="sub model-connection backend-endpoints">
+      <details
+        className="sub model-connection backend-ollama"
+        id="settings-backends-ollama"
+        onToggle={(e) => setOllamaOpen(e.currentTarget.open)}
+      >
+        <summary aria-labelledby="model-ollama-title" aria-describedby="model-ollama-access">
+          <span className="connection-title" id="model-ollama-title">
+            {b.ollama.title}
+          </span>
+          <span id="model-ollama-access" className="connection-access muted small">
+            {b.ollama.access}
+          </span>
+        </summary>
+        <div className="sub-body">
+          <OllamaSection
+            open={ollamaOpen}
+            endpointsSig={endpointsSig}
+            onBackendsChanged={(next) => {
+              if (next) setView(next);
+              else void api.backends().then(setView, () => undefined);
+              onChanged();
+            }}
+          />
+        </div>
+      </details>
+      <details className="sub model-connection backend-endpoints" id="settings-backends-endpoints">
         <summary aria-labelledby="model-endpoint-title" aria-describedby="model-endpoint-access">
           <span className="connection-title" id="model-endpoint-title">
             {b.endpoints}
@@ -130,6 +166,418 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
         </p>
       )}
     </section>
+  );
+}
+
+function OllamaSection({
+  open,
+  endpointsSig,
+  onBackendsChanged,
+}: {
+  open: boolean;
+  endpointsSig: string;
+  onBackendsChanged: (next?: ModelBackendsView) => void;
+}) {
+  const t = useT();
+  const o = t.settings.backends.ollama;
+  const [status, setStatus] = useState<OllamaStatusView | null>(null);
+  const [note, setNote] = useState<Note>({ text: '' });
+  const [customModel, setCustomModel] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const wasBusy = useRef(false);
+  const mounted = useRef(true);
+  const loadGen = useRef(0);
+  const onBackendsChangedRef = useRef(onBackendsChanged);
+  onBackendsChangedRef.current = onBackendsChanged;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const load = async () => {
+    const gen = ++loadGen.current;
+    try {
+      const next = await api.ollamaStatus();
+      if (!mounted.current || gen !== loadGen.current) return undefined;
+      setStatus(next);
+      return next;
+    } catch (e) {
+      if (!mounted.current || gen !== loadGen.current) return undefined;
+      setNote({ text: (e as Error).message, error: true });
+      return undefined;
+    }
+  };
+
+  // Lazy-load when the disclosure opens, and re-sync if Custom endpoints changed below.
+  useEffect(() => {
+    if (!open) return;
+    void load();
+  }, [open, endpointsSig]);
+
+  const op = status?.operation.op ?? 'idle';
+  const busy = op !== 'idle' || submitting;
+
+  // Chained polling while an install, model preparation, or uninstall is in flight (never overlaps).
+  useEffect(() => {
+    if (op === 'idle') {
+      if (wasBusy.current) {
+        wasBusy.current = false;
+        onBackendsChangedRef.current();
+      }
+      return;
+    }
+    wasBusy.current = true;
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      const gen = ++loadGen.current;
+      try {
+        const next = await api.ollamaStatus();
+        if (cancelled || !mounted.current || gen !== loadGen.current) return;
+        setStatus(next);
+        if (next.operation.op === 'idle') {
+          wasBusy.current = false;
+          onBackendsChangedRef.current();
+          return;
+        }
+      } catch {
+        // transient poll error; try again on next tick
+      }
+      if (!cancelled && mounted.current) {
+        timer = window.setTimeout(() => void tick(), 600);
+      }
+    };
+    timer = window.setTimeout(() => void tick(), 600);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [op]);
+
+  const runInstall = async () => {
+    setSubmitting(true);
+    setNote({ text: '' });
+    try {
+      const next = await api.installOllama();
+      setStatus(next);
+      if (next.operation.op === 'idle') onBackendsChangedRef.current();
+    } catch (e) {
+      setNote({ text: (e as Error).message, error: true });
+      void load();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const runUninstall = async () => {
+    if (!window.confirm(o.confirmRemove)) return;
+    setSubmitting(true);
+    setNote({ text: '' });
+    try {
+      const res = await api.uninstallOllama();
+      setStatus(res.ollama);
+      onBackendsChangedRef.current(res.backends);
+    } catch (e) {
+      setNote({ text: (e as Error).message, error: true });
+      void load();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const runConnect = async (model: string) => {
+    const trimmed = model.trim();
+    if (!trimmed) return;
+    setSubmitting(true);
+    setNote({ text: '' });
+    try {
+      const next = await api.connectOllamaModel(trimmed);
+      setStatus(next);
+      if (trimmed === customModel.trim()) setCustomModel('');
+      if (next.operation.op === 'idle') onBackendsChangedRef.current();
+    } catch (e) {
+      setNote({ text: (e as Error).message, error: true });
+      void load();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const runDisconnect = async (model: string) => {
+    if (!window.confirm(o.confirmDisconnect(model))) return;
+    setSubmitting(true);
+    setNote({ text: '' });
+    try {
+      const res = await api.disconnectOllamaModel(model);
+      setStatus(res.ollama);
+      onBackendsChangedRef.current(res.backends);
+    } catch (e) {
+      setNote({ text: (e as Error).message, error: true });
+      void load();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const runCancel = async () => {
+    setSubmitting(true);
+    try {
+      setStatus(await api.cancelOllama());
+    } catch (e) {
+      setNote({ text: (e as Error).message, error: true });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!status) {
+    return (
+      <div className="ollama-section">
+        {note.text ? (
+          <p role="alert" className="error-line">
+            {note.text}
+          </p>
+        ) : (
+          <Loading label={t.settings.checking} />
+        )}
+      </div>
+    );
+  }
+
+  const { runtime, memory, connectedModels, localModels, presets, operation } = status;
+  const runtimeLabel =
+    runtime.source === 'none'
+      ? o.notInstalled
+      : runtime.source === 'managed'
+        ? runtime.running
+          ? o.managedRunning(runtime.version)
+          : o.managedStopped(runtime.version)
+        : runtime.running
+          ? o.systemRunning(runtime.version)
+          : o.systemStopped(runtime.version);
+
+  const unconnectedLocal = localModels.filter((m) => !m.connected && !presets.some((p) => sameOllamaModel(p.id, m.name)));
+  const trimmedCustom = customModel.trim();
+  const customValid = !trimmedCustom || validOllamaModelName(trimmedCustom);
+  const customEstimated = trimmedCustom && customValid ? estimateMemoryFromModelName(trimmedCustom) : undefined;
+  const customFit = customEstimated !== undefined ? evaluateMemoryFit(customEstimated, memory.effectiveBudgetBytes) : 'unknown';
+
+  return (
+    <div className="ollama-section">
+      <p className="muted small">{o.hint}</p>
+
+      <div className="ollama-status-bar">
+        <div className="ollama-status-head">
+          <span className="ollama-runtime-badge">
+            <span className={`ollama-dot ${runtime.source === 'none' ? '' : runtime.running ? 'ok' : 'warn'}`} aria-hidden="true" />
+            <span>{runtimeLabel}</span>
+          </span>
+          <div className="button-row">
+            {runtime.source === 'none' && (
+              <button type="button" className="primary" disabled={busy || !runtime.canInstall} onClick={() => void runInstall()}>
+                {op === 'installing' ? o.installing : o.installButton}
+              </button>
+            )}
+            {runtime.managedInstalled && (
+              <button type="button" className="ghost" disabled={busy} onClick={() => void runUninstall()}>
+                {op === 'uninstalling' ? o.removing : o.removeButton}
+              </button>
+            )}
+            <button type="button" className="ghost" disabled={busy} onClick={() => void load()}>
+              {o.refresh}
+            </button>
+          </div>
+        </div>
+        <p className="muted small">{o.memorySummary(memory.label, formatMemoryBytes(memory.effectiveBudgetBytes))}</p>
+        {runtime.source === 'none' && <p className="muted small">{runtime.canInstall ? o.installHint : o.installUnsupported}</p>}
+        {runtime.source === 'system' && !runtime.managedInstalled && <p className="muted small">{o.systemManagedNote}</p>}
+      </div>
+
+      {op !== 'idle' && (
+        <div className="ollama-progress" role="status" aria-live="polite">
+          <div className="ollama-progress-head">
+            <span>
+              {operation.stage ? `${o.stage[operation.stage]} · ` : ''}
+              {operation.message || (op === 'installing' ? o.installing : op === 'uninstalling' ? o.removing : o.preparing)}
+            </span>
+            {(op === 'installing' || op === 'preparing') && (
+              <button type="button" className="ghost small-button" disabled={submitting} onClick={() => void runCancel()}>
+                {o.cancel}
+              </button>
+            )}
+          </div>
+          {typeof operation.progress === 'number' && <progress className="ollama-progress-bar" value={operation.progress} max={100} />}
+          {op === 'preparing' && <p className="muted small">{o.singleFlightHint}</p>}
+        </div>
+      )}
+
+      {note.text ? (
+        <p role={note.error ? 'alert' : 'status'} className={note.error ? 'error-line' : 'muted small'}>
+          {note.text}
+        </p>
+      ) : op === 'idle' && operation.error ? (
+        <p role="alert" className="error-line">
+          {operation.error}
+        </p>
+      ) : op === 'idle' && operation.message ? (
+        <p role="status" className="muted small">
+          {operation.message}
+        </p>
+      ) : null}
+
+      {connectedModels.length > 0 ? (
+        <fieldset className="ollama-group">
+          <legend>{o.connectedTitle(connectedModels.length)}</legend>
+          <ul className="ollama-model-list">
+            {connectedModels.map((m) => {
+              const canDisconnect = !submitting && ollamaDisconnectAllowed(op, operation.model, m.name);
+              return (
+                <li key={m.name} className="ollama-model-row">
+                  <div className="ollama-model-info">
+                    <div className="ollama-model-name">
+                      <code>
+                        {runtime.endpointId}/{m.name}
+                      </code>
+                      {m.warmupMs !== undefined && <span className="ollama-pill connected">{o.warmedUp(m.warmupMs)}</span>}
+                    </div>
+                    <div className="ollama-model-meta muted small">
+                      {m.sizeBytes ? <span>{o.diskSize(formatMemoryBytes(m.sizeBytes))}</span> : null}
+                      {m.contextWindow ? <span>{o.contextTokens(tokenCount(m.contextWindow))}</span> : null}
+                    </div>
+                  </div>
+                  <div className="ollama-model-action">
+                    <button type="button" className="ghost" disabled={!canDisconnect} onClick={() => void runDisconnect(m.name)}>
+                      {o.disconnect}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </fieldset>
+      ) : runtime.source !== 'none' ? (
+        <p className="muted small">{o.noConnected}</p>
+      ) : null}
+
+      {runtime.source !== 'none' && (
+        <>
+          {unconnectedLocal.length > 0 && (
+            <fieldset className="ollama-group">
+              <legend>{o.localModelsTitle}</legend>
+              <ul className="ollama-model-list">
+                {unconnectedLocal.map((m) => {
+                  const isPreparingThis = op === 'preparing' && operation.model && sameOllamaModel(operation.model, m.name);
+                  return (
+                    <li key={m.name} className="ollama-model-row">
+                      <div className="ollama-model-info">
+                        <div className="ollama-model-name">
+                          <code>{m.name}</code>
+                          <span className={`ollama-fit ${m.fit}`}>{o.fit[m.fit]}</span>
+                        </div>
+                        <div className="ollama-model-meta muted small">
+                          <span>{o.diskSize(formatMemoryBytes(m.sizeBytes))}</span>
+                          <span>{o.needMemory(formatMemoryBytes(m.requiredMemoryBytes))}</span>
+                          {m.parameterSize ? <span>{m.parameterSize}</span> : null}
+                        </div>
+                      </div>
+                      <div className="ollama-model-action">
+                        <button
+                          type="button"
+                          className="ghost"
+                          disabled={busy || m.fit === 'insufficient'}
+                          onClick={() => void runConnect(m.name)}
+                        >
+                          {isPreparingThis ? o.preparing : o.connect}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </fieldset>
+          )}
+
+          <fieldset className="ollama-group">
+            <legend>{o.presetsTitle}</legend>
+            <ul className="ollama-model-list">
+              {presets.map((p) => {
+                const isPreparingThis = op === 'preparing' && operation.model && sameOllamaModel(operation.model, p.id);
+                return (
+                  <li key={p.id} className="ollama-model-row">
+                    <div className="ollama-model-info">
+                      <div className="ollama-model-name">
+                        <span>{p.name}</span>
+                        <code>{p.id}</code>
+                        <span className={`ollama-fit ${p.fit}`}>{o.fit[p.fit]}</span>
+                        {p.downloaded && !p.connected && <span className="ollama-pill">{o.downloaded}</span>}
+                      </div>
+                      <div className="ollama-model-meta muted small">
+                        <span>{p.params}</span>
+                        <span>{o.diskSize(formatMemoryBytes(p.diskBytes))}</span>
+                        <span>{o.needMemory(formatMemoryBytes(p.minMemoryBytes))}</span>
+                      </div>
+                    </div>
+                    <div className="ollama-model-action">
+                      {p.connected ? (
+                        <span className="ollama-pill connected">{o.connected}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ghost"
+                          disabled={busy || p.fit === 'insufficient'}
+                          onClick={() => void runConnect(p.id)}
+                        >
+                          {isPreparingThis ? o.preparing : o.connect}
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </fieldset>
+
+          <fieldset className="ollama-group">
+            <legend>{o.customTitle}</legend>
+            <div className="input-row">
+              <input
+                type="text"
+                value={customModel}
+                placeholder={o.customPlaceholder}
+                spellCheck={false}
+                autoComplete="off"
+                aria-label={o.customTitle}
+                disabled={busy}
+                onChange={(e) => setCustomModel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && trimmedCustom && customValid && customFit !== 'insufficient' && !busy) {
+                    e.preventDefault();
+                    void runConnect(trimmedCustom);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || !trimmedCustom || !customValid || customFit === 'insufficient'}
+                onClick={() => void runConnect(trimmedCustom)}
+              >
+                {o.connect}
+              </button>
+            </div>
+            {trimmedCustom && !customValid && <p className="warn-line">{o.customInvalid}</p>}
+            {trimmedCustom && customValid && customFit === 'insufficient' && customEstimated !== undefined && (
+              <p className="warn-line">
+                {o.customMemoryWarn(formatMemoryBytes(customEstimated), formatMemoryBytes(memory.effectiveBudgetBytes))}
+              </p>
+            )}
+          </fieldset>
+        </>
+      )}
+    </div>
   );
 }
 

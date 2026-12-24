@@ -11,7 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   NOTES_SOURCES,
@@ -25,20 +26,56 @@ import { parseArgs } from '../scripts/cli-check/args';
 import { cloudVar, envKeysOf, keptByOpenAgents, piEnvKeysFile } from '../scripts/cli-check/envKeys';
 import {
   SEEN_POLICY,
+  MACOS_CHECK_CLIS,
   ciMatrix,
+  ciToolMatrix,
   commentIsWorthy,
   fenced,
+  findToolIssue,
   hasReadableNotes,
+  macosMatrix,
+  parseReportMarker,
   postReports,
+  postToolReports,
   previousSeenRun,
   readSeen,
   reportComment,
   reportIsWorthy,
   reportMarker,
   seenText,
+  toolReportComment,
+  toolReportMarker,
   triageReport,
   type Report,
+  type ToolReport,
 } from '../scripts/cli-check/ci';
+import {
+  PINNED_TOOLS,
+  PINNED_TOOL_SPECS,
+  compareToolVersions,
+  keepToolIssue,
+  parseToolMarker,
+  pinnedToolApiUrl,
+  pinnedToolLine,
+  pinnedToolRow,
+  pinnedToolStatus,
+  planToolIssue,
+  readPinnedRelease,
+  toolIssueTitle,
+  toolMarker,
+  type PinnedToolRow,
+} from '../scripts/cli-check/tools';
+import {
+  TOOL_CONTRACTS,
+  checkedToolVersion,
+  evaluateToolContract,
+  formatToolProbeReport,
+  obtainTool,
+  probeOllamaServer,
+  readRecordedTool,
+  toolArtifactFor,
+  toolFlagsOf,
+} from '../scripts/cli-check/toolProbe';
 import { MUSE_BUILDS, artifactFor, manifestDownload, obtain, thisSystem } from '../scripts/cli-check/obtain';
 import { jobsIn } from './workflow-steps';
 import {
@@ -58,6 +95,23 @@ import {
 } from '../scripts/cli-check/cua';
 import { keepIssues, runGh } from '../scripts/cli-check/issues';
 import { CUA_SIZES, CUA_SUMS, CUA_TARGETS, CUA_VERSION } from '../src/server/computer/release';
+import {
+  OLLAMA_LATEST_RELEASE,
+  keepOllamaIssue,
+  ollamaIssueBody,
+  ollamaIssueTitle,
+  ollamaLine,
+  ollamaMarker,
+  ollamaRow,
+  ollamaStatus,
+  ollamaTables,
+  parseOllamaChecksums,
+  parseOllamaMarker,
+  planOllamaIssue,
+  readOllamaRelease,
+  type OllamaRow,
+} from '../scripts/cli-check/ollama';
+import { OLLAMA_ASSETS, OLLAMA_ASSET_TARGETS, OLLAMA_VERSION } from '../src/server/ollama';
 import { LIVE_CLOUD_CLIS, LIVE_ENDPOINT_CLIS, NO_SHAPES, SHAPES_DIR, liveCommands, verdict } from '../scripts/cli-check/layers';
 import {
   MUSE_MODEL,
@@ -110,7 +164,7 @@ import {
 } from '../scripts/cli-check/versions';
 import { CLI_RECIPES } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { PROVIDERS, isOpenProvider, type Provider } from '../src/shared/types';
+import { PROVIDERS, isOpenProvider, type BuiltinProvider as Provider } from '../src/shared/types';
 
 const root = join(import.meta.dirname, '..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
@@ -151,7 +205,6 @@ describe('the versions checked (src/shared/cliVersions.ts)', () => {
       claude: 'claude',
       codex: 'codex',
       grok: 'grok',
-      cursor: 'cursor-agent',
       antigravity: 'agy',
       copilot: 'copilot',
       muse: 'muse',
@@ -173,7 +226,7 @@ describe('the versions checked (src/shared/cliVersions.ts)', () => {
   });
 
   it('is the version each saved shape was recorded with, and every CLI has them but those that say why not', () => {
-    expect(Object.keys(NO_SHAPES)).toEqual(['antigravity']);
+    expect(Object.keys(NO_SHAPES)).toEqual([]);
     for (const p of PROVIDERS) {
       const layers = NO_SHAPES[p] ? [] : NO_RUN[p] ? ['probe'] : ['probe', 'run'];
       for (const layer of layers) {
@@ -211,8 +264,6 @@ describe('layer 1: the newest versions', () => {
     expect(latestFrom(VERSION_SOURCES.goose, JSON.stringify({ tag_name: 'v1.60.1', prerelease: false }))).toBe('1.60.1');
     expect(latestFrom(VERSION_SOURCES.goose, JSON.stringify({ tag_name: 'v1.61.0', prerelease: true }))).toBeUndefined();
     expect(latestFrom(VERSION_SOURCES.grok, '1.0.88\n')).toBe('1.0.88');
-    const cursorScript = 'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.11.17-f532c45/${OS}/${ARCH}/agent-cli-package.tar.gz"';
-    expect(latestFrom(VERSION_SOURCES.cursor, cursorScript)).toBe('2026.11.17-f532c45');
     expect(latestFrom(VERSION_SOURCES.antigravity, JSON.stringify({ version: '1.5.10', url: 'https://x', sha512: 'f1' }))).toBe('1.5.10');
     expect(latestFrom(VERSION_SOURCES.muse, JSON.stringify({ channel: 'muse-stable', version: '1.4.23-R8977.1' }))).toBe('1.4.23-R8977.1');
     expect(latestFrom(VERSION_SOURCES.claude, 'not json')).toBeUndefined();
@@ -239,7 +290,7 @@ describe('layer 1: the newest versions', () => {
   it("writes versions as Harness Relay does: no leading v, Muse Code's without its build", () => {
     expect(normalizeVersion('goose', 'v1.60.1')).toBe('1.60.1');
     expect(normalizeVersion('muse', '1.4.23-R8977.1')).toBe('1.4.23');
-    expect(normalizeVersion('cursor', '2026.11.17-f532c45')).toBe('2026.11.17-f532c45');
+    expect(normalizeVersion('grok', '1.0.88')).toBe('1.0.88');
   });
 
   it('compares versions part by part, as numbers', () => {
@@ -255,12 +306,12 @@ describe('layer 1: the newest versions', () => {
     expect(versionStatus('claude', '2.1.332', '2.1.332')).toBe('current');
     expect(versionStatus('muse', '1.4.18', '1.4.18-R8587.1')).toBe('current');
     expect(versionStatus('claude', '2.1.340', '2.1.337')).toBe('ahead');
-    // Another build of the same day: neither is known to be newer, so it is checked.
-    expect(versionStatus('cursor', '2026.11.11-043ef28', '2026.11.11-ffffff0')).toBe('behind');
+    // Another build of the same numbers: neither is known to be newer, so it is checked.
+    expect(versionStatus('grok', '2026.11.11-043ef28', '2026.11.11-ffffff0')).toBe('behind');
     // Whatever the hashes' letters or digits: one that sorts before, or is all digits, is not "ahead".
-    expect(versionStatus('cursor', '2026.11.11-ffffff0', '2026.11.11-043ef28')).toBe('behind');
-    expect(versionStatus('cursor', '2026.11.11-043ef28', '2026.11.11-0412345')).toBe('behind');
-    expect(versionStatus('cursor', '2026.11.17-f532c45', '2026.11.11-043ef28')).toBe('ahead');
+    expect(versionStatus('grok', '2026.11.11-ffffff0', '2026.11.11-043ef28')).toBe('behind');
+    expect(versionStatus('grok', '2026.11.11-043ef28', '2026.11.11-0412345')).toBe('behind');
+    expect(versionStatus('grok', '2026.11.17-f532c45', '2026.11.11-043ef28')).toBe('ahead');
     expect(versionStatus('claude', '2.1.332', undefined)).toBe('unknown');
     expect(versionCore('2026.11.17-f532c45')).toBe('2026.11.17');
   });
@@ -346,11 +397,11 @@ describe("layer 1: the CLI versions workflow's issues", () => {
 
   it('changes nothing when a source names an older version again than the issue told of (a CDN still serving the one before)', () => {
     // Older than the issue's, still newer than the version checked: no update to the older one.
-    expect(planIssues([behind('cursor', '2026.11.15-aaaaaaa')], [issue(5, 'cursor', '2026.11.17-f532c45')])).toEqual([]);
+    expect(planIssues([behind('grok', '999.0.1')], [issue(5, 'grok', '999.0.2')])).toEqual([]);
     // Back to the version checked: not closed, since the version checked has not caught up with the issue's.
-    const current = row('cursor', CHECKED_VERSIONS.cursor);
+    const current = row('grok', CHECKED_VERSIONS.grok);
     expect(current.status).toBe('current');
-    expect(planIssues([current], [issue(5, 'cursor', '2026.11.17-f532c45')])).toEqual([]);
+    expect(planIssues([current], [issue(5, 'grok', '999.0.2')])).toEqual([]);
   });
 
   it('closes it once the version checked caught up with the one it told of, or went past it', () => {
@@ -363,12 +414,13 @@ describe("layer 1: the CLI versions workflow's issues", () => {
   });
 
   it('closes a second one for the same CLI, and touches only the issues of the CLIs it read', () => {
-    const actions = planIssues([behind('codex', '0.170.0')], [issue(9, 'codex', '0.170.0'), issue(12, 'codex', '0.170.0')]);
+    const codexNew = past('codex');
+    const actions = planIssues([behind('codex', codexNew)], [issue(9, 'codex', codexNew), issue(12, 'codex', codexNew)]);
     expect(actions).toEqual([expect.objectContaining({ kind: 'close', number: 12, comment: 'Kept in #9.' })]);
     // Several CLIs at once: each one's own issues only.
     const many = planIssues(
-      [row('claude', '2.1.337', '2.1.337'), behind('codex', '0.170.0')],
-      [issue(7, 'claude', '2.1.337'), issue(9, 'codex', '0.170.0'), issue(11, 'copilot', '1.0.113')],
+      [row('claude', '2.1.337', '2.1.337'), behind('codex', codexNew)],
+      [issue(7, 'claude', '2.1.337'), issue(9, 'codex', codexNew), issue(11, 'copilot', '1.0.113')],
     );
     expect(many).toEqual([expect.objectContaining({ kind: 'close', provider: 'claude', number: 7 })]);
   });
@@ -380,13 +432,15 @@ describe("layer 1: the CLI versions workflow's issues", () => {
 
   it('keeps them through gh: the label, then the open issues, then each action, bodies on stdin', async () => {
     const calls: { args: string[]; stdin?: string }[] = [];
-    const open = [issue(7, 'claude', NEW), issue(9, 'codex', '0.169.0'), issue(11, 'cline', '3.0.75')];
+    const codexNew = past('codex', 1);
+    const codexNewer = past('codex', 2);
+    const open = [issue(7, 'claude', NEW), issue(9, 'codex', codexNew), issue(11, 'cline', '3.0.75')];
     // Cline's version checked caught up with the one its issue told of.
     const gh = async (args: string[], stdin?: string) => {
       calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
       return args[0] === 'issue' && args[1] === 'list' ? JSON.stringify(open) : '';
     };
-    const rows = [behind('claude', NEWER), behind('codex', '0.170.0'), row('cline', '3.0.75', '3.0.75'), behind('pi', PI_NEW)];
+    const rows = [behind('claude', NEWER), behind('codex', codexNewer), row('cline', '3.0.75', '3.0.75'), behind('pi', PI_NEW)];
     const lines = await keepIssues(rows, false, gh);
     expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual([
       'label create',
@@ -398,7 +452,7 @@ describe("layer 1: the CLI versions workflow's issues", () => {
       'issue close',
     ]);
     expect(calls[0]!.args).toContain('--force');
-    expect(calls[0]!.args).toContain('A new CLI version to review (readable release notes or Linux check issue), or a Cua release');
+    expect(calls[0]!.args).toContain('A new CLI version to review (readable release notes or Linux check issue), or a Cua/Ollama release');
     expect(calls[2]!.args).toEqual(['issue', 'edit', '7', '--title', expect.stringContaining(NEWER), '--body-file', '-']);
     expect(parseMarker(calls[2]!.stdin!)?.latest).toBe(NEWER);
     expect(calls[3]!.stdin).toContain(`${NEWER} is out now`);
@@ -629,6 +683,143 @@ describe('layer 1: Cua, the computer tools’ program (scripts/cli-check/cua.ts)
     expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list']);
     open = [];
     expect(await keepCuaIssue(row('0.31.2', '0.31.2'), true, gh)).toEqual(["Cua's issue: nothing to change."]);
+  });
+});
+
+describe('Ollama in layer 1 and its issue (scripts/cli-check/ollama.ts)', () => {
+  const releaseJson = (version: string, opts: { prerelease?: boolean; draft?: boolean; dropFirst?: boolean } = {}) => {
+    const targets = opts.dropFirst ? OLLAMA_ASSET_TARGETS.slice(1) : OLLAMA_ASSET_TARGETS;
+    return JSON.stringify({
+      tag_name: `v${version}`,
+      prerelease: opts.prerelease ?? false,
+      draft: opts.draft ?? false,
+      assets: [
+        ...targets.map((t, i) => ({
+          name: OLLAMA_ASSETS[t].filename,
+          size: 200_000_000 + i,
+          browser_download_url: `https://github.com/ollama/ollama/releases/download/v${version}/${OLLAMA_ASSETS[t].filename}`,
+        })),
+        {
+          name: 'sha256sum.txt',
+          size: 1024,
+          browser_download_url: `https://github.com/ollama/ollama/releases/download/v${version}/sha256sum.txt`,
+        },
+      ],
+    });
+  };
+  const sumsTxt = () => OLLAMA_ASSET_TARGETS.map((t, i) => `${String(i + 1).repeat(64)}  ./${OLLAMA_ASSETS[t].filename}`).join('\n') + '\n';
+  const archives = () =>
+    OLLAMA_ASSET_TARGETS.map((target, i) => ({
+      target,
+      filename: OLLAMA_ASSETS[target].filename,
+      archive: OLLAMA_ASSETS[target].archive,
+      size: 200_000_000 + i,
+      sha256: String(i + 1).repeat(64),
+    }));
+  const row = (latest: string, checked = '0.40.24'): OllamaRow => ({
+    checked,
+    latest,
+    archives: archives(),
+    status: ollamaStatus(checked, latest),
+  });
+  const issue = (number: number, latest: string, checked = '0.40.24') => ({
+    number,
+    title: ollamaIssueTitle({ checked, latest }),
+    body: `…\n${ollamaMarker(latest)}`,
+  });
+
+  it('reads GitHub release JSON and sha256sum.txt, refusing drafts, prereleases, duplicates and incomplete archives', () => {
+    expect(parseOllamaChecksums(sumsTxt()).get('ollama-darwin.tgz')).toBe('1'.repeat(64));
+    expect(
+      parseOllamaChecksums(`${'a'.repeat(64)}  *ollama-darwin.tgz\n${'b'.repeat(64)}  ollama-linux-amd64.tar.zst\n`).get(
+        'ollama-darwin.tgz',
+      ),
+    ).toBe('a'.repeat(64));
+    // Duplicate checksum lines are rejected
+    expect(
+      parseOllamaChecksums(`${'a'.repeat(64)}  ./ollama-darwin.tgz\n${'b'.repeat(64)}  ./ollama-darwin.tgz\n`).get('ollama-darwin.tgz'),
+    ).toBeUndefined();
+    const parsed = readOllamaRelease(releaseJson('0.41.0'), sumsTxt());
+    expect(parsed?.latest).toBe('0.41.0');
+    expect(parsed?.archives).toHaveLength(6);
+    expect(readOllamaRelease(releaseJson('0.41.0', { prerelease: true }), sumsTxt())).toBeUndefined();
+    expect(readOllamaRelease(releaseJson('0.41.0', { draft: true }), sumsTxt())).toBeUndefined();
+    expect(readOllamaRelease(releaseJson('0.41.0', { dropFirst: true }), sumsTxt())?.archives).toBeUndefined();
+    // Duplicate release asset names invalidate archives
+    const dupRel = JSON.parse(releaseJson('0.41.0'));
+    dupRel.assets.push({ name: 'ollama-darwin.tgz', size: 999 });
+    expect(readOllamaRelease(JSON.stringify(dupRel), sumsTxt())?.archives).toBeUndefined();
+    expect(readOllamaRelease('{bad')).toBeUndefined();
+  });
+
+  it('compares checked vs newest Ollama release and handles errors', async () => {
+    expect(ollamaStatus('0.40.24', '0.41.0')).toBe('behind');
+    expect(ollamaStatus('0.40.24', '0.40.24')).toBe('current');
+    expect(ollamaStatus('0.41.0', '0.40.24')).toBe('ahead');
+    expect(ollamaStatus('0.40.24', undefined)).toBe('unknown');
+
+    const okFetch = async (url: string | URL) => {
+      const s = String(url);
+      if (s === OLLAMA_LATEST_RELEASE) return new Response(releaseJson('0.41.0'), { status: 200 });
+      if (s.endsWith('/sha256sum.txt')) return new Response(sumsTxt(), { status: 200 });
+      return new Response('', { status: 404 });
+    };
+    const r = await ollamaRow(okFetch, '0.40.24');
+    expect(r).toMatchObject({ checked: '0.40.24', latest: '0.41.0', status: 'behind' });
+    expect(r.archives).toHaveLength(6);
+
+    const errRow = await ollamaRow(async () => new Response('', { status: 503 }), '0.40.24');
+    expect(errRow).toEqual({ checked: '0.40.24', error: `${OLLAMA_LATEST_RELEASE}: HTTP 503`, status: 'unknown' });
+    expect(ollamaLine(row('0.41.0'))).toBe('Ollama (local models): installs 0.40.24, newest 0.41.0, behind');
+  });
+
+  it('formats OLLAMA_ASSETS matching src/server/ollamaRelease.ts and opens/updates/closes issues idempotently', async () => {
+    const current = OLLAMA_ASSET_TARGETS.map((target) => ({ target, ...OLLAMA_ASSETS[target] }));
+    expect(read('src/server/ollamaRelease.ts')).toContain(ollamaTables(current));
+    expect(OLLAMA_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+
+    // Open when behind and no existing issue
+    const [created] = planOllamaIssue(row('0.41.0'), []);
+    expect(created).toMatchObject({ kind: 'create', title: 'Move Ollama to 0.41.0 (Settings installs 0.40.24)' });
+    const body = created!.kind === 'create' ? created!.body : '';
+    expect(parseOllamaMarker(body)).toBe('0.41.0');
+    expect(parseCuaMarker(body)).toBeUndefined();
+    expect(parseMarker(body)).toBeUndefined();
+    expect(body).toContain('src/shared/toolVersions.ts');
+    expect(body).toContain('src/server/ollamaRelease.ts');
+    expect(body).toContain('v0.41.0/sha256sum.txt');
+
+    // Without all 6 archives, explains where to get them
+    expect(ollamaIssueBody({ checked: '0.40.24', latest: '0.41.0', status: 'behind' })).toContain('did not list all six archives');
+
+    // Update on newer release; no-op on same; respect manually closed issue
+    expect(planOllamaIssue(row('0.41.0'), [issue(7, '0.41.0')])).toEqual([]);
+    const [updated] = planOllamaIssue(row('0.42.0'), [issue(7, '0.41.0')]);
+    expect(updated).toMatchObject({ kind: 'update', number: 7, comment: 'Ollama 0.42.0 is out now (this issue told of 0.41.0).' });
+    expect(planOllamaIssue(row('0.41.0'), [{ ...issue(7, '0.41.0'), state: 'CLOSED' }])).toEqual([]);
+    expect(planOllamaIssue(row('0.42.0'), [{ ...issue(7, '0.41.0'), state: 'CLOSED' }])).toEqual([
+      expect.objectContaining({ kind: 'create' }),
+    ]);
+
+    // Close when caught up, never touch Cua or CLI issues
+    expect(planOllamaIssue(row('0.41.0', '0.41.0'), [issue(7, '0.41.0')])).toEqual([
+      { kind: 'close', number: 7, comment: 'Settings installs Ollama 0.41.0 now, the newest.' },
+    ]);
+    expect(planOllamaIssue(row('0.40.24', '0.40.24'), [{ number: 4, title: 'Move Cua', body: cuaMarker('0.32.0') }])).toEqual([]);
+
+    // keepOllamaIssue via gh (live & dry-run)
+    const calls: { args: string[]; stdin?: string }[] = [];
+    const gh = async (args: string[], stdin?: string) => {
+      calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
+      return args[1] === 'list' ? '[]' : '';
+    };
+    expect(await keepOllamaIssue(row('0.41.0'), true, gh)).toEqual([
+      'Would have: Opened an issue: Move Ollama to 0.41.0 (Settings installs 0.40.24)',
+    ]);
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list']);
+    calls.length = 0;
+    expect(await keepOllamaIssue(row('0.41.0'), false, gh)).toEqual(['Opened an issue: Move Ollama to 0.41.0 (Settings installs 0.40.24)']);
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list', 'issue create']);
   });
 });
 
@@ -1007,8 +1198,8 @@ describe("the report's last line", () => {
     expect(same).toContain(`found nothing new against ${checked}, run on this system`);
     expect(same).toContain('nothing to move forward');
     expect(same).not.toContain('cliVersions.ts');
-    // Another build of the same numbers (Cursor's hash after its date) is checked as a new one, as layer 1 says.
-    expect(verdict('cursor', 0, `${CHECKED_VERSIONS.cursor.split('-')[0]}-0000000`)).toContain('move it forward to');
+    // Another build of the same numbers (with a suffix) is checked as a new one, as layer 1 says.
+    expect(verdict('grok', 0, `${CHECKED_VERSIONS.grok}-0000000`)).toContain('move it forward to');
     // A newer one is moved forward once its release notes are read and the live tests run.
     const newer = verdict('openhands', 0, '999.0.0');
     expect(newer).toContain(`found nothing new against ${checked}.`);
@@ -1022,7 +1213,7 @@ describe("the report's last line", () => {
 describe('layers 2 and 3: what they run', () => {
   it('asks every CLI for its help, and runs the scenarios on every CLI that can be put on a model of its own', () => {
     expect(Object.keys(HELP_ARGS).sort()).toEqual([...PROVIDERS].sort());
-    expect(Object.keys(NO_RUN).sort()).toEqual(['cursor', 'grok']);
+    expect(Object.keys(NO_RUN).sort()).toEqual(['grok']);
     expect(SCENARIOS.map((s) => s.name)).toEqual([
       'reply',
       'command',
@@ -1054,9 +1245,9 @@ describe('layers 2 and 3: what they run', () => {
     expect(toolless).toMatchObject({ only: ['claude', 'copilot', 'muse'], noShape: true, permission: 'read-only' });
   });
 
-  it('tells only Antigravity it is over SSH (Cursor refuses to start so where the keychain is out of reach)', () => {
+  it('tells only Antigravity it is over SSH', () => {
     expect(cliEnv('antigravity', {}).SSH_CONNECTION).toBeTruthy();
-    expect(cliEnv('cursor', {}).SSH_CONNECTION).toBeUndefined();
+    expect(cliEnv('grok', {}).SSH_CONNECTION).toBeUndefined();
   });
 
   it("names the live tests' commands, with the cloud ones for the CLIs that have models of their own", () => {
@@ -1611,7 +1802,7 @@ describe('layer 4 and 5: where their answers come from', () => {
       JSON.parse(`[${new RegExp(`export const ${name} = \\[([^\\]]*)\\]`).exec(live)![1]!.replace(/'/g, '"')}]`);
     expect([...LIVE_ENDPOINT_CLIS].sort()).toEqual([...list('ENDPOINT_CLIS'), ...list('OPEN')].sort());
     expect([...LIVE_CLOUD_CLIS].sort()).toEqual([...list('CLOUD_CLIS')].sort());
-    expect(liveCommands('cursor')).toEqual([expect.stringContaining('E2E_LIVE_CLOUD=1')]);
+    expect(liveCommands('antigravity')).toEqual([expect.stringContaining('E2E_LIVE_CLOUD=1')]);
     expect(liveCommands('opencode')).toEqual([expect.stringContaining('E2E_LIVE_OLLAMA')]);
   });
 });
@@ -1708,10 +1899,6 @@ describe('getting a version apart (scripts/cli-check/obtain.ts)', () => {
       format: 'gz',
     });
     expect(artifactFor('grok', '1.0.89', 'darwin', 'arm64')).toMatchObject({ url: 'https://x.ai/cli/grok-1.0.89-macos-aarch64.gz' });
-    expect(artifactFor('cursor', '2026.11.17-f532c45', 'linux', 'x64')).toMatchObject({
-      url: 'https://downloads.cursor.com/lab/2026.11.17-f532c45/linux/x64/agent-cli-package.tar.gz',
-      strip: 1,
-    });
     expect(artifactFor('muse', '1.4.18', 'linux', 'x64')).toEqual({ kind: 'manifest', provider: 'muse', version: '1.4.18' });
     for (const p of PROVIDERS) expect(() => artifactFor(p, CHECKED_VERSIONS[p], 'linux', 'x64')).not.toThrow();
   });
@@ -1795,16 +1982,22 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   });
 
   it('checks each CLI that is behind once, until that version was checked or its issue holds the report', () => {
-    const rows = [row('claude', past('claude')), row('cline', CHECKED_VERSIONS.cline), row('pi', past('pi')), row('codex', '0.170.0')];
+    const codexOld = past('codex', 1);
+    const codexNew = past('codex', 2);
+    const claudeOld = past('claude', 1);
+    const claudeNew = past('claude', 2);
+    const copilotOld = past('copilot', 1);
+    const copilotNew = past('copilot', 2);
+    const rows = [row('claude', past('claude')), row('cline', CHECKED_VERSIONS.cline), row('pi', past('pi')), row('codex', codexNew)];
     const issues = [
       withComments(1, 'claude', past('claude')),
       withComments(2, 'pi', past('pi'), [`old\n${reportMarker('pi', past('pi'))}`]),
       // Codex's issue tells of an older version: its newest has no report yet.
-      withComments(3, 'codex', '0.169.0', [reportMarker('codex', '0.169.0')]),
+      withComments(3, 'codex', codexOld, [reportMarker('codex', codexOld)]),
     ];
     expect(ciMatrix(rows, issues)).toEqual([
       { cli: 'claude', version: past('claude') },
-      { cli: 'codex', version: '0.170.0' },
+      { cli: 'codex', version: codexNew },
     ]);
     // No issue yet: still checked. The report step opens one for CLIs with readable release notes,
     // and only on a problem for the others.
@@ -1812,16 +2005,16 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     // A version already settled (including a readable-notes CLI whose issue was closed by hand) is
     // not checked again until a newer version comes out.
     expect(ciMatrix([row('grok', '1.0.89')], [], [{ cli: 'grok', version: '1.0.89' }])).toEqual([]);
-    expect(ciMatrix([row('claude', '2.1.348')], [], [{ cli: 'claude', version: '2.1.348' }])).toEqual([]);
-    expect(ciMatrix([row('claude', '2.1.349')], [], [{ cli: 'claude', version: '2.1.348' }])).toEqual([
-      { cli: 'claude', version: '2.1.349' },
+    expect(ciMatrix([row('claude', claudeOld)], [], [{ cli: 'claude', version: claudeOld }])).toEqual([]);
+    expect(ciMatrix([row('claude', claudeNew)], [], [{ cli: 'claude', version: claudeOld }])).toEqual([
+      { cli: 'claude', version: claudeNew },
     ]);
     // A source that names an older version than the one remembered, or than the open issue tells of,
     // is not checked. Another build of the same numbers still is.
-    expect(ciMatrix([row('copilot', '1.0.110')], [], [{ cli: 'copilot', version: '1.0.114' }])).toEqual([]);
-    expect(ciMatrix([row('copilot', '1.0.110')], [withComments(137, 'copilot', '1.0.114')])).toEqual([]);
-    expect(ciMatrix([row('cursor', '2026.11.19-bbbb')], [], [{ cli: 'cursor', version: '2026.11.19-aaaa' }])).toEqual([
-      { cli: 'cursor', version: '2026.11.19-bbbb' },
+    expect(ciMatrix([row('copilot', copilotOld)], [], [{ cli: 'copilot', version: copilotNew }])).toEqual([]);
+    expect(ciMatrix([row('copilot', copilotOld)], [withComments(137, 'copilot', copilotNew)])).toEqual([]);
+    expect(ciMatrix([row('grok', '999.0.1-bbbb')], [], [{ cli: 'grok', version: '999.0.1-aaaa' }])).toEqual([
+      { cli: 'grok', version: '999.0.1-bbbb' },
     ]);
     // On a pull request: every CLI's newest, behind or not.
     expect(
@@ -1938,11 +2131,11 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       return '';
     };
     const removed = report({
-      cli: 'cursor',
-      version: '2026.11.20-aaaa',
-      checked: '2026.11.11-043ef28',
+      cli: 'muse',
+      version: '1.4.30',
+      checked: '1.4.28',
       exit: 1,
-      text: '== 2. Cursor\n      - flag --plain-diff (its help no longer lists it)\n== 4. Cursor\n  ! - Removed the sandbox @someone\n',
+      text: '== 2. Muse Code\n      - flag --plain-diff (its help no longer lists it)\n== 4. Muse Code\n  ! - Removed the sandbox @someone\n',
     });
     const { lines, seen } = await postReports(
       [
@@ -1961,7 +2154,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       'Claude Code 2.1.337: already reported in #7',
       'Pi 1.5.2: opened #142',
       'Muse Code 1.4.29: no issue opened',
-      'Cursor 2026.11.20-aaaa: opened #143',
+      'Muse Code 1.4.30: opened #143',
     ]);
     expect(calls.map((c) => c.args.slice(0, 3).join(' '))).toEqual([
       'issue list --label',
@@ -1976,15 +2169,14 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(calls[2]!.args).toEqual(['issue', 'close', '8', '--comment', cleanClose]);
     expect(calls[3]!.stdin).toContain('opens this issue for each new version of a CLI with readable release notes');
     expect(calls[4]!.stdin).toContain(reportMarker('pi', '1.5.2'));
-    expect(calls[6]!.stdin).toContain(reportMarker('cursor', '2026.11.20-aaaa'));
+    expect(calls[6]!.stdin).toContain(reportMarker('muse', '1.4.30'));
     expect(calls[6]!.stdin).toContain('found something removed');
     expect(calls[6]!.stdin!.split('@someone').length - 1).toBe(1);
     expect(seen).toEqual([
       { cli: 'claude', version: '2.1.337' },
       { cli: 'codex', version: '0.170.0' },
       { cli: 'grok', version: '1.0.80' },
-      { cli: 'cursor', version: '2026.11.20-aaaa' },
-      { cli: 'muse', version: '1.4.29' },
+      { cli: 'muse', version: '1.4.30' },
       { cli: 'pi', version: '1.5.2' },
     ]);
     await expect(postReports([removed], async (args) => (args[1] === 'list' ? '[]' : ''))).rejects.toThrow('did not print an issue number');
@@ -2050,9 +2242,9 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       ),
       old(
         137,
-        'cursor',
-        '2026.11.20-aaaa',
-        '== 2. Cursor\n      - flag --plain-diff (its help no longer lists it)\n',
+        'grok',
+        '1.0.90',
+        '== 2. Grok\n      - flag --plain-diff (its help no longer lists it)\n',
         'It found something to look at: the report says what, layer by layer.',
       ),
     ];
@@ -2075,7 +2267,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(calls[1]).toEqual(['issue', 'close', '135', '--comment', cleanClose]);
     expect(seen).toEqual([
       { cli: 'claude', version: '2.1.338' },
-      { cli: 'cursor', version: '2026.11.20-aaaa' },
+      { cli: 'grok', version: '1.0.90' },
       { cli: 'muse', version: '1.4.29' },
       { cli: 'pi', version: '1.5.2' },
     ]);
@@ -2106,17 +2298,17 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(calls.map((c) => c[1])).toEqual(['list']);
     expect(seen).toEqual([{ cli: 'muse', version: '1.4.31' }]);
     // The same numbers with another build replace the one remembered.
-    const cursor = report({
-      cli: 'cursor',
-      version: '2026.11.19-bbbb',
-      checked: '2026.11.14-aaaa',
+    const grokBuild = report({
+      cli: 'grok',
+      version: '1.0.91-bbbb',
+      checked: '1.0.90-aaaa',
       exit: 0,
-      text: '== 2. Cursor\n  same shape\n',
+      text: '== 2. Grok\n  same shape\n',
     });
-    const replaced = await postReports([cursor], async (args) => (args[1] === 'list' ? '[]' : ''), [
-      { cli: 'cursor', version: '2026.11.19-aaaa' },
+    const replaced = await postReports([grokBuild], async (args) => (args[1] === 'list' ? '[]' : ''), [
+      { cli: 'grok', version: '1.0.91-aaaa' },
     ]);
-    expect(replaced.seen).toEqual([{ cli: 'cursor', version: '2026.11.19-bbbb' }]);
+    expect(replaced.seen).toEqual([{ cli: 'grok', version: '1.0.91-bbbb' }]);
     // No report this call: an older not-worthy comment does not close an issue that tells of a newer version.
     const settled = await postReports([], gh);
     expect(settled.lines).toEqual([]);
@@ -2137,21 +2329,20 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   });
 
   it('classifies report worthiness and reads settled versions across policy changes', () => {
-    expect(PROVIDERS.filter((p) => !hasReadableNotes(p))).toEqual(['grok', 'cursor', 'muse']);
+    expect(PROVIDERS.filter((p) => !hasReadableNotes(p))).toEqual(['grok', 'muse']);
     expect(hasReadableNotes('claude')).toBe(true);
     expect(hasReadableNotes('codex')).toBe(true);
     expect(hasReadableNotes('antigravity')).toBe(true);
     expect(hasReadableNotes('grok')).toBe(false);
-    expect(hasReadableNotes('cursor')).toBe(false);
     expect(hasReadableNotes('muse')).toBe(false);
     // Readable release notes: every new version is worthy even when layers 2 and 3 are clean.
     expect(reportIsWorthy(report({ cli: 'codex', exit: 0 }))).toBe(true);
     expect(reportIsWorthy(report({ cli: 'pi', exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(
       true,
     );
-    // No readable release notes (grok, cursor, muse): only failures, removals or errors are worthy.
+    // No readable release notes (grok, muse): only failures, removals or errors are worthy.
     expect(reportIsWorthy(report({ cli: 'grok', exit: 0 }))).toBe(false);
-    expect(reportIsWorthy(report({ cli: 'cursor', exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(
+    expect(reportIsWorthy(report({ cli: 'grok', exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(
       false,
     );
     expect(reportIsWorthy(report({ cli: 'muse', exit: 1, text: '== 2. x\n    probe: none saved\n  7 of 7 scenarios passed\n' }))).toBe(
@@ -2159,8 +2350,8 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     );
     expect(reportIsWorthy(report({ cli: 'grok', exit: 1, text: '== 2. x\n      - flag --plain-diff\n' }))).toBe(true);
     expect(reportIsWorthy(report({ cli: 'muse', exit: 1, text: '== 3. x\n  FAIL read-only-write\n' }))).toBe(true);
-    expect(reportIsWorthy(report({ cli: 'cursor', error: 'HTTP 404', exit: undefined, text: '' }))).toBe(true);
-    expect(reportIsWorthy(report({ cli: 'cursor', exit: undefined, text: '' }))).toBe(true);
+    expect(reportIsWorthy(report({ cli: 'grok', error: 'HTTP 404', exit: undefined, text: '' }))).toBe(true);
+    expect(reportIsWorthy(report({ cli: 'muse', exit: undefined, text: '' }))).toBe(true);
     const dir = mkdtempSync(join(tmpdir(), 'cli-check-seen-'));
     try {
       expect(readSeen(undefined)).toEqual([]);
@@ -2187,14 +2378,14 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
           seen: [
             { cli: 'claude', version: '2.1.348' },
             { cli: 'grok', version: '1.0.80' },
-            { cli: 'cursor', version: '2026.12.14-b001b4d' },
+            { cli: 'muse', version: '1.4.29' },
             { cli: 'pi', version: '1.10.0' },
           ],
         }),
       );
       expect(readSeen(join(dir, 'legacy.json'))).toEqual([
         { cli: 'grok', version: '1.0.80' },
-        { cli: 'cursor', version: '2026.12.14-b001b4d' },
+        { cli: 'muse', version: '1.4.29' },
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -2204,9 +2395,12 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   it('runs what it downloads with a token that reads only, and posts from another job', () => {
     const wf = read('.github/workflows/cli-versions.yml');
     const jobs = jobsIn(wf);
-    expect([...jobs.keys()]).toEqual(['versions', 'newest', 'check', 'report']);
-    expect(jobs.get('check')).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*strategy:/);
-    expect(jobs.get('check')).not.toMatch(/issues: write|GH_TOKEN|GITHUB_TOKEN|secrets\./);
+    expect([...jobs.keys()]).toEqual(['versions', 'newest', 'check', 'check-macos', 'check-tools', 'report']);
+    for (const runnerJob of ['check', 'check-macos', 'check-tools'] as const) {
+      const body = jobs.get(runnerJob)!;
+      expect(body, runnerJob).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*strategy:/);
+      expect(body, runnerJob).not.toMatch(/issues: write|GH_TOKEN|GITHUB_TOKEN|secrets\./);
+    }
     expect(jobs.get('newest')).not.toMatch(/issues: write/);
     expect(jobs.get('report')).toMatch(/issues: write/);
     expect(jobs.get('report')).toMatch(/actions: read/);
@@ -2217,8 +2411,317 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(wf).toContain('--json databaseId,event | npx tsx scripts/cli-check/ci.ts seen-run');
     expect(wf).not.toContain('--json databaseId --jq');
     expect(jobs.get('check')).toContain('run: npx tsx scripts/cli-check/ci.ts check "$CLI" "$VERSION"');
+    expect(jobs.get('check-macos')).toContain('runs-on: macos-latest');
+    expect(jobs.get('check-macos')).toContain('run: npx tsx scripts/cli-check/ci.ts check "$CLI" "$VERSION"');
+    expect(jobs.get('check-tools')).toContain('run: npx tsx scripts/cli-check/ci.ts tool-check "$TOOL" "$VERSION"');
     expect(wf).toMatch(/^permissions: \{\}$/m);
     for (const [name, text] of jobs) expect(text, name).toMatch(/persist-credentials: false/);
+  });
+
+  it('tracks pinned non-agent binaries in layer 1 and manages their issues idempotently (scripts/cli-check/tools.ts)', async () => {
+    expect(PINNED_TOOLS).toEqual(['whisper', 'sherpa', 'ollaya', 'gh', 'pwsh']);
+    // whisper.cpp publishes its binary `bNNNN` builds as `prerelease: true` while `v1.x.y` releases have no binary assets.
+    expect(pinnedToolApiUrl('whisper')).toContain('/ggml-org/whisper.cpp/releases?per_page=30');
+    expect(
+      readPinnedRelease(
+        'whisper',
+        JSON.stringify([
+          { tag_name: 'v1.9.6', prerelease: false, draft: false, assets: [] },
+          { tag_name: 'b5600', prerelease: true, draft: false, assets: [{ name: 'whisper-bin-ubuntu-x64.tar.gz' }] },
+          { tag_name: 'b5700', prerelease: true, draft: false, assets: [] },
+          { tag_name: 'b5800', prerelease: true, draft: true, assets: [{ name: 'whisper-bin-ubuntu-x64.tar.gz' }] },
+          { tag_name: 'b5480', prerelease: false, draft: false, assets: [{ name: 'whisper-bin-ubuntu-x64.tar.gz' }] },
+        ]),
+      ),
+    ).toBe('b5600');
+    expect(compareToolVersions('build', 'b5600', 'b5454')).toBeGreaterThan(0);
+    expect(pinnedToolStatus('whisper', 'b5454', 'b5600')).toBe('behind');
+    expect(pinnedToolStatus('whisper', 'b5454', 'b5454')).toBe('current');
+
+    // Semver tools preserve `v` prefix when checked starts with `v` (`sherpa`, `ollaya`) and strip it for `gh` / `pwsh`.
+    expect(readPinnedRelease('sherpa', JSON.stringify({ tag_name: 'v2.1.0', prerelease: false, draft: false }))).toBe('v2.1.0');
+    expect(readPinnedRelease('gh', JSON.stringify({ tag_name: 'v2.108.0', prerelease: false, draft: false }))).toBe('2.108.0');
+    expect(readPinnedRelease('pwsh', JSON.stringify({ tag_name: 'v7.6.11', prerelease: false, draft: false }))).toBe('7.6.11');
+    expect(readPinnedRelease('ollaya', JSON.stringify({ tag_name: 'v0.19.0-rc1', prerelease: true, draft: false }))).toBeUndefined();
+
+    // pinnedToolRow with injected fetch
+    const row = await pinnedToolRow(
+      'gh',
+      async () => new Response(JSON.stringify({ tag_name: 'v2.109.0', prerelease: false, draft: false }), { status: 200 }),
+      '2.105.0',
+    );
+    expect(row).toEqual({ tool: 'gh', checked: '2.105.0', latest: '2.109.0', status: 'behind' });
+    expect(pinnedToolLine(row)).toContain('GitHub CLI (gh)');
+
+    // Idempotent issue planner: create, update, ignore lag, skip manually closed, close on catch-up
+    const behind: PinnedToolRow = { tool: 'sherpa', checked: 'v2.0.3', latest: 'v2.1.0', status: 'behind' };
+    const created = planToolIssue(behind, []);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.kind).toBe('create');
+    expect(created[0]!.kind === 'create' && parseToolMarker(created[0]!.body, 'sherpa')).toBe('v2.1.0');
+
+    // Manually closed for v2.1.0 -> not reopened for v2.1.0, reopened for v2.2.0
+    const closedIssue = { number: 10, title: toolIssueTitle(behind), body: toolMarker('sherpa', 'v2.1.0'), state: 'CLOSED' };
+    expect(planToolIssue(behind, [closedIssue])).toEqual([]);
+    expect(planToolIssue({ ...behind, latest: 'v2.2.0' }, [closedIssue]).map((a) => a.kind)).toEqual(['create']);
+
+    // Open issue updated when newer version arrives; closed once checked catches up
+    const openIssue = { number: 11, title: toolIssueTitle(behind), body: toolMarker('sherpa', 'v2.1.0'), state: 'OPEN' };
+    const updated = planToolIssue({ ...behind, latest: 'v2.2.0' }, [openIssue]);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]).toMatchObject({ kind: 'update', number: 11 });
+    const closed = planToolIssue({ tool: 'sherpa', checked: 'v2.1.0', latest: 'v2.1.0', status: 'current' }, [openIssue]);
+    expect(closed).toEqual([{ kind: 'close', number: 11, comment: 'Harness Relay pins sherpa-onnx v2.1.0 now, the newest.' }]);
+
+    // keepToolIssue dry-run does not mutate
+    const ghCalls: string[][] = [];
+    const dryLines = await keepToolIssue(behind, true, async (args) => {
+      ghCalls.push(args);
+      return '[]';
+    });
+    expect(ghCalls.map((c) => c[1])).toEqual(['list']);
+    expect(dryLines[0]).toContain('Would have: Opened an issue');
+    expect(PINNED_TOOL_SPECS.whisper.checked).toBe(checkedToolVersion('whisper'));
+  });
+
+  it('verifies Layer 2 external-tool binary contracts, Ollama loopback HTTP probe, artifacts, and shapes (scripts/cli-check/toolProbe.ts)', async () => {
+    // 1. Contract checks across all 7 tools (passing & failing)
+    const cuaOk = evaluateToolContract(
+      'cua',
+      'cua 0.31.22\n',
+      'Usage: cua [options]\n  --version\nCommands:\n  sb   sandbox\n  mcp  mcp server',
+    );
+    expect(cuaOk.version).toBe('0.31.22');
+    expect(cuaOk.checks.every((c) => c.ok)).toBe(true);
+
+    const cuaBroken = evaluateToolContract('cua', 'oops\n', 'Usage: cua\nCommands:\n  sb');
+    expect(cuaBroken.checks.some((c) => !c.ok && c.what.includes('mcp'))).toBe(true);
+    expect(cuaBroken.checks.some((c) => !c.ok && c.what.includes('version'))).toBe(true);
+
+    const whisperHelp =
+      'usage: whisper-server --model M --host H --port P --request-path /x --public /d --threads 4 --no-timestamps --suppress-nst';
+    expect(evaluateToolContract('whisper', undefined, whisperHelp).checks.every((c) => c.ok)).toBe(true);
+    expect(evaluateToolContract('whisper', undefined, 'usage: whisper-server --model M').checks.some((c) => !c.ok)).toBe(true);
+
+    const sherpaHelp =
+      '--print-args --clustering.cluster-threshold --segmentation.num-threads --embedding.num-threads --segmentation.pyannote-model --embedding.model';
+    expect(toolFlagsOf(sherpaHelp)).toContain('--segmentation.pyannote-model');
+    expect(evaluateToolContract('sherpa', undefined, sherpaHelp).checks.every((c) => c.ok)).toBe(true);
+
+    const ghOk = evaluateToolContract('gh', 'gh version 2.105.0 (2026-10-01)\n', 'Usage: gh --version\nCommands:\n  auth\n  api\n  gist');
+    expect(ghOk.version).toBe('2.105.0');
+    expect(ghOk.checks.every((c) => c.ok)).toBe(true);
+
+    const ollamaOk = evaluateToolContract('ollama', 'ollama version is 0.40.24\n', 'Usage: ollama --version\nCommands:\n  serve\n  pull');
+    expect(ollamaOk.version).toBe('0.40.24');
+    expect(ollamaOk.checks.every((c) => c.ok)).toBe(true);
+
+    // PowerShell uses single-dash flags (`-NoProfile`, `-NonInteractive`, `-Command`)
+    const pwshHelp = 'Usage: pwsh [-NoProfile] [-NonInteractive] [-Command <cmd>] [-Version]';
+    expect(toolFlagsOf(pwshHelp, 'pwsh')).toEqual(['-Command', '-NoProfile', '-NonInteractive', '-Version']);
+    const pwshOk = evaluateToolContract('pwsh', 'PowerShell 7.6.10\n', pwshHelp);
+    expect(pwshOk.version).toBe('7.6.10');
+    expect(pwshOk.checks.every((c) => c.ok)).toBe(true);
+    expect(evaluateToolContract('pwsh', 'PowerShell 7.6.10\n', 'Usage: pwsh [-Version]').checks.some((c) => !c.ok)).toBe(true);
+
+    // 2. Real loopback HTTP probe of Ollama endpoints (zero models)
+    const { createServer } = await import('node:http');
+    const srv = createServer((req, res) => {
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/api/version') return void res.end(JSON.stringify({ version: '0.40.24' }));
+      if (req.url === '/api/tags') return void res.end(JSON.stringify({ models: [] }));
+      if (req.url === '/api/ps') return void res.end(JSON.stringify({ models: [] }));
+      if (req.url === '/v1/models') return void res.end(JSON.stringify({ object: 'list', data: [] }));
+      res.writeHead(404).end('{}');
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    try {
+      const port = (srv.address() as { port: number }).port;
+      const httpProbe = await probeOllamaServer(`http://127.0.0.1:${port}`);
+      expect(httpProbe.serverVersion).toBe('0.40.24');
+      expect(httpProbe.checks.every((c) => c.ok)).toBe(true);
+      expect(httpProbe.results['http:/api/version']).toContain('version:string');
+      expect(httpProbe.results['http:/v1/models']).toContain('data:[]');
+    } finally {
+      srv.close();
+    }
+
+    // Broken Ollama server fails contract cleanly
+    const brokenProbe = await probeOllamaServer('http://127.0.0.1:1', async () => new Response('{"bad":true}', { status: 200 }));
+    expect(brokenProbe.checks.every((c) => !c.ok)).toBe(true);
+
+    // 3. Artifact URLs across OS/arch and SHA-256 verification
+    expect(toolArtifactFor('cua', '0.31.22', 'linux', 'x64').url).toContain('cua-cli-0.31.22-linux-x64.tar.gz');
+    expect(toolArtifactFor('ollama', '0.40.24', 'linux', 'x64').format).toBe('tar.zst');
+    expect(toolArtifactFor('ollama', '0.40.24', 'darwin', 'arm64').url).toContain('ollama-darwin.tgz');
+    expect(toolArtifactFor('whisper', 'b5454', 'linux', 'x64').url).toContain('whisper-bin-ubuntu-x64.tar.gz');
+    expect(toolArtifactFor('sherpa', 'v2.0.3', 'linux', 'x64').format).toBe('tar.bz2');
+    expect(toolArtifactFor('ollaya', 'v0.18.0', 'linux', 'x64').format).toBe('tar.zst');
+    expect(toolArtifactFor('gh', '2.105.0', 'linux', 'x64').url).toContain('gh_2.105.0_linux_amd64.tar.gz');
+    expect(toolArtifactFor('pwsh', '7.6.10', 'linux', 'x64').url).toContain('powershell-7.6.10-linux-x64.tar.gz');
+
+    const dlDir = mkdtempSync(join(tmpdir(), 'relay-tool-dl-'));
+    try {
+      await expect(
+        obtainTool(
+          'cua',
+          '0.31.22',
+          dlDir,
+          { os: 'linux', arch: 'x64' },
+          async () => new Response('bad-archive', { status: 200 }),
+          'f'.repeat(64),
+        ),
+      ).rejects.toThrow(/SHA-256 mismatch/);
+
+      // 4. Shape recording & diffing (`--record` / `--against`)
+      const recFile = join(dlDir, 'cua.json');
+      const rec = formatToolProbeReport(cuaOk, { record: recFile });
+      expect(rec.exit).toBe(0);
+      const baseline = readRecordedTool(recFile, 'cua');
+      expect(formatToolProbeReport(cuaOk, { against: baseline }).exit).toBe(0);
+      expect(formatToolProbeReport(cuaBroken, { against: baseline }).exit).toBe(1);
+      expect(() => readRecordedTool(recFile, 'ollama')).toThrow(/recorded for cua, not ollama/);
+    } finally {
+      rmSync(dlDir, { recursive: true, force: true });
+    }
+    expect(TOOL_CONTRACTS.pwsh.defaultBin).toBe('pwsh');
+  });
+
+  it('parses `tool` subcommand args and plans macOS / external-tool CI matrices and reports', async () => {
+    expect(parseArgs(['tool', 'ollama', '--bin', '/tmp/ollama'], 'linux')).toMatchObject({
+      command: 'tool',
+      tool: 'ollama',
+      bin: '/tmp/ollama',
+    });
+    expect(parseArgs(['tool', 'unknown'], 'linux')).toEqual({ error: 'Unknown tool: unknown' });
+    expect(parseArgs(['tool', 'cua'], 'win32')).toEqual({ error: 'Tool probes run on macOS and Linux only.' });
+    expect(parseArgs(['tool', 'cua', '--record', 'a.json', '--against', 'b.json'], 'linux')).toEqual({
+      error: '--against and --record go apart: record one version, then compare another with it.',
+    });
+
+    // macosMatrix filters to high-risk CLIs only
+    const mac = macosMatrix([
+      { cli: 'claude', version: '2.1.400' },
+      { cli: 'grok', version: '1.0.99' },
+      { cli: 'codex', version: '0.170.0' },
+    ]);
+    expect(mac).toEqual([
+      { cli: 'claude', version: '2.1.400' },
+      { cli: 'codex', version: '0.170.0' },
+    ]);
+    expect(MACOS_CHECK_CLIS).toContain('claude');
+    expect(reportMarker('claude', '2.1.400', 'macos')).toContain('os=macos');
+    expect(reportMarker('claude', '2.1.400')).not.toContain('os=');
+    expect(parseReportMarker(reportMarker('claude', '2.1.400', 'macos'))).toEqual({
+      provider: 'claude',
+      version: '2.1.400',
+      os: 'macos',
+    });
+    expect(parseReportMarker(reportMarker('grok', '1.0.99'))).toEqual({ provider: 'grok', version: '1.0.99' });
+    // commentIsWorthy recognizes `os=macos` markers for both readable-notes and no-notes CLIs
+    expect(commentIsWorthy(`Checked. Layers 2 and 3 found nothing new.\n${reportMarker('claude', '2.1.400', 'macos')}`)).toBe(true);
+    expect(commentIsWorthy(`Checked. Layers 2 and 3 found nothing new.\n${reportMarker('grok', '1.0.99', 'macos')}`)).toBe(false);
+
+    // Cross-OS safety in postReports: a clean macOS report must NEVER close an issue whose Linux report failed,
+    // and a macOS-only report must not write to `seen` (so a crashed Linux job still retries).
+    const crossCalls: string[][] = [];
+    const crossOpen = [
+      {
+        number: 77,
+        title: 'Check Muse Code 1.5.0',
+        body: '<!-- cli-check provider=muse latest=1.5.0 -->',
+        comments: [],
+      },
+    ];
+    const linuxFail: Report = {
+      cli: 'muse',
+      version: '1.5.0',
+      checked: '1.4.28',
+      against: true,
+      exit: 1,
+      text: '== 3. Muse Code\n  FAIL read-only-write\n',
+      system: 'Linux (x64)',
+    };
+    const macClean: Report = {
+      cli: 'muse',
+      version: '1.5.0',
+      checked: '1.4.28',
+      against: true,
+      exit: 0,
+      text: '== 2. Muse Code\n  same shape\n',
+      system: 'macOS (arm64)',
+      os: 'macos',
+    };
+    const crossRes = await postReports([macClean, linuxFail], async (args) => {
+      crossCalls.push(args);
+      return args[1] === 'list' ? JSON.stringify(crossOpen) : '';
+    });
+    expect(crossCalls.filter((c) => c[1] === 'close')).toEqual([]);
+    expect(crossRes.lines).toEqual([
+      'Muse Code 1.5.0 (macOS): kept #77 open (another OS report is worthy)',
+      'Muse Code 1.5.0: reported in #77',
+    ]);
+    // macOS-only report without Linux does NOT settle `seen`
+    const macOnly = await postReports([macClean], async (args) => (args[1] === 'list' ? '[]' : ''));
+    expect(macOnly.seen).toEqual([]);
+
+    // ciToolMatrix & postToolReports: behind tools with NO open issue (manually closed) are excluded on scheduled runs,
+    // and open issues naming a newer version are also skipped.
+    const openIssues = [
+      {
+        number: 50,
+        title: 'Move Ollama to 0.41.0',
+        body: '<!-- cli-check app=ollama latest=0.41.0 -->',
+        comments: [],
+      },
+      {
+        number: 51,
+        title: 'Move Cua to 0.32.0',
+        body: '<!-- cli-check app=cua latest=0.32.0 -->',
+        comments: [{ body: toolReportMarker('cua', '0.32.0') }],
+      },
+      {
+        number: 52,
+        title: 'Move sherpa-onnx to v2.2.0',
+        body: '<!-- cli-check app=sherpa latest=v2.2.0 -->',
+        comments: [],
+      },
+    ];
+    expect(findToolIssue(openIssues, 'ollama')?.number).toBe(50);
+    expect(
+      ciToolMatrix(
+        [
+          { tool: 'ollama', latest: '0.41.0', status: 'behind' },
+          { tool: 'cua', latest: '0.32.0', status: 'behind' },
+          { tool: 'whisper', latest: 'b5907', status: 'behind' }, // no open issue (manually closed) -> skipped
+          { tool: 'sherpa', latest: 'v2.1.0', status: 'behind' }, // open issue already tells of v2.2.0 -> skipped
+          { tool: 'gh', latest: '2.105.0', status: 'current' },
+        ],
+        openIssues,
+      ),
+    ).toEqual([{ tool: 'ollama', version: '0.41.0' }]);
+    // PR runs still probe every tool whose newest release was resolved
+    expect(ciToolMatrix([{ tool: 'whisper', latest: 'b5907', status: 'behind' }], 'pull_request')).toEqual([
+      { tool: 'whisper', version: 'b5907' },
+    ]);
+
+    const ghCalls: string[][] = [];
+    const rep: ToolReport = {
+      tool: 'ollama',
+      version: '0.41.0',
+      checked: '0.40.24',
+      against: true,
+      exit: 0,
+      text: '== 2. Ollama\n  ✓ GET /api/version returned 0.41.0',
+      system: 'Linux (x64)',
+    };
+    const posted = await postToolReports([rep], async (args) => {
+      ghCalls.push(args);
+      return args[1] === 'list' ? JSON.stringify(openIssues) : '';
+    });
+    expect(posted).toEqual(['Ollama 0.41.0: reported in #50']);
+    expect(ghCalls.map((c) => c.slice(0, 3).join(' '))).toEqual(['issue list --label', 'issue comment 50']);
+    expect(toolReportComment(rep)).toContain(toolReportMarker('ollama', '0.41.0'));
   });
 
   it.skipIf(process.platform === 'win32')('keeps gh stdout past 64 KiB (many open cli-check issues with reports)', async () => {
@@ -2242,5 +2745,28 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       if (prevRepo !== undefined) process.env.GITHUB_REPOSITORY = prevRepo;
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('never statically imports src/server/settings.ts or src/server/config.ts from scripts/cli-check.ts before isolate()', () => {
+    const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+    const entry = join(repoRoot, 'scripts', 'cli-check.ts');
+    const seen = new Set<string>();
+    const queue = [entry];
+    const staticImportRe = /^\s*(?:import|export)\s+(?!type\b)(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gm;
+    while (queue.length) {
+      const file = queue.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const src = readFileSync(file, 'utf8');
+      for (const m of src.matchAll(staticImportRe)) {
+        const spec = m[1]!;
+        const base = join(dirname(file), spec);
+        const candidates = [base, `${base}.ts`, join(base, 'index.ts')];
+        const target = candidates.find((c) => existsSync(c));
+        if (target && !seen.has(target)) queue.push(target);
+      }
+    }
+    const forbidden = [join(repoRoot, 'src', 'server', 'settings.ts'), join(repoRoot, 'src', 'server', 'config.ts')];
+    for (const f of forbidden) expect(seen.has(f), `${f} must not be statically imported before isolate()`).toBe(false);
   });
 });

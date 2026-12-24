@@ -1,41 +1,45 @@
 import { useEffect, useRef } from 'react';
-import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../shared/types';
-import { PROVIDER_COLOR } from '../util';
+import { PROVIDERS, PROVIDER_LABEL, isBuiltinProvider, providerLabel, type Provider, type ProviderStatus } from '../../shared/types';
+import { providerColor } from '../util';
 
 /**
- * A choice of CLI: one row of every CLI, which scrolls sideways where it does not fit (`.cli-picker`).
- * The chosen one is scrolled into the row's view when it changes (Pi, the last, say), the row only,
- * never the page.
+ * A choice of CLI: one row of every CLI (plus any connected custom ACP harnesses), which scrolls sideways
+ * where it does not fit (`.cli-picker`). The chosen one is scrolled into the row's view when it changes,
+ * the row only, never the page.
  */
 export function CliPicker({
   value,
   onPick,
   label,
-  choices = PROVIDERS,
+  choices,
+  customProviders,
 }: {
   value: Provider;
   onPick: (p: Provider) => void;
   label: string;
   /** The CLIs offered (a private project's chat: the open agents alone). */
   choices?: readonly Provider[];
+  customProviders?: readonly ProviderStatus[];
 }) {
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => revealChosen(row.current), [value]);
+  const customIds = (customProviders ?? []).map((s) => s.provider);
+  const all: Provider[] = choices ? [...choices] : [...PROVIDERS, ...customIds];
   return (
     <div ref={row} className="segmented cli-picker" role="radiogroup" aria-label={label}>
-      {choices.map((p) => (
+      {all.map((p) => (
         <button
           key={p}
           type="button"
           role="radio"
           aria-checked={value === p}
           className={value === p ? 'on' : ''}
-          style={{ ['--accent' as string]: PROVIDER_COLOR[p] }}
+          style={{ ['--accent' as string]: providerColor(p) }}
           onClick={() => {
             if (value !== p) onPick(p);
           }}
         >
-          {PROVIDER_LABEL[p]}
+          {isBuiltinProvider(p) ? PROVIDER_LABEL[p] : providerLabel(p, customProviders)}
         </button>
       ))}
     </div>

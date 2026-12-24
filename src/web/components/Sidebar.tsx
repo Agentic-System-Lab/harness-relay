@@ -4,8 +4,11 @@ import {
   PROVIDERS,
   PROVIDER_LABEL,
   accountUsable,
+  isCustomAcpProvider,
   isOpenProvider,
+  providerLabel,
   type ConversationGroup,
+  type Provider,
   type ConversationSummary,
   type InboxSummary,
   type ProviderStatus,
@@ -26,7 +29,6 @@ import { NewGroupBox, SidebarGroups } from './SidebarGroups';
 import { SearchDialog } from './SidebarSearch';
 
 // Loaded when first opened, not with the page.
-const ReportDialog = lazyPart(() => import('./ReportDialog').then((m) => m.ReportDialog));
 const StarDialog = lazyPart(() => import('./StarDialog').then((m) => m.StarDialog));
 const GroupOrganizer = lazyPart(() => import('./GroupOrganizer').then((m) => m.GroupOrganizer));
 
@@ -57,6 +59,8 @@ interface Props {
   onNewMeeting?: () => void;
   /** The logo and name were clicked: on a phone the sidebar closes, also when the home page is open already. */
   onHome: () => void;
+  /** Opens the problem/suggestion email report dialog. */
+  onOpenReport: () => void;
 }
 
 export function providerState(p?: ProviderStatus): 'ok' | 'warn' | 'off' {
@@ -84,6 +88,7 @@ export function Sidebar({
   onBranch,
   newGroupToken,
   onNewMeeting,
+  onOpenReport,
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
@@ -92,7 +97,6 @@ export function Sidebar({
   const [organizing, setOrganizing] = useState(false);
   /** The CLIs' names beside their dots at the sidebar's foot (else the dots alone, on one line). */
   const [healthNames, setHealthNames] = useState(readHealthNames);
-  const [reporting, setReporting] = useState(false);
   const [starring, setStarring] = useState(false);
 
   const openSearch = () => {
@@ -245,12 +249,23 @@ export function Sidebar({
       <div className="sidebar-bottom">
         {(() => {
           // The open agents only once installed (or found too old): most people have only some of them.
-          const shown = PROVIDERS.filter(
-            (id) => !isOpenProvider(id) || providers.some((x) => x.provider === id && (x.installed || x.tooOld)),
-          ).map((id) => {
-            const p = providers.find((x) => x.provider === id);
-            return { id, p, state: providerState(p) };
-          });
+          // Connected custom ACP harnesses appear after them (omitted completely when none are configured).
+          const customShown = providers.filter((x) => isCustomAcpProvider(x.provider));
+          const shown = [
+            ...PROVIDERS.filter((id) => !isOpenProvider(id) || providers.some((x) => x.provider === id && (x.installed || x.tooOld))).map(
+              (id) => {
+                const p = providers.find((x) => x.provider === id);
+                return { id: id as Provider, label: PROVIDER_LABEL[id], href: settingsHref(id), p, state: providerState(p) };
+              },
+            ),
+            ...customShown.map((p) => ({
+              id: p.provider,
+              label: providerLabel(p.provider, providers),
+              href: settingsHref('custom-acp'),
+              p,
+              state: providerState(p),
+            })),
+          ];
           const { ready, total } = readyCount(shown.map((x) => x.state));
           const toggle = () => {
             writeHealthNames(!healthNames);
@@ -260,10 +275,10 @@ export function Sidebar({
             // Dots alone on one line by default (each still names its CLI on hover and to a screen
             // reader), with how many are ready; the names beside them when asked for.
             <div className={`provider-health ${healthNames ? '' : 'compact'}`}>
-              {shown.map(({ id, p, state }) => (
-                <a key={id} href={settingsHref(id)} className={`health ${state}`} title={`${PROVIDER_LABEL[id]} · ${healthTitle(p, t)}`}>
+              {shown.map(({ id, label, href, p, state }) => (
+                <a key={id} href={href} className={`health ${state}`} title={`${label} · ${healthTitle(p, t)}`}>
                   <i aria-hidden />
-                  <span className="health-name">{PROVIDER_LABEL[id]}</span>
+                  <span className="health-name">{label}</span>
                 </a>
               ))}
               {/* Settings' list of members, with those that can still be added. */}
@@ -302,7 +317,7 @@ export function Sidebar({
           <button
             type="button"
             className="icon-button report-button"
-            onClick={() => setReporting(true)}
+            onClick={onOpenReport}
             aria-label={t.sidebar.report}
             title={t.sidebar.report}
           >
@@ -312,11 +327,6 @@ export function Sidebar({
       </div>
       {searching && (
         <SearchDialog route={route} conversations={conversations} groups={groups} seen={seen} onClose={closeSearch} onOpened={onHome} />
-      )}
-      {reporting && (
-        <Deferred onClose={() => setReporting(false)}>
-          <ReportDialog providers={providers} onClose={() => setReporting(false)} />
-        </Deferred>
       )}
       {starring && (
         <Deferred onClose={() => setStarring(false)}>

@@ -612,7 +612,7 @@ test('users can manually edit an artifact live and select a region inside it to 
   // 2. Pinpoint an element inside the HTML canvas, verify Reselect clears all selection boxes and no Fill input box button exists.
   await panel.getByRole('button', { name: 'Point & ask' }).click();
   await panel.frameLocator('iframe').getByRole('heading').click();
-  const annotForm = panel.getByRole('form', { name: 'Select a region and ask a member to adjust it' });
+  const annotForm = panel.getByRole('form', { name: 'Select a region to ask a member a question or request a change' });
   await expect(annotForm).toBeVisible();
   await expect(annotForm).toContainText('h1');
   await expect(annotForm.getByRole('button', { name: 'Fill input box' })).toHaveCount(0);
@@ -936,6 +936,30 @@ test.describe('container previews', () => {
     await expect.poll(() => container.runs).toEqual([{}, { command: 'python app.py --debug' }, { command: '/bin/sh' }]);
   });
 
+  test('switching back from Page to a scrolled Terminal keeps the latest output in view', async ({ page, relay }) => {
+    mkdirSync(join(relay.workDir, 'longbuild'));
+    writeFileSync(join(relay.workDir, 'longbuild', 'Dockerfile'), 'FROM python:3.13-slim\nCMD ["python", "app.py"]\n');
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    const buildLines = Array.from(
+      { length: 45 },
+      (_, i) => `#${i + 1} exporting manifest sha256:${String(i).padStart(64, 'a')} done\r\n`,
+    ).join('');
+    await mockContainer(page, [
+      output(buildLines, true),
+      { type: 'phase', phase: 'running', command: 'python app.py' },
+      output(' Container relay-preview-1234567890abcdef-app-1 Starting \r\n Container relay-preview-1234567890abcdef-app-1 Started \r\n'),
+      output('serving on 8000\r\n'),
+      { type: 'page' },
+    ]);
+    await send(page, 'Try it.\n[Long build](longbuild/Dockerfile)');
+    await (await finishedReply(page, 'Claude')).getByRole('button', { name: 'Preview app' }).click();
+    const panel = page.getByLabel('App preview', { exact: true });
+    await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Served from a container');
+    await expect(panel.getByRole('radio', { name: 'Page' })).toBeChecked();
+    await panel.getByRole('radio', { name: 'Terminal' }).click();
+    await expect(panel.locator('.xterm-rows')).toContainText('serving on 8000');
+  });
+
   test('a failed build says so and its terminal goes into the report to the agent', async ({ page, relay }) => {
     writeFileSync(join(relay.workDir, 'compose.yaml'), 'services:\n  app:\n    build: .\n');
     writeFileSync(join(relay.workDir, 'Dockerfile'), 'FROM python:3.13-slim\nRUN pip install nothing-here\n');
@@ -1110,4 +1134,244 @@ test('user can edit files live inside App Preview and select a region to tag a t
   await finishedReply(page, 'Codex');
   await expect(replies(page, 'Claude')).toHaveCount(0);
   await expect(frame.locator('body')).toContainText('Written by Codex');
+});
+
+test.describe('zh-TW Point & ask', () => {
+  test.use({ lang: 'zh-TW' });
+  test('zh-TW App Preview shows 圈選提問 and supports asking a question across desktop and 320px mobile', async ({ page, relay }) => {
+    const site = join(relay.workDir, 'demo-zh');
+    mkdirSync(site);
+    writeFileSync(
+      join(site, 'index.html'),
+      `<!doctype html><meta charset="utf-8"><title>Demo</title><style>body{font-family:system-ui;padding:24px;background:#f8fafc;color:#0f172a}h1{margin:0 0 12px}button{padding:10px 18px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-size:15px}</style><h1 id="hero">系統架構總覽</h1><p>點選任何區塊即可向成員提問或提出調整。</p><button id="cta">立即開始</button>`,
+    );
+    await openTeamChat(page, relay, [
+      { name: 'Claude', provider: 'claude' },
+      { name: 'Codex', provider: 'codex' },
+    ]);
+    await chooseChatAction(page, '檔案');
+    const files = page.getByRole('dialog', { name: '檔案' });
+    await files.getByRole('button', { name: 'demo-zh', exact: true }).click();
+    await files.getByRole('button', { name: '預覽這個資料夾' }).click();
+
+    const panel = page.getByLabel('應用程式預覽', { exact: true });
+    await previewControls(panel);
+    const frame = panel.frameLocator('iframe');
+    await expect(frame.locator('#hero')).toHaveText('系統架構總覽');
+
+    const selectBtn = panel.getByRole('button', { name: '圈選提問' });
+    await expect(selectBtn).toBeVisible();
+    await selectBtn.click();
+    await expect(panel.locator('.ui-annotate-hint')).toContainText('提問或請成員調整');
+
+    await frame.locator('#cta').click();
+    const annotBar = panel.locator('.ui-annotate-bar');
+    await expect(annotBar).toBeVisible();
+    await expect(annotBar.locator('input.ui-input')).toHaveAttribute('placeholder', zhTW.generativeUi.annotatePlaceholder);
+
+    // Check 320px narrow mobile fits without horizontal page overflow.
+    await page.setViewportSize({ width: 320, height: 640 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Send a pure question (not an edit request) to @Claude.
+    await annotBar.getByRole('button', { name: '@Claude' }).click();
+    await annotBar.locator('input.ui-input').fill('這個按鈕的點擊事件預計連到哪個 API？先說明就好不用改檔');
+    await annotBar.getByRole('button', { name: '送出給成員', exact: true }).click();
+    await expect(page.locator('.msg-user').last()).toContainText('@Claude 這個按鈕的點擊事件預計連到哪個 API？');
+    await expect(page.locator('.msg-user').last()).toContainText('<preview_annotation');
+    await finishedReply(page, 'Claude');
+  });
+});
+
+test('App Preview toolbar keeps all four buttons on one aligned row across desktop, tablet, and phone widths in English and zh-TW', async ({
+  page,
+  relay,
+}) => {
+  const site = join(relay.workDir, 'toolbar-row');
+  mkdirSync(site);
+  writeFileSync(
+    join(site, 'index.html'),
+    '<!doctype html><meta charset="utf-8"><title>Toolbar Row</title><main style="font-family:system-ui;padding:24px"><h1>Toolbar Row</h1><p>Preview body.</p></main>',
+  );
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+
+  for (const lang of ['zh-TW', 'en'] as const) {
+    const t = lang === 'en' ? en : zhTW;
+    await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+    await page.reload();
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    await chooseChatAction(page, t.chat.files);
+    const files = page.getByRole('dialog', { name: t.chat.files });
+    await files.getByRole('button', { name: 'toolbar-row', exact: true }).click();
+    await files.getByRole('button', { name: t.appPreview.openFolder }).click();
+
+    const panel = page.getByLabel(t.appPreview.title, { exact: true });
+    await previewControls(panel);
+    await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Toolbar Row');
+
+    const expectedLabels = [t.generativeUi.selectRegion, t.appPreview.reload, t.appPreview.openTab, t.appPreview.publish];
+    const buttons = panel.locator('.app-preview-toolbar').getByRole('button');
+    await expect(buttons).toHaveText(expectedLabels);
+
+    const mustFitWithoutScroll = lang === 'zh-TW' ? [360, 390, 412, 768, 1024, 1280] : [768, 1024, 1280];
+    for (const width of [1280, 1024, 768, 412, 390, 360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const metrics = await panel.evaluate((aside) => {
+        const head = aside.querySelector<HTMLElement>('.drawer-head')!;
+        const title = head.querySelector<HTMLElement>('h2')!;
+        const close = head.querySelector<HTMLElement>('.relay-dialog-close')!;
+        const toolbar = head.querySelector<HTMLElement>('.app-preview-toolbar')!;
+        const btns = [...toolbar.querySelectorAll<HTMLButtonElement>('button')];
+        const titleRect = title.getBoundingClientRect();
+        const closeRect = close.getBoundingClientRect();
+        const toolbarRect = toolbar.getBoundingClientRect();
+        const rects = btns.map((b) => {
+          const r = b.getBoundingClientRect();
+          return {
+            text: b.textContent?.trim() ?? '',
+            top: r.top,
+            bottom: r.bottom,
+            left: r.left,
+            right: r.right,
+            height: r.height,
+            width: r.width,
+          };
+        });
+        return {
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          panelOverflow: aside.scrollWidth - aside.clientWidth,
+          toolbarScrollOverflow: toolbar.scrollWidth - toolbar.clientWidth,
+          toolbarLeft: toolbarRect.left,
+          toolbarRight: toolbarRect.right,
+          headRowBottom: Math.max(titleRect.bottom, closeRect.bottom),
+          titleMidY: (titleRect.top + titleRect.bottom) / 2,
+          closeMidY: (closeRect.top + closeRect.bottom) / 2,
+          titleRight: titleRect.right,
+          closeLeft: closeRect.left,
+          rects,
+        };
+      });
+
+      expect(metrics.pageOverflow, `${lang} ${width}px page horizontal overflow`).toBeLessThanOrEqual(1);
+      expect(metrics.panelOverflow, `${lang} ${width}px panel horizontal overflow`).toBeLessThanOrEqual(1);
+      expect(metrics.titleRight, `${lang} ${width}px title stays left of Close`).toBeLessThanOrEqual(metrics.closeLeft + 0.5);
+      expect(metrics.rects).toHaveLength(4);
+
+      const first = metrics.rects[0]!;
+      const firstMidY = (first.top + first.bottom) / 2;
+      for (let i = 0; i < metrics.rects.length; i++) {
+        const cur = metrics.rects[i]!;
+        const curMidY = (cur.top + cur.bottom) / 2;
+        expect(Math.abs(cur.top - first.top), `${lang} ${width}px button ${cur.text} same top`).toBeLessThanOrEqual(1);
+        expect(Math.abs(cur.height - first.height), `${lang} ${width}px button ${cur.text} equal height`).toBeLessThanOrEqual(1);
+        expect(Math.abs(curMidY - firstMidY), `${lang} ${width}px button ${cur.text} centered`).toBeLessThanOrEqual(1);
+        expect(cur.top, `${lang} ${width}px button ${cur.text} sits below title row`).toBeGreaterThanOrEqual(metrics.headRowBottom - 0.5);
+        if (i > 0) {
+          const prev = metrics.rects[i - 1]!;
+          expect(prev.right, `${lang} ${width}px ${prev.text} left of ${cur.text}`).toBeLessThan(cur.left);
+        }
+      }
+
+      if (mustFitWithoutScroll.includes(width)) {
+        expect(metrics.toolbarScrollOverflow, `${lang} ${width}px fits without scrolling`).toBeLessThanOrEqual(1);
+        const last = metrics.rects[3]!;
+        expect(last.right, `${lang} ${width}px Publish fits inside toolbar`).toBeLessThanOrEqual(metrics.toolbarRight + 1);
+      }
+    }
+
+    // At 320px in English, scrolling the toolbar in place brings Publish into view while keeping one row.
+    if (lang === 'en') {
+      await page.setViewportSize({ width: 320, height: 800 });
+      const publishBtn = panel.locator('.app-preview-toolbar .app-preview-publish');
+      await publishBtn.scrollIntoViewIfNeeded();
+      const scrolled = await panel.locator('.app-preview-toolbar').evaluate((tb) => {
+        const tbRect = tb.getBoundingClientRect();
+        const btns = [...tb.querySelectorAll<HTMLButtonElement>('button')].map((b) => b.getBoundingClientRect());
+        return {
+          sameRow: btns.every((r) => Math.abs(r.top - btns[0]!.top) <= 1),
+          publishVisible: btns[3]!.right <= tbRect.right + 1 && btns[3]!.left >= tbRect.left - 1,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(scrolled.sameRow).toBe(true);
+      expect(scrolled.publishVisible).toBe(true);
+      expect(scrolled.pageOverflow).toBeLessThanOrEqual(1);
+
+      // Narrowing the split panel to its 320px minimum at 1280px desktop still triggers the container query
+      // and scrolls the single-row toolbar in place without overflowing the page or panel.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const divider = page.getByRole('separator', { name: t.appPreview.resize });
+      await divider.focus();
+      for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+      await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBeLessThanOrEqual(324);
+      await publishBtn.scrollIntoViewIfNeeded();
+      const narrowDesktop = await panel.evaluate((aside) => {
+        const tb = aside.querySelector<HTMLElement>('.app-preview-toolbar')!;
+        const tbRect = tb.getBoundingClientRect();
+        const btns = [...tb.querySelectorAll<HTMLButtonElement>('button')];
+        const rects = btns.map((b) => b.getBoundingClientRect());
+        return {
+          fontSize: parseFloat(getComputedStyle(btns[0]!).fontSize),
+          sameRow: rects.every((r) => Math.abs(r.top - rects[0]!.top) <= 1),
+          publishVisible: rects[3]!.right <= tbRect.right + 1 && rects[3]!.left >= tbRect.left - 1,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          panelOverflow: aside.scrollWidth - aside.clientWidth,
+        };
+      });
+      expect(narrowDesktop.fontSize).toBeLessThanOrEqual(12.1);
+      expect(narrowDesktop.sameRow).toBe(true);
+      expect(narrowDesktop.publishVisible).toBe(true);
+      expect(narrowDesktop.pageOverflow).toBeLessThanOrEqual(1);
+      expect(narrowDesktop.panelOverflow).toBeLessThanOrEqual(1);
+      await divider.dblclick();
+    }
+
+    await panel.getByRole('button', { name: t.common.close }).click();
+  }
+});
+
+test('project board Files previews static HTML directly in App preview without chat-only controls', async ({ page, relay }) => {
+  const projectDir = join(relay.workDir, 'board-site');
+  mkdirSync(projectDir, { recursive: true });
+  writeFileSync(join(projectDir, 'index.html'), '<!doctype html><title>Board Demo</title><h1>Hello from Project Board</h1>');
+  writeFileSync(join(projectDir, 'metrics.csv'), 'metric,value\nlatency_ms,42\n');
+
+  const group = await relay.api<{ id: string }>('/api/groups', { method: 'POST', body: { name: 'Board Site' } });
+  await relay.api(`/api/groups/${group.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Preview static HTML from the project board', root: projectDir, start: 'manual' },
+  });
+
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Board Site' })).toBeVisible();
+
+  // Open Files on the project board and verify CSV table preview and HTML direct preview.
+  await page.getByRole('button', { name: 'Files of “Board Site”' }).click();
+  const files = page.getByRole('dialog', { name: 'Files' });
+  await expect(files.getByRole('button', { name: 'Preview this folder' })).toBeVisible();
+  await files.locator('.file-list').getByTitle('metrics.csv', { exact: true }).click();
+  await expect(files.locator('.table-preview tbody')).toContainText('latency_ms');
+  await files.locator('.file-list').getByTitle('index.html', { exact: true }).click();
+  await files.getByRole('button', { name: 'Preview app', exact: true }).click();
+
+  // Files closes and App preview opens beside the project board.
+  await expect(files).toHaveCount(0);
+  const panel = page.getByLabel('App preview', { exact: true });
+  await expect(panel).toBeVisible();
+  const frame = panel.frameLocator('iframe');
+  await expect(frame.getByRole('heading')).toHaveText('Hello from Project Board');
+  // Project board has no chat: toolbar offers Refresh and Open in new window only (no Point & ask, Publish, or Edit tab).
+  await expect(panel.locator('.app-preview-toolbar').getByRole('button')).toHaveText(['Refresh', 'Open in new window']);
+  await expect(panel.getByRole('radio', { name: 'Edit' })).toHaveCount(0);
+  await expect(panel.locator('.app-preview-views')).toHaveCount(0);
+  await expect(frame.getByRole('heading')).toHaveText('Hello from Project Board');
+  // Mobile viewport opens App preview as a full-screen dialog without horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('dialog', { name: 'App preview' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(panel).toHaveCount(0);
 });

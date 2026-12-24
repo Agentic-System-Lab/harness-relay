@@ -10,8 +10,11 @@ import {
   PROVIDER_LABEL,
   SERVER_LIMIT_SPECS,
   isOpenProvider,
+  type BuiltinProvider,
   type Provider,
+  type ScenarioKitId,
 } from '../shared/types';
+import { RECOMMENDED_TOOLS, SCENARIO_KITS } from '../shared/recommendedTools';
 import { searchTerms } from '../shared/search';
 import type { Messages } from './i18n';
 import { LIMIT_GROUPS, limitGroupAnchor } from './runtimeLimits';
@@ -19,6 +22,7 @@ import {
   APPS_ITEMS,
   LIBRARY_ITEMS,
   OAUTH_SETTINGS,
+  RECOMMENDED_TOOLS_ANCHOR,
   categoryOf,
   itemHref,
   settingsHref,
@@ -41,6 +45,8 @@ export interface SettingsEntry {
   item?: SettingsItem;
   /** The element id of a folded row in its card with no link of its own, opened once there. */
   anchor?: string;
+  /** Optional scenario kit to select in the Recommended scenario kits dropdown when chosen from search. */
+  kit?: ScenarioKitId;
   title: string;
   /** Its sentence, as the page says it. */
   description: string;
@@ -63,6 +69,29 @@ export const LEAD_ROWS = {
   focus: 'settings-lead-focus',
 } as const;
 
+export const BACKENDS_ROWS = {
+  keys: 'settings-backends-keys',
+  ollama: 'settings-backends-ollama',
+  endpoints: 'settings-backends-endpoints',
+} as const;
+
+export const LABS_ROWS = {
+  tools: 'labs-tools',
+  decision: 'labs-decision',
+} as const;
+
+export const SESSIONS_ROWS = {
+  home: 'settings-sessions-home',
+  view: 'settings-sessions-view',
+} as const;
+
+export const HOME_SCREEN_ROWS = {
+  install: 'settings-home-install',
+  notifications: 'settings-home-notify',
+} as const;
+
+export const VOICE_DIARIZATION_ANCHOR = 'settings-voice-diarization';
+
 /** The element id of a sign-in member card's Environment variables disclosure. */
 export const envAnchor = (p: Provider): string => `settings-env-${p}`;
 
@@ -70,11 +99,10 @@ export const envAnchor = (p: Provider): string => `settings-env-${p}`;
 export const limitAnchor = (p: Provider): string => `settings-limit-${p}`;
 
 /** Names a member's CLI also goes by (its program, its maker), the same in every language. */
-const PROVIDER_WORDS: Record<Provider, string> = {
+const PROVIDER_WORDS: Record<BuiltinProvider, string> = {
   claude: 'claude, Anthropic, workflows, ultracode',
   codex: 'codex, OpenAI, ChatGPT',
   grok: 'grok, xAI',
-  cursor: 'cursor-agent',
   antigravity: 'agy, Gemini, Google',
   copilot: 'copilot, GitHub',
   muse: 'muse, Meta',
@@ -159,11 +187,225 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       });
     }
   }
+  card('custom-acp', s.customAcp.title, s.customAcp.hint, 'customAcp');
   card('backends', s.backends.title, s.backends.hint, 'backends');
+  entries.push(
+    {
+      id: 'backends#keys',
+      section: 'backends',
+      anchor: BACKENDS_ROWS.keys,
+      title: s.backends.providerKeys,
+      description: s.backends.hint,
+      where: [cat.members, s.backends.title],
+      keywords: ['OpenAI', 'Anthropic', 'Gemini', 'Google', 'xAI', 'Grok', 'OpenRouter', 'API key'],
+      shared: [],
+    },
+    {
+      id: 'backends#ollama',
+      section: 'backends',
+      anchor: BACKENDS_ROWS.ollama,
+      title: s.backends.ollama.title,
+      description: s.backends.ollama.hint,
+      where: [cat.members, s.backends.title],
+      keywords: [s.backends.ollama.installButton, s.backends.ollama.removeButton, 'Ollama', 'local', '本機模型', 'warm-up', '預熱'],
+      shared: [],
+    },
+    {
+      id: 'backends#endpoints',
+      section: 'backends',
+      anchor: BACKENDS_ROWS.endpoints,
+      title: s.backends.endpoints,
+      description: s.backends.endpointsHint,
+      where: [cat.members, s.backends.title],
+      keywords: [s.backends.deletedEndpoints, s.backends.manualModels, s.backends.limitsTitle, 'Ollama', 'LM Studio', 'vLLM', 'OpenRouter'],
+      shared: [],
+    },
+  );
 
-  // Apps: Common apps, its rows group by group, and the sign-in settings at its bottom.
-  card('apps', t.apps.title, s.categoryLead.apps, 'apps');
+  // Teams: saved and built-in team templates.
+  card('templates', s.templates, t.newChat.templatesHint, 'templates');
+
+  // Tools (`apps`): Recommended scenario kits (and each kit's skills/MCPs), Common apps (group by group), sign-in settings, and the tool library.
   const a = t.apps;
+  entries.push({
+    id: 'apps',
+    section: 'apps',
+    title: a.title,
+    description: s.categoryLead.apps,
+    where: [cat.apps],
+    keywords: [...words('apps'), a.categories.schedule, a.categories.team, a.categories.notes, a.categories.dev],
+    shared: [],
+  });
+  const recItemsById = new Map(RECOMMENDED_TOOLS.map((item) => [item.id, item]));
+  const recCopyMap = t.tools.recommendations.items as Record<string, { name: string; description: string } | undefined>;
+  const kitKeywords = (kit: (typeof SCENARIO_KITS)[number]): string[] => {
+    const out: string[] = [t.tools.recommendations.suggestButton];
+    for (const itemId of kit.items) {
+      const spec = recItemsById.get(itemId);
+      const copy = recCopyMap[itemId];
+      if (copy?.name) out.push(copy.name);
+      if (spec) {
+        if ('slug' in spec) out.push(spec.slug);
+        if ('officialBy' in spec && spec.officialBy) out.push(spec.officialBy);
+      }
+    }
+    if (kit.id === 'game-dev') {
+      out.push('Unity', 'Unreal', 'Godot', 'Blender', 'Roblox', 'Three.js', 'WebGL', 'GLSL', 'HLSL', 'WGSL', 'glTF', 'FBX', 'PBR', '3D');
+    } else if (kit.id === 'data-analytics') {
+      out.push(
+        'ETL',
+        'ELT',
+        'dbt',
+        'Metabase',
+        'mb',
+        'Dagster',
+        'Python',
+        'uv',
+        'Postgres',
+        'DuckDB',
+        'Parquet',
+        'ML',
+        'Machine Learning',
+        'AI',
+        'LLM',
+        'Eval',
+        'Benchmark',
+        '資料科學',
+        '資料工程',
+        '機器學習',
+        'AI 建模',
+      );
+    } else if (kit.id === 'hardware-design') {
+      out.push(
+        'PCB',
+        'KiCad',
+        'EDA',
+        'BOM',
+        'Gerber',
+        'Excellon',
+        'ESP32',
+        'STM32',
+        'nRF',
+        'RP2040',
+        'MCU',
+        'Firmware',
+        'Embedded',
+        'FPGA',
+        'RTL',
+        'Verilog',
+        'SystemVerilog',
+        'OpenSCAD',
+        'CAD',
+        'STL',
+        'STEP',
+        '電路板',
+        '韌體',
+        '嵌入式',
+        '硬體',
+      );
+    } else if (kit.id === 'cybersecurity') {
+      out.push(
+        'AppSec',
+        'Security',
+        'Cybersecurity',
+        'InfoSec',
+        'OWASP',
+        'ASVS',
+        'STRIDE',
+        'Threat Model',
+        'SAST',
+        'CVE',
+        'CWE',
+        'SBOM',
+        'CycloneDX',
+        'SPDX',
+        'SOC',
+        'SIEM',
+        'NIST',
+        'PICERL',
+        'IaC',
+        'Terraform',
+        'Kubernetes',
+        'IAM',
+        'SSRF',
+        'XSS',
+        'IDOR',
+        'Semgrep',
+        'Trivy',
+        'Gitleaks',
+        'OSV',
+        'Syft',
+        'Socket',
+        'Chainguard',
+        'LLM Security',
+        'Agent Security',
+        'Prompt Injection',
+        'Jailbreak',
+        'Red Teaming',
+        'OWASP LLM',
+        'MCP Security',
+        'Promptfoo',
+        'garak',
+        'SARIF',
+        'Pentest',
+        'VDP',
+        'Bug Bounty',
+        'CVSS',
+        'GHSA',
+        'SOC 2',
+        'ISO 27001',
+        'NIST CSF',
+        'Security Questionnaire',
+        '資安',
+        '資訊安全',
+        '應用安全',
+        '威脅建模',
+        '漏洞掃描',
+        '弱點分類',
+        '滲透測試',
+        '漏洞修補',
+        '供應鏈安全',
+        '事件應變',
+        '機密憑證',
+        '安全稽核',
+        '資安合規',
+        '資安問卷',
+        'LLM 安全',
+        'AI 安全',
+        '提示詞注入',
+        '紅隊測試',
+      );
+    }
+    return out;
+  };
+  entries.push({
+    id: 'apps#recommended',
+    section: 'apps',
+    anchor: RECOMMENDED_TOOLS_ANCHOR,
+    title: t.tools.recommendations.title,
+    description: t.apps.details.recommended,
+    where: [cat.apps],
+    keywords: [
+      ...words('recommended'),
+      t.tools.recommendations.suggestButton,
+      ...SCENARIO_KITS.flatMap((kit) => [t.tools.recommendations.kits[kit.id].name, ...kitKeywords(kit)]),
+    ],
+    shared: [],
+  });
+  for (const kit of SCENARIO_KITS) {
+    const kitCopy = t.tools.recommendations.kits[kit.id];
+    entries.push({
+      id: `apps#recommended-kit:${kit.id}`,
+      section: 'apps',
+      anchor: RECOMMENDED_TOOLS_ANCHOR,
+      kit: kit.id,
+      title: kitCopy.name,
+      description: kitCopy.summary,
+      where: [cat.apps, t.tools.recommendations.title],
+      keywords: kitKeywords(kit),
+      shared: [],
+    });
+  }
   const groups: Record<AppsItem, string> = {
     mail: a.categories.schedule,
     calendar: a.categories.schedule,
@@ -212,18 +454,6 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
     keywords: words('oauth'),
     shared: [],
   });
-
-  // Notifications, then Appearance.
-  card('notifications', t.notifications.title, t.notifications.hint, 'notifications');
-  card('home-screen', t.homeScreen.title, s.search.hints.homeScreen, 'homeScreen');
-  card('language', s.language, s.languageHint, 'language');
-  card('theme', s.appearance, s.appearanceHint, 'theme');
-  card('tour', s.tour, s.tourHint, 'tour');
-
-  // Advanced, in page order: the tool library's rows after its card.
-  card('version', s.version.title, s.version.hint, 'version');
-  card('cwd', s.cwd, s.cwdHint, 'cwd');
-  card('voice', t.voice.title, t.voice.hint, 'voice');
   card('tools', t.tools.title, t.tools.hint, 'tools');
   const library: Record<LibraryItem, string> = {
     mcp: t.tools.mcp,
@@ -241,11 +471,83 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       item,
       title: library[item],
       description: t.tools.categories[item],
-      where: [cat.advanced, t.tools.title],
+      where: [cat.apps, t.tools.title],
       keywords: words(item),
       shared: [],
     });
   }
+
+  // Notifications, then Appearance (Guided tour lives in Settings' header).
+  card('notifications', t.notifications.title, t.notifications.hint, 'notifications');
+  card('home-screen', t.homeScreen.title, s.search.hints.homeScreen, 'homeScreen');
+  entries.push(
+    {
+      id: 'home-screen#install',
+      section: 'home-screen',
+      anchor: HOME_SCREEN_ROWS.install,
+      title: t.homeScreen.installHeading,
+      description: s.search.hints.homeScreen,
+      where: [cat.notifications, t.homeScreen.title],
+      keywords: ['iPhone', 'Safari', 'Android', 'Chrome', 'PWA', 'Home Screen', '主畫面'],
+      shared: [],
+    },
+    {
+      id: 'home-screen#notifications',
+      section: 'home-screen',
+      anchor: HOME_SCREEN_ROWS.notifications,
+      title: t.homeScreen.notifications,
+      description: t.homeScreen.ios.notify,
+      where: [cat.notifications, t.homeScreen.title],
+      keywords: ['push', 'mobile', 'iOS', 'Android', '鎖屏通知', '推播'],
+      shared: [],
+    },
+  );
+  card('language', s.language, s.languageHint, 'language');
+  card('theme', s.appearance, s.appearanceHint, 'theme');
+  entries.push({
+    id: 'tour',
+    section: 'tour',
+    title: s.tour,
+    description: s.tourHint,
+    where: [s.title],
+    keywords: words('tour'),
+    shared: [],
+  });
+
+  // Advanced, in page order.
+  card('version', s.version.title, s.version.hint, 'version');
+  card('cwd', s.cwd, s.cwdHint, 'cwd');
+  entries.push(
+    {
+      id: 'voice',
+      section: 'voice',
+      title: t.voice.title,
+      description: t.voice.hint,
+      where: [cat.advanced],
+      keywords: [
+        ...words('voice'),
+        t.voice.modes.local,
+        t.voice.modes.cloud,
+        t.voice.models,
+        t.voice.language,
+        t.voice.bin,
+        'whisper-server',
+        'Groq',
+        'Gemini',
+      ],
+      shared: [],
+    },
+    {
+      id: 'voice#diarization',
+      section: 'voice',
+      anchor: VOICE_DIARIZATION_ANCHOR,
+      title: t.voice.diarization.label,
+      description: t.voice.diarization.hint,
+      where: [cat.advanced, t.voice.title],
+      keywords: ['sherpa-onnx', 'diarization', 'speaker', 'speakers', 'meeting notes', '語者分離', '講者', '會議筆記'],
+      shared: [],
+    },
+  );
   card('sandboxes', t.sandboxSetup.title, t.sandboxSetup.hint, 'sandboxes');
   card('limits', t.runtimeLimits.title, t.runtimeLimits.hint, 'limits');
   // Its groups, folded rows found by the names and environment variables of the limits in them.
@@ -261,14 +563,86 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       shared: [],
     });
   }
-  card('handoffs', s.handoffsTitle, t.handoffs.settings.intro, 'handoffs');
+  entries.push({
+    id: 'handoffs',
+    section: 'handoffs',
+    title: s.handoffsTitle,
+    description: t.handoffs.settings.intro,
+    where: [cat.advanced],
+    keywords: [...words('handoffs'), t.handoffs.settings.secrets, t.handoffs.settings.commands],
+    shared: [],
+  });
   card('sessions', s.sessions, s.sessionsHint, 'sessions');
-  card('publish', t.publish.card.title, t.publish.card.hint, 'publish');
+  entries.push(
+    {
+      id: 'sessions#home',
+      section: 'sessions',
+      anchor: SESSIONS_ROWS.home,
+      title: s.agentHome,
+      description: s.agentHomeHint,
+      where: [cat.advanced, s.sessions],
+      keywords: ['agent home', 'work history', 'sessions', s.sessions],
+      shared: [],
+    },
+    {
+      id: 'sessions#view',
+      section: 'sessions',
+      anchor: SESSIONS_ROWS.view,
+      title: s.agentsView,
+      description: s.agentsViewHint,
+      where: [cat.advanced, s.sessions],
+      keywords: [s.agentsViewLink, 'agentsview', 'Tailscale', s.sessions],
+      shared: [],
+    },
+  );
+  entries.push({
+    id: 'publish',
+    section: 'publish',
+    title: t.publish.card.title,
+    description: t.publish.card.hint,
+    where: [cat.advanced],
+    keywords: [...words('publish'), t.publish.card.apps],
+    shared: [],
+  });
   card('shares', t.share.list.title, t.share.list.hint, 'shares');
   card('browsers', t.browsers.title, t.browsers.hint, 'browsers');
   card('labs', t.labs.title, t.labs.hint, 'labs');
+  entries.push(
+    {
+      id: 'labs#tools',
+      section: 'labs',
+      anchor: LABS_ROWS.tools,
+      title: t.labs.tools.title,
+      description: t.labs.tools.summary,
+      where: [cat.advanced, t.labs.title],
+      keywords: [t.labs.modes.code.title, t.labs.modes.rlm.title, 'RLM', 'run_code'],
+      shared: [],
+    },
+    {
+      id: 'labs#decision',
+      section: 'labs',
+      anchor: LABS_ROWS.decision,
+      title: t.labs.decision.title,
+      description: t.labs.decision.summary,
+      where: [cat.advanced, t.labs.title],
+      keywords: [
+        t.labs.decision.backends.systemone.title,
+        t.labs.decision.presetLabel,
+        'ollaya',
+        'Laya',
+        'Winnow',
+        'Von',
+        'SystemOne',
+        'routing',
+        'triage',
+      ],
+      shared: [],
+    },
+  );
   const seen = new Set<string>();
   for (const entry of entries) {
+    // Only category entries get `first` (header actions like Guided tour live outside categories).
+    if (entry.section === 'tour') continue;
     if (!seen.has(entry.where[0]!)) entry.first = true;
     seen.add(entry.where[0]!);
   }

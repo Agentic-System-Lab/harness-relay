@@ -116,7 +116,7 @@ RELAY_IMAGE=agenticsystemlab/harness-relay:latest
 - **從設定頁**（建議）：**設定 → 成員**，該 CLI 的卡片，**安裝 <CLI>**。Harness Relay 會把它放進 data volume（`/data/clis/<cli>`），所以重新啟動和重新建置後都還在，也能在那裡更新或退回（[從設定頁安裝 CLI](user-guide.zh-TW.md#從設定頁安裝-cli)）。
 - **在容器的 shell 裡**：`docker compose exec relay bash`，再 `npm install -g <套件>` 或用原廠的安裝程式。這些會裝進 home volume（`/home/node/.npm-global`、`/home/node/.local/bin`），它們在 `PATH` 上，也會一直留著。
 
-**登入**是在容器裡進行，那裡不會打開瀏覽器。請選會顯示連結或代碼的方式，跟從手機登入一樣（[用手機連線 → 步驟 3](remote-access.zh-TW.md#3-用手機打開)）：Codex 選 *ChatGPT device code*，不要選瀏覽器登入；Copilot 選 *GitHub account (device code)*；Cursor 和 Antigravity 用它們的連結。各 CLI 的登入存在 home volume 裡。
+**登入**是在容器裡進行，那裡不會打開瀏覽器。請選會顯示連結或代碼的方式，跟從手機登入一樣（[用手機連線 → 步驟 3](remote-access.zh-TW.md#3-用手機打開)）：Codex 選 *ChatGPT device code*，不要選瀏覽器登入；Copilot 選 *GitHub account (device code)*；Antigravity 用它的連結。各 CLI 的登入存在 home volume 裡。
 
 容器裡沒有系統的 keyring：
 
@@ -223,7 +223,7 @@ docker compose -p harness-relay-offline logs relay
    docker compose -f compose.yaml -f compose.computer.yaml up -d
    ```
 
-3. Harness Relay 仍需要 Cua 的程式來操作桌面：在**設定 → App 連線 → 開發與瀏覽 → 電腦（Cua）**安裝它（離線映像檔已附帶），並在那裡選擇可以使用電腦的成員。
+3. Harness Relay 仍需要 Cua 的程式來操作桌面：在**設定 → 工具 → 開發與瀏覽 → 電腦（Cua）**安裝它（離線映像檔已附帶），並在那裡選擇可以使用電腦的成員。
 
 之後設定頁的電腦（Cua）那一列會寫著 **Harness Relay 旁邊的電腦**和它的位址，沒有要下載的桌面映像檔，也沒有每個資料夾各一台的電腦，**檢查連線**會告訴你它有沒有回應。在對話的電腦面板裡，按鈕是**連線**和**中斷連線**，不是開機和關機：Harness Relay 只連到它，絕不建立、暫停或刪除它；它跟著 Harness Relay 由 Compose 啟動和停止。和每個資料夾各一台的電腦不同的地方：
 
@@ -247,7 +247,7 @@ docker compose -p harness-relay-offline logs relay
 | Codex | 能用，不需要登入 | Responses（`/v1/responses`） |
 | Copilot | 能用：在你的模型上它離線執行，完全不連 GitHub | Chat Completions |
 | Grok | 不能用：啟動時一定要它自己的登入 | |
-| Cursor、Antigravity、Muse Code | 不能用：它們的模型只在自己的服務上執行 | |
+| Antigravity、Muse Code | 不能用：它們的模型只在自己的服務上執行 | |
 
 vLLM、Ollama、LM Studio 和 llama.cpp 三種都提供。只提供 Chat Completions 的伺服器，能跑 Copilot 和開源 agent。
 
@@ -269,7 +269,7 @@ docker compose push
 ```
 
 - `RELAY_BASE`：那個正式版的 [Docker Hub 離線映像檔](#docker-hub-上的映像檔)，附有語音輸入的引擎、模型和語者分離，以及 Cua。建置只在它上面加上 CLI 和你的 id，其他什麼都不建置。`agenticsystemlab/harness-relay:<version>` 是沒有它們的同一個映像檔，小約 2.9 GB；寫 `offline` 則改成從 repository 建置離線映像檔。
-- `RELAY_CLIS`：`all`，或 `claude codex copilot opencode goose cline openhands pi` 中的幾個，以空白或逗號分隔；`all` 讓映像檔多出約 2.7 GB（其中 0.8 GB 是附帶自己的 Python 的 OpenHands）。每個都跟從設定頁安裝時一樣，由基底映像檔自己的 Harness Relay 安裝那個正式版檢查過的版本，放在 `/opt/relay-clis`，在 `PATH` 上。它們對容器的使用者是唯讀的，不會自己更新：較新的版本跟著下一個映像檔來。Grok、Cursor、Antigravity 和 Muse Code 不能放進去（建置會停下並說明原因）。
+- `RELAY_CLIS`：`all`，或 `claude codex copilot opencode goose cline openhands pi` 中的幾個，以空白或逗號分隔；`all` 讓映像檔多出約 2.7 GB（其中 0.8 GB 是附帶自己的 Python 的 OpenHands）。每個都跟從設定頁安裝時一樣，由基底映像檔自己的 Harness Relay 安裝那個正式版檢查過的版本，放在 `/opt/relay-clis`，在 `PATH` 上。它們對容器的使用者是唯讀的，不會自己更新：較新的版本跟著下一個映像檔來。Grok、Antigravity 和 Muse Code 不能放進去（建置會停下並說明原因）。
 - `RELAY_UID`、`RELAY_GID`：*沒有*網際網路那台機器上、擁有 workspace 的使用者的 id（在那裡執行 `id -u`、`id -g`），因為映像檔是用它們建置的（[啟動](#啟動)）。
 - `RELAY_IMAGE`：映像檔在你的 registry 裡的名稱，每次建置用一個新的 tag，沒有網際網路的機器才能改回前一個。
 - 沒有 registry 時：`docker save registry.example.internal/harness-relay:<version> | gzip > relay.tar.gz`，把檔案帶過去，在那裡執行 `docker load -i relay.tar.gz`。

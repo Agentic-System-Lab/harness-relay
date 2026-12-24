@@ -411,11 +411,13 @@ export function privateRoots(
   root: string,
   dataDirs: string[] = [relaySandboxRoot(), relaySandboxHostRoot(), RUN_TMP_DIR],
   before: readonly string[] = [],
+  sharedRoot = dirname(root),
 ): string[] {
-  const homes = [...new Set([join(root, PRIVATE_DIR), ...OPEN_PROVIDERS.map((p) => join(dirname(root), p, PRIVATE_DIR))])];
+  const acpRoot = join(sharedRoot, 'acp');
+  const homes = [...new Set([join(root, PRIVATE_DIR), acpRoot, ...OPEN_PROVIDERS.map((p) => join(sharedRoot, p, PRIVATE_DIR))])];
   for (const dir of homes) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const earlier = before
-    .flatMap((r) => OPEN_PROVIDERS.map((p) => join(r, p, PRIVATE_DIR)))
+    .flatMap((r) => [join(r, 'acp'), ...OPEN_PROVIDERS.map((p) => join(r, p, PRIVATE_DIR))])
     .filter((dir) => !homes.includes(dir) && existsSync(dir));
   return [...new Set([...homes, ...earlier, ...dataDirs.filter((dir) => existsSync(dir))])];
 }

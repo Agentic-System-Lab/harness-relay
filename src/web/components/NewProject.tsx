@@ -22,10 +22,12 @@ import { siteDocUrl } from '../siteDocs';
 import { skillRequests, typedPicks, withoutPicks, type SkillPick } from '../skills';
 import { forgetsMadeGroup, normalizeProjectStart, projectGroupStep, projectStartOptions } from '../taskGroups';
 import { useDraftApps } from '../useDraftApps';
+import { ExternalIcon } from './icons';
 import { CreationPage } from './CreationPage';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { newChatSkills } from './SkillMenu';
 import { PermissionField, ProjectFolderField, ReviewField, StartField } from './TaskDialogs';
+import { LeadReviewOption } from './TeamEditor';
 import { TaskInput } from './TaskInput';
 import { BudgetFields } from './BudgetFields';
 import { budgetToDraft, formatBudgetSummary, parseBudgetDraft, type BudgetDraft } from '../budget';
@@ -40,9 +42,11 @@ export interface NewProjectDraft {
   /** The folder the user chose (none, once cleared); until then, the server's suggestion for the name. */
   root?: string[];
   permission: PermissionLevel;
+  /** Whether new tasks started in this project default to having the lead member review the team's replies. */
+  leadReview: boolean;
   /** Optional soft spending limit draft for the project. */
   budget?: BudgetDraft;
-  /** How it starts: the lead member plans its chats for review first, by default. */
+  /** How it starts: clarify requirements with the lead member first, by default. */
   start: ProjectStart;
   /** How its tasks go on once one finishes: the user reviews each one first, by default. */
   review: TaskReview;
@@ -55,7 +59,15 @@ export interface NewProjectDraft {
   /** Being made: kept with the draft, so that the page, left and opened again meanwhile, makes no second one. */
   creating?: boolean;
 }
-export const emptyProjectDraft: NewProjectDraft = { name: '', goal: '', files: [], permission: 'auto', start: 'review', review: 'manual' };
+export const emptyProjectDraft: NewProjectDraft = {
+  name: '',
+  goal: '',
+  files: [],
+  permission: 'auto',
+  leadReview: false,
+  start: 'clarify',
+  review: 'manual',
+};
 
 /**
  * New project (the ▾ beside New chat, here or on the home page), a page as New chat and New automation are (design
@@ -180,6 +192,7 @@ export function NewProject({
             attachments,
             privateProject ? undefined : draft.permission,
             {
+              ...(privateProject ? {} : { leadReview: draft.leadReview }),
               review: draft.review,
               start: skilled || privateProject ? 'manual' : draft.start,
               ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
@@ -202,7 +215,7 @@ export function NewProject({
       // Its first task, in its folder as New task starts one there, the goal sent with the skills picked.
       try {
         const settings = await api.getSettings();
-        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false, draft.permission);
+        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false, draft.permission, draft.leadReview);
         const skills = skillRequests(fullGoal, picks);
         const chat = await api.createConversation({
           firstMessage: fullGoal,
@@ -221,6 +234,17 @@ export function NewProject({
       return;
     }
     const start = normalizeProjectStart(draft.start, false);
+    if (start === 'clarify') {
+      try {
+        const res = await api.startProjectClarification(id);
+        made(res.conversationId, false);
+      } catch (e) {
+        setError(k.startFailed((e as Error).message));
+        setBusy(false);
+        onChanged();
+      }
+      return;
+    }
     // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
     if (start !== 'manual' && !privateProject) await api.planProject(id, start).catch(() => undefined);
     made(id, true);
@@ -252,7 +276,10 @@ export function NewProject({
               {k.goalLabel}
             </label>
             <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
-              {k.goalExamplesLink}
+              <span className="task-link-text">{k.goalExamplesLink}</span>
+              <span className="task-link-icon" aria-hidden="true">
+                <ExternalIcon size={13} />
+              </span>
             </a>
           </div>
           <span className="muted small" id={goalId + '-help'}>
@@ -324,7 +351,9 @@ export function NewProject({
             <strong>{t.newChat.options}</strong>
             <span className="muted small">
               {[
-                ...(!privateProject ? [t.permissions[draft.permission].label] : []),
+                ...(!privateProject
+                  ? [t.permissions[draft.permission].label, draft.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off]
+                  : []),
                 ...(budgetSummary ? [budgetSummary] : []),
                 ...(skilled || privateProject ? [] : [k.start[draft.start].label]),
                 k.review[draft.review].label,
@@ -333,7 +362,10 @@ export function NewProject({
           </summary>
           <div className="new-project-more-fields">
             {!privateProject && (
-              <PermissionField value={draft.permission} disabled={busy} onChange={(permission) => edit({ permission })} />
+              <>
+                <PermissionField value={draft.permission} disabled={busy} onChange={(permission) => edit({ permission })} />
+                <LeadReviewOption enabled={draft.leadReview} disabled={busy} onChange={(leadReview) => edit({ leadReview })} />
+              </>
             )}
             <BudgetFields value={budgetDraft} disabled={busy} error={parsedBudget.error} onChange={(budget) => edit({ budget })} />
             {!privateProject &&

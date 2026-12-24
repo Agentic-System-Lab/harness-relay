@@ -6,7 +6,7 @@
  */
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROVIDER_LABEL, type Conversation, type Provider } from '../../src/shared/types';
+import { PROVIDER_LABEL, type Conversation, type BuiltinProvider as Provider } from '../../src/shared/types';
 import { buildChapters, clock, RAILS } from './chapters';
 import { ROOT, stamp, type DemoLang, type Timeline, type TimelineMark } from './common';
 import { cutStills } from './stills';

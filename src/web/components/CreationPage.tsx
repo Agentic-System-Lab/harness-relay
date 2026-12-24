@@ -1,7 +1,68 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { api } from '../api';
 import { useT } from '../i18n';
+import { RECOMMENDED_TOOLS_ANCHOR, revealAnchor, settingsHref } from '../route';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
-import { ArrowDownIcon } from './icons';
+import { dismissKitsPrompt, readKitsPromptDismissed, shouldShowKitPrompt } from '../tour';
+import { AppsIcon, ArrowDownIcon } from './icons';
+
+/** Dismissible one-line scenario tool-kit shortcut shown on creation pages until a tool is applied or dismissed. */
+function CreationKitsNudge() {
+  const t = useT();
+  const r = t.tools.recommendations;
+  const [dismissed, setDismissed] = useState(readKitsPromptDismissed);
+  const [appliedCount, setAppliedCount] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (dismissed) return;
+    let live = true;
+    api
+      .toolRecommendations()
+      .then((view) => {
+        if (!live) return;
+        const applied = view.items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
+        setAppliedCount(applied);
+      })
+      .catch(() => {
+        /* non-critical discovery prompt */
+      });
+    return () => {
+      live = false;
+    };
+  }, [dismissed]);
+
+  if (!shouldShowKitPrompt(appliedCount, dismissed)) return null;
+
+  return (
+    <aside className="creation-kits-nudge" aria-label={r.title}>
+      <span className="creation-kits-nudge-icon" aria-hidden="true">
+        <AppsIcon size={16} />
+      </span>
+      <span className="creation-kits-nudge-text small muted">{r.creationPrompt.text}</span>
+      <div className="creation-kits-nudge-actions">
+        <a
+          className="ghost small-button creation-kits-nudge-link"
+          href={settingsHref('apps')}
+          onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}
+        >
+          {r.creationPrompt.action}
+        </a>
+        <button
+          type="button"
+          className="icon-button creation-kits-nudge-close"
+          aria-label={r.creationPrompt.dismiss}
+          title={r.creationPrompt.dismiss}
+          onClick={() => {
+            dismissKitsPrompt();
+            setDismissed(true);
+          }}
+        >
+          ×
+        </button>
+      </div>
+    </aside>
+  );
+}
 
 /** Keep the submit button at the bottom of the card while its fields scroll. */
 export function CreationPage({
@@ -15,6 +76,7 @@ export function CreationPage({
   busy,
   error,
   automation,
+  kitsPrompt = true,
   back,
   actions,
 }: {
@@ -28,6 +90,8 @@ export function CreationPage({
   busy: boolean;
   error?: string;
   automation?: boolean;
+  /** Whether to show the dismissible scenario tool-kit shortcut when no recommended tools are applied yet. */
+  kitsPrompt?: boolean;
   /** A flow's Back, on the left of the buttons. */
   back?: ReactNode;
   /** Buttons before the main one (a flow's "Fill it in for me"). */
@@ -101,6 +165,7 @@ export function CreationPage({
             tabIndex={-1}
           >
             <fieldset className="creation-fields" ref={content} disabled={busy}>
+              {kitsPrompt && <CreationKitsNudge />}
               {children}
               {(error || problem) && (
                 <p role="alert" ref={alert} className="error-line">

@@ -3,8 +3,8 @@ import {
   chooseChatAction,
   flowNext,
   openMoreSettings,
-  openNewChat,
   openTeamChat,
+  openTeamTemplates,
   proposedTeam,
   replies,
   settled,
@@ -50,6 +50,8 @@ test.describe('limits the environment sets', () => {
       eventRetries: 2,
       eventRetryMinutes: 2,
       pauseReminderHours: 8,
+      autonomousBudgetUsd: 20,
+      autonomousBudgetTokens: 20_000_000,
     });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
@@ -68,9 +70,7 @@ test.describe('limits the environment sets', () => {
 
   test('a template larger than the limit says why it cannot be used, and the lead agent does not pick one', async ({ page, relay }) => {
     // The built-in templates have three members.
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     await page.locator('.preset-card', { hasText: 'Three-way debate' }).locator('.preset-main').click();
     await expect(page.getByRole('dialog')).toContainText('A team may have at most 2 members');
     await page.keyboard.press('Escape');
@@ -139,6 +139,10 @@ test.describe('limits the environment sets', () => {
     await expect(automations.locator('[data-limit-key="eventRetries"]')).toContainText('Default');
     await expect(automations.locator('[data-limit-key="pauseReminderHours"]')).toContainText('From env');
     await expect(automations.locator('#runtime-limit-pauseReminderHours')).toHaveValue('8');
+    await expect(automations.locator('[data-limit-key="autonomousBudgetUsd"]')).toContainText('Default');
+    await expect(automations.locator('#runtime-limit-autonomousBudgetUsd')).toHaveValue('20');
+    await expect(automations.locator('[data-limit-key="autonomousBudgetTokens"]')).toContainText('Default');
+    await expect(automations.locator('#runtime-limit-autonomousBudgetTokens')).toHaveValue('20000000');
     // A value out of its range, folded away: its group's row says so; the edit stays.
     const maxTeam = card.locator('#runtime-limit-maxTeamAgents');
     await maxTeam.fill('99');
@@ -194,6 +198,8 @@ test.describe('limits the environment sets', () => {
       eventRetries: 2,
       eventRetryMinutes: 2,
       pauseReminderHours: 8,
+      autonomousBudgetUsd: 20,
+      autonomousBudgetTokens: 20_000_000,
     });
 
     // Live effect: a 3-member preset is now accepted immediately without restarting the server.
@@ -246,6 +252,8 @@ test.describe('limits the environment sets', () => {
       eventRetries: 2,
       eventRetryMinutes: 2,
       pauseReminderHours: 8,
+      autonomousBudgetUsd: 20,
+      autonomousBudgetTokens: 20_000_000,
     });
   });
 
@@ -281,7 +289,7 @@ test.describe('limits the environment sets', () => {
       await page.reload();
       await expect(card.locator('.runtime-limits-group')).toHaveCount(4);
       for (const summary of await card.locator('.runtime-limits-group > summary').all()) await summary.click();
-      await expect(rows).toHaveCount(17);
+      await expect(rows).toHaveCount(19);
       expect(await overflow(), `${lang} at 320`).toEqual([]);
       expect(await sideways(), `${lang} at 320`).toBeLessThanOrEqual(0);
       // The longest variable, RELAY_FRESH_HISTORY_MAX_CHARS, wraps after a `_` rather than leave its row.

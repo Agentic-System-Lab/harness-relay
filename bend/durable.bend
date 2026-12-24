@@ -12,6 +12,8 @@ import Base
 #   - the turn's inactivity watchdog: `heartbeat_expired`
 #   - a signal whose run failed: `signal_disposition`; the signal of a run that ends: `signal_fails_with_run`
 #   - a fresh session's history cut down: `should_continue_as_new`
+#   - a provider's hard per-prompt byte cap: `should_compact_for_byte_limit`, `prompt_byte_action`,
+#     `prompt_preserves_tail`, `prompt_fits_provider_cap`
 
 # --- A run's record ----------------------------------------------------------
 
@@ -1004,3 +1006,65 @@ def should_continue_as_new(fresh: Bool, budget_enabled: Bool, exceeds_budget: Bo
       False{}
     case True{}:
       Bool.and(budget_enabled, exceeds_budget)
+
+# --- A provider's hard per-prompt byte limit ----------------------------------
+
+type PromptByteAction is Data:
+  PromptPass{}
+  PromptCompactAndFit{}
+  PromptFitTail{}
+
+def should_compact_for_byte_limit(has_limit: Bool, exceeds_limit: Bool, multiple_messages: Bool) -> Bool:
+  match has_limit:
+    case False{}:
+      False{}
+    case True{}:
+      match exceeds_limit:
+        case False{}:
+          False{}
+        case True{}:
+          multiple_messages
+
+def prompt_byte_action(has_limit: Bool, exceeds_limit: Bool, multiple_messages: Bool) -> PromptByteAction:
+  match has_limit:
+    case False{}:
+      PromptPass{}
+    case True{}:
+      match exceeds_limit:
+        case False{}:
+          PromptPass{}
+        case True{}:
+          match multiple_messages:
+            case True{}:
+              PromptCompactAndFit{}
+            case False{}:
+              PromptFitTail{}
+
+def prompt_preserves_tail(action: PromptByteAction) -> Bool:
+  match action:
+    case PromptPass{}:
+      True{}
+    case PromptCompactAndFit{}:
+      True{}
+    case PromptFitTail{}:
+      True{}
+
+def action_handles_oversized(action: PromptByteAction) -> Bool:
+  match action:
+    case PromptPass{}:
+      False{}
+    case PromptCompactAndFit{}:
+      True{}
+    case PromptFitTail{}:
+      True{}
+
+def prompt_fits_provider_cap(has_limit: Bool, exceeds_limit: Bool, multiple_messages: Bool) -> Bool:
+  match has_limit:
+    case False{}:
+      True{}
+    case True{}:
+      match exceeds_limit:
+        case False{}:
+          True{}
+        case True{}:
+          action_handles_oversized(prompt_byte_action(True{}, True{}, multiple_messages))

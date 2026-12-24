@@ -7,6 +7,8 @@ import {
   isOpenProvider,
   REVISE_REQUEST_MAX,
   cwdsOf,
+  resolveRunEffort,
+  type Permission,
   type ChecksDraftRequest,
   type ChecksRevision,
   type GroupSuggestion,
@@ -14,6 +16,7 @@ import {
   type MessageMeta,
   type PlannedThread,
   type PrivacyMode,
+  type ProjectBriefDraft,
   type Provider,
   type ScheduleDraftRequest,
   type ScheduleRevision,
@@ -21,7 +24,7 @@ import {
   type TemplateDraftRequest,
   type TemplateRevision,
 } from '../shared/types';
-import { runners } from './agents';
+import { AgentRunError, runnerFor } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { CHECKS_BRIEFING, CHECKS_SCHEMA, buildChecksPrompt, decideChecks, type ChecksPlace, type ChecksVariant } from './checksDraft';
 import { questionDir } from './cliSubModel';
@@ -53,6 +56,14 @@ import {
 import { hasProjectRootFiles, projectReadDirs, projectRootDenials } from './projectFolders';
 import { projectInputs } from './projectInputs';
 import {
+  PROJECT_BRIEF_BRIEFING,
+  PROJECT_BRIEF_SCHEMA,
+  PROJECT_FILES_BRIEF_BRIEFING,
+  buildProjectBriefPrompt,
+  decideProjectBrief,
+  type TranscriptEntry,
+} from './projectDiscovery';
+import {
   PROJECT_FILES_PLAN_BRIEFING,
   PROJECT_PLAN_BRIEFING,
   PROJECT_PLAN_SCHEMA,
@@ -82,7 +93,7 @@ export type DraftKind = 'template' | 'checks' | 'schedule' | 'groups' | 'project
 
 /** What the drafts need of the planner: what the lead may staff a team with (`PlannerSource.context`). */
 export interface DraftPlanner {
-  context(cwd?: string, addDirs?: readonly string[]): Promise<PlannerContext>;
+  context(cwd?: string, addDirs?: readonly string[], checkUsage?: boolean, permission?: Permission): Promise<PlannerContext>;
 }
 
 interface DraftRun {
@@ -110,6 +121,8 @@ interface DraftRun {
 /** A project's plan as the lead agent made it, and what its run cost. */
 export interface ProjectPlanDraft {
   direction: string;
+  assumptions?: string[];
+  openQuestions?: string[];
   threads: PlannedThread[];
   meta: MessageMeta;
 }
@@ -133,6 +146,8 @@ export class LeadDrafts {
     private modelFor: (p: Provider, chosen?: string, account?: string) => Promise<string | undefined>,
     /** Where its empty folders go: readable by the agents' sandboxes (tests give their own). */
     private tmp = draftsDir(),
+    /** The reasoning effort the lead agent runs at (`Orchestrator.effortFor`). */
+    private effortFor?: (p: Provider, model: string | undefined, chosen?: string, account?: string) => Promise<string | undefined>,
   ) {
     // Left by drafts a server stopped during: none runs yet.
     clearDraftDirs(this.tmp);
@@ -172,7 +187,7 @@ export class LeadDrafts {
           : validateAgents(input.agents, Math.max(this.settings.limits().maxTeamAgents, PROVIDERS.length)),
       settings: teamSettings(input.settings, { mode: 'roundtable', rounds: 1, maxHops: 8 }),
     };
-    const rawCtx = await this.planner.context();
+    const rawCtx = await this.planner.context(undefined, undefined, false, 'edit');
     const liveLimits = this.settings.limits();
     const ctx = {
       ...rawCtx,
@@ -295,16 +310,18 @@ export class LeadDrafts {
     const existingThreads = existing.map((th) => ({
       title: th.title,
       purpose: th.purpose,
+      ...(th.role ? { role: th.role } : {}),
       dependsOn: th.dependsOn?.map((id) => titleOf.get(id)).filter((title): title is string => title !== undefined),
       recent: excerpts[th.id],
     }));
+    const brief = this.store.projectBriefText(o.groupId) ?? '';
     const answer = await this.run({
       key: `project.${o.groupId}`,
       projectGroup: o.groupId,
       privacy: this.store.privacyOfGroup(o.groupId),
       channel: 'lead.project',
       filesSystemPrompt: PROJECT_FILES_PLAN_BRIEFING,
-      prompt: buildProjectPlanPrompt(o.name, o.goal, o.request, existingThreads),
+      prompt: buildProjectPlanPrompt(o.name, o.goal, o.request, existingThreads, brief),
       systemPrompt: PROJECT_PLAN_BRIEFING,
       outputSchema: PROJECT_PLAN_SCHEMA,
       signal,
@@ -313,8 +330,33 @@ export class LeadDrafts {
     return this.decide(() => ({ ...decideProjectPlan(answer.raw, existingTitles), meta: answer.meta }));
   }
 
+  /**
+   * Read-only synthesis of a project's clarification discussion into a refined goal and lossless Markdown brief.
+   * Never writes project state; the user reviews and explicitly saves via `PUT /api/groups/:id/task`.
+   */
+  async projectBrief(
+    o: { groupId: string; name: string; goal: string; transcript: readonly TranscriptEntry[] },
+    signal?: AbortSignal,
+  ): Promise<ProjectBriefDraft> {
+    const existingBrief = this.store.projectBriefText(o.groupId);
+    const answer = await this.run({
+      key: `project-brief.${o.groupId}`,
+      projectGroup: o.groupId,
+      privacy: this.store.privacyOfGroup(o.groupId),
+      channel: 'lead.project',
+      filesSystemPrompt: PROJECT_FILES_BRIEF_BRIEFING,
+      prompt: buildProjectBriefPrompt({ name: o.name, goal: o.goal, transcript: o.transcript, existingBrief }),
+      systemPrompt: PROJECT_BRIEF_BRIEFING,
+      outputSchema: PROJECT_BRIEF_SCHEMA,
+      signal,
+    });
+    return this.decide(() => ({ ...decideProjectBrief(answer.raw), meta: answer.meta }));
+  }
+
   async adjustments(board: AdjustmentBoard, request: string, signal: AbortSignal, initial = false) {
     const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
+    const brief = board.brief ?? this.store.projectBriefText(board.groupId);
+    const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
     const answer = await this.run({
       key: `adjustments.${board.groupId}`,
       projectGroup: board.groupId,
@@ -322,12 +364,12 @@ export class LeadDrafts {
       dataOnly: true,
       privacy: this.store.privacyOfGroup(board.groupId),
       channel: 'lead.project',
-      prompt: adjustmentPrompt(adjustmentContext(board, excerpts), request, initial),
+      prompt: adjustmentPrompt(adjustmentContext(snapshot, excerpts, brief), request, initial),
       systemPrompt: ADJUSTMENT_BRIEFING,
       outputSchema: ADJUSTMENT_SCHEMA,
       signal,
     });
-    return this.decide(() => decideAdjustments(answer.raw, board));
+    return this.decide(() => decideAdjustments(answer.raw, snapshot));
   }
 
   /** A private project's mode when one of these folders is in a private project's folder, or holds it. */
@@ -416,7 +458,13 @@ export class LeadDrafts {
             ]
           : undefined;
       // egress: gated by `assertDestination()` at the top of this `try`, before the project's folder is read.
-      const result = await runners[lead.provider].run({
+      const model = await this.modelFor(lead.provider, lead.model, lead.account);
+      const effort = this.effortFor
+        ? await this.effortFor(lead.provider, model, lead.effort, lead.account)
+        : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
+      const runner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!runner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await runner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -436,8 +484,8 @@ export class LeadDrafts {
         freshState: true,
         permission: 'read-only',
         timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model,
+        effort,
         signal,
         onEvent: (e) => {
           if (e.type === 'text') reply += e.text;

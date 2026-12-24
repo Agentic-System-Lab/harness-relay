@@ -316,8 +316,8 @@ describe('the use cases on the home pages and in the READMEs', () => {
         expect(h2Text(page(lang).sections.get(slug)!), slug).toBe(title);
       }
       expect(section, lang).toContain('<a class="text-link" href="use-cases/">');
-      // The header's section links lead to it.
-      expect(html.match(/<nav class="site-nav"[\s\S]*?<\/nav>/)![0], lang).toContain('<a href="#use-cases">');
+      // The header's Explore links lead to the scenario kits section right above the use cases.
+      expect(html.match(/<details class="explore">[\s\S]*?<\/details>/)![0], lang).toContain('<a href="#kits">');
     }
   });
 

@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 const SERVER = join(__dirname, '..', 'src', 'server');
 
 /** What starts a model run. */
-const RUN_SITES = [/\brunners\[[^\]]+\]!?\.run\(/, /\brunner\.run\(/, /\bllmComplete\(/, /\baskThroughCli\(/];
+const RUN_SITES = [/\brunners\[[^\]]+\]!?\.run\(/, /\b(?:lead|review|agent|side)?[Rr]unner\.run\(/, /\bllmComplete\(/, /\baskThroughCli\(/];
 
 /** How far above a run site its gate or its note may be. */
 const LOOK_BACK = 30;

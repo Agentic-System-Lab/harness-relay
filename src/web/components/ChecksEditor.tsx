@@ -3,7 +3,7 @@ import {
   CHECK_LIMITS,
   CONVENTIONAL_COMMIT_PATTERN,
   HOOK_PROVIDERS,
-  PROVIDER_LABEL,
+  providerLabel,
   type CheckCommand,
   type CheckHook,
   type CheckList,
@@ -538,7 +538,7 @@ export function HooksEditor({
     <div className="checks-field">
       {showTitle && <span className="checks-commands-title">{t.checks.hooks}</span>}
       <span className="small muted" id={hooksHint}>
-        {t.checks.hooksHint} {t.checks.hooksWho(HOOK_PROVIDERS.map((p) => PROVIDER_LABEL[p]))}
+        {t.checks.hooksHint} {t.checks.hooksWho(HOOK_PROVIDERS.map((p) => providerLabel(p)))}
       </span>
       {env?.platform === 'win32' && <span className="small warn-text">{t.checks.hooksWindowsNote}</span>}
       {env?.sandbox && env.platform !== 'win32' && permission !== 'full' && permission !== 'read-only' && hooks.length > 0 && (

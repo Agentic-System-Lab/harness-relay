@@ -15,6 +15,7 @@ import {
   type DecisionSetupStatus,
   type InstalledDecisionModel,
 } from '../shared/types';
+import { OLLAYA_PINNED_TAG } from '../shared/toolVersions';
 import { testDecisionEndpoint } from './decisionModel';
 import { relayPorts } from './relaySandbox';
 import { DATA_DIR, type SettingsStore } from './settings';
@@ -32,7 +33,7 @@ const execFileAsync = promisify(execFile);
  * the same root directory (`lib/ollaya/...`).
  */
 
-export const OLLAYA_RELEASE_TAG = 'v0.18.0';
+export const OLLAYA_RELEASE_TAG = OLLAYA_PINNED_TAG;
 const OLLAYA_RELEASE_BASE = `https://github.com/ollaya-dev/ollaya/releases/download/${OLLAYA_RELEASE_TAG}`;
 
 export interface OllayaArchive {

@@ -132,7 +132,7 @@ export class PrivacyPolicy {
     }
     if (!constraints.allowUnsandboxedCli) {
       for (const a of agents) {
-        if (a.provider === 'cursor' || a.provider === 'antigravity') {
+        if (a.provider === 'antigravity') {
           throw new PrivacyRefusal(
             'sealed-domain',
             `Unsandboxed CLI "${a.provider}" is disabled while a sealed domain is configured on this instance`,

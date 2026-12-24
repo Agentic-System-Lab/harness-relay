@@ -28,6 +28,21 @@ function touchProject(group: string, time = "CAST(ROUND(unixepoch('subsec') * 10
           WHERE id = ${group} AND task_since IS NOT NULL;`;
 }
 
+/** Schema 88 DDL for user-connected custom ACP harnesses (shared with `repairMissingCustomAcpTable`). */
+const CUSTOM_ACP_HARNESSES_DDL = `CREATE TABLE IF NOT EXISTS custom_acp_harnesses (
+    id                    TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    bin                   TEXT NOT NULL,
+    args_json             TEXT NOT NULL DEFAULT '[]',
+    auth_mode             TEXT NOT NULL DEFAULT 'own',
+    default_model         TEXT NOT NULL DEFAULT '',
+    default_effort        TEXT NOT NULL DEFAULT '',
+    probe_json            TEXT NOT NULL,
+    warnings_acknowledged INTEGER NOT NULL DEFAULT 0,
+    created_at            INTEGER NOT NULL,
+    updated_at            INTEGER NOT NULL
+  );`;
+
 /** Each entry upgrades the schema by one version (tracked in PRAGMA user_version). */
 const MIGRATIONS: string[] = [
   `
@@ -1075,7 +1090,46 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_thread ON side_follow_up_messages(thread_id, seq);
   CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_conv ON side_follow_up_messages(conversation_id, thread_id, seq);`,
-  // 80: a private project's mode (`TaskGroupInfo.privacy`, docs/architecture.md, "Private projects"): set when the
+  // 80: default lead-review toggle for new tasks started in a project (`conversation_groups.task_lead_review`, 0/1).
+  `ALTER TABLE conversation_groups ADD COLUMN task_lead_review INTEGER NOT NULL DEFAULT 0;`,
+  // 81: special role of a conversation inside a project (`conversations.task_role`, e.g. 'discovery' for clarification chats).
+  `ALTER TABLE conversations ADD COLUMN task_role TEXT;`,
+  // 82: whether a discovery chat's default lead member automatically follows `settings.lead` (`conversation_agents.follows_lead`, 1/0/NULL).
+  `ALTER TABLE conversation_agents ADD COLUMN follows_lead INTEGER;`,
+  // 83: snapshot unattended provenance on agent-sent project messages (`task_messages.from_unattended`,
+  // `task_messages.from_refuse_approvals`) so cross-thread wakes propagate unattended restrictions and
+  // schedule budget attribution instead of escaping into interactive/full-access sibling threads.
+  `ALTER TABLE task_messages ADD COLUMN from_unattended TEXT;
+  ALTER TABLE task_messages ADD COLUMN from_refuse_approvals INTEGER NOT NULL DEFAULT 0;`,
+  // 84: record autonomous reply attribution (`messages.autonomous`) for rolling 24h autonomous budget
+  // accounting (excluding human interactive spend), plus schedule health gate (`consecutive_failures`)
+  // and idle hibernation (`idle_runs`) counters.
+  `ALTER TABLE messages ADD COLUMN autonomous INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX IF NOT EXISTS messages_autonomous_created ON messages(conversation_id, autonomous, created_at) WHERE autonomous = 1;
+  CREATE INDEX IF NOT EXISTS messages_schedule_created ON messages(schedule_id, created_at) WHERE schedule_id IS NOT NULL;
+  ALTER TABLE schedules ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE schedules ADD COLUMN idle_runs INTEGER NOT NULL DEFAULT 0;`,
+  // 85: record failed opening release attempts (`task_openings.last_error`, `task_openings.failed_at`) so a held
+  // task whose automatic start failed surfaces in the board and For me to handle with a retry action instead of silently stalling.
+  `ALTER TABLE task_openings ADD COLUMN last_error TEXT;
+  ALTER TABLE task_openings ADD COLUMN failed_at INTEGER;`,
+  // 86: durable unattended provenance on held `task_openings` rows so multi-dependency fan-in,
+  //     startup `releaseAllOpenings()` retries, and mid-release restarts never drop unattended taint
+  //     when an unattended upstream dependency settles before the opening is delivered.
+  `ALTER TABLE task_openings ADD COLUMN unattended_source TEXT;
+  ALTER TABLE task_openings ADD COLUMN refuse_approvals INTEGER NOT NULL DEFAULT 0;`,
+  // 87: explicit reply-expectation contract (`expect-reply="yes"`) and wait-for cycle flag on project
+  //     `<task-message>` rows so Harness Relay can auto-repair missed replies, break reply-wait cycles
+  //     via hand-back (`task-reply-cycle`), and surface stalled unanswered requests on the board.
+  `ALTER TABLE task_messages ADD COLUMN expect_reply INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE task_messages ADD COLUMN reply_cycle INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE task_messages ADD COLUMN reply_resolved_at INTEGER;
+  CREATE INDEX IF NOT EXISTS task_messages_open_reply ON task_messages(group_id, from_conversation_id, to_conversation_id)
+    WHERE expect_reply = 1 AND reply_resolved_at IS NULL;`,
+  // 88: user-connected custom ACP-compatible harnesses (`custom_acp_harnesses`), persisted only after
+  //     passing server-side automated ACP compatibility checks (`src/server/customAcpProbe.ts`).
+  CUSTOM_ACP_HARNESSES_DDL,
+  // 89: a private project's mode (`TaskGroupInfo.privacy`, docs/architecture.md, "Private projects"): set when the
   // project is made, never cleared while the group lives.
   `ALTER TABLE conversation_groups ADD COLUMN task_privacy TEXT;`,
 ];
@@ -1129,9 +1183,25 @@ function repairEarlyMeetingsNumbering(db: Database, version: number): number {
   return nextVersion;
 }
 
+/**
+ * Unreleased feature branches (for example `labs-proactive`, which added `proactive_items` at
+ * version 88 before PR #385 merged `custom_acp_harnesses` at version 88) can leave a data folder
+ * at `user_version >= 88` without the `custom_acp_harnesses` table. Ensure the table exists before
+ * running any later migrations, keeping `user_version` and every other table intact.
+ */
+function repairMissingCustomAcpTable(db: Database, version: number): number {
+  if (version < 88) return version;
+  const hasTable = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get());
+  if (hasTable) return version;
+  transaction(db, () => {
+    db.exec(CUSTOM_ACP_HARNESSES_DDL);
+  });
+  return version;
+}
+
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial));
+  const current = repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial)));
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[v]!);

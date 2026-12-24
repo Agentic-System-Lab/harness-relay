@@ -108,19 +108,13 @@ describe('a private project’s chat in team runs', () => {
   });
 
   it('refuses pre-existing full-access or unsandboxed-CLI conversations at turn time when sealedDomain is active (H-1)', async () => {
-    const origCursor = runners.cursor;
     const origAgy = runners.antigravity;
-    runners.cursor = runners.claude;
     runners.antigravity = runners.claude;
     try {
       // Pre-existing non-private conversations stored in SQLite BEFORE sealedDomain was enabled.
       const fullConv = conversation({ mode: 'roundtable', permission: 'full', leadReview: false });
       fullConv.agents = [{ id: 'a1', name: 'Claude', provider: 'claude', role: '' }];
       store.saveMeta(fullConv);
-
-      const cursorConv = conversation({ mode: 'roundtable', permission: 'edit', leadReview: false });
-      cursorConv.agents = [{ id: 'a2', name: 'Cursor', provider: 'cursor', role: '' }];
-      store.saveMeta(cursorConv);
 
       const agyConv = conversation({ mode: 'roundtable', permission: 'edit', leadReview: false });
       agyConv.agents = [{ id: 'a3', name: 'Antigravity', provider: 'antigravity', role: '' }];
@@ -131,7 +125,6 @@ describe('a private project’s chat in team runs', () => {
 
       for (const [label, conv, target] of [
         ['full access', fullConv, 'Claude'],
-        ['cursor CLI', cursorConv, 'Cursor'],
         ['antigravity CLI', agyConv, 'Antigravity'],
       ] as const) {
         calls.length = 0;
@@ -155,7 +148,7 @@ describe('a private project’s chat in team runs', () => {
           status: 'ready' as const,
           awaitingConfirmation: true,
           lead: { provider: 'claude' as const, account: 'default' },
-          agents: [{ id: 'p1', name: 'CursorDev', provider: 'cursor' as const, role: '' }],
+          agents: [{ id: 'p1', name: 'AgyDev', provider: 'antigravity' as const, role: '' }],
           settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4 },
         },
       };
@@ -164,7 +157,6 @@ describe('a private project’s chat in team runs', () => {
       store.saveMessage(planConv.id, planMsg, true);
       expect(() => orchestrator.confirmPlan(planConv.id, planMsg.id)).toThrow(/sealed domain/i);
     } finally {
-      runners.cursor = origCursor;
       runners.antigravity = origAgy;
     }
   });

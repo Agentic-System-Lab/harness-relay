@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
-import { PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
 import type { Scratch } from './scratch';
 import { describeDiff, diffShapes, sameShape, type Shape } from './shape';
 import { versionStatus, type VersionRow } from './versions';
@@ -48,9 +48,7 @@ export const SHAPES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '.
  * The CLIs with no shapes saved, and why: their first check of a new version reports every shape as
  * "none saved yet", and saves them with --accept once it passed.
  */
-export const NO_SHAPES: Partial<Record<Provider, string>> = {
-  antigravity: 'its version checked, 1.5.6, can no longer be downloaded (its manifest names only the newest)',
-};
+export const NO_SHAPES: Partial<Record<Provider, string>> = {};
 
 /** The shapes saved for a version: the probe's (`probe.json`), or each scenario's (`run.json`). */
 export interface SavedShapes {
@@ -220,7 +218,7 @@ export const LIVE_ENDPOINT_CLIS: readonly Provider[] = [
   'openhands',
   'pi',
 ];
-export const LIVE_CLOUD_CLIS: readonly Provider[] = ['claude', 'codex', 'grok', 'cursor', 'antigravity', 'copilot', 'muse'];
+export const LIVE_CLOUD_CLIS: readonly Provider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse'];
 
 /** The live tests' commands for one CLI, with what each needs: only those that have tests for it. */
 export function liveCommands(p: Provider): string[] {

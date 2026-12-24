@@ -1,5 +1,5 @@
 import type { ChatMessage, Permission, Provider } from '../shared/types';
-import { PROVIDER_LABEL } from '../shared/types';
+import { providerLabel } from '../shared/types';
 import type { ApprovalRequest, OutputSchema } from './agents/types';
 import { isPublishCommand } from './commands';
 import { leadReply, strictObject } from './planner';
@@ -49,9 +49,10 @@ export interface ApprovalReviewInput {
 }
 
 /**
- * A project as the reviewer is told it. `goal`: the user's own words, written in New project or on the board
- * (`PUT /api/groups/:id/task`), never by the lead member or an agent. `root`: the project's folder, which its
- * chats' members may read (`projectReadDirs()`) and never write.
+ * A project as the reviewer is told it. `goal`: the user's own words, written directly in New project or on the
+ * board (`PUT /api/groups/:id/task`) or via an explicitly user-selected and applied project adjustment
+ * (`POST /api/groups/:id/task/adjustments/apply`), never autonomously by the lead member or an agent. `root`: the
+ * project's folder, which its chats' members may read (`projectReadDirs()`) and never write.
  */
 export interface ApprovalProject {
   name: string;
@@ -227,7 +228,7 @@ The details may be a shortened summary of the call's arguments: when they do not
 
 ${messages}${goal}${started}
 
-@${input.agent.name}, a team member running on ${PROVIDER_LABEL[input.agent.provider]}, works with the file permission ${PERMISSION_TEXT[input.permission]}. The working directory is ${dirs}.${folder} Its CLI asks before anything that permission does not cover, and asked now:
+@${input.agent.name}, a team member running on ${providerLabel(input.agent.provider)}, works with the file permission ${PERMISSION_TEXT[input.permission]}. The working directory is ${dirs}.${folder} Its CLI asks before anything that permission does not cover, and asked now:
 
 <request>
 ${inTag(lines.join('\n'))}

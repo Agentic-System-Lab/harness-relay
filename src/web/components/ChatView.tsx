@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from 'react';
 import {
   LEAD_SKILL_AGENT_ID,
-  PROVIDER_LABEL,
+  providerLabel,
   TEAM_WORKTREE,
   cwdsOf,
   effectiveMemberPermission,
@@ -114,13 +114,14 @@ import {
   scheduleTrouble,
   type ScheduleDraft,
 } from '../schedule';
-import { PROVIDER_COLOR, initials, leadLabel, modelSummary } from '../util';
+import { providerColor, initials, leadLabel, modelSummary } from '../util';
 import { DiffView } from './ChangesCard';
 import { Composer } from './Composer';
 import { Deferred, lazyPart } from './Deferred';
 import { pinnedAt, type PendingPins } from '../sidebar';
 import {
   ArrowDownIcon,
+  ArrowUpRightIcon,
   BoardIcon,
   LockIcon,
   BranchIcon,
@@ -147,6 +148,7 @@ import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
 import { QueueTray } from './QueueTray';
+import { ProjectBriefDialog } from './ProjectBriefDialog';
 import { RoleText } from './RoleText';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
 import { BudgetBadge, BudgetFields } from './BudgetFields';
@@ -240,6 +242,7 @@ function reducer(s: State, e: ServerEvent): State {
           schedule: e.schedule,
           budget: e.budget,
           budgetStatuses: e.budgetStatuses,
+          heldOpening: e.heldOpening,
         },
       };
     case 'side_follow_up_thread':
@@ -446,7 +449,7 @@ function TeamStatus({
   return (
     <ul ref={row} className="team-status" aria-label={t.chat.teamStatus}>
       {states.map(({ agent, state, messageId }) => (
-        <li key={agent.id} className={`member-state ${state}`} style={{ ['--accent' as string]: PROVIDER_COLOR[agent.provider] }}>
+        <li key={agent.id} className={`member-state ${state}`} style={{ ['--accent' as string]: providerColor(agent.provider) }}>
           <span className="avatar xs" aria-hidden>
             {initials(agent.name)}
           </span>
@@ -537,11 +540,13 @@ export function ChatView({
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
   const [error, setError] = useState('');
+  const [openingBusy, setOpeningBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   /** The conversation is gone (deleted): stop reconnecting. */
   const [gone, setGone] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
   const [teamFocusBudget, setTeamFocusBudget] = useState(false);
+  const [briefDialogOpen, setBriefDialogOpen] = useState(false);
   // Open at once for a webhook New automation made with it: the drawer shows its token, once.
   const [scheduleOpen, setScheduleOpen] = useState(() => handedHook(id) !== undefined);
   /** A schedule a reply proposed, opened in the schedule drawer to be changed before saving it. */
@@ -1307,13 +1312,35 @@ export function ChatView({
     }
   }, []);
 
-  const onConfirmPlan = useCallback(async (messageId: string) => {
+  const onConfirmPlan = useCallback(async (messageId: string, applyRecommendations?: string[]) => {
     const c = convRef.current;
     if (!c) return;
     try {
       setError('');
-      await api.confirmPlan(c.id, messageId);
+      await api.confirmPlan(c.id, messageId, applyRecommendations);
       onChangedRef.current(); // the sidebar stops asking
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
+  const onApplyPlanRec = useCallback(async (messageId: string, itemIds: string[]) => {
+    const c = convRef.current;
+    if (!c) return;
+    try {
+      setError('');
+      await api.applyPlanRecommendations(c.id, messageId, itemIds);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
+  const onDismissPlanRec = useCallback(async (messageId: string, itemId: string, disable = false) => {
+    const c = convRef.current;
+    if (!c) return;
+    try {
+      setError('');
+      await api.dismissPlanRecommendation(c.id, messageId, itemId, disable);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -1723,6 +1750,17 @@ export function ChatView({
     }
   }, [id]);
 
+  const onShareTask = useCallback(async () => {
+    setError('');
+    try {
+      const res = await api.shareWithProject(id);
+      if (res.status === 'refused') setError(res.detail || t.taskGroup.part.notShared[res.reason ?? 'failed']);
+      onChangedRef.current();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [id]);
+
   const { conv, running, active, command, held } = state;
   if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
@@ -1764,6 +1802,8 @@ export function ChatView({
   });
   // The task's finished work waits for the user's review: approved from its note, the project goes on.
   const canApproveTask = Boolean(taskGroup && connected && !running && activeHandBack && handBackOf(activeHandBack) === 'task-review');
+  // The task holds unshared worktree changes blocking dependent tasks (`task-unshared`): share directly from its note.
+  const canShareTask = Boolean(taskGroup && connected && !running && activeHandBack && handBackOf(activeHandBack) === 'task-unshared');
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
   const designing = running && conv.messages.some((m) => m.plan?.status === 'planning' && m.status === 'streaming');
   // The lead agent is reviewing the team's replies: what the user sends meanwhile stops the review and goes now.
@@ -1859,6 +1899,10 @@ export function ChatView({
     skills?: SkillRequest[],
     since?: number,
   ) => {
+    // Protect a pending held opening message from being silently discarded by an accidental user message.
+    if (conv.heldOpening && (text.trim() || attachments.length) && !confirm(t.taskGroup.heldOpening.confirmOverwrite)) {
+      return false;
+    }
     setError('');
     try {
       stick.current = true;
@@ -2090,8 +2134,8 @@ export function ChatView({
                 <span
                   key={a.id}
                   className={`team-chip ${active.includes(a.id) ? 'speaking' : ''}`}
-                  style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}
-                  title={`${PROVIDER_LABEL[a.provider]}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
+                  style={{ ['--accent' as string]: providerColor(a.provider) }}
+                  title={`${providerLabel(a.provider, providers)}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
                 >
                   <span className="avatar sm">{initials(a.name)}</span>@{a.name}
                   {capped && <span className="muted small"> · {t.permissions[mPerm].label}</span>}
@@ -2164,7 +2208,7 @@ export function ChatView({
             )}
             {conv.budgetStatuses?.map((bs) => (
               <BudgetBadge
-                key={bs.scope}
+                key={`${bs.scope}${bs.safetyNet ? ':safety' : ''}`}
                 status={bs}
                 onClick={
                   bs.scope === 'schedule'
@@ -2322,6 +2366,8 @@ export function ChatView({
                 worktreesKey={resultWorktrees}
                 onResend={onResend}
                 onConfirmPlan={onConfirmPlan}
+                onApplyPlanRec={onApplyPlanRec}
+                onDismissPlanRec={onDismissPlanRec}
                 onDeclinePlan={onDeclinePlan}
                 latestPlan={m.id === latestPlanId}
                 {...planAnswer(m, i)}
@@ -2368,6 +2414,7 @@ export function ChatView({
                 }
                 onReadTaskMessages={canReadTaskNow && activeHandBack?.id === m.id ? onReadTaskMessages : undefined}
                 onApproveTask={canApproveTask && activeHandBack?.id === m.id ? onApproveTask : undefined}
+                onShareTask={canShareTask && activeHandBack?.id === m.id ? onShareTask : undefined}
                 onLeadReview={onLeadReview}
                 latestChecks={m.checks ? m.id === latestChecksId : undefined}
                 onRecheckChecks={onRecheckChecks}
@@ -2508,6 +2555,97 @@ export function ChatView({
           onSendNow={() => send('', [], sendsStop(true, { running, locked: awaitingConfirm || designing, reviewing }))}
           onWithdraw={withdraw}
         />
+        {taskGroup && conv.heldOpening && (
+          <div
+            className={`discovery-bar held-opening-bar${conv.heldOpening.error ? ' warn' : ''}`}
+            role="region"
+            aria-label={t.taskGroup.heldOpening.barLabel}
+          >
+            <div className="discovery-bar-copy">
+              <strong>
+                {conv.heldOpening.error
+                  ? t.taskGroup.heldOpening.titleFailed
+                  : conv.heldOpening.waitsFor.length
+                    ? t.taskGroup.heldOpening.title
+                    : t.taskGroup.heldOpening.titleReady}
+              </strong>
+              {conv.heldOpening.error ? (
+                <span className="task-review-undone">{t.taskGroup.heldFailed(conv.heldOpening.error)}</span>
+              ) : (
+                conv.heldOpening.waitsFor.length > 0 && (
+                  <span className="muted small">{t.taskGroup.heldOpening.waitsFor(conv.heldOpening.waitsFor)}</span>
+                )
+              )}
+              <details className="task-plan-message held-opening-preview">
+                <summary className="small">{t.taskGroup.heldOpening.preview}</summary>
+                <p>{conv.heldOpening.message}</p>
+              </details>
+            </div>
+            <div className="held-opening-actions">
+              <button
+                type="button"
+                className="ghost small-button"
+                disabled={!connected || running || openingBusy}
+                onClick={async () => {
+                  setOpeningBusy(true);
+                  setError('');
+                  try {
+                    await api.discardTaskOpening(conv.id);
+                    await onChanged();
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setOpeningBusy(false);
+                  }
+                }}
+              >
+                {t.taskGroup.heldOpening.discard}
+              </button>
+              <button
+                type="button"
+                className="primary small-button"
+                disabled={!connected || running || openingBusy}
+                onClick={async () => {
+                  setOpeningBusy(true);
+                  setError('');
+                  try {
+                    await api.openTaskNow(conv.id);
+                    await onChanged();
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setOpeningBusy(false);
+                  }
+                }}
+              >
+                {conv.heldOpening.error ? t.taskGroup.heldOpening.retryStart : t.taskGroup.heldOpening.startNow}
+              </button>
+            </div>
+          </div>
+        )}
+        {taskGroup &&
+          conv.taskRole === 'discovery' &&
+          (() => {
+            const hasExecutionTasks = Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
+            return (
+              <div className="discovery-bar" role="region" aria-label={t.taskGroup.discovery.barLabel}>
+                <div className="discovery-bar-copy">
+                  <strong>{t.taskGroup.discovery.barTitle}</strong>
+                  <span className="muted small">
+                    {hasExecutionTasks ? t.taskGroup.discovery.barHintWithTasks : t.taskGroup.discovery.barHint}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="primary small-button"
+                  disabled={!connected || running || !conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')}
+                  onClick={() => setBriefDialogOpen(true)}
+                >
+                  {hasExecutionTasks ? t.taskGroup.discovery.finalizeWithTasks : t.taskGroup.discovery.finalize}
+                </button>
+              </div>
+            );
+          })()}
         <Composer
           conversationId={conv.id}
           sources={sources}
@@ -2596,6 +2734,15 @@ export function ChatView({
             }}
           />
         </Deferred>
+      )}
+      {briefDialogOpen && taskGroup && conv.taskRole === 'discovery' && (
+        <ProjectBriefDialog
+          group={taskGroup}
+          convId={conv.id}
+          hasExecutionTasks={Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'))}
+          onClose={() => setBriefDialogOpen(false)}
+          onSaved={onChanged}
+        />
       )}
       {teamOpen && (
         <TeamDrawer
@@ -2833,7 +2980,10 @@ function BranchFrom({
         </span>
       ) : (
         <a className="branch-source" href={hashFor({ page: 'chat', id: branch.fromId })} title={source.title}>
-          {source.title}
+          <span className="branch-source-text">{source.title}</span>
+          <span className="inline-link-icon" aria-hidden="true">
+            <ArrowUpRightIcon size={13} />
+          </span>
         </a>
       )}
     </span>
@@ -2848,13 +2998,13 @@ function TeamIntro({ conv }: { conv: Conversation }) {
       <p className="muted">{t.modes[conv.settings.mode].hint}</p>
       <div className="intro-grid">
         {conv.agents.map((a, i) => (
-          <div key={a.id} className="intro-card" style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+          <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
             <div className="intro-head">
               <span className="avatar">{initials(a.name)}</span>
               <div>
                 <strong>@{a.name}</strong>
                 <div className="muted small">
-                  {PROVIDER_LABEL[a.provider]}
+                  {providerLabel(a.provider)}
                   {modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}
                   {conv.settings.mode === 'relay' && i === 0 ? ` · ${t.chat.leader}` : ''}
                 </div>

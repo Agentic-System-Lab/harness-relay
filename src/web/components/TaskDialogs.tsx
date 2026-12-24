@@ -25,7 +25,9 @@ import { navigate } from '../App';
 import { useI18n, useT } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
 import { normalizeProjectStart, projectStartOptions, type TaskMove } from '../taskGroups';
+import { ExternalIcon } from './icons';
 import { DialogClose, DialogShell } from './DialogShell';
+import { LeadReviewOption } from './TeamEditor';
 import { BudgetFields } from './BudgetFields';
 import { budgetToDraft, parseBudgetDraft, sameBudget } from '../budget';
 import { useDiscardGuard } from './DiscardConfirm';
@@ -55,8 +57,10 @@ export function TaskGroupDialog({
   const k = t.taskGroup;
   const initial = group.task?.goal ?? group.keptGoal ?? '';
   const initialPermission: PermissionLevel = group.task?.permission ?? group.keptPermission ?? 'auto';
+  const initialLeadReview = Boolean(group.task?.leadReview ?? group.keptLeadReview);
   const [goal, setGoal] = useState(initial);
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
+  const [leadReview, setLeadReview] = useState(initialLeadReview);
   const goalId = useId();
   const effectivePermission = levelSettings(permission, {}).permission;
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -75,14 +79,15 @@ export function TaskGroupDialog({
   const overLimit = fullGoal.length > TASK_LIMITS.goalChars;
   const [busy, setBusy] = useState(false);
   /**
-   * How it starts: the lead member plans its chats (or reviews and adjusts the chats it has), or the user manages
-   * its tasks. Always review first.
+   * How it starts: clarify requirements with the lead member first by default on an empty group
+   * (normalized to `review` when the group already holds conversations).
    */
-  const [start, setStart] = useState<ProjectStart>('review');
+  const [start, setStart] = useState<ProjectStart>('clarify');
   /** How its tasks go on once one finishes: the user reviews each one first, by default. */
   const [review, setReview] = useState<TaskReview>('manual');
   const hasExistingChats = existingChats > 0;
   const startOptions = projectStartOptions(hasExistingChats);
+  const initialStart = normalizeProjectStart('clarify', hasExistingChats);
   const effectiveStart = normalizeProjectStart(start, hasExistingChats);
   /**
    * Its folder (one: the last chosen), required: the one it had as a project, else the server's suggestion
@@ -123,6 +128,7 @@ export function TaskGroupDialog({
         async (create) => {
           await appChoices.verify();
           return api.setTaskGroup(id, true, fullGoal, folder, create || !chosen, attachments, permission, {
+            leadReview,
             review,
             start: normalizeProjectStart(effectiveStart, hasExistingChats),
           });
@@ -144,6 +150,13 @@ export function TaskGroupDialog({
       // A group with chats: the lead reviews the goal, current files and existing chats to propose adjustments and
       // new tasks for the user to select and apply.
       if (finalStart !== 'manual') await api.reviewProject(id, null, '', true).catch(() => undefined);
+    } else if (finalStart === 'clarify') {
+      const res = await api.startProjectClarification(id).catch(() => undefined);
+      onDone();
+      onClose();
+      if (res) navigate({ page: 'chat', id: res.conversationId });
+      else navigate({ page: 'task', id });
+      return;
     } else if (finalStart !== 'manual') {
       // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
       await api.planProject(id, finalStart).catch(() => undefined);
@@ -162,7 +175,8 @@ export function TaskGroupDialog({
         Boolean(files.length || apps.length) ||
         root[0] !== kept ||
         permission !== initialPermission ||
-        effectiveStart !== 'review' ||
+        leadReview !== initialLeadReview ||
+        effectiveStart !== initialStart ||
         review !== 'manual'
       }
       closeDisabled={busy}
@@ -197,7 +211,10 @@ export function TaskGroupDialog({
             {k.goalLabel}
           </label>
           <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
-            {k.goalExamplesLink}
+            <span className="task-link-text">{k.goalExamplesLink}</span>
+            <span className="task-link-icon" aria-hidden="true">
+              <ExternalIcon size={13} />
+            </span>
           </a>
         </div>
         <span className="muted small" id={goalId + '-help'}>
@@ -246,6 +263,14 @@ export function TaskGroupDialog({
         disabled={busy}
         onChange={(p) => {
           setPermission(p);
+          setError('');
+        }}
+      />
+      <LeadReviewOption
+        enabled={leadReview}
+        disabled={busy}
+        onChange={(on) => {
+          setLeadReview(on);
           setError('');
         }}
       />
@@ -304,7 +329,7 @@ export function PermissionField({
   );
 }
 
-/** How a project starts (`ProjectStart`): a new or empty one's three ways, or one with tasks' two (`existing`). */
+/** How a project starts (`ProjectStart`): a new or empty one's four ways, or one with tasks' two (`existing`). */
 export function StartField({
   value,
   options,
@@ -392,14 +417,16 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const goalId = useId();
   const headingId = useId();
   const drawer = useRef<HTMLElement>(null);
-  const hasTasks = board.threads.length > 0;
+  const hasTasks = board.threads.some((th) => th.role !== 'discovery');
   const startOptions = projectStartOptions(hasTasks);
   const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
   const initialPermission: PermissionLevel = board.permission ?? 'auto';
+  const initialLeadReview = Boolean(board.leadReview);
   const initialReview: TaskReview = board.review ?? 'auto';
   const [name, setName] = useState(board.name);
   const [goal, setGoal] = useState(board.goal);
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
+  const [leadReview, setLeadReview] = useState(initialLeadReview);
   const [start, setStart] = useState<ProjectStart>(initialStart);
   const [review, setReview] = useState<TaskReview>(initialReview);
   const [budgetDraft, setBudgetDraft] = useState(() => budgetToDraft(board.budget));
@@ -412,6 +439,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
     name: trimmedName !== board.name,
     goal: trimmedGoal !== board.goal.trim(),
     permission: permission !== initialPermission,
+    leadReview: leadReview !== initialLeadReview,
     start: start !== initialStart,
     review: review !== initialReview,
     budget: !parsedBudget.error && !sameBudget(parsedBudget.value, board.budget),
@@ -425,7 +453,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
     setError('');
     try {
       if (changed.name) await api.renameGroup(board.groupId, trimmedName);
-      if (changed.goal || changed.permission || changed.start || changed.review || changed.budget) {
+      if (changed.goal || changed.permission || changed.leadReview || changed.start || changed.review || changed.budget) {
         await api.setTaskGroup(
           board.groupId,
           true,
@@ -435,6 +463,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
           undefined,
           changed.permission ? permission : undefined,
           {
+            ...(changed.leadReview ? { leadReview } : {}),
             ...(changed.review ? { review } : {}),
             ...(changed.start ? { start } : {}),
             ...(changed.budget ? { budget: parsedBudget.value ?? null } : {}),
@@ -442,18 +471,22 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
         );
       }
       // A new way to start: the lead member plans now (with tasks, it suggests changes for the user to decide on).
+      let clarifyChatId: string | undefined;
       if (!board.privacy && changed.start && start !== 'manual') {
         if (hasTasks) await api.reviewProject(board.groupId, board.adjustmentPlan?.version ?? null, '');
+        else if (start === 'clarify') clarifyChatId = (await api.startProjectClarification(board.groupId)).conversationId;
         else await api.planProject(board.groupId, start === 'auto' ? 'auto' : 'review');
       }
+      onDone();
+      onClose();
+      if (clarifyChatId) navigate({ page: 'chat', id: clarifyChatId });
+      return;
     } catch (e) {
       setError(s.saveFailed((e as Error).message));
       setBusy(false);
       onDone();
       return;
     }
-    onDone();
-    onClose();
   };
 
   // Escape, Close, a click beside it, Cancel: asked first while something typed would be lost; never while it saves.
@@ -507,7 +540,10 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
                 {k.goalLabel}
               </label>
               <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
-                {k.goalExamplesLink}
+                <span className="task-link-text">{k.goalExamplesLink}</span>
+                <span className="task-link-icon" aria-hidden="true">
+                  <ExternalIcon size={13} />
+                </span>
               </a>
             </div>
             <span className="muted small" id={goalId + '-help'}>
@@ -529,15 +565,26 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
             />
           </div>
           {!board.privacy && (
-            <PermissionField
-              value={permission}
-              disabled={busy}
-              help={s.permissionHelp}
-              onChange={(p) => {
-                setPermission(p);
-                setError('');
-              }}
-            />
+            <>
+              <PermissionField
+                value={permission}
+                disabled={busy}
+                help={s.permissionHelp}
+                onChange={(p) => {
+                  setPermission(p);
+                  setError('');
+                }}
+              />
+              <LeadReviewOption
+                enabled={leadReview}
+                disabled={busy}
+                help={s.leadReviewHelp}
+                onChange={(on) => {
+                  setLeadReview(on);
+                  setError('');
+                }}
+              />
+            </>
           )}
           <BudgetFields
             value={budgetDraft}

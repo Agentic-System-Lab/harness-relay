@@ -707,15 +707,6 @@ describe('bootstrapPrivacyRuntime & live GET /api/privacy wiring', () => {
       }),
     ).toThrow(PrivacyRefusal);
     expect(() =>
-      orchestrator.privacy.checkChat(undefined, [{ name: 'C', provider: 'cursor' }], {
-        mode: 'roundtable',
-        rounds: 1,
-        maxHops: 4,
-        permission: 'edit',
-        cwd: tmpRoot,
-      }),
-    ).toThrow(PrivacyRefusal);
-    expect(() =>
       orchestrator.privacy.checkChat(undefined, [{ name: 'A', provider: 'antigravity' }], {
         mode: 'roundtable',
         rounds: 1,

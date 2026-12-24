@@ -4,11 +4,19 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import {
+  canApplyPlanRecommendation,
+  canAutoProceedPlan,
+  recommendedToolById,
+  shouldAutoApplyPlanRecommendations,
+  shouldAwaitPlanConfirmation,
+} from '../shared/recommendedTools';
 import type { AppPreviews } from './appPreviews';
 import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
   Suggestion,
   BudgetCheckHit,
+  BudgetLimit,
   BudgetStatus,
   BudgetUsage,
   CheckCommand,
@@ -39,7 +47,9 @@ import type {
   LeadReview,
   MessageChanges,
   DecisionUsage,
+  PlanRecommendedTool,
   PlanUsage,
+  RelayToolGroup,
   ReportedUsage,
   MessagePart,
   MemoryPartNote,
@@ -70,6 +80,7 @@ import type {
   SecretAsk,
   ShareWorkOptions,
   HandoffBlock,
+  ProjectBriefDraft,
   StepsPart,
   TaskUndone,
 } from '../shared/types';
@@ -83,12 +94,25 @@ import {
   INTERACTIVE_LIMITS,
   STOP_HELD,
   attachmentLabel,
+  applyConvPermissionToAgents,
+  allowRuleApplies,
   effectiveMemberApprovals,
   effectiveMemberPermission,
+  effectiveTurnPermission,
+  isAutonomousBudgetRun,
+  isBuiltinProvider,
+  isEffortAllowed,
+  isUnattendedRun,
   levelSettings,
   memberInheritsConvAllowRules,
   NATIVE_OFF_SUPPORT,
   permissionLevel,
+  normalizeAutoTeamMemberPermission,
+  normalizePlannedMemberPermission,
+  projectOpeningUnattended,
+  resolveRunEffort,
+  PROVIDERS,
+  SCHEDULE_LIMITS,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type {
@@ -108,9 +132,25 @@ import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHa
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
-import { eventRefusal, nextRun, signalEventFrom, type EventFrom, type EventRefusal } from '../shared/schedule';
+import {
+  eventRefusal,
+  nextRun,
+  nextScheduleHealth,
+  shouldHibernateIdle,
+  signalEventFrom,
+  type EventFrom,
+  type EventRefusal,
+} from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
-import { addBudgetUsage, budgetStatuses, checkBudgetHierarchy, effectiveClaudeBudgetUsd, type BudgetScopeEntry } from '../shared/budget';
+import {
+  AUTONOMOUS_BUDGET_WINDOW_MS,
+  DEFAULT_AUTONOMOUS_BUDGET,
+  addBudgetUsage,
+  budgetStatuses,
+  checkBudgetHierarchy,
+  effectiveClaudeBudgetUsd,
+  type BudgetScopeEntry,
+} from '../shared/budget';
 import { AuthAlertTracker } from '../shared/authAlert';
 import {
   CHECK_LIMITS,
@@ -131,12 +171,14 @@ import {
   STEER_PROVIDERS,
   currentPlan,
   cwdsOf,
+  isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
   parseBackendModel,
   pendingPlan,
   permissionAbove,
   planSavable,
+  providerLabel,
 } from '../shared/types';
 import {
   addressedFollowUp,
@@ -155,7 +197,8 @@ import {
   sideFollowUpSettings,
   sideFollowUpTarget,
 } from '../shared/sideFollowUp';
-import { AgentRunError, runners, type AgentEvent, type RunResult } from './agents';
+import { AgentRunError, providerPromptLimit, runnerFor, runners, type AgentEvent, type RunResult } from './agents';
+import { promptByteLength, promptContentByteLength } from './promptFit';
 import { appProblems } from './previewTarget';
 import { withSubModelTokens, type SubModelTokens } from './runCode';
 import { emptyStateFolder, removeConversationState } from './agents/open';
@@ -178,7 +221,9 @@ import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
-import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
+import { quiescenceHasSignal } from './projectAdjustments';
+import { buildDiscoveryOpeningMessage, clarificationTranscript, syncedDiscoveryLeadAgent } from './projectDiscovery';
+import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
 import { cliSkillOptions, isDoctor, leadSkillGroup, skillGroup } from './skillMenu';
@@ -188,11 +233,13 @@ import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
 import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
-import { splitTask, type TaskOp } from '../shared/task';
+import { findThread, splitTask, type TaskOp } from '../shared/task';
 import {
   TASK_READ_SEEN,
   TASK_SEEN,
   applyTaskOps,
+  jobEndChecksTask,
+  openingAutoGoes,
   openingGoes,
   outstandingBlocks,
   projectFolderOf,
@@ -200,10 +247,12 @@ import {
   stoppedLast,
   taskDone,
   taskNow,
+  taskStallReason,
   sharesWithProject,
   stillUndone,
   undoneOf,
   wakePermissionCeiling,
+  wakeReplyCycleBlocked,
   wakesInARow,
   withdrawnOnPass,
 } from './taskGroups';
@@ -249,8 +298,8 @@ import {
   planFollowsTeam,
   leadReply,
   skillsForPlan,
-  PLAN_SCHEMA,
-  REVISION_SCHEMA,
+  planSchema,
+  revisionSchema,
   teamSettings,
   type PlanConversation,
   type PlanProject,
@@ -267,6 +316,7 @@ import {
   imageInputs,
   removeAttachments,
   removeSideAttachments,
+  removeSideGeneratedMedia,
   saveAttachments,
   sideAttachmentsDir,
   sideAttachmentsRoot,
@@ -276,6 +326,15 @@ import {
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
+import {
+  GENERATED_MEDIA_FILE_RE,
+  allowedGeneratedMediaRoots,
+  finalizeGeneratedMedia,
+  finalizeGeneratedMediaText,
+  persistGeneratedMedia,
+  type SavedGeneratedMedia,
+} from './generatedMedia';
+import { mediaRoots, sideFollowUpMediaRoots } from './media';
 import {
   buildBriefing,
   buildSideFollowUpBriefing,
@@ -316,6 +375,7 @@ import {
   type UserHolds,
   attemptSession,
   signalAtRestart,
+  shouldCompactForProviderByteLimit,
   takesWaitingMessages,
   waitsAtRestart,
   signalFailsWithRun,
@@ -323,7 +383,7 @@ import {
   type MakeUpStep,
   type PendingStep,
 } from '../shared/durable';
-import { compactFreshHistory } from './continueAsNew';
+import { compactFreshHistory, compactHistoryToBytes } from './continueAsNew';
 import { withOutputActivity } from './process';
 import { limitRetryTime, StartClaims, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
@@ -660,6 +720,31 @@ interface Run {
    */
   dropTeamWorktrees?: boolean;
   /**
+   * Autonomous run (started by an automation, unattended job wake, auto-fix, auto-exploration,
+   * or non-user project wake): subject to the rolling-24h autonomous budget safety net and
+   * autonomous spend attribution (`messages.autonomous`). Cleared once one of the user's own
+   * messages reaches the run.
+   */
+  autonomous?: boolean;
+  /**
+   * True when this autonomous run is an interactive teammate cross-thread project wake (`wakeThread()`
+   * with no unattended/refuseApprovals provenance): still budget-bounded by `isAutonomousRun()`, while
+   * preserving the thread's configured permission (already privilege-gated by `wakePermissionCeiling`).
+   */
+  projectWake?: boolean;
+  /**
+   * True when this run is a wake from a background job started by an interactive (user-watched) turn
+   * (`opts.jobWake && !opts.jobWake.automation && !opts.refuseApprovals`). Still bounded by autonomous
+   * budget and unattended turn clamps, while allowing handoff cards (`<interactive>` / `<command>`) for
+   * the user who started the job.
+   */
+  watchedJobWake?: boolean;
+  /**
+   * Enforces strictly read-only execution at `effectiveTurnPermission()` for every turn in this run,
+   * even if the conversation is on `'full'` access (where per-member caps are cleared).
+   */
+  forcedReadOnly?: boolean;
+  /**
    * A schedule started it and nobody may be watching: actions the permission does not cover are
    * refused automatically instead of asked (the schedule's `approvals`), unless the conversation
    * always allows them. Cleared once one of the user's own messages reaches the run: they are here.
@@ -855,6 +940,12 @@ interface StartOptions {
    * off in an automation's run is taken again as that run would have taken it.
    */
   unattended?: string;
+  /** Autonomous run carried across a checkpoint, usage-limit retry, or auto-confirmed team plan (`Run.autonomous`). */
+  autonomous?: boolean;
+  /** Interactive teammate project wake carried across a checkpoint, usage-limit retry, or auto-confirmed team plan (`Run.projectWake`). */
+  projectWake?: boolean;
+  /** Enforces strictly read-only execution for every turn in this run regardless of conversation permission (`Run.forcedReadOnly`). */
+  forcedReadOnly?: boolean;
 }
 
 /** The one timer of a member's turn put off until its plan's usage limit resets, in a conversation (`usage_reset`). */
@@ -877,7 +968,14 @@ type SignalFailReason = 'held' | 'not started' | 'restart';
  * other waits for it, and may give up).
  */
 function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord, questionOf: (t: DurableTimerRecord) => string | undefined): boolean {
-  const way = (t: DurableTimerRecord) => [t.payload.refuseApprovals === true, t.payload.unattended ?? null, questionOf(t) ?? null];
+  const way = (t: DurableTimerRecord) => [
+    t.payload.refuseApprovals === true,
+    t.payload.unattended ?? null,
+    t.payload.autonomous === true,
+    t.payload.projectWake === true,
+    t.payload.forcedReadOnly === true,
+    questionOf(t) ?? null,
+  ];
   return JSON.stringify(way(a)) === JSON.stringify(way(b));
 }
 
@@ -1190,9 +1288,10 @@ const SKILL_NATIVE_WAIT_MS = 15_000;
 export interface PlannerSource {
   /**
    * What the lead may choose from; with `cwd`, also what each CLI loads by itself there (with the
-   * other working directories, `addDirs`, as runs have them).
+   * other working directories, `addDirs`, as runs have them). Below full access (`permission !== 'full'`),
+   * providers refused by Harness Relay's sandbox on this computer are omitted.
    */
-  context(cwd?: string, addDirs?: readonly string[], checkUsage?: boolean): Promise<PlannerContext>;
+  context(cwd?: string, addDirs?: readonly string[], checkUsage?: boolean, permission?: Permission): Promise<PlannerContext>;
   /**
    * The model an open agent with none of its own runs on: the one its model picker shows as the
    * default (Settings' default, else its CLI catalog's default on a configured backend). The other
@@ -1803,6 +1902,14 @@ export class Orchestrator {
   }) => void;
   /** Called when an account that had an expired sign-in succeeds a turn or signs in again. */
   onAuthRecovered?: (ev: { provider: Provider; account: string }) => void;
+  /** Called when a `commandOnly` schedule finishes with news, a changed script pin, or a failure (inbox/alerts). */
+  onCommandOnly?: (ev: {
+    convId: string;
+    convTitle: string;
+    status: 'news' | 'changed' | 'failed';
+    commandName: string;
+    detail?: string;
+  }) => void;
   /** How team checks' commands are run (swapped in tests). */
   checkCommandDeps: CheckCommandDeps = defaultCheckCommandDeps;
   /** How fixed commands run (swapped in tests). */
@@ -1873,7 +1980,7 @@ export class Orchestrator {
    */
   private readonly requests = new AsyncLocalStorage<{ readonly convId: string; act: Act; open: boolean }>();
   /**
-   * Background jobs (Settings → Advanced → Tool library, `jobs.ts`): the members' long commands that go on after
+   * Background jobs (Settings → Tools → Tool library, `jobs.ts`): the members' long commands that go on after
    * their turns; their cards are kept up to date and the member that started one is woken when it ends.
    */
   jobs!: JobManager;
@@ -1895,6 +2002,7 @@ export class Orchestrator {
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
+  private unsubscribeLead?: () => void;
 
   constructor(
     private store: Store,
@@ -1917,8 +2025,16 @@ export class Orchestrator {
         // AgentsView shows the title as the thread's name.
         this.trace(conv);
       },
+      (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     );
-    this.drafts = new LeadDrafts(store, settings, this.planner, (p, chosen, account) => this.modelFor(p, chosen, account));
+    this.drafts = new LeadDrafts(
+      store,
+      settings,
+      this.planner,
+      (p, chosen, account) => this.modelFor(p, chosen, account),
+      undefined,
+      (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
+    );
     this.adjustments = new AdjustmentReviews(store, this.drafts, {
       unavailable: (id) => {
         if (this.closing) return new HttpError(503, t().shuttingDown);
@@ -1929,20 +2045,27 @@ export class Orchestrator {
       },
       create: (id, threads) => this.plannedChats(id, threads),
       open: (group, id, message) => this.openPlannedChat(group, id, message, true),
+      wake: (convId) => {
+        this.wakeThread(convId);
+      },
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
     });
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
+      effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     });
     this.suggestions = new Suggestions(store, settings, {
       explore: (s, auto) => this.startExploration(s, auto),
       announce: (made) => this.onSuggestions?.(made),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
+      effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     });
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
     store.recoverTaskPlans();
     for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
+    this.syncDiscoveryLeads();
+    this.unsubscribeLead = settings.onLeadChange?.(() => this.syncDiscoveryLeads());
   }
 
   /** The background jobs' manager (one with stand-ins, in tests): its cards and ends come here. */
@@ -1981,6 +2104,18 @@ export class Orchestrator {
       console.warn(`[orchestrator] could not ask for ${p}'s default model:`, (err as Error).message);
       return undefined;
     }
+  }
+
+  /**
+   * The reasoning effort a run of `p` on `model` (as `account`) sends: `chosen`, else that account's
+   * default in Settings, checked against the model's supported efforts (`resolveRunEffort()`). An effort
+   * the model does not take is mapped to its fallback or dropped so the CLI runs at its own default.
+   */
+  async effortFor(p: Provider, model: string | undefined, chosen?: string, account?: string): Promise<string | undefined> {
+    const defaultEffort = this.settings.defaultEffort(p, account) || undefined;
+    if (!chosen?.trim() && !defaultEffort) return undefined;
+    const catalog = await this.catalogOf(p, this.settings.resolveAccount(p, account));
+    return resolveRunEffort(catalog, model, chosen, defaultEffort, p);
   }
 
   /**
@@ -2153,12 +2288,16 @@ export class Orchestrator {
       await jobsStopped;
       this.jobs.remove(convId);
       const conv = this.store.get(convId);
+      const taskGroupId = this.store.taskGroupOf(convId)?.id;
       if (conv) {
         await this.cleanupWorktrees(conv);
         // What each open agent kept for its members, its lead agent and its group sorter.
         const members = new Set([...conv.agents.map((a) => a.id), ...Object.keys(conv.agentState)]);
         removeConversationState(
-          OPEN_PROVIDERS.flatMap((p) => this.settings.openAgentHomes(p)),
+          [
+            ...OPEN_PROVIDERS.flatMap((p) => this.settings.openAgentHomes(p)),
+            ...this.settings.customAcp.list().flatMap((h) => this.settings.openAgentHomes(h.provider)),
+          ],
           convId,
           [...members],
           (conv.sideFollowUps ?? []).map((th) => th.id),
@@ -2169,6 +2308,7 @@ export class Orchestrator {
         const linked = this.store.get(id);
         if (linked) this.emitConversation(linked);
       }
+      if (taskGroupId) this.settleUnneededUnsharedGates(taskGroupId);
       this.traces?.forget?.(convId);
       this.outbox?.forget(convId);
       this.skipNotes.delete(convId);
@@ -2847,7 +2987,7 @@ export class Orchestrator {
   // Background jobs ---------------------------------------------------------------------------
 
   /**
-   * Whether this conversation's turns may start background jobs: Settings → Advanced → Tool library has them on,
+   * Whether this conversation's turns may start background jobs: Settings → Tools → Tool library has them on,
    * on a system that runs them, in a chat that may edit files (a read-only one runs no code of its own).
    */
   private jobsOn(conv: Conversation, agent?: Pick<AgentConfig, 'permission'>): boolean {
@@ -2877,6 +3017,7 @@ export class Orchestrator {
     run: { unattended: boolean; automation?: string },
     beforeCard: () => void,
     turn: AbortSignal,
+    permission: Permission = effectiveMemberPermission(conv.settings.permission, agent.permission),
   ): GatewayJobs {
     const own = (id: string): JobPart => {
       const part = this.jobParts(conv).find((p) => p.id === id);
@@ -2888,12 +3029,7 @@ export class Orchestrator {
         const stopping = () => new JobRefused('Harness Relay is stopping: no background job can start now.');
         if (this.closing) throw stopping();
         // What it may not reach, the project's secret files found first (without holding the event loop).
-        const where = await this.jobPlace(
-          conv,
-          place.cwd,
-          place.addDirs,
-          effectiveMemberPermission(conv.settings.permission, agent.permission),
-        );
+        const where = await this.jobPlace(conv, place.cwd, place.addDirs, permission);
         if (this.closing) throw stopping();
         // The turn stopped or ended meanwhile: its reply is done, and nobody may be woken for a job of it.
         if (turn.aborted) throw new JobRefused('This turn has ended: no background job can start from it now.');
@@ -2993,11 +3129,21 @@ export class Orchestrator {
     if (this.closing || this.deleting.has(job.convId)) return woke('none');
     const conv = this.store.get(job.convId);
     if (!conv) return;
-    // Stopped by the user or by a member: whoever stopped it knows.
-    if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) return woke('off');
+    // Stopped by the user or by a member, or silent (`wake: false`): whoever stopped it knows, but a project task
+    // whose run settled while this job ran may now be settled and ready for review or to release downstream openings.
+    if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) {
+      woke('off');
+      const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
+      const jobUnattended =
+        job.automation || job.unattended
+          ? { unattended: job.automation ?? conv.id, ...(job.unattended ? { refuseApprovals: true } : {}) }
+          : undefined;
+      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) this.taskRunEnded(conv, jobUnattended);
+      return;
+    }
     const limit = this.jobs.limits.jobWakesInARow;
     const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
-    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: job.automation });
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: job.automation, autonomous: true });
     if (budgetHit) {
       woke('limit');
       if (!replying) this.handleBudgetExceeded(conv, budgetHit);
@@ -3640,6 +3786,7 @@ export class Orchestrator {
     agent: AgentConfig,
     finished: boolean,
     from = 0,
+    provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<{ shares: string[]; undone: TaskUndone[] }> {
     const none = { shares: [], undone: [] };
     if (!this.store.taskGroupOf(conv.id)) return none;
@@ -3657,7 +3804,7 @@ export class Orchestrator {
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
     const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await this.threadSecrets(conv, agent);
-    const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished);
+    const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance);
     // Out of the text once applied: should that throw, they are still there, for the turn's failure to find and tell.
     for (const { part, text } of splits) {
       if (text) part.text = text;
@@ -3673,6 +3820,44 @@ export class Orchestrator {
         this.adjustments.activity(done.groupId);
     }
     return { shares, undone: undoneOf(done?.actions ?? []) };
+  }
+
+  /**
+   * Sender threads whose `expect-reply="yes"` messages were delivered in this turn and have not been answered by
+   * a sent `<task-message>` in `msg`: empty when the agent passed (`[PASS]`) or asked the user (`[ASK]`).
+   */
+  private missingTaskReplies(
+    conv: Conversation,
+    msg: ChatMessage,
+    agent: AgentConfig,
+    expecting: readonly { threadId: string; title: string }[],
+    mode: TurnInfo['mode'],
+  ): { threadId: string; title: string }[] {
+    if (!expecting.length) return [];
+    const group = this.store.taskGroupOf(conv.id);
+    if (!group) return [];
+    const text = textOf(msg);
+    if (isPass(text) || msg.parts.some((p) => p.type === 'text' && splitAsk(p.text).asks)) return [];
+    // In relay mode, handing off to a teammate means the teammate can still send the reply in this run.
+    if (mode === 'relay' && parseMentions(text, conv.agents, agent.id).length > 0) return [];
+    const threads = this.store.taskThreads(group.id);
+    const openSenders = new Set(this.store.openReplyExpectationsFor(group.id).get(conv.id) ?? []);
+    const part = msg.parts.find((p) => p.type === 'task');
+    const replied = new Set<string>();
+    let delegated = false;
+    if (part?.type === 'task' && part.groupId === group.id) {
+      for (const a of part.actions) {
+        if (a.kind !== 'message' || a.status !== 'sent' || !a.to) continue;
+        if (a.expectReply || a.replyCycle) delegated = true;
+        const target = findThread(threads, a.to);
+        if (target) replied.add(target.id);
+      }
+    }
+    // Delegating to another thread with `expect-reply="yes"` (or hitting a cycle hand-back) means this thread is waiting on a sub-reply or user break first.
+    if (delegated) return [];
+    return expecting.filter(
+      (r) => openSenders.has(r.threadId) && !replied.has(r.threadId) && !this.store.hasSendingReply(group.id, conv.id, r.threadId),
+    );
   }
 
   /** The note of a reply's project blocks still not done (`untold`): to the user, and once to its writer at its next turn (`forAgent`). */
@@ -3715,13 +3900,14 @@ export class Orchestrator {
     agent: AgentConfig,
     shares: string[],
     signal?: AbortSignal,
+    provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<Extract<TaskPartAction, { kind: 'share' }> | undefined> {
     if (!shares.length) return undefined;
     const group = this.store.taskGroupOf(conv.id);
     if (!group) return undefined;
     let action: Extract<TaskPartAction, { kind: 'share' }>;
     try {
-      action = await this.shareWork(conv.id, shares.join('\n'), agent, {}, signal);
+      action = await this.shareWork(conv.id, shares.join('\n'), agent, {}, signal, provenance);
     } catch (err) {
       console.warn('[orchestrator] could not share a chat with its project:', (err as Error).message);
       action = { kind: 'share', text: shares.join('\n'), status: 'refused', reason: 'failed', detail: (err as Error).message };
@@ -4095,7 +4281,11 @@ export class Orchestrator {
     try {
       let reply = '';
       assertDestination(this.privacy.of(conv.id), { kind: 'lead', channel: 'lead.approvals' });
-      const result = await runners[lead.provider].run({
+      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
+      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -4107,8 +4297,8 @@ export class Orchestrator {
         cwd: dirs[0] ?? conv.settings.cwd,
         permission: 'read-only',
         timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model: leadModel,
+        effort: leadEffort,
         signal: both,
         onEvent: (e) => {
           if (e.type === 'text') reply += e.text;
@@ -4153,6 +4343,10 @@ export class Orchestrator {
       only,
       soleMember,
       uiReply,
+      refuseApprovals,
+      unattended,
+      projectOpening,
+      forcedReadOnly,
       skill: oneRequest,
       skills: requests,
       by,
@@ -4169,6 +4363,11 @@ export class Orchestrator {
       only?: AgentConfig[];
       soleMember?: AgentConfig;
       uiReply?: ChatMessage['uiReply'];
+      refuseApprovals?: boolean;
+      unattended?: string;
+      /** True only for user-approved project plan/adjustment openings (`openPlannedChat()`). */
+      projectOpening?: boolean;
+      forcedReadOnly?: boolean;
       /** A skill the user picked (`/name`): the message goes to that member alone, now, with no team designed. */
       skill?: SkillRequest;
       /**
@@ -4182,8 +4381,16 @@ export class Orchestrator {
     const content = Boolean(text || uploads?.length);
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
+    this.syncDiscoveryLead(found);
+    // User-approved project plan/adjustment openings (`openPlannedChat()`) are interactive project work unless
+    // released by an unattended upstream run; any other `by: 'relay'` call (e.g. `autoExplore`) fails closed as autonomous.
+    const isProjectPlanOpening = Boolean(projectOpening && this.store.taskGroupOf(convId));
+    const autonomousSend = Boolean(unattended || refuseApprovals || (by === 'relay' && !isProjectPlanOpening));
     // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
-    const preBudgetHit = this.checkBudgetHit(found);
+    const preBudgetHit = this.checkBudgetHit(found, {
+      ...(unattended ? { scheduleSourceId: unattended } : {}),
+      autonomous: autonomousSend,
+    });
     if (preBudgetHit) {
       const msg = this.handleBudgetExceeded(found, preBudgetHit);
       throw new HttpError(409, msg, BUDGET_EXCEEDED);
@@ -4317,6 +4524,10 @@ export class Orchestrator {
           openingSource,
           request,
           act,
+          ...(autonomousSend ? { autonomous: true } : {}),
+          ...(unattended ? { unattended } : {}),
+          ...(refuseApprovals ? { refuseApprovals: true } : {}),
+          ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
           ...(only?.length ? { only } : {}),
           ...(soleMember ? { soleMember } : {}),
           ...(picked ? (picked.sole ? { soleMember: picked.agent } : { only: [picked.agent] }) : {}),
@@ -4442,7 +4653,11 @@ export class Orchestrator {
     // the lead agent approved before it is reviewed again in its light.
     run.refuseApprovals = false;
     run.unattended = undefined;
+    run.autonomous = undefined;
+    run.projectWake = undefined;
     run.reviewed = undefined;
+    this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: null });
+    this.noteHumanInteraction(conv);
     return true;
   }
 
@@ -4472,6 +4687,78 @@ export class Orchestrator {
     return msg!;
   }
 
+  /** Record human interaction in `conv`, resetting automation idle-hibernation and consecutive failure counters. */
+  private noteHumanInteraction(conv: Conversation): void {
+    const s = conv.schedule;
+    if (!s || (!s.idleRuns && !s.consecutiveFailures)) return;
+    const { idleRuns: _ir, consecutiveFailures: _cf, ...rest } = s;
+    conv.schedule = rest;
+    this.store.saveSchedule(conv);
+    this.emitConversation(conv);
+  }
+
+  /**
+   * Unified conversation brake gate shared across EVERY automation dispatch mode (`commandOnly`,
+   * `newChat`, and in-chat): enforces Stop (`conv.heldByStop`), waiting for the user's answer
+   * (`conv.pause`), hand-back (`handedBack(conv.messages)` for automatic triggers), idle hibernation
+   * (`shouldHibernateIdle()`), and soft budgets (explicit scopes + rolling-24h autonomous safety net).
+   * Returns a `ScheduledSend` refusal when blocked, or `undefined` when clear.
+   * When `recordBudget` is false (read-only `scheduledHold()` pre-check), nothing is mutated.
+   */
+  private scheduleBrake(
+    conv: Conversation,
+    opts: { act?: Act; byUser?: boolean; recordBudget?: boolean; now?: number },
+  ): ScheduledSend | undefined {
+    const convId = conv.id;
+    const act = opts.act;
+    // The user's Stop holds the chat for EVERY automation mode (commandOnly, newChat, and in-chat).
+    if (this.outdated(convId, act) || !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
+      return { result: 'held', reason: stopHeldReason(act) };
+    }
+    // Waiting for the user's answer (`conv.pause` while not replying) holds EVERY automation mode.
+    const replying = this.runs.has(convId) || this.claims.has(convId);
+    if (conv.pause && !replying) return { result: 'skipped', reason: t().scheduleWaitsForAnswer };
+    // A conversation handed back to the user waits for the user: an automatic trigger (`!byUser`)
+    // never resumes it (`goes_on_after_hand_back(OriginScheduled) == False`). Budget hand-backs
+    // fall through to the budget check below so the caller sees the budget reason (and raises clear it).
+    const backReason = handBackReason(conv.messages);
+    if (!opts.byUser && backReason && backReason !== 'budget') {
+      return { result: 'skipped', reason: t().scheduleHandedBack };
+    }
+    // Idle hibernation gate (D3): pause automations after repeated unattended runs with no human
+    // interaction over the idle threshold. Independent of budgets (`clearBudgetHandBack()` never clears `'idle'`).
+    const s = conv.schedule;
+    if (!opts.byUser && s) {
+      const lastHuman = conv.messages.findLast(byUser);
+      const lastHumanAt = Math.max(lastHuman?.createdAt ?? 0, s.updatedAt, conv.createdAt);
+      const now = opts.now ?? this.clock();
+      if (shouldHibernateIdle({ idleRuns: s.idleRuns ?? 0, lastHumanAt, now })) {
+        const reason = t().scheduleIdleHibernated(s.idleRuns ?? 0, SCHEDULE_LIMITS.idleHibernateDays);
+        if (opts.recordBudget) {
+          const { nextRunAt: _drop, ...rest } = s;
+          conv.schedule = { ...rest, enabled: false };
+          this.store.saveSchedule(conv);
+          this.handBack(conv, 'idle', reason);
+          this.emitStatus(conv.id);
+          this.emitConversation(conv);
+        }
+        return { result: 'skipped', reason };
+      }
+    }
+    // Soft budget hierarchy check (always includes source conversation, project, schedule, and
+    // the rolling-24h autonomous safety net) before running any command, opening a new chat,
+    // or posting a scheduled message.
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: conv.id, autonomous: true, now: opts.now });
+    if (budgetHit) {
+      const reason = opts.recordBudget ? this.handleBudgetExceeded(conv, budgetHit) : t().budgetReached(budgetHit);
+      return { result: 'skipped', reason };
+    }
+    if (!opts.byUser && backReason) {
+      return { result: 'skipped', reason: t().scheduleHandedBack };
+    }
+    return undefined;
+  }
+
   /**
    * Why the team could not take a scheduled message now (`sendScheduled` would answer busy or
    * skipped), or undefined when it could: asked before an automation that starts when something
@@ -4483,8 +4770,10 @@ export class Orchestrator {
     const s = conv?.schedule;
     if (!conv || !s) return undefined;
     if (this.closing) return t().shuttingDown;
-    // The user's Stop holds the chat: it waits for them, as its send would (`trySendScheduled()`).
-    if (!s.newChat && conv.heldByStop !== undefined) return t().scheduleStopHeld;
+    // Shared conversation brakes (Stop, pause, hand-back, soft budget) hold EVERY automation mode.
+    const braked = this.scheduleBrake(conv, { byUser: false, recordBudget: false });
+    if (braked && 'reason' in braked) return braked.reason;
+    if (s.command && s.commandOnly) return undefined;
     if ((conv.agents.length === 0 && !leadOnlySkills(s.skills)) || pendingPlan(conv.messages)) return t().scheduleNoTeam;
     // Another conversation writing in its folders holds nothing up: the team works in a worktree of its own.
     if (s.newChat) return this.newChatHeld(conv)?.reason;
@@ -4493,7 +4782,6 @@ export class Orchestrator {
     if (s.skills?.length && scheduledSkillSend(replying, Boolean(conv.queue?.length), Boolean(conv.pause)) === 'busy') {
       return t().scheduleSkillBusy;
     }
-    if (conv.pause && !replying) return t().scheduleWaitsForAnswer;
     if (replying && conv.queue?.some((m) => m.scheduled)) return t().scheduleStillQueued;
     if (this.designing.has(convId) && !conv.settings.autoConfirm) return t().scheduleDesigning;
     if (replying && (conv.queue?.length ?? 0) >= MAX_QUEUE) return t().scheduleQueueFull;
@@ -4536,21 +4824,13 @@ export class Orchestrator {
       const refused = opts.from ? eventRefusal(s, opts.from, { retry: false }) : 'gone';
       if (refused) return { result: 'skipped', reason: t().eventRefused(refused) };
     }
-    // Only its fixed command runs, never the team: whatever the team does, also while the user's Stop holds the chat, as
-    // while it waits for their answer. A webhook's call, whose body only the team would read, is refused before it gets
-    // here (`POST /api/hooks/:id`).
+    // Enforce all conversation brakes (Stop, pause, hand-back, idle hibernation, soft budget) BEFORE commandOnly,
+    // newChat, or in-chat delivery so no mode can bypass the source conversation's brakes.
+    const braked = this.scheduleBrake(conv, { act, byUser: opts.byUser, recordBudget: true, now: at });
+    if (braked) return braked;
+    // Only its fixed command runs, never the team (needs no team, but still respects the brakes above).
+    // A webhook's call, whose body only the team would read, is refused before it gets here (`POST /api/hooks/:id`).
     if (s.command && s.commandOnly) return this.runCommandOnly(conv, s);
-    // The user's Stop holds the chat: it waits for them, its command not run (`stopGate()`). A new chat each time is a
-    // chat of its own, which no Stop holds.
-    if (!s.newChat && !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
-      return { result: 'held', reason: stopHeldReason(act) };
-    }
-    // Soft budget hierarchy check before opening a new chat, running a fixed command, or posting a scheduled message.
-    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: conv.id, includeConv: !s.newChat });
-    if (budgetHit) {
-      const reason = this.handleBudgetExceeded(conv, budgetHit);
-      return { result: 'skipped', reason };
-    }
     // The current team takes it (a schedule never has the lead agent design a team: nobody may be
     // there to confirm it), so there must be one.
     if ((conv.agents.length === 0 && !leadOnlySkills(s.skills)) || pendingPlan(conv.messages)) {
@@ -4800,9 +5080,10 @@ export class Orchestrator {
     // Deleted or made again while its skills were looked up: never sent as the new one's.
     const gone = this.automationGone(convId, s.id);
     if (gone) return { result: 'skipped', reason: t().eventRefused(gone) };
-    // The user's Run once now, which a Stop of theirs came after while its command ran or its skills were looked up:
-    // refused, held or not (`refuseOutdated()`), a new chat of its own included; what its command found waits.
-    if (this.outdated(convId, act)) return { result: 'held', reason: stopHeldReason(act) };
+    // Re-check all source conversation brakes after any await (fixed command execution or skill lookup):
+    // Stop, pause, hand-back, idle hibernation, or budget could have engaged meanwhile.
+    const brakedAfterWait = this.scheduleBrake(conv, { act, byUser: Boolean(act), recordBudget: true, now: at });
+    if (brakedAfterWait) return brakedAfterWait;
     // What started it (`DurableRunOrigin`), and the signal that did, on the run it starts (`start()`).
     const started = {
       origin: (opts.event !== undefined
@@ -4901,12 +5182,37 @@ export class Orchestrator {
         return { result: 'ran' };
       case 'news':
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
+        this.onCommandOnly?.({
+          convId: now.id,
+          convTitle: now.title,
+          status: 'news',
+          commandName: cmd.name,
+          detail: run.output?.trim().slice(0, 200) || t().handoffs.runLine(run),
+        });
         return { result: 'noted' };
-      case 'changed':
-        return this.changedNote(now, cmd, run);
-      default:
+      case 'changed': {
+        const res = this.changedNote(now, cmd, run);
+        this.onCommandOnly?.({
+          convId: now.id,
+          convTitle: now.title,
+          status: 'changed',
+          commandName: cmd.name,
+          detail: 'reason' in res ? res.reason : undefined,
+        });
+        return res;
+      }
+      default: {
+        const line = t().handoffs.runLine(run);
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
-        return { result: 'failed', reason: t().handoffs.runLine(run), noted: true };
+        this.onCommandOnly?.({
+          convId: now.id,
+          convTitle: now.title,
+          status: 'failed',
+          commandName: cmd.name,
+          detail: line,
+        });
+        return { result: 'failed', reason: line, noted: true };
+      }
     }
   }
 
@@ -4990,7 +5296,13 @@ export class Orchestrator {
     const where = { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const base = { autoTeam: true, autoConfirm: true, ...own };
     const edits = auto && own !== undefined;
-    let settings = validateSettings({ ...base, ...(edits ? levelSettings('auto', {}) : { permission: 'read-only' }) }, where);
+    // Explored without asking (`auto`): NEVER uses Approve-for-me (`approvals: 'auto'`), since nobody is watching;
+    // edits stay isolated in the team's own worktree with `approvals: 'deny'` (refusing anything needing approval),
+    // and fall back to read-only when there is no editable folder of its own or edit mode is refused there.
+    let settings = validateSettings(
+      { ...base, ...(edits ? { permission: 'edit' as const, approvals: 'deny' as const } : { permission: 'read-only' as const }) },
+      where,
+    );
     const readOnly = auto && (!edits || relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined);
     if (readOnly) settings = validateSettings({ ...base, permission: 'read-only', approvals: 'deny' }, where);
     const now = Date.now();
@@ -5009,7 +5321,10 @@ export class Orchestrator {
     try {
       this.systemNote(chat, t().suggestions.chatNote(s.why));
       if (auto) this.systemNote(chat, readOnly ? t().suggestions.autoNoteReadOnly : t().suggestions.autoNote);
-      await this.send(chat.id, s.prompt, undefined, false, undefined, { openingSource: 'exploration' });
+      await this.send(chat.id, s.prompt, undefined, false, undefined, {
+        openingSource: 'exploration',
+        ...(auto ? { by: 'relay' as const, refuseApprovals: true } : {}),
+      });
     } catch (err) {
       if (!this.runs.has(chat.id)) this.store.delete(chat.id);
       throw err;
@@ -5280,6 +5595,7 @@ export class Orchestrator {
     by?: AgentConfig,
     options: boolean | ShareWorkOptions = false,
     signal?: AbortSignal,
+    turn?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
     const opts: ShareWorkOptions = typeof options === 'boolean' ? { force: options } : options;
     const conv = this.store.get(convId);
@@ -5296,7 +5612,7 @@ export class Orchestrator {
       return { known, blanked, result };
     };
     if (!conv || !group || !root) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
-    if (by && !sharesWithProject(this.store, conv, by)) {
+    if (by && (turn?.permission === 'read-only' || !sharesWithProject(this.store, conv, by))) {
       return (await said()).result({
         status: 'refused',
         reason: 'failed',
@@ -5316,19 +5632,27 @@ export class Orchestrator {
       return await this.inProject(root, async () => {
         const current = this.store.taskGroupOf(convId);
         if (current?.id !== group.id || current.task.root !== root) return result({ status: 'skipped', reason: 'no-folder' });
-        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, opts, signal);
+        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, opts, signal, turn);
         if (done.status === 'shared' || done.reason === 'nothing') this.store.setTaskUnshared(convId, false);
         return done;
       });
     };
     const work = runShare();
     if (!signal) this.checkWork.add(work);
+    let done: Extract<TaskPartAction, { kind: 'share' }>;
     try {
-      return await work;
+      done = await work;
     } finally {
       if (!signal) this.checkWork.delete(work);
       this.sharing.delete(share);
     }
+    // Once unshared changes are cleared (shared or nothing left), clear any unshared warning on an active
+    // task-review note and settle a task-unshared gate so waiting downstream tasks can launch on the fresh files.
+    if (done.status === 'shared' || done.reason === 'nothing') {
+      this.clearReviewUnshared(conv);
+      this.settleHandBack(conv, 'task-unshared');
+    }
+    return done;
   }
 
   /** `shareWork()` in the project's folder, its other writers held off. */
@@ -5342,6 +5666,7 @@ export class Orchestrator {
     by: AgentConfig | undefined,
     opts: ShareWorkOptions,
     signal?: AbortSignal,
+    turn?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
     const convId = conv.id;
     const byUser = !by;
@@ -5406,7 +5731,19 @@ export class Orchestrator {
             this.emitStatus(convId);
           }
           try {
-            card = await this.checkBeforeShare(conv, root, rootSnap.commit, of, patch, wt.base, tip, by, checkSignal, eff.confirmChecks);
+            card = await this.checkBeforeShare(
+              conv,
+              root,
+              rootSnap.commit,
+              of,
+              patch,
+              wt.base,
+              tip,
+              by,
+              checkSignal,
+              eff.confirmChecks,
+              turn,
+            );
           } finally {
             if (ownAbort) {
               this.checking.delete(convId);
@@ -5480,7 +5817,9 @@ export class Orchestrator {
         ...(by
           ? {
               from: { threadId: convId, title: conv.title, name: by.name },
-              fromPermission: effectiveMemberPermission(conv.settings.permission, by.permission),
+              fromPermission: turn?.permission ?? effectiveMemberPermission(conv.settings.permission, by.permission),
+              ...(turn?.unattended ? { fromUnattended: turn.unattended } : {}),
+              ...(turn?.refuseApprovals ? { fromRefuseApprovals: true } : {}),
             }
           : {}),
         // Its summary whole, and the files it changed (the first of many, and how many more: all are in the folder).
@@ -5531,6 +5870,7 @@ export class Orchestrator {
     by: AgentConfig | undefined,
     signal: AbortSignal,
     confirm: boolean,
+    turn?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<ChatMessage> {
     const list = conv.settings.checks!;
     const started = Date.now();
@@ -5588,8 +5928,9 @@ export class Orchestrator {
       [root, { base, head, files: new Set(patch.files.map((f) => f.path)) }],
     ]);
     const gate = confirm ? [] : await this.configChangesIn(conv, span, commands).catch((err: Error) => ((why = err.message), []));
+    const unattendedShare = Boolean(turn?.unattended || turn?.refuseApprovals);
     if (gate.length) {
-      await this.runResultCommands(conv, msg, commands, { signal, startedAt: started, gate: { files: gate, unattended: false } });
+      await this.runResultCommands(conv, msg, commands, { signal, startedAt: started, gate: { files: gate, unattended: unattendedShare } });
       return msg;
     }
     const trees = join(checkTreesDir(), `${conv.id.slice(0, 8)}-${randomUUID().slice(0, 8)}`);
@@ -5602,8 +5943,9 @@ export class Orchestrator {
       await applyPatchIn(path, patch);
       linkDependencies(root, path, this.snapshotExcludes());
       const copies = [{ userCwd: root, cwd: path }];
-      // In the sandbox whenever it starts here; with full access and none, as the agents run.
-      const sandboxed = conv.settings.permission !== 'full' || (await this.checkCommandDeps.sandboxAvailable()).ok;
+      // In the sandbox whenever it starts here or the share comes from an unattended turn; with interactive full access and none, as the agents run.
+      const effectivePerm = turn?.permission ?? conv.settings.permission;
+      const sandboxed = unattendedShare || effectivePerm !== 'full' || (await this.checkCommandDeps.sandboxAvailable()).ok;
       await this.runResultCommands(conv, msg, commands, {
         signal,
         startedAt: started,
@@ -5714,6 +6056,8 @@ export class Orchestrator {
           mode: effectiveMode,
           version,
           direction: plan.direction,
+          ...(plan.assumptions?.length ? { assumptions: plan.assumptions } : {}),
+          ...(plan.openQuestions?.length ? { openQuestions: plan.openQuestions } : {}),
           threads: plan.threads,
           at: Date.now(),
         });
@@ -5737,6 +6081,125 @@ export class Orchestrator {
     this.planning.delete(groupId);
     // A delayed dismissal of the already-closed card must leave its completed start receipt intact.
     if (this.store.taskPlan(groupId)) this.store.setTaskPlan(groupId, null);
+  }
+
+  /**
+   * Starts a read-only 1-on-1 requirements-clarification chat with the configured lead member inside a project
+   * (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   */
+  async startProjectClarification(groupId: string, options: { fromPlan?: boolean } = {}): Promise<Conversation> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    this.privacy.assertGroup(groupId, 'lead.project');
+    const existing = this.store.taskThreads(groupId);
+    const used = new Set(existing.map((th) => projectTitleKey(th.title)));
+    const baseTitle = t().projectDiscoveryTitle;
+    let title = baseTitle;
+    for (let n = 2; used.has(projectTitleKey(title)); n++) title = `${baseTitle} ${n}`;
+    const lead = this.settings.lead;
+    const member: AgentConfig = {
+      id: randomUUID(),
+      name: t().leadSkillName,
+      provider: lead.provider,
+      role: t().projectDiscoveryRole,
+      followsLead: true,
+      ...(lead.model ? { model: lead.model } : {}),
+      ...(lead.effort ? { effort: lead.effort } : {}),
+      ...(lead.account ? { account: lead.account } : {}),
+    };
+    const root = group.task.root;
+    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const settings = validateSettings(
+      {
+        mode: 'roundtable',
+        rounds: 1,
+        maxHops: 8,
+        permission: 'read-only',
+        autoTeam: false,
+        leadReview: false,
+      },
+      where,
+    );
+    const now = Date.now();
+    const chat: Conversation = {
+      id: randomUUID(),
+      title,
+      createdAt: now,
+      updatedAt: now,
+      agents: [member],
+      settings,
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      taskRole: 'discovery',
+    };
+    this.store.create(chat);
+    try {
+      this.store.moveToGroup(chat.id, groupId);
+      this.store.setTaskPurpose(chat.id, t().projectDiscoveryPurpose, 'user');
+      this.store.setTaskRole(chat.id, 'discovery');
+      const plan = options.fromPlan ? this.store.taskPlan(groupId) : undefined;
+      const opening = buildDiscoveryOpeningMessage({
+        name: group.name,
+        goal: group.task.goal,
+        ...(plan && (plan.direction || plan.assumptions?.length || plan.openQuestions?.length) ? { plan } : {}),
+        lang: currentLang(),
+      });
+      // Mark the auto-seeded opening with `openingSource: 'project'` so Relay-generated text and any
+      // lead-authored plan direction/assumptions/openQuestions stay `OriginSuggested{}` (never trusted as user words).
+      await this.send(chat.id, opening, undefined, false, undefined, { followUp: 'team', openingSource: 'project' });
+    } catch (err) {
+      if (!this.runs.has(chat.id)) this.store.delete(chat.id);
+      throw err;
+    }
+    return chat;
+  }
+
+  /**
+   * Keeps an idle discovery chat's default lead member in sync with `settings.lead`
+   * when the user switches the lead member in Settings.
+   */
+  syncDiscoveryLead(conv: Conversation): boolean {
+    if (this.closing || this.deleting.has(conv.id) || this.isBusy(conv.id)) return false;
+    const updated = syncedDiscoveryLeadAgent(conv, this.settings.lead);
+    if (!updated) return false;
+    conv.agents = [updated];
+    this.store.saveMeta(conv);
+    this.emitConversation(conv);
+    return true;
+  }
+
+  /** Syncs every idle discovery chat whose default lead member tracks `settings.lead`. */
+  syncDiscoveryLeads(): void {
+    if (this.closing) return;
+    for (const id of this.store.discoveryIds()) {
+      const conv = this.store.get(id);
+      if (conv) this.syncDiscoveryLead(conv);
+    }
+  }
+
+  /**
+   * Read-only synthesis of a clarification chat's full redacted transcript into a refined project goal and
+   * lossless Markdown brief (`project-brief.md`). Never writes project state; only the user's explicit save does.
+   */
+  async synthesizeProjectBrief(groupId: string, convId: string, signal?: AbortSignal): Promise<ProjectBriefDraft> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    this.privacy.assertGroup(groupId, 'lead.project');
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    const known = await this.threadSecrets(conv);
+    if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
+      known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
+    }
+    const transcript = clarificationTranscript(conv.messages, undefined, known);
+    if (!transcript.length) throw new HttpError(400, t().projectBriefEmpty);
+    return this.drafts.projectBrief({ groupId, name: group.name, goal: group.task.goal, transcript }, signal);
   }
 
   /**
@@ -5846,6 +6309,7 @@ export class Orchestrator {
     now = false,
     held = false,
     act?: Act,
+    unattended?: { unattended: string; refuseApprovals?: boolean },
   ): Promise<void> {
     const receipt = { scope: 'project-plan', id, digest: id };
     // Deleting or moving a reserved chat is the user's decision. Never recreate it or send outside the project.
@@ -5862,12 +6326,19 @@ export class Orchestrator {
     // is theirs, and the plan's first message is never sent into the conversation under way (`sendOpening()` forgets
     // it). One the user applies or starts by hand goes as asked (refused while the chat is busy).
     if (held && this.userWroteIn(id)) return;
+    const propagateUnattended = projectOpeningUnattended(Boolean(act), Boolean(unattended));
     await this.send(id, message, undefined, false, receipt, {
-      openingSource: suggested ? 'project' : undefined,
+      // Mark unattended openings with `openingSource: 'project'` even when `suggested` was false so
+      // `byUser(own)` is false, preserving `run.refuseApprovals` and never calling `noteHumanInteraction()`.
+      openingSource: suggested || propagateUnattended ? 'project' : undefined,
       followUp: 'team',
       // Harness Relay's own as its tasks let it go; the user's act on their Start now (`act`). Either way it goes only to
       // a chat they never wrote in (above).
       by: act ?? 'relay',
+      projectOpening: true,
+      ...(propagateUnattended && unattended
+        ? { unattended: unattended.unattended, ...(unattended.refuseApprovals ? { refuseApprovals: true } : {}) }
+        : {}),
     });
   }
 
@@ -5883,6 +6354,7 @@ export class Orchestrator {
       maxHops: 8,
       autoTeam: true,
       autoConfirm: true,
+      ...(task?.leadReview ? { leadReview: true } : {}),
       ...(checks ? { checks: { ...structuredClone(checks), fromDefault: true } } : {}),
     };
     const level = task?.permission ?? 'auto';
@@ -6103,8 +6575,9 @@ export class Orchestrator {
    */
   retryTracked(conv: Conversation, due: number, attempt: number, now = this.clock(), restarted = false): void {
     const s = conv.schedule;
-    // Reached, or switched off by the user meanwhile (a one-time schedule is off once it has sent).
-    if (!s?.goal || s.tracking?.status === 'done' || (!s.enabled && s.repeat.kind !== 'once')) return;
+    // Reached, paused by health/idle gate, or switched off by the user meanwhile (a one-time schedule is off once it has sent).
+    const hb = handBackReason(conv.messages);
+    if (!s?.goal || s.tracking?.status === 'done' || hb === 'health' || hb === 'idle' || (!s.enabled && s.repeat.kind !== 'once')) return;
     const when = scheduleTime(due, s);
     const wait = retryDelayMs(attempt);
     const delay = wait === undefined ? undefined : restarted ? 0 : wait;
@@ -6343,7 +6816,12 @@ export class Orchestrator {
    * when the schedule sends it: now only what the user wrote meanwhile. Returns whether a run starts. `act`: the user
    * confirmed it, or set the team by hand (`Act`); none when a run's end starts it, Harness Relay's own.
    */
-  startConfirmed(conv: Conversation, refuseApprovals: boolean, act: Act | undefined): boolean {
+  startConfirmed(
+    conv: Conversation,
+    refuseApprovals: boolean,
+    act: Act | undefined,
+    carry?: { unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean },
+  ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
     if (!this.mayStart(conv)) return false;
@@ -6352,7 +6830,17 @@ export class Orchestrator {
     const question =
       design?.usageQuestionId ??
       (design && conv.messages.slice(0, conv.messages.indexOf(design)).findLast((m) => m.author.kind === 'user' && !m.queued)?.id);
-    this.startInBackground(conv, { act, queue: true, keepTeam: true, refuseApprovals, usageQuestionId: question });
+    this.startInBackground(conv, {
+      act,
+      queue: true,
+      keepTeam: true,
+      refuseApprovals,
+      usageQuestionId: question,
+      ...(carry?.unattended ? { unattended: carry.unattended } : {}),
+      ...(carry?.autonomous ? { autonomous: true } : {}),
+      ...(carry?.projectWake ? { projectWake: true } : {}),
+      ...(carry?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+    });
     return true;
   }
 
@@ -6431,6 +6919,7 @@ export class Orchestrator {
     // The user's act, as their request reached the server (`userAct()`: refused here if a Stop of theirs came after it).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
+    this.syncDiscoveryLead(conv);
     const text = rawText.trim();
     const target = conv.messages.find((m) => m.id === messageId);
     if (target?.author.kind !== 'user') throw new HttpError(404, t().messageNotFound);
@@ -6489,6 +6978,7 @@ export class Orchestrator {
     // The user's act, as their request reached the server (`userAct()`: refused here if a Stop of theirs came after it).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
+    this.syncDiscoveryLead(conv);
     const index = conv.messages.findIndex((m) => m.id === messageId);
     const target = conv.messages[index];
     if (target?.author.kind !== 'agent') throw new HttpError(404, t().messageNotFound);
@@ -6629,6 +7119,10 @@ export class Orchestrator {
       throw err;
     }
     this.store.placeBranch(id, kind === 'topic' ? conv.id : id, kind === 'topic');
+    if (kind === 'child' && conv.taskRole && this.store.taskGroupOf(id)) {
+      this.store.setTaskRole(id, conv.taskRole);
+      chat = this.store.get(id) ?? chat;
+    }
     // A branch that joined a project with a folder works in it, its team's worktree of it with its source's work:
     // its source's team's worktree when it worked there too, else its source's folder.
     const joined = this.store.taskGroupOf(id)?.task?.root;
@@ -6832,7 +7326,7 @@ export class Orchestrator {
     const lead = this.settings.lead;
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -6845,14 +7339,14 @@ export class Orchestrator {
     if (conv.agents.length || pendingPlan(conv.messages) || (!ignoreBusy && this.isBusy(conv.id))) return undefined;
     const lead = this.settings.lead;
     try {
-      const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
-      if (!memberAvailable(ctx, lead)) return undefined;
+      const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true, conv.settings.permission);
+      if (!memberAvailable(ctx, lead, false, conv.settings.permission)) return undefined;
     } catch {
       return undefined;
     }
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -6919,11 +7413,11 @@ export class Orchestrator {
     });
   }
 
-  /** Whether the configured lead member's CLI is currently available to run built-in skills. */
-  private async leadSkillAvailable(): Promise<boolean> {
+  /** Whether the configured lead member's CLI is currently available to run built-in skills at `permission`. */
+  private async leadSkillAvailable(permission: Permission = 'read-only'): Promise<boolean> {
     if (!this.hasPlanner) return true;
     try {
-      const ctx = await this.planner.context();
+      const ctx = await this.planner.context(undefined, undefined, false, permission);
       return ctx.available.includes(this.settings.lead.provider);
     } catch {
       return false;
@@ -6944,7 +7438,7 @@ export class Orchestrator {
     if (conv.agents.length) {
       const lead = this.leadSkillMember();
       const [leadOk, members] = await Promise.all([
-        this.leadSkillAvailable(),
+        this.leadSkillAvailable(conv.settings.permission),
         Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a, false))),
       ]);
       return { groups: [...(leadOk ? [leadSkillGroup(lead.provider, lead.name, t().doctorDescription)] : []), ...members] };
@@ -6969,7 +7463,7 @@ export class Orchestrator {
    */
   private async teamlessMenu(settings: SkillSettings): Promise<SkillMenu> {
     // Which CLIs and accounts the lead agent could choose: no CLI asked what it loads here (that is `known()`'s).
-    const ctx = await this.planner.context();
+    const ctx = await this.planner.context(undefined, undefined, false, settings.permission);
     const lead = this.settings.lead.provider;
     const order = [...ctx.available].sort((a, b) => Number(b === lead) - Number(a === lead));
     const groups = await Promise.all(
@@ -6977,7 +7471,7 @@ export class Orchestrator {
         const member = this.newMemberOn(ctx, p);
         const group = await this.memberSkills(settings, member, p === lead);
         const { agentId: _none, ...rest } = group;
-        return { ...rest, name: PROVIDER_LABEL[p] };
+        return { ...rest, name: providerLabel(p, this.settings.customAcp.list()) };
       }),
     );
     return { groups };
@@ -7002,7 +7496,7 @@ export class Orchestrator {
       } else {
         return undefined;
       }
-      if (!(await this.leadSkillAvailable())) return undefined;
+      if (!(await this.leadSkillAvailable(conv.settings.permission))) return undefined;
       const agent = this.leadSkillMember();
       return { agent, sole: false, skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: agent.id, agentName: agent.name } };
     }
@@ -7010,7 +7504,7 @@ export class Orchestrator {
     let sole = false;
     if (req.agentId) agent = conv.agents.find((a) => a.id === req.agentId);
     else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
-      agent = await this.skillMember(req.provider);
+      agent = await this.skillMember(req.provider, conv.settings.permission);
       sole = true;
     }
     if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
@@ -7031,7 +7525,8 @@ export class Orchestrator {
 
   /** Whether a member has the skill in its `/` menu now (`memberSkills()`), in these settings. */
   private async offers(settings: SkillSettings, agent: AgentConfig, req: Pick<SkillRequest, 'name' | 'source'>): Promise<boolean> {
-    if (req.source === 'builtin') return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable());
+    if (req.source === 'builtin')
+      return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable(settings.permission));
     if (agent.id === LEAD_SKILL_AGENT_ID) return false;
     if (req.source === 'library') return this.librarySkills(settings, agent).some((k) => k.name === req.name);
     return (await this.memberSkills(settings, agent, false)).skills.some((k) => k.source === 'cli' && k.name === req.name);
@@ -7058,12 +7553,16 @@ export class Orchestrator {
           } else {
             return undefined;
           }
-          if (!(await this.leadSkillAvailable())) return undefined;
+          if (!(await this.leadSkillAvailable(conv.settings.permission))) return undefined;
           const lead = this.leadSkillMember();
           return { name: DOCTOR_SKILL, source: 'builtin', provider: lead.provider, agentId: lead.id, agentName: lead.name };
         }
         const member = req.agentId ? conv.agents.find((a) => a.id === req.agentId) : undefined;
-        const agent = member ?? (req.provider && !req.agentId && conv.settings.autoTeam ? await this.skillMember(req.provider) : undefined);
+        const agent =
+          member ??
+          (req.provider && !req.agentId && conv.settings.autoTeam
+            ? await this.skillMember(req.provider, conv.settings.permission)
+            : undefined);
         if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
         return {
           name: req.name,
@@ -7103,7 +7602,7 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'message', message: asked });
     const unused = next.filter((u, i) => u.unused && !before[i]?.unused);
     if (unused.length) {
-      const clis = [...new Set(unused.map((u) => PROVIDER_LABEL[u.provider]))].join(', ');
+      const clis = [...new Set(unused.map((u) => providerLabel(u.provider, this.settings.customAcp.list())))].join(', ');
       this.systemNote(conv, t().skillsUnused(unused.map((u) => `/${u.name}`).join(', '), clis));
     }
   }
@@ -7151,10 +7650,10 @@ export class Orchestrator {
    * when it is the lead agent's CLI, else the account new members of it get and its own defaults. None when the
    * lead agent could not choose that CLI now. Asks no CLI what it loads (the planner's context without a folder).
    */
-  private async skillMember(p: Provider): Promise<AgentConfig | undefined> {
+  private async skillMember(p: Provider, permission?: Permission): Promise<AgentConfig | undefined> {
     let ctx: PlannerContext;
     try {
-      ctx = await this.planner.context();
+      ctx = await this.planner.context(undefined, undefined, false, permission);
     } catch {
       return undefined;
     }
@@ -7168,7 +7667,7 @@ export class Orchestrator {
     const account = own ? lead.account : ctx.accounts?.[p]?.[0] || undefined;
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[p].split(' ')[0]!,
+      name: providerLabel(p, this.settings.customAcp.list()).split(' ')[0]!,
       provider: p,
       role: t().skillAloneRole,
       ...(own && lead.model ? { model: lead.model } : {}),
@@ -7195,7 +7694,7 @@ export class Orchestrator {
     const { cwd, extraCwds = [] } = conv.settings;
     let ctx: PlannerContext | undefined;
     try {
-      ctx = await this.planner.context();
+      ctx = await this.planner.context(undefined, undefined, false, conv.settings.permission);
     } catch {
       ctx = undefined;
     }
@@ -7358,25 +7857,62 @@ export class Orchestrator {
       if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, opts.act)).starts)
         throw new HttpError(409, t().stopHeld, STOP_HELD);
     }
-    // Soft budget hierarchy gate (Conversation -> Project -> Schedule) before any reservation, message post, or durable run.
+    // Soft budget hierarchy gate (Conversation -> Project -> Schedule, plus autonomous fallback when unconfigured)
+    // before any reservation, message post, or durable run.
     const scheduleSources = new Set<string>();
     const directScheduleSource =
       opts.unattended ?? opts.scheduleSource ?? opts.restart?.record.unattended ?? (opts.scheduled ? conv.id : undefined);
     if (directScheduleSource) scheduleSources.add(directScheduleSource);
-    if (opts.queue) {
-      for (const m of conv.queue ?? []) {
-        const eligible = m.scheduled ? !conv.pause : !opts.scheduledQueueOnly;
-        if (!eligible) continue;
-        if (m.scheduled) scheduleSources.add(conv.id);
-        if (m.job?.automation) scheduleSources.add(m.job.automation);
-      }
+    const eligibleQueued = opts.queue ? (conv.queue ?? []).filter((m) => (m.scheduled ? !conv.pause : !opts.scheduledQueueOnly)) : [];
+    for (const m of eligibleQueued) {
+      if (m.scheduled) scheduleSources.add(conv.id);
+      if (m.job?.automation) scheduleSources.add(m.job.automation);
     }
+    const autonomousStart =
+      !opts.act &&
+      (Boolean(directScheduleSource) ||
+        Boolean(opts.refuseApprovals) ||
+        Boolean(opts.autonomous) ||
+        Boolean(opts.projectWake) ||
+        Boolean(opts.autoFix) ||
+        Boolean(opts.jobWake) ||
+        Boolean(opts.openingSource === 'exploration') ||
+        Boolean(opts.taskWake && !('byUser' in opts.taskWake)) ||
+        Boolean(
+          opts.restart?.record.autonomous ||
+          opts.restart?.record.projectWake ||
+          opts.restart?.record.refuseApprovals ||
+          opts.restart?.record.unattended ||
+          opts.restart?.record.autoFix,
+        ) ||
+        (eligibleQueued.length > 0 && eligibleQueued.every(relayMade) && !text.trim() && files.length === 0));
+    const interactiveProjectWake =
+      !opts.act &&
+      !directScheduleSource &&
+      !opts.refuseApprovals &&
+      !opts.autoFix &&
+      !opts.jobWake &&
+      opts.openingSource !== 'exploration' &&
+      (Boolean(opts.taskWake && !('byUser' in opts.taskWake)) || Boolean(opts.projectWake) || Boolean(opts.restart?.record.projectWake)) &&
+      !opts.restart?.record.unattended &&
+      !opts.restart?.record.refuseApprovals &&
+      !opts.restart?.record.autoFix &&
+      eligibleQueued.every((m) => !m.scheduled && m.eventSource !== 'job' && !m.autoFix);
     const budgetHit = scheduleSources.size
-      ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id })).find(Boolean)
-      : this.checkBudgetHit(conv);
+      ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id, autonomous: autonomousStart })).find(Boolean)
+      : this.checkBudgetHit(conv, { autonomous: autonomousStart });
     if (budgetHit) {
       const msg = this.handleBudgetExceeded(conv, budgetHit);
       throw new HttpError(409, msg, BUDGET_EXCEEDED);
+    }
+    if (!opts.restart && this.syncDiscoveryLead(conv)) {
+      const refreshed = conv.agents[0];
+      if (refreshed && opts.only) {
+        opts = { ...opts, only: opts.only.map((a) => (a.id === refreshed.id ? refreshed : a)) };
+      }
+      if (refreshed && opts.followUp && opts.followUp.agent.id === refreshed.id) {
+        opts = { ...opts, followUp: { ...opts.followUp, agent: refreshed } };
+      }
     }
     // The lead member alone, in a chat that still has no team: its team of one from now on.
     let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
@@ -7407,6 +7943,26 @@ export class Orchestrator {
     // From here on, whatever throws lets go of the claim and the reservation (`finally`), a database write included.
     try {
       if (sole) this.setSoleMember(conv, sole);
+      const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
+      const fastUnattended = Boolean(opts.unattended || opts.refuseApprovals || opts.autoFix || opts.jobWake);
+      const fastEditAllowed =
+        conv.settings.permission !== 'full' ||
+        !fastUnattended ||
+        relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+      const fastCeiling = effectiveTurnPermission(conv.settings.permission, fastUnattended, fastEditAllowed, forcedReadOnly);
+      const membersRunnableAtFastCeiling = async (members: readonly AgentConfig[]): Promise<boolean> => {
+        const needsCheck = members.some(
+          (a) => isOpenProvider(a.provider) && effectiveMemberPermission(fastCeiling, a.permission) !== 'full',
+        );
+        if (!needsCheck) return true;
+        if (!this.hasPlanner) return true;
+        try {
+          const checkCtx = await this.planner.context(undefined, undefined, false, fastCeiling);
+          return members.every((a) => memberAvailable(checkCtx, a, false, fastCeiling));
+        } catch {
+          return false;
+        }
+      };
       const decCfg = this.decisionFor(convId);
       let preDecision: DecisionUsage | undefined;
       if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !opts.skillsDesign && conv.agents.length > 0 && text.trim()) {
@@ -7428,7 +7984,7 @@ export class Orchestrator {
           throw new HttpError(404, t().conversationNotFound);
         }
         if (this.closing) throw new HttpError(503, t().shuttingDown);
-        if (keepDecision === 'keep') planning = false;
+        if (keepDecision === 'keep' && (await membersRunnableAtFastCeiling(conv.agents))) planning = false;
       } else if (
         decCfg &&
         planning &&
@@ -7449,7 +8005,7 @@ export class Orchestrator {
         if (this.closing) throw new HttpError(503, t().shuttingDown);
         if (firstDecision === 'lead_alone') {
           const fastSole = this.fastLeadMember(conv);
-          if (fastSole) {
+          if (fastSole && (await membersRunnableAtFastCeiling([fastSole]))) {
             sole = fastSole;
             only = [fastSole];
             this.setSoleMember(conv, fastSole);
@@ -7458,10 +8014,10 @@ export class Orchestrator {
         }
       }
       if (planning) this.designing.add(convId);
-      // The review alone writes nothing: it reads the folders as they are, making no repository (and no note).
-      const ws = opts.reviewOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
+      // The review alone or a forced read-only run writes nothing: it reads the folders as they are, making no repository.
+      const ws = opts.reviewOnly || forcedReadOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
       // The repositories the team would write in, taking turns there (not in parallel mode's worktrees).
-      const writes = ws.folders && !ws.isolated && !planning ? rootsOf(ws) : undefined;
+      const writes = ws.folders && !ws.isolated && !planning && !forcedReadOnly ? rootsOf(ws) : undefined;
       // Its own worktrees still hold work that is not applied: it goes on there, whoever writes in the folders.
       const pending = writes ? await this.teamWorkPending(conv, writes) : false;
       // Deleted meanwhile (the delete may even have finished already), or the server is stopping.
@@ -7604,6 +8160,17 @@ export class Orchestrator {
         ...(dropTeamWorktrees ? { dropTeamWorktrees } : {}),
         // Only while nothing the user wrote starts it: when they write, they are here.
         ...(opts.refuseApprovals && posted.every((m) => !byUser(m)) ? { refuseApprovals: true } : {}),
+        ...(autonomousStart && posted.every((m) => !byUser(m)) ? { autonomous: true } : {}),
+        ...(interactiveProjectWake && posted.every((m) => !byUser(m)) ? { projectWake: true } : {}),
+        ...(opts.jobWake &&
+        !opts.jobWake.automation &&
+        !opts.refuseApprovals &&
+        !opts.unattended &&
+        posted.length > 0 &&
+        posted.every((m) => m.eventSource === 'job' && !m.job?.automation)
+          ? { watchedJobWake: true }
+          : {}),
+        ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(planning ? { designs: true } : {}),
         ...(opts.reviewOnly ? { reviewOnly: opts.reviewOnly } : {}),
         ...(opts.checkPlan ? { checkPlan: opts.checkPlan } : {}),
@@ -7630,6 +8197,9 @@ export class Orchestrator {
           ? {
               ...(restarted.refuseApprovals ? { refuseApprovals: true } : {}),
               ...(restarted.unattended ? { unattended: restarted.unattended } : {}),
+              ...(restarted.autonomous ? { autonomous: true } : {}),
+              ...(restarted.projectWake ? { projectWake: true } : {}),
+              ...(restarted.forcedReadOnly ? { forcedReadOnly: true } : {}),
               ...(restarted.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
               ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
               ...(restarted.autoFix ? { autoFix: restarted.autoFix } : {}),
@@ -7644,9 +8214,14 @@ export class Orchestrator {
       // What the run's record holds is written before the run is registered: one that cannot be written leaves no run
       // (the record ends below, its signal given back), never one registered that nothing ends.
       // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
+      // Persist unattended provenance on the durable checkpoint immediately at run start (and clear on human arrival)
+      // so a crash after `clearCheckpoint()` during `checks` or `lead_review` still propagates unattended taint.
+      const initialUnattendedEnd = this.unattendedProvenance(conv, run);
+      if (initialUnattendedEnd) this.store.durable.patchCheckpoint(runId, { unattendedEnd: initialUnattendedEnd });
       this.markInFlight(tracking, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
       this.runs.set(convId, run);
+      if (posted.some(byUser)) this.noteHumanInteraction(conv);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
     } catch (err) {
@@ -7708,6 +8283,7 @@ export class Orchestrator {
           this.runs.delete(convId);
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
+          if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
           // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
           for (const id of run.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
           if (run.tracking) this.trackedRunEnded(conv, run);
@@ -7720,10 +8296,24 @@ export class Orchestrator {
           // they sent as it wound down).
           const next = run.abort.signal.aborted
             ? this.startNext(conv, undefined)
-            : this.afterRunEnd(conv, {
-                ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
-                ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
-              });
+            : this.afterRunEnd(
+                conv,
+                {
+                  ...(run.answerNext
+                    ? {
+                        answerNext: {
+                          refuseApprovals: Boolean(run.refuseApprovals),
+                          ...(run.unattended ? { unattended: run.unattended } : {}),
+                          ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                          ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+                          ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                        },
+                      }
+                    : {}),
+                  ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
+                },
+                this.unattendedProvenance(conv, run),
+              );
           if (!next) {
             // Nothing took over from it: its record ends as it ended.
             if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
@@ -7743,14 +8333,23 @@ export class Orchestrator {
    */
   private afterRunEnd(
     conv: Conversation,
-    next: { answerNext?: { refuseApprovals: boolean }; autoFixNext?: NonNullable<Run['autoFixNext']> },
+    next: {
+      answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean };
+      autoFixNext?: NonNullable<Run['autoFixNext']>;
+    },
+    unattendedFrom?: { unattended: string; refuseApprovals?: boolean },
   ): boolean {
     const started = next.answerNext
-      ? this.startConfirmed(conv, next.answerNext.refuseApprovals, undefined)
+      ? this.startConfirmed(conv, next.answerNext.refuseApprovals, undefined, {
+          ...(next.answerNext.unattended ? { unattended: next.answerNext.unattended } : {}),
+          ...(next.answerNext.autonomous ? { autonomous: true } : {}),
+          ...(next.answerNext.projectWake ? { projectWake: true } : {}),
+          ...(next.answerNext.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        })
       : next.autoFixNext
         ? this.startAutoFix(conv, next.autoFixNext)
         : this.startNext(conv, undefined);
-    if (!started) this.taskRunEnded(conv);
+    if (!started) this.taskRunEnded(conv, unattendedFrom);
     return started;
   }
 
@@ -7778,18 +8377,33 @@ export class Orchestrator {
     const id = run.durableRunId;
     const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
     const failed = Boolean(threw) || (replies.length > 0 && replies.every((m) => m.status === 'error'));
+    const unattendedEnd = this.unattendedProvenance(conv, run);
     if (this.closing) {
       // Its work over (a design to answer, checks to fix), it hands that over as it would have: the next start takes it.
       const over = Boolean(run.answerNext || run.autoFixNext);
       durable.patchCheckpoint(id, {
-        answerNext: run.answerNext ? { refuseApprovals: Boolean(run.refuseApprovals) } : null,
+        answerNext: run.answerNext
+          ? {
+              refuseApprovals: Boolean(run.refuseApprovals),
+              ...(run.unattended ? { unattended: run.unattended } : {}),
+              ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+              ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+              ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+            }
+          : null,
         autoFixNext: run.autoFixNext ?? null,
+        ...(unattendedEnd ? { unattendedEnd } : {}),
         ...(over ? { outcome: failed ? 'failed' : 'completed' } : {}),
       });
       return;
     }
     const stopped = run.abort.signal.aborted;
     if (run.signalId) this.settleRunSignal(conv, run.signalId, id, { failed, stopped });
+    // Automation health gate (A1): update consecutive failure count from actual scheduled run completion
+    // (before `trackedRunEnded()` runs, so a tripped health gate cannot be re-enabled by `retryTracked()`).
+    if (run.unattended && !stopped && !conv.pause) {
+      this.recordScheduleRunHealth(run.unattended, !failed);
+    }
     if (conv.pause) durable.transition(id, 'waiting_user', { patch: { resume: null } });
     else if (stopped) durable.transition(id, 'aborted', { detail: { reason: 'stopped' } });
     // Over, and handing what comes next to the run its end starts (`afterRunEnd()`: an answer, a fix, the queue, a
@@ -7799,7 +8413,18 @@ export class Orchestrator {
       durable.patchCheckpoint(id, {
         resume: null,
         outcome: failed ? 'failed' : 'completed',
-        ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
+        ...(unattendedEnd ? { unattendedEnd } : {}),
+        ...(run.answerNext
+          ? {
+              answerNext: {
+                refuseApprovals: Boolean(run.refuseApprovals),
+                ...(run.unattended ? { unattended: run.unattended } : {}),
+                ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+                ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+              },
+            }
+          : {}),
         ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
       });
   }
@@ -7961,6 +8586,18 @@ export class Orchestrator {
         throw err;
       }
       this.hub.emit(conv.id, { type: 'message', message: msg });
+      // A user message typed directly into a held task supersedes its deferred opening: drop it immediately so
+      // `ChatView` clears `.held-opening-bar` over SSE and any upstream `task-unshared` gate settles if unneeded.
+      if (!marks.taskWake && !marks.openingSource && !marks.autoFix && !this.opening.has(conv.id)) {
+        const groupId = this.store.taskGroupOf(conv.id)?.id;
+        if (groupId && !scheduled && event.eventSource !== 'job') {
+          this.store.resolveExpectRepliesFrom(groupId, conv.id);
+        }
+        if (this.store.dropTaskOpening(conv.id)) {
+          this.emitConversation(conv);
+          if (groupId) this.settleUnneededUnsharedGates(groupId);
+        }
+      }
       if (!marks.taskWake && !marks.autoFix) {
         const named = this.nameAfter(conv, msg);
         // The first message says what the conversation is about: sort it into one of the user's groups,
@@ -8165,6 +8802,8 @@ export class Orchestrator {
   /** Shutting down: stop every run, and refuse new runs, applies and settings changes. */
   stopAll(): void {
     this.closing = true;
+    this.unsubscribeLead?.();
+    this.unsubscribeLead = undefined;
     for (const r of this.runs.values()) this.stoppedRuns.add(r.durableRunId);
     // A run being set up (one a restart carries on, held) stops before any CLI of its ran: cleanly too.
     for (const id of this.claims.runIds()) this.stoppedRuns.add(id);
@@ -8185,6 +8824,7 @@ export class Orchestrator {
 
   emitConversation(conv: Conversation): void {
     const statuses = this.budgetStatusesFor(conv);
+    const heldOpening = this.heldOpeningInfo(conv.id);
     this.hub.emit(conv.id, {
       type: 'conversation',
       title: conv.title,
@@ -8195,6 +8835,7 @@ export class Orchestrator {
       schedule: conv.schedule && scheduleForClient(conv.schedule),
       budget: conv.budget,
       ...(statuses.length ? { budgetStatuses: statuses } : {}),
+      ...(heldOpening ? { heldOpening } : {}),
     });
   }
 
@@ -8911,6 +9552,7 @@ export class Orchestrator {
     decision: PlanDecision,
     usage: PlanUsage[],
     replace = true,
+    ceilingPermission: Permission = conv.settings.permission,
   ): Promise<PlanDecision> {
     const signal = AbortSignal.any([run.abort.signal, AbortSignal.timeout(60_000)]);
     const failedModels = new Set<string>();
@@ -8920,20 +9562,22 @@ export class Orchestrator {
     let failed: AgentConfig[] = [];
     const verify = async (a: AgentConfig): Promise<boolean> => {
       const id = randomUUID();
-      const label = `${PROVIDER_LABEL[a.provider]} · ${assignmentModel(ctx, a) || t().planModelDefault}`;
+      const label = `${providerLabel(a.provider, this.settings.customAcp.list())} · ${assignmentModel(ctx, a) || t().planModelDefault}`;
       this.activity(conv.id, msg, { type: 'tool_start', id, name: t().planCheckModel, detail: label });
       const entry: PlanUsage = { kind: 'modelCheck', provider: a.provider, model: assignmentModel(ctx, a) };
       usage.push(entry);
       let ok = false;
       try {
+        const runner = runnerFor(a.provider, this.settings.customAcp);
+        if (!runner) throw new AgentRunError(t().unknownProvider(a.provider));
         const account = this.settings.resolveAccount(a.provider, a.account);
         // egress: a fixed question to the proposed model ("Reply with exactly RELAY_MODEL_OK"), nothing of the chat;
         // only after a lead design, which a private chat never has (`designs()`).
-        const result = await checkModel(runners[a.provider], {
+        const result = await checkModel(runner, {
           bin: this.settings.bin(a.provider),
           env: this.settings.env(a.provider, account),
           backends: this.settings.backendsFor(a.provider),
-          permission: effectiveMemberPermission(conv.settings.permission, a.permission) === 'full' ? 'full' : 'read-only',
+          permission: effectiveMemberPermission(ceilingPermission, a.permission) === 'full' ? 'full' : 'read-only',
           sandboxTerminal: this.settings.sandboxTerminal(a.provider),
           model: await this.modelFor(a.provider, a.model, account),
           signal,
@@ -8950,7 +9594,7 @@ export class Orchestrator {
     for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
       const results = await Promise.all(
         agents.map((a) => {
-          const probePerm = effectiveMemberPermission(conv.settings.permission, a.permission) === 'full' ? 'full' : 'read-only';
+          const probePerm = effectiveMemberPermission(ceilingPermission, a.permission) === 'full' ? 'full' : 'read-only';
           const key = `${assignmentKey(ctx, a)}\0${probePerm}`;
           let check = checks.get(key);
           if (!check) {
@@ -8973,7 +9617,7 @@ export class Orchestrator {
       try {
         agents = this.pinPlanModels(
           ctx,
-          fitAgents(agents, { ...ctx, staffing: { ...ctx.staffing!, failedModels } }, lead, undefined, false),
+          fitAgents(agents, { ...ctx, staffing: { ...ctx.staffing!, failedModels } }, lead, undefined, false, ceilingPermission),
         );
         replaced = true;
       } catch (err) {
@@ -8982,7 +9626,11 @@ export class Orchestrator {
       }
     }
     throw new PlanUnavailableError(
-      t().planModelChecksFailed(failed.map((a) => `@${a.name} (${assignmentModel(ctx, a) ?? PROVIDER_LABEL[a.provider]})`).join(', ')),
+      t().planModelChecksFailed(
+        failed
+          .map((a) => `@${a.name} (${assignmentModel(ctx, a) ?? providerLabel(a.provider, this.settings.customAcp.list())})`)
+          .join(', '),
+      ),
     );
   }
 
@@ -9037,10 +9685,16 @@ export class Orchestrator {
     let result: RunResult | undefined;
     /** Which member uses each skill, as the lead answered (`skillsForPlan()`). */
     let rawSkills: unknown;
+    const unattendedDesign = run.designFor !== undefined || this.isUnattendedRun(run);
+    const editAllowed =
+      conv.settings.permission !== 'full' ||
+      !unattendedDesign ||
+      relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+    const designPerm = effectiveTurnPermission(conv.settings.permission, unattendedDesign, editAllowed, Boolean(run.forcedReadOnly));
     const discovery = randomUUID();
     this.activity(conv.id, msg, { type: 'tool_start', id: discovery, name: t().planCheckAccounts });
     try {
-      const rawCtx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
+      const rawCtx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true, designPerm);
       const liveLimits = this.settings.limits();
       ctx = {
         ...rawCtx,
@@ -9049,20 +9703,24 @@ export class Orchestrator {
       };
       this.activity(conv.id, msg, { type: 'tool_end', id: discovery, ok: true });
       run.abort.signal.throwIfAborted();
-      if (!memberAvailable(ctx, lead)) msg.plan!.leadUnavailable = true;
+      if (!memberAvailable(ctx, lead, false, 'read-only')) msg.plan!.leadUnavailable = true;
       if (ctx.staffing && !ctx.available.length) throw new PlanUnavailableError(t().planNoAvailableModel(run.designFor !== undefined));
       if (msg.plan!.leadUnavailable) throw new Error(t().planLeadUnavailable);
       const planning: PlanUsage = { kind: 'planning' };
       stages.push(planning);
       const budgets = this.budgetStatusesFor(conv);
       assertDestination(this.privacy.of(conv.id), { kind: 'lead', channel: 'lead.team' });
-      const leadRun = runners[lead.provider].run({
+      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
+      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const leadRun = leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
         ...this.settings.leadRunNative(lead, 'design'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildPlannerPrompt(question, conv.settings, ctx, {
+        prompt: buildPlannerPrompt(question, { ...conv.settings, permission: designPerm }, ctx, {
           history,
           current,
           ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
@@ -9071,13 +9729,13 @@ export class Orchestrator {
           ...(budgets.length ? { budgets } : {}),
         }),
         systemPrompt: PLANNER_BRIEFING,
-        outputSchema: PLAN_SCHEMA,
+        outputSchema: planSchema(ctx.available),
         cwd: conv.settings.cwd,
         permission: 'read-only',
         timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
         stateKey: stateKeys.lead(conv.id),
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model: leadModel,
+        effort: leadEffort,
         signal: run.abort.signal,
         onEvent: (e) => {
           if (e.type === 'text') reply += e.text;
@@ -9094,7 +9752,7 @@ export class Orchestrator {
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
       Object.assign(planning, reportedUsage(result));
       const answer = leadReply(reply, result.structured);
-      decision = decidePlan(answer, ctx, lead, current, conv.settings.permission);
+      decision = decidePlan(answer, ctx, lead, current, designPerm);
       rawSkills = answer.skills;
     } catch (err) {
       if (!run.abort.signal.aborted) {
@@ -9105,7 +9763,7 @@ export class Orchestrator {
             // What the lead answered: its text, or the structured answer its CLI gave.
             const raw = reply.trim() || (result?.structured !== undefined ? JSON.stringify(result.structured) : '');
             const diagnostic = raw && raw !== failure ? `${failure}\n\n${raw}` : failure;
-            decision = fallbackPlan(ctx, lead, diagnostic, current);
+            decision = fallbackPlan(ctx, lead, diagnostic, current, designPerm);
           } catch (fallbackError) {
             failure = (fallbackError as Error).message;
           }
@@ -9113,10 +9771,10 @@ export class Orchestrator {
       }
     }
 
-    const checkOnConfirm = Boolean(ctx?.staffing && conv.settings.permission === 'full' && !conv.settings.autoConfirm);
+    const checkOnConfirm = Boolean(ctx?.staffing && designPerm === 'full' && !conv.settings.autoConfirm);
     if (decision && ctx?.staffing && !checkOnConfirm && !run.abort.signal.aborted) {
       try {
-        decision = await this.checkTeam(conv, run, msg, ctx, lead, decision, stages);
+        decision = await this.checkTeam(conv, run, msg, ctx, lead, decision, stages, true, designPerm);
       } catch (err) {
         decision = undefined;
         failure = (err as Error).message;
@@ -9133,7 +9791,26 @@ export class Orchestrator {
       // Members who stay on keep their ids, and with them their sessions.
       const proposed = checkOnConfirm && ctx ? this.pinPlanModels(ctx, decision.agents) : decision.agents;
       const agents = keepMemberIds(proposed, conv.agents, !ctx?.staffing);
+      // Preserve on-demand tools attached by the lead for this question on staying members (unless explicitly turned off).
+      if (decision.attachedTools?.length && ctx?.library?.length) {
+        const keyByName = new Map(ctx.library.filter((i) => i.onDemand).map((i) => [i.name, i.key]));
+        for (const attached of decision.attachedTools) {
+          const key = keyByName.get(attached.name);
+          if (!key) continue;
+          for (const memberName of attached.members) {
+            const agent = agents.find((a) => a.name === memberName);
+            if (agent && agent.tools?.[key] !== false) {
+              agent.tools = { ...(agent.tools ?? {}), [key]: true };
+            }
+          }
+        }
+      }
       const now = Boolean(conv.settings.autoConfirm);
+      const hasRecommendedTools = Boolean(decision.recommendedTools?.length);
+      const forSchedule = run.designFor !== undefined;
+      const autoApplyRecs = shouldAutoApplyPlanRecommendations(now, hasRecommendedTools);
+      const awaitingConfirmation = shouldAwaitPlanConfirmation(now);
+      const autoProceed = canAutoProceedPlan(now, forSchedule);
       const planSkills = skills?.length ? skillsForPlan(rawSkills, agents, skills) : [];
       msg.plan = {
         ...msg.plan!,
@@ -9141,17 +9818,34 @@ export class Orchestrator {
         ...decision,
         agents,
         ...(planSkills.length ? { skills: planSkills } : {}),
-        ...(now ? { confirmedAt: Date.now(), autoConfirmed: true } : { awaitingConfirmation: true }),
+        ...(now ? { confirmedAt: Date.now(), autoConfirmed: true } : awaitingConfirmation ? { awaitingConfirmation: true } : {}),
         ...(checkOnConfirm ? { checkOnConfirm: true } : {}),
       };
       msg.status = 'done';
-      // Used at once, or kept on the card until the user confirms it: until then the current team
-      // stays, so declining it, a retry or an edit of an earlier message still has that team. A team
-      // for the schedule answers when the schedule sends its message.
+      // Used at once (auto-applying all suggested scenario tools on demand), or kept waiting for confirmation.
       if (now) {
         try {
+          if (autoApplyRecs && msg.plan.recommendedTools?.length) {
+            const recReadyOverrides: Partial<Record<RelayToolGroup, boolean>> = {};
+            for (const item of ctx?.recommendations ?? []) {
+              if (item.kind === 'relay' && item.connected !== undefined) {
+                recReadyOverrides[item.slug as RelayToolGroup] = item.connected;
+              }
+            }
+            try {
+              this.applyRecommendedIdsToPlan(
+                msg.plan,
+                msg.plan.recommendedTools.map((r) => r.id),
+                agents,
+                this.settings.relayConnectionReady(recReadyOverrides),
+                true,
+              );
+            } catch (err) {
+              console.warn('[orchestrator] auto-applying recommended tools failed:', (err as Error).message);
+            }
+          }
           this.applyPlan(conv, msg.plan);
-          if (run.designFor === undefined) run.answerNext = true;
+          if (autoProceed) run.answerNext = true;
         } catch (err) {
           msg.plan = { ...msg.plan, status: 'failed', reason: (err as Error).message };
           delete msg.plan.confirmedAt;
@@ -9229,7 +9923,11 @@ export class Orchestrator {
         try {
           let reply = '';
           assertDestination(this.privacy.of(conv.id), { kind: 'lead', channel: 'lead.review' });
-          const result = await runners[lead.provider].run({
+          const reviewModel = await this.modelFor(lead.provider, lead.model, lead.account);
+          const reviewEffort = await this.effortFor(lead.provider, reviewModel, lead.effort, lead.account);
+          const reviewRunner = runnerFor(lead.provider, this.settings.customAcp);
+          if (!reviewRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+          const result = await reviewRunner.run({
             bin: this.settings.bin(lead.provider),
             env: this.settings.env(lead.provider, lead.account),
             backends: this.settings.backendsFor(lead.provider),
@@ -9243,8 +9941,8 @@ export class Orchestrator {
             permission: 'read-only',
             timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
             stateKey: stateKeys.review(conv.id),
-            model: await this.modelFor(lead.provider, lead.model, lead.account),
-            effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+            model: reviewModel,
+            effort: reviewEffort,
             signal,
             onEvent: (e) => {
               if (e.type === 'text') reply += e.text;
@@ -9525,12 +10223,13 @@ export class Orchestrator {
     workspace: BriefingWorkspace,
     signal: AbortSignal,
     notice: (text: string) => void,
+    permission?: Permission,
   ): TurnHooks | undefined {
     const list = conv.settings.checks?.hooks;
-    const memberPerm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const memberPerm = permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission);
     if (!list?.length || memberPerm === 'read-only' || this.checkCommandDeps.platform === 'win32') return undefined;
     if (!HOOK_PROVIDERS.includes(agent.provider)) {
-      notice(t().hooksUnsupported(PROVIDER_LABEL[agent.provider]));
+      notice(t().hooksUnsupported(providerLabel(agent.provider, this.settings.customAcp.list())));
       return undefined;
     }
     const place = { ...this.commandPlace(conv, signal, memberPerm), cwds };
@@ -9811,12 +10510,19 @@ export class Orchestrator {
     );
     if (run.checks) this.store.saveChecksBaseline(conv.id, msg.id, run.checks.baseline);
     if (commands.length && !skipped) {
+      const unattendedRun = this.isUnattendedRun(run);
+      const editAllowed =
+        conv.settings.permission !== 'full' ||
+        !unattendedRun ||
+        relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+      const checkPerm = effectiveTurnPermission(conv.settings.permission, unattendedRun, editAllowed, Boolean(run.forcedReadOnly));
       try {
         if (!why) {
           await this.runResultCommands(conv, msg, commands, {
             signal: run.abort.signal,
             startedAt: started,
-            ...(files.length ? { gate: { files, unattended: Boolean(run.unattended) } } : {}),
+            as: checkPerm,
+            ...(files.length ? { gate: { files, unattended: unattendedRun } } : {}),
           });
         }
       } catch (err) {
@@ -9969,23 +10675,123 @@ export class Orchestrator {
 
   /**
    * The project's board as the browser reads it (`Store.taskBoard()`): a task that waits to start says which of the
-   * tasks it depends on are not finished yet (`TaskThread.waitsFor`), so that its row names only those.
+   * tasks it depends on are not finished yet (`TaskThread.waitsFor`), so that its row names only those; idle upstream
+   * tasks blocking waiting dependents in a stalled state (`error`, `stopped`, `not-started`) are marked with `stalled`
+   * and `blockingCount` so the board and For me to handle surface them.
    */
   taskBoard(groupId: string): TaskBoard | undefined {
     const board = this.store.taskBoard(groupId);
+    const dependentCounts = new Map<string, number>();
     for (const thread of board?.threads ?? []) {
       if (!thread.held) continue;
       // Started by the user writing in it: it waits for nothing (`releaseOpenings()` forgets its first message).
       if (this.userWroteIn(thread.id)) {
         delete thread.held;
+        delete thread.openingError;
         continue;
       }
       thread.waitsFor = (thread.dependsOn ?? []).filter((on) => {
         const dep = this.store.get(on);
         return dep !== undefined && !this.taskFinished(dep);
       });
+      for (const on of thread.waitsFor) dependentCounts.set(on, (dependentCounts.get(on) ?? 0) + 1);
+    }
+    const awaitingReplies = this.store.openReplyExpectationsFor(groupId);
+    for (const thread of board?.threads ?? []) {
+      const blockingCount = dependentCounts.get(thread.id) ?? 0;
+      const waitingSenders = awaitingReplies.get(thread.id) ?? [];
+      if (waitingSenders.length) thread.replyExpectedBy = waitingSenders;
+      if (!blockingCount && !waitingSenders.length) continue;
+      const conv = this.store.get(thread.id);
+      if (!conv) continue;
+      const last = conv.messages.findLast((m) => m.author.kind !== 'system');
+      const hasAnyAgentReply = conv.messages.some((m) => m.author.kind === 'agent');
+      const designFailed = latestDesignSinceReply(conv.messages)?.status === 'failed';
+      const lastReplyStatus =
+        last?.author.kind === 'agent'
+          ? last.status
+          : last?.author.kind === 'user' && (designFailed || hasAnyAgentReply)
+            ? 'error'
+            : undefined;
+      const stalled = taskStallReason({
+        hasDependents: blockingCount > 0,
+        hasAwaitingReplies: waitingSenders.length > 0,
+        held: Boolean(thread.held),
+        running: this.isRunning(conv.id),
+        queued: Boolean(conv.queue?.length),
+        needsUser: this.projectNeedsUser(conv),
+        handedBack: handedBack(conv.messages),
+        runningJobs: this.jobs?.running(conv.id).length ?? 0,
+        lastReplyStatus,
+        stoppedLast: stoppedLast(conv.messages),
+        heldByStop: conv.heldByStop !== undefined,
+        hasAnyAgentReply,
+      });
+      if (stalled) {
+        thread.stalled = stalled;
+        thread.blockingCount =
+          stalled === 'awaiting-reply' ? waitingSenders.length : blockingCount > 0 ? blockingCount : waitingSenders.length;
+      }
     }
     return board;
+  }
+
+  /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */
+  heldOpeningInfo(convId: string): Conversation['heldOpening'] | undefined {
+    const opening = this.store.taskOpening(convId);
+    if (!opening) return undefined;
+    if (this.store.groupOf(convId) !== opening.groupId || this.userWroteIn(convId)) return undefined;
+    const threads = this.store.taskThreads(opening.groupId);
+    const self = threads.find((th) => th.id === convId);
+    const waitsFor = (self?.dependsOn ?? [])
+      .filter((on) => {
+        const dep = this.store.get(on);
+        return dep !== undefined && !this.taskFinished(dep);
+      })
+      .map((on) => threads.find((th) => th.id === on)?.title)
+      .filter((title): title is string => Boolean(title));
+    return {
+      message: opening.message,
+      waitsFor,
+      ...(opening.lastError ? { error: opening.lastError } : {}),
+    };
+  }
+
+  /** Whether a task of `groupId` depends on any unfinished task (used by `POST /api/conversations` when deferring start). */
+  hasUnfinishedDepends(groupId: string, convId: string): boolean {
+    return this.waitsForDepends(groupId, convId);
+  }
+
+  /** Discards a pending held opening (`DELETE /api/conversations/:id/task-opening`) without sending it. */
+  discardTaskOpening(convId: string): void {
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    const groupId = this.store.taskGroupOf(convId)?.id;
+    if (!groupId || !this.store.dropTaskOpening(convId)) throw new HttpError(409, t().taskReview.started);
+    this.emitConversation(conv);
+    this.settleUnneededUnsharedGates(groupId);
+  }
+
+  /**
+   * Settles any active `task-unshared` hand-back in `groupId` once no held dependent still waits on it (for example
+   * after the user clicked Start now, discarded the dependent's opening, changed dependencies, or moved/deleted it).
+   */
+  settleUnneededUnsharedGates(groupId: string): void {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const threads = this.store.taskThreads(groupId);
+    const needed = new Set<string>();
+    for (const th of threads) {
+      if (!th.held || this.userWroteIn(th.id)) continue;
+      for (const dep of th.dependsOn ?? []) needed.add(dep);
+    }
+    for (const th of threads) {
+      if (needed.has(th.id)) continue;
+      const conv = this.store.get(th.id);
+      if (!conv || this.isRunning(conv.id)) continue;
+      if (handBackReason(conv.messages) !== 'task-unshared') continue;
+      this.settleHandBack(conv, 'task-unshared');
+      this.wakeThread(conv.id);
+    }
   }
 
   /** Whether the user wrote in a chat themselves: not Relay's wakes, nor a plan's first message, nor a suggestion. */
@@ -10011,24 +10817,107 @@ export class Orchestrator {
    * held and the tasks that depend on it waiting until they approve it (`approveTask()`); otherwise, the tasks that
    * depend on it and waited for it start (`releaseOpenings()`).
    */
-  private taskRunEnded(conv: Conversation): void {
+  private taskRunEnded(conv: Conversation, unattendedFrom?: { unattended: string; refuseApprovals?: boolean }): void {
     if (this.store.get(conv.id) !== conv) return;
     const group = this.store.taskGroupOf(conv.id);
     if (!group) return;
-    const step = runEndStep(group.task.review, this.taskSettled(conv), handedBack(conv.messages));
+    // Persist unattended taint onto every dependent held opening immediately, before checking whether other
+    // dependencies still hold it or whether this task enters review/unshared/release, so multi-dependency
+    // fan-in and startup `releaseAllOpenings()` never lose unattended provenance.
+    if (unattendedFrom) this.store.taintTaskOpeningsDependingOn(group.id, conv.id, unattendedFrom);
+    // Not one the user started by writing in it: it waits for nothing (`taskBoard()`).
+    const waiting = this.store
+      .taskThreads(group.id)
+      .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length;
+    const unshared = projectFolderOf(this.store, conv) !== undefined && this.store.taskUnshared(conv.id) === true;
+    const step = runEndStep(
+      group.task.review,
+      this.taskSettled(conv),
+      handedBack(conv.messages),
+      conv.taskRole === 'discovery',
+      unshared && waiting > 0,
+    );
     if (step === 'review') {
       const held = this.store.heldTaskMessages(group.id, conv.id);
-      // Not one the user started by writing in it: it waits for nothing (`taskBoard()`).
-      const waiting = this.store
-        .taskThreads(group.id)
-        .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length;
       // What its replies did not pass on since its last approval, which approving goes on without: said too, wherever the
       // user approves it (its note's `undone`, the board's and For me to handle's rows).
       const undone = outstandingBlocks(conv.messages, group.id);
-      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting, undone), undone ? { undone } : {});
+      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting, undone, unshared), {
+        ...(undone ? { undone } : {}),
+        ...(unshared ? { unshared: true } : {}),
+      });
       // While Relay stops, a note only (the review is asked for all the same); nothing starts (`releaseOpenings()`
       // refuses then, and the next start sends what waited).
-    } else if (step === 'release') this.releaseOpenings(group.id);
+    } else if (step === 'unshared') {
+      this.handBack(conv, 'task-unshared', t().taskUnshared.note(waiting));
+    } else if (step === 'release') this.releaseOpenings(group.id, unattendedFrom ? { unattended: unattendedFrom } : undefined);
+    // When every execution task of the project is now idle with unfinished work and no user decision waiting,
+    // ask the lead member to review (read-only proposal, gated by cooldown and `shouldTriggerQuiescenceReview()`).
+    if (conv.taskRole !== 'discovery') this.maybeCheckProjectQuiescence(group.id);
+  }
+
+  /** Triggers a read-only lead adjustment review when an active project settles into full quiescence with unfinished work. */
+  private maybeCheckProjectQuiescence(groupId: string): void {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const threads = this.store.taskThreads(groupId).filter((th) => th.role !== 'discovery');
+    const hasExecutionThreads = threads.length > 0;
+    if (!hasExecutionThreads) return;
+    let allIdle = true;
+    let hasUserDecision = this.store.hasPendingUserMessages(groupId) || this.store.hasPendingScheduleProposals(threads);
+    let hasPendingWake = false;
+    for (const th of threads) {
+      const conv = this.store.get(th.id);
+      if (th.held && th.openingError) hasUserDecision = true;
+      if (this.opening.has(th.id)) allIdle = false;
+      if (!conv) continue;
+      if (this.isRunning(conv.id) || conv.queue?.length || (this.jobs?.running(conv.id).length ?? 0) > 0) {
+        allIdle = false;
+      }
+      if (this.projectNeedsUser(conv) || handedBack(conv.messages) || stoppedLast(conv.messages) || conv.heldByStop !== undefined) {
+        hasUserDecision = true;
+      }
+      if (this.store.pendingTaskWake(conv.id)) hasPendingWake = true;
+    }
+    const cards = this.store.taskCards(groupId);
+    const hasStallSignal = quiescenceHasSignal({
+      hasBlockedCard: cards.some((c) => c.status === 'blocked'),
+      hasOpenReplyWait: this.store.openReplyWaitGraph(groupId, false).size > 0,
+      hasDoingCard: cards.some((c) => c.status === 'doing'),
+      hasCrossThreadMessages: this.store.taskLinks(groupId, threads).length > 0,
+    });
+    this.adjustments.quiescent(groupId, {
+      hasExecutionThreads,
+      allIdle,
+      hasStallSignal,
+      hasUserDecision,
+      hasPendingWake,
+    });
+  }
+
+  /** Clears the `unshared` warning flag (and updates its prose) on an active `task-review` note once shared. */
+  private clearReviewUnshared(conv: Conversation): void {
+    const note = handBackNote(conv.messages);
+    if (!note || handBackOf(note) !== 'task-review') return;
+    const group = this.store.taskGroupOf(conv.id);
+    const held = group ? this.store.heldTaskMessages(group.id, conv.id) : 0;
+    const waiting = group
+      ? this.store
+          .taskThreads(group.id)
+          .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length
+      : 0;
+    let changed = false;
+    note.parts = note.parts.map((part) => {
+      if (part.type === 'text' && part.handBack === 'task-review' && part.unshared) {
+        changed = true;
+        const { unshared: _, ...rest } = part;
+        return { ...rest, text: t().taskReview.note(held, waiting, part.undone ?? 0, false) };
+      }
+      return part;
+    });
+    if (!changed) return;
+    this.hub.emit(conv.id, { type: 'message', message: note });
+    this.store.saveMessage(conv.id, note, true);
+    this.emitStatus(conv.id);
   }
 
   /**
@@ -10131,6 +11020,7 @@ export class Orchestrator {
       if (!conv || this.store.taskGroupOf(id)?.id === groupId) continue;
       this.clearHeldTags(id);
       this.settleHandBack(conv, 'task-review');
+      this.settleHandBack(conv, 'task-unshared');
       this.clearBudgetHandBack(conv);
       this.emitConversation(conv);
     }
@@ -10138,28 +11028,41 @@ export class Orchestrator {
 
   /** At startup: the chats whose first message waited, and whose tasks finished meanwhile, start (`releaseOpenings()`). */
   releaseAllOpenings(): void {
-    for (const groupId of this.store.taskOpeningGroups()) this.releaseOpenings(groupId);
+    for (const groupId of this.store.taskOpeningGroups()) this.releaseOpenings(groupId, { retryFailed: true });
   }
 
   /**
-   * The lead-planned chats of a project whose first message waits for the tasks they depend on (`TaskThread.held`) start
-   * once none of those is unfinished (`waitsForDepends()`): finished, approved where the user reviews them, or no longer
-   * one they depend on (moved out, deleted, taken off the list). A chat no longer in the project forgets its message.
+   * The lead-planned (or user-deferred) chats of a project whose first message waits for the tasks they depend on
+   * (`TaskThread.held`) start once none of those is unfinished (`waitsForDepends()`): finished, approved where the user
+   * reviews them, or no longer one they depend on (moved out, deleted, taken off the list). A chat no longer in the
+   * project forgets its message. Openings that already failed are skipped on background triggers until retried by the
+   * user (`openTaskNow()`) or on startup (`retryFailed: true`).
    */
-  releaseOpenings(groupId: string): void {
+  releaseOpenings(groupId: string, opts?: { retryFailed?: boolean; unattended?: { unattended: string; refuseApprovals?: boolean } }): void {
     if (this.closing || this.deletingProjects.has(groupId)) return;
     const openings = this.store.taskOpenings(groupId);
-    if (!openings.length) return;
-    const ids = new Set(this.store.taskThreads(groupId).map((thread) => thread.id));
-    for (const opening of openings) {
-      // Gone from the project, or started by the user writing in it: its first message is never sent.
-      if (!ids.has(opening.convId) || this.userWroteIn(opening.convId)) this.store.dropTaskOpening(opening.convId);
-      else if (openingGoes(this.waitsForDepends(groupId, opening.convId), false)) {
-        void this.sendOpening(groupId, opening).catch((err: unknown) =>
-          console.warn('[orchestrator] could not start a task that waited:', (err as Error).message),
-        );
+    if (openings.length) {
+      const ids = new Set(this.store.taskThreads(groupId).map((thread) => thread.id));
+      for (const opening of openings) {
+        // Gone from the project, or started by the user writing in it: its first message is never sent.
+        if (!ids.has(opening.convId) || this.userWroteIn(opening.convId)) this.store.dropTaskOpening(opening.convId);
+        else if (
+          openingAutoGoes(this.waitsForDepends(groupId, opening.convId), Boolean(opening.lastError), Boolean(opts?.retryFailed), false)
+        ) {
+          const taint =
+            opening.unattended || opening.refuseApprovals || opts?.unattended
+              ? {
+                  unattended: opening.unattended ?? opts?.unattended?.unattended ?? opening.convId,
+                  ...(opening.refuseApprovals || opts?.unattended?.refuseApprovals ? { refuseApprovals: true } : {}),
+                }
+              : undefined;
+          void this.sendOpening(groupId, opening, undefined, taint).catch((err: unknown) =>
+            console.warn('[orchestrator] could not start a task that waited:', (err as Error).message),
+          );
+        }
       }
     }
+    this.settleUnneededUnsharedGates(groupId);
   }
 
   /** The user starts a task that waits for the tasks it depends on, now (`POST /api/conversations/:id/task-opening`). */
@@ -10175,21 +11078,35 @@ export class Orchestrator {
 
   /**
    * Sends the first message a chat waited with, once (its receipt keeps it from going twice), and forgets it. `act`: the
-   * user's Start now; none when its tasks let it go, Harness Relay's own.
+   * user's Start now; none when its tasks let it go, Harness Relay's own. On failure, records `last_error` on the
+   * opening row so the board and For me to handle surface the error with a retry action instead of silently stalling.
    */
   private async sendOpening(
     groupId: string,
     opening: { convId: string; message: string; suggested: boolean; lang?: Lang },
     act?: Act,
+    unattended?: { unattended: string; refuseApprovals?: boolean },
   ): Promise<void> {
     if (this.opening.has(opening.convId)) return;
     this.opening.add(opening.convId);
     try {
+      this.store.clearTaskOpeningError(opening.convId);
       // In the language it was planned in, whatever released it (another task's run, the server starting).
       await withLang(opening.lang ?? currentLang(), () =>
-        this.openPlannedChat(groupId, opening.convId, opening.message, opening.suggested, true, true, act),
+        this.openPlannedChat(groupId, opening.convId, opening.message, opening.suggested, true, true, act, unattended),
       );
       this.store.dropTaskOpening(opening.convId);
+      const opened = this.store.get(opening.convId);
+      if (opened) this.emitConversation(opened);
+      this.settleUnneededUnsharedGates(groupId);
+    } catch (err) {
+      if (!this.closing && !this.deleting.has(opening.convId)) {
+        const msg = (err instanceof Error ? err.message : String(err)).trim() || 'Unknown error';
+        this.store.recordTaskOpeningError(opening.convId, msg);
+        const conv = this.store.get(opening.convId);
+        if (conv) this.emitConversation(conv);
+      }
+      throw err;
     } finally {
       this.opening.delete(opening.convId);
     }
@@ -10230,7 +11147,21 @@ export class Orchestrator {
       this.emitStatus(conv.id);
       return false;
     }
-    const budgetHit = this.checkBudgetHit(conv);
+    // Wait-for cycle isolation (`wake_reply_cycle_hands_back` in `bend/projects.bend`):
+    // an unread `expect-reply` that would have closed a circular wait hands back to the user instead of auto-waking.
+    if (wakeReplyCycleBlocked(byUser, pending.replyCycle, pending.newerAgentReplyCycle)) {
+      if (!handedBack(conv.messages)) {
+        this.handBack(conv, 'task-reply-cycle', t().taskWakeReplyCycle);
+      }
+      this.emitStatus(conv.id);
+      return false;
+    }
+    const wakeUnattended = pending.unattended ?? (pending.refuseApprovals ? convId : undefined);
+    const wakeRefuseApprovals = Boolean(pending.refuseApprovals);
+    const budgetHit = this.checkBudgetHit(conv, {
+      ...(wakeUnattended ? { scheduleSourceId: wakeUnattended } : {}),
+      autonomous: !byUser || Boolean(wakeUnattended),
+    });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
@@ -10249,7 +11180,9 @@ export class Orchestrator {
         act: undefined,
         keepTeam: true,
         request: pending.request,
-        taskWake: byUser ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
+        taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
+        ...(wakeUnattended ? { unattended: wakeUnattended } : {}),
+        ...(wakeRefuseApprovals ? { refuseApprovals: true } : {}),
       },
       t().taskWakeMessage(group.name),
     );
@@ -10297,7 +11230,7 @@ export class Orchestrator {
       !this.mayStart(conv)
     )
       return this.startNext(conv, undefined);
-    const budgetHit = this.checkBudgetHit(conv);
+    const budgetHit = this.checkBudgetHit(conv, { autonomous: true });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
@@ -10632,9 +11565,19 @@ export class Orchestrator {
   private applyPlan(conv: Conversation, plan: NonNullable<ChatMessage['plan']>): void {
     if (!plan.agents?.length || !plan.settings) return;
     const nextSettings = { ...conv.settings, ...plan.settings, ...this.templateChecks(conv, plan) };
+    const keepsManualCaps = plan.source === 'kept' || (plan.source === 'fallback' && !plan.presetId);
+    const nextAgents = plan.agents.map((a) => {
+      const next = { ...a };
+      const perm = keepsManualCaps
+        ? normalizePlannedMemberPermission(conv.settings.permission, next.permission)
+        : normalizeAutoTeamMemberPermission(conv.settings.permission, next.permission);
+      if (perm) next.permission = perm;
+      else delete next.permission;
+      return next;
+    });
     // Enforce instance-wide sealed-domain constraints (and private chat rules) before adopting a designed team.
-    this.privacy.checkChat(this.privacy.of(conv.id), plan.agents, nextSettings);
-    conv.agents = plan.agents.map((a) => ({ ...a }));
+    this.privacy.checkChat(this.privacy.of(conv.id), nextAgents, nextSettings);
+    conv.agents = nextAgents;
     this.dropLeftMembers(conv);
     conv.settings = nextSettings;
     this.store.saveMeta(conv);
@@ -10661,10 +11604,16 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'message', message: msg });
     this.store.saveMessage(conv.id, msg, true);
     try {
+      const unattendedCheck = this.isUnattendedRun(run);
+      const editAllowed =
+        conv.settings.permission !== 'full' ||
+        !unattendedCheck ||
+        relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+      const checkPerm = effectiveTurnPermission(conv.settings.permission, unattendedCheck, editAllowed, Boolean(run.forcedReadOnly));
       // Check the approved assignments exactly. A newly unavailable one needs a new design.
-      const ctx = await this.planner.context(undefined, undefined, true);
+      const ctx = await this.planner.context(undefined, undefined, true, checkPerm);
       run.abort.signal.throwIfAborted();
-      if (!plan.agents!.every((a) => memberAvailable(ctx, a))) throw new PlanUnavailableError(t().planCurrentUnavailable);
+      if (!plan.agents!.every((a) => memberAvailable(ctx, a, false, checkPerm))) throw new PlanUnavailableError(t().planCurrentUnavailable);
       const checked = await this.checkTeam(
         conv,
         run,
@@ -10680,6 +11629,7 @@ export class Orchestrator {
         },
         usage,
         false,
+        checkPerm,
       );
       run.abort.signal.throwIfAborted();
       plan.agents = checked.agents;
@@ -10708,8 +11658,13 @@ export class Orchestrator {
   }
 
   /** The user accepts the lead agent's team design: it becomes the team, and answers the question. */
-  confirmPlan(convId: string, messageId: string): void {
-    this.answerPlan(convId, messageId, 'confirm');
+  confirmPlan(
+    convId: string,
+    messageId: string,
+    applyRecommendations?: string[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): void {
+    this.answerPlan(convId, messageId, 'confirm', applyRecommendations, connectionReady);
   }
 
   /**
@@ -10720,7 +11675,99 @@ export class Orchestrator {
     this.answerPlan(convId, messageId, 'decline');
   }
 
-  private answerPlan(convId: string, messageId: string, answer: 'confirm' | 'decline'): void {
+  private applyRecommendedIdsToPlan(
+    plan: NonNullable<ChatMessage['plan']>,
+    requestedIds: readonly string[],
+    agentsToUpdate: AgentConfig[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+    autoConfirm = false,
+  ): { applied: string[]; needsSignIn: string[]; needsConnection: string[] } {
+    const recs = plan.recommendedTools ?? [];
+    if (!recs.length) return { applied: [], needsSignIn: [], needsConnection: [] };
+    const disabledSet = new Set(this.settings.tools.disabledRecommendations());
+    const validIds = [...new Set(requestedIds)].filter((id) => {
+      const spec = recommendedToolById(id);
+      const onPlan = recs.some((r) => r.id === id && !r.appliedAt);
+      return canApplyPlanRecommendation(Boolean(spec), onPlan, disabledSet.has(id), !autoConfirm, autoConfirm);
+    });
+    if (!validIds.length) return { applied: [], needsSignIn: [], needsConnection: [] };
+    const ready = connectionReady ?? this.settings.relayConnectionReady();
+    const res = this.settings.tools.applyRecommendations({ itemIds: validIds, mode: 'on-demand' }, ready);
+    const now = Date.now();
+    const attached = [...(plan.attachedTools ?? [])];
+    for (const id of res.applied) {
+      const rec = recs.find((r) => r.id === id);
+      if (!rec) continue;
+      rec.appliedAt = now;
+      delete rec.skipped;
+      const resolved = this.settings.tools.resolveRecommendedToolKey(id, ready);
+      if (!resolved?.usable) continue;
+      const attachedMembers: string[] = [];
+      for (const memberName of rec.members) {
+        const agent = agentsToUpdate.find((a) => a.name.toLowerCase() === memberName.toLowerCase());
+        if (!agent) continue;
+        agent.tools = { ...(agent.tools ?? {}), [resolved.key]: true };
+        attachedMembers.push(agent.name);
+      }
+      if (attachedMembers.length && !attached.some((a) => a.name === resolved.name)) {
+        attached.push({ name: resolved.name, kind: rec.kind, members: attachedMembers });
+      }
+    }
+    if (attached.length) plan.attachedTools = attached;
+    return { applied: res.applied, needsSignIn: res.needsSignIn, needsConnection: res.needsConnection };
+  }
+
+  /** Apply one or more recommended tools from an already-confirmed (or auto-confirmed) plan card for future turns. */
+  applyPlanRecommendations(
+    convId: string,
+    messageId: string,
+    itemIds: string[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): { applied: string[]; needsSignIn: string[]; needsConnection: string[] } {
+    const conv = this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    const msg = conv.messages.find((m) => m.id === messageId);
+    if (msg?.plan?.status !== 'ready') throw new HttpError(404, t().planNotFound);
+    if (!msg.plan.confirmedAt || msg.plan.awaitingConfirmation || msg.plan.declinedAt) {
+      throw new HttpError(409, t().planNotFound);
+    }
+    const result = this.applyRecommendedIdsToPlan(msg.plan, itemIds, conv.agents, connectionReady);
+    // Keep plan.agents in sync too when showing the card.
+    if (msg.plan.agents) {
+      for (const a of conv.agents) {
+        const planned = msg.plan.agents.find((p) => p.id === a.id || p.name.toLowerCase() === a.name.toLowerCase());
+        if (planned && a.tools) planned.tools = { ...a.tools };
+      }
+    }
+    this.store.saveMeta(conv);
+    this.store.saveMessage(conv.id, msg, true);
+    this.emitConversation(conv);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+    return result;
+  }
+
+  /** Dismiss a recommended tool on a plan card (and optionally disable it from future Auto Team recommendations). */
+  dismissPlanRecommendation(convId: string, messageId: string, itemId: string, disableGlobally = false): void {
+    const conv = this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    const msg = conv.messages.find((m) => m.id === messageId);
+    if (msg?.plan?.status !== 'ready') throw new HttpError(404, t().planNotFound);
+    const rec: PlanRecommendedTool | undefined = msg.plan.recommendedTools?.find((r) => r.id === itemId);
+    if (rec && !rec.appliedAt) rec.skipped = true;
+    if (disableGlobally && recommendedToolById(itemId)) {
+      this.settings.tools.setRecommendationDisabled(itemId, true);
+    }
+    this.store.saveMessage(conv.id, msg, true);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+  }
+
+  private answerPlan(
+    convId: string,
+    messageId: string,
+    answer: 'confirm' | 'decline',
+    applyRecommendations?: string[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): void {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     // The user's act, as their request reached the server (`userAct()`: refused here if a Stop of theirs came after it),
@@ -10732,6 +11779,14 @@ export class Orchestrator {
     if (answer === 'decline' && conv.agents.length === 0) throw new HttpError(400, t().planNoCurrentTeam);
     // Not while something else holds the conversation: the team could not answer now.
     this.checkAvailable(convId, t().busy);
+    if (msg.plan.recommendedTools?.length) {
+      if (answer === 'confirm' && applyRecommendations?.length) {
+        this.applyRecommendedIdsToPlan(msg.plan, applyRecommendations, msg.plan.agents ?? [], connectionReady);
+      }
+      for (const rec of msg.plan.recommendedTools) {
+        if (!rec.appliedAt) rec.skipped = true;
+      }
+    }
     if (answer === 'confirm' && msg.plan.checkOnConfirm) {
       this.startInBackground(conv, { checkPlan: msg, act });
       return;
@@ -10750,8 +11805,19 @@ export class Orchestrator {
    * conversation has (`planFollowsTeam`). Returns whether a waiting design was settled (the caller
    * then lets the team answer, `startConfirmed`).
    */
-  teamSetByHand(conv: Conversation, members: boolean): boolean {
+  teamSetByHand(conv: Conversation, members: boolean, prevPermission?: Permission): boolean {
     if (members) this.dropLeftMembers(conv);
+    if (!members && prevPermission) {
+      const pending = pendingPlan(conv.messages);
+      if (pending?.plan?.agents?.length) {
+        const updated = applyConvPermissionToAgents(prevPermission, conv.settings.permission, pending.plan.agents);
+        if (updated !== pending.plan.agents) {
+          pending.plan.agents = updated;
+          this.store.saveMessage(conv.id, pending, true);
+          this.hub.emit(conv.id, { type: 'message', message: pending });
+        }
+      }
+    }
     const waiting = members ? pendingPlan(conv.messages) : undefined;
     const msg = waiting ?? currentPlan(conv.messages);
     if (!msg) return false;
@@ -10770,7 +11836,12 @@ export class Orchestrator {
   private markAnswered(conv: Conversation, msg: ChatMessage, answer: 'confirm' | 'decline'): void {
     delete msg.plan!.awaitingConfirmation;
     delete msg.plan!.checkOnConfirm;
-    if (answer === 'confirm') msg.plan!.confirmedAt = Date.now();
+    if (msg.plan!.recommendedTools?.length) {
+      for (const rec of msg.plan!.recommendedTools) {
+        if (!rec.appliedAt) rec.skipped = true;
+      }
+    }
+    if (answer === 'confirm') msg.plan!.confirmedAt ??= Date.now();
     else msg.plan!.declinedAt = Date.now();
     this.store.saveMessage(conv.id, msg, true);
     this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -10863,12 +11934,18 @@ export class Orchestrator {
     const started = Date.now();
     const stopped = () => new HttpError(409, t().reviseStopped);
     const waiting = pendingPlan(conv.messages)?.plan;
+    const scheduleRevision = Boolean(waiting?.forSchedule);
+    const reviseEditAllowed =
+      place.permission !== 'full' ||
+      !scheduleRevision ||
+      relayFolderRefusal({ ...conv.settings, ...place, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+    const revisePerm = effectiveTurnPermission(place.permission, scheduleRevision, reviseEditAllowed, false);
     let reply = '';
     let result: RunResult;
     let ctx: PlannerContext;
     try {
       // The folder the team will work in: the drawer's, saved or not.
-      const rawCtx = await this.planner.context(place.cwd, place.extraCwds);
+      const rawCtx = await this.planner.context(place.cwd, place.extraCwds, false, revisePerm);
       const liveLimits = this.settings.limits();
       ctx = {
         ...rawCtx,
@@ -10878,13 +11955,17 @@ export class Orchestrator {
       if (signal.aborted) throw stopped();
       const budgets = this.budgetStatusesFor(conv);
       assertDestination(this.privacy.of(conv.id), { kind: 'lead', channel: 'lead.team' });
-      result = await runners[lead.provider].run({
+      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
+      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      result = await leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
         ...this.settings.leadRunNative(lead, 'design'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildRevisePrompt(request, draft, place, ctx, {
+        prompt: buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
           history: historyForLead(conv.messages),
           pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
           // Shown while it is on, or when the waiting design is for it.
@@ -10897,13 +11978,13 @@ export class Orchestrator {
           ...(budgets.length ? { budgets } : {}),
         }),
         systemPrompt: REVISER_BRIEFING,
-        outputSchema: REVISION_SCHEMA,
+        outputSchema: revisionSchema(ctx.available),
         cwd: conv.settings.cwd,
         stateKey: stateKeys.revise(conv.id),
         permission: 'read-only',
         timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model: leadModel,
+        effort: leadEffort,
         signal,
         onEvent: (e) => {
           if (e.type === 'text') reply += e.text;
@@ -10919,7 +12000,7 @@ export class Orchestrator {
     if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
     if (signal.aborted) throw stopped();
     try {
-      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead, place.permission);
+      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead, revisePerm);
       return {
         ...revised,
         meta: {
@@ -11130,7 +12211,7 @@ export class Orchestrator {
     if (this.privacy.of(conv.id)) return false;
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return false;
     if (conv.pause || conv.queue?.length) return false;
-    if (this.checkBudgetHit(conv, { scheduleSourceId: run.unattended })) return false;
+    if (this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) })) return false;
     return hasNewReplies(conv.messages);
   }
 
@@ -11184,7 +12265,7 @@ export class Orchestrator {
       const queue = [...s.first];
       let hopsLeft = s.hopsLeft;
       while (queue.length && !aborted()) {
-        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
         if (budgetHit) {
           this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
           break;
@@ -11280,7 +12361,7 @@ export class Orchestrator {
         // Nobody speaks this round when the user let the team go on without answering: on to the next. Never in a run
         // that answers one member: a restart that finds that member's turn done ends it there (`restartSchedule()`).
         if (!speakers.length) continue;
-        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
         if (budgetHit) {
           this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
           return;
@@ -11311,7 +12392,7 @@ export class Orchestrator {
       } else {
         for (const [i, a] of speakers.entries()) {
           if (aborted()) break;
-          const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+          const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
           if (budgetHit) {
             this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
             return;
@@ -11353,10 +12434,14 @@ export class Orchestrator {
     if (!takesWaitingMessages(ownMessage(run))) return;
     const delivered = this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly });
     if (delivered.some(byUser)) {
+      this.noteHumanInteraction(conv);
       run.refuseApprovals = false;
       run.unattended = undefined;
+      run.autonomous = undefined;
+      run.projectWake = undefined;
       // What the lead agent approved before it is reviewed again in its light ("Approve for me").
       run.reviewed = undefined;
+      this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: null });
     }
     // A tracking schedule's message that waited in the queue joins this run: the goal is reported on at the run's end
     // (`trackedRunEnded()`), but the run stays the one it was (the user's, say), carried on after a restart where its
@@ -11425,6 +12510,9 @@ export class Orchestrator {
         ...(run.direct ? { direct: true } : {}),
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+        ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
         ...(run.autoFix ? { autoFix: run.autoFix } : {}),
@@ -11596,6 +12684,13 @@ export class Orchestrator {
       durable.transition(runId, handedOver ?? 'aborted', { detail: { reason, step } });
       this.takeHandBack(conv, false);
     };
+    const recoveredUnattended =
+      cp.unattendedEnd ??
+      (cp.resume && isUnattendedRun(cp.resume)
+        ? { unattended: cp.resume.unattended ?? conv.id, ...(cp.resume.refuseApprovals ? { refuseApprovals: true } : {}) }
+        : cp.answerNext && isUnattendedRun(cp.answerNext)
+          ? { unattended: cp.answerNext.unattended ?? conv.id, ...(cp.answerNext.refuseApprovals ? { refuseApprovals: true } : {}) }
+          : undefined);
     switch (step) {
       case 'settle':
         end('restart');
@@ -11609,12 +12704,12 @@ export class Orchestrator {
         }
         // Its run ended at the stop with nobody left to speak: a project's task is reviewed (or the tasks that wait for
         // it start) now, as at any run's end (`taskRunEnded()`, which a run ending while Relay stops never reached).
-        this.taskRunEnded(conv);
+        this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'wait_user':
         durable.transition(runId, 'waiting_user', { patch: { resume: null }, detail: { step } });
         this.takeHandBack(conv, false);
-        this.taskRunEnded(conv);
+        this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'stopped':
         // Over as a run the user stopped is (`endRunRecord()`): its signal settled with the record, never tried again
@@ -11623,7 +12718,7 @@ export class Orchestrator {
         // else (the user went on, a message of theirs waiting) now (`startNext()`, `stopGate()`).
         durable.transition(runId, 'aborted', { detail: { reason: 'stopped', step } });
         this.takeHandBack(conv, false);
-        if (!this.startNext(conv, undefined)) this.taskRunEnded(conv);
+        if (!this.startNext(conv, undefined)) this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'retry_tracked': {
         durable.transition(runId, 'aborted', { detail: { reason: 'restart', step } });
@@ -11655,10 +12750,14 @@ export class Orchestrator {
         // Counted as a restart the run carried on, in the write that hands it over: a start that never gets past it
         // (a crash each time) ends at the restart limit, handed back (`recoveryStep()`).
         durable.takeRecoveryStep(runId, step);
-        const started = this.afterRunEnd(conv, {
-          ...(step === 'answer' ? { answerNext: cp.answerNext! } : {}),
-          ...(step === 'auto_fix' ? { autoFixNext: cp.autoFixNext! } : {}),
-        });
+        const started = this.afterRunEnd(
+          conv,
+          {
+            ...(step === 'answer' ? { answerNext: cp.answerNext! } : {}),
+            ...(step === 'auto_fix' ? { autoFixNext: cp.autoFixNext! } : {}),
+          },
+          recoveredUnattended,
+        );
         if (!started && !this.closing) durable.endHandOver(conv.id);
         return undefined;
       }
@@ -11666,7 +12765,10 @@ export class Orchestrator {
       case 'resume_fresh':
         break;
     }
-    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: cp.resume?.unattended });
+    const budgetHit = this.checkBudgetHit(conv, {
+      scheduleSourceId: cp.resume?.unattended,
+      autonomous: cp.resume ? isAutonomousBudgetRun(cp.resume) : false,
+    });
     if (budgetHit) {
       durable.transition(runId, 'aborted', { detail: { reason: 'budget', scope: budgetHit.scope, metric: budgetHit.metric } });
       this.handleBudgetExceeded(conv, budgetHit, runId);
@@ -11841,6 +12943,12 @@ export class Orchestrator {
     if (this.makeUpStepFor(conv, timer) !== 'take') return false;
     const budgetHit = this.checkBudgetHit(conv, {
       scheduleSourceId: typeof timer.payload.unattended === 'string' ? timer.payload.unattended : undefined,
+      autonomous: isAutonomousBudgetRun({
+        autonomous: timer.payload.autonomous === true,
+        unattended: typeof timer.payload.unattended === 'string',
+        refuseApprovals: timer.payload.refuseApprovals === true,
+        projectWake: timer.payload.projectWake === true,
+      }),
     });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
@@ -11858,7 +12966,7 @@ export class Orchestrator {
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
-    const { refuseApprovals, unattended } = timer.payload;
+    const { refuseApprovals, unattended, autonomous, projectWake, forcedReadOnly } = timer.payload;
     this.startInBackground(conv, {
       // Harness Relay's own start.
       act: undefined,
@@ -11867,6 +12975,9 @@ export class Orchestrator {
       claims: [...claims],
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
+      ...(autonomous === true ? { autonomous: true } : {}),
+      ...(projectWake === true ? { projectWake: true } : {}),
+      ...(forcedReadOnly === true ? { forcedReadOnly: true } : {}),
     });
     return true;
   }
@@ -12038,6 +13149,9 @@ export class Orchestrator {
         account,
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+        ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
       },
     });
     this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_put_off', { agent: agent.name, wakeAt });
@@ -12321,6 +13435,24 @@ export class Orchestrator {
     if (run.cutOff?.delete(agent.id)) info.cutOff = true;
     // A turn of its put off until its plan's usage limit resets is moot now that it takes one (`makeUpTurn()`).
     this.dropLimitRetry(conv, agent.id);
+    const agentRunner = runnerFor(agent.provider, this.settings.customAcp);
+    if (!agentRunner) {
+      const msg: ChatMessage = {
+        id: randomUUID(),
+        author: { kind: 'agent', agentId: agent.id },
+        agentName: agent.name,
+        provider: agent.provider,
+        parts: [],
+        createdAt: this.clock(),
+        status: 'error',
+        error: t().unknownProvider(agent.provider),
+      };
+      conv.messages.push(msg);
+      this.store.saveMessage(conv.id, msg, true);
+      this.hub.emit(conv.id, { type: 'message', message: msg });
+      this.emitStatus(conv.id);
+      return msg;
+    }
     const state: AgentSessionState = (conv.agentState[agent.id] ??= { seen: [] });
     const lastProvider = state.provider;
     // The account it runs as: one that was removed is the default account. A session is kept in its
@@ -12364,9 +13496,17 @@ export class Orchestrator {
     // is in the other home, and the folder in this one may hold what an older run, at any permission,
     // left there. All of it is recorded in the database before the run, never in a file the agent can
     // write, and the flag that the folder must be emptied stays there until it has been.
-    const permission = effectiveMemberPermission(conv.settings.permission, agent.permission);
-    const memberApprovals = effectiveMemberApprovals(conv.settings.permission, conv.settings.approvals, agent.permission);
-    const home = isOpenProvider(agent.provider) ? this.settings.openAgentHome(agent.provider) : undefined;
+    const basePermission = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const autonomousBudgetRun = this.isAutonomousRun(run);
+    const unattendedRun = this.isUnattendedRun(run);
+    const editAllowed =
+      basePermission !== 'full' ||
+      !unattendedRun ||
+      relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+    const permission = effectiveTurnPermission(basePermission, unattendedRun, editAllowed, Boolean(run.forcedReadOnly));
+    const memberApprovals = effectiveMemberApprovals(permission, conv.settings.approvals, undefined);
+    const isolatedState = isOpenProvider(agent.provider) || isCustomAcpProvider(agent.provider);
+    const home = isolatedState ? this.settings.openAgentHome(agent.provider) : undefined;
     // Saved before the record per CLI: the latest run's permission, when it was on this CLI.
     const lastRun = state.byCli
       ? state.byCli[agent.provider]
@@ -12380,7 +13520,7 @@ export class Orchestrator {
       state.sessionId = undefined;
       state.seen = [];
     }
-    const mustEmpty = isOpenProvider(agent.provider) && (raised || lastRun?.mustEmpty === true);
+    const mustEmpty = isolatedState && (raised || lastRun?.mustEmpty === true);
     const ran = { permission, ...(home ? { home } : {}) };
     state.permission = permission;
     state.byCli = { ...state.byCli, [agent.provider]: { ...ran, ...(mustEmpty ? { mustEmpty: true } : {}) } };
@@ -12393,7 +13533,9 @@ export class Orchestrator {
         state.byCli[agent.provider] = ran;
         this.store.saveAgentState(conv.id, agent.id, state);
       } catch (err) {
-        notEmptied = new AgentRunError(t().openStateNotEmptied(PROVIDER_LABEL[agent.provider], (err as Error).message));
+        notEmptied = new AgentRunError(
+          t().openStateNotEmptied(providerLabel(agent.provider, this.settings.customAcp.list()), (err as Error).message),
+        );
       }
     }
     /** The run is told its state is fresh on the first attempt only (a fresh retry runs at the same permission). */
@@ -12411,6 +13553,7 @@ export class Orchestrator {
       usageQuestionId: run.usageQuestionId,
       meta: info.mode === 'relay' ? {} : { round: info.round },
       ...(scheduleSource?.schedule?.id ? { scheduleId: scheduleSource.schedule.id } : {}),
+      ...(autonomousBudgetRun ? { autonomous: true as const } : {}),
       // A tracking schedule's run: kept with the reply (also one that fails), so a Retry or Continue of it goes on with the goal.
       ...(run.tracking && this.trackingSource(run) ? { tracked: runOf(run.tracking) } : {}),
     };
@@ -12654,6 +13797,13 @@ export class Orchestrator {
     };
     /** The attempt's inactivity watchdog (`TurnHeartbeat`): every event of the CLI's counts, a tool call holds it. */
     let activeHeartbeat: TurnHeartbeat | undefined;
+    /** Generated media (images, audio, video) persisted during this turn (reset on fresh retry), reconciled into `msg.parts` when the turn settles. */
+    const generatedMedia: SavedGeneratedMedia[] = [];
+    /** Active attempt's working directories and environment, for validating file-backed generated media (`savedPath`). */
+    let activeMediaContext: { cwd: string; addDirs?: readonly string[]; env?: NodeJS.ProcessEnv } = {
+      cwd: conv.settings.cwd,
+      addDirs: conv.settings.extraCwds,
+    };
     const takeEvent = (e: AgentEvent) => {
       activeHeartbeat?.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
       switch (e.type) {
@@ -12700,6 +13850,26 @@ export class Orchestrator {
         case 'tool_end':
           this.activity(conv.id, msg, e);
           return;
+        case 'media': {
+          const saved = persistGeneratedMedia(e, {
+            dir: attachmentsDir(conv.id),
+            allowedPathRoots: allowedGeneratedMediaRoots({
+              provider: agent.provider,
+              cwd: activeMediaContext.cwd,
+              addDirs: activeMediaContext.addDirs,
+              env: activeMediaContext.env,
+              sessionId: state.sessionId,
+            }),
+            alreadySavedCount: generatedMedia.length,
+          });
+          if (!saved) return;
+          // Always defer Markdown embedding to `finalizeGeneratedMedia()` (run after `[ASK_USER]`,
+          // `<steps>`, `<progress>`, and handoff markers are parsed in both normal and aborted paths)
+          // so trailing inline media (e.g. Pi `message_end`, streamed Claude `assistant`, or ACP chunks)
+          // never hides reply markers or duplicates an embed the agent writes itself.
+          generatedMedia.push(saved);
+          return;
+        }
       }
       saveReply();
     };
@@ -12715,7 +13885,7 @@ export class Orchestrator {
     // (in a schedule's run too), and the user is asked about the rest as before. A CLI that stops
     // waiting for the answer while its turn goes on (`withdrawn`, from its adapter) has its card say so
     // at once: neither the user's answer nor the lead agent's verdict would reach it any more.
-    const inheritsConvRules = memberInheritsConvAllowRules(conv.settings.permission, agent.permission);
+    const inheritsConvRules = !run.forcedReadOnly && memberInheritsConvAllowRules(conv.settings.permission, agent.permission);
     const requestApproval =
       conv.settings.approvals === 'deny'
         ? undefined
@@ -12726,7 +13896,7 @@ export class Orchestrator {
             if (turnOver || withdrawn?.aborted) return { allow: false };
             // Keys come from the command as it will run; `detail` may be tidied up for display.
             // A request nothing tells apart gets no keys: no "always allow" (it would allow every such request).
-            // A member capped stricter than the conversation neither inherits nor writes conversation-wide allow rules.
+            // A member capped stricter than the conversation (or a forced read-only turn) neither inherits nor writes conversation-wide allow rules.
             const keys = req.noRule || !inheritsConvRules ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
             const part: Extract<MessagePart, { type: 'approval' }> = {
               type: 'approval',
@@ -12743,30 +13913,36 @@ export class Orchestrator {
             };
             textOpen = false;
             msg.parts.push(part);
-            if (inheritsConvRules && isAllowed(conv.allowRules, req.kind, keys)) {
+            const allowRuleOk = allowRuleApplies(conv.settings.permission, agent.permission, unattendedRun, Boolean(run.forcedReadOnly));
+            if (allowRuleOk && isAllowed(conv.allowRules, req.kind, keys)) {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });
               this.hub.emit(conv.id, { type: 'message', message: msg });
               saveReply(true);
               return busy ? { allow: false, note: busy } : { allow: true };
             }
-            const review =
-              memberApprovals === 'auto' ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot) : undefined;
-            if (review) part.review = review.first;
-            const reviewing = part.review?.status === 'reviewing';
-            if (run.refuseApprovals && !reviewing && part.review?.status !== 'approved') {
+            // Unattended/autonomous runs NEVER bypass approvals via `conv.allowRules` and NEVER invoke
+            // Approve-for-me (`startReview()` / decisionModel / lead agent). When `run.refuseApprovals` is
+            // set, refuse immediately; otherwise wait explicitly for the human on the approval card.
+            if (run.refuseApprovals) {
               Object.assign(part, { status: 'denied', note: t().scheduleRefused });
               this.hub.emit(conv.id, { type: 'message', message: msg });
               saveReply(true);
               return { allow: false, note: UNATTENDED_REFUSAL };
             }
+            const review =
+              memberApprovals === 'auto' && !unattendedRun
+                ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot)
+                : undefined;
+            if (review) part.review = review.first;
+            const reviewing = part.review?.status === 'reviewing';
             this.hub.emit(conv.id, { type: 'message', message: msg });
             saveReply(true);
 
             waiting.add(part.id);
             // On the watchdog of the attempt that asks: an answer never ends a wait on another attempt's.
             const endWait = activeHeartbeat?.waitStarted();
-            type Answer = ApprovalAnswer & { expired?: boolean; unattended?: boolean; withdrawn?: boolean };
+            type Answer = ApprovalAnswer & { expired?: boolean; withdrawn?: boolean };
             let answer: Answer;
             try {
               answer = await new Promise<Answer>((resolve) => {
@@ -12799,8 +13975,6 @@ export class Orchestrator {
                     if (pending.done || this.approvals.get(part.id) !== pending) return;
                     part.review = v;
                     if (v.status === 'approved') return pending.resolve({ allow: true });
-                    // Nobody may be watching: what the lead agent did not approve is refused.
-                    if (run.refuseApprovals) return pending.resolve({ allow: false, unattended: true });
                     // Now it waits for the user.
                     pending.reviewing = false;
                     this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -12821,17 +13995,6 @@ export class Orchestrator {
             // What the reviewer would have approved, the lock refused: not approved after all.
             if (busy && part.review?.status === 'approved') delete part.review;
             part.status = answer.expired ? 'expired' : answer.withdrawn ? 'withdrawn' : answer.allow ? 'allowed' : 'denied';
-            // Refused unattended after the review: the card says why, and the agent hears what it would without one.
-            if (answer.unattended) {
-              part.note =
-                part.review?.status === 'failed'
-                  ? t().approvalReviewFailedRefused(part.review.reason ?? '')
-                  : t().approvalReviewRefused(part.review?.reason ?? '');
-              this.hub.emit(conv.id, { type: 'message', message: msg });
-              saveReply(true);
-              this.emitStatus(conv.id);
-              return { allow: false, note: UNATTENDED_REFUSAL };
-            }
             // One the lead agent flagged is allowed this once only: a rule would let every request like it
             // through from now on, unreviewed, which is what it warned about. A member capped stricter than
             // the conversation never persists conversation-wide allow rules either.
@@ -12916,6 +14079,8 @@ export class Orchestrator {
     const subModel: SubModelTokens = { inputTokens: 0, outputTokens: 0 };
     /** The newest of the task's messages this turn's prompt gave (`taskNow()`): taken once the turn ends well. */
     let taskReadSeq: number | undefined;
+    /** Active project threads whose `expect-reply="yes"` messages were delivered in this turn. */
+    let taskExpectingReplies: { threadId: string; title: string }[] = [];
     let spent: ReportedUsage = {};
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
@@ -12925,6 +14090,14 @@ export class Orchestrator {
         state.sessionId = undefined;
         state.seen = [];
         msg.parts = [...recoveryNotes];
+        for (const item of generatedMedia) {
+          try {
+            rmSync(join(attachmentsDir(conv.id), item.filename), { force: true });
+          } catch {
+            /* best effort */
+          }
+        }
+        generatedMedia.length = 0;
         textOpen = false;
         this.hub.emit(conv.id, { type: 'message', message: msg });
       }
@@ -12941,6 +14114,10 @@ export class Orchestrator {
       let files: AttachmentPart[] = [];
       // A fresh session's summary names attachments (with their paths): the attachments folder is readable then too.
       let namesAttachments = false;
+      /** Compacts older `delta` messages into `<carry_over_snapshot>` when a CLI has a hard per-prompt UTF-8 byte cap. */
+      let fitPromptForProvider: ((suffix: string) => string) | undefined;
+      /** Deferred `history_compacted` detail so one attempt logs at most one event reflecting what is actually sent. */
+      let compactedEvent: { agent: string; omitted: number; kept: number; reason?: string } | undefined;
       if (repair !== undefined) prompt = repair;
       else {
         const seen = new Set(state.seen);
@@ -12969,6 +14146,7 @@ export class Orchestrator {
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
         const tasked = taskNow(this.store, conv, seen, agent);
         taskReadSeq = tasked?.readSeq;
+        taskExpectingReplies = tasked?.expectingReplies ?? [];
         // Its background jobs still running, told each turn: their ends come as messages of their own.
         const jobsRunning = this.jobs.running(conv.id);
         // A skill the user picked for this member, in a message it has not seen: how to use it (the doctor's report
@@ -12987,34 +14165,34 @@ export class Orchestrator {
               : undefined;
         // A fresh session's history past `freshHistoryMaxChars`: its newest messages as they are, a summary of the
         // others (Continue-As-New). They all count as seen, as when sent whole: the session carries the summary on.
+        const isFresh = !state.sessionId;
         const fresh = compactFreshHistory(conv, delta, {
-          fresh: !state.sessionId,
+          fresh: isFresh,
           maxChars: this.settings.limits().freshHistoryMaxChars,
           renderLength: (m) => renderMessage(conv, m).length,
           ...(run.usageQuestionId ? { answering: run.usageQuestionId } : {}),
         });
         if (fresh.omitted) {
-          this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', {
-            agent: agent.name,
-            omitted: fresh.omitted,
-            kept: fresh.kept.length,
-          });
+          compactedEvent = { agent: agent.name, omitted: fresh.omitted, kept: fresh.kept.length };
         }
+        const turnBase: TurnInfo = {
+          ...info,
+          ...recovery,
+          notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
+          ...(handoffs ? { handoffs: handoffs.text } : {}),
+          ...(scheduled ? { schedule: scheduled.text } : {}),
+          ...(tasked?.task !== undefined ? { task: tasked.task } : {}),
+          ...(tasked?.taskMessages ? { taskMessages: tasked.taskMessages } : {}),
+          ...(jobsRunning.length ? { jobs: jobsRunning.map((j) => jobLine(j.part, Date.now())).join('\n') } : {}),
+          ...(skillNote ? { skill: skillNote } : {}),
+        };
         prompt = buildTurnPrompt(
           conv,
           agent,
           fresh.kept,
-          !state.sessionId,
+          isFresh,
           {
-            ...info,
-            ...recovery,
-            notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
-            ...(handoffs ? { handoffs: handoffs.text } : {}),
-            ...(scheduled ? { schedule: scheduled.text } : {}),
-            ...(tasked?.task !== undefined ? { task: tasked.task } : {}),
-            ...(tasked?.taskMessages ? { taskMessages: tasked.taskMessages } : {}),
-            ...(jobsRunning.length ? { jobs: jobsRunning.map((j) => jobLine(j.part, Date.now())).join('\n') } : {}),
-            ...(skillNote ? { skill: skillNote } : {}),
+            ...turnBase,
             ...(fresh.snapshot ? { carryOver: fresh.snapshot } : {}),
           },
           recalled,
@@ -13022,6 +14200,50 @@ export class Orchestrator {
         // Its attachments, decided apart from how its history was cut down (`compactFreshHistory()`).
         files = fresh.files;
         namesAttachments = fresh.namesAttachments;
+        const promptLimit = providerPromptLimit(agent.provider);
+        if (promptLimit && delta.length > 1) {
+          fitPromptForProvider = (suffix: string) => {
+            const full = prompt + suffix;
+            const fullBytes = promptByteLength(full, promptLimit.encoding);
+            const exceeds = fullBytes > promptLimit.maxBytes;
+            if (!shouldCompactForProviderByteLimit(true, exceeds, delta.length > 1)) return full;
+            const shell = buildTurnPrompt(conv, agent, [], isFresh, turnBase, recalled);
+            const sepBytes = promptLimit.encoding === 'json-utf8' ? 2 : 1;
+            // Headroom for outer JSON quotes, `<copied_history>`/`<chat>` wrappers, header length, and answered-cue qualifiers.
+            const fixedBytes =
+              promptByteLength(shell, promptLimit.encoding) +
+              promptContentByteLength(suffix, promptLimit.encoding) +
+              (promptLimit.encoding === 'json-utf8' ? 512 : 384);
+            const compacted = compactHistoryToBytes(conv, delta, {
+              maxBytes: Math.max(0, promptLimit.maxBytes - fixedBytes),
+              renderBytes: (m) => promptContentByteLength(renderMessage(conv, m), promptLimit.encoding) + sepBytes,
+              snapshotBytes: (s) => promptContentByteLength(s, promptLimit.encoding) + sepBytes,
+              fresh: isFresh,
+              ...(run.usageQuestionId ? { answering: run.usageQuestionId } : {}),
+            });
+            if (compacted.omitted <= fresh.omitted) return full;
+            const rebuilt =
+              buildTurnPrompt(
+                conv,
+                agent,
+                compacted.kept,
+                isFresh,
+                { ...turnBase, ...(compacted.snapshot ? { carryOver: compacted.snapshot } : {}) },
+                recalled,
+              ) + suffix;
+            // Never accept a compacted prompt that ended up no smaller than the uncompacted one.
+            if (promptByteLength(rebuilt, promptLimit.encoding) >= fullBytes) return full;
+            files = compacted.files;
+            namesAttachments = compacted.namesAttachments;
+            compactedEvent = {
+              agent: agent.name,
+              omitted: compacted.omitted,
+              kept: compacted.kept.length,
+              reason: 'prompt_byte_limit',
+            };
+            return rebuilt;
+          };
+        }
         given = [
           ...state.seen.filter(
             (k) =>
@@ -13068,7 +14290,7 @@ export class Orchestrator {
       // attempt runs as (a move to another account included); else the account's own; at this run's permission.
       // In a private chat, everything of its own the CLI can leave out is left out (its MCP servers, skills, hooks).
       const { nativeOff, nativeItems, nativeOn } = privacy
-        ? { nativeOff: [...NATIVE_OFF_SUPPORT[agent.provider]], nativeItems: {}, nativeOn: [] }
+        ? { nativeOff: isBuiltinProvider(agent.provider) ? [...NATIVE_OFF_SUPPORT[agent.provider]] : [], nativeItems: {}, nativeOn: [] }
         : agent.id === LEAD_SKILL_AGENT_ID
           ? this.settings.leadSkillNative(agent.provider, account, permission)
           : this.settings.runNative(agent.provider, account, permission);
@@ -13082,7 +14304,7 @@ export class Orchestrator {
       if (!constraints.allowFullAccess && (permission === 'full' || permissionLevel(conv.settings) === 'full')) {
         throw new AgentRunError('Full access is disabled while a sealed domain is configured on this instance', false, undefined, 'other');
       }
-      if (!constraints.allowUnsandboxedCli && (agent.provider === 'cursor' || agent.provider === 'antigravity')) {
+      if (!constraints.allowUnsandboxedCli && agent.provider === 'antigravity') {
         throw new AgentRunError(
           `Unsandboxed CLI "${agent.provider}" is disabled while a sealed domain is configured on this instance`,
           false,
@@ -13116,13 +14338,14 @@ export class Orchestrator {
       const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
       let limits = baseLimits;
       if (agent.provider === 'claude') {
+        const autonomous = this.isAutonomousRun(run);
         const effUsd = effectiveClaudeBudgetUsd(
-          this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
+          this.budgetEntries(conv, { scheduleSourceId: run.unattended, autonomous }),
           baseLimits?.usd,
           spent.costUsd ?? 0,
         );
         if (effUsd === 0) {
-          const hit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+          const hit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous, extra: spent });
           const message = hit ? this.handleBudgetExceeded(conv, hit, run.durableRunId) : t().claudeBudgetReached(baseLimits?.usd ?? 0);
           throw new AgentRunError(message, false);
         }
@@ -13199,9 +14422,9 @@ export class Orchestrator {
             }
           : undefined;
       const turnSignal = AbortSignal.any([run.abort.signal, turnEnd.signal]);
-      const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
-      // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
-      const jobsOn = this.jobsOn(conv, agent);
+      const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice, permission);
+      // The background job tools, with the user's groups, while the tool library has them on and the turn may edit files.
+      const jobsOn = permission !== 'read-only' && this.jobsOn(conv, agent);
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
       const hasPreview = Boolean(this.previews && (this.previews.hasSession(conv.id) || conversationHasPreviewCandidate(conv)));
       const meetingDelta =
@@ -13228,7 +14451,7 @@ export class Orchestrator {
                 cwd,
                 permission,
                 lang: currentLang(),
-                unattended: Boolean(run.refuseApprovals),
+                unattended: unattendedRun,
                 ...(requestApproval ? { ask: requestApproval } : {}),
                 ...(handoverCard ? { handoverCard } : {}),
                 toOutbox,
@@ -13244,11 +14467,15 @@ export class Orchestrator {
                         agent,
                         msg,
                         { cwd, addDirs },
-                        { unattended: Boolean(run.refuseApprovals), ...(run.unattended ? { automation: run.unattended } : {}) },
+                        {
+                          unattended: Boolean(run.refuseApprovals),
+                          ...(run.unattended ? { automation: run.unattended } : {}),
+                        },
                         () => {
                           textOpen = false;
                         },
                         turnSignal,
+                        permission,
                       ),
                     }
                   : {}),
@@ -13280,15 +14507,21 @@ export class Orchestrator {
         // then, its CLI started or not, gives the session nothing.
         state.seen = given;
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id), `${conv.id}\0${agent.id}`);
+        const promptSuffix = (inputs?.prompt ?? '') + (meetingDelta?.block ?? '');
+        const turnPrompt = fitPromptForProvider ? fitPromptForProvider(promptSuffix) : prompt + promptSuffix;
+        if (compactedEvent) this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', compactedEvent);
         const heartbeat = activeHeartbeat;
+        const effort = await this.effortFor(agent.provider, model, effortChoice, account);
+        const attemptEnv = this.settings.env(agent.provider, account);
+        activeMediaContext = { cwd, addDirs, env: attemptEnv };
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         // egress: a member's turn, through the member gate above (`assertDestination()`, kind 'member').
         const result = await withOutputActivity(
           () => heartbeat.alive(),
           () =>
-            runners[agent.provider].run({
+            agentRunner.run({
               bin: this.settings.bin(agent.provider),
-              env: this.settings.env(agent.provider, account),
+              env: attemptEnv,
               backends: privacy
                 ? privateBackends(this.settings.backendsFor(agent.provider), model)
                 : this.settings.backendsFor(agent.provider),
@@ -13296,7 +14529,7 @@ export class Orchestrator {
               nativeItems,
               nativeOn,
               sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-              prompt: prompt + (inputs?.prompt ?? '') + (meetingDelta?.block ?? ''),
+              prompt: turnPrompt,
               systemPrompt: buildBriefing(
                 conv,
                 agent,
@@ -13315,6 +14548,7 @@ export class Orchestrator {
                 Boolean(run.refuseApprovals),
                 this.trackingSource(run)?.schedule,
                 this.settings.limits().checkAutoFixes,
+                { permission, unattended: unattendedRun },
               ),
               sessionId: state.sessionId,
               cwd,
@@ -13326,7 +14560,7 @@ export class Orchestrator {
               stateKey: stateKeys.member(conv.id, agent.id),
               freshState,
               model,
-              effort: effortChoice?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined,
+              effort,
               ...(limits ? { limits } : {}),
               signal: attemptSignal,
               onEvent,
@@ -13451,8 +14685,7 @@ export class Orchestrator {
       }
       modelChoice = next.model;
       const nextCatalog = next.account === from.account ? catalog : await this.catalogOf(agent.provider, next.account);
-      const efforts = nextCatalog?.models.find((m) => m.id === next.model)?.efforts ?? nextCatalog?.efforts ?? [];
-      if (effortChoice && efforts.length && !efforts.includes(effortChoice)) effortChoice = undefined;
+      if (effortChoice && !isEffortAllowed(nextCatalog, next.model, effortChoice, agent.provider)) effortChoice = undefined;
       if (from.account === ownAccount) ownModel ??= from;
       const key = JSON.stringify([conv.id, agent.id]);
       if (next.account === ownAccount || !ownModel) this.movedAway.delete(key);
@@ -13504,7 +14737,8 @@ export class Orchestrator {
       for (;;) {
         // Before any retry / switch attempt, re-check hierarchical budget including in-turn spend so retries never bypass soft caps.
         if (retries > 0 || switches > 0 || fresh) {
-          const retryHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+          const autonomous = this.isAutonomousRun(run);
+          const retryHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous, extra: spent });
           if (retryHit) {
             const msgText = this.handleBudgetExceeded(conv, retryHit, run.durableRunId);
             throw new AgentRunError(msgText, false);
@@ -13512,7 +14746,7 @@ export class Orchestrator {
           if (agent.provider === 'claude') {
             const agentUsd = (agentLimitsFor('claude', agent.limits) ?? this.settings.defaultLimits('claude', account))?.usd;
             const effUsd = effectiveClaudeBudgetUsd(
-              this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
+              this.budgetEntries(conv, { scheduleSourceId: run.unattended, autonomous }),
               agentUsd,
               spent.costUsd ?? 0,
             );
@@ -13634,33 +14868,40 @@ export class Orchestrator {
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
       // then its share with the project's folder. A block not sent or applied is asked for again below. Sending from
       // here until its wake is settled: what it sends is read by no task until then (`doneSending()`).
+      const turnProvenance = {
+        permission,
+        ...(unattendedRun ? { unattended: run.unattended ?? conv.id } : {}),
+        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+      };
       sending = this.store.holdSending(conv.id);
-      const task = await this.takeTask(conv, msg, agent, true);
+      const task = await this.takeTask(conv, msg, agent, true, 0, turnProvenance);
       // From here on, what its blocks owe is settled once, however the turn ends (`owed`).
       owed = { wake: true, undone: task.undone, from: msg.parts.length };
       // When previewApp checks are enabled and this reply shares with the project, record its file changes first
       // so `checkBeforeShare()` evaluates `previewOutcome()` on the reply's new/changed app before sharing.
       if (task.shares.length && conv.settings.checks?.previewApp) await recordChanges();
-      const shared = await this.shareFromReply(conv, msg, agent, task.shares, run.abort.signal);
+      const shared = await this.shareFromReply(conv, msg, agent, task.shares, run.abort.signal, turnProvenance);
       // Its blocks not sent or applied: its own, and a share that did not reach the project's folder.
       const first = [...task.undone, ...undoneOf(shared ? [shared] : [])];
+      const missingReplies = this.missingTaskReplies(conv, msg, agent, taskExpectingReplies, info.mode);
       const shares = sharesWithProject(this.store, conv, agent);
       owed.undone = first;
       // Its share done, the chats it sent messages to by name take them up: once the blocks it is asked to write again
       // are in too, when it is (below), so that none starts on part of what it was sent.
+      const automationHandoff = unattendedRun && !run.watchedJobWake;
       const asksBlocks = asksAgain({
         stopped: run.abort.signal.aborted,
         session: Boolean(state.sessionId),
-        unattended: Boolean(run.unattended),
+        unattended: automationHandoff,
         cardGaps: false,
-        undone: first.length > 0,
+        undone: first.length > 0 || missingReplies.length > 0,
       });
       // Owed until it starts, never twice: a wake that throws is not tried again.
       owed.wake = !wakesBefore(asksBlocks);
       if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, sending, true);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does: never acted on from a card
-      // an automation's run wrote, whichever of the reply's runs wrote it (`handoffCardBlock()`).
-      const handoffRun = { automation: Boolean(run.unattended) };
+      // an unattended/autonomous run wrote (except a user-watched job wake), whichever of the reply's runs wrote it (`handoffCardBlock()`).
+      const handoffRun = { automation: automationHandoff };
       const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
       const tracked = this.trackingSource(run);
@@ -13683,16 +14924,20 @@ export class Orchestrator {
       await recordChanges();
       const worktrees = run.ws.isolated ? wts : undefined;
       let { gaps, scripts } = await this.replyGaps(conv, msg, { worktrees });
-      const cardGaps = run.unattended ? [] : gaps;
+      const cardGaps = automationHandoff ? [] : gaps;
       let askedAgain = asksAgain({
         stopped: run.abort.signal.aborted,
         session: Boolean(state.sessionId),
-        unattended: Boolean(run.unattended),
+        unattended: automationHandoff,
         cardGaps: cardGaps.length > 0,
-        undone: first.length > 0,
+        undone: first.length > 0 || missingReplies.length > 0,
       });
       if (askedAgain) {
-        const repairHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+        const repairHit = this.checkBudgetHit(conv, {
+          scheduleSourceId: run.unattended,
+          autonomous: this.isAutonomousRun(run),
+          extra: spent,
+        });
         if (repairHit) {
           this.handleBudgetExceeded(conv, repairHit, run.durableRunId);
           askedAgain = false;
@@ -13710,6 +14955,16 @@ export class Orchestrator {
           ? { type: 'notice', text: t().taskUndoneAsked(agent.name, first.length) }
           : undefined;
         if (askingBlocks) msg.parts.push(askingBlocks);
+        const askingReplies: Extract<MessagePart, { type: 'notice' }> | undefined = missingReplies.length
+          ? {
+              type: 'notice',
+              text: t().taskReplyAsked(
+                agent.name,
+                missingReplies.map((r) => r.title),
+              ),
+            }
+          : undefined;
+        if (askingReplies) msg.parts.push(askingReplies);
         // The lines of what that run writes follow the reply's own on its card (`outstandingBlocks()`).
         const card = msg.parts.find((p) => p.type === 'task');
         if (card?.type === 'task') card.againFrom = card.actions.length;
@@ -13721,7 +14976,7 @@ export class Orchestrator {
         saveReply(true);
         let failed = false;
         try {
-          await attempt(false, replyRepairPrompt(cardGaps, first, { shares }));
+          await attempt(false, replyRepairPrompt(cardGaps, first, { shares, missingReplies }));
         } catch (err) {
           // Stopped, or its CLI failed: the reply stands as it was, what that run wrote of the hand-off
           // and steps blocks taken out unacted (as from a reply that failed), what it spent added, and
@@ -13735,13 +14990,15 @@ export class Orchestrator {
         this.takeMemory(conv, msg, agent);
         takeSchedule(msg, Boolean(this.privacy.of(conv.id)));
         // Only the blocks that run wrote: those of the reply before it were taken, and its strays stay in its text.
-        const repairTask = await this.takeTask(conv, msg, agent, !failed, from);
+        const repairTask = await this.takeTask(conv, msg, agent, !failed, from, turnProvenance);
         owed = {
           wake: wakesAfter(asksBlocks, true, repaired),
           undone: stillUndone(true, repaired, first, repairTask.undone),
           from: msg.parts.length,
         };
-        const sharedAgain = repaired ? await this.shareFromReply(conv, msg, agent, repairTask.shares, run.abort.signal) : undefined;
+        const sharedAgain = repaired
+          ? await this.shareFromReply(conv, msg, agent, repairTask.shares, run.abort.signal, turnProvenance)
+          : undefined;
         undoneAgain = [...repairTask.undone, ...undoneOf(sharedAgain ? [sharedAgain] : [])];
         owed.undone = stillUndone(true, repaired, first, undoneAgain);
         if (!failed) {
@@ -13786,6 +15043,13 @@ export class Orchestrator {
           if (mentions.length && mentions.length === first.length) msg.parts.splice(msg.parts.indexOf(askingBlocks), 1);
           else if (mentions.length) askingBlocks.text = t().taskUndoneAsked(agent.name, first.length - mentions.length);
         }
+        if (askingReplies && passedAlone) {
+          msg.parts.splice(msg.parts.indexOf(askingReplies), 1);
+          const group = this.store.taskGroupOf(conv.id);
+          if (group) {
+            for (const r of missingReplies) this.store.resolveExpectReplies(group.id, r.threadId, conv.id);
+          }
+        }
       }
       // The chats its messages name take them up, once: those it was asked to write again are in by now. A run that
       // asked for cards alone wakes them again for what it sent then. The project blocks still not sent or applied: said
@@ -13799,6 +15063,12 @@ export class Orchestrator {
       owed = { wake: false, undone: [], from: msg.parts.length };
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
       if (asks) msg.asked = true;
+      finalizeGeneratedMedia(msg, generatedMedia, [
+        ...new Set([
+          ...(activeMediaContext ? [activeMediaContext.cwd, ...(activeMediaContext.addDirs ?? [])] : []),
+          ...mediaRoots(conv, msg, (id) => this.store.get(id)),
+        ]),
+      ]);
       const text = textOf(msg);
       // A reply that only reported on the goal, only asked to send something, only gave steps or only wrote to its
       // task group said something.
@@ -13880,6 +15150,12 @@ export class Orchestrator {
         if (text.trim()) part.text = text;
         else msg.parts.splice(i, 1);
       }
+      finalizeGeneratedMedia(msg, generatedMedia, [
+        ...new Set([
+          ...(activeMediaContext ? [activeMediaContext.cwd, ...(activeMediaContext.addDirs ?? [])] : []),
+          ...mediaRoots(conv, msg, (id) => this.store.get(id)),
+        ]),
+      ]);
       for (const p of msg.parts) if (p.type === 'tool' && p.status === 'running') p.status = 'error';
     } finally {
       // Never left sending, however the turn ended: what it held goes out (`doneSending()`).
@@ -13977,31 +15253,115 @@ export class Orchestrator {
     return { root, base: before.commit, head: after.commit, files, isolated: false };
   }
 
-  /** Budget scope entries for `conv` in hierarchical order: Conversation -> Project -> Schedule. */
+  /** Whether a running run is autonomous for rolling-24h budget safety-net & spend attribution (`isAutonomousBudgetRun()`). */
+  private isAutonomousRun(run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>): boolean {
+    return isAutonomousBudgetRun(run);
+  }
+
+  /**
+   * Whether a running run is enforced as unattended (permission clamp below `'full'`, Approve-for-me disabled,
+   * `conv.allowRules` ignored, sandboxed hooks/checks, gateway `act` / browser gating, unattended provenance).
+   * Interactive teammate cross-thread project wakes (`projectWake` without `unattended`/`refuseApprovals`/`autoFix`)
+   * stay budget-bounded via `isAutonomousRun()` without silently downgrading `'full'` to `'edit'`.
+   */
+  private isUnattendedRun(run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>): boolean {
+    return isUnattendedRun(run);
+  }
+
+  /** Unattended provenance to propagate when an unattended run finishes and releases dependent project openings. */
+  private unattendedProvenance(
+    conv: Conversation,
+    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>,
+  ): { unattended: string; refuseApprovals?: boolean } | undefined {
+    if (!this.isUnattendedRun(run)) return undefined;
+    return {
+      unattended: run.unattended ?? conv.id,
+      ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+    };
+  }
+
+  /**
+   * Explicit budget scope entries for `conv` in hierarchical order: Conversation -> Project -> Schedule.
+   * Always includes `conv.budget` (and for `newChat` runs, the source conversation's and source
+   * project's budgets as well, whose usage includes all `newChat` runs spawned by their schedules).
+   * When `opts.autonomous` is true, ALSO appends the rolling-24h autonomous safety net entry
+   * (`autonomousSafetyNetEntry()`) regardless of whether explicit scopes are configured, so a large
+   * explicit cap can NEVER displace or bypass the autonomous safety net.
+   */
   private budgetEntries(
     conv: Conversation,
     opts: {
       scheduleSourceId?: string;
-      includeConv?: boolean;
+      autonomous?: boolean;
       extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+      now?: number;
     } = {},
   ): BudgetScopeEntry[] {
     const entries: BudgetScopeEntry[] = [];
     const applyExtra = (u: BudgetUsage) => (opts.extra ? addBudgetUsage(u, opts.extra) : u);
-    if (opts.includeConv !== false && conv.budget) {
+    const source = opts.scheduleSourceId ? (opts.scheduleSourceId === conv.id ? conv : this.store.get(opts.scheduleSourceId)) : undefined;
+    if (conv.budget) {
       entries.push({ scope: 'conversation', limit: conv.budget, usage: applyExtra(this.store.conversationUsage(conv.id)) });
+    }
+    if (source && source.id !== conv.id && source.budget) {
+      entries.push({ scope: 'conversation', limit: source.budget, usage: applyExtra(this.store.conversationUsage(source.id)) });
     }
     const group = this.store.taskGroupOf(conv.id);
     if (group?.task?.budget) {
       entries.push({ scope: 'project', limit: group.task.budget, usage: applyExtra(this.store.projectUsage(group.id)) });
     }
-    if (opts.scheduleSourceId) {
-      const source = opts.scheduleSourceId === conv.id ? conv : this.store.get(opts.scheduleSourceId);
-      if (source?.schedule?.budget && source.schedule.id) {
-        entries.push({ scope: 'schedule', limit: source.schedule.budget, usage: applyExtra(this.store.scheduleUsage(source.schedule.id)) });
+    if (source && source.id !== conv.id) {
+      const sourceGroup = this.store.taskGroupOf(source.id);
+      if (sourceGroup?.task?.budget && sourceGroup.id !== group?.id) {
+        entries.push({ scope: 'project', limit: sourceGroup.task.budget, usage: applyExtra(this.store.projectUsage(sourceGroup.id)) });
       }
     }
+    if (source?.schedule?.budget && source.schedule.id) {
+      entries.push({ scope: 'schedule', limit: source.schedule.budget, usage: applyExtra(this.store.scheduleUsage(source.schedule.id)) });
+    }
+    if (opts.autonomous) {
+      entries.push(this.autonomousSafetyNetEntry(conv, opts));
+    }
     return entries;
+  }
+
+  /** Rolling-24h autonomous-only safety net scope entry (`AUTONOMOUS_BUDGET_WINDOW_MS`). */
+  private autonomousSafetyNetEntry(
+    conv: Conversation,
+    opts: {
+      scheduleSourceId?: string;
+      extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+      now?: number;
+    } = {},
+  ): BudgetScopeEntry {
+    const applyExtra = (u: BudgetUsage) => (opts.extra ? addBudgetUsage(u, opts.extra) : u);
+    const source = opts.scheduleSourceId ? (opts.scheduleSourceId === conv.id ? conv : this.store.get(opts.scheduleSourceId)) : undefined;
+    const sinceMs = (opts.now ?? this.clock()) - AUTONOMOUS_BUDGET_WINDOW_MS;
+    const fallback = this.autonomousFallbackBudget();
+    if (source?.schedule?.id) {
+      return {
+        scope: 'schedule',
+        limit: fallback,
+        usage: applyExtra(this.store.autonomousUsage(conv.id, sinceMs, source.schedule.id)),
+        safetyNet: true,
+      };
+    }
+    return {
+      scope: 'conversation',
+      limit: fallback,
+      usage: applyExtra(this.store.autonomousUsage(conv.id, sinceMs)),
+      safetyNet: true,
+    };
+  }
+
+  /** Effective rolling-24h safety budget for autonomous runs (always enforced alongside explicit caps). */
+  private autonomousFallbackBudget(): BudgetLimit {
+    const { autonomousBudgetUsd, autonomousBudgetTokens } = this.settings.limits();
+    return {
+      maxCostUsd: autonomousBudgetUsd ?? DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd,
+      maxTokens: autonomousBudgetTokens ?? DEFAULT_AUTONOMOUS_BUDGET.maxTokens,
+      maxUnmeteredTurns: DEFAULT_AUTONOMOUS_BUDGET.maxUnmeteredTurns,
+    };
   }
 
   /** Resolve the owning schedule conversation ID for `conv` (its own schedule, or the schedule that spawned it via `newChat`). */
@@ -14014,23 +15374,102 @@ export class Orchestrator {
     return undefined;
   }
 
-  /** Whether `conv` currently sits under any configured Conversation / Project / Schedule soft budget. */
+  /** Whether `conv` currently sits under any configured Conversation / Project / Schedule soft budget (or an active autonomous fallback hand-back). */
   private hasBudgetScope(conv: Conversation, scheduleSourceId?: string): boolean {
+    if (handBackReason(conv.messages) === 'budget') return true;
     if (conv.budget || conv.schedule?.budget || this.store.taskGroupOf(conv.id)?.task?.budget) return true;
     const sourceId = scheduleSourceId ?? this.scheduleSourceFor(conv);
-    return Boolean(sourceId && this.store.get(sourceId)?.schedule?.budget);
+    if (!sourceId) return false;
+    const source = sourceId === conv.id ? conv : this.store.get(sourceId);
+    if (!source) return false;
+    return Boolean(source.schedule?.budget || source.budget || this.store.taskGroupOf(source.id)?.task?.budget);
   }
 
-  /** Live budget status across any configured Conversation / Project / Schedule caps for client display. */
+  /** Live budget status across any configured Conversation / Project / Schedule caps (plus active autonomous fallback when hit) for client display. */
   budgetStatusesFor(conv: Conversation): BudgetStatus[] {
-    return budgetStatuses(this.budgetEntries(conv, { scheduleSourceId: this.scheduleSourceFor(conv) }));
+    return budgetStatuses(
+      this.budgetEntries(conv, {
+        scheduleSourceId: this.scheduleSourceFor(conv),
+        autonomous: handBackReason(conv.messages) === 'budget',
+      }),
+    );
+  }
+
+  /** Clear `'health'` or `'idle'` hand-backs when the user explicitly re-enables the schedule. */
+  clearScheduleOperationalHandBacks(conv: Conversation): void {
+    const reason = handBackReason(conv.messages);
+    if (reason === 'health' || reason === 'idle') this.settleHandBack(conv, reason);
+  }
+
+  /** Hand back the conversation when an automation trips the consecutive-failure health gate (A1). */
+  handBackScheduleHealth(conv: Conversation, failures: number): void {
+    const message = t().scheduleHealthPaused(failures);
+    if (handBackReason(conv.messages) !== 'health') {
+      this.handBack(conv, 'health', message);
+      this.emitStatus(conv.id);
+    }
+    this.emitConversation(conv);
+  }
+
+  /**
+   * Update an automation's consecutive-failure health counter (A1) when its actual team run completes.
+   * - Succeeded run resets `consecutiveFailures` to 0.
+   * - Failed run (threw or every reply failed) increments `consecutiveFailures` and trips the health gate
+   *   at `SCHEDULE_LIMITS.maxConsecutiveFailures`, disabling the schedule and handing the chat back.
+   */
+  private recordScheduleRunHealth(sourceId: string, succeeded: boolean): void {
+    const source = this.store.get(sourceId);
+    const s = source?.schedule;
+    if (!source || !s || this.deleting.has(source.id)) return;
+    const prev = s.consecutiveFailures ?? 0;
+    if (succeeded) {
+      if (!prev) return;
+      const { consecutiveFailures: _cf, ...rest } = s;
+      source.schedule = rest;
+      this.store.saveSchedule(source);
+      this.emitConversation(source);
+      return;
+    }
+    const health = nextScheduleHealth(prev, 'failed');
+    const { consecutiveFailures: _cf, nextRunAt: _next, ...rest } = s;
+    source.schedule = {
+      ...rest,
+      enabled: health.tripHealthGate ? false : rest.enabled,
+      ...(!health.tripHealthGate && _next !== undefined ? { nextRunAt: _next } : {}),
+      consecutiveFailures: health.consecutiveFailures,
+    };
+    this.store.saveSchedule(source);
+    if (health.tripHealthGate) {
+      withLang(s.lang, () => this.handBackScheduleHealth(source, health.consecutiveFailures));
+    } else {
+      this.emitConversation(source);
+    }
   }
 
   /** Clear a `'budget'` hand-back once the user raised or removed the cap so the conversation is under budget again. */
   clearBudgetHandBack(conv: Conversation): void {
     if (handBackReason(conv.messages) !== 'budget') return;
-    if (this.checkBudgetHit(conv, { scheduleSourceId: this.scheduleSourceFor(conv) })) return;
+    const scheduleSourceId = this.scheduleSourceFor(conv);
+    const lastUser = conv.messages.findLast((m) => m.author.kind === 'user');
+    const lastAgent = conv.messages.findLast((m) => m.author.kind === 'agent');
+    const autonomous = Boolean(
+      conv.schedule ||
+      scheduleSourceId ||
+      lastAgent?.autonomous ||
+      (lastUser && relayMade(lastUser) && lastUser.openingSource !== 'project'),
+    );
+    if (this.checkBudgetHit(conv, { scheduleSourceId, autonomous })) return;
     this.settleHandBack(conv, 'budget');
+  }
+
+  /** Clear `'budget'` hand-backs on any conversations now under the updated autonomous safety budget limits. */
+  clearAutonomousBudgetHandBacks(): void {
+    for (const summary of this.store.list(() => false)) {
+      const conv = this.store.get(summary.id);
+      if (!conv || handBackReason(conv.messages) !== 'budget') continue;
+      this.clearBudgetHandBack(conv);
+      this.emitConversation(conv);
+    }
   }
 
   /** Clear `'budget'` hand-backs and refresh live statuses on a schedule's conversation and any `newChat` conversations it spawned. */
@@ -14062,13 +15501,14 @@ export class Orchestrator {
     }
   }
 
-  /** Evaluate Conversation -> Project -> Schedule budgets before starting or continuing a run, turn, or retry. */
+  /** Evaluate Conversation -> Project -> Schedule budgets (plus rolling-24h autonomous safety net) before starting or continuing a run, turn, or retry. */
   private checkBudgetHit(
     conv: Conversation,
     opts: {
       scheduleSourceId?: string;
-      includeConv?: boolean;
+      autonomous?: boolean;
       extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+      now?: number;
     } = {},
   ): BudgetCheckHit | undefined {
     return checkBudgetHierarchy(this.budgetEntries(conv, opts));
@@ -14222,24 +15662,148 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: userMsg });
     this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: agentMsg });
 
-    const abort = new AbortController();
-    const runKey = this.sideFollowUpKey(conv.id, thread.id);
-    const done = this.runSideFollowUpTurn({
-      conv,
-      reply,
-      agent: target.agent,
-      thread,
+    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq });
+    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+  }
+
+  /**
+   * Edits a user question in a private side follow-up thread and asks again from there: the question
+   * and everything after it in that side thread are replaced, its CLI session is reset (sessions cannot
+   * be rewound), any kept attachments stay attached, and the new turn runs strictly read-only.
+   */
+  async resendSideFollowUp(
+    convId: string,
+    threadId: string,
+    sideMessageId: string,
+    rawText: string,
+  ): Promise<{ threadId: string; userMessageId: string; agentMessageId: string }> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const convDeleted = this.deleting.has(convId);
+    const conv = convDeleted ? undefined : this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+
+    const thread = conv.sideFollowUps?.find((th) => th.id === threadId);
+    if (!thread) throw new HttpError(404, t().sideFollowUpNotFound);
+    const index = thread.messages.findIndex((m) => m.id === sideMessageId);
+    const targetMsg = index >= 0 ? thread.messages[index] : undefined;
+    if (!targetMsg || targetMsg.role !== 'user') throw new HttpError(404, t().messageNotFound);
+
+    const question = rawText.trim();
+    const keptFiles = targetMsg.attachments ?? [];
+    if (!question && !keptFiles.length) throw new HttpError(400, t().sideFollowUpEmpty);
+    if (question.length > SIDE_FOLLOW_UP_QUESTION_MAX) throw new HttpError(400, t().sideFollowUpTooLong(SIDE_FOLLOW_UP_QUESTION_MAX));
+
+    const threadBusy = this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, thread.id));
+    const budgetHit = this.checkBudgetHit(conv);
+    const at = conv.messages.findIndex((m) => m.id === thread.messageId);
+    const reply = at >= 0 ? conv.messages[at] : undefined;
+    const target = sideFollowUpTarget(conv, thread.messageId, this.leadSkillMember());
+    const validQuote = thread.kind === 'selection' ? isValidSideFollowUpQuote(thread.quote) : true;
+
+    const allowed = sideFollowUpMayStart({
+      replyExists: Boolean(reply),
+      isAgentReply: reply?.author.kind === 'agent',
+      isDone: reply?.status === 'done',
+      isPassed: Boolean(reply?.passed),
+      hasReplyText: Boolean(target?.text),
+      afterCutoff: at > topicCutoff(conv),
+      memberPresent: Boolean(target?.agent),
+      hasQuestion: question.length > 0 || keptFiles.length > 0,
+      isSelection: thread.kind === 'selection',
+      hasValidQuote: validQuote,
+      threadBusy,
+      convDeleted,
+      budgetExceeded: Boolean(budgetHit),
+    });
+
+    if (budgetHit) throw new HttpError(409, t().budgetReached(budgetHit), BUDGET_EXCEEDED);
+    if (threadBusy) throw new HttpError(409, t().sideFollowUpBusy);
+    if (!allowed || !reply || !target) throw new HttpError(409, t().sideFollowUpUnavailable);
+
+    const now = this.clock();
+    const userMsg: SideFollowUpMessage = {
+      id: randomUUID(),
+      threadId: thread.id,
+      role: 'user',
+      text: question,
+      ...(keptFiles.length ? { attachments: keptFiles } : {}),
+      createdAt: now,
+      status: 'done',
+    };
+    const agentMsg: SideFollowUpMessage = {
+      id: randomUUID(),
+      threadId: thread.id,
+      role: 'agent',
+      text: '',
+      createdAt: now + 1,
+      status: 'streaming',
+    };
+
+    const replaced = this.store.replaceSideFollowUpFrom(
+      conv.id,
+      thread.id,
+      index,
       userMsg,
       agentMsg,
-      agentSeq,
-      abort,
-    })
+      target.agent.name,
+      target.agent.provider,
+      now + 1,
+    );
+    if (!replaced) throw new HttpError(404, t().sideFollowUpNotFound);
+
+    const dropped = thread.messages.splice(index);
+    thread.messages.push(userMsg, agentMsg);
+    thread.agentName = target.agent.name;
+    thread.provider = target.agent.provider;
+    thread.updatedAt = now + 1;
+
+    const keptIds = new Set(keptFiles.map((f) => f.id));
+    const dropFiles = dropped.flatMap((m) => (m.attachments ?? []).filter((f) => !keptIds.has(f.id)));
+    if (dropFiles.length) removeSideAttachments(conv.id, thread.id, dropFiles);
+    const keptGenerated = new Set<string>();
+    for (const m of thread.messages) {
+      if (m.role !== 'agent' || !m.text) continue;
+      for (const hit of m.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) keptGenerated.add(hit[0]);
+    }
+    const dropGenerated = new Set<string>();
+    for (const m of dropped) {
+      if (m.role !== 'agent' || !m.text) continue;
+      for (const hit of m.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) {
+        if (!keptGenerated.has(hit[0])) dropGenerated.add(hit[0]);
+      }
+    }
+    if (dropGenerated.size) removeSideGeneratedMedia(conv.id, thread.id, dropGenerated);
+
+    this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
+    if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
+
+    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq: index + 1 });
+    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+  }
+
+  private startSideFollowUpTurn(args: {
+    conv: Conversation;
+    reply: ChatMessage;
+    agent: AgentConfig;
+    thread: SideFollowUpThread;
+    userMsg: SideFollowUpMessage;
+    agentMsg: SideFollowUpMessage;
+    agentSeq: number;
+  }): void {
+    const abort = new AbortController();
+    const runKey = this.sideFollowUpKey(args.conv.id, args.thread.id);
+    const done = this.runSideFollowUpTurn({ ...args, abort })
       .catch(() => undefined)
       .finally(() => {
         if (this.sideFollowUpRuns.get(runKey)?.abort === abort) this.sideFollowUpRuns.delete(runKey);
       });
-    this.sideFollowUpRuns.set(runKey, { convId: conv.id, threadId: thread.id, messageId: reply.id, abort, done });
-    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+    this.sideFollowUpRuns.set(runKey, {
+      convId: args.conv.id,
+      threadId: args.thread.id,
+      messageId: args.reply.id,
+      abort,
+      done,
+    });
   }
 
   /** Stops an in-flight private side follow-up turn on one thread. */
@@ -14272,10 +15836,20 @@ export class Orchestrator {
     const started = this.clock();
     const privacy = this.privacy.of(conv.id);
     const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
+    const sideRunner = runnerFor(agent.provider, this.settings.customAcp);
+    if (!sideRunner) {
+      agentMsg.status = 'error';
+      agentMsg.error = t().unknownProvider(agent.provider);
+      agentMsg.meta = { durationMs: this.clock() - started };
+      thread.updatedAt = this.clock();
+      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
+      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+      return;
+    }
     const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
     const account = agent.account ?? '';
-    const model = agent.model?.trim() || this.settings.defaultModel(agent.provider, account) || undefined;
-    const effort = agent.effort?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined;
+    const model = await this.modelFor(agent.provider, agent.model, account);
+    const effort = await this.effortFor(agent.provider, model, agent.effort, account);
     const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
     let limits = baseLimits;
     if (agent.provider === 'claude') {
@@ -14283,22 +15857,46 @@ export class Orchestrator {
       if (effUsd !== undefined && effUsd > 0) limits = { ...(baseLimits ?? {}), usd: effUsd };
     }
     const { nativeOff, nativeItems } = privacy
-      ? { nativeOff: [...NATIVE_OFF_SUPPORT[agent.provider]], nativeItems: {} }
+      ? { nativeOff: isBuiltinProvider(agent.provider) ? [...NATIVE_OFF_SUPPORT[agent.provider]] : [], nativeItems: {} }
       : agent.id === LEAD_SKILL_AGENT_ID
         ? this.settings.leadSkillNative(agent.provider, account, permission)
         : this.settings.runNative(agent.provider, account, permission);
     const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
     const systemPrompt = buildSideFollowUpBriefing(agent);
     const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
+    const siblingSideDirs: string[] = [];
+    if (process.platform !== 'win32') {
+      const sideRoot = sideAttachmentsRoot(conv.id);
+      try {
+        for (const entry of readdirSync(sideRoot)) {
+          if (entry === thread.id) continue;
+          siblingSideDirs.push(join(sideRoot, entry));
+        }
+      } catch {
+        /* no side attachments root on disk yet */
+      }
+    }
     const protectedPaths = [
       ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(
         privacy ? { privateProject: this.store.groupOf(conv.id) ?? undefined } : {},
       ),
       ...(denial?.paths ?? []),
+      ...siblingSideDirs,
     ];
     const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
     const timeoutMs = this.settings.limits().turnTimeoutMinutes * 60_000;
     const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
+    const sideDir = sideAttachmentsDir(conv.id, thread.id);
+    const generatedMedia: SavedGeneratedMedia[] = [];
+    const cleanupGeneratedMedia = () => {
+      if (!generatedMedia.length) return;
+      removeSideGeneratedMedia(
+        conv.id,
+        thread.id,
+        generatedMedia.map((item) => item.filename),
+      );
+      generatedMedia.length = 0;
+    };
 
     let policyRefused = false;
     const invoke = async (sessionId: string | undefined): Promise<RunResult> => {
@@ -14308,7 +15906,7 @@ export class Orchestrator {
         policyRefused = true;
         throw new AgentRunError('Full access is disabled while a sealed domain is configured on this instance', false, undefined, 'other');
       }
-      if (!constraints.allowUnsandboxedCli && (agent.provider === 'cursor' || agent.provider === 'antigravity')) {
+      if (!constraints.allowUnsandboxedCli && agent.provider === 'antigravity') {
         policyRefused = true;
         throw new AgentRunError(
           `Unsandboxed CLI "${agent.provider}" is disabled while a sealed domain is configured on this instance`,
@@ -14340,6 +15938,8 @@ export class Orchestrator {
       }
       const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now: this.clock });
       const attemptSignal = AbortSignal.any([abort.signal, heartbeat.signal]);
+      const attemptEnv = this.settings.env(agent.provider, account);
+      let activeSessionId = sessionId;
       const prompt = buildSideFollowUpPrompt({
         conv,
         reply,
@@ -14355,10 +15955,24 @@ export class Orchestrator {
         heartbeat.alive();
         if (!threadAlive()) return;
         if (e.type === 'session' && e.sessionId) {
+          activeSessionId = e.sessionId;
           this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
         } else if (e.type === 'text' && e.text) {
           agentMsg.text += e.text;
           this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
+        } else if (e.type === 'media') {
+          const saved = persistGeneratedMedia(e, {
+            dir: sideDir,
+            allowedPathRoots: allowedGeneratedMediaRoots({
+              provider: agent.provider,
+              cwd: conv.settings.cwd,
+              addDirs: conv.settings.extraCwds,
+              env: attemptEnv,
+              sessionId: activeSessionId,
+            }),
+            alreadySavedCount: generatedMedia.length,
+          });
+          if (saved) generatedMedia.push(saved);
         }
       };
       try {
@@ -14366,9 +15980,9 @@ export class Orchestrator {
         return await withOutputActivity(
           () => heartbeat.alive(),
           () =>
-            runners[agent.provider].run({
+            sideRunner.run({
               bin: this.settings.bin(agent.provider),
-              env: this.settings.env(agent.provider, account),
+              env: attemptEnv,
               backends: privacy
                 ? privateBackends(this.settings.backendsFor(agent.provider), model)
                 : this.settings.backendsFor(agent.provider),
@@ -14389,7 +16003,7 @@ export class Orchestrator {
               signal: attemptSignal,
               onEvent,
               ...(userImages.length ? { images: userImages } : {}),
-              ...(hasSideAttachments ? { attachmentsDir: sideAttachmentsDir(conv.id, thread.id) } : {}),
+              ...(hasSideAttachments ? { attachmentsDir: sideDir } : {}),
               protectedPaths,
               ...(privacy ? { privateRun: true } : {}),
             }),
@@ -14405,15 +16019,20 @@ export class Orchestrator {
         result = await invoke(prevSessionId);
       } catch (err) {
         // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
-        if (prevSessionId && !policyRefused && !abort.signal.aborted && !agentMsg.text && threadAlive()) {
+        if (prevSessionId && !policyRefused && !abort.signal.aborted && !agentMsg.text && !generatedMedia.length && threadAlive()) {
+          cleanupGeneratedMedia();
           this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
           result = await invoke(undefined);
         } else {
           throw err;
         }
       }
-      if (!threadAlive()) return;
+      if (!threadAlive()) {
+        cleanupGeneratedMedia();
+        return;
+      }
       if (result.sessionId) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
+      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
       agentMsg.status = 'done';
       agentMsg.meta = {
         durationMs: this.clock() - started,
@@ -14426,7 +16045,11 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
       if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
     } catch (err) {
-      if (!threadAlive()) return;
+      if (!threadAlive()) {
+        cleanupGeneratedMedia();
+        return;
+      }
+      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
       if (abort.signal.aborted) {
         agentMsg.status = 'aborted';
       } else {
@@ -14489,7 +16112,12 @@ export class Orchestrator {
    * a project's wake by another task's member waits (`wakeThread()`). The user's own messages, and their
    * automation's, go on.
    */
-  private handBack(conv: Conversation, reason: HandBackReason, text: string, more: { undone?: number } = {}): ChatMessage {
+  private handBack(
+    conv: Conversation,
+    reason: HandBackReason,
+    text: string,
+    more: { undone?: number; unshared?: boolean } = {},
+  ): ChatMessage {
     return this.systemNote(conv, text, [], reason, more);
   }
 
@@ -14560,13 +16188,22 @@ export class Orchestrator {
     text: string,
     more: MessagePart[] = [],
     handBack?: HandBackReason,
-    note: { undone?: number } = {},
+    note: { undone?: number; unshared?: boolean } = {},
   ): ChatMessage {
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
-      parts: [{ type: 'text', text, ...(handBack ? { handBack } : {}), ...(note.undone ? { undone: note.undone } : {}) }, ...more],
+      parts: [
+        {
+          type: 'text',
+          text,
+          ...(handBack ? { handBack } : {}),
+          ...(note.undone ? { undone: note.undone } : {}),
+          ...(note.unshared ? { unshared: true } : {}),
+        },
+        ...more,
+      ],
       status: 'done',
     };
     conv.messages.push(msg);

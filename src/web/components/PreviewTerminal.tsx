@@ -31,7 +31,7 @@ export function PreviewTerminal({
 }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
-  const fit = useRef<FitAddon | null>(null);
+  const fit = useRef<(() => void) | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const report = useRef(onEvent);
   report.current = onEvent;
@@ -55,11 +55,23 @@ export function PreviewTerminal({
       },
     });
     const fitter = new FitAddon();
-    fit.current = fitter;
     term.loadAddon(fitter);
     term.open(element);
     const stopped = new AbortController();
     let decoder = new TextDecoder();
+    // xterm's RenderService pauses via an IntersectionObserver while hidden and defers renderer
+    // resizes until it intersects again. Fitting before xterm unpauses shrinks buffer rows while
+    // canvas height is still stale, clamping scrollTop and flipping isUserScrolling on so new
+    // output stays below the viewport. Observing the same screen element after term.open() ensures
+    // xterm unpauses first, and scrollToBottom() preserves following when already at the bottom.
+    let intersecting = typeof IntersectionObserver === 'undefined' || element.offsetParent !== null;
+    const fitNow = () => {
+      if (element.offsetParent === null || !intersecting) return;
+      const atBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;
+      fitter.fit();
+      if (atBottom) term.scrollToBottom();
+    };
+    fit.current = fitNow;
 
     // Keystrokes in order, a batch at a time.
     let pending = '';
@@ -79,10 +91,20 @@ export function PreviewTerminal({
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => void api.appPreviewTerminalSend(convId, sessionId, { cols, rows }).catch(() => {}), 150);
     });
-    const observer = new ResizeObserver(() => {
-      if (element.offsetParent !== null) fitter.fit();
-    });
+    const observer = new ResizeObserver(() => fitNow());
     observer.observe(element);
+    const intersection =
+      typeof IntersectionObserver === 'undefined'
+        ? undefined
+        : new IntersectionObserver(
+            (entries) => {
+              const visible = Boolean(entries.at(-1)?.isIntersecting);
+              intersecting = visible;
+              if (visible) fitNow();
+            },
+            { threshold: 0 },
+          );
+    intersection?.observe(element.querySelector('.xterm-screen') ?? element);
 
     const read = async () => {
       for (let attempt = 0; attempt < 6 && !stopped.signal.aborted; attempt++) {
@@ -137,13 +159,12 @@ export function PreviewTerminal({
       }
     };
     void read();
-    requestAnimationFrame(() => {
-      if (element.offsetParent !== null) fitter.fit();
-    });
+    requestAnimationFrame(() => fitNow());
     return () => {
       stopped.abort();
       clearTimeout(resizeTimer);
       observer.disconnect();
+      intersection?.disconnect();
       typed.dispose();
       resized.dispose();
       fit.current = null;
@@ -154,7 +175,7 @@ export function PreviewTerminal({
   // A terminal hidden behind the page has no size: it is measured again when it shows.
   useEffect(() => {
     if (hidden) return;
-    const frame = requestAnimationFrame(() => fit.current?.fit());
+    const frame = requestAnimationFrame(() => fit.current?.());
     return () => cancelAnimationFrame(frame);
   }, [hidden]);
 

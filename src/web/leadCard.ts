@@ -1,6 +1,7 @@
 import {
   NATIVE_OFF_SUPPORT,
   NATIVE_ON_SUPPORT,
+  isBuiltinProvider,
   leadNativeFor,
   nativeItemsFor,
   nativeOffFor,
@@ -90,7 +91,7 @@ export function leadNativeCounts(cfg: Pick<LeadNativeConfig, 'nativeOff' | 'nati
  * row says so instead of offering a switch that changes nothing.
  */
 export function leadConfigurable(provider: Provider): boolean {
-  return NATIVE_OFF_SUPPORT[provider].length > 0 || NATIVE_ON_SUPPORT[provider].length > 0;
+  return isBuiltinProvider(provider) && (NATIVE_OFF_SUPPORT[provider].length > 0 || NATIVE_ON_SUPPORT[provider].length > 0);
 }
 
 /**
@@ -102,7 +103,7 @@ export function leadUpdate(lead: LeadAgentSettings): NonNullable<SettingsUpdate[
 }
 
 /** Each CLI's own agent config draft in the card, kept while the user tries another CLI. */
-export type KeptLeadNative = Partial<Record<Provider, LeadNativeConfig | undefined>>;
+export type KeptLeadNative = Record<string, LeadNativeConfig | undefined>;
 
 /**
  * The lead member's own agent config once the card switches from one CLI to another: the draft it had for `to`
@@ -114,6 +115,6 @@ export function switchLeadNative(
   current: LeadNativeConfig | undefined,
   to: Provider,
 ): { kept: KeptLeadNative; native: LeadNativeConfig | undefined } {
-  const next = { ...kept, [from]: current };
+  const next: KeptLeadNative = { ...kept, [from]: current };
   return { kept: next, native: next[to] };
 }

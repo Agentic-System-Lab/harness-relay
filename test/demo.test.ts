@@ -250,10 +250,10 @@ describe('chapter rail', () => {
 describe('demo scenario and site', () => {
   it('asks for all three CLIs in both languages, so the first team (and the posters) shows each', () => {
     for (const s of Object.values(SCENARIOS)) {
-      for (const cli of ['Cursor', 'Codex', 'Grok']) expect(s.question).toContain(cli);
+      for (const cli of ['Claude Code', 'Codex', 'Grok']) expect(s.question).toContain(cli);
     }
     // Only those must be installed and signed in to record it.
-    expect(DEMO_PROVIDERS.map((p) => PROVIDER_LABEL[p])).toEqual(['Cursor', 'Codex', 'Grok']);
+    expect(DEMO_PROVIDERS.map((p) => PROVIDER_LABEL[p])).toEqual(['Claude Code', 'Codex', 'Grok']);
   });
 
   it('re-times only the language’s poster frame in the design guidelines', () => {
@@ -279,13 +279,19 @@ describe('demo scenario and site', () => {
   it.each([
     ['site/index.html', 'site/docs/first-chat/index.html', '../../media/demo-en.mp4'],
     ['site/zh-TW/index.html', 'site/zh-TW/docs/first-chat/index.html', '../../../media/demo-zh-TW.mp4'],
-  ])('links the full recording from the first-chat guide and puts use cases after the hero in %s', (home, guide, video) => {
-    const html = readFileSync(new URL(`../${home}`, import.meta.url), 'utf8');
-    const firstChat = readFileSync(new URL(`../${guide}`, import.meta.url), 'utf8');
-    expect(html).not.toMatch(/<video\b/);
-    expect(html.match(/<section\b[^>]*>/g)?.[1]).toContain('id="use-cases"');
-    expect(firstChat).toContain(`href="${video}"`);
-  });
+  ])(
+    'links the full recording from the first-chat guide and puts the manifesto, scenario kits and use cases after the hero in %s',
+    (home, guide, video) => {
+      const html = readFileSync(new URL(`../${home}`, import.meta.url), 'utf8');
+      const firstChat = readFileSync(new URL(`../${guide}`, import.meta.url), 'utf8');
+      const sections = html.match(/<section\b[^>]*>/g);
+      expect(html).not.toMatch(/<video\b/);
+      expect(sections?.[1]).toContain('id="ai-native"');
+      expect(sections?.[2]).toContain('id="kits"');
+      expect(sections?.[3]).toContain('id="use-cases"');
+      expect(firstChat).toContain(`href="${video}"`);
+    },
+  );
 });
 
 /** A small RGB PNG. */

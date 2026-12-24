@@ -187,22 +187,30 @@ describe('the docs', () => {
     }
   });
 
-  it("have the site's header and footer, which lead to the docs from every page of the site", () => {
+  it("have the site's header and footer, which lead to the docs and blog from every page of the site", () => {
     const words = {
-      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs'],
-      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '文件'],
+      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Blog'],
+      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '教學文件', '部落格'],
     };
+    const docsWord = { en: 'Docs', 'zh-TW': '文件' };
+    const BLOG_URL = 'https://harnessrelay.substack.com/';
     for (const page of SITE_PAGES) {
       const html = read(page.file);
       const home = inLang(SITE_PAGES[0], page.lang).url;
-      const sections = links(slice(html, '<nav class="site-nav"', '</nav>'), page.url);
+      // Every viewport width uses the native Explore / 探索 disclosure beside the language switch (no inline .site-nav).
+      expect(html, page.file).not.toContain('<nav class="site-nav"');
+      const menu = slice(html, '<details class="explore">', '</details>');
+      const menuName = page.lang === 'en' ? 'Explore' : '探索';
+      expect(menu, page.file).toContain(`<summary>${menuName}</summary>`);
+      expect(menu, page.file).toContain(`<nav aria-label="${menuName}">`);
+      const destinations = links(menu, page.url);
       expect(
-        sections.map((l) => l.words),
+        destinations.map((l) => l.words),
         page.file,
       ).toEqual(words[page.lang]);
-      // The home page links its own use cases' section; the other pages, the use-cases page.
-      expect(sections.map((l) => (l.href.startsWith(home) ? l.href.slice(home.length) : l.href))).toEqual([
-        page.path === '' ? '#use-cases' : 'use-cases/',
+      // The home page links its scenario kits + use cases area (#kits, right above #use-cases); the other pages, the use-cases page.
+      expect(destinations.map((l) => (l.href.startsWith(home) ? l.href.slice(home.length) : l.href))).toEqual([
+        page.path === '' ? '#kits' : 'use-cases/',
         '#agents',
         '#teams',
         '#more',
@@ -210,11 +218,24 @@ describe('the docs', () => {
         '#faq',
         '#start',
         'docs/',
+        BLOG_URL,
       ]);
-      // The docs' link is the current one on the docs' pages: the page itself on the overview.
-      const docsLink = sections.at(-1)!.tag;
-      const current = page.path === 'docs/' ? 'page' : page.path.startsWith('docs/') ? 'true' : undefined;
-      expect(docsLink.match(/aria-current="([^"]+)"/)?.[1], page.file).toBe(current);
+      // Only Use cases (on /use-cases/) and Docs (page on /docs/, true on subpages) carry aria-current.
+      const docsCurrent = page.path === 'docs/' ? 'page' : page.path.startsWith('docs/') ? 'true' : undefined;
+      expect(
+        destinations.map((l) => l.tag.match(/aria-current="([^"]+)"/)?.[1]),
+        page.file,
+      ).toEqual([
+        page.path === 'use-cases/' ? 'page' : undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        docsCurrent,
+        undefined,
+      ]);
       // The language switch: each language's page at the same place, this one current.
       const lang = links(slice(html, '<nav class="lang"', '</nav>'), page.url);
       expect(
@@ -224,34 +245,23 @@ describe('the docs', () => {
         ['EN', inLang(page, 'en').url, page.lang === 'en'],
         ['中文', inLang(page, 'zh-TW').url, page.lang === 'zh-TW'],
       ]);
-      // Narrow screens keep the main destinations in a native disclosure even without JavaScript.
-      const menu = slice(html, '<details class="explore">', '</details>');
-      const menuName = page.lang === 'en' ? 'Explore' : '探索';
-      expect(menu, page.file).toContain(`<summary>${menuName}</summary>`);
-      const destinations = links(menu, page.url);
-      expect(
-        destinations.map((link) => link.href),
-        page.file,
-      ).toEqual(sections.map((link) => link.href));
-      // The same links, in the same words and order, as the header's.
-      expect(
-        destinations.map((link) => link.words),
-        page.file,
-      ).toEqual(words[page.lang]);
+      // Explore sits directly to the left of the language switch inside .header-tools.
+      const tools = slice(html, '<div class="header-tools">', '</div>');
+      expect(tools.indexOf('<details class="explore">'), page.file).toBeGreaterThan(-1);
+      expect(tools.indexOf('<details class="explore">'), page.file).toBeLessThan(tools.indexOf('<nav class="lang"'));
       // The footer: the mark to the home page, then the docs.
       const footer = links(slice(html, '<footer class="site-footer">', '</footer>'), page.url);
       expect(footer[0].href, page.file).toBe(home);
-      expect([footer[1].words, footer[1].href], page.file).toEqual([words[page.lang].at(-1), overview(page.lang).url]);
+      expect([footer[1].words, footer[1].href], page.file).toEqual([docsWord[page.lang], overview(page.lang).url]);
     }
   });
 
-  it('show Explore beside the language switch when the section links no longer fit', () => {
+  it('show Explore beside the language switch at every viewport width', () => {
     const css = read('site/assets/site.css');
     const block = (start: string) => css.slice(css.indexOf(start), css.indexOf('\n}\n', css.indexOf(start)));
-    expect(block('\n.explore {')).toContain('display: none;');
+    expect(block('\n.explore {')).toContain('display: block;');
+    expect(css).not.toContain('.site-nav');
     const narrow = block('@media (max-width: 980px) {');
-    expect(narrow).toContain('.site-nav {\n    display: none;');
-    expect(narrow).toContain('.explore {\n    display: block;');
     expect(narrow).toContain('.site-header .header-tools .stars {\n    display: none;');
   });
 
@@ -429,15 +439,15 @@ describe('the docs', () => {
       if (last) expect(text(next![2]), page.file).toBe(w.back);
       else expect(text(next![2]).startsWith(w.next), page.file).toBe(true);
       // The steps are every section before it (numbered by the stylesheet); the fold, when there is one,
-      // follows the link and holds the rest, before the technical docs.
+      // follows the link and holds the rest, before the pager.
       const fold = page.article.indexOf('<details class="doc-advanced">');
-      const rest = after.slice(0, fold >= 0 ? after.indexOf('<details class="doc-advanced">') : after.indexOf('<aside class="doc-more"'));
+      const rest = after.slice(0, fold >= 0 ? after.indexOf('<details class="doc-advanced">') : after.indexOf('<nav class="doc-pager"'));
       expect(rest, page.file).not.toContain('<section');
       if (fold >= 0) {
         expect(fold, page.file).toBeGreaterThan(page.article.indexOf('<p class="doc-next">'));
-        expect(fold, page.file).toBeLessThan(page.article.indexOf('<aside class="doc-more"'));
+        expect(fold, page.file).toBeLessThan(page.article.indexOf('<nav class="doc-pager"'));
         expect(page.article.slice(fold), page.file).toMatch(new RegExp(`^<details class="doc-advanced">\\s*<summary>${w.fold}</summary>`));
-        const inFold = page.article.slice(fold, page.article.indexOf('</details>\n\n        <aside class="doc-more"'));
+        const inFold = page.article.slice(fold, page.article.indexOf('</details>\n\n        <nav class="doc-pager"'));
         expect(inFold.match(/<section\b/g)?.length ?? 0, page.file).toBeGreaterThan(0);
         expect(page.article.slice(fold).indexOf('<section id="trouble"'), page.file).toBe(-1);
       }
@@ -450,16 +460,11 @@ describe('the docs', () => {
     expect(css).toContain('.doc-body > section:not(#trouble) > h2::before {\n  content: counter(doc-step);');
   });
 
-  it('end on the technical docs on GitHub and the pages before and after, never on a dead end', () => {
+  it('end on the pages before and after, never on a dead end', () => {
     for (const page of docs) {
-      const more = slice(page.article, '<aside class="doc-more"', '</aside>');
-      expect(more, page.file).toContain(`aria-label="${page.lang === 'en' ? 'Technical details' : '技術細節'}"`);
-      expect(links(more, page.url).length, page.file).toBeGreaterThan(0);
-      for (const link of links(more, page.url))
-        expect(link.href.startsWith(BLOB) || link.href.startsWith(`${REPO}#`), link.href).toBe(true);
-      // The pager comes last, after the technical docs.
+      expect(page.article, page.file).not.toContain('class="doc-more"');
       const pager = page.article.slice(page.article.indexOf('<nav class="doc-pager"'));
-      expect(page.article.indexOf('<nav class="doc-pager"'), page.file).toBeGreaterThan(page.article.indexOf('<aside class="doc-more"'));
+      expect(page.article.indexOf('<nav class="doc-pager"'), page.file).toBeGreaterThan(0);
       const order = DOC_PAGES.filter((p) => p.lang === page.lang);
       const at = order.findIndex((p) => p.url === page.url);
       const label = (p: SitePage) => links(page.menu, page.url).find((l) => l.href === p.url)!.words;
@@ -477,8 +482,9 @@ describe('the docs', () => {
   });
 
   it('places the tools guides, settings and screenshots in the order of Settings: the apps, then the Advanced fold', () => {
-    // The steps: the apps in Settings → Apps' order, then the outbox and one member's tools.
+    // The steps: the apps in Settings → Tools' order, then the outbox and one member's tools.
     const steps = [
+      'recommended-kits',
       'common-apps',
       'accounts',
       'mail',
@@ -495,7 +501,7 @@ describe('the docs', () => {
       'outbox',
       'per-member',
     ];
-    // At the end, in the page's Advanced fold: the sign-in settings at the bottom of Settings → Apps, and what
+    // At the end, in the page's Advanced fold: the sign-in settings at the bottom of Settings → Tools, and what
     // Settings → Advanced holds (the tool library with background jobs, then Labs and its two parts; long-term memory and
     // suggestions to explore are the lead member's, on the agents page).
     const advanced = [

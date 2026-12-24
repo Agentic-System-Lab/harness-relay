@@ -1,24 +1,26 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { POWERSHELL_VERSION } from '../../shared/toolVersions';
 import { t } from '../i18n';
 import { installPortableArchive, type ArchiveHost } from '../portableInstall';
 import { cliFolder } from '../protect';
 
 export { publishPortableDirectory as publishTeamsDirectory } from '../portableInstall';
 
-// SHA-256 digests from Microsoft's LTS release:
-// https://github.com/PowerShell/PowerShell/releases/tag/v7.6.10
-const VERSION = '7.6.10';
+// SHA-256 digests from Microsoft's official release:
+// https://github.com/PowerShell/PowerShell/releases/tag/v7.7.1
+const VERSION = POWERSHELL_VERSION;
+export { POWERSHELL_VERSION };
 const SUMS: Record<string, string> = {
-  'osx-arm64': 'fb6f1978c7d3266d4ced9391de6519d971ef92bd036e5b8be62f1ccdfbda9477',
-  'osx-x64': 'aa55bef6375e7b1a61e860866a38af5f2366ceb4189293e6b73b7777cb1d7793',
-  'linux-x64': 'e261cabc91c78a9afe8d1e5f24731ab0d38204735ab2ec94b0af55102652e10d',
-  'linux-arm64': '439432cdecf4418413b9a8f547e3ab4d9b40e8e4258913ec3d15fc92c67a9235',
-  'linux-arm32': 'c075be079bda46dc64053ae7daaec4811171fe66227306f1e22adaccbfbb2cc9',
-  'linux-musl-x64': '5b31557a9a99471692ba9733e058294fb2ea9e50419ac5acb74c0fd278c3d9e0',
-  'win-x64': '7d871531806eb1646264e4bbabd9f0c30c23355591bc756bb9909448c29ae166',
-  'win-arm64': '1d36ecac1d8f5ac9577cfdfc426af41f3e90cbca6c52445e7db167f532b3a7ab',
-  'win-x86': '221bad2ba6eff81f2661c8f467eca286f89173b0e0c044c858f18dbbeacb9891',
+  'osx-arm64': '3f52dfa9246041c054f5014f43662e0823c25ad4a0e61401c878ad15b7863e27',
+  'osx-x64': 'd81d48109194f69b072c2bb518d6adabb5d9b5e7e29df81f1356ab426fb84d90',
+  'linux-x64': 'a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb',
+  'linux-arm64': 'e406d329edfec0a7c14b97acfce69c58365a4c709c8b682f1b4f71c0988d8ea1',
+  'linux-arm32': '8b529b2bd888905cc25b7cae009dd292c5acc4f2ec7ee8a8a835c95a0cc08e51',
+  'linux-musl-x64': '988e778e989dd1e78dee7e10915392cf1e29041cc11af848ed215064bd5d0126',
+  'win-x64': '8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48',
+  'win-arm64': 'b0717912547d5ec7c1cf02ab61543fe1034ac6d1e91a4bba96d317cab5b9fe42',
+  'win-x86': 'd97b3dec79b63bfb5f6bd31f6ee9cf03d4dd8fa5ad1ee352be4e4b8d8dc48cd7',
 };
 
 export function powerShellBuild(platform: NodeJS.Platform, arch: string, musl: boolean) {

@@ -7,13 +7,15 @@ import {
   alertUrl,
   authAlertTag,
   authAlertUrl,
+  commandOnlyAlertKind,
   needsOf,
   projectAdjustmentTag,
   projectAdjustmentUrl,
+  quietHoursDefers,
   wanted,
 } from '../shared/notify';
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   type AlertKind,
   type AlertPayload,
   type Conversation,
@@ -81,6 +83,8 @@ export interface AlertWatcherDeps {
   isAuthExpired?: (provider: Provider, account: string) => boolean;
   /** Whether a conversation is a private project's chat: its notifications say nothing of it (`alertPayload()`). */
   isPrivate?: (id: string) => boolean;
+  /** Optional batching window (ms) for coalescing non-urgent push bursts across ticks (0: coalesce within each tick/flush). */
+  batchWindowMs?: number;
 }
 
 /** The key of a browser's session (none without sign-in). */
@@ -97,6 +101,8 @@ interface Held {
   /** For `auth`: the CLI provider and account checked before a held push goes out. */
   provider?: Provider;
   account?: string;
+  /** For `commandOnly` schedule alerts (C1): not tied to `needsOf(conv)` state. */
+  commandOnly?: true;
   at: number;
 }
 
@@ -154,6 +160,8 @@ export class AlertWatcher {
   /** Each browser's pages in front, by page id. */
   private present = new Map<string, Map<string, Present>>();
   private held: Held[] = [];
+  /** Non-urgent alerts deferred during quiet hours (D1) or buffered in a batch window (D2). */
+  private deferred: Held[] = [];
   private timer?: ReturnType<typeof setInterval>;
   private readonly now: () => number;
 
@@ -221,10 +229,11 @@ export class AlertWatcher {
       this.tracker.reset();
       this.idle = true;
       this.held = [];
+      this.deferred = [];
       return;
     }
     const quiet = !this.idle && !this.dirty && this.deps.busy !== undefined && !this.deps.busy();
-    const sends: Promise<unknown>[] = [];
+    const ready: Held[] = [];
     if (!quiet) {
       this.dirty = false;
       this.idle = false;
@@ -244,28 +253,116 @@ export class AlertWatcher {
             at: this.now(),
           };
           if (this.inFront(sub.sessionId)) this.held.push(held);
-          else sends.push(this.send(held));
+          else this.enqueueOrReady(held, ready);
         }
       }
     }
-    // Sent without holding up the next check: a push service that is slow to answer delays nothing else.
-    await Promise.all([...sends, this.flush()]);
+    // Collect due held/deferred items into the same batch so simultaneous alerts coalesce cleanly.
+    this.collectFlushDue(ready);
+    await this.deliverBatch(ready);
+  }
+
+  /**
+   * Queue a non-urgent alert when quiet hours (D1) or a batch window (D2) apply, otherwise add to `ready`.
+   * Urgent `needs` alerts NEVER wait for quiet hours or a batch window.
+   */
+  private enqueueOrReady(item: Held, ready: Held[]): void {
+    const now = this.now();
+    if (!isNeeds(item.kind) && (quietHoursDefers(item.kind, item.sub.prefs.quietHours, now) || (this.deps.batchWindowMs ?? 0) > 0)) {
+      const idx = this.deferred.findIndex((d) => d.sub.endpoint === item.sub.endpoint && d.convId === item.convId);
+      if (idx >= 0) this.deferred[idx] = item;
+      else this.deferred.push(item);
+      return;
+    }
+    ready.push(item);
+  }
+
+  /**
+   * Deliver ready notifications, coalescing multiple non-urgent (`!isNeeds`) alerts for the same
+   * subscriber into a single batched summary notification (D2). Urgent `needs` alerts are always
+   * delivered individually.
+   */
+  private async deliverBatch(items: readonly Held[]): Promise<void> {
+    if (!items.length) return;
+    const sends: Promise<unknown>[] = [];
+    const bySub = new Map<string, Held[]>();
+    for (const h of items) {
+      if (isNeeds(h.kind)) continue;
+      const list = bySub.get(h.sub.endpoint);
+      if (list) list.push(h);
+      else bySub.set(h.sub.endpoint, [h]);
+    }
+    const flushedSub = new Set<string>();
+    for (const h of items) {
+      if (isNeeds(h.kind)) {
+        sends.push(this.send(h));
+        continue;
+      }
+      if (flushedSub.has(h.sub.endpoint)) continue;
+      flushedSub.add(h.sub.endpoint);
+      const group = bySub.get(h.sub.endpoint)!;
+      if (group.length === 1) {
+        sends.push(this.send(group[0]!));
+      } else {
+        const first = group[0]!;
+        const payload = batchPayload(group, first.sub);
+        sends.push(
+          this.deps.push.push(first.sub, payload, {
+            urgency: 'normal',
+            ttl: pushTtlS(false, this.deps.turnTimeoutMs?.()),
+            topic: pushTopic('batch'),
+          }),
+        );
+      }
+    }
+    await Promise.all(sends);
+  }
+
+  /**
+   * Notify subscribed browsers when a `commandOnly` schedule finishes with news, a changed script pin,
+   * or a failure (C1).
+   */
+  async announceCommandOnly(ev: {
+    convId: string;
+    convTitle: string;
+    status: 'news' | 'changed' | 'failed';
+    commandName: string;
+    detail?: string;
+  }): Promise<void> {
+    const kind = commandOnlyAlertKind(ev.status);
+    if (!kind || !this.deps.push.hasSubscriptions()) return;
+    const ready: Held[] = [];
+    for (const sub of this.deps.push.subscriptions()) {
+      if (!wanted(kind, sub.prefs)) continue;
+      const held: Held = {
+        sub,
+        payload: commandOnlyPayload(ev, kind, sub),
+        kind,
+        convId: ev.convId,
+        commandOnly: true,
+        at: this.now(),
+      };
+      if (this.inFront(sub.sessionId)) this.held.push(held);
+      else this.enqueueOrReady(held, ready);
+    }
+    await this.deliverBatch(ready);
   }
 
   /**
    * New suggestions to explore (`src/server/suggestions.ts`): each subscribed browser that wants to hear of
-   * replies is told, held as any alert while one of its pages is in front (the page tells it then).
+   * replies is told, held as any alert while one of its pages is in front (the page tells it then), and
+   * subject to quiet hours (D1) and batching (D2) like any other non-urgent notification.
    */
   async announce(made: readonly Suggestion[]): Promise<void> {
     if (!made.length || !this.deps.push.hasSubscriptions()) return;
-    const sends: Promise<unknown>[] = [];
+    const ready: Held[] = [];
     for (const sub of this.deps.push.subscriptions()) {
       if (!wanted('done', sub.prefs)) continue;
       const held: Held = { sub, payload: suggestionPayload(made, sub), kind: 'done', convId: SUGGESTIONS_TOPIC, at: this.now() };
       if (this.inFront(sub.sessionId)) this.held.push(held);
-      else sends.push(this.send(held));
+      else this.enqueueOrReady(held, ready);
     }
-    await Promise.all(sends);
+    await this.deliverBatch(ready);
   }
 
   /**
@@ -343,29 +440,53 @@ export class AlertWatcher {
     await Promise.all(sends);
   }
 
-  /** Sends what was held for browsers whose pages are no longer in front. */
-  private async flush(): Promise<void> {
+  /** Collect held items whose browser left the foreground and deferred items whose quiet/batch window ended. */
+  private collectFlushDue(ready: Held[]): void {
+    const now = this.now();
     const due = this.held.filter((h) => !this.inFront(h.sub.sessionId));
-    if (!due.length) return;
-    this.held = this.held.filter((h) => !due.includes(h));
-    // What still matters: a conversation or project that needed the user and no longer does is no news now.
-    const states = new Map(this.deps.list().map((c) => [c.id, c]));
-    await Promise.all(
-      due
-        .filter((h) => {
-          if (h.kind === 'adjustments') {
-            return (
-              !this.deps.hasAdjustments ||
-              (h.groupId !== undefined && h.version !== undefined && this.deps.hasAdjustments(h.groupId, h.version))
-            );
-          }
-          if (h.kind === 'auth') {
-            return !this.deps.isAuthExpired || (h.provider !== undefined && this.deps.isAuthExpired(h.provider, h.account ?? ''));
-          }
-          return !isNeeds(h.kind) || needsOf(states.get(h.convId) ?? { running: false }) === h.kind;
-        })
-        .map((h) => this.send(h)),
-    );
+    if (due.length) this.held = this.held.filter((h) => !due.includes(h));
+    if (due.length) {
+      // What still matters: a conversation or project that needed the user and no longer does is no news now.
+      const states = new Map(this.deps.list().map((c) => [c.id, c]));
+      for (const h of due) {
+        let valid = true;
+        if (h.commandOnly) {
+          valid = true;
+        } else if (h.kind === 'adjustments') {
+          valid =
+            !this.deps.hasAdjustments ||
+            (h.groupId !== undefined && h.version !== undefined && this.deps.hasAdjustments(h.groupId, h.version));
+        } else if (h.kind === 'auth') {
+          valid = !this.deps.isAuthExpired || (h.provider !== undefined && this.deps.isAuthExpired(h.provider, h.account ?? ''));
+        } else {
+          valid = !isNeeds(h.kind) || needsOf(states.get(h.convId) ?? { running: false }) === h.kind;
+        }
+        if (valid) this.enqueueOrReady(h, ready);
+      }
+    }
+    if (this.deferred.length) {
+      const liveSubs = new Map(this.deps.push.subscriptions().map((s) => [s.endpoint, s]));
+      const batchMs = this.deps.batchWindowMs ?? 0;
+      const stillDeferred: Held[] = [];
+      for (const d of this.deferred) {
+        const liveSub = liveSubs.get(d.sub.endpoint);
+        if (!liveSub) continue; // unsubscribed while deferred: drop
+        if (this.inFront(liveSub.sessionId)) continue; // page came back in front; it already saw the state
+        const current: Held = { ...d, sub: liveSub };
+        const inQuiet = quietHoursDefers(current.kind, liveSub.prefs.quietHours, now);
+        const batchReady = batchMs <= 0 || now - current.at >= batchMs;
+        if (!inQuiet && batchReady) ready.push(current);
+        else stillDeferred.push(current);
+      }
+      this.deferred = stillDeferred;
+    }
+  }
+
+  /** Sends what was held for browsers whose pages are no longer in front, plus deferred alerts whose quiet/batch window ended. */
+  private async flush(): Promise<void> {
+    const ready: Held[] = [];
+    this.collectFlushDue(ready);
+    await this.deliverBatch(ready);
   }
 
   private send(h: Held): Promise<unknown> {
@@ -431,7 +552,7 @@ export const AUTH_EXPIRED_TOPIC_PREFIX = 'auth-expired-';
 
 /** Format the display label for a CLI provider and optional non-default account. */
 export function authAccountDisplay(provider: Provider, accountLabel?: string): string {
-  const cli = PROVIDER_LABEL[provider];
+  const cli = providerLabel(provider);
   return accountLabel ? `${cli} (${accountLabel})` : cli;
 }
 
@@ -450,6 +571,48 @@ export function authExpiredPayload(
       url: authAlertUrl(),
       silent: !sub.prefs.sound,
       kind: 'auth',
+    };
+  });
+}
+
+/** Coalesced push payload for multiple non-urgent notifications delivered in a single batch (D2). */
+export function batchPayload(
+  items: readonly { payload: AlertPayload }[],
+  sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>,
+): AlertPayload {
+  return withLang(sub.lang, () => ({
+    title: t().alert.batchTitle(items.length),
+    body: items
+      .map((i) => `${i.payload.title}: ${i.payload.body.split('\n')[0] ?? ''}`.trim())
+      .join('\n')
+      .slice(0, 400),
+    tag: 'relay-batch',
+    url: '/#/inbox',
+    silent: !sub.prefs.sound,
+    kind: 'done',
+  }));
+}
+
+/** Push payload for a `commandOnly` schedule outcome (`news`, `changed`, `failed`) (C1). */
+export function commandOnlyPayload(
+  ev: { convId: string; convTitle: string; status: 'news' | 'changed' | 'failed'; commandName: string; detail?: string },
+  kind: AlertKind,
+  sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>,
+): AlertPayload {
+  return withLang(sub.lang, () => {
+    const line =
+      ev.status === 'news'
+        ? t().alert.commandOnlyNews(ev.commandName)
+        : ev.status === 'changed'
+          ? t().alert.commandOnlyChanged(ev.commandName)
+          : t().alert.commandOnlyFailed(ev.commandName);
+    return {
+      title: ev.convTitle.slice(0, 120) || 'Harness Relay',
+      body: ev.detail ? `${line}\n${ev.detail.slice(0, 200)}` : line,
+      tag: alertTag(ev.convId),
+      url: alertUrl(ev.convId),
+      silent: !sub.prefs.sound,
+      kind,
     };
   });
 }

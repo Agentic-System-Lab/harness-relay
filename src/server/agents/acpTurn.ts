@@ -9,6 +9,7 @@ import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { RELAY_ROOT } from '../protect';
 import { AcpEndedCalls, acpTokens, askUnlessEnded, endedAnswer, JsonRpcConnection, RpcError } from './acp';
+import { extractContentMedia, extractToolMedia } from './media';
 import { defaultOpenDeps, startOpenProcess, type OpenAgentProcess, type OpenProcessDeps, type OpenRunContext } from './open';
 import {
   AgentRunError,
@@ -45,6 +46,7 @@ export interface AcpToolCall {
   rawInput?: Record<string, any>;
   locations?: { path?: string; line?: number }[];
   content?: unknown;
+  rawOutput?: unknown;
   _meta?: Record<string, any>;
 }
 
@@ -511,6 +513,7 @@ export function createAcpUpdateHandler(
   /** The tool calls updated since the last permission request, in the order they were last updated. */
   let recent: string[] = [];
   const names = new Map<string, string>();
+  const kinds = new Map<string, ToolCallKind>();
   /** Calls whose start said nothing about what they do: their input may come with an update. */
   const vague = new Set<string>();
   const refused = new Map<string, string>();
@@ -532,6 +535,7 @@ export function createAcpUpdateHandler(
     const detail = summarizeInput(u.rawInput);
     if (!detail) vague.add(id);
     const kind = hooks.toolKind ? hooks.toolKind(u) : toolCallKind(u.kind);
+    if (kind) kinds.set(id, kind);
     emit({ type: 'tool_start', id, name, ...(detail ? { detail } : {}), ...(kind ? { kind } : {}) });
   };
 
@@ -552,6 +556,19 @@ export function createAcpUpdateHandler(
     const output = ok && text ? tailText(text) : undefined;
     const detail = vague.delete(id) ? summarizeInput(u.rawInput) : undefined;
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}), ...(detail ? { detail } : {}) });
+    const kind = kinds.get(id) ?? (hooks.toolKind ? hooks.toolKind(calls.get(id) ?? u) : toolCallKind(calls.get(id)?.kind ?? u.kind));
+    kinds.delete(id);
+    if (ok) {
+      const call = calls.get(id);
+      for (const media of extractToolMedia({
+        name: names.get(id) ?? call?.title,
+        kind,
+        content: u.content ?? call?.content,
+        rawOutput: u.rawOutput ?? call?.rawOutput,
+      })) {
+        emit({ type: 'media', ...media, toolId: id });
+      }
+    }
   };
 
   /** Keeps what a tool call update says of the call, also of a session the turn does not show (a subagent's). */
@@ -577,6 +594,12 @@ export function createAcpUpdateHandler(
         if (typeof text === 'string' && text) {
           inText = true;
           emit({ type: 'text', text });
+          break;
+        }
+        const items = extractContentMedia(u.content);
+        if (items.length) {
+          closeText();
+          for (const media of items) emit({ type: 'media', ...media });
         }
         break;
       }

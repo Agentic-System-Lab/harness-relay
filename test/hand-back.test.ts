@@ -84,14 +84,14 @@ describe('handBackNote', () => {
 });
 
 describe('relayMade', () => {
-  it("is what Harness Relay sends by itself, which waits while the chat is handed back; never the user's nor their automation's", () => {
+  it("is what Harness Relay or an automation sends, which waits while the chat is handed back; never the user's own message", () => {
     const sent = (more: Partial<ChatMessage>) => relayMade(message('user', more));
     expect(sent({ eventSource: 'job' })).toBe(true);
     expect(sent({ autoFix: { attempt: 1, of: 3 } })).toBe(true);
     expect(sent({ taskWake: { attempt: 1, of: 3 } })).toBe(true);
     expect(sent({ suggested: true })).toBe(true);
+    expect(sent({ scheduled: true })).toBe(true);
     expect(sent({})).toBe(false);
-    expect(sent({ scheduled: true })).toBe(false);
     expect(sent({ taskWake: { byUser: true } })).toBe(false);
   });
 });

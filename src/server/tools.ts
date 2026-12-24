@@ -1,7 +1,23 @@
-import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import {
+  isBuiltinProvider,
   MEMORY_SCOPES,
   PROVIDERS,
   RELAY_TOOL_GROUPS,
@@ -17,19 +33,39 @@ import {
   type MemoryScope,
   type ObsidianVault,
   type Provider,
+  type RecommendationApplyRequest,
+  type RecommendationApplyResult,
+  type RecommendationsView,
+  type RecommendedToolStatus,
+  type RecommendedToolView,
   type RelayToolGroup,
   type SkillCandidate,
+  type SkillContentUpdateResult,
+  type SkillPreview,
   type SkillView,
   type ToolLibraryUpdate,
   type ToolLibraryView,
 } from '../shared/types';
 import { APP_SERVERS, isSlackMcp } from '../shared/apps';
+import {
+  RECOMMENDED_TOOLS,
+  SCENARIO_KITS,
+  canAutoInstallCli,
+  canEditLibrarySkill,
+  canHandCatalogMcpToAgent,
+  recommendedToolById,
+  validateSkillFormat,
+} from '../shared/recommendedTools';
 import type { McpServerSpec } from './agents/types';
 import type { Database } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { canonicalResource } from './oauth/mcp';
+import { probeRecommendedCli, type RecommendedCliProbe } from './recommendedCliInstall';
+import { RECOMMENDED_SCRIPT_CONTENTS } from './recommendedScripts';
+import { RECOMMENDED_SKILL_CONTENTS, materializeRecommendedSkill, recommendedSkillDir } from './recommendedSkills';
 import type { SecretStore } from './secrets';
+import { DATA_DIR } from './settings';
 
 /*
  * The tool library: MCP servers, skills and memory that Harness Relay gives its agents, the same
@@ -66,6 +102,8 @@ interface StoredServer {
   env: string[];
   headers: string[];
   providers: Provider[];
+  /** On-demand mode (only when providers is empty): lead agent may attach per task. */
+  onDemand?: boolean;
   /** An HTTP server's own sign-in, once it signed in. */
   oauth?: StoredMcpOAuth;
 }
@@ -124,10 +162,14 @@ interface Secrets {
 interface Stored {
   obsidianVaults?: ObsidianVault[];
   mcpServers: StoredServer[];
-  skills: { path: string; providers: Provider[] }[];
+  skills: { path: string; providers: Provider[]; onDemand?: boolean }[];
   memory: Record<MemoryScope, string>;
   /** Harness Relay's own tool groups, by the CLIs whose agents get each (none at first). */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
+  /** Harness Relay's own tool groups enabled in on-demand mode (lead agent may attach per task). */
+  onDemandRelay?: RelayToolGroup[];
+  /** Curated recommendation item IDs the user explicitly disabled (hidden from Auto Team proposals). */
+  disabledRecommendations?: string[];
   /** Without a secret store (tests), or saved by an older version: the secret values, by server id. */
   secrets?: Record<string, Secrets>;
   /** Without a secret store (tests): the servers' sign-in secrets, by server id. */
@@ -312,6 +354,7 @@ export class ToolLibrary {
   constructor(
     private db: Database,
     private keyring?: SecretStore,
+    private dataDir = DATA_DIR,
   ) {
     const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(SETTINGS_KEY) as { value: string } | undefined;
     if (row) {
@@ -326,12 +369,23 @@ export class ToolLibrary {
           }
         }
         this.data = {
-          mcpServers: (Array.isArray(v.mcpServers) ? v.mcpServers : []).map((s) => ({
-            ...s,
-            id: typeof s.id === 'string' && s.id ? s.id : s.name,
-            providers: storedProviders(s),
-          })),
-          skills: (Array.isArray(v.skills) ? v.skills : []).map((s) => ({ path: s.path, providers: storedProviders(s) })),
+          mcpServers: (Array.isArray(v.mcpServers) ? v.mcpServers : []).map((s) => {
+            const providers = storedProviders(s);
+            return {
+              ...s,
+              id: typeof s.id === 'string' && s.id ? s.id : s.name,
+              providers,
+              ...(s.onDemand === true && !providers.length ? { onDemand: true } : { onDemand: undefined }),
+            };
+          }),
+          skills: (Array.isArray(v.skills) ? v.skills : []).map((s) => {
+            const providers = storedProviders(s);
+            return {
+              path: s.path,
+              providers,
+              ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}),
+            };
+          }),
           memory,
           obsidianVaults: Array.isArray(v.obsidianVaults)
             ? v.obsidianVaults.filter(
@@ -341,6 +395,8 @@ export class ToolLibrary {
               ? [{ id: typeof v.obsidianVaultId === 'string' && v.obsidianVaultId ? v.obsidianVaultId : 'legacy', path: v.obsidianVault }]
               : [],
           relayTools: storedRelayTools(v.relayTools),
+          onDemandRelay: storedOnDemandRelay(v.onDemandRelay, v.relayTools),
+          disabledRecommendations: storedDisabledRecommendations(v.disabledRecommendations),
           ...(v.secrets ? { secrets: v.secrets } : {}),
           ...(typeof v.browser === 'string' && v.browser ? { browser: v.browser } : {}),
         };
@@ -392,6 +448,8 @@ export class ToolLibrary {
       skills: this.data.skills,
       memory: this.data.memory,
       relayTools: this.data.relayTools ?? {},
+      ...(this.data.onDemandRelay?.length ? { onDemandRelay: this.data.onDemandRelay } : {}),
+      ...(this.data.disabledRecommendations?.length ? { disabledRecommendations: this.data.disabledRecommendations } : {}),
       obsidianVaults: this.obsidianVaults(),
       ...(this.data.browser ? { browser: this.data.browser } : {}),
     };
@@ -467,20 +525,27 @@ export class ToolLibrary {
           env: masked(s.env, secrets.env),
           headers: masked(s.headers, secrets.headers),
           providers: [...s.providers],
+          ...(s.onDemand && !s.providers.length ? { onDemand: true } : {}),
           ...(s.oauth
             ? { oauth: { status: s.oauth.status, signedInAt: s.oauth.signedInAt, ...(s.oauth.error ? { error: s.oauth.error } : {}) } }
             : {}),
         };
       }),
-      skills: this.skills().map(({ dir, providers, name, description, problem }) => ({
+      skills: this.skills().map(({ dir, providers, onDemand, name, description, problem }) => ({
         path: dir,
         name,
         description,
         providers: [...providers],
+        ...(onDemand && !providers.length ? { onDemand: true } : {}),
         ...(problem ? { problem } : {}),
       })),
       memory: { ...this.data.memory },
-      relayTools: RELAY_TOOL_GROUPS.map((group) => ({ group, providers: [...(this.data.relayTools?.[group] ?? [])] })),
+      relayTools: RELAY_TOOL_GROUPS.map((group) => {
+        const providers = [...(this.data.relayTools?.[group] ?? [])];
+        const onDemand = !providers.length && Boolean(this.data.onDemandRelay?.includes(group));
+        return { group, providers, ...(onDemand ? { onDemand: true } : {}) };
+      }),
+      ...(this.data.disabledRecommendations?.length ? { disabledRecommendations: [...this.data.disabledRecommendations] } : {}),
       gateway: this.gatewayStatus(),
       browser: { ...(this.data.browser ? { path: this.data.browser } : {}), ...this.browserStatus() },
       secretStorage: this.secretStorage,
@@ -574,6 +639,7 @@ export class ToolLibrary {
     }
     const pick = (from: Record<string, string>) => Object.fromEntries(vars.map((v) => [v.name, v.value ?? from[v.name] ?? '']));
     const secrets: Secrets = { env: http ? {} : pick(old.env), headers: http ? pick(old.headers) : {} };
+    const providers = u.providers ?? [...PROVIDERS];
     const server: StoredServer = {
       id,
       name,
@@ -583,7 +649,8 @@ export class ToolLibrary {
       url: http ? (u.url ?? '') : '',
       env: Object.keys(secrets.env),
       headers: Object.keys(secrets.headers),
-      providers: u.providers ?? [...PROVIDERS],
+      providers,
+      ...(u.onDemand === true && !providers.length ? { onDemand: true } : {}),
     };
     // Its sign-in stays while it is the same server (renamed, its headers or CLIs changed); another URL,
     // or no longer HTTP, is another server: its tokens go.
@@ -725,15 +792,16 @@ export class ToolLibrary {
   update(u: ToolLibraryUpdate): ToolLibraryView {
     if (u.skills) {
       const known = new Set(this.data.skills.map((s) => s.path));
-      const next: { path: string; providers: Provider[] }[] = [];
+      const next: { path: string; providers: Provider[]; onDemand?: boolean }[] = [];
       const seen = new Set<string>();
       for (const s of u.skills) {
         const paths = known.has(s.path) ? [s.path] : findSkills(s.path);
         if (!paths.length) throw new HttpError(400, t().noSkillsIn(s.path));
+        const providers = s.providers ?? [...PROVIDERS];
         for (const path of paths) {
           if (seen.has(path)) continue;
           seen.add(path);
-          next.push({ path, providers: s.providers ?? [...PROVIDERS] });
+          next.push({ path, providers, ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}) });
         }
       }
       if (next.length > TOOL_LIMITS.maxSkills) throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
@@ -742,11 +810,32 @@ export class ToolLibrary {
     if (u.memory) this.data.memory = { ...this.data.memory, ...u.memory };
     if (u.relayTools) {
       const next = { ...(this.data.relayTools ?? {}) };
+      const onDemand = new Set(this.data.onDemandRelay ?? []);
       for (const group of RELAY_TOOL_GROUPS) {
         const providers = u.relayTools[group];
-        if (providers) next[group] = PROVIDERS.filter((p) => providers.includes(p));
+        if (providers) {
+          const clean = PROVIDERS.filter((p) => providers.includes(p));
+          next[group] = clean;
+          if (clean.length) onDemand.delete(group);
+        }
       }
       this.data.relayTools = next;
+      this.data.onDemandRelay = [...onDemand];
+    }
+    if (u.relayToolsOnDemand) {
+      const onDemand = new Set(this.data.onDemandRelay ?? []);
+      const nextRelay = { ...(this.data.relayTools ?? {}) };
+      for (const group of RELAY_TOOL_GROUPS) {
+        const flag = u.relayToolsOnDemand[group];
+        if (flag === true) {
+          nextRelay[group] = [];
+          onDemand.add(group);
+        } else if (flag === false) {
+          onDemand.delete(group);
+        }
+      }
+      this.data.relayTools = nextRelay;
+      this.data.onDemandRelay = [...onDemand];
     }
     if (u.browser !== undefined) {
       if (u.browser) this.data.browser = u.browser;
@@ -766,16 +855,24 @@ export class ToolLibrary {
   }
 
   /** The skills as they are on disk now, in list order; later ones with a name taken are marked. */
-  private skills(): (SkillInfo & { providers: Provider[]; problem?: string })[] {
+  private skills(): (SkillInfo & { providers: Provider[]; onDemand?: boolean; problem?: string })[] {
     const names = new Set<string>();
-    return this.data.skills.map(({ path, providers }) => {
+    return this.data.skills.map(({ path, providers, onDemand }) => {
       const skill = readSkill(path);
       const name = skill?.name ?? basename(path);
       let problem: string | undefined;
       if (!skill) problem = t().skillMissing;
       else if (names.has(name.toLowerCase())) problem = t().skillDuplicate(name);
       if (!problem) names.add(name.toLowerCase());
-      return { name, description: skill?.description ?? '', dir: path, file: join(path, SKILL_FILE), providers, problem };
+      return {
+        name,
+        description: skill?.description ?? '',
+        dir: path,
+        file: join(path, SKILL_FILE),
+        providers,
+        ...(onDemand && !providers.length ? { onDemand: true } : {}),
+        problem,
+      };
     });
   }
 
@@ -802,7 +899,7 @@ export class ToolLibrary {
     this.readAgain();
     const on = (key: string, providers: Provider[]) => agentHasTool(agent, key, providers.includes(agent.provider));
     const given = this.data.mcpServers.filter(
-      (s) => (!s.app || s.oauth) && !this.unreadable.has(s.id) && on(toolKey('mcp', s.id), s.providers),
+      (s) => canHandCatalogMcpToAgent(Boolean(s.app), Boolean(s.oauth), this.unreadable.has(s.id)) && on(toolKey('mcp', s.id), s.providers),
     );
     const oauthServers = given.filter((s) => s.transport === 'http' && s.oauth).map((s) => ({ name: s.name, id: s.id }));
     const mcpServers = given.map<McpServerSpec>((s) => {
@@ -820,13 +917,615 @@ export class ToolLibrary {
     const skills = this.skills()
       .filter((s) => !s.problem && on(toolKey('skill', s.dir), s.providers))
       .map(({ name, description, dir, file }) => ({ name, description, dir, file }));
-    const memory = (['all', agent.provider] as const)
+    const scopes: MemoryScope[] = isBuiltinProvider(agent.provider) ? ['all', agent.provider] : ['all'];
+    const memory = scopes
       .filter((scope) => agentHasTool(agent, toolKey('memory', scope), true))
       .map((scope) => this.data.memory[scope].trim())
       .filter(Boolean)
       .join('\n\n');
     const relayGroups = RELAY_TOOL_GROUPS.filter((g) => on(toolKey('relay', g), this.data.relayTools?.[g] ?? []));
     return { mcpServers, skills, ...(memory ? { memory } : {}), relayGroups, ...(oauthServers.length ? { oauthServers } : {}) };
+  }
+
+  // --- Curated scenario tool recommendations ----------------------------------------------------
+
+  disabledRecommendations(): string[] {
+    return [...(this.data.disabledRecommendations ?? [])];
+  }
+
+  private findRecommendedMcp(spec: { url: string; app?: keyof typeof APP_SERVERS }): StoredServer | undefined {
+    return this.data.mcpServers.find((s) => s.transport === 'http' && ((spec.app && s.app === spec.app) || sameMcpUrl(s.url, spec.url)));
+  }
+
+  private relayConnected(group: RelayToolGroup, connectionReady?: Partial<Record<RelayToolGroup, boolean>>): boolean {
+    if (connectionReady && typeof connectionReady[group] === 'boolean') return connectionReady[group]!;
+    if (group === 'browser') return Boolean(this.browserStatus().using);
+    if (group === 'obsidian') return this.obsidianVaults().length > 0;
+    return false;
+  }
+
+  /** Live view of all curated scenario kits and items, with applied/on-demand/auth/CLI-installed/disabled status. */
+  recommendationsView(
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+    cliInstalled?: Partial<Record<string, boolean | RecommendedCliProbe>>,
+    cliProbe?: (slug: string, binary: string) => RecommendedCliProbe,
+  ): RecommendationsView {
+    const disabledSet = new Set(this.data.disabledRecommendations ?? []);
+    const cliCache = new Map<string, RecommendedCliProbe>();
+    const probeCli = (slug: string, binary: string): RecommendedCliProbe => {
+      if (cliInstalled && Object.prototype.hasOwnProperty.call(cliInstalled, binary)) {
+        const override = cliInstalled[binary];
+        if (typeof override === 'boolean') {
+          return { installed: override, managed: false, canInstall: false };
+        }
+        if (override) return override;
+      }
+      if (!cliCache.has(slug)) {
+        cliCache.set(slug, cliProbe ? cliProbe(slug, binary) : probeRecommendedCli(slug, binary));
+      }
+      return cliCache.get(slug)!;
+    };
+    const items: RecommendedToolView[] = RECOMMENDED_TOOLS.map((spec) => {
+      const disabled = disabledSet.has(spec.id);
+      if (spec.kind === 'skill') {
+        const dir = recommendedSkillDir(spec.slug, this.dataDir)!;
+        const entry = this.data.skills.find((s) => s.path === dir);
+        let status: RecommendedToolStatus = 'not-applied';
+        if (disabled) status = 'disabled';
+        else if (entry) status = entry.providers.length ? 'always' : entry.onDemand ? 'on-demand' : 'not-applied';
+        return {
+          id: spec.id,
+          kind: 'skill',
+          slug: spec.slug,
+          kits: [...spec.kits],
+          auth: 'none',
+          ...(spec.source ? { source: { ...spec.source } } : {}),
+          ...(spec.commandTemplate
+            ? {
+                commandTemplate: {
+                  ...spec.commandTemplate,
+                  hosts: [...spec.commandTemplate.hosts],
+                  secrets: [...spec.commandTemplate.secrets],
+                },
+              }
+            : {}),
+          status,
+          ...(entry ? { skillPath: dir } : {}),
+        };
+      }
+      if (spec.kind === 'mcp') {
+        const server = this.findRecommendedMcp(spec);
+        let status: RecommendedToolStatus = 'not-applied';
+        if (disabled) status = 'disabled';
+        else if (server) {
+          if (spec.auth === 'oauth' && server.oauth?.status !== 'signed-in') status = 'needs-signin';
+          else status = server.providers.length ? 'always' : server.onDemand ? 'on-demand' : 'not-applied';
+        }
+        return {
+          id: spec.id,
+          kind: 'mcp',
+          slug: spec.slug,
+          kits: [...spec.kits],
+          auth: spec.auth,
+          officialBy: spec.officialBy,
+          url: spec.url,
+          ...(spec.app ? { app: spec.app } : {}),
+          ...(spec.readOnly ? { readOnly: true } : {}),
+          status,
+          ...(server ? { serverName: server.name } : {}),
+        };
+      }
+      if (spec.kind === 'cli') {
+        const probe = probeCli(spec.slug, spec.binary);
+        return {
+          id: spec.id,
+          kind: 'cli',
+          slug: spec.slug,
+          kits: [...spec.kits],
+          auth: 'none',
+          officialBy: spec.officialBy,
+          binary: spec.binary,
+          docsUrl: spec.docsUrl,
+          installHint: spec.installHint,
+          sandboxNote: spec.sandboxNote,
+          ...(probe.canInstall ? { cliCanInstall: true } : {}),
+          ...(probe.managed ? { cliManaged: true } : {}),
+          ...(probe.version ? { cliVersion: probe.version } : {}),
+          status: disabled ? 'disabled' : probe.installed ? 'installed' : 'not-installed',
+        };
+      }
+      const connected = this.relayConnected(spec.group, connectionReady);
+      const providers = this.data.relayTools?.[spec.group] ?? [];
+      const onDemand = Boolean(this.data.onDemandRelay?.includes(spec.group));
+      let status: RecommendedToolStatus = 'not-applied';
+      if (disabled) status = 'disabled';
+      else if (!connected) status = 'needs-connection';
+      else if (providers.length) status = 'always';
+      else if (onDemand) status = 'on-demand';
+      return {
+        id: spec.id,
+        kind: 'relay',
+        slug: spec.group,
+        group: spec.group,
+        kits: [...spec.kits],
+        auth: spec.requiresConnection ? 'connection' : 'none',
+        status,
+        connected,
+      };
+    });
+    return {
+      kits: SCENARIO_KITS.map((k) => ({ id: k.id, useCases: [...k.useCases], items: [...k.items] })),
+      items,
+      disabled: [...disabledSet],
+    };
+  }
+
+  /**
+   * Explicitly applies one or more static catalog recommendations into the Tool Library.
+   * - Skills are materialized once without overwriting existing user files (no auto-upgrade).
+   * - Official HTTPS MCP servers are added (never overwriting user OAuth/headers); OAuth ones still require sign-in.
+   * - Built-in Relay tool groups are granted only when already connected/available.
+   */
+  applyRecommendations(
+    req: RecommendationApplyRequest,
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+    cliProbe?: (slug: string, binary: string) => RecommendedCliProbe,
+  ): RecommendationApplyResult {
+    const ids = [...new Set(req.itemIds)];
+    if (!ids.length) throw new HttpError(400, t().invalidField('itemIds'));
+    const specs = ids.map((id) => {
+      const spec = recommendedToolById(id);
+      if (!spec) throw new HttpError(400, t().invalidField('itemIds'));
+      return spec;
+    });
+    const mode = req.mode === 'always' ? 'always' : 'on-demand';
+    const targetProviders =
+      mode === 'always' ? (req.providers?.length ? PROVIDERS.filter((p) => req.providers!.includes(p)) : [...PROVIDERS]) : [];
+    const disabled = new Set(this.data.disabledRecommendations ?? []);
+    const applied: string[] = [];
+    const needsSignIn: string[] = [];
+    const needsConnection: string[] = [];
+    let dirty = false;
+
+    // Pre-validate batch skill and MCP server ceilings before mutating disk or SQLite so a limit
+    // error never leaves earlier items half-applied.
+    let newSkills = 0;
+    let newMcps = 0;
+    for (const spec of specs) {
+      if (spec.kind === 'skill') {
+        const dir = recommendedSkillDir(spec.slug, this.dataDir);
+        if (dir && !this.data.skills.some((s) => s.path === dir)) newSkills++;
+      } else if (spec.kind === 'mcp') {
+        if (!this.findRecommendedMcp(spec)) newMcps++;
+      }
+    }
+    if (this.data.skills.length + newSkills > TOOL_LIMITS.maxSkills) {
+      throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
+    }
+    if (this.data.mcpServers.length + newMcps > TOOL_LIMITS.maxMcpServers) {
+      throw new HttpError(400, t().tooManyMcp(TOOL_LIMITS.maxMcpServers));
+    }
+
+    for (const spec of specs) {
+      if (disabled.delete(spec.id)) dirty = true;
+      if (spec.kind === 'skill') {
+        const { dir } = materializeRecommendedSkill(spec.slug, this.dataDir);
+        const idx = this.data.skills.findIndex((s) => s.path === dir);
+        const entry = { path: dir, providers: [...targetProviders], ...(mode === 'on-demand' ? { onDemand: true } : {}) };
+        if (idx >= 0) {
+          this.data.skills[idx] = entry;
+        } else {
+          if (this.data.skills.length >= TOOL_LIMITS.maxSkills) throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
+          this.data.skills.push(entry);
+        }
+        applied.push(spec.id);
+        dirty = true;
+      } else if (spec.kind === 'mcp') {
+        let server = this.findRecommendedMcp(spec);
+        if (server) {
+          server.providers = [...targetProviders];
+          if (mode === 'on-demand') server.onDemand = true;
+          else delete server.onDemand;
+          if (spec.app && !server.app) server.app = spec.app;
+          dirty = true;
+        } else {
+          let name = spec.slug;
+          for (let n = 2; this.data.mcpServers.some((s) => s.name.toLowerCase() === name.toLowerCase()); n++) name = `${spec.slug}-${n}`;
+          this.saveServer(
+            name,
+            {
+              transport: 'http',
+              url: spec.url,
+              providers: [...targetProviders],
+              ...(mode === 'on-demand' ? { onDemand: true } : {}),
+            },
+            spec.app,
+          );
+          server = this.mcpServer(name) as StoredServer | undefined;
+        }
+        applied.push(spec.id);
+        if (spec.auth === 'oauth' && server?.oauth?.status !== 'signed-in') needsSignIn.push(spec.id);
+      } else if (spec.kind === 'cli') {
+        // Official CLIs are detected read-only via findOnPath() and NEVER auto-installed or auto-upgraded.
+        if (!canAutoInstallCli(true)) continue;
+      } else {
+        const connected = this.relayConnected(spec.group, connectionReady);
+        if (!connected) {
+          needsConnection.push(spec.id);
+          continue;
+        }
+        const nextRelay = { ...(this.data.relayTools ?? {}) };
+        const onDemandSet = new Set(this.data.onDemandRelay ?? []);
+        if (mode === 'always') {
+          nextRelay[spec.group] = [...targetProviders];
+          onDemandSet.delete(spec.group);
+        } else {
+          nextRelay[spec.group] = [];
+          onDemandSet.add(spec.group);
+        }
+        this.data.relayTools = nextRelay;
+        this.data.onDemandRelay = [...onDemandSet];
+        applied.push(spec.id);
+        dirty = true;
+      }
+    }
+
+    this.data.disabledRecommendations = [...disabled];
+    if (dirty) this.save();
+    return {
+      library: this.view(),
+      recommendations: this.recommendationsView(connectionReady, undefined, cliProbe),
+      applied,
+      needsSignIn,
+      needsConnection,
+    };
+  }
+
+  /** Disables or re-enables a catalog recommendation. Disabling hides it from Auto Team proposals and turns off its on-demand grant. */
+  setRecommendationDisabled(itemId: string, disabled: boolean): ToolLibraryView {
+    const spec = recommendedToolById(itemId);
+    if (!spec) throw new HttpError(400, t().invalidField('itemId'));
+    const set = new Set(this.data.disabledRecommendations ?? []);
+    if (disabled) {
+      set.add(spec.id);
+      this.deactivateRecommendedItem(spec.id);
+    } else {
+      set.delete(spec.id);
+    }
+    this.data.disabledRecommendations = [...set];
+    this.save();
+    return this.view();
+  }
+
+  /** Removes one or more recommended items from the Tool Library without deleting user-edited SKILL.md files or signed-in OAuth accounts. */
+  removeRecommendations(itemIds: string[]): ToolLibraryView {
+    const ids = [...new Set(itemIds)];
+    if (!ids.length) throw new HttpError(400, t().invalidField('itemIds'));
+    const specs = ids.map((id) => {
+      const spec = recommendedToolById(id);
+      if (!spec) throw new HttpError(400, t().invalidField('itemIds'));
+      return spec;
+    });
+    for (const spec of specs) this.deactivateRecommendedItem(spec.id);
+    this.save();
+    return this.view();
+  }
+
+  /** Removes a recommended item from the Tool Library without deleting user-edited SKILL.md files or signed-in OAuth accounts. */
+  removeRecommendation(itemId: string): ToolLibraryView {
+    return this.removeRecommendations([itemId]);
+  }
+
+  private deactivateRecommendedItem(itemId: string): void {
+    const spec = recommendedToolById(itemId);
+    if (!spec) return;
+    if (spec.kind === 'skill') {
+      const dir = recommendedSkillDir(spec.slug, this.dataDir);
+      if (dir) this.data.skills = this.data.skills.filter((s) => s.path !== dir);
+    } else if (spec.kind === 'mcp') {
+      const server = this.findRecommendedMcp(spec);
+      if (!server) return;
+      const secrets = this.secrets.get(server.id);
+      const hasHeaders = Boolean(secrets && Object.keys(secrets.headers).length);
+      if (!server.oauth && !hasHeaders) {
+        this.deleteServer(server.name);
+      } else {
+        server.providers = [];
+        delete server.onDemand;
+      }
+    } else if (spec.kind === 'cli') {
+      return;
+    } else {
+      const nextRelay = { ...(this.data.relayTools ?? {}) };
+      nextRelay[spec.group] = [];
+      this.data.relayTools = nextRelay;
+      this.data.onDemandRelay = (this.data.onDemandRelay ?? []).filter((g) => g !== spec.group);
+    }
+  }
+
+  /** Resolves an applied catalog item to its `AgentConfig.tools` key and whether an agent can use it right now. */
+  resolveRecommendedToolKey(
+    itemId: string,
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): { key: string; name: string; usable: boolean } | undefined {
+    const spec = recommendedToolById(itemId);
+    if (!spec) return undefined;
+    if (spec.kind === 'skill') {
+      const dir = recommendedSkillDir(spec.slug, this.dataDir)!;
+      const skill = this.skills().find((s) => s.dir === dir);
+      if (!skill) return undefined;
+      return { key: toolKey('skill', dir), name: `skill:${skill.name}`, usable: !skill.problem };
+    }
+    if (spec.kind === 'mcp') {
+      const server = this.findRecommendedMcp(spec);
+      if (!server) return undefined;
+      const usable = canHandCatalogMcpToAgent(Boolean(server.app), server.oauth?.status === 'signed-in', this.unreadable.has(server.id));
+      return { key: toolKey('mcp', server.id), name: `mcp:${server.name}`, usable };
+    }
+    if (spec.kind === 'cli') return undefined;
+    const connected = this.relayConnected(spec.group, connectionReady);
+    const active = Boolean((this.data.relayTools?.[spec.group]?.length ?? 0) > 0 || this.data.onDemandRelay?.includes(spec.group));
+    if (!active) return undefined;
+    return { key: toolKey('relay', spec.group), name: `relay:${spec.group}`, usable: connected };
+  }
+
+  /**
+   * Returns a preview of a curated catalog skill's SKILL.md (the materialized local file when
+   * already on disk, flagging local edits; otherwise the bundled offline content). Inline editing
+   * is offered only when the skill is registered in the user's Tool Library and writable safely.
+   */
+  previewRecommendedSkill(itemId: string): SkillPreview {
+    const spec = recommendedToolById(itemId);
+    if (!spec || spec.kind !== 'skill') throw new HttpError(400, t().invalidField('itemId'));
+    const bundled = RECOMMENDED_SKILL_CONTENTS[spec.slug];
+    if (!bundled) throw new HttpError(404, t().skillMissing);
+    const dir = recommendedSkillDir(spec.slug, this.dataDir);
+    const expectedParent = join(this.dataDir, 'skills');
+    const diskPresent = dir ? hasPathEntry(dir) && hasPathEntry(join(dir, SKILL_FILE)) : false;
+    const disk = dir ? readSkillRawText(dir, expectedParent) : undefined;
+    if (diskPresent && disk === undefined) {
+      throw new HttpError(403, t().invalidField('path'));
+    }
+    const registered = Boolean(dir && this.data.skills.some((s) => s.path === dir));
+    const safe = dir ? isSafeSkillTarget(dir, expectedParent) : { dirOk: false, fileOk: false };
+    const editable = canEditLibrarySkill(registered, safe.dirOk, safe.fileOk, true);
+    const customized = disk !== undefined ? disk !== bundled : false;
+    const bundledScript = spec.commandTemplate ? RECOMMENDED_SCRIPT_CONTENTS[spec.commandTemplate.fileName] : undefined;
+    return {
+      name: spec.slug,
+      content: disk ?? bundled,
+      itemId: spec.id,
+      ...(disk !== undefined && dir ? { path: dir, customized } : {}),
+      ...(editable ? { editable: true } : {}),
+      ...(editable && customized ? { canReset: true } : {}),
+      ...(spec.source ? { source: { ...spec.source } } : {}),
+      ...(spec.commandTemplate && bundledScript
+        ? {
+            commandTemplate: {
+              ...spec.commandTemplate,
+              hosts: [...spec.commandTemplate.hosts],
+              secrets: [...spec.commandTemplate.secrets],
+              description: bundledScript.description,
+              content: bundledScript.content,
+            },
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * Returns a preview of a skill registered in the user's Tool Library.
+   * Only paths explicitly registered in `this.data.skills` are readable (never arbitrary paths).
+   */
+  previewLibrarySkill(skillPath: string): SkillPreview {
+    if (!skillPath || typeof skillPath !== 'string') throw new HttpError(400, t().invalidField('path'));
+    const entry = this.data.skills.find((s) => s.path === skillPath);
+    if (!entry) throw new HttpError(404, t().skillMissing);
+    const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
+    const expectedParent = matchedRec ? join(this.dataDir, 'skills') : undefined;
+    const safe = isSafeSkillTarget(entry.path, expectedParent);
+    if (!safe.dirOk || !safe.fileOk) throw new HttpError(403, t().invalidField('path'));
+    const content = readSkillRawText(entry.path, expectedParent);
+    if (content === undefined) throw new HttpError(404, t().skillMissing);
+    const fm = parseFrontMatter(content);
+    const bundled = matchedRec?.kind === 'skill' ? RECOMMENDED_SKILL_CONTENTS[matchedRec.slug] : undefined;
+    const editable = canEditLibrarySkill(true, safe.dirOk, safe.fileOk, true);
+    const customized = bundled !== undefined ? content !== bundled : undefined;
+    const tpl = matchedRec?.kind === 'skill' ? matchedRec.commandTemplate : undefined;
+    const bundledScript = tpl ? RECOMMENDED_SCRIPT_CONTENTS[tpl.fileName] : undefined;
+    return {
+      name: fm.name || basename(entry.path),
+      content,
+      path: entry.path,
+      ...(matchedRec ? { itemId: matchedRec.id } : {}),
+      ...(customized !== undefined ? { customized } : {}),
+      ...(editable ? { editable: true } : {}),
+      ...(editable && customized ? { canReset: true } : {}),
+      ...(matchedRec?.kind === 'skill' && matchedRec.source ? { source: { ...matchedRec.source } } : {}),
+      ...(tpl && bundledScript
+        ? {
+            commandTemplate: {
+              ...tpl,
+              hosts: [...tpl.hosts],
+              secrets: [...tpl.secrets],
+              description: bundledScript.description,
+              content: bundledScript.content,
+            },
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * Saves user-edited SKILL.md content for a skill explicitly registered in the Tool Library.
+   * Refuses unregistered paths, symlinks (on parent dir, skill dir, or SKILL.md), NUL bytes, empty
+   * text, and oversized payloads; replaces the file atomically in place.
+   */
+  updateLibrarySkillContent(skillPath: string, content: string): SkillContentUpdateResult {
+    if (!skillPath || typeof skillPath !== 'string') throw new HttpError(400, t().invalidField('path'));
+    const entry = this.data.skills.find((s) => s.path === skillPath);
+    if (!entry) throw new HttpError(404, t().skillMissing);
+    const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
+    const expectedParent = matchedRec ? join(this.dataDir, 'skills') : undefined;
+    const safe = isSafeSkillTarget(entry.path, expectedParent);
+    if (!safe.dirOk || !safe.fileOk) {
+      throw new HttpError(403, t().invalidField('path'));
+    }
+    const valid = isValidSkillContent(content);
+    if (!valid) throw new HttpError(400, t().invalidField('content'));
+    if (!canEditLibrarySkill(true, safe.dirOk, safe.fileOk, valid)) {
+      throw new HttpError(403, t().invalidField('path'));
+    }
+    writeSkillFileAtomic(entry.path, content, expectedParent);
+    return {
+      preview: this.previewLibrarySkill(entry.path),
+      library: this.view(),
+    };
+  }
+
+  /**
+   * Explicitly resets a registered recommended skill's SKILL.md back to its bundled offline snapshot.
+   * Only runs on explicit user action (never automatically on apply); refuses non-recommended skills
+   * and symlinks.
+   */
+  resetLibrarySkillContent(skillPath: string): SkillContentUpdateResult {
+    if (!skillPath || typeof skillPath !== 'string') throw new HttpError(400, t().invalidField('path'));
+    const entry = this.data.skills.find((s) => s.path === skillPath);
+    if (!entry) throw new HttpError(404, t().skillMissing);
+    const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
+    if (!matchedRec || matchedRec.kind !== 'skill') throw new HttpError(400, t().invalidField('path'));
+    const bundled = RECOMMENDED_SKILL_CONTENTS[matchedRec.slug];
+    if (!bundled) throw new HttpError(404, t().skillMissing);
+    const expectedParent = join(this.dataDir, 'skills');
+    const safe = isSafeSkillTarget(entry.path, expectedParent);
+    if (!canEditLibrarySkill(true, safe.dirOk, safe.fileOk, isValidSkillContent(bundled))) {
+      throw new HttpError(403, t().invalidField('path'));
+    }
+    writeSkillFileAtomic(entry.path, bundled, expectedParent);
+    return {
+      preview: this.previewLibrarySkill(entry.path),
+      library: this.view(),
+    };
+  }
+}
+
+export const MAX_SKILL_PREVIEW_BYTES = 256 * 1024;
+
+function isValidSkillContent(content: unknown): content is string {
+  return (
+    typeof content === 'string' &&
+    content.trim().length > 0 &&
+    !content.includes('\0') &&
+    Buffer.byteLength(content, 'utf8') <= MAX_SKILL_PREVIEW_BYTES &&
+    validateSkillFormat(content) === null
+  );
+}
+
+function hasPathEntry(p: string): boolean {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifies the skill's immediate parent directory, the skill directory itself, and its SKILL.md
+ * are real (non-symlink) entries, and when `expectedParent` is given (recommended skills) that
+ * the resolved real path stays strictly inside `realpathSync(expectedParent)`.
+ */
+function isSafeSkillTarget(dir: string, expectedParent?: string): { dirOk: boolean; fileOk: boolean } {
+  try {
+    const parent = dirname(dir);
+    if (parent && parent !== dir) {
+      const parentSt = lstatSync(parent);
+      if (!parentSt.isDirectory() || parentSt.isSymbolicLink()) return { dirOk: false, fileOk: false };
+    }
+    const dirSt = lstatSync(dir);
+    if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) return { dirOk: false, fileOk: false };
+    const realDir = realpathSync(dir);
+    if (expectedParent) {
+      const expSt = lstatSync(expectedParent);
+      if (!expSt.isDirectory() || expSt.isSymbolicLink()) return { dirOk: false, fileOk: false };
+      if (realDir !== join(realpathSync(expectedParent), basename(dir))) return { dirOk: false, fileOk: false };
+    }
+    const file = join(dir, SKILL_FILE);
+    const fileSt = lstatSync(file);
+    if (!fileSt.isFile() || fileSt.isSymbolicLink()) return { dirOk: true, fileOk: false };
+    if (realpathSync(file) !== join(realDir, SKILL_FILE)) return { dirOk: true, fileOk: false };
+    return { dirOk: true, fileOk: true };
+  } catch {
+    return { dirOk: false, fileOk: false };
+  }
+}
+
+/** Atomically replaces `<dir>/SKILL.md` without following symlinks and preserving file permissions. */
+function writeSkillFileAtomic(dir: string, content: string, expectedParent?: string): void {
+  const target = join(dir, SKILL_FILE);
+  const safe = isSafeSkillTarget(dir, expectedParent);
+  if (!safe.dirOk || !safe.fileOk) throw new HttpError(403, t().invalidField('path'));
+  const existingMode = lstatSync(target).mode & 0o777;
+  const tmp = join(dir, `.${SKILL_FILE}.${randomBytes(6).toString('hex')}.tmp`);
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmp, flags, 0o600);
+    writeFileSync(fd, Buffer.from(content, 'utf8'));
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    if (process.platform !== 'win32' && existingMode) {
+      try {
+        chmodSync(tmp, existingMode);
+      } catch {
+        /* ignore permission preserve errors on restricted FS */
+      }
+    }
+    const recheck = isSafeSkillTarget(dir, expectedParent);
+    if (!recheck.dirOk || !recheck.fileOk) throw new HttpError(403, t().invalidField('path'));
+    renameSync(tmp, target);
+  } catch (err) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      unlinkSync(tmp);
+    } catch {
+      /* ignore */
+    }
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EACCES' || code === 'EROFS' || code === 'EPERM') {
+      throw new HttpError(403, (err as Error).message);
+    }
+    throw err;
+  }
+}
+
+/** Reads `<dir>/SKILL.md` via O_NOFOLLOW + fstat (zero TOCTOU), never following symlinks, within size limits. */
+function readSkillRawText(dir: string, expectedParent?: string): string | undefined {
+  const safe = isSafeSkillTarget(dir, expectedParent);
+  if (!safe.dirOk || !safe.fileOk) return undefined;
+  let fd: number | undefined;
+  try {
+    fd = openSync(join(dir, SKILL_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_SKILL_PREVIEW_BYTES) return undefined;
+    return readFileSync(fd, 'utf8');
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 }
 
@@ -839,4 +1538,15 @@ function storedRelayTools(v: unknown): Partial<Record<RelayToolGroup, Provider[]
     if (Array.isArray(list)) out[group] = PROVIDERS.filter((p) => list.includes(p));
   }
   return out;
+}
+
+function storedOnDemandRelay(v: unknown, relayTools: unknown): RelayToolGroup[] {
+  if (!Array.isArray(v)) return [];
+  const granted = storedRelayTools(relayTools);
+  return RELAY_TOOL_GROUPS.filter((g) => v.includes(g) && !(granted[g]?.length ?? 0));
+}
+
+function storedDisabledRecommendations(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((id): id is string => typeof id === 'string' && Boolean(recommendedToolById(id))))];
 }

@@ -53,7 +53,14 @@ import { BROWSER, BROWSER_PACKAGES, browserArch, browserUrls, installBrowser } f
 import { BROWSER_CHECK, browserCheckResult, namesChromium } from '../scripts/docker/check';
 import { CLI_RECIPES, installedProgram } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, VOICE_MODELS, isEndpointCli, type Provider } from '../src/shared/types';
+import {
+  ENDPOINT_ID_RE,
+  OPEN_PROVIDERS,
+  PROVIDERS,
+  VOICE_MODELS,
+  isEndpointCli,
+  type BuiltinProvider as Provider,
+} from '../src/shared/types';
 import { DEFAULT_PORT } from '../src/server/ports';
 import { hostTmpRefusal } from '../src/server/relaySandbox';
 import { LINUX_NEEDS } from '../src/server/sandboxSetup';
@@ -983,7 +990,7 @@ describe('scripts/docker/clis.ts', () => {
   });
 
   it('refuses the CLIs that need their own service, pointing to Settings, and a name it does not know', () => {
-    for (const p of ['grok', 'cursor', 'antigravity', 'muse']) expect(refusal(p)).toMatch(/Install it from its card in Settings/);
+    for (const p of ['grok', 'antigravity', 'muse']) expect(refusal(p)).toMatch(/Install it from its card in Settings/);
     expect(refusal('nope')).toBe(`nope is not a CLI the image can come with: ${IMAGE_CLIS.join(', ')}, or all.`);
   });
 
