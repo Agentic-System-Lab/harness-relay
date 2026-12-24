@@ -15,7 +15,6 @@ import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
-import ./bend/avatars.bend as Avatars
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -6334,28 +6333,17 @@ def Laws.forced_read_only_always_allow_never_applies(u, cp, mp):
     case False{}:
       {==}
 
-def Laws.schedule_run_always_unattended(a, r, f, pw):
+def Laws.schedule_run_always_unattended(a, r, f, pw, wj):
   {==}
 
-def Laws.refuse_approvals_run_always_unattended(a, u, f, pw):
+def Laws.refuse_approvals_run_always_unattended(a, u, f, pw, wj):
   match u:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.non_project_autonomous_run_always_unattended(u, r, f):
-  match u r f:
-    case True{} _ _:
-      {==}
-    case False{} True{} _:
-      {==}
-    case False{} False{} True{}:
-      {==}
-    case False{} False{} False{}:
-      {==}
-
-def Laws.auto_fix_run_always_unattended(a, u, r, pw):
+def Laws.unclassified_autonomous_run_always_unattended(u, r):
   match u r:
     case True{} _:
       {==}
@@ -6364,7 +6352,7 @@ def Laws.auto_fix_run_always_unattended(a, u, r, pw):
     case False{} False{}:
       {==}
 
-def Laws.project_wake_still_budget_autonomous(a, u, r, f):
+def Laws.project_wake_still_budget_autonomous(a, u, r, f, wj):
   match a u r f:
     case True{} _ _ _:
       {==}
@@ -6377,10 +6365,7 @@ def Laws.project_wake_still_budget_autonomous(a, u, r, f):
     case False{} False{} False{} False{}:
       {==}
 
-def Laws.interactive_project_wake_preserves_permission():
-  {==}
-
-def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw):
+def Laws.watched_job_wake_still_budget_autonomous(a, u, r, f, pw):
   match a u r f pw:
     case True{} _ _ _ _:
       {==}
@@ -6393,6 +6378,43 @@ def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw):
     case False{} False{} False{} False{} True{}:
       {==}
     case False{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.auto_fix_still_budget_autonomous(a, u, r, pw, wj):
+  match a u r:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.interactive_project_wake_preserves_permission():
+  {==}
+
+def Laws.watched_job_wake_preserves_permission():
+  {==}
+
+def Laws.interactive_auto_fix_preserves_permission():
+  {==}
+
+def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw, wj):
+  match a u r f pw wj:
+    case True{} _ _ _ _ _:
+      {==}
+    case False{} True{} _ _ _ _:
+      {==}
+    case False{} False{} True{} _ _ _:
+      {==}
+    case False{} False{} False{} True{} _ _:
+      {==}
+    case False{} False{} False{} False{} True{} _:
+      {==}
+    case False{} False{} False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{} False{} False{}:
       {==}
 
 def Laws.unattended_release_keeps_project_opening_unattended():
@@ -7558,6 +7580,185 @@ def Laws.existing_brief_synthesis_never_autostarts_duplicate(link):
 
 def Laws.manual_finalize_without_existing_starts_synthesis():
   {==}
+
+# --- Default-disabled telemetry for coding agents and third-party tools ---
+
+def Laws.telemetry_default_sets_opt_out():
+  {==}
+
+def Laws.telemetry_default_drops_opt_in_override():
+  {==}
+
+def Laws.telemetry_never_touches_unrelated_var(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.telemetry_opt_in_leaves_env_ambient(v):
+  match v:
+    case Sec.TelemetryOptOut{}:
+      {==}
+    case Sec.TelemetryOptInOverride{}:
+      {==}
+    case Sec.TelemetryUnrelated{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_when_enabled(known, meets):
+  match known meets:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_when_version_unknown(enabled, meets):
+  match enabled meets:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_below_min_version(enabled, known):
+  match enabled known:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_emitted_when_disabled_and_supported():
+  {==}
+
+def Laws.telemetry_isolated_always_disabled(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.telemetry_default_config_disabled(isolated):
+  match isolated:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# --- Project hierarchical progress invariants ---
+
+def Laws.project_progress_discovery_never_done(h, st, f, u):
+  {==}
+
+def Laws.project_progress_held_never_done(d, st, f, u):
+  match d:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_progress_stalled_never_done(d, h, f, u):
+  match d h:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.project_progress_unfinished_cards_never_done(d, h, st, f):
+  match d h st f:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.project_progress_handed_back_never_done(d, h, st, s, u):
+  match d h st s:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.project_progress_clean_exec_task_is_done():
+  {==}
+
+def Laws.project_progress_undone_bucket_never_done(att, act):
+  match att act:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_progress_no_exec_never_complete(all_done, unass, plan):
+  {==}
+
+def Laws.project_progress_incomplete_task_never_complete(has_exec, unass, plan):
+  match has_exec:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_progress_unassigned_card_blocks_complete(has_exec, all_done, plan):
+  match has_exec all_done:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_progress_pending_plan_blocks_complete(has_exec, all_done, unass):
+  match has_exec all_done unass:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_progress_all_satisfied_allows_complete():
+  {==}
+
+def Laws.project_progress_no_exec_never_active_phase(pw, pp, disc):
+  match pw pp disc:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+# --- Member character avatars & role costumes (bend/avatars.bend) -----------
 
 def Laws.member_avatars_enabled_by_default():
   {==}

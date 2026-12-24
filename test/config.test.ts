@@ -42,6 +42,7 @@ describe('server configuration from the environment', () => {
       generativeUi: true,
       memberAvatars: true,
       headlessWindows: false,
+      telemetry: false,
     });
     expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
     const blank = readConfig({

@@ -32,10 +32,10 @@ npm start
 
 要登入的六個：
 
-- [Claude Code](https://docs.claude.com/en/docs/claude-code)（`claude`；以 2.1.357 驗證過；需要 2.1.83 以上）
+- [Claude Code](https://docs.claude.com/en/docs/claude-code)（`claude`；以 2.1.358 驗證過；需要 2.1.83 以上）
 - [Codex CLI](https://github.com/openai/codex)（`codex`；以 0.180.0 驗證過；需要 0.133.0 以上）
 - [Grok CLI](https://github.com/xai-org/grok-build)（`grok`；以 1.0.77 驗證過；需要 1.0.0 以上）
-- [Antigravity CLI](https://antigravity.google/download)（`agy`；在 macOS 與 Linux 上以 1.6.3 驗證過，Windows 上以 1.5.6 驗證過；需要 1.5.0 以上），用你的 Google 帳號或 Gemini API key 登入，而且只用 Google 自己的 Gemini 模型執行（見[登入](#登入)）
+- [Antigravity CLI](https://antigravity.google/download)（`agy`；在 macOS 與 Linux 上以 1.6.4 驗證過，Windows 上以 1.5.6 驗證過；需要 1.5.0 以上），用你的 Google 帳號或 Gemini API key 登入，而且只用 Google 自己的 Gemini 模型執行（見[登入](#登入)）
 - [GitHub Copilot CLI](https://github.com/features/copilot/cli)（`copilot`，npm `@github/copilot`；在 macOS 與 Linux 上以 1.0.129 驗證過，Windows 上以 1.0.109 驗證過；需要 1.0.103 以上），用你的 GitHub 帳號或 GitHub token 登入。在 Linux 上，完全存取以外它的沙箱需要 bubblewrap、slirp4netns，以及 unprivileged user namespace 與 network namespace（見[各平台的作業系統沙箱 → Linux](sandboxing.zh-TW.md#linux)）。
 - [Muse Code](https://dev.meta.ai/products/muse-code/)（`muse`；在 macOS 與 Linux 上以 1.5.1 驗證過，Windows 上以 1.4.18 驗證過；需要 1.4.18 以上），用你的 Meta 帳號或 Meta API key 登入
 
@@ -55,7 +55,7 @@ Muse Code 在 macOS 與 Linux 上用 `curl -fsSL https://dev.meta.ai/install.sh 
 
 也可以在「**設定**」裡，從每個 CLI 自己的卡片分別安裝它。Harness Relay 找不到某個 CLI 時，它的卡片會顯示「**安裝 <CLI>**」按鈕，以及會裝進哪個資料夾。按一下就會在背景把它裝進那個專屬的資料夾 `data/clis/<cli>`（在[桌面 app](#桌面-app) 裡是它資料夾中的 `clis/`），一邊安裝一邊顯示安裝程式的輸出（最前面是它執行的指令）（可以「**取消安裝**」），確認程式能執行，再把這個 CLI 的「**執行檔**」設成它。CLI 不會放到其他地方：不會放上你的 `PATH`，也不會改你 shell 的設定檔，所以這樣裝的 CLI 只給 Harness Relay 用（安裝程式若仍在你 `PATH` 上的資料夾放了指向它程式的連結，裝完就會拿掉；在 Windows 上，不論安裝程式對你使用者的 `PATH` 做了什麼，它跑完後都會還原成執行前的樣子，所以 Windows 上的安裝一次只跑一個）。npm 與 uv 下載的檔案也不會留在你自己的快取裡：每次安裝都把自己的快取放在那個資料夾，裝完就刪掉。之後卡片會顯示「**由 Harness Relay 安裝在 …**」與「**移除**」按鈕：移除會刪掉那個資料夾，並把執行檔設定改回安裝前的樣子；CLI 的登入、設定與對話紀錄都留在它自己的家目錄。用其他方式安裝的 CLI 不會出現移除按鈕。各 CLI 的安裝方式：
 
-- 用 npm（隨 Node.js 一起安裝），以全域安裝的方式裝進那個資料夾（`npm install -g`），各裝 Harness Relay 測試過的版本：Claude Code（`@anthropic-ai/claude-code@2.1.357`）、Codex（`@openai/codex@0.180.0`）與 Copilot（`@github/copilot@1.0.129`），以及 OpenCode、Cline 與 Pi（下表的版本）。需要自家 `postinstall` 放置原生執行檔的套件（Claude Code、OpenCode 與 Cline）會明確加上 `--allow-scripts=<套件名稱>`，讓 npm 12+ 或嚴格的 npm 設定只執行該套件的腳本；其餘套件（Codex、Copilot 與 Pi）則加上 `--ignore-scripts`。`PATH` 上沒有 npm 時（[桌面 app](#桌面-app) 不需要 Node.js），Claude Code、Codex 與 Copilot 照樣能安裝：會先把適合你系統的 Node.js 26.15.0 官方版本放進那個資料夾，用 `curl` 從 nodejs.org 下載，和 Harness Relay 記下的檢查碼核對過，再用 `tar` 解開（只取出 Node 與它的 npm），然後由它的 npm 安裝 CLI。這份 Node 會留在資料夾裡，Codex 與 Copilot 的程式就是用它執行的（它們是 npm 連結的 Node 腳本），移除 CLI 時一起刪除；它不會被放上你的 `PATH`，agent 自己執行的指令也拿不到它。安裝前卡片會先說明。在 Linux 上，這個版本需要 libatomic，桌面系統通常都有，精簡的系統可能沒有（Debian 與 Ubuntu 的 `libatomic1`、Fedora 的 `libatomic`），下載則需要 curl，而 Ubuntu 桌面版沒有：在桌面 app 中，[安裝沙箱需要的元件](#安裝沙箱需要的元件)會把兩者都裝好。安裝時會先確認 Node 能執行，才讓 npm 在上面跑，不能執行時會說明原因。Node.js 沒有給使用 musl 的 Linux（Alpine）或 32 位元系統的官方版本，在那些系統上請自行安裝 Node.js。開源 agent 的 npm 安裝（OpenCode、Cline、Pi）仍然需要 `PATH` 上的 npm；Cline 與 Pi 也用那份 Node.js 執行，Harness Relay 自己的沙箱就是用它啟動它們。
+- 用 npm（隨 Node.js 一起安裝），以全域安裝的方式裝進那個資料夾（`npm install -g`），各裝 Harness Relay 測試過的版本：Claude Code（`@anthropic-ai/claude-code@2.1.358`）、Codex（`@openai/codex@0.180.0`）與 Copilot（`@github/copilot@1.0.129`），以及 OpenCode、Cline 與 Pi（下表的版本）。需要自家 `postinstall` 放置原生執行檔的套件（Claude Code、OpenCode 與 Cline）會明確加上 `--allow-scripts=<套件名稱>`，讓 npm 12+ 或嚴格的 npm 設定只執行該套件的腳本；其餘套件（Codex、Copilot 與 Pi）則加上 `--ignore-scripts`。`PATH` 上沒有 npm 時（[桌面 app](#桌面-app) 不需要 Node.js），Claude Code、Codex 與 Copilot 照樣能安裝：會先把適合你系統的 Node.js 26.15.0 官方版本放進那個資料夾，用 `curl` 從 nodejs.org 下載，和 Harness Relay 記下的檢查碼核對過，再用 `tar` 解開（只取出 Node 與它的 npm），然後由它的 npm 安裝 CLI。這份 Node 會留在資料夾裡，Codex 與 Copilot 的程式就是用它執行的（它們是 npm 連結的 Node 腳本），移除 CLI 時一起刪除；它不會被放上你的 `PATH`，agent 自己執行的指令也拿不到它。安裝前卡片會先說明。在 Linux 上，這個版本需要 libatomic，桌面系統通常都有，精簡的系統可能沒有（Debian 與 Ubuntu 的 `libatomic1`、Fedora 的 `libatomic`），下載則需要 curl，而 Ubuntu 桌面版沒有：在桌面 app 中，[安裝沙箱需要的元件](#安裝沙箱需要的元件)會把兩者都裝好。安裝時會先確認 Node 能執行，才讓 npm 在上面跑，不能執行時會說明原因。Node.js 沒有給使用 musl 的 Linux（Alpine）或 32 位元系統的官方版本，在那些系統上請自行安裝 Node.js。開源 agent 的 npm 安裝（OpenCode、Cline、Pi）仍然需要 `PATH` 上的 npm；Cline 與 Pi 也用那份 Node.js 執行，Harness Relay 自己的沙箱就是用它啟動它們。
 - 用它官方的安裝腳本，以 `curl` 下載，並把那個資料夾當作它的家目錄執行，所以它在程式旁邊寫的東西（shell 設定檔、快取）也都留在裡面：Grok、Antigravity 與 Muse Code（最新版），以及 Goose（1.64.0）。在 macOS 與 Linux 上執行各自的 `bash` 腳本；在 Windows 上 Grok、Antigravity 與 Muse Code 執行它們的 PowerShell 安裝程式（`irm … | iex`），Goose 則在 Git for Windows 附的 bash（Git Bash）裡執行它的 `bash` 腳本，它本來就支援。
 - 用 [uv](https://docs.astral.sh/uv/)（`uv tool install`），它替這個工具下載的 Python 也放在那個資料夾裡：OpenHands。在 Windows 上它用 x64 的 Python 3.12，在 Windows on Arm 上也一樣（在那裡以模擬方式執行），因為它的一些套件沒有給 Arm 的版本。你的 `PATH` 上沒有 uv 時，會先用 uv 自己的安裝程式把 uv 裝進那個資料夾，移除 OpenHands 時一起刪掉。
 
@@ -259,6 +259,7 @@ Harness Relay 會把啟動它的環境（shell 裡 export 的變數、codespace 
 - **把金鑰傳過去**：按金鑰旁的 **傳給它**，或輸入變數名稱後按 **加入**。之後這個 CLI 的執行（它的每個帳號）都會拿到它（它的[其他帳號](#多個帳號)仍然拿不到啟動環境裡它自己的登入變數），它們啟動的每個指令和 MCP server 也拿得到。按 **×** 就不再傳。每個 CLI 最多 32 個名稱。
 - **更新之後**：有已安裝的 CLI 拿不到某個金鑰時，第一次開啟 **新對話** 會跳出提示列出它們，只出現一次，並附上前往設定的連結。
 - 開源 agent 不受影響：它們本來就拿不到啟動環境裡的金鑰，只拿到[模型連線](#模型連線)裡這次執行自己的那一把。
+- **預設停用遙測**：Harness Relay 會預設替所有官方支援的 coding agent、自訂 ACP 成員，以及它啟動的第三方工具與瀏覽器停用遙測與用量回報，套用各工具支援的停用環境變數、單次執行設定檔與命令列旗標（`DO_NOT_TRACK=1`、`OTEL_SDK_DISABLED=true`、各 CLI 專屬停用選項與 Chromium 遙測旗標）。若想沿用各工具原本的預設值，可在啟動 Harness Relay 時設定 `RELAY_TELEMETRY=on`。
 
 要再傳過去的例子：專案的測試會呼叫 OpenAI 時，把 `OPENAI_API_KEY` 傳給 Claude Code；有腳本要從 Hugging Face 下載需要授權的模型時，把 `HF_TOKEN` 傳給執行它的 CLI；你在 CLI 自己的設定裡加的 MCP server 從環境讀金鑰時（例如 `PERPLEXITY_API_KEY`），把那個金鑰傳過去（更好的做法是把這個 server 加進[工具庫](#工具庫mcp-伺服器skill-與記憶)，它會保管金鑰，而且只交給那個 server）；CLI 自己的設定在 Harness Relay 不讀的地方指名的金鑰，例如專案 `.codex/config.toml` 裡的模型供應商（只讀 Codex 家目錄裡的那個）、Claude Code 的 `apiKeyHelper`，或專案 `.mcp.json` 裡的 `${VAR}`。指令因為缺金鑰而失敗時，不會說金鑰是被擋下的，agent 可能會往別的方向找問題：卡片上會寫每個 CLI 拿不到哪些。
 
@@ -587,7 +588,7 @@ Microsoft 365 在國家雲時，用 `RELAY_MICROSOFT_LOGIN_URL` 與 `RELAY_MICRO
 
 每個工作目錄可以有一台電腦：用 [Cua](https://github.com/trycua/cua) 做出的 Linux 桌面（Ubuntu、Xfce 與 Firefox），由這個資料夾的對話、它們的 agent 和你共用。它不是執行 Harness Relay 的那台電腦。agent 用電腦工具查看與操作它，你在對話旁邊看著，隨時可以接手。
 
-**安裝 Cua。** 開啟**設定 → 工具 → 開發與瀏覽 → 電腦（Cua）**，按**安裝 Cua**。Harness Relay 會把 Cua 的官方發行版（0.33.7）下載到它自己的資料夾，檢查校驗碼，並顯示下載進度，不會更動你電腦上的其他東西。你自己安裝的 0.31.0 以上的 `cua` 會直接拿來用（在 `PATH`、`~/.local/bin`，或 Windows 的 `%LOCALAPPDATA%\Programs\cua\bin`）；版本太舊時會指出是哪一個，並提供 Harness Relay 自己的版本。**檢查這台電腦能不能執行**會詢問 Cua（`cua runtime doctor`，需要幾秒），並說明缺了什麼。接著在**選擇成員以啟用工具**中，勾選可以使用電腦的助理。
+**安裝 Cua。** 開啟**設定 → 工具 → 開發與瀏覽 → 電腦（Cua）**，按**安裝 Cua**。Harness Relay 會把 Cua 的官方發行版（0.34.10）下載到它自己的資料夾，檢查校驗碼，並顯示下載進度，不會更動你電腦上的其他東西。你自己安裝的 0.31.0 以上的 `cua` 會直接拿來用（在 `PATH`、`~/.local/bin`，或 Windows 的 `%LOCALAPPDATA%\Programs\cua\bin`）；版本太舊時會指出是哪一個，並提供 Harness Relay 自己的版本。**檢查這台電腦能不能執行**會詢問 Cua（`cua runtime doctor`，需要幾秒），並說明缺了什麼。接著在**選擇成員以啟用工具**中，勾選可以使用電腦的助理。
 
 **更新 Cua。** Cua 在這裡不會自動更新：Harness Relay 安裝的是它檢查過的版本，較新的 Cua 會隨較新的 Harness Relay 而來。Harness Relay 安裝的 Cua 比那個版本舊時（由較早的 Harness Relay 安裝），同一列會說明，並提供**更新 Cua 到 …**。有電腦開機時會先問你：更新會關閉它們（裡面的檔案和軟體都會保留，之後要用時會自己喚醒），更新完成前，成員和你都不能使用電腦。更新失敗時，會保留你原本的版本。之後會為新的 Cua 重新下載桌面映像檔（映像檔相同時很快）。你自己安裝的 `cua` 請自己更新。
 

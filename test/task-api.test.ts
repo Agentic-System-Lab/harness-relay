@@ -1598,4 +1598,93 @@ describe('task groups API', () => {
     );
     expect(store.goalReviewPending(group.id)).toBe(false);
   });
+
+  it('reports execution-task progress on GET /api/groups and thread.finished on GET /api/groups/:id/task without false 100%', async () => {
+    const group = await taskGroup('Release');
+    // No execution tasks yet: progress is omitted even if a card is marked done.
+    await json(await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'Manual card', status: 'done' }));
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toBeUndefined();
+
+    const addMsg = (c: Conversation, msg: ChatMessage) => {
+      c.messages.push(msg);
+      store.saveMessage(c.id, msg, true);
+    };
+
+    // Discovery chat alone does not count as an execution task.
+    const disc = conv('disc', 'Clarify');
+    store.setTaskRole(disc.id, 'discovery');
+    store.moveToGroup(disc.id, group.id);
+    addMsg(disc, {
+      id: 'dm1',
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'text', text: 'Clarified.' }],
+      createdAt: 2,
+      status: 'done',
+    });
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toBeUndefined();
+
+    // Add 3 execution tasks: t1 finished with a done card, t2 handed back for review with a done card, t3 held waiting on t2.
+    const t1 = conv('t1', 'Backend');
+    const t2 = conv('t2', 'Frontend');
+    const t3 = conv('t3', 'QA');
+    for (const c of [t1, t2, t3]) store.moveToGroup(c.id, group.id);
+    addMsg(t1, {
+      id: 'm1',
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'text', text: 'Backend done.' }],
+      createdAt: 2,
+      status: 'done',
+    });
+    addMsg(t2, {
+      id: 'm2',
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'text', text: 'Frontend done.' }],
+      createdAt: 2,
+      status: 'done',
+    });
+    addMsg(t2, {
+      id: 'm2-review',
+      author: { kind: 'system' },
+      parts: [{ type: 'text', text: 'Waiting for your review.', handBack: 'task-review' }],
+      createdAt: 3,
+      status: 'done',
+    });
+    store.setTaskDepends(t3.id, group.id, [t2.id]);
+    store.holdTaskOpening(group.id, t3.id, 'Run QA', true);
+    await json(await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'API', status: 'done', threadId: t1.id }));
+    await json(await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'UI', status: 'done', threadId: t2.id }));
+
+    const listed = (await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id);
+    expect(listed?.task?.progress).toEqual({ done: 1, total: 3 });
+
+    const board = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(board.threads.find((th) => th.id === disc.id)?.finished).toBeUndefined();
+    expect(board.threads.find((th) => th.id === t1.id)?.finished).toBe(true);
+    expect(board.threads.find((th) => th.id === t2.id)?.finished).toBe(false);
+    expect(board.threads.find((th) => th.id === t3.id)?.finished).toBe(false);
+
+    // Adding an unfinished card to t1 drops completed execution tasks to 0/3 even while its turn was settled.
+    const todoCard = await json<TaskCard>(
+      await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'Migration', status: 'todo', threadId: t1.id }),
+    );
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toEqual({
+      done: 0,
+      total: 3,
+    });
+
+    // Completing that card restores 1/3, and renaming the group keeps progress intact.
+    await json(await send('PATCH', `/api/groups/${group.id}/task/cards/${todoCard.id}`, { status: 'done' }));
+    const renamed = await json<ConversationGroup>(await send('PATCH', `/api/groups/${group.id}`, { name: 'Release v2' }));
+    expect(renamed.task?.progress).toEqual({ done: 1, total: 3 });
+
+    // A Stop-held task (`heldByStop`) whose last agent reply was `done` must never report finished or count in progress.
+    t1.heldByStop = true;
+    store.saveMeta(t1);
+    const boardHeldByStop = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardHeldByStop.threads.find((th) => th.id === t1.id)?.finished).toBe(false);
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toEqual({
+      done: 0,
+      total: 3,
+    });
+  });
 });

@@ -613,6 +613,9 @@
               lists the keys it is not given (shared across all accounts of that member CLI). Members whose CLI supports a turn or session cap (such as Claude Code's <b>Cost limit per
               turn (US$)</b>) can also set a per-account default limit directly in their card; it applies whenever a team member leaves its own limit blank, is overridden by an explicit limit in <b>Team settings</b>, and for Claude Code is further tightened by any active conversation, project or automation USD <b>Soft budget limit</b>.
             </p>
+            <p>
+              <b>Telemetry is disabled by default</b> for every official coding agent, custom ACP harness, and third-party tool or browser Harness Relay starts (using each CLI's supported opt-out flags, per-run settings, and standard variables such as <code>DO_NOT_TRACK=1</code> and <code>OTEL_SDK_DISABLED=true</code>). Start Harness Relay with <code>RELAY_TELEMETRY=on</code> to leave telemetry to each tool's own defaults.
+            </p>
           </section>
 
           <section id="open-agents" aria-labelledby="open-agents-title">

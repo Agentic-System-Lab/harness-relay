@@ -2284,7 +2284,7 @@ export function createApp({
     return group;
   }
 
-  app.get('/api/groups', (c) => c.json(store.listGroups()));
+  app.get('/api/groups', (c) => c.json(orchestrator.listGroups()));
 
   app.post('/api/groups', async (c) => {
     const b = await body<{ name?: unknown }>(c);
@@ -2312,7 +2312,7 @@ export function createApp({
       (id) => store.familyGroupOf(id),
     );
     store.reorganize(checked);
-    return c.json({ groups: store.listGroups(), created: checked.create });
+    return c.json({ groups: orchestrator.listGroups(), created: checked.create });
   });
 
   app.patch('/api/groups/:id', async (c) => {
@@ -2320,7 +2320,7 @@ export function createApp({
     const b = await body<{ name?: unknown }>(c);
     const name = validGroupName(b.name, store.listGroups(), group.id);
     store.renameGroup(group.id, name);
-    return c.json({ ...group, name });
+    return c.json(orchestrator.groupWithProgress({ ...group, name }));
   });
 
   // Its conversations go to the default group ("Other"); a task group's board goes with it.
@@ -2504,7 +2504,7 @@ export function createApp({
     if (b.task && goal !== undefined && b.skipAdjustmentReview !== true) orchestrator.adjustments.changedGoal(group.id);
     // Its tasks no longer wait for the user's review: what waited goes on.
     if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
-    return c.json(store.getGroup(group.id));
+    return c.json(orchestrator.getGroup(group.id));
   });
 
   app.get('/api/groups/:id/task', (c) => c.json(orchestrator.taskBoard(getTaskGroup(c.req.param('id')).id)));

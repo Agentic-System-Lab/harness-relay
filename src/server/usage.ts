@@ -9,10 +9,12 @@ import {
   antigravityProbeSettings,
 } from './agents/antigravity';
 import { CLAUDE_PROBE_ARGS } from './agents/claude';
+import { codexTelemetryArgs } from './agents/codex';
 import { copilotHome, copilotProbeEnv, prepareCopilotProbeHome } from './agents/copilot';
 import { grokNativeEnv } from './agents/grok';
 import { museProbeEnv } from './agents/muse';
-import { tooOld } from './cliVersion';
+import { cachedCliVersion, tooOld } from './cliVersion';
+import { copilotTelemetryFlagAllowed } from './telemetry';
 import { modelFamily } from './roleGuides';
 import { converse, converseFramed, runProcess, stripAnsi, tail } from './process';
 import { relayTmpDir } from './protect';
@@ -326,7 +328,7 @@ async function askCodex(bin: string, env: NodeJS.ProcessEnv, signal?: AbortSigna
   let error: string | undefined;
   const res = await converse({
     bin,
-    args: ['app-server'],
+    args: [...codexTelemetryArgs(), 'app-server'],
     cwd: probeDir(),
     env,
     timeoutMs: USAGE_TIMEOUT_MS,
@@ -578,9 +580,10 @@ async function askCopilot(bin: string, env: NodeJS.ProcessEnv, signal?: AbortSig
     const answers: { quota?: unknown; auth?: unknown } = {};
     let error: string | undefined;
     const said = (m: Record<string, any>) => String(m.error?.data?.message ?? m.error?.message ?? 'error');
+    const telemetryFlag = copilotTelemetryFlagAllowed(await cachedCliVersion(bin, env)) ? ['--disable-client-telemetry'] : [];
     const res = await converseFramed({
       bin,
-      args: ['--headless', '--stdio', '--no-auto-update'],
+      args: ['--headless', '--stdio', '--no-auto-update', ...telemetryFlag],
       cwd: probe.cwd!,
       env: { ...copilotProbeEnv(env, probe.dir), COPILOT_CACHE_HOME: join(probe.dir, 'cache'), COPILOT_AUTO_UPDATE: 'false' },
       timeoutMs: USAGE_TIMEOUT_MS,

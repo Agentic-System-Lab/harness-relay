@@ -400,14 +400,10 @@ interface GroupRow {
   task_review: string | null;
   task_start: string | null;
   task_budget: string | null;
-  cards_total: number;
-  cards_done: number;
 }
 
-/** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget,
-  (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
-  (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
+/** The columns a group is read with (`Orchestrator.listGroups()` adds live execution-task progress for projects). */
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
 
 function parsePermissionLevel(value: string | null): PermissionLevel | undefined {
   return PERMISSION_LEVELS.find((p) => p === value);
@@ -436,7 +432,6 @@ function groupOfRow(r: GroupRow): ConversationGroup {
   const leadReview = Boolean(r.task_lead_review);
   const budget = parseBudget(r.task_budget);
   if (r.task_since !== null) {
-    const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
     const root = r.task_root ? { root: r.task_root } : {};
     const start = parseProjectStart(r.task_start);
     return {
@@ -445,7 +440,6 @@ function groupOfRow(r: GroupRow): ConversationGroup {
       task: {
         goal: r.task_goal ?? '',
         since: r.task_since,
-        ...progress,
         ...root,
         ...(permission ? { permission } : {}),
         ...(leadReview ? { leadReview: true } : {}),

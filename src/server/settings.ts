@@ -72,6 +72,7 @@ import { transaction, type Database } from './db';
 import { onWindowsDrive, wslDrives } from './executable';
 import { t } from './i18n';
 import { devRunVars } from './ports';
+import { applyAgentTelemetryEnv } from './telemetry';
 import { maskSecret, type SecretStore } from './secrets';
 import { PublishStore } from './publish/store';
 import { googleOwnModel } from './roleGuides';
@@ -1848,7 +1849,7 @@ export class SettingsStore {
         [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),
         [OPEN_AGENT_ROOTS_ENV]: JSON.stringify(this.openAgentRoots().slice(1)),
       });
-      return env;
+      return applyAgentTelemetryEnv(p, env);
     }
     if (isOpenProvider(p)) {
       // Only the backends set up in Settings: not a key or an address the server inherited.
@@ -1858,7 +1859,7 @@ export class SettingsStore {
         [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),
         [OPEN_AGENT_ROOTS_ENV]: JSON.stringify(this.openAgentRoots().slice(1)),
       });
-      return env;
+      return applyAgentTelemetryEnv(p, env);
     }
     const id = this.resolveAccount(p, account);
     const withheld = new Set(this.withheldEnv(p, id));
@@ -1889,6 +1890,6 @@ export class SettingsStore {
       // default account's is the one the server's environment names, or the profile it names is in.
       if (p === 'claude' && !userAnthropic) env.ANTHROPIC_CONFIG_DIR = join(home, 'anthropic');
     }
-    return env;
+    return applyAgentTelemetryEnv(p, env);
   }
 }

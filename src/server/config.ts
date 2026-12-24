@@ -131,6 +131,12 @@ export interface ServerConfig extends ServerLimits {
    * headless, so that a test runs them without a display. false = where this computer can show one, for real.
    */
   headlessWindows: boolean;
+  /**
+   * Whether telemetry for supported coding-agent CLIs and third-party tools is left enabled
+   * (`RELAY_TELEMETRY=on`). Off by default (`false`): Harness Relay disables telemetry across
+   * coding agents and third-party libraries/tools unless explicitly opted in (`src/server/telemetry.ts`).
+   */
+  telemetry: boolean;
 }
 
 /**
@@ -403,6 +409,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     neonApiUrl: local('RELAY_NEON_API_URL'),
     publishGitDir: folder('RELAY_PUBLISH_GIT_DIR'),
     headlessWindows: onOff('RELAY_HEADLESS_WINDOWS'),
+    telemetry: onOff('RELAY_TELEMETRY'),
   };
   return { config, problems };
 }

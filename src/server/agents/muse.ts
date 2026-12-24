@@ -36,6 +36,7 @@ import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { runProcess, tail } from '../process';
 import { patternPath, agentProtectedReads, realPath } from '../protect';
 import { DATA_DIR, MUSE_HOME_ENV, MUSE_KEY_ONLY_ENV } from '../settings';
+import { applyAgentTelemetryEnv, telemetryDisabled } from '../telemetry';
 import {
   JsonRpcConnection,
   RpcError,
@@ -139,7 +140,7 @@ export function museProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   }
   delete out[MUSE_HOME_ENV];
   delete out[MUSE_KEY_ONLY_ENV];
-  return out;
+  return applyAgentTelemetryEnv('muse', out);
 }
 
 // --- A run's own config folder ---------------------------------------------------------------------
@@ -254,6 +255,7 @@ export function museRunSettings(
   nativeItems: NativeItemsOff = {},
   /** RLM's sub-model (`RunOptions.toolless`): every reminder of Muse's own off too (`MUSE_REMINDERS`). */
   toolless = false,
+  disableTelemetry: boolean = telemetryDisabled(),
 ): Record<string, unknown> {
   const base: Record<string, any> = isObject(own) ? own : {};
   const out: Record<string, any> = Object.fromEntries(MUSE_KEPT_SETTINGS.filter((k) => base[k] !== undefined).map((k) => [k, base[k]]));
@@ -271,6 +273,9 @@ export function museRunSettings(
     else if (isObject(out[key]) && nativeItems.mcp?.length) {
       out[key] = Object.fromEntries(Object.entries(out[key]).filter(([name]) => !nativeItems.mcp!.includes(name)));
     }
+  }
+  if (disableTelemetry) {
+    out.telemetry = { ...(isObject(out.telemetry) ? out.telemetry : {}), enabled: false };
   }
   return { ...out, schema_version: 1, run: { ...MUSE_RUN_RUN_SETTINGS }, permissions: musePermissions(permission, protectedPaths) };
 }

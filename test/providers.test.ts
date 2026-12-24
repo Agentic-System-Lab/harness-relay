@@ -363,7 +363,7 @@ describe("Copilot's sign-in", () => {
         service.invalidate('copilot');
 
         // The status asked Copilot itself: a session in a home of its own, never the account's, with no prompt.
-        const asks = starts().filter((l) => l.argv.join(' ') === '--acp');
+        const asks = starts().filter((l) => l.argv.join(' ') === '--acp --disable-client-telemetry');
         expect(asks.length).toBeGreaterThan(0);
         expect(asks.every((l) => l.env.COPILOT_HOME !== home)).toBe(true);
         expect(log().some((l) => l.method === 'session/prompt')).toBe(false);
@@ -373,7 +373,7 @@ describe("Copilot's sign-in", () => {
         const logout = starts()
           .filter((l) => l.env.COPILOT_HOME === home)
           .at(-1)!;
-        expect(logout.argv).toEqual(['--acp']);
+        expect(logout.argv).toEqual(['--acp', '--disable-client-telemetry']);
         expect(log().filter((l) => l.method === 'logout')).toHaveLength(1);
         expect((await service.status('copilot', true)).accounts[0]!.auth.loggedIn).toBe(false);
       } finally {
