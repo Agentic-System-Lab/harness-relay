@@ -235,6 +235,10 @@ describe('installing the browser on the Relay computer', () => {
         COMSPEC: system32 + '\\cmd.exe',
         PATH: system32 + ';C:\\Windows',
         PATHEXT: '.EXE',
+        DO_NOT_TRACK: '1',
+        OTEL_SDK_DISABLED: 'true',
+        POWERSHELL_TELEMETRY_OPTOUT: '1',
+        DOTNET_CLI_TELEMETRY_OPTOUT: '1',
         ...(launch === 'direct' ? {} : { HARNESS_RELAY_WINGET: alias }),
       });
       if (launch === 'direct') {

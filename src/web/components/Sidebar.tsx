@@ -169,7 +169,7 @@ export function Sidebar({
             onClick={onHome}
             aria-current={route.page === 'home' ? 'page' : undefined}
           >
-            <Logo />
+            <Logo seasonal />
             Harness Relay
           </a>
           {/* The notification inbox, left of the collapse button (alone at the row's end on a phone). */}

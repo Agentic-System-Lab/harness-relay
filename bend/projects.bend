@@ -1249,4 +1249,182 @@ def project_opening_unattended(by_user: Bool, any_dep_unattended: Bool) -> Bool:
     case False{}:
       any_dep_unattended
 
+# Background project requirements-brief synthesis state machine (`src/server/projectDiscovery.ts`,
+# `src/shared/notify.ts`, `src/server/orchestrator.ts`, `src/server/alerts.ts`, `ProjectBriefDialog.tsx`).
+type BriefSynthState is Data:
+  BriefSynthIdle{}
+  BriefSynthRunning{}
+  BriefSynthReady{}
+  BriefSynthFailed{}
 
+type BriefStartAction is Data:
+  BriefStartReuse{}
+  BriefStartRun{}
+
+def is_brief_start_run(a: BriefStartAction) -> Bool:
+  match a:
+    case BriefStartRun{}:
+      True{}
+    case BriefStartReuse{}:
+      False{}
+
+# Mirrors `briefSynthesisStartAction()` in `src/server/projectDiscovery.ts`:
+# Without `force`, an already-running synthesis is reused (no duplicate LLM run).
+# With `force == True{}` (Retry / Summarize again) or any non-running state, a fresh run starts.
+def brief_synthesis_start_action(current: BriefSynthState, force: Bool) -> BriefStartAction:
+  match current force:
+    case BriefSynthRunning{} False{}:
+      BriefStartReuse{}
+    case BriefSynthRunning{} True{}:
+      BriefStartRun{}
+    case BriefSynthIdle{} _:
+      BriefStartRun{}
+    case BriefSynthReady{} _:
+      BriefStartRun{}
+    case BriefSynthFailed{} _:
+      BriefStartRun{}
+
+# Mirrors `briefSynthesisCommitAllowed()` in `src/server/projectDiscovery.ts`:
+# A background synthesis callback commits & notifies ONLY when its controller is still active,
+# the stored version still matches, the chat still belongs to the project, and the project is active.
+def brief_synthesis_commit_allowed(ctrl_ok: Bool, ver_ok: Bool, group_ok: Bool, proj_active: Bool) -> Bool:
+  match ctrl_ok ver_ok group_ok proj_active:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Mirrors `briefHeldPushValid()` in `src/shared/notify.ts`:
+# A held foreground push flushes ONLY when the stored version still matches and the stored state
+# matches the held notification kind (`target_ready == True{}` -> `BriefSynthReady{}`,
+# `target_ready == False{}` -> `BriefSynthFailed{}`).
+def brief_synthesis_held_push_valid(current: BriefSynthState, ver_ok: Bool, target_ready: Bool) -> Bool:
+  match current ver_ok target_ready:
+    case BriefSynthReady{} True{} True{}:
+      True{}
+    case BriefSynthFailed{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `briefDialogShouldAutoStart()` in `src/shared/notify.ts`:
+# Opening `ProjectBriefDialog` auto-starts a fresh synthesis ONLY when no stored synthesis exists
+# AND it was opened by explicit user click (never from a stale notification deep-link `#/c/<id>/brief`).
+def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: Bool) -> Bool:
+  match has_existing opened_from_link:
+    case False{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Hierarchical project progress model (`src/shared/projectProgress.ts`, `Orchestrator.taskBoard()`,
+# `Orchestrator.projectTaskProgress()`, `ProjectProgress` in `TaskBoard.tsx`, `SidebarGroups.tsx`).
+#
+# Execution tasks (excluding discovery chats) are the primary unit of project progress. Cards created
+# dynamically during execution contribute bounded sub-progress for unfinished tasks, and 100% completion
+# is permitted ONLY when at least one execution task exists, every execution task is complete, no
+# unassigned card remains unfinished, and no project plan or adjustment apply is pending.
+
+# Mirrors `taskProgressDone()` in `src/shared/projectProgress.ts`:
+# An execution task counts as complete for project progress ONLY when it is not a discovery chat,
+# not held waiting on dependencies/opening, not stalled, finished (`task_finished` on the server),
+# and has no unfinished assigned cards (`todo` / `doing` / `blocked`).
+def task_progress_done(
+  is_discovery: Bool,
+  held: Bool,
+  stalled: Bool,
+  finished: Bool,
+  has_unfinished_cards: Bool
+) -> Bool:
+  match is_discovery held stalled finished has_unfinished_cards:
+    case False{} False{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+type TaskProgressBucket is Data:
+  TaskBucketDone{}
+  TaskBucketAttention{}
+  TaskBucketActive{}
+  TaskBucketPending{}
+
+# Mirrors `classifyTaskProgress()` in `src/shared/projectProgress.ts`:
+# Partitions every execution task into mutually-exclusive display buckets:
+# done > attention (decision/review/stalled/error/blocked card) > active (running/started/doing or done card) > pending.
+def classify_task_progress(is_done: Bool, needs_attention: Bool, is_active: Bool) -> TaskProgressBucket:
+  match is_done needs_attention is_active:
+    case True{} _ _:
+      TaskBucketDone{}
+    case False{} True{} _:
+      TaskBucketAttention{}
+    case False{} False{} True{}:
+      TaskBucketActive{}
+    case False{} False{} False{}:
+      TaskBucketPending{}
+
+def is_task_bucket_done(b: TaskProgressBucket) -> Bool:
+  match b:
+    case TaskBucketDone{}:
+      True{}
+    case TaskBucketAttention{}:
+      False{}
+    case TaskBucketActive{}:
+      False{}
+    case TaskBucketPending{}:
+      False{}
+
+# Mirrors `projectAllowsComplete()` in `src/shared/projectProgress.ts`:
+# A project may report 100% completion ONLY when it has execution tasks, every execution task is done,
+# no unassigned card is unfinished, and no plan (`planning`/`proposed`/`starting`) or adjustment apply is pending.
+def project_progress_allows_complete(
+  has_exec_tasks: Bool,
+  all_exec_done: Bool,
+  has_incomplete_unassigned: Bool,
+  plan_pending: Bool
+) -> Bool:
+  match has_exec_tasks all_exec_done has_incomplete_unassigned plan_pending:
+    case True{} True{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+type ProjectProgressPhase is Data:
+  PhaseActive{}
+  PhasePlanning{}
+  PhasePlanReview{}
+  PhaseClarifying{}
+  PhaseNoTasks{}
+
+# Mirrors `projectProgressPhase()` in `src/shared/projectProgress.ts`:
+# Determines whether the progress bar shows active execution progress (`PhaseActive`) or a pre-execution
+# phase label without a percentage (`PhasePlanning`, `PhasePlanReview`, `PhaseClarifying`, `PhaseNoTasks`).
+def project_progress_phase(
+  has_exec_tasks: Bool,
+  plan_working: Bool,
+  plan_proposed: Bool,
+  has_discovery: Bool
+) -> ProjectProgressPhase:
+  match has_exec_tasks plan_working plan_proposed has_discovery:
+    case True{} _ _ _:
+      PhaseActive{}
+    case False{} True{} _ _:
+      PhasePlanning{}
+    case False{} False{} True{} _:
+      PhasePlanReview{}
+    case False{} False{} False{} True{}:
+      PhaseClarifying{}
+    case False{} False{} False{} False{}:
+      PhaseNoTasks{}
+
+def is_progress_phase_active(p: ProjectProgressPhase) -> Bool:
+  match p:
+    case PhaseActive{}:
+      True{}
+    case PhasePlanning{}:
+      False{}
+    case PhasePlanReview{}:
+      False{}
+    case PhaseClarifying{}:
+      False{}
+    case PhaseNoTasks{}:
+      False{}

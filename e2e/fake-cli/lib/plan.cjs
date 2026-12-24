@@ -371,13 +371,17 @@ function projectReply(prompt) {
 function projectBriefReply(prompt) {
   const goal = tag(prompt, 'goal');
   const discussion = tag(prompt, 'discussion');
-  if (/e2e:brieffail\b/.test(goal + ' ' + discussion)) return 'The fake lead agent could not synthesize the brief.';
+  const slow = slowMs(directivesIn(goal + ' ' + discussion).slowbrief);
+  if (/e2e:brieffail\b/.test(goal + ' ' + discussion)) return { text: 'The fake lead agent could not synthesize the brief.', slow };
   const cleanGoal = goal.replace(/e2e:\S+/g, '').trim() || 'Deliver the clarified project';
-  return json({
-    goal: `${cleanGoal} (clarified scope & acceptance criteria)`,
-    brief: `# Requirements Brief\n\n## Confirmed Scope\n${cleanGoal}\n\n## Discussion Highlights\n- Captured full clarification discussion (${discussion.length} chars).`,
-    summary: 'Clarified scope, constraints, and acceptance criteria from the discussion.',
-  });
+  return {
+    text: json({
+      goal: `${cleanGoal} (clarified scope & acceptance criteria)`,
+      brief: `# Requirements Brief\n\n## Confirmed Scope\n${cleanGoal}\n\n## Discussion Highlights\n- Captured full clarification discussion (${discussion.length} chars).`,
+      summary: 'Clarified scope, constraints, and acceptance criteria from the discussion.',
+    }),
+    slow,
+  };
 }
 
 /** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */
@@ -653,7 +657,7 @@ function plan(prompt, turn) {
   if (/Reply with only this JSON object, in a ```json code block:\n\{"direction"/.test(prompt))
     return [{ type: 'text', ...projectReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block:\n\{"goal": "<refined goal>"/.test(prompt))
-    return [{ type: 'text', text: projectBriefReply(prompt) }];
+    return [{ type: 'text', ...projectBriefReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))
@@ -715,19 +719,31 @@ function plan(prompt, turn) {
   }
   if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });
   if (d.subagent) steps.push({ type: 'subagent', output: safeList(turn.cwd), wait: slowMs(d.subagent === true ? 1 : d.subagent) });
-  if (d.approve)
-    steps.push({
-      type: 'approve',
-      command:
-        d.approve === 'publish'
-          ? 'npm publish e2e-approval'
-          : d.approve === 'long'
-            ? LONG_COMMAND
-            : d.approve === 'readonly'
-              ? 'echo e2e-approval'
-              : 'env echo e2e-approval',
-      ...(d.withdraw ? { withdrawMs: slowMs(d.withdraw === true ? 1 : d.withdraw) } : {}),
-    });
+  if (d.approve) {
+    const withdraw = d.withdraw ? { withdrawMs: slowMs(d.withdraw === true ? 1 : d.withdraw) } : {};
+    if (d.approve === 'repeat') {
+      for (let i = 0; i < 4; i++) steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
+    } else if (d.approve === 'multi') {
+      for (let i = 1; i <= 3; i++) steps.push({ type: 'approve', command: `env echo e2e-step-${i}`, ...withdraw });
+    } else if (d.approve === 'mixed') {
+      steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
+      steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
+      steps.push({ type: 'approve', command: 'npm publish e2e-approval', ...withdraw });
+    } else {
+      steps.push({
+        type: 'approve',
+        command:
+          d.approve === 'publish'
+            ? 'npm publish e2e-approval'
+            : d.approve === 'long'
+              ? LONG_COMMAND
+              : d.approve === 'readonly'
+                ? 'echo e2e-approval'
+                : 'env echo e2e-approval',
+        ...withdraw,
+      });
+    }
+  }
   if (d.bgask) steps.push({ type: 'bgask' });
   if (typeof d.fetch === 'string') steps.push({ type: 'fetch', url: d.fetch });
   if (typeof d.mcp === 'string') {

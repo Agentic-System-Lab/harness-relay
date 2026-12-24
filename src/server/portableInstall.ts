@@ -4,6 +4,7 @@ import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path';
 import { portableMayPublish, portableSwapOutcome } from '../shared/installLifecycle';
 import { isProgram, sha256Of } from './executable';
 import { runProcess } from './process';
+import { applyToolTelemetryEnv, POWERSHELL_TELEMETRY_ENV } from './telemetry';
 
 /**
  * Swap in the tested directory. Even when cancellation arrives during a rename, restore the original before releasing
@@ -71,7 +72,7 @@ export function portableInstallEnv(source: NodeJS.ProcessEnv = process.env) {
     .filter((p) => isAbsolute(p) && !/(^|[/\\])node_modules([/\\]|$)/i.test(p))
     .join(delimiter);
   env.PATHEXT = '.EXE';
-  return env;
+  return applyToolTelemetryEnv(env, POWERSHELL_TELEMETRY_ENV);
 }
 
 export interface PortableBuild {

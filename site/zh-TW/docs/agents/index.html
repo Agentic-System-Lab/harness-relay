@@ -243,6 +243,7 @@
         <p class="doc-toc-title">本頁內容</p>
         <ol>
           <li><a href="#settings">設定裡的成員</a></li>
+          <li><a href="#character-avatars">成員卡通角色與動態著裝</a></li>
           <li><a href="#sign-in">登入成員</a></li>
           <li>
             <details>
@@ -330,6 +331,16 @@
             </tbody>
           </table>
           <p>這台電腦上沒有程式的成員不會列在那裡。點成員會打開它的卡片，按<b>＋ 加入成員</b>則看其他成員。</p>
+        </section>
+
+        <section id="character-avatars" aria-labelledby="character-avatars-title">
+          <h2 id="character-avatars-title">成員卡通角色與動態著裝</h2>
+          <p>
+            每一種成員都有專屬的原畫風卡通角色（主色沿用各自的品牌色）。在每次對話裡，Harness Relay 會依每位成員當下的角色名稱與身份說明，自動幫它換上對應的合身頭飾、服裝與姿勢（例如架構規劃、工程實作、品質審查、安全守護、創意設計、研究分析、文案溝通與首席領航）；介面為中文時，內建範本與自動組隊的角色名稱也會一併使用繁體中文。
+          </p>
+          <p>
+            點對話中成員的頭像或角色名稱，會跳出角色資訊視窗，顯示帶有微動畫的角色立繪、角色名稱與完整的身份說明。此功能預設開啟，如需切回原本的彩色字母圓圈，可在<b>設定 → 成員 → 可用的成員</b>最上方取消勾選「顯示成員卡通角色與動態著裝」。
+          </p>
         </section>
 
         <section id="sign-in" aria-labelledby="sign-in-title">
@@ -501,6 +512,7 @@
             </ul>
             <p>Harness Relay 把其他金鑰存在系統的金鑰儲存區（macOS 鑰匙圈、Windows 認證管理員，或 Linux 的 keyring），畫面上只會顯示遮蔽過的內容。伺服器在 WSL2 中執行時（Windows App 預設如此），那裡沒有金鑰儲存區，金鑰會加密存在它的資料庫裡。</p>
             <p>你在啟動 Harness Relay 的 shell 裡 export 的金鑰，只會傳給它自己的成員：Claude Code 拿不到你的 <code>OPENAI_API_KEY</code>，<code>HF_TOKEN</code> 則哪位成員都拿不到。成員需要時（例如專案的測試要呼叫 OpenAI），到<b>設定 → 成員</b>在該成員卡片裡的<b>環境變數</b>把它傳給那位成員（該成員底下的所有帳號共用這份名單），那裡也會列出它拿不到的金鑰。支援單輪／session 上限的成員（例如 Claude Code 的<b>每一輪的費用上限（美元）</b>）也可以直接在各自帳號區塊裡設定預設上限：團隊設定裡留空時自動套用、填值時以團隊設定為準；若同時設有對話、專案或自動任務的美元<b>軟預算上限</b>，Claude Code 每輪還會再取與剩餘軟預算的較小值。</p>
+            <p>Harness Relay 會替所有官方支援的 coding agent、自訂 ACP 成員，以及它啟動的第三方工具與瀏覽器<b>預設停用遙測</b>（套用各 CLI 支援的停用旗標、單次執行設定檔與 <code>DO_NOT_TRACK=1</code>、<code>OTEL_SDK_DISABLED=true</code> 等常見環境變數）。若想保留各工具原本的遙測預設值，可在啟動 Harness Relay 時設定 <code>RELAY_TELEMETRY=on</code>。</p>
           </section>
 
           <section id="open-agents" aria-labelledby="open-agents-title">

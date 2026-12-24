@@ -31,6 +31,7 @@
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="assets/site.css" />
+    <link rel="stylesheet" href="assets/seasonal.css" />
     <script>
       document.documentElement.classList.add('js');
       // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
@@ -50,6 +51,7 @@
     <script src="assets/site.js" defer></script>
     <script type="module" src="assets/downloads.js"></script>
     <script type="module" src="assets/theme.js"></script>
+    <script type="module" src="assets/seasonal.js"></script>
     <!-- What search and answer engines read about the page and the app: what the page says, and what
          its links lead to (test/site-structured-data.test.ts keeps it in step with the page and the Chinese page).
          No version, price, star count or rating. -->
@@ -272,13 +274,13 @@
     <p class="app-mock-plan-head"><svg aria-hidden="true"><use href="#i-mark" /></svg><b>Team design</b><span class="app-mock-plan-by">Lead member: Claude Code</span><button class="app-mock-plan-toggle" type="button" aria-expanded="true" data-plan-fold>Hide</button></p>
     <p class="app-mock-plan-headline"><b>Custom team &quot;Meeting summary&quot;</b><span>Roundtable · 1 round</span></p>
     <p class="app-mock-plan-reason">Reading the notes, writing one page and drafting the mail are one line of work: one member can do it from start to finish.</p>
-    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">Read this week's meeting notes and write a one-page summary; leave the mail to the team for the user to confirm.</p></li></ul>
+    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">Read this week's meeting notes and write a one-page summary; leave the mail to the team for the user to confirm.</p></li></ul>
     <p class="app-mock-plan-done"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Used without asking</p>
   </div>
   <p class="app-mock-plan-folded"><svg aria-hidden="true"><use href="#i-mark" /></svg><span class="app-mock-plan-line" data-plan-line="answering">Answering: @Claude</span><span class="app-mock-plan-line" data-plan-line="answered">Answered: @Claude</span><span aria-hidden="true">·</span><button class="app-mock-plan-toggle" type="button" aria-expanded="false" data-plan-unfold>View team</button></p>
 </div>
 <article class="app-mock-reply t-claude" data-by="claude">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p>
   <p class="app-mock-text">I went through this week's 4 meetings; the summary is in the file. The mail waits below until you confirm.</p>
 <div class="result-card">
   <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Weekly meeting summary.pdf</p>
@@ -297,7 +299,7 @@
                 </div>
               </div>
               <div class="app-mock-dock">
-                <ul class="app-mock-status" aria-label="Team progress" data-mock-status><li class="app-mock-member t-claude is-done" data-member="claude"><span class="app-mock-face" aria-hidden="true">C</span><b>Claude</b><span class="app-mock-state">Done</span><i class="app-mock-dot" aria-hidden="true"></i></li></ul>
+                <ul class="app-mock-status" aria-label="Team progress" data-mock-status><li class="app-mock-member t-claude is-done" data-member="claude"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="20" height="20" decoding="async" /></span><b>Claude</b><span class="app-mock-state">Done</span><i class="app-mock-dot" aria-hidden="true"></i></li></ul>
                 <p class="app-mock-context">
                   <button class="app-mock-reminder" type="button" data-mock-reminder>1 thing needs your decision ›</button>
                   <span class="app-mock-route" data-mock-route hidden>@Claude answers next · <u>Ask the whole team</u></span>
@@ -312,17 +314,17 @@
     <p class="app-mock-plan-head"><svg aria-hidden="true"><use href="#i-mark" /></svg><b>Team design</b><span class="app-mock-plan-by">Lead member: Claude Code</span><button class="app-mock-plan-toggle" type="button" aria-expanded="true" data-plan-fold>Hide</button></p>
     <p class="app-mock-plan-headline"><b>Team &quot;Quote comparison&quot;, adapted from the template &quot;General-question panel&quot;</b><span>Roundtable · 1 round</span></p>
     <p class="app-mock-plan-reason">One member reads the three quotes’ terms, the other checks the numbers, builds the table and drafts the mail: two readings miss less.</p>
-    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">Read the three quotes and lay out how their delivery, warranty and payment terms differ.</p></li><li class="t-codex"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Codex</b><span class="pill">Codex</span></p><p class="app-mock-plan-role">Check each quote's numbers and build a one-page comparison; leave the mail to purchasing for the user to confirm.</p></li></ul>
+    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">Read the three quotes and lay out how their delivery, warranty and payment terms differ.</p></li><li class="t-codex"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Codex</b><span class="pill">Codex</span></p><p class="app-mock-plan-role">Check each quote's numbers and build a one-page comparison; leave the mail to purchasing for the user to confirm.</p></li></ul>
     <p class="app-mock-plan-done"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Used without asking</p>
   </div>
   <p class="app-mock-plan-folded"><svg aria-hidden="true"><use href="#i-mark" /></svg><span class="app-mock-plan-line" data-plan-line="answering">Answering: @Claude, @Codex</span><span class="app-mock-plan-line" data-plan-line="answered">Answered: @Claude, @Codex</span><span aria-hidden="true">·</span><button class="app-mock-plan-toggle" type="button" aria-expanded="false" data-plan-unfold>View team</button></p>
 </div>
 <article class="app-mock-reply t-claude" data-by="claude">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p>
   <p class="app-mock-text">I read all three quotes: they differ most in delivery time and warranty.</p>
 </article>
 <article class="app-mock-reply t-codex" data-by="codex">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Codex</b><span class="pill">Codex</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/codex.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Codex</b><span class="pill">Codex</span></p>
   <p class="app-mock-text">I checked the numbers; the comparison is in the file. The mail to purchasing is ready below, waiting for you.</p>
 <div class="result-card">
   <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Quote comparison.pdf</p>
@@ -346,13 +348,13 @@
     <p class="app-mock-plan-head"><svg aria-hidden="true"><use href="#i-mark" /></svg><b>Team design</b><span class="app-mock-plan-by">Lead member: Claude Code</span><button class="app-mock-plan-toggle" type="button" aria-expanded="true" data-plan-fold>Hide</button></p>
     <p class="app-mock-plan-headline"><b>Custom team &quot;Weekly report&quot;</b><span>Roundtable · 1 round</span></p>
     <p class="app-mock-plan-reason">A weekly report only gathers what got done this week, so one member is enough; it stops before posting to Slack.</p>
-    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">Turn what got done this week into a one-page report; leave the Slack post for the user to confirm.</p></li></ul>
+    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">Turn what got done this week into a one-page report; leave the Slack post for the user to confirm.</p></li></ul>
     <p class="app-mock-plan-done"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Used without asking</p>
   </div>
   <p class="app-mock-plan-folded"><svg aria-hidden="true"><use href="#i-mark" /></svg><span class="app-mock-plan-line" data-plan-line="answering">Answering: @Claude</span><span class="app-mock-plan-line" data-plan-line="answered">Answered: @Claude</span><span aria-hidden="true">·</span><button class="app-mock-plan-toggle" type="button" aria-expanded="false" data-plan-unfold>View team</button></p>
 </div>
 <article class="app-mock-reply t-claude" data-by="claude">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p>
   <p class="app-mock-text">Here is this week's report. The Slack post waits below until you confirm.</p>
 <div class="result-card">
   <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>Weekly report.md</p>
@@ -376,13 +378,13 @@
     <p class="app-mock-plan-head"><svg aria-hidden="true"><use href="#i-mark" /></svg><b>Team design</b><span class="app-mock-plan-by">Lead member: Claude Code</span><button class="app-mock-plan-toggle" type="button" aria-expanded="true" data-plan-fold>Hide</button></p>
     <p class="app-mock-plan-headline"><b>Custom team &quot;Your question&quot;</b><span>Roundtable · 1 round</span></p>
     <p class="app-mock-plan-reason">This is a preview: in the app, the lead member reads your question and builds a team for it from your templates and members.</p>
-    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">Answer this question.</p></li></ul>
+    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">Answer this question.</p></li></ul>
     <p class="app-mock-plan-done"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>Used without asking</p>
   </div>
   <p class="app-mock-plan-folded"><svg aria-hidden="true"><use href="#i-mark" /></svg><span class="app-mock-plan-line" data-plan-line="answering">Answering: @Claude</span><span class="app-mock-plan-line" data-plan-line="answered">Answered: @Claude</span><span aria-hidden="true">·</span><button class="app-mock-plan-toggle" type="button" aria-expanded="false" data-plan-unfold>View team</button></p>
 </div>
 <article class="app-mock-reply t-claude" data-by="claude">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p>
   <p class="app-mock-text">This is a preview: nothing is sent. In the app, the team answers this on your computer, and stops to ask you before it sends a mail or a message.</p>
 </article>
 </template>
@@ -2688,22 +2690,22 @@
               <div class="agent-group">
                 <h3 class="agent-group-label">Signed-in accounts</h3>
                 <ul class="agent-chips">
-                  <li class="agent-chip t-claude">Claude Code</li>
-                  <li class="agent-chip t-codex">Codex</li>
-                  <li class="agent-chip t-grok">Grok</li>
-                  <li class="agent-chip t-antigravity">Antigravity</li>
-                  <li class="agent-chip t-copilot">Copilot</li>
-                  <li class="agent-chip t-muse">Muse Code</li>
+                  <li class="agent-chip has-avatar t-claude"><img class="agent-chip-avatar" src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Claude Code</li>
+                  <li class="agent-chip has-avatar t-codex"><img class="agent-chip-avatar" src="assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Codex</li>
+                  <li class="agent-chip has-avatar t-grok"><img class="agent-chip-avatar" src="assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Grok</li>
+                  <li class="agent-chip has-avatar t-antigravity"><img class="agent-chip-avatar" src="assets/avatars/antigravity.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Antigravity</li>
+                  <li class="agent-chip has-avatar t-copilot"><img class="agent-chip-avatar" src="assets/avatars/copilot.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Copilot</li>
+                  <li class="agent-chip has-avatar t-muse"><img class="agent-chip-avatar" src="assets/avatars/muse.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Muse Code</li>
                 </ul>
               </div>
               <div class="agent-group" id="open">
                 <h3 class="agent-group-label">Open-source, your own model</h3>
                 <ul class="agent-chips">
-                  <li class="agent-chip t-opencode">OpenCode</li>
-                  <li class="agent-chip t-goose">Goose</li>
-                  <li class="agent-chip t-cline">Cline</li>
-                  <li class="agent-chip t-openhands">OpenHands</li>
-                  <li class="agent-chip t-pi">Pi</li>
+                  <li class="agent-chip has-avatar t-opencode"><img class="agent-chip-avatar" src="assets/avatars/opencode.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />OpenCode</li>
+                  <li class="agent-chip has-avatar t-goose"><img class="agent-chip-avatar" src="assets/avatars/goose.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Goose</li>
+                  <li class="agent-chip has-avatar t-cline"><img class="agent-chip-avatar" src="assets/avatars/cline.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Cline</li>
+                  <li class="agent-chip has-avatar t-openhands"><img class="agent-chip-avatar" src="assets/avatars/openhands.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />OpenHands</li>
+                  <li class="agent-chip has-avatar t-pi"><img class="agent-chip-avatar" src="assets/avatars/pi.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Pi</li>
                 </ul>
                 <p class="agent-group-note">
                   Works with OpenAI, Anthropic or xAI keys, one-click local Ollama (with memory check and warm-up), or vLLM, LM Studio and llama.cpp, inside Harness Relay’s OS sandbox.
@@ -2712,7 +2714,7 @@
               <div class="agent-group" id="custom-acp">
                 <h3 class="agent-group-label">Your own agent CLI, over ACP</h3>
                 <ul class="agent-chips">
-                  <li class="agent-chip t-acp">Custom ACP CLI</li>
+                  <li class="agent-chip has-avatar t-acp"><img class="agent-chip-avatar" src="assets/avatars/acp.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Custom ACP CLI</li>
                 </ul>
                 <p class="agent-group-note">
                   Connect any custom coding-agent CLI that speaks ACP (Agent Client Protocol). Harness Relay automatically checks protocol compatibility and safety before adding it, and runs it inside its OS sandbox below full access.
@@ -2805,35 +2807,35 @@
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">A</span><span class="av t-codex">B</span><span class="av t-grok">R</span></span
+                ><span class="av has-avatar t-claude"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">Architect → Builder → Reviewer <span class="chip">Relay</span></span>
               <p>Claude plans, Codex builds, Grok reviews, handing off with @mentions.</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">P</span><span class="av t-codex">P</span><span class="av t-grok">S</span></span
+                ><span class="av has-avatar t-claude"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">Three-way debate <span class="chip">Roundtable × 2</span></span>
               <p>Propose, challenge, converge. Good for technology choices and design discussions.</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">C</span><span class="av t-codex">C</span><span class="av t-grok">G</span></span
+                ><span class="av has-avatar t-claude"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">Parallel comparison <span class="chip">Parallel</span></span>
               <p>Three members solve the same problem independently at the same time, for easy comparison.</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">A</span><span class="av t-grok">C</span><span class="av t-codex">S</span></span
+                ><span class="av has-avatar t-claude"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">General-question panel <span class="chip">Roundtable</span></span>
               <p>Not just code: analyse, fact-check and combine into one clear answer.</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">N</span><span class="av t-codex">D</span><span class="av t-grok">Q</span></span
+                ><span class="av has-avatar t-claude"><img src="assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">Pair programming + QA <span class="chip">Roundtable</span></span>
               <p>The Navigator directs, the Driver writes the code, QA writes tests and verifies.</p>
@@ -2855,7 +2857,7 @@
           <div class="control-grid">
             <article class="excerpt">
               <div class="ui ui-msg t-grok">
-                <span class="av" aria-hidden="true">A</span>
+                <span class="av has-avatar" aria-hidden="true"><img src="assets/avatars/grok.webp" alt="" width="28" height="28" decoding="async" loading="lazy" /></span>
                 <div class="ui-head">@Adversarial_Reviewer <span class="pill">Grok</span> <span class="chip">Round 2</span></div>
                 <div class="ui-body">
                   <div class="ui-approval">
@@ -2876,7 +2878,7 @@
 
             <article class="excerpt">
               <div class="ui ui-msg t-codex">
-                <span class="av" aria-hidden="true">B</span>
+                <span class="av has-avatar" aria-hidden="true"><img src="assets/avatars/codex.webp" alt="" width="28" height="28" decoding="async" loading="lazy" /></span>
                 <div class="ui-head">@Builder <span class="pill">Codex</span> <span class="chip">in worktree</span></div>
                 <div class="ui-body">
                   <div class="ui-changes">
@@ -2900,7 +2902,7 @@
 
             <article class="excerpt">
               <div class="ui ui-msg t-claude">
-                <span class="av" aria-hidden="true">A</span>
+                <span class="av has-avatar" aria-hidden="true"><img src="assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" loading="lazy" /></span>
                 <div class="ui-head">@Architect <span class="pill">Claude Code</span></div>
                 <div class="ui-body">
                   <p>Before I compare the options: does the old <code>/v1</code> API have to keep working, or may it break?</p>

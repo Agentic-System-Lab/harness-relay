@@ -31,6 +31,7 @@ import { t } from './i18n';
 import { CliLogin } from './login';
 import { downloadProblem, mediaRoots, resolveDownload } from './media';
 import { DATA_DIR } from './settings';
+import { applyToolTelemetryEnv, GH_TELEMETRY_ENV } from './telemetry';
 import { CommandNotFoundError, runProcess, tail, type SpawnOptions, type SpawnResult } from './process';
 import { findGithubCli, parseGhVersion } from './githubInstall';
 
@@ -150,7 +151,7 @@ export function ghEnv(env: NodeJS.ProcessEnv = process.env, platform = process.p
     }
   }
   if (out.CODESPACES === 'true') delete out.GITHUB_TOKEN;
-  return out;
+  return applyToolTelemetryEnv(out, GH_TELEMETRY_ENV, undefined, platform);
 }
 
 /**

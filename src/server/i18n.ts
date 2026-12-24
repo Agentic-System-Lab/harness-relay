@@ -710,6 +710,8 @@ const zhTW = {
                 ? '自動任務久未互動已休眠，交還給你'
                 : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
+    brief: (_agent?: string) => '目標與規格已整理完成，等你檢視並儲存',
+    briefError: (_agent?: string) => '沒能自動整理目標與規格',
     auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     commandOnlyNews: (name: string) => `固定指令「${name}」發現新結果`,
     commandOnlyChanged: (name: string) => `固定指令「${name}」內容已變更，需要你重新確認`,
@@ -1824,6 +1826,7 @@ const zhTW = {
   projectAdjustmentTimeout: '檢視專案調整已逾時。請再試一次。',
   projectPlanChanged: '規劃已變更。請重新查看專案看板。',
   projectPlanInterrupted: '伺服器在規劃或開始對話時停止。請查看專案裡已建立的對話，再繼續。',
+  projectBriefInterrupted: '伺服器在背景整理專案目標與規格時停止。請重新整理或手動編輯。',
   projectPlanStarting: '這個規劃的對話已經在開始了',
   projectDiscoveryTitle: '需求釐清',
   projectDiscoveryPurpose: '與首席成員透過對話釐清專案範圍、限制與驗收標準，再整理成目標並規劃任務。',
@@ -2804,6 +2807,8 @@ const en: ServerMessages = {
                 ? 'An automation hibernated after being idle and was handed back to you'
                 : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
+    brief: (_agent?: string) => 'Goal & brief are ready to review and save',
+    briefError: (_agent?: string) => 'Couldn’t summarize the goal & brief',
     auth: (agent?: string) =>
       agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
     commandOnlyNews: (name: string) => `Fixed command "${name}" found something new`,
@@ -3977,6 +3982,7 @@ const en: ServerMessages = {
   projectAdjustmentTimeout: 'The project review timed out. Try again.',
   projectPlanChanged: 'The plan has changed. Review the project board again.',
   projectPlanInterrupted: 'The server stopped while planning or starting chats. Review the chats already in the project before continuing.',
+  projectBriefInterrupted: 'The server stopped while summarizing the project goal and brief. Try again or edit manually.',
   projectPlanStarting: 'The chats of this plan are starting already',
   projectDiscoveryTitle: 'Clarify requirements',
   projectDiscoveryPurpose: 'Clarify project scope, constraints, and acceptance criteria with the lead member before planning tasks.',

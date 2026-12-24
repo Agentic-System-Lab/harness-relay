@@ -84,6 +84,12 @@ export interface ServerConfig extends ServerLimits {
    */
   focusReading: boolean;
   /**
+   * Whether member cartoon character avatars with role-matched outfits and clickable profile dialogs are on
+   * (`SettingsStore.memberAvatars`), until it is changed in Settings → Members → Available members: on unless
+   * `RELAY_MEMBER_AVATARS=off`.
+   */
+  memberAvatars: boolean;
+  /**
    * Whether long-term memory is on (`LongTermMemory.config`), until it is changed in Settings → Members → Lead
    * member: on unless `RELAY_LONG_TERM_MEMORY=off`.
    */
@@ -125,6 +131,12 @@ export interface ServerConfig extends ServerLimits {
    * headless, so that a test runs them without a display. false = where this computer can show one, for real.
    */
   headlessWindows: boolean;
+  /**
+   * Whether telemetry for supported coding-agent CLIs and third-party tools is left enabled
+   * (`RELAY_TELEMETRY=on`). Off by default (`false`): Harness Relay disables telemetry across
+   * coding agents and third-party libraries/tools unless explicitly opted in (`src/server/telemetry.ts`).
+   */
+  telemetry: boolean;
 }
 
 /**
@@ -291,6 +303,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const onUnlessOff = (name: string): boolean => (env[name]?.trim() ? onOff(name) : true);
   const chatTitles = onUnlessOff('RELAY_CHAT_TITLES');
   const focusReading = onUnlessOff('RELAY_FOCUS_READING');
+  const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
@@ -386,6 +399,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
     focusReading,
+    memberAvatars,
     longTermMemory,
     suggestions,
     backgroundJobs,
@@ -395,6 +409,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     neonApiUrl: local('RELAY_NEON_API_URL'),
     publishGitDir: folder('RELAY_PUBLISH_GIT_DIR'),
     headlessWindows: onOff('RELAY_HEADLESS_WINDOWS'),
+    telemetry: onOff('RELAY_TELEMETRY'),
   };
   return { config, problems };
 }

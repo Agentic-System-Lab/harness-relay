@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { PROVIDER_TELEMETRY_ENV, TOOL_TELEMETRY_ENV } from '../src/server/telemetry';
 
 // A data folder of its own: each turn's config folder goes in it (`museRunsDir`).
 const dataDir = await vi.hoisted(async () => {
@@ -732,6 +733,7 @@ describe("Muse Code's settings for one run", () => {
         'plugin:tbh-reminders:reminder:verify-reminder': { enabled: false },
         'plugin:tbh-reminders:reminder:memory': { enabled: true },
       },
+      telemetry: { enabled: false },
       schema_version: 1,
       // Not the account's `run`, but workflows off: their agents would be cancelled with the run.
       run: { workflow_trigger_mode: 'off' },
@@ -769,16 +771,19 @@ describe("Muse Code's settings for one run", () => {
     expect(Object.keys(own.mcpServers)).toEqual(['gh']);
     // None, or not settings: Muse's defaults, with Harness Relay's permissions.
     expect(museRunSettings(undefined, 'edit', [])).toEqual({
+      telemetry: { enabled: false },
       schema_version: 1,
       run: { workflow_trigger_mode: 'off' },
       permissions: musePermissions('edit', []),
     });
     expect(museRunSettings([1, 2], 'full', [])).toEqual({
+      telemetry: { enabled: false },
       schema_version: 1,
       run: { workflow_trigger_mode: 'off' },
       permissions: musePermissions('full', []),
     });
     expect(museRunSettings({ schema_version: 3 }, 'edit', [])).toEqual({
+      telemetry: { enabled: false },
       schema_version: 1,
       run: { workflow_trigger_mode: 'off' },
       permissions: musePermissions('edit', []),
@@ -804,6 +809,7 @@ describe("Muse Code's settings for one run", () => {
   });
 
   it("asks it things with the account's folders as its XDG folders, and runs it with the run's config folder and no approval judge, Harness Relay's variables not passed on", () => {
+    const telemetry = { ...TOOL_TELEMETRY_ENV, ...PROVIDER_TELEMETRY_ENV.muse };
     const home = join('/data', 'accounts', 'muse-a1');
     const account = { PATH: '/bin', META_API_KEY: 'k', [MUSE_HOME_ENV]: home, [MUSE_KEY_ONLY_ENV]: '1' };
     expect(museProbeEnv(account)).toEqual({
@@ -811,20 +817,23 @@ describe("Muse Code's settings for one run", () => {
       META_API_KEY: 'k',
       XDG_CONFIG_HOME: join(home, 'config'),
       XDG_DATA_HOME: join(home, 'data'),
+      ...telemetry,
     });
     // The default account keeps the user's own.
-    expect(museProbeEnv({ PATH: '/bin', XDG_DATA_HOME: '/mine' })).toEqual({ PATH: '/bin', XDG_DATA_HOME: '/mine' });
+    expect(museProbeEnv({ PATH: '/bin', XDG_DATA_HOME: '/mine' })).toEqual({ PATH: '/bin', XDG_DATA_HOME: '/mine', ...telemetry });
     expect(museEnv(account, '/run/muse-1')).toEqual({
       PATH: '/bin',
       META_API_KEY: 'k',
       XDG_CONFIG_HOME: '/run/muse-1',
       XDG_DATA_HOME: join(home, 'data'),
       MUSE_DISABLE_APPROVAL_JUDGE: '1',
+      ...telemetry,
     });
     expect(museEnv({ PATH: '/bin', XDG_CONFIG_HOME: '/mine' }, '/run/muse-2')).toEqual({
       PATH: '/bin',
       XDG_CONFIG_HOME: '/run/muse-2',
       MUSE_DISABLE_APPROVAL_JUDGE: '1',
+      ...telemetry,
     });
   });
 });
@@ -877,6 +886,7 @@ describe("Muse Code's config folder for one run", () => {
       expect(statSync(join(run.dir, 'muse', 'trust.json')).mode & 0o777).toBe(0o600);
       expect(settingsOf(run)).toEqual({
         model: 'muse-spark-1.2',
+        telemetry: { enabled: false },
         schema_version: 1,
         run: { workflow_trigger_mode: 'off' },
         permissions: musePermissions('edit', ['/p/cookies']),
@@ -1141,6 +1151,7 @@ describe("Muse Code's config folder for one run", () => {
     // No account folder yet, or settings that are not JSON: Muse's defaults.
     const none = prepareMuseRun({ [MUSE_HOME_ENV]: join(root, 'none') }, 'full', [], { root: runs, userConfig });
     expect(settingsOf(none)).toEqual({
+      telemetry: { enabled: false },
       schema_version: 1,
       run: { workflow_trigger_mode: 'off' },
       permissions: musePermissions('full', []),
@@ -1148,7 +1159,12 @@ describe("Muse Code's config folder for one run", () => {
     none.done();
     writeFileSync(join(home, 'config', 'muse', 'settings.json'), '{ not json');
     const bad = prepareMuseRun({ [MUSE_HOME_ENV]: home }, 'edit', [], { root: runs, userConfig });
-    expect(settingsOf(bad)).toEqual({ schema_version: 1, run: { workflow_trigger_mode: 'off' }, permissions: musePermissions('edit', []) });
+    expect(settingsOf(bad)).toEqual({
+      telemetry: { enabled: false },
+      schema_version: 1,
+      run: { workflow_trigger_mode: 'off' },
+      permissions: musePermissions('edit', []),
+    });
     bad.done();
     expect(readdirSync(runs)).toEqual([]);
   });
@@ -1205,6 +1221,7 @@ describe("Muse Code's config folder for one run", () => {
     });
     expect(settingsOf(run)).toEqual({
       mcp_servers: {},
+      telemetry: { enabled: false },
       schema_version: 1,
       run: { workflow_trigger_mode: 'off' },
       permissions: musePermissions('read-only', []),
@@ -1681,6 +1698,7 @@ describe.skipIf(process.platform === 'win32')(
       // Only the settings it knows are kept: not its permissions, not one it does not know.
       expect(start.settings).toEqual({
         reasoning_effort: 'high',
+        telemetry: { enabled: false },
         schema_version: 1,
         run: { workflow_trigger_mode: 'off' },
         permissions: musePermissions('edit', [join(r.outside, 'secret.txt')]),
@@ -2168,6 +2186,7 @@ describe.skipIf(process.platform === 'win32')(
       await museRunner.run(r.o);
       expect(r.log()[0]!.settings).toEqual({
         mcp_servers: { web: { url: 'https://x' } },
+        telemetry: { enabled: false },
         schema_version: 1,
         run: { workflow_trigger_mode: 'off' },
         permissions: musePermissions('edit', [join(r.outside, 'secret.txt')]),

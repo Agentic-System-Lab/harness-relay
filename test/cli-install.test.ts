@@ -16,6 +16,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
 import { PROVIDERS, type BuiltinProvider as Provider } from '../src/shared/types';
 import { createApp } from '../src/server/app';
+import { CORE_TELEMETRY_ENV, INSTALLER_TELEMETRY_ENV } from '../src/server/telemetry';
 import { beingReplaced } from '../src/server/cliReplacing';
 import {
   CLI_RECIPES,
@@ -475,7 +476,13 @@ describe('the installers’ environment', () => {
       npm_config_registry: 'https://r',
       PATH: '/bin',
     });
-    expect(env).toEqual({ npm_config_registry: 'https://r', PATH: '/bin', NO_COLOR: '1' });
+    expect(env).toEqual({
+      npm_config_registry: 'https://r',
+      PATH: '/bin',
+      NO_COLOR: '1',
+      ...CORE_TELEMETRY_ENV,
+      ...INSTALLER_TELEMETRY_ENV,
+    });
   });
 
   it('gives a maker’s script the CLI’s folder as its home, with nothing that would move it out', () => {

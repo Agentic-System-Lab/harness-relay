@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxItem, InboxSummary, ProactiveFeedbackType, ProactiveItem, Suggestion } from '../../shared/types';
 import { api } from '../api';
-import { OPEN_ADJUSTMENTS } from '../alerts';
+import { OPEN_ADJUSTMENTS, OPEN_BRIEF } from '../alerts';
 import { useT } from '../i18n';
 import { inboxHref, inboxLine, inboxTone, markedRead, readPayloadFor } from '../inbox';
 import { hashFor } from '../route';
@@ -43,8 +43,9 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const [busy, setBusy] = useState(false);
   useDialog(dialog, onClose);
 
-  // Loaded as it opens, and again when the summary changes (a notification, suggestion, or proactive item came).
-  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.proactive?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}`;
+  // Loaded as it opens, and again when the summary changes (a notification, suggestion, or proactive item came, or
+  // some were read or cleared in another browser).
+  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.proactive?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}:${summary.projectBriefs?.map((b) => b.id).join(',') ?? ''}`;
   useEffect(() => {
     let live = true;
     api
@@ -185,6 +186,8 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
       .finally(onChanged);
     if (item.groupId && location.hash === inboxHref(item)) {
       window.dispatchEvent(new CustomEvent(OPEN_ADJUSTMENTS, { detail: item.groupId }));
+    } else if ((item.kind === 'brief' || item.kind === 'briefError') && item.conversationId && location.hash === inboxHref(item)) {
+      window.dispatchEvent(new CustomEvent(OPEN_BRIEF, { detail: item.conversationId }));
     }
     onClose();
     onOpened();

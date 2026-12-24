@@ -2982,6 +2982,80 @@ def Laws.focus_answer_never_hidden(folds):
 def Laws.focus_unfolded_reply_hides_nothing(kind, answer):
   {==}
 
+def Laws.focus_notable_approvals_never_hidden(folds, answer):
+  match folds:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.focus_routine_approvals_fold_as_detail(answer):
+  {==}
+
+def Laws.approval_live_pending_splits_activity():
+  {==}
+
+def Laws.approval_finished_never_pending(status):
+  match status:
+    case Focus.StatusPending{}:
+      {==}
+    case Focus.StatusAllowed{}:
+      {==}
+    case Focus.StatusDenied{}:
+      {==}
+    case Focus.StatusWithdrawn{}:
+      {==}
+    case Focus.StatusExpired{}:
+      {==}
+
+def Laws.approval_allowed_never_splits_activity(live):
+  {==}
+
+def Laws.approval_denied_never_splits_activity(live):
+  {==}
+
+def Laws.approval_withdrawn_never_splits_activity(live):
+  {==}
+
+def Laws.approval_expired_never_splits_activity(live):
+  {==}
+
+def Laws.approval_denied_always_notable(live, auto, rev, always):
+  {==}
+
+def Laws.approval_withdrawn_always_notable(live, auto, rev, always):
+  {==}
+
+def Laws.approval_expired_always_notable(live, auto, rev, always):
+  {==}
+
+def Laws.approval_dead_pending_expires_notable(auto, rev, always):
+  {==}
+
+def Laws.approval_allowed_never_notable(live, auto, rev, always):
+  match auto:
+    case True{}:
+      {==}
+    case False{}:
+      match rev:
+        case True{}:
+          {==}
+        case False{}:
+          match always:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def Laws.approval_display_empty():
+  {==}
+
+def Laws.approval_display_inline():
+  {==}
+
+def Laws.approval_display_group(k):
+  {==}
+
 def Laws.focus_decisions_always_listed(running):
   {==}
 
@@ -6263,28 +6337,17 @@ def Laws.forced_read_only_always_allow_never_applies(u, cp, mp):
     case False{}:
       {==}
 
-def Laws.schedule_run_always_unattended(a, r, f, pw):
+def Laws.schedule_run_always_unattended(a, r, f, pw, wj):
   {==}
 
-def Laws.refuse_approvals_run_always_unattended(a, u, f, pw):
+def Laws.refuse_approvals_run_always_unattended(a, u, f, pw, wj):
   match u:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.non_project_autonomous_run_always_unattended(u, r, f):
-  match u r f:
-    case True{} _ _:
-      {==}
-    case False{} True{} _:
-      {==}
-    case False{} False{} True{}:
-      {==}
-    case False{} False{} False{}:
-      {==}
-
-def Laws.auto_fix_run_always_unattended(a, u, r, pw):
+def Laws.unclassified_autonomous_run_always_unattended(u, r):
   match u r:
     case True{} _:
       {==}
@@ -6293,7 +6356,7 @@ def Laws.auto_fix_run_always_unattended(a, u, r, pw):
     case False{} False{}:
       {==}
 
-def Laws.project_wake_still_budget_autonomous(a, u, r, f):
+def Laws.project_wake_still_budget_autonomous(a, u, r, f, wj):
   match a u r f:
     case True{} _ _ _:
       {==}
@@ -6306,10 +6369,7 @@ def Laws.project_wake_still_budget_autonomous(a, u, r, f):
     case False{} False{} False{} False{}:
       {==}
 
-def Laws.interactive_project_wake_preserves_permission():
-  {==}
-
-def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw):
+def Laws.watched_job_wake_still_budget_autonomous(a, u, r, f, pw):
   match a u r f pw:
     case True{} _ _ _ _:
       {==}
@@ -6322,6 +6382,43 @@ def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw):
     case False{} False{} False{} False{} True{}:
       {==}
     case False{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.auto_fix_still_budget_autonomous(a, u, r, pw, wj):
+  match a u r:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.interactive_project_wake_preserves_permission():
+  {==}
+
+def Laws.watched_job_wake_preserves_permission():
+  {==}
+
+def Laws.interactive_auto_fix_preserves_permission():
+  {==}
+
+def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw, wj):
+  match a u r f pw wj:
+    case True{} _ _ _ _ _:
+      {==}
+    case False{} True{} _ _ _ _:
+      {==}
+    case False{} False{} True{} _ _ _:
+      {==}
+    case False{} False{} False{} True{} _ _:
+      {==}
+    case False{} False{} False{} False{} True{} _:
+      {==}
+    case False{} False{} False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{} False{} False{}:
       {==}
 
 def Laws.unattended_release_keeps_project_opening_unattended():
@@ -7390,6 +7487,722 @@ def Laws.tool_media_gateway_never_emitted(ro):
       {==}
     case False{}:
       {==}
+
+def Laws.running_brief_synthesis_reused_without_force():
+  {==}
+
+def Laws.forced_brief_synthesis_always_runs(s):
+  match s:
+    case Proj.BriefSynthIdle{}:
+      {==}
+    case Proj.BriefSynthRunning{}:
+      {==}
+    case Proj.BriefSynthReady{}:
+      {==}
+    case Proj.BriefSynthFailed{}:
+      {==}
+
+def Laws.non_running_brief_synthesis_starts(f):
+  match f:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.stale_controller_never_commits_brief_synthesis(v, g, p):
+  {==}
+
+def Laws.stale_version_never_commits_brief_synthesis(c, g, p):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.moved_chat_never_commits_brief_synthesis(c, v, p):
+  match c v:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.inactive_project_never_commits_brief_synthesis(c, v, g):
+  match c v g:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.current_brief_synthesis_commits():
+  {==}
+
+def Laws.stale_version_drops_held_brief_push(s, r):
+  match s:
+    case Proj.BriefSynthIdle{}:
+      {==}
+    case Proj.BriefSynthRunning{}:
+      {==}
+    case Proj.BriefSynthReady{}:
+      {==}
+    case Proj.BriefSynthFailed{}:
+      {==}
+
+def Laws.idle_or_running_brief_drops_held_push(v, r):
+  match v r:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.mismatched_brief_outcome_drops_held_push(v):
+  match v:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.matching_brief_outcome_flushes_held_push():
+  {==}
+
+def Laws.brief_deep_link_never_autostarts_synthesis(ex):
+  match ex:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.existing_brief_synthesis_never_autostarts_duplicate(link):
+  {==}
+
+def Laws.manual_finalize_without_existing_starts_synthesis():
+  {==}
+
+# --- Default-disabled telemetry for coding agents and third-party tools ---
+
+def Laws.telemetry_default_sets_opt_out():
+  {==}
+
+def Laws.telemetry_default_drops_opt_in_override():
+  {==}
+
+def Laws.telemetry_never_touches_unrelated_var(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.telemetry_opt_in_leaves_env_ambient(v):
+  match v:
+    case Sec.TelemetryOptOut{}:
+      {==}
+    case Sec.TelemetryOptInOverride{}:
+      {==}
+    case Sec.TelemetryUnrelated{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_when_enabled(known, meets):
+  match known meets:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_when_version_unknown(enabled, meets):
+  match enabled meets:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_below_min_version(enabled, known):
+  match enabled known:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_emitted_when_disabled_and_supported():
+  {==}
+
+def Laws.telemetry_isolated_always_disabled(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.telemetry_default_config_disabled(isolated):
+  match isolated:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.seasonal_default_enabled_when_unset():
+  {==}
+
+def Laws.seasonal_disabled_when_off():
+  {==}
+
+def Laws.seasonal_enabled_on_unknown_value():
+  {==}
+
+def Laws.seasonal_disabled_always_none(lang, solar, lunar, leap):
+  {==}
+
+def Laws.seasonal_en_never_shows_lunar_festival(enabled, solar, lunar, leap):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match solar:
+        case Feat.SolarNone{}:
+          {==}
+        case Feat.SolarNewYear{}:
+          {==}
+        case Feat.SolarChristmas{}:
+          {==}
+        case Feat.SolarValentines{}:
+          {==}
+        case Feat.SolarHalloweenEarly{}:
+          {==}
+        case Feat.SolarHalloweenLate{}:
+          {==}
+        case Feat.SolarThanksgiving{}:
+          {==}
+
+def Laws.seasonal_zh_never_shows_thanksgiving(enabled, solar, lunar, leap):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match solar:
+        case Feat.SolarNewYear{}:
+          {==}
+        case Feat.SolarChristmas{}:
+          {==}
+        case Feat.SolarNone{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case Feat.SolarValentines{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case Feat.SolarHalloweenEarly{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case Feat.SolarHalloweenLate{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case Feat.SolarThanksgiving{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+
+def Laws.seasonal_zh_lny_beats_valentines():
+  {==}
+
+def Laws.seasonal_zh_lantern_beats_valentines():
+  {==}
+
+def Laws.seasonal_en_valentines_on_lny_overlap():
+  {==}
+
+def Laws.seasonal_leap_lny_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+def Laws.seasonal_leap_lantern_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+def Laws.seasonal_leap_dragon_boat_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+def Laws.seasonal_leap_mid_autumn_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+# --- Project hierarchical progress invariants ---
+
+def Laws.project_progress_discovery_never_done(h, st, f, u):
+  {==}
+
+def Laws.project_progress_held_never_done(d, st, f, u):
+  match d:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_progress_stalled_never_done(d, h, f, u):
+  match d h:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.project_progress_unfinished_cards_never_done(d, h, st, f):
+  match d h st f:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.project_progress_handed_back_never_done(d, h, st, s, u):
+  match d h st s:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.project_progress_clean_exec_task_is_done():
+  {==}
+
+def Laws.project_progress_undone_bucket_never_done(att, act):
+  match att act:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_progress_no_exec_never_complete(all_done, unass, plan):
+  {==}
+
+def Laws.project_progress_incomplete_task_never_complete(has_exec, unass, plan):
+  match has_exec:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_progress_unassigned_card_blocks_complete(has_exec, all_done, plan):
+  match has_exec all_done:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_progress_pending_plan_blocks_complete(has_exec, all_done, unass):
+  match has_exec all_done unass:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_progress_all_satisfied_allows_complete():
+  {==}
+
+def Laws.project_progress_no_exec_never_active_phase(pw, pp, disc):
+  match pw pp disc:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+# --- Member character avatars & role costumes (bend/avatars.bend) -----------
+
+def Laws.member_avatars_enabled_by_default():
+  {==}
+
+def Laws.member_avatars_env_off_disables_when_unset():
+  {==}
+
+def Laws.member_avatars_saved_on_overrides_env_off(env_off):
+  match env_off:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.member_avatars_saved_off_overrides_env(env_off):
+  match env_off:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.disabled_member_avatars_hides_art():
+  {==}
+
+def Laws.disabled_member_avatars_disables_profile_click(interactive):
+  match interactive:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.enabled_interactive_member_profile_is_clickable():
+  {==}
+
+def Laws.non_interactive_member_never_opens_profile(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.reduced_motion_disables_modal_animation(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.disabled_avatars_disables_modal_animation(reduced_motion):
+  match reduced_motion:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lead_always_wears_lead_outfit(has_match, plain):
+  match has_match plain:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.keyword_match_takes_matched_outfit(plain):
+  match plain:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.plain_unmatched_member_uses_default_outfit():
+  {==}
+
+def Laws.custom_unmatched_role_uses_fallback_outfit():
+  {==}
+
+def Laws.custom_acp_uses_acp_species():
+  {==}
 
 # --- Labs Proactive assistant proofs ----------------------------------------
 

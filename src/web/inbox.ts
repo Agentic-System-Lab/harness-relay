@@ -4,7 +4,15 @@
 // holds the page's pure decisions, tested in test/inbox-web.test.ts.
 
 import { NEEDS_KINDS } from '../shared/notify';
-import type { AlertKind, InboxItem, InboxProjectAdjustment, InboxReadRequest, InboxSummary } from '../shared/types';
+import type {
+  ActiveBriefSynthesis,
+  AlertKind,
+  InboxItem,
+  InboxProjectAdjustment,
+  InboxProjectBrief,
+  InboxReadRequest,
+  InboxSummary,
+} from '../shared/types';
 import type { Messages } from './i18n';
 import { hashFor, type Route } from './route';
 
@@ -44,6 +52,44 @@ const sameAdjustments = (a: readonly InboxProjectAdjustment[] | undefined, b: re
   );
 };
 
+const sameBriefs = (a: readonly InboxProjectBrief[] | undefined, b: readonly InboxProjectBrief[] | undefined) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return (
+    left.length === right.length &&
+    left.every((item, i) => {
+      const other = right[i];
+      return (
+        other !== undefined &&
+        item.id === other.id &&
+        item.conversationId === other.conversationId &&
+        item.groupId === other.groupId &&
+        item.title === other.title &&
+        item.kind === other.kind &&
+        item.text === other.text
+      );
+    })
+  );
+};
+
+const sameSynthesizing = (a: readonly ActiveBriefSynthesis[] | undefined, b: readonly ActiveBriefSynthesis[] | undefined) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return (
+    left.length === right.length &&
+    left.every((item, i) => {
+      const other = right[i];
+      return (
+        other !== undefined &&
+        item.version === other.version &&
+        item.conversationId === other.conversationId &&
+        item.groupId === other.groupId &&
+        item.title === other.title
+      );
+    })
+  );
+};
+
 /** Whether two summaries say the same (a poll that changed nothing keeps the page as it is). */
 export function sameSummary(a: InboxSummary, b: InboxSummary): boolean {
   return (
@@ -53,7 +99,9 @@ export function sameSummary(a: InboxSummary, b: InboxSummary): boolean {
     a.suggestions?.newest === b.suggestions?.newest &&
     sameStrings(a.unreadIn, b.unreadIn) &&
     sameStrings(a.unreadProjects, b.unreadProjects) &&
-    sameAdjustments(a.projectAdjustments, b.projectAdjustments)
+    sameAdjustments(a.projectAdjustments, b.projectAdjustments) &&
+    sameBriefs(a.projectBriefs, b.projectBriefs) &&
+    sameSynthesizing(a.briefSynthesizing, b.briefSynthesizing)
   );
 }
 
@@ -89,9 +137,12 @@ export function readOnView(
   return undefined;
 }
 
-/** Where clicking a notification in the inbox opens: Settings for auth expiry, its project's adjustments, or its chat. */
+/** Where clicking a notification in the inbox opens: Settings for auth expiry, its project's adjustments, its brief dialog, or its chat. */
 export function inboxHref(item: Pick<InboxItem, 'conversationId' | 'groupId'> & { kind?: AlertKind }): string {
   if (item.kind === 'auth') return hashFor({ page: 'settings', section: 'members' });
+  if ((item.kind === 'brief' || item.kind === 'briefError') && item.conversationId) {
+    return hashFor({ page: 'chat', id: item.conversationId, brief: true });
+  }
   if (item.groupId) return hashFor({ page: 'task', id: item.groupId, adjustments: true });
   return hashFor({ page: 'chat', id: item.conversationId ?? '' });
 }
@@ -109,10 +160,10 @@ export function inboxLine(item: Pick<InboxItem, 'kind' | 'agent'>, m: Messages['
   return m.alert[item.kind](item.agent);
 }
 
-/** How a notification is marked: the team needs the user, a reply ended with an error, or a reply is done. */
+/** How a notification is marked: the team needs the user, a reply/synthesis ended with an error, or a reply is done. */
 export function inboxTone(kind: AlertKind): 'needs' | 'error' | 'done' {
   if (NEEDS_KINDS.includes(kind)) return 'needs';
-  return kind === 'error' ? 'error' : 'done';
+  return kind === 'error' || kind === 'briefError' ? 'error' : 'done';
 }
 
 /** The list with these marked read, as the server will have it (shown before its answer). */

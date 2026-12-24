@@ -13,6 +13,13 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  classifyTaskProgress,
+  computeProjectProgress,
+  projectAllowsComplete,
+  projectProgressPhase,
+  taskProgressDone,
+} from '../src/shared/projectProgress';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
@@ -55,8 +62,9 @@ import {
   unlistedFamily,
 } from '../src/server/roleGuides';
 import { showsEndpointContextWarning } from '../src/web/backends';
+import { parseSeasonalEnabled, resolveSeasonalTheme, type SeasonalThemeId } from '../src/web/seasonal';
 import { briefSaveAction } from '../src/web/briefFormat';
-import { tracksDiscoveryLead } from '../src/server/projectDiscovery';
+import { briefSynthesisCommitAllowed, briefSynthesisStartAction, tracksDiscoveryLead } from '../src/server/projectDiscovery';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore, tooOldFor } from '../src/shared/cliVersions';
 import {
@@ -212,7 +220,16 @@ import {
 import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
-import { AlertTracker, alertFor, commandOnlyAlertKind, needsOf, quietHoursDefers, suggestedAdjustments } from '../src/shared/notify';
+import {
+  AlertTracker,
+  alertFor,
+  briefDialogShouldAutoStart,
+  briefHeldPushValid,
+  commandOnlyAlertKind,
+  needsOf,
+  quietHoursDefers,
+  suggestedAdjustments,
+} from '../src/shared/notify';
 import { nextScheduleHealth, shouldHibernateIdle } from '../src/shared/schedule';
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import {
@@ -250,9 +267,35 @@ import { checkReorganize } from '../src/server/grouping';
 import { attachmentsDir, decodeAttachments, removeAttachments, sideAttachmentsDir } from '../src/server/attachments';
 import { resolveMedia, resolveSideFollowUpMedia, sideFollowUpMediaRoots } from '../src/server/media';
 import { DATA_DIR } from '../src/server/settings';
+import {
+  ANTIGRAVITY_TELEMETRY_FLAG_FROM,
+  COPILOT_TELEMETRY_FLAG_FROM,
+  GH_TELEMETRY_ENV,
+  antigravityTelemetryFlagAllowed,
+  applyAgentTelemetryEnv,
+  applyToolTelemetryEnv,
+  copilotTelemetryFlagAllowed,
+  telemetryDisabled,
+} from '../src/server/telemetry';
+import { readConfig } from '../src/server/config';
+import { antigravityArgs, antigravityRunSettings } from '../src/server/agents/antigravity';
+import { copilotArgs } from '../src/server/agents/copilot';
+import { museRunSettings } from '../src/server/agents/muse';
+import { codexConfig, codexTelemetryArgs } from '../src/server/agents/codex';
+import { opencodeRunConfig } from '../src/server/agents/opencode';
+import { openhandsHome, openhandsSandbox } from '../src/server/agents/openhands';
+import { piSettings } from '../src/server/agents/pi';
+import { launchArgs } from '../src/server/browser/session';
 import { buildSideFollowUpPrompt } from '../src/server/prompt';
 import { generatedMediaAllowed, persistGeneratedMedia } from '../src/server/generatedMedia';
 import { isGatewayToolName, isReadOnlyMediaTool, shouldEmitToolMedia } from '../src/server/agents/media';
+import {
+  avatarSpeciesFor,
+  memberAvatarShown,
+  memberProfileClickable,
+  modalAnimationActive,
+  resolveAvatarOutfit,
+} from '../src/shared/avatar';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
@@ -312,7 +355,7 @@ import {
   type NeedsItem,
 } from '../src/web/focus';
 import { SEARCH_SECTION_ORDER, searchThreadBucket, searchThreadSections, type SearchThreadSectionKey } from '../src/web/sidebar';
-import type { Segment } from '../src/web/chat';
+import { approvalDisplayMode, approvalNeedsAttention, approvalOutcome, isApprovalPending, segments, type Segment } from '../src/web/chat';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
@@ -3321,35 +3364,90 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ];
     for (const [m, tag] of messageKinds) expect(focus.starts_round!({ $: tag })).toBe(startsRound(m));
     // Each kind of segment a reply has, in the model's terms: a kind added to `Segment` must be sorted here.
-    const kinds: Record<Segment['kind'], string> = {
-      text: 'SegText',
-      activity: 'SegActivity',
-      todo: 'SegTodo',
-      approval: 'SegAsk',
-      outbox: 'SegAsk',
-      handover: 'SegAsk',
-      secrets: 'SegAsk',
-      command: 'SegAsk',
-      'command-changed': 'SegAsk',
-      steps: 'SegAsk',
-      interactive: 'SegAsk',
-      ui: 'SegAsk',
-      schedule: 'SegAsk',
-      progress: 'SegNote',
-      memory: 'SegNote',
-      task: 'SegNote',
-      notice: 'SegNote',
-      job: 'SegNote',
-      'html-widget': 'SegNote',
+    const kinds: Record<Segment['kind'], { tag: string; notable?: boolean }> = {
+      text: { tag: 'SegText' },
+      activity: { tag: 'SegActivity' },
+      todo: { tag: 'SegTodo' },
+      approval: { tag: 'SegAsk' },
+      approvals: { tag: 'SegApprovals', notable: false },
+      outbox: { tag: 'SegAsk' },
+      handover: { tag: 'SegAsk' },
+      secrets: { tag: 'SegAsk' },
+      command: { tag: 'SegAsk' },
+      'command-changed': { tag: 'SegAsk' },
+      steps: { tag: 'SegAsk' },
+      interactive: { tag: 'SegAsk' },
+      ui: { tag: 'SegAsk' },
+      schedule: { tag: 'SegAsk' },
+      progress: { tag: 'SegNote' },
+      memory: { tag: 'SegNote' },
+      task: { tag: 'SegNote' },
+      notice: { tag: 'SegNote' },
+      job: { tag: 'SegNote' },
+      'html-widget': { tag: 'SegNote' },
     };
     const layerTag = { act: 'LayerAct', know: 'LayerKnow', detail: 'LayerDetail' } as const;
-    for (const [kind, tag] of Object.entries(kinds) as [Segment['kind'], string][]) {
-      for (const answer of bools) {
-        const layer = segmentLayer(kind, answer);
-        expect((focus.segment_layer!({ $: tag }, answer) as { $: string }).$).toBe(layerTag[layer]);
-        expect(focus.folds_away!({ $: layerTag[layer] })).toBe(foldsAway(layer));
-        for (const folds of bools) expect(focus.segment_hidden!(folds, { $: tag }, answer)).toBe(folds && foldsAway(layer));
+    for (const [kind, spec] of Object.entries(kinds) as [Segment['kind'], { tag: string; notable?: boolean }][]) {
+      const notableCases = kind === 'approvals' ? bools : [false];
+      for (const notable of notableCases) {
+        const bendKind = kind === 'approvals' ? { $: spec.tag, notable } : { $: spec.tag };
+        for (const answer of bools) {
+          const layer = segmentLayer(kind, answer, notable);
+          expect((focus.segment_layer!(bendKind, answer) as { $: string }).$).toBe(layerTag[layer]);
+          expect(focus.folds_away!({ $: layerTag[layer] })).toBe(foldsAway(layer));
+          for (const folds of bools) expect(focus.segment_hidden!(folds, bendKind, answer)).toBe(folds && foldsAway(layer));
+        }
       }
+    }
+    // Exhaustive cross-check of resolved approval status, outcome, notability, activity splitting, and display mode.
+    const statusMap = [
+      ['pending', 'StatusPending'],
+      ['allowed', 'StatusAllowed'],
+      ['denied', 'StatusDenied'],
+      ['withdrawn', 'StatusWithdrawn'],
+      ['expired', 'StatusExpired'],
+    ] as const;
+    const outcomeTag: Record<string, string> = {
+      pending: 'OutPending',
+      allowed: 'OutAllowed',
+      allowedAlways: 'OutAllowedAlways',
+      allowedAuto: 'OutAllowedAuto',
+      reviewApproved: 'OutReviewApproved',
+      denied: 'OutDenied',
+      withdrawn: 'OutWithdrawn',
+      expired: 'OutExpired',
+    };
+    for (const [status, statusTag] of statusMap) {
+      for (const live of bools) {
+        const basePart = { type: 'approval' as const, id: 'a', kind: 'command' as const, status };
+        expect(focus.approval_is_pending!({ $: statusTag }, live)).toBe(isApprovalPending(basePart, live));
+        const splitSegs = segments(
+          [{ type: 'tool', id: 't1', name: 'Bash', status: 'done' }, basePart, { type: 'tool', id: 't2', name: 'Bash', status: 'done' }],
+          live,
+        );
+        const splits = splitSegs.filter((s) => s.kind === 'activity').length === 2;
+        expect(focus.approval_splits_activity!({ $: statusTag }, live)).toBe(splits);
+        for (const auto of bools) {
+          for (const reviewApproved of bools) {
+            for (const always of bools) {
+              const p = {
+                ...basePart,
+                ...(auto ? { auto: true } : {}),
+                ...(always ? { always: true } : {}),
+                ...(reviewApproved ? { review: { status: 'approved' as const, reason: 'ok' } } : {}),
+              };
+              const tsOut = approvalOutcome(p, live);
+              const bendOut = focus.approval_outcome!({ $: statusTag }, live, auto, reviewApproved, always) as { $: string };
+              expect(bendOut.$).toBe(outcomeTag[tsOut]);
+              expect(focus.approval_outcome_notable!(bendOut)).toBe(approvalNeedsAttention([p], live));
+            }
+          }
+        }
+      }
+    }
+    const dispTag = { empty: 'DispEmpty', inline: 'DispInline', group: 'DispGroup' } as const;
+    for (const n of [0, 1, 2, 3, 10]) {
+      expect((focus.approval_display_mode!(n) as { $: string }).$).toBe(dispTag[approvalDisplayMode(n)]);
     }
     // What needs the user: an approval while a reply runs (a decision), a question the team waits on (an answer).
     const user: ChatMessage = { id: 'u', author: { kind: 'user' }, createdAt: 1, parts: [{ type: 'text', text: 'Go' }], status: 'done' };
@@ -5975,6 +6073,56 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+
+    // 3. Background brief synthesis state machine vs Bend projects.bend (all combinations)
+    const synthStates = [
+      [undefined, 'BriefSynthIdle'],
+      ['synthesizing' as const, 'BriefSynthRunning'],
+      ['ready' as const, 'BriefSynthReady'],
+      ['failed' as const, 'BriefSynthFailed'],
+    ] as const;
+    for (const [state, tag] of synthStates) {
+      for (const force of bools) {
+        const bendVal = projects.brief_synthesis_start_action!({ $: tag }, force) as { $?: string };
+        const actual = briefSynthesisStartAction(state ? { state } : undefined, force);
+        expect(actual, JSON.stringify({ state, force })).toBe(bendVal?.$ === 'BriefStartReuse' ? 'reuse' : 'start');
+        expect(actual === 'start').toBe(projects.is_brief_start_run!(bendVal));
+      }
+    }
+    for (const ctrlOk of bools) {
+      for (const verOk of bools) {
+        for (const groupOk of bools) {
+          for (const projActive of bools) {
+            expect(
+              briefSynthesisCommitAllowed(ctrlOk, verOk, groupOk, projActive),
+              JSON.stringify({ ctrlOk, verOk, groupOk, projActive }),
+            ).toBe(projects.brief_synthesis_commit_allowed!(ctrlOk, verOk, groupOk, projActive));
+          }
+        }
+      }
+    }
+    for (const [state, tag] of synthStates) {
+      for (const verOk of bools) {
+        for (const targetReady of bools) {
+          const current = state ? { state, version: verOk ? 'v1' : 'v2' } : undefined;
+          const kind = targetReady ? 'brief' : 'briefError';
+          expect(briefHeldPushValid(current, 'v1', kind), JSON.stringify({ state, verOk, targetReady })).toBe(
+            projects.brief_synthesis_held_push_valid!({ $: tag }, verOk, targetReady),
+          );
+        }
+      }
+    }
+    for (const hasExisting of bools) {
+      for (const openedFromLink of bools) {
+        expect(briefDialogShouldAutoStart(hasExisting, openedFromLink), JSON.stringify({ hasExisting, openedFromLink })).toBe(
+          projects.brief_synthesis_deep_link_autostarts!(hasExisting, openedFromLink),
+        );
+      }
+    }
+    // Ready brief notification is urgent (`NEEDS_KINDS`) and never deferred during quiet hours.
+    const quietNow = new Date('2026-06-01T23:00:00Z').getTime();
+    expect(quietHoursDefers('brief', { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' }, quietNow)).toBe(false);
+    expect(quietHoursDefers('briefError', { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' }, quietNow)).toBe(true);
   });
 
   it('cross-checks unattended safety gates (autonomous budget fallback, scheduleBrake across all modes, unattended approvals & full-permission clamp) against Bend models', async () => {
@@ -6516,17 +6664,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const unattended of bools)
         for (const refuseApprovals of bools)
           for (const autoFix of bools)
-            for (const projectWake of bools) {
-              const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake };
-              expect(
-                perm.is_autonomous_budget_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake),
-                JSON.stringify({ kind: 'budget', ...runFlags }),
-              ).toBe(isAutonomousBudgetRun(runFlags));
-              expect(
-                perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake),
-                JSON.stringify({ kind: 'unattended', ...runFlags }),
-              ).toBe(isUnattendedRun(runFlags));
-            }
+            for (const projectWake of bools)
+              for (const watchedJobWake of bools) {
+                const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake };
+                expect(
+                  perm.is_autonomous_budget_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake),
+                  JSON.stringify({ kind: 'budget', ...runFlags }),
+                ).toBe(isAutonomousBudgetRun(runFlags));
+                expect(
+                  perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake),
+                  JSON.stringify({ kind: 'unattended', ...runFlags }),
+                ).toBe(isUnattendedRun(runFlags));
+              }
 
     for (const byUser of bools)
       for (const anyDepUnattended of bools) {
@@ -7943,6 +8092,405 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const ts = shouldEmitToolMedia(sample.name, sample.kind);
       const bend = Boolean(sec.tool_media_emit_allowed!(isReadOnlyMediaTool(sample.name, sample.kind), isGatewayToolName(sample.name)));
       expect(ts).toBe(bend);
+    }
+
+    // 4. Cross-check default-disabled telemetry policy (`src/server/telemetry.ts`, `config.ts`,
+    //    adapters, and browser launch args) against `security.bend`.
+    const telemetryAction = (enabled: boolean, kind: 'TelemetryOptOut' | 'TelemetryOptInOverride' | 'TelemetryUnrelated') =>
+      (sec.telemetry_env_outcome!(enabled, { $: kind }) as { $: string }).$;
+
+    for (const enabled of [false, true]) {
+      const cfg = readConfig(enabled ? { RELAY_TELEMETRY: 'on' } : {});
+      const disabled = telemetryDisabled(cfg.config);
+      expect(disabled).toBe(!enabled);
+
+      // Opt-out vars & opt-in override drops (Claude, Grok, OpenHands) + unrelated var preservation.
+      const claudeEnv = applyAgentTelemetryEnv(
+        'claude',
+        { DISABLE_TELEMETRY: '0', CLAUDE_CODE_ENABLE_TELEMETRY: '1', UNRELATED_VAR: 'keep' },
+        disabled,
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptOut')).toBe(
+        claudeEnv.DISABLE_TELEMETRY === '1' ? 'TelemetrySetDisabled' : 'TelemetryLeaveAmbient',
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptInOverride')).toBe(
+        claudeEnv.CLAUDE_CODE_ENABLE_TELEMETRY === undefined ? 'TelemetryDropVar' : 'TelemetryLeaveAmbient',
+      );
+      expect(telemetryAction(enabled, 'TelemetryUnrelated')).toBe('TelemetryLeaveAmbient');
+      expect(claudeEnv.UNRELATED_VAR).toBe('keep');
+
+      const grokEnvOut = applyAgentTelemetryEnv(
+        'grok',
+        { GROK_TELEMETRY_ENABLED: '1', GROK_ERROR_REPORTING: '1', UNRELATED_VAR: 'keep' },
+        disabled,
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptOut')).toBe(
+        grokEnvOut.GROK_TELEMETRY_ENABLED === '0' ? 'TelemetrySetDisabled' : 'TelemetryLeaveAmbient',
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptInOverride')).toBe(
+        grokEnvOut.GROK_ERROR_REPORTING === undefined ? 'TelemetryDropVar' : 'TelemetryLeaveAmbient',
+      );
+
+      // Third-party tool env opt-outs (`applyToolTelemetryEnv`).
+      const toolEnvOut = applyToolTelemetryEnv(
+        { DO_NOT_TRACK: '0', GH_TELEMETRY: 'true', UNRELATED_VAR: 'keep' },
+        GH_TELEMETRY_ENV,
+        disabled,
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptOut')).toBe(
+        toolEnvOut.DO_NOT_TRACK === '1' && toolEnvOut.GH_TELEMETRY === 'false' ? 'TelemetrySetDisabled' : 'TelemetryLeaveAmbient',
+      );
+      expect(toolEnvOut.UNRELATED_VAR).toBe('keep');
+
+      // Version-gated CLI flags (Copilot & Antigravity), verified on both helper and real arg builders.
+      const copilotVersions: Array<[string | undefined, boolean, boolean]> = [
+        [undefined, false, false],
+        ['1.0.103', true, false],
+        [COPILOT_TELEMETRY_FLAG_FROM, true, true],
+        ['1.0.129', true, true],
+      ];
+      for (const [ver, known, meets] of copilotVersions) {
+        const expected = Boolean(sec.telemetry_cli_flag_emitted!(enabled, known, meets));
+        const allowed = copilotTelemetryFlagAllowed(ver, disabled);
+        expect(allowed).toBe(expected);
+        expect(copilotArgs({ permission: 'edit', disableTelemetry: allowed }).includes('--disable-client-telemetry')).toBe(expected);
+      }
+      const agyVersions: Array<[string | undefined, boolean, boolean]> = [
+        [undefined, false, false],
+        ['1.5.0', true, false],
+        [ANTIGRAVITY_TELEMETRY_FLAG_FROM, true, true],
+        ['1.6.4', true, true],
+      ];
+      for (const [ver, known, meets] of agyVersions) {
+        const expected = Boolean(sec.telemetry_cli_flag_emitted!(enabled, known, meets));
+        const allowed = antigravityTelemetryFlagAllowed(ver, disabled);
+        expect(allowed).toBe(expected);
+        expect(antigravityArgs({}, 'edit', 'run-x', false, allowed).includes('--disable-telemetry')).toBe(expected);
+      }
+
+      // Per-adapter config telemetry opt-out (sign-in adapters/browser follow `enabled`; isolated open agents stay off).
+      const signInDisabled = Boolean(sec.telemetry_config_disabled!(enabled, false));
+      const isolatedDisabled = Boolean(sec.telemetry_config_disabled!(enabled, true));
+      expect(
+        antigravityRunSettings({}, 'edit', false, false, false, undefined, {}, '/h', 'linux', disabled).enableTelemetry === false,
+      ).toBe(signInDisabled);
+      expect(
+        (museRunSettings({}, 'edit', [], [], {}, false, disabled).telemetry as { enabled?: boolean } | undefined)?.enabled === false,
+      ).toBe(signInDisabled);
+      expect(codexConfig('edit', undefined, [], { off: [] }, [], undefined, disabled)['analytics.enabled'] === false).toBe(signInDisabled);
+      expect(codexTelemetryArgs(disabled).includes('analytics.enabled=false')).toBe(signInDisabled);
+      expect(launchArgs({ profile: '/p', proxyPort: 9999, disableTelemetry: disabled }).includes('--disable-crash-reporter')).toBe(
+        signInDisabled,
+      );
+      expect(clineGlobalSettings().telemetryOptOut === true).toBe(isolatedDisabled);
+      expect(piSettings().enableAnalytics === false && piSettings().enableInstallTelemetry === false).toBe(isolatedDisabled);
+      expect(
+        openhandsHome('/r', '/s').env.LITELLM_TELEMETRY === 'False' &&
+          openhandsSandbox().quietlyDeniedHosts?.some((host) => host === 'us.i.posthog.com') === true,
+      ).toBe(isolatedDisabled);
+      expect(
+        (
+          opencodeRunConfig({ permission: 'edit' }, { kind: 'openai', backend: 'openai', model: 'gpt-5' }, []).experimental as {
+            openTelemetry?: boolean;
+          }
+        )?.openTelemetry === false,
+      ).toBe(isolatedDisabled);
+    }
+  });
+
+  it('cross-checks seasonal appearance preference parsing, language scoping, and overlap precedence against features.bend', async () => {
+    const feat = await load('features');
+    const storageCases = [
+      { raw: null, tag: 'SeasonValUnset' },
+      { raw: 'on', tag: 'SeasonValOn' },
+      { raw: 'off', tag: 'SeasonValOff' },
+      { raw: 'unexpected', tag: 'SeasonValOther' },
+    ] as const;
+    for (const c of storageCases) {
+      const bendVal = Boolean(feat.parse_seasonal_enabled!({ $: c.tag }));
+      expect(parseSeasonalEnabled(c.raw), c.tag).toBe(bendVal);
+    }
+
+    const themeTagToId: Record<string, SeasonalThemeId | null> = {
+      SeasonNone: null,
+      SeasonNewYear: 'new-year',
+      SeasonLunarNewYear: 'lunar-new-year',
+      SeasonValentines: 'valentines',
+      SeasonLantern: 'lantern',
+      SeasonDragonBoat: 'dragon-boat',
+      SeasonMidAutumn: 'mid-autumn',
+      SeasonHalloween: 'halloween',
+      SeasonThanksgiving: 'thanksgiving',
+      SeasonChristmas: 'christmas',
+    };
+
+    const dateCases = [
+      { label: 'ordinary day', date: new Date(2026, 3, 15, 12), solar: 'SolarNone', lunar: 'LunarNone', leap: false },
+      { label: 'new year', date: new Date(2027, 0, 1, 12), solar: 'SolarNewYear', lunar: 'LunarNone', leap: false },
+      { label: 'christmas', date: new Date(2026, 11, 24, 12), solar: 'SolarChristmas', lunar: 'LunarNone', leap: false },
+      { label: 'valentines', date: new Date(2026, 1, 14, 12), solar: 'SolarValentines', lunar: 'LunarNone', leap: false },
+      { label: 'lny eve 29-day', date: new Date(2026, 1, 16, 12), solar: 'SolarNone', lunar: 'LunarEve', leap: false },
+      {
+        label: 'lny 2024 overlap valentines',
+        date: new Date(2024, 1, 14, 12),
+        solar: 'SolarValentines',
+        lunar: 'LunarNewYearDays',
+        leap: false,
+      },
+      {
+        label: 'lantern 2014 overlap valentines',
+        date: new Date(2014, 1, 14, 12),
+        solar: 'SolarValentines',
+        lunar: 'LunarLantern',
+        leap: false,
+      },
+      { label: 'lantern', date: new Date(2026, 2, 3, 12), solar: 'SolarNone', lunar: 'LunarLantern', leap: false },
+      { label: 'dragon boat', date: new Date(2026, 5, 19, 12), solar: 'SolarNone', lunar: 'LunarDragonBoat', leap: false },
+      { label: 'leap dragon boat 2028', date: new Date(2028, 5, 27, 12), solar: 'SolarNone', lunar: 'LunarDragonBoat', leap: true },
+      { label: 'mid-autumn', date: new Date(2026, 8, 25, 12), solar: 'SolarNone', lunar: 'LunarMidAutumn', leap: false },
+      { label: 'halloween early', date: new Date(2026, 9, 26, 12), solar: 'SolarHalloweenEarly', lunar: 'LunarNone', leap: false },
+      { label: 'halloween late', date: new Date(2026, 9, 31, 12), solar: 'SolarHalloweenLate', lunar: 'LunarNone', leap: false },
+      { label: 'thanksgiving dec 1', date: new Date(2024, 11, 1, 12), solar: 'SolarThanksgiving', lunar: 'LunarNone', leap: false },
+    ] as const;
+
+    for (const lang of [
+      { ts: 'zh-TW' as const, tag: 'SeasonLangZhTw' },
+      { ts: 'en' as const, tag: 'SeasonLangEn' },
+    ]) {
+      for (const enabled of [false, true]) {
+        for (const c of dateCases) {
+          const bendTheme = feat.resolve_seasonal!(enabled, { $: lang.tag }, { $: c.solar }, { $: c.lunar }, c.leap) as { $: string };
+          const tsTheme = enabled ? resolveSeasonalTheme(lang.ts, c.date) : null;
+          expect(tsTheme, `${lang.ts} enabled=${enabled} ${c.label}`).toBe(themeTagToId[bendTheme.$]);
+        }
+      }
+    }
+  });
+
+  it('matches Bend hierarchical project progress invariants across pure functions and live Orchestrator', async () => {
+    const model = await load('projects');
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive cross-check of `taskProgressDone()` vs `task_progress_done`.
+    for (const isDiscovery of bools)
+      for (const held of bools)
+        for (const stalled of bools)
+          for (const finished of bools)
+            for (const hasUnfinishedCards of bools) {
+              expect(taskProgressDone({ isDiscovery, held, stalled, finished, hasUnfinishedCards })).toBe(
+                Boolean(model.task_progress_done!(isDiscovery, held, stalled, finished, hasUnfinishedCards)),
+              );
+            }
+
+    // 2. Exhaustive cross-check of `classifyTaskProgress()` vs `classify_task_progress`.
+    const bucketTags = {
+      done: 'TaskBucketDone',
+      active: 'TaskBucketActive',
+      attention: 'TaskBucketAttention',
+      pending: 'TaskBucketPending',
+    } as const;
+    for (const isDone of bools)
+      for (const needsAttention of bools)
+        for (const isActive of bools) {
+          const ts = classifyTaskProgress(isDone, needsAttention, isActive);
+          const bend = model.classify_task_progress!(isDone, needsAttention, isActive) as { $: string };
+          expect(bucketTags[ts]).toBe(bend.$);
+          expect(ts === 'done').toBe(Boolean(model.is_task_bucket_done!(bend)));
+        }
+
+    // 3. Exhaustive cross-check of `projectAllowsComplete()` + `computeProjectProgress().percent === 100`
+    //    against `project_progress_allows_complete`.
+    for (const hasExec of bools)
+      for (const allDone of bools)
+        for (const hasUnassigned of bools)
+          for (const planPending of bools) {
+            const expected = Boolean(model.project_progress_allows_complete!(hasExec, allDone, hasUnassigned, planPending));
+            expect(
+              projectAllowsComplete({
+                hasExecTasks: hasExec,
+                allExecDone: allDone,
+                hasIncompleteUnassigned: hasUnassigned,
+                planPending,
+              }),
+            ).toBe(expected);
+            const computed = computeProjectProgress({
+              threads: hasExec
+                ? [
+                    {
+                      id: 't1',
+                      isDiscovery: false,
+                      held: false,
+                      openingError: false,
+                      stalled: false,
+                      finished: allDone,
+                      running: !allDone,
+                      hasQueuedMessages: false,
+                      hasDecision: false,
+                      lastStatus: allDone ? 'done' : undefined,
+                    },
+                  ]
+                : [],
+              cards: hasUnassigned ? [{ status: 'todo' }] : [{ status: 'done', threadId: 't1' }],
+              ...(planPending ? { planState: 'proposed' as const } : {}),
+            });
+            expect(computed.percent === 100).toBe(expected);
+          }
+
+    // 4. Exhaustive cross-check of `projectProgressPhase()` vs `project_progress_phase`.
+    const phaseTags = {
+      active: 'PhaseActive',
+      planning: 'PhasePlanning',
+      'plan-review': 'PhasePlanReview',
+      clarifying: 'PhaseClarifying',
+      'no-tasks': 'PhaseNoTasks',
+    } as const;
+    for (const hasExecTasks of bools)
+      for (const planWorking of bools)
+        for (const planProposed of bools)
+          for (const hasDiscovery of bools) {
+            const ts = projectProgressPhase({ hasExecTasks, planWorking, planProposed, hasDiscovery });
+            const bend = model.project_progress_phase!(hasExecTasks, planWorking, planProposed, hasDiscovery) as { $: string };
+            expect(phaseTags[ts]).toBe(bend.$);
+            expect(ts === 'active').toBe(Boolean(model.is_progress_phase_active!(bend)));
+          }
+
+    // 5. Drive real Store + Orchestrator (`projectTaskProgress()` and `taskBoard()`) against Bend.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const orch = new Orchestrator(store, new Hub(), settings);
+      store.createGroup({ id: 'pg', name: 'Launch' });
+      store.setTaskGroup('pg', true, 'Ship v2', 1000, { review: 'manual' });
+      const makeConv = (id: string, title: string, opts: { role?: 'discovery'; msgs?: ChatMessage[] } = {}) => {
+        store.create({
+          id,
+          title,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: '/tmp' },
+          messages: opts.msgs ?? [],
+          agentState: {},
+          worktrees: {},
+          ...(opts.role ? { taskRole: opts.role } : {}),
+        });
+        store.moveToGroup(id, 'pg');
+        if (opts.role) store.setTaskRole(id, opts.role);
+      };
+      const doneReply: ChatMessage = {
+        id: 'm1',
+        author: { kind: 'agent', agentId: 'a' },
+        parts: [{ type: 'text', text: 'Done.' }],
+        createdAt: 2,
+        status: 'done',
+      };
+      const reviewHandBack: ChatMessage = {
+        id: 'm2',
+        author: { kind: 'system' },
+        parts: [{ type: 'text', text: 'Waiting for your review.', handBack: 'task-review' }],
+        createdAt: 3,
+        status: 'done',
+      };
+      // Discovery chat + 3 execution tasks: t-done (cleanly done), t-review (done card, handed back), t-held (waiting).
+      makeConv('d1', 'Clarify', { role: 'discovery', msgs: [doneReply] });
+      makeConv('t-done', 'Schema', { msgs: [doneReply] });
+      makeConv('t-review', 'API', { msgs: [doneReply, reviewHandBack] });
+      makeConv('t-held', 'UI', { msgs: [] });
+      store.setTaskDepends('t-held', 'pg', ['t-review']);
+      store.holdTaskOpening('pg', 't-held', 'Build UI', true);
+      store.addTaskCard('pg', { title: 'Schema card', status: 'done', threadId: 't-done', author: { kind: 'user' } });
+      store.addTaskCard('pg', { title: 'API card', status: 'done', threadId: 't-review', author: { kind: 'user' } });
+
+      const board = orch.taskBoard('pg')!;
+      expect(board.threads.find((th) => th.id === 'd1')?.finished).toBeUndefined();
+      expect(board.threads.find((th) => th.id === 't-done')?.finished).toBe(true);
+      expect(board.threads.find((th) => th.id === 't-review')?.finished).toBe(false);
+      expect(board.threads.find((th) => th.id === 't-held')?.finished).toBe(false);
+      // Only t-done satisfies Bend's `task_progress_done`; t-review (handed back) and t-held do not, and d1 is excluded.
+      expect(orch.projectTaskProgress('pg')).toEqual({ done: 1, total: 3 });
+      expect(orch.getGroup('pg')?.task?.progress).toEqual({ done: 1, total: 3 });
+      // Adding an unfinished card on t-done drops its completion immediately (matching Bend `unfinished_cards_never_done`).
+      store.addTaskCard('pg', { title: 'Schema follow-up', status: 'todo', threadId: 't-done', author: { kind: 'user' } });
+      expect(orch.projectTaskProgress('pg')).toEqual({ done: 0, total: 3 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks member character avatar invariants against bend/avatars.bend', async () => {
+    const avatars = await load('avatars');
+
+    // 1. Default & persistence (`SettingsStore.memberAvatars` + `readConfig`) vs `member_avatars_enabled`.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-avatars-'));
+    try {
+      for (const envOff of [false, true]) {
+        const cfg = readConfig(envOff ? { RELAY_MEMBER_AVATARS: 'off' } : {}).config;
+        expect(cfg.memberAvatars).toBe(avatars.member_avatars_enabled!(envOff, { $: 'SettingUnset' }));
+      }
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const s = new SettingsStore(db);
+        expect(s.memberAvatars).toBe(avatars.member_avatars_enabled!(false, { $: 'SettingUnset' }));
+        s.setMemberAvatars(false);
+        expect(s.memberAvatars).toBe(avatars.member_avatars_enabled!(false, { $: 'SettingOff' }));
+        s.setMemberAvatars(true);
+        expect(s.memberAvatars).toBe(avatars.member_avatars_enabled!(true, { $: 'SettingOn' }));
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // 2. Rendering, profile clickability & reduced-motion animation invariants.
+    for (const enabled of [false, true]) {
+      expect(memberAvatarShown(enabled)).toBe(avatars.member_avatar_shown!(enabled));
+      for (const interactive of [false, true]) {
+        expect(memberProfileClickable(enabled, interactive)).toBe(avatars.member_profile_clickable!(enabled, interactive));
+      }
+      for (const reducedMotion of [false, true]) {
+        expect(modalAnimationActive(enabled, reducedMotion)).toBe(avatars.modal_animation_active!(enabled, reducedMotion));
+      }
+    }
+
+    // 3. Species mapping (`avatarSpeciesFor`) vs `species_for_provider`.
+    for (const p of [...PROVIDERS, 'acp:custom-harness', 'acp:demo']) {
+      const isBuiltin = (PROVIDERS as readonly string[]).includes(p);
+      const bend = (avatars.species_for_provider!(isBuiltin) as { $: string }).$;
+      expect(avatarSpeciesFor(p) === 'acp' ? 'SpeciesCustomAcp' : 'SpeciesBuiltin').toBe(bend);
+    }
+
+    // 4. Outfit classification (`resolveAvatarOutfit`) vs `resolved_outfit_class` with exact expected outfits.
+    const outfitCases: Array<{
+      input: { name?: string; role?: string; isLead?: boolean };
+      bendArgs: [boolean, boolean, boolean];
+      expectedOutfit?: string;
+    }> = [
+      { input: { name: 'Claude', role: 'Write code', isLead: true }, bendArgs: [true, true, false], expectedOutfit: 'lead' },
+      { input: { name: 'Claude', role: '', isLead: true }, bendArgs: [true, false, true], expectedOutfit: 'lead' },
+      { input: { name: '架構師', role: '設計系統介面' }, bendArgs: [false, true, false], expectedOutfit: 'architect' },
+      { input: { name: 'Backend_Dev', role: '' }, bendArgs: [false, true, false], expectedOutfit: 'builder' },
+      {
+        input: { name: 'Claude', role: 'Solve the problem by auditing security vulnerabilities.' },
+        bendArgs: [false, true, true],
+        expectedOutfit: 'security',
+      },
+      { input: { name: 'Claude', role: '' }, bendArgs: [false, false, true], expectedOutfit: 'default' },
+      { input: { name: '星象占卜師', role: '推演未知情境' }, bendArgs: [false, false, false] },
+    ];
+    for (const tc of outfitCases) {
+      const out = resolveAvatarOutfit(tc.input);
+      const bendClass = (avatars.resolved_outfit_class!(...tc.bendArgs) as { $: string }).$;
+      if (tc.expectedOutfit) {
+        expect(out).toBe(tc.expectedOutfit);
+      } else {
+        expect(out).not.toBe('default');
+        expect(out).not.toBe('lead');
+      }
+      const tsClass =
+        out === 'lead' ? 'OutfitLead' : out === 'default' ? 'OutfitDefault' : tc.expectedOutfit ? 'OutfitMatched' : 'OutfitRoleFallback';
+      expect(tsClass).toBe(bendClass);
     }
   });
 

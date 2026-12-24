@@ -856,7 +856,7 @@ describe('auto team', () => {
     await orchestrator.send(other.id, 'Hello');
     await finish(other.id);
     expect(other.messages[1]!.plan).toMatchObject({ source: 'fallback', presetId: 'builtin-general' });
-    expect(other.messages[1]!.plan!.agents!.map((a) => a.name)).toEqual(['Analyst', 'Critic', 'Synthesizer']);
+    expect(other.messages[1]!.plan!.agents!.map((a) => a.name)).toEqual(['分析師', '查核者', '整合者']);
   });
 
   it('designs the team again when the question is edited', async () => {

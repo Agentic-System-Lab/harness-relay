@@ -75,6 +75,7 @@ import { transaction, type Database } from './db';
 import { onWindowsDrive, wslDrives } from './executable';
 import { t } from './i18n';
 import { devRunVars } from './ports';
+import { applyAgentTelemetryEnv } from './telemetry';
 import { maskSecret, type SecretStore } from './secrets';
 import { PublishStore } from './publish/store';
 import { googleOwnModel } from './roleGuides';
@@ -1204,6 +1205,21 @@ export class SettingsStore {
     this.saveAppSetting('focus_reading', on ? 'on' : 'off');
   }
 
+  /**
+   * Show cartoon character avatars dressed for each member's role with a clickable role profile modal
+   * (`src/shared/avatar.ts`, `src/web/avatars.ts`). As Settings says, else as the environment does
+   * (`CONFIG.memberAvatars`, on unless `RELAY_MEMBER_AVATARS=off`). Purely visual: nothing an agent
+   * sees or does depends on it.
+   */
+  get memberAvatars(): boolean {
+    const v = this.appSetting('member_avatars');
+    return v === undefined ? CONFIG.memberAvatars : v !== 'off';
+  }
+
+  setMemberAvatars(on: boolean): void {
+    this.saveAppSetting('member_avatars', on ? 'on' : 'off');
+  }
+
   /** The team checks new chats and automations start with (validated by the caller); none: undefined. */
   get checksDefault(): CheckList | undefined {
     const list = parseJson(this.appSetting('checks_default') ?? 'null') as CheckList | null;
@@ -1805,6 +1821,7 @@ export class SettingsStore {
       agentsViewLink: this.agentsViewLinkValue,
       chatTitles: this.chatTitles,
       focusReading: this.focusReading,
+      memberAvatars: this.memberAvatars,
       ...(this.checksDefault ? { checksDefault: this.checksDefault } : {}),
       customAcp: this.customAcp.list(),
       providers: PROVIDERS.map((p) => {
@@ -1876,7 +1893,7 @@ export class SettingsStore {
         [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),
         [OPEN_AGENT_ROOTS_ENV]: JSON.stringify(this.openAgentRoots().slice(1)),
       });
-      return env;
+      return applyAgentTelemetryEnv(p, env);
     }
     if (isOpenProvider(p)) {
       // Only the backends set up in Settings: not a key or an address the server inherited.
@@ -1886,7 +1903,7 @@ export class SettingsStore {
         [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),
         [OPEN_AGENT_ROOTS_ENV]: JSON.stringify(this.openAgentRoots().slice(1)),
       });
-      return env;
+      return applyAgentTelemetryEnv(p, env);
     }
     const id = this.resolveAccount(p, account);
     const withheld = new Set(this.withheldEnv(p, id));
@@ -1917,6 +1934,6 @@ export class SettingsStore {
       // default account's is the one the server's environment names, or the profile it names is in.
       if (p === 'claude' && !userAnthropic) env.ANTHROPIC_CONFIG_DIR = join(home, 'anthropic');
     }
-    return env;
+    return applyAgentTelemetryEnv(p, env);
   }
 }

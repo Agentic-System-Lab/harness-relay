@@ -34,6 +34,7 @@ import {
   openhandsPromptText,
   openhandsSessionHas,
   OPENHANDS_EMPTY_ENV,
+  OPENHANDS_QUIET_HOSTS,
   OPENHANDS_TOOL_FILTER,
   cleanupOpenhands,
   frontmatter,
@@ -734,8 +735,8 @@ describe('the run home and settings', () => {
     expect(openhandsSessionHas(join(root, 'nowhere'), 'x')).toBe(false);
   });
 
-  it('declares what it needs from the relay sandbox: a pseudo-terminal, and no Unix socket', () => {
-    expect(openhandsSandbox()).toEqual({ allowPty: true });
+  it('declares what it needs from the relay sandbox: a pseudo-terminal, quietly denied telemetry hosts, and no Unix socket', () => {
+    expect(openhandsSandbox()).toEqual({ allowPty: true, quietlyDeniedHosts: OPENHANDS_QUIET_HOSTS });
     expect(openhandsAcp.sandbox).toBe(openhandsSandbox);
   });
 

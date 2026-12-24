@@ -5,6 +5,7 @@ import {
   CHIMES,
   DEFAULT_ALERT_PREFS,
   OPEN_ADJUSTMENTS,
+  OPEN_BRIEF,
   alertActions,
   alertKey,
   alertText,
@@ -160,6 +161,7 @@ describe('PageAlerts', () => {
       push?: boolean;
       viewing?: string;
       viewingProject?: string;
+      viewingBrief?: string;
       prefs?: Partial<BrowserAlertPrefs>;
       storage?: ReturnType<typeof memoryStorage>;
     } = {},
@@ -170,6 +172,7 @@ describe('PageAlerts', () => {
       push: o.push ?? false,
       viewing: o.viewing,
       viewingProject: o.viewingProject,
+      viewingBrief: o.viewingBrief,
     };
     const played: string[] = [];
     const shown: { title: string; body: string; tag: string; url: string }[] = [];
@@ -192,6 +195,7 @@ describe('PageAlerts', () => {
     const alerts = new PageAlerts({
       viewing: () => state.viewing,
       viewingProject: () => state.viewingProject,
+      viewingBrief: () => state.viewingBrief,
       conversation: async () => full,
       messages: () => en.notifications,
       env,
@@ -331,6 +335,104 @@ describe('PageAlerts', () => {
     expect([pushed.played, pushed.shown]).toEqual([[], []]);
   });
 
+  it('alerts on background project brief completion/failure with deep-link URL, silencing only while that brief dialog is focused', async () => {
+    const storage = memoryStorage();
+    const p = page({ focused: false, storage });
+    // First call sets baseline: pre-existing unread brief notifications do not re-alert.
+    p.alerts.heardProjectBriefs([{ id: 'old', conversationId: 'c1', groupId: 'g1', title: 'Alpha', kind: 'brief', text: 'Old' }]);
+    expect([p.played, p.shown]).toEqual([[], []]);
+
+    // Ready brief notification arrives while unfocused: plays needs sound and shows deep-link notification.
+    p.alerts.heardProjectBriefs([
+      { id: 'b1', conversationId: 'c1', groupId: 'g1', title: 'Alpha', kind: 'brief', text: 'Confirmed scope' },
+      { id: 'old', conversationId: 'c1', groupId: 'g1', title: 'Alpha', kind: 'brief', text: 'Old' },
+    ]);
+    await settle();
+    expect(p.played).toEqual(['brief']);
+    expect(p.shown).toEqual([
+      {
+        title: 'Alpha',
+        body: 'Goal & brief are ready to review and save\nConfirmed scope',
+        tag: 'relay-brief-c1',
+        url: '/#/c/c1/brief',
+      },
+    ]);
+
+    // Failed brief notification arrives while unfocused: plays done/error sound and deep-links to #/c/c2/brief.
+    p.alerts.heardProjectBriefs([
+      { id: 'b2', conversationId: 'c2', groupId: 'g2', title: 'Beta', kind: 'briefError', text: 'Timeout' },
+      { id: 'b1', conversationId: 'c1', groupId: 'g1', title: 'Alpha', kind: 'brief', text: 'Confirmed scope' },
+    ]);
+    await settle();
+    expect(p.played).toEqual(['brief', 'briefError']);
+    expect(p.shown[1]).toEqual({
+      title: 'Beta',
+      body: 'Couldn’t summarize the goal & brief\nTimeout',
+      tag: 'relay-brief-c2',
+      url: '/#/c/c2/brief',
+    });
+
+    // Focused and viewing that exact ProjectBriefDialog: silent, no duplicate notification.
+    const viewingDialog = page({ visible: true, focused: true, viewing: 'c3', viewingBrief: 'c3' });
+    viewingDialog.alerts.heardProjectBriefs([]);
+    viewingDialog.alerts.heardProjectBriefs([{ id: 'b3', conversationId: 'c3', groupId: 'g3', title: 'Gamma', kind: 'brief' }]);
+    await settle();
+    expect([viewingDialog.played, viewingDialog.shown]).toEqual([[], []]);
+
+    // Focused on the same chat with ProjectBriefDialog CLOSED: still plays chime!
+    const chatClosed = page({ visible: true, focused: true, viewing: 'c3' });
+    chatClosed.alerts.heardProjectBriefs([]);
+    chatClosed.alerts.heardProjectBriefs([{ id: 'b4', conversationId: 'c3', groupId: 'g3', title: 'Gamma', kind: 'brief' }]);
+    await settle();
+    expect(chatClosed.played).toEqual(['brief']);
+    expect(chatClosed.shown).toEqual([]);
+
+    // Respects needs/done preferences independently.
+    const mutedNeeds = page({ focused: false, prefs: { needs: false, done: true } });
+    mutedNeeds.alerts.heardProjectBriefs([]);
+    mutedNeeds.alerts.heardProjectBriefs([{ id: 'b5', conversationId: 'c5', groupId: 'g5', title: 'Delta', kind: 'brief' }]);
+    await settle();
+    expect([mutedNeeds.played, mutedNeeds.shown]).toEqual([[], []]);
+
+    const mutedDone = page({ focused: false, prefs: { needs: true, done: false } });
+    mutedDone.alerts.heardProjectBriefs([]);
+    mutedDone.alerts.heardProjectBriefs([
+      { id: 'b5e', conversationId: 'c5', groupId: 'g5', title: 'Delta', kind: 'briefError', text: 'Failed' },
+    ]);
+    await settle();
+    expect([mutedDone.played, mutedDone.shown]).toEqual([[], []]);
+
+    // Multi-tab dedup: a foreground tab focused on that exact ProjectBriefDialog claims the alert so a background tab stays silent.
+    const shared = memoryStorage();
+    const front = page({ visible: true, focused: true, viewing: 'c6', viewingBrief: 'c6', storage: shared });
+    const back = page({ visible: false, focused: false, storage: shared });
+    front.alerts.heardProjectBriefs([]);
+    back.alerts.heardProjectBriefs([]);
+    const briefNotice = { id: 'b6', conversationId: 'c6', groupId: 'g6', title: 'Epsilon', kind: 'brief' as const, text: 'Draft ready' };
+    front.alerts.heardProjectBriefs([briefNotice]);
+    back.alerts.heardProjectBriefs([briefNotice]);
+    expect(back.later).toHaveLength(1);
+    back.later.forEach((fn) => fn());
+    await settle();
+    expect([front.played, front.shown, back.played, back.shown]).toEqual([[], [], [], []]);
+
+    // Background tab with push active lets push handle it; returning to front with push active skips rebasing news.
+    const pushed = page({ visible: false, focused: false, push: true });
+    pushed.alerts.heardProjectBriefs([]);
+    pushed.alerts.heardProjectBriefs([{ id: 'b7', conversationId: 'c7', groupId: 'g7', title: 'Zeta', kind: 'brief' }]);
+    pushed.later.forEach((fn) => fn());
+    await settle();
+    expect([pushed.played, pushed.shown]).toEqual([[], []]);
+    pushed.state.visible = true;
+    pushed.alerts.returned();
+    pushed.alerts.heardProjectBriefs([
+      { id: 'b7', conversationId: 'c7', groupId: 'g7', title: 'Zeta', kind: 'brief' },
+      { id: 'b8', conversationId: 'c7', groupId: 'g7', title: 'Zeta', kind: 'briefError', text: 'Err' },
+    ]);
+    await settle();
+    expect([pushed.played, pushed.shown]).toEqual([[], []]);
+  });
+
   it('dispatches OPEN_ADJUSTMENTS when openUrl targets an already-open adjustments route', () => {
     const dispatched: Event[] = [];
     vi.stubGlobal('location', {
@@ -344,6 +446,24 @@ describe('PageAlerts', () => {
       expect(dispatched).toHaveLength(1);
       expect(dispatched[0]?.type).toBe(OPEN_ADJUSTMENTS);
       expect((dispatched[0] as CustomEvent<string>).detail).toBe('g1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('dispatches OPEN_BRIEF when openUrl targets an already-open brief route', () => {
+    const dispatched: Event[] = [];
+    vi.stubGlobal('location', {
+      href: 'http://127.0.0.1:8787/#/c/c-disc/brief',
+      origin: 'http://127.0.0.1:8787',
+      hash: '#/c/c-disc/brief',
+    });
+    vi.stubGlobal('window', { dispatchEvent: (e: Event) => dispatched.push(e) });
+    try {
+      openUrl('/#/c/c-disc/brief');
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0]?.type).toBe(OPEN_BRIEF);
+      expect((dispatched[0] as CustomEvent<string>).detail).toBe('c-disc');
     } finally {
       vi.unstubAllGlobals();
     }
