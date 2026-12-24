@@ -908,7 +908,7 @@ test.describe('on a phone', () => {
       // Their replies' heads, the lead review's @name, and the round's digest: what needs the user names the member.
       await expect(reviewCards(page)).toHaveCount(1, { timeout: TURN_MS });
       await expect(reviewCards(page).locator('.review-reply-link').first()).toContainText(`@${long}`);
-      await expect(page.locator('.msg-head > strong').filter({ hasText: other })).toHaveCount(1);
+      await expect(page.locator('.msg-head strong').filter({ hasText: other })).toHaveCount(1);
       await expect(page.locator('.focus-digest .focus-need-text').first()).toContainText(`@${long}`);
       // A name that wraps there starts each line at the same edge, not centred as a button's words are.
       await expect(reviewCards(page).locator('.review-reply-link').first()).toHaveCSS('text-align', 'start');
@@ -957,10 +957,10 @@ test.describe('on a phone', () => {
       await page.getByRole('radio', { name: 'Wait for my confirmation' }).check();
       await submitFirstQuestion(page, `Plan it e2e:template=${template.id}`);
       const member = (await proposedTeam(page)).locator('.plan-member-head').first();
-      await expect(member.locator('> strong')).toHaveText(`@${long}`);
+      await expect(member.locator('strong')).toHaveText(`@${long}`);
       await namesFit(page, "the team's design");
       // The name wraps beside its avatar, not under it.
-      const [avatar, name] = await Promise.all([member.locator('> .avatar').boundingBox(), member.locator('> strong').boundingBox()]);
+      const [avatar, name] = await Promise.all([member.locator('.avatar').boundingBox(), member.locator('strong').boundingBox()]);
       expect(name!.x).toBeGreaterThan(avatar!.x + avatar!.width);
       expect(name!.y).toBeLessThan(avatar!.y + avatar!.height);
 
