@@ -254,8 +254,9 @@ export function effectiveTurnPermission(
 /**
  * Whether a run counts as autonomous for rolling-24h budget safety-net enforcement and autonomous spend
  * attribution (`messages.autonomous`): TRUE for schedules (`unattended`), approval-refusing background
- * runs (`refuseApprovals`, e.g. `autoExplore` and automation job wakes), automatic check fixes (`autoFix`),
- * background job wakes, and teammate `!byUser` cross-thread project wakes (`projectWake`).
+ * runs (`refuseApprovals`, e.g. `autoExplore` and unattended job wakes), automatic check fixes (`autoFix`),
+ * background job wakes (`watchedJobWake` or unattended), and teammate `!byUser` cross-thread project wakes
+ * (`projectWake`).
  * Mirrors `is_autonomous_budget_run` in `bend/permissions.bend`.
  */
 export function isAutonomousBudgetRun(run: {
@@ -264,21 +265,24 @@ export function isAutonomousBudgetRun(run: {
   refuseApprovals?: boolean;
   autoFix?: number | boolean;
   projectWake?: boolean;
+  watchedJobWake?: boolean;
 }): boolean {
-  return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix || run.projectWake);
+  return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix || run.projectWake || run.watchedJobWake);
 }
 
 /**
  * Whether a run is enforced as unattended (clamping `'full'` to `'edit'`/`'read-only'`, disabling
  * Approve-for-me, ignoring `conv.allowRules`, sandboxing hooks/checks, gating gateway `act` and browser
- * hosts, and stamping unattended provenance on outgoing project messages):
+ * hosts, blocking handoff cards as automation, and stamping unattended provenance on outgoing project messages):
  * - ALWAYS TRUE for schedules (`unattended`), approval-refusing background runs (`refuseApprovals`,
- *   including `autoExplore` and automation job wakes), automatic check fixes (`autoFix`), and non-project
- *   autonomous runs (`autonomous && !projectWake`, e.g. background job wakes).
- * - FALSE for interactive teammate cross-thread project wakes (`projectWake === true` with no unattended,
- *   refuseApprovals, or autoFix flag), which are already privilege-gated by `wakePermissionCeiling`
- *   (so lower-privilege or unattended senders can never wake a `'full'` thread) and budget-bounded by
- *   `isAutonomousBudgetRun()`.
+ *   including `autoExplore` and unattended jobs), and any unclassified autonomous run (`autonomous`
+ *   without an attended-continuation marker).
+ * - FALSE for interactive continuations with no `unattended` or `refuseApprovals` provenance:
+ *   - interactive teammate cross-thread project wakes (`projectWake`, already privilege-gated by
+ *     `wakePermissionCeiling`),
+ *   - user-watched background job wakes (`watchedJobWake`, jobs started during an attended turn), and
+ *   - interactive team-check automatic fixes (`autoFix`, only scheduled from attended runs).
+ *   All three remain budget-bounded by `isAutonomousBudgetRun()` and their own consecutive-wake/fix caps.
  * Mirrors `is_unattended_run` in `bend/permissions.bend`.
  */
 export function isUnattendedRun(run: {
@@ -287,8 +291,11 @@ export function isUnattendedRun(run: {
   refuseApprovals?: boolean;
   autoFix?: number | boolean;
   projectWake?: boolean;
+  watchedJobWake?: boolean;
 }): boolean {
-  return Boolean(run.unattended || run.refuseApprovals || run.autoFix || (run.autonomous && !run.projectWake));
+  if (run.unattended || run.refuseApprovals) return true;
+  if (run.projectWake || run.watchedJobWake || run.autoFix) return false;
+  return Boolean(run.autonomous);
 }
 
 /**
@@ -4804,6 +4811,7 @@ export interface RunResume {
   unattended?: string;
   autonomous?: boolean;
   projectWake?: boolean;
+  watchedJobWake?: boolean;
   forcedReadOnly?: boolean;
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
@@ -4856,7 +4864,14 @@ export interface DurableCheckpoint {
   tracking?: TrackedRun;
   signalId?: string;
   /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous/read-only flags. */
-  answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean };
+  answerNext?: {
+    refuseApprovals: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+  };
   /** Unattended provenance recorded at run end so dependency-released project openings inherit it across restarts. */
   unattendedEnd?: { unattended: string; refuseApprovals?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */

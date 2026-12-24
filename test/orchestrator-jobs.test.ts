@@ -34,6 +34,7 @@ import {
   orchestrator,
   project,
   root,
+  runners,
   setOrchestrator,
   settings,
   SettingsStore,
@@ -1218,5 +1219,345 @@ describe('background jobs in a conversation', () => {
         ]),
       );
       await finish(downstream.id);
+    }));
+
+  it('preserves full access and member session state after a watched background job ends (direct and queued)', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      orchestrator.interactiveDeps = { ...orchestrator.interactiveDeps, platform: 'linux' };
+      const conv = solo('full');
+      const seenPerms: string[] = [];
+      const seenPrompts: string[] = [];
+      const seenSessionIds: (string | undefined)[] = [];
+      const origRun = runners.claude.run;
+      let turnCount = 0;
+      let holdNext: Promise<void> | undefined;
+      runners.claude.run = async (opts) => {
+        turnCount++;
+        seenPerms.push(opts.permission);
+        seenPrompts.push(opts.systemPrompt);
+        seenSessionIds.push(opts.sessionId);
+        if (holdNext) {
+          const wait = holdNext;
+          holdNext = undefined;
+          await wait;
+        }
+        if (turnCount === 1) {
+          await grants.at(-1)!.ctx.jobs!.start({ name: 'train-1', command: 'echo 1', timeoutMin: 5, wake: true });
+        } else if (turnCount === 2) {
+          // A second job started during the watched job wake MUST also remain unsandboxed and watched!
+          const second = await grants.at(-1)!.ctx.jobs!.start({ name: 'train-2', command: 'echo 2', timeoutMin: 5, wake: true });
+          expect(second.sandboxed).toBe(false);
+        }
+        const reply = turnCount === 4 ? 'Queued wake done.\n\n<interactive reason="Sign in">npm login</interactive>' : `Done ${turnCount}`;
+        opts.onEvent({ type: 'text', text: reply });
+        return { sessionId: 'sess-full-1' };
+      };
+      try {
+        // 1. Interactive full-access turn starts a watched background job.
+        await orchestrator.send(conv.id, 'train it');
+        await finish(conv.id);
+        expect(seenPerms).toEqual(['full']);
+        expect(grants.at(-1)!.ctx).toMatchObject({ permission: 'full', unattended: false });
+        expect(store.get(conv.id)!.agentState[conv.agents[0]!.id]).toMatchObject({
+          permission: 'full',
+          sessionId: 'sess-full-1',
+        });
+
+        // 2. First job finishes and wakes the member directly -> MUST remain 'full', attended, same session, accurate briefing!
+        runs[0]!.end({ code: 0 });
+        await vi.waitFor(() => expect(seenPerms).toHaveLength(2));
+        await finish(conv.id);
+        expect(seenPerms).toEqual(['full', 'full']);
+        expect(seenSessionIds).toEqual([undefined, 'sess-full-1']);
+        expect(seenPrompts[1]).toContain('Full access: you may edit files and run commands without approval');
+        expect(seenPrompts[1]).toContain('with full access, as you do');
+        expect(seenPrompts[1]).not.toContain('Unattended runs cap full access');
+        expect(grants.at(-1)!.ctx).toMatchObject({ permission: 'full', unattended: false });
+        expect(store.get(conv.id)!.agentState[conv.agents[0]!.id]).toMatchObject({
+          permission: 'full',
+          sessionId: 'sess-full-1',
+        });
+        // Still attributed as autonomous for the rolling-24h autonomous budget safety net.
+        expect(store.get(conv.id)!.messages.findLast((m) => m.author.kind === 'agent')?.autonomous).toBe(true);
+
+        // 3. While the user runs Turn 3, the second watched job finishes and enters the queue -> drained by startQueued()
+        //    MUST ALSO stay 'full', unattended: false, allow handoff cards, and keep the exact same session!
+        let releaseTurn3!: () => void;
+        holdNext = new Promise((r) => (releaseTurn3 = r));
+        await orchestrator.send(conv.id, 'meanwhile inspect');
+        await vi.waitFor(() => expect(seenPerms).toHaveLength(3));
+        runs[1]!.end({ code: 0 });
+        await vi.waitFor(() => expect(conv.queue?.some((m) => m.eventSource === 'job')).toBe(true));
+        releaseTurn3();
+        await vi.waitFor(() => expect(seenPerms).toHaveLength(4));
+        await finish(conv.id);
+        expect(seenPerms).toEqual(['full', 'full', 'full', 'full']);
+        expect(seenSessionIds).toEqual([undefined, 'sess-full-1', 'sess-full-1', 'sess-full-1']);
+        expect(grants.at(-1)!.ctx).toMatchObject({ permission: 'full', unattended: false });
+        const queuedCard = conv.messages.findLast((m) => m.author.kind === 'agent')!.parts.find((p) => p.type === 'interactive');
+        expect(queuedCard).toBeDefined();
+        expect(queuedCard).not.toHaveProperty('blocked');
+
+        // 4. Subsequent interactive turn MUST still resume the exact same session (never wiped by a permission downgrade).
+        await orchestrator.send(conv.id, 'next step');
+        await finish(conv.id);
+        expect(seenPerms).toEqual(['full', 'full', 'full', 'full', 'full']);
+        expect(seenSessionIds).toEqual([undefined, 'sess-full-1', 'sess-full-1', 'sess-full-1', 'sess-full-1']);
+      } finally {
+        runners.claude.run = origRun;
+      }
+    }));
+
+  it('keeps conv.allowRules and Approve-for-me working on watched job wakes, while failing closed on mixed watched+unattended queues', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+
+      // 1. Edit + Approve-for-me + conv.allowRules chat: watched job wake still honors allowRules.
+      const editConv = solo('edit');
+      editConv.settings.approvals = 'auto';
+      editConv.allowRules = [{ kind: 'command', key: 'npm test' }];
+      store.saveMeta(editConv);
+      let wakeApproval: { allow: boolean; note?: string } | undefined;
+      let wakeTurn = 0;
+      fake.inTurn = async (_name, opts) => {
+        wakeTurn++;
+        if (wakeTurn === 1) {
+          await grants.at(-1)!.ctx.jobs!.start({ name: 'build', command: 'npm run build', timeoutMin: 5, wake: true });
+        } else if (wakeTurn === 2 && opts.requestApproval) {
+          wakeApproval = await opts.requestApproval({ kind: 'command', command: 'npm test', detail: 'npm test' });
+        }
+      };
+      await orchestrator.send(editConv.id, 'build and test');
+      await finish(editConv.id);
+      runs[0]!.end({ code: 0 });
+      await vi.waitFor(() => expect(wakeTurn).toBe(2));
+      await finish(editConv.id);
+      expect(wakeApproval).toEqual({ allow: true });
+      expect(grants.at(-1)!.ctx.unattended).toBe(false);
+
+      // 2. Mixed queue [watchedJob, unattendedJob] without any human message MUST fail closed as unattended (clamped to 'edit').
+      fake.inTurn = undefined;
+      const mixed = solo('full');
+      const seenMixedPerms: string[] = [];
+      const origRun = runners.claude.run;
+      runners.claude.run = async (opts) => {
+        seenMixedPerms.push(opts.permission);
+        opts.onEvent({ type: 'text', text: 'ok' });
+        return { sessionId: 's-mix' };
+      };
+      try {
+        await orchestrator.send(mixed.id, 'init');
+        await finish(mixed.id);
+        expect(seenMixedPerms).toEqual(['full']);
+        const reply = firstReply(mixed);
+        // Hold chat busy while both a watched job AND an unattended job finish into the queue.
+        let release!: () => void;
+        const origGate = fake.gate;
+        const prevRun = runners.claude.run;
+        runners.claude.run = async (opts) => {
+          seenMixedPerms.push(opts.permission);
+          if (seenMixedPerms.length === 2) await new Promise<void>((r) => (release = r));
+          opts.onEvent({ type: 'text', text: 'ok' });
+          return { sessionId: 's-mix' };
+        };
+        await orchestrator.send(mixed.id, 'busy');
+        await vi.waitFor(() => expect(seenMixedPerms).toHaveLength(2));
+        jobIn(mixed, reply, { unattended: false });
+        jobIn(mixed, reply, { unattended: true });
+        runs.at(-2)!.end({ code: 0 });
+        runs.at(-1)!.end({ code: 0 });
+        await vi.waitFor(() => expect(mixed.queue?.length).toBe(2));
+        release();
+        await vi.waitFor(() => expect(seenMixedPerms).toHaveLength(3));
+        await finish(mixed.id);
+        // Mixed queue with an unattended job and no human message MUST fail closed to 'edit' + unattended!
+        expect(seenMixedPerms).toEqual(['full', 'full', 'edit']);
+        expect(grants.at(-1)!.ctx).toMatchObject({ permission: 'edit', unattended: true });
+        void origGate;
+        void prevRun;
+      } finally {
+        runners.claude.run = origRun;
+      }
+    }));
+
+  it('preserves full access for a watched job wake carried across server restart and usage-limit reset', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo('full');
+      await orchestrator.send(conv.id, 'start');
+      await finish(conv.id);
+
+      // 1. Server restart during a watched job wake: checkpoint persists watchedJobWake -> carry-on stays 'full'.
+      const seenAfterRestart: string[] = [];
+      let wakeStarted = false;
+      fake.gates = { Alice: new Promise(() => undefined) };
+      fake.inTurn = async (_name, opts) => {
+        if (!wakeStarted) wakeStarted = true;
+        else seenAfterRestart.push(opts.permission);
+      };
+      try {
+        jobIn(conv, firstReply(conv), { unattended: false });
+        runs.at(-1)!.end({ code: 0 });
+        await vi.waitFor(() => expect(wakeStarted).toBe(true));
+        orchestrator.stopAll();
+        await orchestrator.settled(10_000);
+        orchestrator.stoppedCleanly();
+        fake.gates = {};
+
+        const kept = new Store(db);
+        const next = new Orchestrator(kept, new Hub(), new SettingsStore(db), {
+          context: async () => ({ available: ['claude'], catalog: [], presets: [] }),
+        } as never);
+        try {
+          next.gateway = orchestrator.gateway;
+          next.outbox = orchestrator.outbox;
+          next.useJobs(standInJobs().manager);
+          await next.resumeInterrupted();
+          await vi.waitFor(() => expect(seenAfterRestart).toHaveLength(1), { timeout: 20_000, interval: 50 });
+          await vi.waitFor(() => expect(next.isRunning(conv.id)).toBe(false), { timeout: 20_000, interval: 50 });
+          expect(seenAfterRestart).toEqual(['full']);
+          expect(grants.at(-1)!.ctx).toMatchObject({ permission: 'full', unattended: false });
+        } finally {
+          next.stopAll();
+          await next.settled(10_000);
+        }
+      } finally {
+        fake.gates = {};
+        fake.inTurn = undefined;
+      }
+
+      // 2. Usage-limit reset make-up turn of a watched job wake -> timer preserves watchedJobWake -> stays 'full'.
+      const resetAt = Date.now() + 60_000;
+      const timerConv = solo('full');
+      const reply: ChatMessage = {
+        id: 'r-limit',
+        author: { kind: 'agent', agentId: timerConv.agents[0]!.id },
+        agentName: timerConv.agents[0]!.name,
+        provider: 'claude',
+        createdAt: Date.now(),
+        parts: [],
+        status: 'error',
+        error: 'usage limit',
+        usageQuestionId: 'q1',
+      };
+      timerConv.messages.push(reply);
+      store.saveMessage(timerConv.id, reply, true);
+      store.durable.scheduleTimer({
+        kind: 'usage_reset',
+        conversationId: timerConv.id,
+        dedupeKey: `usage-reset:${timerConv.id}:${timerConv.agents[0]!.id}`,
+        wakeAt: resetAt,
+        payload: {
+          agentId: timerConv.agents[0]!.id,
+          messageId: reply.id,
+          runId: 'run-orig',
+          at: resetAt,
+          lang: 'en',
+          provider: 'claude',
+          account: '',
+          autonomous: true,
+          watchedJobWake: true,
+        },
+      });
+      const seenMakeUp: string[] = [];
+      const origRun2 = runners.claude.run;
+      runners.claude.run = async (opts) => {
+        seenMakeUp.push(opts.permission);
+        opts.onEvent({ type: 'text', text: 'made up' });
+        return { sessionId: 's-makeup' };
+      };
+      try {
+        const freshStore = new Store(db);
+        const freshOrch = new Orchestrator(freshStore, new Hub(), settings, {
+          context: async () => ({ available: ['claude'], catalog: [], presets: [] }),
+        } as never);
+        setOrchestrator(freshOrch);
+        freshOrch.gateway = orchestrator.gateway;
+        freshOrch.outbox = orchestrator.outbox;
+        freshOrch.useJobs(standInJobs().manager);
+        await new Scheduler(freshStore, freshOrch, () => resetAt + 1).durableTimersTick(resetAt + 1);
+        await vi.waitFor(() => expect(seenMakeUp).toHaveLength(1));
+        await finish(timerConv.id);
+        expect(seenMakeUp).toEqual(['full']);
+        expect(freshStore.get(timerConv.id)!.messages.findLast((m) => m.author.kind === 'agent')?.autonomous).toBe(true);
+      } finally {
+        runners.claude.run = origRun2;
+      }
+    }));
+
+  it('keeps background jobs started by scheduled automations (ask or deny) clamped and unattended when they wake, and upgrades a watched wake if an unattended job joins mid-run', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+
+      // 1. Scheduled run with approvals: 'ask' on a 'full' chat starts a background job:
+      //    both the scheduled turn and the job wake MUST stay clamped to 'edit' and unattended: true!
+      const schedConv = solo('full');
+      schedConv.schedule = {
+        text: 'Nightly benchmark',
+        repeat: { kind: 'daily', time: '09:00' },
+        timeZone: 'UTC',
+        lang: 'en',
+        enabled: true,
+        approvals: 'ask',
+        missed: 'skip',
+        newChat: false,
+        updatedAt: Date.now(),
+      };
+      store.saveSchedule(schedConv);
+      const schedPerms: string[] = [];
+      let schedTurn = 0;
+      fake.inTurn = async (_name, opts) => {
+        schedTurn++;
+        schedPerms.push(opts.permission);
+        if (schedTurn === 1) {
+          const started = await grants.at(-1)!.ctx.jobs!.start({ name: 'bench', command: 'echo ok', timeoutMin: 5, wake: true });
+          expect(started.sandboxed).toBe(true);
+        }
+      };
+      const sent = await orchestrator.sendScheduled(schedConv.id);
+      expect(sent.result).toBe('sent');
+      await finish(schedConv.id);
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(schedPerms).toHaveLength(2));
+      await finish(schedConv.id);
+      expect(schedPerms).toEqual(['edit', 'edit']);
+      expect(grants.at(-1)!.ctx).toMatchObject({ permission: 'edit', unattended: true });
+
+      // 2. Roundtable full chat: a watched job wakes Alice (full); while Alice runs, an unattended job ends for Bob
+      //    and joins via deliverBefore() -> Bob's turn MUST upgrade to unattended (clamped to 'edit')!
+      fake.inTurn = undefined;
+      const rt = conversation({ mode: 'roundtable', permission: 'full' });
+      rt.agents = [agents[0]!, agents[1]!];
+      store.saveMeta(rt);
+      await orchestrator.send(rt.id, 'seed');
+      await finish(rt.id);
+      const rtPerms: { name: string; permission: string; unattended: boolean }[] = [];
+      let releaseAlice!: () => void;
+      fake.gates = { Alice: new Promise((r) => (releaseAlice = r)) };
+      fake.inTurn = async (name, opts) => {
+        rtPerms.push({ name, permission: opts.permission, unattended: Boolean(grants.at(-1)!.ctx.unattended) });
+      };
+      // Watched job owned by removed agent wakes whole team (Alice then Bob).
+      jobIn(rt, firstReply(rt), { agentId: 'gone', agentName: 'Carol', unattended: false });
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(rtPerms).toHaveLength(1));
+      expect(rtPerms[0]).toEqual({ name: 'Alice', permission: 'full', unattended: false });
+      // While Alice is running, an unattended job for Bob ends and enters the queue.
+      jobIn(rt, firstReply(rt), { agentId: 'b', agentName: 'Bob', unattended: true });
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() => expect(rt.queue?.some((m) => m.job?.unattended)).toBe(true));
+      releaseAlice();
+      await vi.waitFor(() => expect(rtPerms).toHaveLength(2));
+      await finish(rt.id);
+      expect(rtPerms[1]).toEqual({ name: 'Bob', permission: 'edit', unattended: true });
     }));
 });

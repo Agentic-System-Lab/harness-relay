@@ -1785,4 +1785,73 @@ describe('Gap 4: Autonomous budget vs. unattended boundary, rolling 24h non-repl
     expect(statuses.some((s) => s.scope === 'conversation' && !s.safetyNet)).toBe(true);
     expect(statuses.some((s) => s.scope === 'schedule' && s.safetyNet === true)).toBe(true);
   });
+
+  it('preserves full access and session state during interactive team-check autoFix, while blocking autoFix in any unattended run', async () => {
+    // 1. Interactive full-access chat with checks.autoFix: check failure triggers autoFix which stays 'full'
+    //    and preserves agentState.permission & sessionId while remaining autonomous for budget attribution.
+    writeFileSync(join(project, '.gitignore'), '.env\n');
+    writeFileSync(join(project, '.env'), 'SECRET=1\n');
+    const conv = makeConv({ permission: 'full', checks: { protectedPaths: ['.env'], autoFix: true } });
+    const seenPerms: Permission[] = [];
+    const seenSessionIds: (string | undefined)[] = [];
+    const origRun = runners.claude.run;
+    let turn = 0;
+    runners.claude.run = async (opts) => {
+      turn++;
+      seenPerms.push(opts.permission);
+      seenSessionIds.push(opts.sessionId);
+      if (turn === 1) writeFileSync(join(project, '.env'), 'SECRET=2\n');
+      else if (turn === 2) writeFileSync(join(project, '.env'), 'SECRET=1\n');
+      opts.onEvent({ type: 'text', text: `Reply ${turn}` });
+      return { sessionId: 'sess-autofix-1' };
+    };
+    try {
+      await withLang('en', () => orchestrator.send(conv.id, 'update config'));
+      await vi.waitFor(() => expect(turn).toBe(2));
+      await finish(conv.id);
+
+      expect(seenPerms).toEqual(['full', 'full']);
+      expect(seenSessionIds).toEqual([undefined, 'sess-autofix-1']);
+      expect(store.get(conv.id)!.agentState[conv.agents[0]!.id]).toMatchObject({
+        permission: 'full',
+        sessionId: 'sess-autofix-1',
+      });
+      const replies = store.get(conv.id)!.messages.filter((m) => m.author.kind === 'agent');
+      expect(replies[0]?.autonomous).toBeUndefined();
+      expect(replies[1]?.autonomous).toBe(true);
+
+      // Next human turn still resumes the same session without being reset.
+      await withLang('en', () => orchestrator.send(conv.id, 'follow up'));
+      await finish(conv.id);
+      expect(seenPerms).toEqual(['full', 'full', 'full']);
+      expect(seenSessionIds).toEqual([undefined, 'sess-autofix-1', 'sess-autofix-1']);
+    } finally {
+      runners.claude.run = origRun;
+    }
+
+    // 2. Unattended run without `run.unattended` (e.g. refuseApprovals-only background run) MUST NOT trigger autoFix!
+    const unattConv = makeConv({ permission: 'edit', checks: { protectedPaths: ['.env'], autoFix: true } });
+    let unattTurns = 0;
+    const origRun2 = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      unattTurns++;
+      writeFileSync(join(project, '.env'), 'SECRET=3\n');
+      opts.onEvent({ type: 'text', text: 'explored' });
+      return { sessionId: 'sess-unatt-af' };
+    };
+    try {
+      await withLang('en', () =>
+        orchestrator.send(unattConv.id, 'auto explore task', undefined, false, undefined, {
+          openingSource: 'exploration',
+          by: 'relay',
+          refuseApprovals: true,
+        }),
+      );
+      await finish(unattConv.id);
+      expect(unattTurns).toBe(1);
+      expect(store.get(unattConv.id)!.messages.some((m) => m.autoFix)).toBe(false);
+    } finally {
+      runners.claude.run = origRun2;
+    }
+  });
 });
