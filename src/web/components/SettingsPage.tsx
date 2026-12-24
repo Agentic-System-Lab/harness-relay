@@ -894,7 +894,7 @@ function MembersOverview({
             <span className="muted small">{a.characterAvatarsHint}</span>
           </span>
         </label>
-        <SavedNote shown={avatarsSaved} />
+        {avatarsSaved && <SavedNote shown />}
         {avatarsError && (
           <p className="small warn-text" role="alert">
             {avatarsError}

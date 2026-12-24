@@ -225,6 +225,8 @@ export const SHARE_KEEP_BUTTONS = [
   'mermaid-zoom',
   'review-reply-link',
   'follow-up-has-history',
+  'member-identity-btn',
+  'msg-avatar-btn',
   'ui-choice-card',
   'ui-tab-btn',
   'ui-chart-legend-btn',
