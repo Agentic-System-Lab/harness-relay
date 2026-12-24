@@ -55,7 +55,7 @@ export function parseLang(explicit?: string, acceptLanguage?: string): Lang {
 
 /** A provider account is managed in its app row. A library MCP server signs in on its own row. */
 function signInSettings(lang: Lang, use?: OAuthUse): string {
-  if (!use) return lang === 'en' ? 'Settings → Advanced → Tool library → MCP servers' : '設定 → 進階 → 工具庫 → MCP 伺服器';
+  if (!use) return lang === 'en' ? 'Settings → Tools → Tool library → MCP servers' : '設定 → 工具 → 工具庫 → MCP 伺服器';
   const name = {
     mail: lang === 'en' ? 'Mail' : '郵件',
     calendar: lang === 'en' ? 'Calendar' : '行事曆',
@@ -63,7 +63,7 @@ function signInSettings(lang: Lang, use?: OAuthUse): string {
     documents: 'Google Drive',
     teams: 'Microsoft Teams',
   }[use];
-  return lang === 'en' ? `Settings → Apps → ${name}` : `設定 → App 連線 → ${name}`;
+  return lang === 'en' ? `Settings → Tools → ${name}` : `設定 → 工具 → ${name}`;
 }
 
 /** `text` ending a sentence: with `stop` after it, unless it ends with one already (a reason's own). */
@@ -583,23 +583,6 @@ const zhTW = {
     '沙箱中的程式想連到這個主機。允許後，這次執行就能連到它（之後的執行也會，若你選了一律允許）；就算那個程式等不及、已經放棄這次連線，它之後再試也會連上。',
   grokRejectedModel: (value: string, err: string) => `Grok 不接受模型「${value}」：${err}`,
   grokRejectedEffort: (value: string, err: string) => `Grok 不接受推理強度「${value}」：${err}`,
-  cursorRefused: '超出這個對話的權限，已拒絕',
-  cursorReadOnlyWrite: '唯讀模式不允許寫入，Cursor 沒有寫入這個檔案',
-  cursorProtectedWrite:
-    'Cursor 對這類檔案會先詢問：改動這裡可能讓程式碼之後在沙箱外執行（例如 git hook、編輯器的工作設定），或改變成員的設定。',
-  cursorOutsideWrite: '這個檔案在對話的資料夾外：Cursor 寫入資料夾外的檔案前會先詢問。',
-  cursorOtherCwdWrite: '這個檔案在這個對話的另一個資料夾裡：Cursor 只在第一個資料夾裡工作，寫入其他資料夾前會先詢問。',
-  cursorCancelled: 'Cursor 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
-  cursorNoSession: 'cursor-agent 沒有回傳 session id',
-  cursorRejectedModel: (value: string, err: string) => `Cursor 不接受模型「${value}」：${err}`,
-  cursorRejectedEffort: (value: string, err: string) => `Cursor 不接受推理強度「${value}」：${err}`,
-  cursorRejectedMode: (err: string) => `Cursor 無法切換到 Agent 模式：${err}`,
-  cursorExitCode: (code: number) => `結束代碼 ${code}`,
-  cursorService: (error: string) => `Cursor 的服務回報錯誤：${error}`,
-  cursorSignIn: (err: string) => `Cursor 尚未登入（${err}）。請到「設定」的 Cursor 登入，或設定 API key。`,
-  cursorConfigFailed: (err: string) => `無法替這一輪準備 Cursor 的設定資料夾：${err}`,
-  cursorAccountLogin:
-    'Cursor 在每個電腦使用者只保留一個登入（macOS 上存在鑰匙圈裡），所以額外的 Cursor 帳號不能用瀏覽器登入：請替它設定 API key。預設帳號才用 Cursor 自己的登入。',
   guardRefused: '這是團隊檢查的受保護路徑，已在寫入前拒絕',
   antigravityRefused: '超出這個對話的權限，已拒絕',
   antigravityProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
@@ -690,7 +673,7 @@ const zhTW = {
     unparsable: '首席成員的回覆裡沒有 JSON 格式的提議。',
     chatNote: (why: string) => `首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：${why}`,
     autoNote:
-      '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了，權限是「替我核准」。團隊在自己的 worktree（資料夾的副本）裡工作，修改要等你按「套用到資料夾」才會寫進資料夾；超出權限的動作會先交給首席成員審查，它認為安全的直接放行，只有可能不安全的才問你，推送與發佈一律問你。',
+      '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了。團隊在自己的 worktree（資料夾的副本）裡工作，修改要等你按「套用到資料夾」才會寫進資料夾；無人值守期間不會使用「替我核准」或「一律允許」，需要你核准的事都會先拒絕。',
     autoNoteReadOnly:
       '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了。它沒有可以修改檔案的專屬資料夾，所以以唯讀執行，需要你核准的事都會被拒絕。',
     pushTitle: (n: number) => (n === 1 ? '有一個主題可以探索' : `有 ${n} 個主題可以探索`),
@@ -715,9 +698,23 @@ const zhTW = {
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
     handback: (_agent?: string, reason?: HandBackReason): string =>
-      reason === 'task-review' ? '任務完成了，等你審核' : reason === 'budget' ? '已達預算上限，交還給你' : '團隊到了上限，交還給你',
+      reason === 'task-review'
+        ? '任務完成了，等你審核'
+        : reason === 'task-unshared'
+          ? '任務有尚未分享的修改，已先暫停啟動後續任務'
+          : reason === 'budget'
+            ? '已達預算上限，交還給你'
+            : reason === 'health'
+              ? '自動任務連續失敗已暫停，交還給你'
+              : reason === 'idle'
+                ? '自動任務久未互動已休眠，交還給你'
+                : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
     auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
+    commandOnlyNews: (name: string) => `固定指令「${name}」發現新結果`,
+    commandOnlyChanged: (name: string) => `固定指令「${name}」內容已變更，需要你重新確認`,
+    commandOnlyFailed: (name: string) => `固定指令「${name}」執行失敗`,
+    batchTitle: (n: number) => `${n} 則新通知`,
     reminder: '提醒：還在等你回答',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
@@ -874,6 +871,36 @@ const zhTW = {
     `上下文長度要是 ${minContext} 到 ${maxContext} 之間的整數（token），輸出上限要是 ${minOutput} 到 ${maxOutput} 之間的整數，並小於同一個模型的上下文長度；只能設定這個端點列出的模型。`,
   endpointOutputTooLarge: (model: string, output: number, context: number) =>
     `模型「${model}」的輸出上限（${output} token）要小於它的上下文長度（伺服器回報為 ${context} token）。請調低輸出上限，或填入上下文長度。`,
+  ollamaBusy: '目前已有另一個 Ollama 安裝或模型準備正在進行，請等完成或先取消。',
+  ollamaUserOnly: '只有使用者點擊才能安裝 Ollama。',
+  ollamaUnsupportedPlatform: (target: string) => `目前系統（${target}）不支援一鍵安裝 Ollama，請自行安裝後使用。`,
+  ollamaNotInstalled: '這台電腦還沒有安裝 Ollama。請先一鍵安裝 Ollama，或啟動你本機的 Ollama。',
+  ollamaInvalidModel: (model: string) => `模型名稱「${model}」格式不正確，請輸入例如 qwen3:8b 的模型名稱。`,
+  ollamaModelLimit: (max: number) => `Ollama 最多只能同時連線 ${max} 個模型。`,
+  ollamaInsufficientMemory: (required: string, available: string) =>
+    `記憶體不足，無法連線此模型：需要約 ${required}，目前可用記憶體約 ${available}。請改選較小的模型或先關閉其他程式。`,
+  ollamaDownloading: (version: string) => `正在下載 Ollama ${version}…`,
+  ollamaChecksumMismatch: 'Ollama 下載檔的 SHA-256 檢查碼不符，已中止安裝。',
+  ollamaExtracting: '正在解壓縮 Ollama…',
+  ollamaBinaryMissing: '下載的封存檔裡找不到 Ollama 執行檔。',
+  ollamaProbeFailed: '安裝的 Ollama 無法啟動驗證（--version 失敗）。',
+  ollamaStarting: '正在啟動本機 Ollama 服務…',
+  ollamaStartTimeout: '等待本機 Ollama 啟動逾時。',
+  ollamaInstalled: (version: string) => `已安裝並啟動 Ollama ${version}。`,
+  ollamaRemoving: '正在移除 Ollama…',
+  ollamaRemoved: '已移除 Harness Relay 安裝的 Ollama。',
+  ollamaUninstallNotManaged: '目前的 Ollama 是系統原本安裝的，不會從這裡移除。',
+  ollamaUninstallUnsafePath: '無法移除 Ollama：資料夾路徑不在 Harness Relay 的資料目錄內。',
+  ollamaCheckingMemory: (model: string) => `正在檢查記憶體並準備 ${model}…`,
+  ollamaPulling: (model: string) => `正在下載模型 ${model}…`,
+  ollamaPullStalled: '下載模型逾時（5 分鐘無進度）。',
+  ollamaVerifyingMemory: (model: string) => `正在核對 ${model} 實際大小與可用記憶體…`,
+  ollamaModelNotFoundAfterPull: (model: string) => `在 Ollama 中找不到模型「${model}」，請確認名稱是否正確。`,
+  ollamaWarmingUp: (model: string) => `正在預熱模型 ${model}…`,
+  ollamaWarmupFailed: (model: string, detail: string) => `模型「${model}」預熱失敗，未加入連線：${detail}`,
+  ollamaConnected: (model: string, ms: number) => `已連線並預熱 ${model}（${ms} ms）`,
+  ollamaModelNotConnected: (model: string) => `模型「${model}」目前沒有在 Ollama 連線清單中。`,
+  ollamaCancelled: '已取消 Ollama 操作。',
   backendUnknown: (id: string) => `未知的模型來源：${id}`,
   claudeReopens: (file: string, entry: string) =>
     `你的 Claude Code 設定（${file}）中的 sandbox.filesystem 讓沙箱可以存取「${entry}」，這會開放 Harness Relay 保護的路徑（瀏覽器的資料夾或它的資料庫）。請移除這一項後再試，或改用完全存取。`,
@@ -943,6 +970,10 @@ const zhTW = {
   reportShotsNone: '沒有要上傳的截圖。',
   updateNone: '目前沒有可以更新的新版本。',
   updateUnderWay: '更新已經在進行中。',
+  wslSetupUnavailable: '目前不是在 Windows 桌面版執行，無法從這裡設定 WSL2。',
+  wslSetupAlreadyWsl: 'Harness Relay 已經在 WSL2 中執行。',
+  wslSetupBusy: 'WSL2 設定已經在進行中。',
+  wslSetupNoAction: '這台電腦目前無法自動啟用 WSL2（請先確認韌體或虛擬機已開啟虛擬化）。',
   reportShotsTooMany: (max: number) => `一次最多只能上傳 ${max} 張截圖。`,
   reportShotTooLarge: (n: number, mb: number) => `第 ${n} 張截圖超過 ${mb} MB 的上限。`,
   reportShotNotImage: (n: number) => `第 ${n} 張截圖不是 PNG、JPEG 或 WebP 圖片。`,
@@ -1058,12 +1089,19 @@ const zhTW = {
   noChanges: '這則訊息沒有檔案修改',
   budgetReached: (hit: BudgetCheckHit) => {
     const scope = hit.scope === 'conversation' ? '這段對話' : hit.scope === 'project' ? '這個專案' : '這個自動任務';
+    if (hit.metric === 'unmeteredTurns') {
+      const detail = `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} 次未計量回覆`;
+      return `${scope}在過去 24 小時內已達自主安全網的未計量回覆上限（${detail}），團隊先停在這裡交還給你。請確認模型用量回報或直接回覆以繼續。`;
+    }
     const detail =
       hit.metric === 'costUsd'
         ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
         : `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} tokens`;
     return `${scope}已達軟預算上限（${detail}），團隊先停在這裡交還給你。請到設定調高或移除預算上限後再繼續。`;
   },
+  scheduleHealthPaused: (failures: number) => `自動任務連續失敗 ${failures} 次，健康閘已自動暫停排程並交還給你。請檢查錯誤後重新開啟排程。`,
+  scheduleIdleHibernated: (runs: number, days: number) =>
+    `自動任務已連續無人值守執行 ${runs} 次且超過 ${days} 天沒有你的互動，已自動休眠並交還給你。重新開啟排程即可恢復。`,
   relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給你。可按「讓團隊繼續」接著做。`,
 
   // Team checks
@@ -1095,6 +1133,10 @@ const zhTW = {
     `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
   taskWakePermission: (sender: Permission, receiver: Permission) =>
     `權限較低的任務（${zhTW.permission[sender]}）傳來了專案訊息，因此不會自動啟動這個「${zhTW.permission[receiver]}」任務，已交還給你確認。確認訊息無誤後，可按「立即處理待讀訊息」或直接回覆讓團隊處理。`,
+  taskWakeReplyCycle:
+    '其他任務傳來了要求回覆的訊息，但會與目前等待中的回覆形成循環等待，已先暫停自動喚醒並交還給你。確認內容後可按「立即處理待讀訊息」或直接回覆打破僵局。',
+  taskReplyAsked: (agent: string, titles: readonly string[]) =>
+    `有其他任務（${titles.map((title) => `「${title}」`).join('、')}）正在等待回覆，但這則回覆沒有送出 <task-message>；Harness Relay 已請 @${agent} 補回。`,
   // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
   taskUndoneAsked: (agent: string, n: number) =>
     `這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上；Harness Relay 已請 @${agent} 重寫。`,
@@ -1103,19 +1145,26 @@ const zhTW = {
   // A project's task review (`TaskReview` `manual`, `Orchestrator.taskRunEnded()`)
   taskReview: {
     // `untold`: the project blocks its replies did not send or apply since its last approval (`outstandingBlocks()`), which
-    // approving goes on without.
-    note: (held: number, waiting: number, untold = 0) => {
+    // approving goes on without. `unshared`: whether the task still has unshared worktree changes.
+    note: (held: number, waiting: number, untold = 0, unshared = false) => {
       const next = [held ? `它給其他任務的 ${held} 則訊息才會送出` : '', waiting ? `依賴它的 ${waiting} 個任務才會開始` : '']
         .filter(Boolean)
         .join('，');
       const lost = untold
         ? `它寫給專案的內容有 ${untold} 項沒有送出或套用（原因寫在回覆的專案卡片上），確認後專案會在沒有這些內容的情況下往下進行。`
         : '';
-      return `這個任務完成了，等你審核。${lost}看過結果沒問題就按「確認，往下進行」${next ? `：${next}` : '，專案才往下進行'}。要${untold ? '它重寫這些內容或' : ''}修改的話，直接在這裡說。`;
+      const unsharedWarn = unshared
+        ? '這個任務的 worktree 裡還有尚未分享到專案資料夾的修改，若未先分享就確認，後續任務將看不到這些檔案。'
+        : '';
+      return `這個任務完成了，等你審核。${lost}${unsharedWarn}看過結果沒問題就按「確認，往下進行」${next ? `：${next}` : '，專案才往下進行'}。要${untold ? '它重寫這些內容或' : ''}修改的話，直接在這裡說。`;
     },
     approved: '你確認了這個任務的結果，專案往下進行。',
     gone: '這個任務沒有在等你審核。',
     started: '這個任務已經開始了。',
+  },
+  taskUnshared: {
+    note: (waiting: number) =>
+      `這個任務在 worktree 裡有尚未分享到專案資料夾的修改，因此已先暫停啟動依賴它的 ${waiting} 個後續任務。請先按「分享到專案」把成果寫入專案資料夾（分享後後續任務會自動開始），或直接到後續任務按「現在開始」。`,
   },
   checksAutoFixLimit: (n: number) => `團隊檢查自動修正 ${n} 次後仍未通過，交還給你。可在檢查卡片上請成員修正或略過，或傳一則訊息給團隊。`,
   checksPreviewNoApp: '這次沒有任何一輪做出或修改應用程式。',
@@ -1324,6 +1373,7 @@ const zhTW = {
   scheduleDesigning: '首席成員正在為一個問題組隊，稍後再送出',
   scheduleWaitsForAnswer: '團隊在等你回答問題',
   scheduleStopHeld: '你按了停止，對話在等你繼續',
+  scheduleHandedBack: '對話已交還給你，正等你回應',
   scheduleStillQueued: '自動任務的上一則訊息還在等待送出',
   scheduleBusy: '對話正在更新，請稍後再試',
   scheduleQueueFull: '等待送出的訊息已經滿了',
@@ -1393,7 +1443,7 @@ const zhTW = {
   cuaArchiveDownload: '無法下載或驗證 Cua。請檢查網路連線和磁碟空間後重試。',
   cuaArchiveRun: '無法解壓縮或啟動下載的 Cua。請重試，或用 Cua 的官方安裝方式。',
   computer: {
-    notInstalled: '這台電腦還沒有安裝 Cua：到「設定 → App 連線 → 電腦」安裝。',
+    notInstalled: '這台電腦還沒有安裝 Cua：到「設定 → 工具 → 電腦」安裝。',
     readOnly: '唯讀對話不能把檔案寫進資料夾。',
     making: '正在建立電腦（第一次要下載它的映像檔，需要幾分鐘）',
     runc: 'gVisor 無法啟動這個映像檔，所以這台電腦改用 runc（和 Docker 一樣的容器）執行',
@@ -1490,7 +1540,7 @@ const zhTW = {
   teamsRuntimeRun: '無法解壓縮或啟動 PowerShell 7。請確認系統支援 Microsoft 的 PowerShell 發行版本，且已安裝其原生相依套件。',
   teamsSetupFailed: '無法設定 Microsoft Graph。請確認已安裝 PowerShell 7 並可連至 PowerShell Gallery，再試一次。',
   teamsForbidden: 'Teams 拒絕存取這個目的地（HTTP 403）。請檢查該頻道或聊天的存取權限。',
-  teamsPostingConnect: '請先在「設定 → App 連線 → Microsoft Teams」允許發送訊息。',
+  teamsPostingConnect: '請先在「設定 → 工具 → Microsoft Teams」允許發送訊息。',
   teamsPostingTarget: '請貼上現有 Teams 頻道、聊天或訊息的連結，並確認此帳號可開啟該目的地。',
   teamsPostingChanged: 'Teams 的傳送帳號或目的地與預覽不符。請重新準備訊息。',
   teamsPostFailed: '無法確認 Teams 是否已發送訊息。請先查看目的地，再決定是否重試。',
@@ -1500,7 +1550,7 @@ const zhTW = {
   appsGithubSignOutFailed: 'GitHub CLI 無法登出這個帳號。請重新檢查帳號後再試一次。',
   appsGithubFailed: '無法讀取 GitHub。請確認網路連線和帳號權限，再試一次。',
   appsTooLarge: '內容太大，請縮小讀取範圍。',
-  appsConnectFirst: '請先在「設定 → App 連線」連結帳號。',
+  appsConnectFirst: '請先在「設定 → 工具」連結帳號。',
   obsidianChoose: '請用 obsidian_list_vaults 查詢筆記庫，並以 vault 參數指定其中一個 ID。',
   obsidianMultiple: '已連結多個筆記庫。請選擇要管理的個別筆記庫。',
   obsidianOverlap: '不能同時連結一個筆記庫及其上層或下層筆記庫。',
@@ -1547,7 +1597,7 @@ const zhTW = {
   messageTitle: (app: string) => `傳送 ${app} 訊息`,
   messageSent: (app: string) => `已送達 ${app}。`,
   appsVault: '請選擇 Obsidian 筆記庫的資料夾（裡面有 .obsidian）。',
-  appsSlackInAssistant: '請到「設定 → App 連線 → Slack」，在 Claude 或 Codex 連結 Slack。',
+  appsSlackInAssistant: '請到「設定 → 工具 → Slack」，在 Claude 或 Codex 連結 Slack。',
   oauthNoMailAccess: (provider: string) => `${provider} 沒有給郵件的存取權限：請重新登入，並在登入頁面上允許存取你的郵件`,
   oauthNoUse: (label: string) => `${label} 的權杖要指定用途（行事曆或郵件）才能取得`,
   oauthNotFor: (email: string, use: OAuthUse) =>
@@ -1595,19 +1645,19 @@ const zhTW = {
   mcpNoSignIn: (name: string) => `MCP 伺服器「${name}」沒有要求登入：不登入就能用它`,
   mcpServerChanged: (name: string) => `登入的時候，MCP 伺服器「${name}」被移除了，或是它的網址改了：請重新登入`,
   mcpLeftOutSignIn: (name: string, why: string) =>
-    `這一輪沒有給 MCP 伺服器「${name}」：它的登入已經失效${why ? `（${why}）` : ''}。請到「設定 → 進階 → 工具庫 → MCP 伺服器」重新登入。`,
+    `這一輪沒有給 MCP 伺服器「${name}」：它的登入已經失效${why ? `（${why}）` : ''}。請到「設定 → 工具 → 工具庫 → MCP 伺服器」重新登入。`,
   mcpLeftOut: (name: string, why: string) => `這一輪沒有給 MCP 伺服器「${name}」：${why}`,
   mcpHttpUnsupported: (cli: string, names: string) =>
     `這一輪沒有給 HTTP MCP 伺服器（${names}）：目前安裝的 ${cli} 版本不支援透過 ACP 連線 HTTP MCP 伺服器，請更新 ${cli}。`,
-  watchNoAccount: '找不到這個自動任務要檢查的郵件帳號：請到「設定 → App 連線 → 郵件」新增，或重新選一個',
-  watchNoPassword: (name: string) => `讀不到郵件帳號「${name}」的密碼：請到「設定 → App 連線 → 郵件」重新輸入`,
+  watchNoAccount: '找不到這個自動任務要檢查的郵件帳號：請到「設定 → 工具 → 郵件」新增，或重新選一個',
+  watchNoPassword: (name: string) => `讀不到郵件帳號「${name}」的密碼：請到「設定 → 工具 → 郵件」重新輸入`,
   watchNoFolder: (folder: string, why: string) => `打不開資料夾「${folder}」：${why}`,
   watchBadTrigger: '要等待的事情設定得不完整：請選一個來源，以及它的帳號或行事曆',
   watchNotEvent: '這個自動任務不是「當某件事發生時」，沒有東西可以檢查',
   watchNoScheduler: '這個伺服器沒有在檢查自動任務等待的事情：請重新啟動 Harness Relay',
   watchFailedNote: (why: string) => `自動任務等待的事情發生了，但它的訊息無法送出：${why}`,
-  watchNoCalendar: '找不到這個自動任務要檢查的行事曆：請到「設定 → App 連線 → 行事曆」新增，或重新選一個',
-  watchNoCalendarPassword: (name: string) => `讀不到行事曆「${name}」的密碼：請到「設定 → App 連線 → 行事曆」重新輸入`,
+  watchNoCalendar: '找不到這個自動任務要檢查的行事曆：請到「設定 → 工具 → 行事曆」新增，或重新選一個',
+  watchNoCalendarPassword: (name: string) => `讀不到行事曆「${name}」的密碼：請到「設定 → 工具 → 行事曆」重新輸入`,
   watchBadMinutes: (max: number) => `行程開始前的分鐘數要是 1 到 ${max} 的整數`,
   watchBadRepo: '請填 GitHub 儲存庫，格式是「擁有者/名稱」，例如 octocat/hello-world',
   watchBadPattern: '請填資料夾中的檔案樣式，例如 reports/*.csv（不能是絕對路徑，也不能有 ..）',
@@ -1748,6 +1798,10 @@ const zhTW = {
   notTaskGroup: '這個群組不是專案',
   taskGoalRequired: '專案需要目標：請說明這件事想達成的成果與需求',
   projectAdjustmentPlanChanged: '這次檢視已有變更。請先確認目前的檢視狀態，再決定下一步。',
+  projectAdjustmentTitleTaken: (title: string) => `專案中已經有「${title}」。請換一個標題，或取消勾選這項建議。`,
+  projectAdjustmentTitleInPlan: (title: string) => `這次調整建議裡已經有另一個新任務叫「${title}」。請換一個標題。`,
+  projectAdjustmentMentionTooLong: (title: string) =>
+    `把新標題寫進「${title}」會讓它的內容超過長度上限。請取消一併修改，或先縮短「${title}」的內容。`,
   projectPlanTitleTaken: (title: string) => `專案中已經有「${title}」。請更改規劃中的名稱，或取消選取這項工作。`,
   projectPlanTitleInPlan: (title: string) => `規劃裡已經有另一個任務叫「${title}」。請換一個標題。`,
   projectPlanMentionTooLong: (title: string) =>
@@ -1757,6 +1811,12 @@ const zhTW = {
   projectPlanChanged: '規劃已變更。請重新查看專案看板。',
   projectPlanInterrupted: '伺服器在規劃或開始對話時停止。請查看專案裡已建立的對話，再繼續。',
   projectPlanStarting: '這個規劃的對話已經在開始了',
+  projectDiscoveryTitle: '需求釐清',
+  projectDiscoveryPurpose: '與首席成員透過對話釐清專案範圍、限制與驗收標準，再整理成目標並規劃任務。',
+  projectDiscoveryRole:
+    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。只讀取資料夾與附加檔案，不修改檔案。',
+  projectBriefEmpty: '這則對話還沒有可以整理的需求討論內容',
+  projectBriefWrongGroup: '這個對話不屬於這個專案',
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
@@ -1795,6 +1855,7 @@ const zhTW = {
     notInProject: '依賴的任務要在同一個專案裡',
     loop: '這樣任務會互相依賴：選一個它沒有直接或間接依賴的任務',
     tooMany: `一個任務最多依賴 ${TASK_LIMITS.dependsOn} 個任務`,
+    discovery: '需求釐清對話不是執行任務，不能設為依賴對象',
   },
   taskUserMessageNotFound: '這個專案中沒有這則給你的訊息',
   taskCardNotFound: '看板上沒有這張卡片',
@@ -1954,7 +2015,6 @@ const zhTW = {
   codexLoginFailed: (code: number | null) => `codex login 失敗（exit ${code}）`,
   codexModelsFailed: 'codex debug models 失敗',
   grokModelsEmpty: 'grok models 沒有回傳模型',
-  cursorModelsFailed: 'cursor-agent 沒有回傳模型清單',
   antigravityModelsFailed: 'agy models 沒有回傳模型',
   antigravityModelsNoGoogle: 'agy models 沒有列出 Google 自己的 Gemini 模型（Harness Relay 只用這些模型執行 Antigravity）',
   copilotModelsFailed: 'Copilot 沒有回傳模型',
@@ -2053,6 +2113,118 @@ const zhTW = {
   voiceModelBusy: '這個模型正在下載，不能刪除。',
   voiceNoSpace: (need: string, free: string) => `硬碟空間不足：需要約 ${need}，目前只剩 ${free}。`,
   voiceCancelled: '已取消安裝',
+  customAcp: {
+    notFound: (id: string) => `找不到自訂 ACP 成員「${id}」。`,
+    duplicateId: (id: string) => `已經有名為「${id}」的自訂 ACP 成員，請換一個名稱或識別碼。`,
+    invalidId: '識別碼只能包含小寫英文字母、數字與連字號（2 至 40 字），且不能與內建成員同名。',
+    tooMany: (max: number) => `最多只能新增 ${max} 個自訂 ACP 成員。`,
+    busy: '目前有成員正在工作中，無法移除或修改這個自訂 ACP 成員。',
+    invalidInput: {
+      needName: '請輸入這個自訂 ACP 成員的名稱。',
+      nameTooLong: (max: number) => `名稱最多 ${max} 個字元。`,
+      needBin: '請輸入要執行的程式名稱或完整路徑。',
+      binTooLong: (max: number) => `程式路徑最多 ${max} 個字元。`,
+      binInvalid: '程式路徑不能包含換行或無效字元。',
+      tooManyArgs: (max: number) => `參數最多 ${max} 個。`,
+      argInvalid: '參數格式不正確或過長。',
+    },
+    blockedSave: '這個程式尚未通過 Harness Relay 所需的 ACP 相容性檢查，因此無法新增。請先依下方建議修正後再試，或一鍵寄信通知我們。',
+    warningsNeedAck: '這個程式符合 ACP，但有與 Harness Relay 安全或設計不同的地方。請確認警告後再新增。',
+    noAuthBackend: (name: string) => `${name} 設定為使用模型連線，請先到「設定 → 成員 → 模型連線」新增 API Key 或自訂端點並選擇模型。`,
+    noWindowsSandbox: (name: string) =>
+      `${name} 在非完全存取權限下必須執行於 Harness Relay 沙箱，但原生 Windows 尚未支援此沙箱；請切換至完全存取，或於 WSL2 / macOS / Linux 上執行。`,
+    sandboxUnavailable: (name: string, why: string) => `${name} 在非完全存取權限下需要 Harness Relay 沙箱，但沙箱無法啟動：${why}。`,
+    checks: {
+      'binary-found': {
+        title: '可找到並直接啟動執行檔',
+        failReason: (bin: string, err: string) =>
+          `找不到或無法直接啟動「${bin}」（${err}）。Harness Relay 會直接啟動程式，不會透過 Shell 執行。`,
+        failSuggestion:
+          '請確認程式已安裝、位於 PATH 中或填寫完整絕對路徑，並具執行權限（macOS/Linux 請執行 chmod +x）。不要填寫包含管線或 Shell 語法的指令列。',
+      },
+      'jsonrpc-stdio': {
+        title: '透過標準輸入／輸出使用純淨的 JSON-RPC 2.0',
+        failReason: (detail: string) => `程式未能在 stdin/stdout 上正常溝通 JSON-RPC 2.0（${detail}）。`,
+        failSuggestion:
+          '請確認啟動參數有進入無介面 ACP stdio 模式（例如 acp 或 --acp），將所有日誌與提示輸出改寫到 stderr，並確保 stdout 只輸出每行一筆的換行分隔 JSON-RPC 2.0 訊息（NDJSON）。',
+      },
+      'acp-initialize': {
+        title: '回應 ACP initialize 握手並宣告相容版本',
+        failReason: (detail: string) => `呼叫 ACP initialize 失敗或回傳不支援的協定版本（${detail}）。`,
+        failSuggestion:
+          '請實作 JSON-RPC 方法 "initialize"，接受 { protocolVersion: 1, clientCapabilities, clientInfo }，並回傳包含數字 protocolVersion: 1 與 agentCapabilities 物件的結果。',
+      },
+      'acp-session-new': {
+        title: '支援 ACP session/new 並回傳 sessionId',
+        failReason: (detail: string) => `呼叫 ACP session/new 失敗或未回傳有效的 sessionId（${detail}）。`,
+        failSuggestion:
+          '請實作 JSON-RPC 方法 "session/new"，接受 { cwd, mcpServers } 並回傳 { sessionId: "<非空字串>" }。若因尚未登入而失敗，請先在終端機完成該 CLI 登入，或將驗證方式改為「使用模型連線」。',
+      },
+      'acp-no-host-fs-terminal': {
+        title: '不強依賴主機端 fs/* 或 terminal/* 回呼',
+        failReason: (methods: string) =>
+          `Harness Relay 已在 initialize 宣告 clientCapabilities.fs = false 與 terminal = false，但程式在拒絕主機回呼（${methods}）後失敗。`,
+        failSuggestion:
+          '為了讓工具呼叫留在沙箱內執行，Harness Relay 不提供主機端 fs/* 與 terminal/* RPC。請尊重 initialize 的 clientCapabilities，改在 harness 自己的程序內執行檔案讀寫與指令工具。',
+      },
+      'safety-sandbox': {
+        title: '相容於 Harness Relay OS 沙箱',
+        warnReason: (why: string) =>
+          `在 Harness Relay 自己的 OS 沙箱中啟動測試失敗（${why}）。非完全存取權限（唯讀／允許修改檔案）一律會在沙箱內執行，因此這個成員目前可能只能在「完全存取」下運作，或在沙箱內啟動失敗。`,
+        warnSuggestion:
+          '讓程式在啟動與握手階段只寫入 TMPDIR / XDG 資料夾、不要求未授權的本機連線或系統憑證，即可在唯讀與編輯模式的沙箱中安全運作。',
+      },
+      'safety-permission-modes': {
+        title: '宣告權限／執行模式（modes）',
+        warnReason:
+          'session/new 未宣告任何 modes（例如唯讀、詢問或編輯模式）。Harness Relay 無法透過 session/set_mode 把它切到唯讀或先問再做的模式，只能靠 OS 沙箱與 session/request_permission 防護；若它在未詢問下直接動手，完全存取模式就沒有額外保護。',
+        warnSuggestion:
+          '建議在 session/new 回傳 modes.availableModes（例如 read-only / ask / edit），並對會修改檔案或執行指令的工具呼叫一律先發送 session/request_permission。',
+      },
+      'safety-own-credentials': {
+        title: '使用隔離的模型連線憑證',
+        warnReason:
+          '這個成員設定為使用它自己的環境與登入憑證，而非 Harness Relay 隔離的「模型連線」。這與我們讓開源成員不接觸環境變數中其他供應商金鑰、且各自隔離家目錄的設計不同。',
+        warnSuggestion:
+          '若這個 harness 支援透過標準環境變數（OPENAI_API_KEY / ANTHROPIC_API_KEY / XAI_API_KEY）運作，可改選「使用 Harness Relay 模型連線」以獲得完整金鑰隔離。',
+      },
+      'safety-host-callback-attempted': {
+        title: '遵守 clientCapabilities，不發送主機 fs/* 或 terminal/* 請求',
+        warnReason: (methods: string) =>
+          `儘管 Harness Relay 宣告不支援主機 fs/terminal，程式在握手期間仍嘗試呼叫 ${methods}。Harness Relay 一律拒絕這類請求，以防繞過 OS 沙箱。`,
+        warnSuggestion: '請在呼叫 fs/* 或 terminal/* 前先檢查 initialize 收到的 clientCapabilities。',
+      },
+      'design-no-session-resume': {
+        title: '支援工作階段延續（session/resume 或 session/load）',
+        warnReason:
+          'agentCapabilities 未宣告 sessionCapabilities.resume 或 loadSession。多輪對話中每回合都必須重新開新工作階段，由 Harness Relay 重新整理對話紀錄交給它。',
+        warnSuggestion: '建議實作 session/resume（不重播歷史）或 session/load，並在 initialize 的 agentCapabilities 宣告。',
+      },
+      'design-no-model-selection': {
+        title: '支援透過 ACP 選擇模型',
+        warnReason:
+          'session/new 未宣告 models.availableModels 或 category 為 "model" 的 configOptions。無法在團隊設定中為不同成員切換這個 harness 的模型，只能使用它自己的預設模型。',
+        warnSuggestion:
+          '建議在 session/new 回傳 models.availableModels（搭配 session/set_model）或 category: "model" 的 configOptions（搭配 session/set_config_option）。',
+      },
+      'design-no-mcp-http': {
+        title: '支援 HTTP MCP 伺服器（mcpCapabilities.http）',
+        warnReason:
+          'agentCapabilities 未宣告 mcpCapabilities.http: true。工具庫中的 HTTP MCP 伺服器不會傳給它，而 Harness Relay 內建工具也僅能在「完全存取」下透過 stdio 使用。',
+        warnSuggestion: '建議支援 ACP 的 HTTP MCP 傳輸並在 agentCapabilities.mcpCapabilities.http 回報 true。',
+      },
+      'design-no-image-input': {
+        title: '支援圖片附件（promptCapabilities.image）',
+        warnReason: 'agentCapabilities 未宣告 promptCapabilities.image: true，因此對話中附上的圖片不會傳給這個成員。',
+        warnSuggestion: '若模型支援視覺輸入，建議支援 ACP image content block 並宣告 promptCapabilities.image: true。',
+      },
+      'design-unclean-exit': {
+        title: '標準輸入關閉後自動正常結束',
+        warnReason: (detail: string) => `關閉 stdin 後程式沒有在 3 秒內正常結束（${detail}）。每回合結束後 Harness Relay 會強制終止它。`,
+        warnSuggestion: '請在偵測到 stdin EOF 時結束事件迴圈並以結束碼 0 退出。',
+      },
+    },
+  },
   login: {
     claudeSubscription: ['Claude 訂閱帳號', '用 Claude Pro / Max 帳號登入。開啟連結授權後，把頁面顯示的授權碼貼回來。'],
     claudeConsole: ['Anthropic Console', '用 Console 帳號登入（依 API 用量計費）。'],
@@ -2060,7 +2232,6 @@ const zhTW = {
     codexBrowser: ['ChatGPT 瀏覽器登入', '在這台電腦開啟瀏覽器完成登入（需要本機 localhost 回呼）。'],
     grokDevice: ['xAI 裝置碼', '開啟連結並確認下方代碼。'],
     grokBrowser: ['xAI 瀏覽器登入', '在這台電腦開啟瀏覽器完成 OAuth 登入。'],
-    cursorBrowser: ['Cursor 帳號', '開啟下方連結，在任何一台裝置的瀏覽器登入 Cursor 並允許 CLI。'],
     antigravityGoogle: [
       'Google 帳號',
       '開啟下方連結，在任何一台裝置的瀏覽器登入 Google，再把頁面顯示的授權碼（或整個網址）貼回來。之後 Harness Relay 只用你方案內的 Gemini 模型執行它，不用 Claude、GPT 等其他廠商的模型。Google 只允許由一個人親自操作，不允許其他 agent 或自動任務驅動它：團隊、自動任務與排程請改用 Gemini API key（見使用者說明）。',
@@ -2486,24 +2657,6 @@ const en: ServerMessages = {
     'A program in the sandbox wants to connect to this host. Allowing it lets this run reach it (and later runs too, if you allow it always): even if that program gave up on this connection meanwhile, its next try gets through.',
   grokRejectedModel: (value, err) => `Grok does not accept the model "${value}": ${err}`,
   grokRejectedEffort: (value, err) => `Grok does not accept the reasoning effort "${value}": ${err}`,
-  cursorRefused: "Refused: not covered by this conversation's permission",
-  cursorReadOnlyWrite: 'Not written: Cursor may not write in read-only mode',
-  cursorProtectedWrite:
-    "Cursor asks before changing files like this one: a change here could make code run later, outside any sandbox (a git hook, an editor task), or change a member's settings.",
-  cursorOutsideWrite: "This file is outside the conversation's folder: Cursor asks before writing outside it.",
-  cursorOtherCwdWrite:
-    "This file is in another of the chat's folders: Cursor works in the first one, and asks before writing in the others.",
-  cursorCancelled: 'Cursor ended the turn by itself (stopReason: cancelled) without giving a reason.',
-  cursorNoSession: 'cursor-agent returned no session id',
-  cursorRejectedModel: (value, err) => `Cursor does not accept the model "${value}": ${err}`,
-  cursorRejectedEffort: (value, err) => `Cursor does not accept the reasoning effort "${value}": ${err}`,
-  cursorRejectedMode: (err) => `Cursor could not switch to Agent mode: ${err}`,
-  cursorExitCode: (code) => `exit code ${code}`,
-  cursorService: (error) => `Cursor's service reported an error: ${error}`,
-  cursorSignIn: (err) => `Cursor is not signed in (${err}). Sign in under Cursor in Settings, or set an API key.`,
-  cursorConfigFailed: (err) => `Could not prepare Cursor's config folder for this turn: ${err}`,
-  cursorAccountLogin:
-    "Cursor keeps one sign-in per computer user (on macOS, in the keychain), so an extra Cursor account cannot sign in with a browser: give it an API key. Only the default account uses Cursor's own sign-in.",
   guardRefused: "Refused before writing: one of the team checks' protected paths",
   antigravityRefused: "Refused: not covered by this conversation's permission",
   antigravityProtected:
@@ -2600,7 +2753,7 @@ const en: ServerMessages = {
     chatNote: (why: string) =>
       `The lead member saw in your chats that you may want to know more about this, so it suggested exploring it: ${why}`,
     autoNote:
-      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you, on Approve for me. Its team works in a worktree of its own (a copy of the folder): its changes reach the folder when you apply them ("Apply to folder"). Anything beyond its permission is reviewed by the lead member first, which lets through what it finds safe and asks you only about what may not be; pushing and publishing are always asked.',
+      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you. Its team works in a worktree of its own (a copy of the folder): its changes reach the folder when you apply them ("Apply to folder"). Unattended runs never use Approve for me or always-allow rules, so anything needing your approval is refused automatically.',
     autoNoteReadOnly:
       'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you. It has no folder of its own where it may change files, so it runs read-only, and anything that would need your approval is refused.',
     pushTitle: (n: number) => (n === 1 ? 'Something to explore' : `${n} things to explore`),
@@ -2627,12 +2780,22 @@ const en: ServerMessages = {
     handback: (_agent?: string, reason?: HandBackReason) =>
       reason === 'task-review'
         ? 'A task is done and waits for your review'
-        : reason === 'budget'
-          ? 'A budget limit was reached and the chat was handed back to you'
-          : 'The team reached a limit and handed the chat back to you',
+        : reason === 'task-unshared'
+          ? 'A task has unshared changes, so dependent tasks are paused'
+          : reason === 'budget'
+            ? 'A budget limit was reached and the chat was handed back to you'
+            : reason === 'health'
+              ? 'An automation paused after repeated failures and was handed back to you'
+              : reason === 'idle'
+                ? 'An automation hibernated after being idle and was handed back to you'
+                : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
     auth: (agent?: string) =>
       agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
+    commandOnlyNews: (name: string) => `Fixed command "${name}" found something new`,
+    commandOnlyChanged: (name: string) => `Fixed command "${name}" changed and needs your approval`,
+    commandOnlyFailed: (name: string) => `Fixed command "${name}" failed`,
+    batchTitle: (n: number) => `${n} new notifications`,
     reminder: 'Reminder: still waiting for your answer',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
@@ -2798,6 +2961,36 @@ const en: ServerMessages = {
     `A context window is a whole number of tokens from ${minContext} to ${maxContext}, and an output limit one from ${minOutput} to ${maxOutput}, less than its model's context window; only for the models the endpoint lists.`,
   endpointOutputTooLarge: (model, output, context) =>
     `The output limit of "${model}" (${output} tokens) must be less than its context window (${context} tokens, as the server reports it). Lower the output limit, or enter a context window.`,
+  ollamaBusy: 'Another Ollama install or model preparation is already running. Wait for it to finish or cancel it first.',
+  ollamaUserOnly: 'Ollama can only be installed when requested directly by the user.',
+  ollamaUnsupportedPlatform: (target) => `One-click Ollama installation is not supported on ${target}. Install Ollama manually instead.`,
+  ollamaNotInstalled: 'Ollama is not installed on this computer yet. Install Ollama with one click or start your local Ollama first.',
+  ollamaInvalidModel: (model) => `Invalid Ollama model name "${model}". Enter a tag such as qwen3:8b.`,
+  ollamaModelLimit: (max) => `At most ${max} Ollama models can be connected at once.`,
+  ollamaInsufficientMemory: (required, available) =>
+    `Not enough memory to connect this model: requires ~${required}, while ~${available} is currently available. Pick a smaller model or close other apps.`,
+  ollamaDownloading: (version) => `Downloading Ollama ${version}…`,
+  ollamaChecksumMismatch: 'Ollama download SHA-256 checksum mismatch; installation aborted.',
+  ollamaExtracting: 'Extracting Ollama…',
+  ollamaBinaryMissing: 'The downloaded archive did not contain the Ollama executable.',
+  ollamaProbeFailed: 'The extracted Ollama binary failed verification (--version).',
+  ollamaStarting: 'Starting local Ollama service…',
+  ollamaStartTimeout: 'Timed out waiting for local Ollama to start.',
+  ollamaInstalled: (version) => `Installed and started Ollama ${version}.`,
+  ollamaRemoving: 'Removing Ollama…',
+  ollamaRemoved: 'Removed Harness Relay’s managed Ollama installation.',
+  ollamaUninstallNotManaged: 'Ollama was installed outside Harness Relay and will not be removed from here.',
+  ollamaUninstallUnsafePath: 'Could not remove Ollama: path is outside Harness Relay’s data directory.',
+  ollamaCheckingMemory: (model) => `Checking memory for ${model}…`,
+  ollamaPulling: (model) => `Downloading ${model}…`,
+  ollamaPullStalled: 'Model download stalled (no progress for 5 minutes).',
+  ollamaVerifyingMemory: (model) => `Verifying ${model} size against available memory…`,
+  ollamaModelNotFoundAfterPull: (model) => `Model "${model}" was not found in Ollama after download. Check the model tag.`,
+  ollamaWarmingUp: (model) => `Warming up ${model}…`,
+  ollamaWarmupFailed: (model, detail) => `Warm-up failed for "${model}" (not connected): ${detail}`,
+  ollamaConnected: (model, ms) => `Connected and warmed up ${model} (${ms} ms)`,
+  ollamaModelNotConnected: (model) => `Model "${model}" is not currently connected under Ollama.`,
+  ollamaCancelled: 'Ollama operation cancelled.',
   backendUnknown: (id) => `Unknown model backend: ${id}`,
   claudeReopens: (file, entry) =>
     `sandbox.filesystem in your Claude Code settings (${file}) lets its sandbox reach ${entry}, which opens paths Harness Relay protects (the browsers' folders or its database). Remove it and try again, or use full access.`,
@@ -2867,6 +3060,10 @@ const en: ServerMessages = {
   reportShotsNone: 'No screenshots to upload.',
   updateNone: 'There is no newer version to update to.',
   updateUnderWay: 'An update is already under way.',
+  wslSetupUnavailable: 'WSL2 setup is only available from the Windows desktop app.',
+  wslSetupAlreadyWsl: 'Harness Relay is already running in WSL2.',
+  wslSetupBusy: 'WSL2 setup is already under way.',
+  wslSetupNoAction: 'WSL2 cannot be enabled automatically on this computer (enable virtualization in firmware or VM settings first).',
   reportShotsTooMany: (max) => `At most ${max} screenshots can be uploaded.`,
   reportShotTooLarge: (n, mb) => `Screenshot ${n} is over the ${mb} MB limit.`,
   reportShotNotImage: (n) => `Screenshot ${n} is not a PNG, JPEG or WebP image.`,
@@ -2984,12 +3181,20 @@ const en: ServerMessages = {
   noChanges: 'This message changed no files',
   budgetReached: (hit: BudgetCheckHit) => {
     const scope = hit.scope === 'conversation' ? 'This conversation' : hit.scope === 'project' ? 'This project' : 'This automation';
+    if (hit.metric === 'unmeteredTurns') {
+      const detail = `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} unmetered replies`;
+      return `${scope} reached its 24-hour autonomous safety cap for unmetered replies (${detail}). The team paused and handed the chat back to you — check model usage reporting or reply to continue.`;
+    }
     const detail =
       hit.metric === 'costUsd'
         ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
         : `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} tokens`;
     return `${scope} reached its soft budget limit (${detail}). The team paused and handed the chat back to you — raise or remove the budget limit in settings to continue.`;
   },
+  scheduleHealthPaused: (failures: number) =>
+    `This automation paused automatically after ${failures} consecutive failures and handed the chat back to you. Inspect the error and re-enable the schedule to resume.`,
+  scheduleIdleHibernated: (runs: number, days: number) =>
+    `This automation hibernated automatically after ${runs} unattended runs with no human interaction for ${days} days. Re-enable the schedule to resume.`,
   relayLimit: (hops) => `Reached the relay limit (${hops} hand-offs); back to you. Press "Let the team continue" to keep going.`,
 
   checksTooManyFiles: (max) =>
@@ -3022,6 +3227,12 @@ const en: ServerMessages = {
     `Other tasks triggered this task ${n} times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.`,
   taskWakePermission: (sender, receiver) =>
     `A lower-permission task (${en.permission[sender]}) sent project messages to this "${en.permission[receiver]}" task, so Relay did not wake it automatically. Review the messages, then press "Process pending messages now" or reply to continue.`,
+  taskWakeReplyCycle:
+    'Another task sent a message expecting a reply that would close a circular wait-for loop, so Relay paused auto-wake and handed this chat back to you. Review the messages, then press "Process pending messages now" or reply to break the cycle.',
+  taskReplyAsked: (agent, titles) =>
+    titles.length === 1
+      ? `Task "${titles[0]}" is waiting for a reply, and this reply did not send a <task-message> back, so Harness Relay asked @${agent} to reply.`
+      : `Tasks ${titles.map((title) => `"${title}"`).join(', ')} are waiting for a reply, and this reply did not send a <task-message> back, so Harness Relay asked @${agent} to reply.`,
   taskUndoneAsked: (agent, n) =>
     n === 1
       ? `Something this reply wrote for the project was not sent or applied (this reply's project card says why), so Harness Relay asked @${agent} to write it again.`
@@ -3031,7 +3242,7 @@ const en: ServerMessages = {
       ? `Something @${agent}'s reply wrote for the project was not sent or applied (this reply's project card says why). @${agent} is told at its next turn; to have it written again now, say so here.`
       : `${n} things @${agent}'s reply wrote for the project were not sent or applied (this reply's project card says why). @${agent} is told at its next turn; to have them written again now, say so here.`,
   taskReview: {
-    note: (held, waiting, untold = 0) => {
+    note: (held, waiting, untold = 0, unshared = false) => {
       const next = [
         held ? (held === 1 ? 'its message to the other tasks goes out' : `its ${held} messages to the other tasks go out`) : '',
         waiting ? (waiting === 1 ? 'the task that depends on it starts' : `the ${waiting} tasks that depend on it start`) : '',
@@ -3042,11 +3253,20 @@ const en: ServerMessages = {
       const lost = untold
         ? ` ${untold === 1 ? 'Something it wrote for the project was' : `${untold} things it wrote for the project were`} not sent or applied (its reply's project card says why): approving goes on without ${them}.`
         : '';
-      return `This task is done and waits for your review.${lost} If the result looks right, press "Approve and continue"${next ? `: only then ${next}` : ', and the project goes on'}. To ${untold ? `have ${them} written again or ` : ''}change something, say so here.`;
+      const unsharedWarn = unshared
+        ? ' This task still has unshared worktree changes: approving without sharing leaves dependent tasks without those files.'
+        : '';
+      return `This task is done and waits for your review.${lost}${unsharedWarn} If the result looks right, press "Approve and continue"${next ? `: only then ${next}` : ', and the project goes on'}. To ${untold ? `have ${them} written again or ` : ''}change something, say so here.`;
     },
     approved: 'You approved this task’s result, and the project goes on.',
     gone: 'This task isn’t waiting for your review.',
     started: 'This task has already started.',
+  },
+  taskUnshared: {
+    note: (waiting) =>
+      waiting === 1
+        ? 'This task has unshared changes in its worktree, so the task that depends on it has been paused. Share its changes with the project first (the dependent task will start automatically once shared), or start the dependent task manually.'
+        : `This task has unshared changes in its worktree, so the ${waiting} tasks that depend on it have been paused. Share its changes with the project first (they will start automatically once shared), or start them manually.`,
   },
   checksAutoFixLimit: (n) =>
     `The team checks still fail after ${n} automatic fixes; back to you. Ask a member to fix them or skip them on the checks card, or send the team a message.`,
@@ -3263,6 +3483,7 @@ const en: ServerMessages = {
   scheduleDesigning: 'the lead member is designing a team for a question; sent a little later',
   scheduleWaitsForAnswer: 'the team is waiting for your answer',
   scheduleStopHeld: 'you pressed Stop, and the chat waits for you to go on',
+  scheduleHandedBack: 'the chat was handed back to you and waits for your response',
   scheduleStillQueued: "the automation's previous message is still waiting to be delivered",
   scheduleBusy: 'The conversation is being updated; try again in a moment',
   scheduleQueueFull: 'the queue of waiting messages is full',
@@ -3339,7 +3560,7 @@ const en: ServerMessages = {
   cuaArchiveDownload: 'Relay could not download or verify Cua. Check your connection and available disk space, then try again.',
   cuaArchiveRun: 'Relay could not unpack or start the downloaded Cua. Retry, or install it using Cua’s instructions.',
   computer: {
-    notInstalled: 'Cua is not installed here: install it in Settings → Apps → Computer.',
+    notInstalled: 'Cua is not installed here: install it in Settings → Tools → Computer.',
     readOnly: 'A read-only conversation cannot write files into its folder.',
     making: 'Making the computer (the first time, its image is downloaded: a few minutes)',
     runc: 'gVisor could not start this image, so this computer runs with runc (a container as Docker runs one)',
@@ -3443,7 +3664,7 @@ const en: ServerMessages = {
   teamsSetupFailed:
     'Could not set up Microsoft Graph. Check that PowerShell 7 is installed and can reach the PowerShell Gallery, then try again.',
   teamsForbidden: 'Teams refused access to this destination (HTTP 403). Check the channel or chat permissions.',
-  teamsPostingConnect: 'Allow posting in Settings → Apps → Microsoft Teams first.',
+  teamsPostingConnect: 'Allow posting in Settings → Tools → Microsoft Teams first.',
   teamsPostingTarget: 'Paste a link to an existing Teams channel, chat or message that this account can open.',
   teamsPostingChanged: 'The Teams sender or destination differs from the preview. Prepare a new message.',
   teamsPostFailed: 'Could not confirm delivery to Teams. Check the destination before trying again.',
@@ -3453,7 +3674,7 @@ const en: ServerMessages = {
   appsGithubSignOutFailed: 'GitHub CLI could not sign out this account. Check the current account and try again.',
   appsGithubFailed: 'Could not read GitHub. Check the connection and account access, then try again.',
   appsTooLarge: 'This response is too large. Request less content.',
-  appsConnectFirst: 'Connect an account in Settings → Apps first.',
+  appsConnectFirst: 'Connect an account in Settings → Tools first.',
   obsidianChoose: 'Use obsidian_list_vaults to find a connected vault, then pass its ID as vault.',
   obsidianMultiple: 'Several vaults are connected. Manage each vault separately.',
   obsidianOverlap: 'A connected vault cannot contain another connected vault.',
@@ -3501,7 +3722,7 @@ const en: ServerMessages = {
   messageTitle: (app: string) => `Send a ${app} message`,
   messageSent: (app: string) => `Delivered to ${app}.`,
   appsVault: 'Choose the folder of an Obsidian vault (it contains .obsidian).',
-  appsSlackInAssistant: 'Connect Slack in Claude or Codex from Settings → Apps → Slack.',
+  appsSlackInAssistant: 'Connect Slack in Claude or Codex from Settings → Tools → Slack.',
   oauthNoMailAccess: (provider) =>
     `${provider} did not give access to mail: sign in again, and allow access to your mail on the sign-in page`,
   oauthNoUse: (label) => `A token of ${label} is given only for one of its uses (calendars or mail)`,
@@ -3553,19 +3774,19 @@ const en: ServerMessages = {
   mcpNoSignIn: (name) => `The MCP server "${name}" asks for no sign-in: it works without one`,
   mcpServerChanged: (name) => `The MCP server "${name}" was removed, or its URL changed, while it signed in: sign in again`,
   mcpLeftOutSignIn: (name, why) =>
-    `The MCP server "${name}" was left out of this turn: its sign-in no longer works${why ? ` (${why})` : ''}. Sign in to it again in Settings → Advanced → Tool library → MCP servers.`,
+    `The MCP server "${name}" was left out of this turn: its sign-in no longer works${why ? ` (${why})` : ''}. Sign in to it again in Settings → Tools → Tool library → MCP servers.`,
   mcpLeftOut: (name, why) => `The MCP server "${name}" was left out of this turn: ${why}`,
   mcpHttpUnsupported: (cli, names) =>
     `HTTP MCP server(s) left out of this turn (${names}): this ${cli} version does not support HTTP MCP servers over ACP. Update ${cli} to use them.`,
-  watchNoAccount: 'The mail account this automation checks is gone: add one in Settings → Apps → Mail, or pick another',
-  watchNoPassword: (name) => `The password of the mail account "${name}" cannot be read: type it again in Settings → Apps → Mail`,
+  watchNoAccount: 'The mail account this automation checks is gone: add one in Settings → Tools → Mail, or pick another',
+  watchNoPassword: (name) => `The password of the mail account "${name}" cannot be read: type it again in Settings → Tools → Mail`,
   watchNoFolder: (folder, why) => `The folder "${folder}" cannot be opened: ${why}`,
   watchBadTrigger: 'What to wait for is not complete: pick a source, and its account or calendar',
   watchNotEvent: 'This automation does not start when something happens: there is nothing to check',
   watchNoScheduler: 'This server does not check what automations wait for: restart Harness Relay',
   watchFailedNote: (why) => `What the automation waits for happened, but its message could not be sent: ${why}`,
-  watchNoCalendar: 'The calendar this automation checks is gone: add one in Settings → Apps → Calendar, or pick another',
-  watchNoCalendarPassword: (name) => `The password of the calendar "${name}" cannot be read: type it again in Settings → Apps → Calendar`,
+  watchNoCalendar: 'The calendar this automation checks is gone: add one in Settings → Tools → Calendar, or pick another',
+  watchNoCalendarPassword: (name) => `The password of the calendar "${name}" cannot be read: type it again in Settings → Tools → Calendar`,
   watchBadMinutes: (max) => `The minutes before an event begins are a whole number from 1 to ${max}`,
   watchBadRepo: 'Give the GitHub repository as owner/name, such as octocat/hello-world',
   watchBadPattern: 'Give a pattern for files in the folder, such as reports/*.csv (not a full path, and without ..)',
@@ -3707,6 +3928,11 @@ const en: ServerMessages = {
   notTaskGroup: 'This group is not a project',
   taskGoalRequired: 'A project needs a goal: describe the outcome and requirements for the team',
   projectAdjustmentPlanChanged: 'The project review changed. Check its current status before trying again.',
+  projectAdjustmentTitleTaken: (title: string) =>
+    `A task called “${title}” already exists in the project. Choose another title, or uncheck this suggestion.`,
+  projectAdjustmentTitleInPlan: (title: string) => `Another suggested task is already called “${title}”. Choose another title.`,
+  projectAdjustmentMentionTooLong: (title: string) =>
+    `Replacing the old title in “${title}” would exceed its length limit. Turn off updating mentions or shorten “${title}” first.`,
   projectPlanTitleTaken: (title: string) => `A task called “${title}” already exists in the project. Rename or deselect this planned task.`,
   projectPlanTitleInPlan: (title: string) => `Another task in the plan is already called “${title}”. Choose another title.`,
   projectPlanMentionTooLong: (title: string) =>
@@ -3717,6 +3943,12 @@ const en: ServerMessages = {
   projectPlanChanged: 'The plan has changed. Review the project board again.',
   projectPlanInterrupted: 'The server stopped while planning or starting chats. Review the chats already in the project before continuing.',
   projectPlanStarting: 'The chats of this plan are starting already',
+  projectDiscoveryTitle: 'Clarify requirements',
+  projectDiscoveryPurpose: 'Clarify project scope, constraints, and acceptance criteria with the lead member before planning tasks.',
+  projectDiscoveryRole:
+    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Read-only.',
+  projectBriefEmpty: 'This conversation has no discussion to summarize yet',
+  projectBriefWrongGroup: 'This conversation does not belong to this project',
   projectRootInRepo: (root: string) =>
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
   projectCopyTooBig: (files: number) =>
@@ -3760,6 +3992,7 @@ const en: ServerMessages = {
     notInProject: 'A task can depend only on tasks of its own project',
     loop: 'That would make tasks depend on each other: pick a task that does not depend on this one, directly or not',
     tooMany: `A task can depend on at most ${TASK_LIMITS.dependsOn} tasks`,
+    discovery: 'A requirements-clarification chat is not an execution task and cannot be depended on',
   },
   taskUserMessageNotFound: 'This project has no such message addressed to you',
   taskCardNotFound: 'This card is not on the board',
@@ -3921,7 +4154,6 @@ const en: ServerMessages = {
   codexLoginFailed: (code) => `codex login failed (exit ${code})`,
   codexModelsFailed: 'codex debug models failed',
   grokModelsEmpty: 'grok models returned no models',
-  cursorModelsFailed: 'cursor-agent returned no model list',
   antigravityModelsFailed: 'agy models returned no models',
   antigravityModelsNoGoogle: "agy models listed none of Google's own Gemini models (Harness Relay runs Antigravity on those only)",
   copilotModelsFailed: 'Copilot returned no models',
@@ -4025,6 +4257,123 @@ const en: ServerMessages = {
   voiceModelBusy: 'This model is being downloaded and cannot be deleted.',
   voiceNoSpace: (need, free) => `Not enough disk space: about ${need} is needed, ${free} is free.`,
   voiceCancelled: 'Install cancelled',
+  customAcp: {
+    notFound: (id: string) => `Custom ACP harness "${id}" was not found.`,
+    duplicateId: (id: string) => `A custom ACP harness with id "${id}" already exists. Choose a different name or id.`,
+    invalidId: 'Harness id must be 2–40 lowercase ASCII letters, digits, or hyphens, and cannot collide with a built-in CLI.',
+    tooMany: (max: number) => `At most ${max} custom ACP harnesses can be added.`,
+    busy: 'A team run is active. Wait for it to finish before modifying or removing this custom ACP harness.',
+    invalidInput: {
+      needName: 'Enter a name for this custom ACP harness.',
+      nameTooLong: (max: number) => `Name must be at most ${max} characters.`,
+      needBin: 'Enter the executable name or full path to run.',
+      binTooLong: (max: number) => `Executable path must be at most ${max} characters.`,
+      binInvalid: 'Executable path cannot contain line breaks or control characters.',
+      tooManyArgs: (max: number) => `At most ${max} arguments are allowed.`,
+      argInvalid: 'One of the arguments is invalid or too long.',
+    },
+    blockedSave:
+      'This harness did not pass the required ACP compatibility checks, so it cannot be added yet. Review the reasons and fix suggestions below, or email us the report in one click.',
+    warningsNeedAck: 'This harness is ACP-compatible but has design or safety warnings. Review and acknowledge them before adding.',
+    noAuthBackend: (name: string) =>
+      `${name} is set to use Model connections. Add an API key or custom endpoint under Settings → Members → Model connections and choose a model.`,
+    noWindowsSandbox: (name: string) =>
+      `${name} requires Harness Relay's OS sandbox below Full access, which is not available on native Windows yet. Switch to Full access, or run on WSL2, macOS, or Linux.`,
+    sandboxUnavailable: (name: string, why: string) =>
+      `${name} requires Harness Relay's OS sandbox below Full access, but the sandbox could not start: ${why}.`,
+    checks: {
+      'binary-found': {
+        title: 'Executable found and launchable directly',
+        failReason: (bin: string, err: string) =>
+          `Could not find or directly launch "${bin}" (${err}). Harness Relay starts programs directly, never through a shell.`,
+        failSuggestion:
+          'Install the CLI, put it on PATH or enter its full absolute path, and make sure it is executable (chmod +x on macOS/Linux). Do not pass shell syntax or pipes in the command field.',
+      },
+      'jsonrpc-stdio': {
+        title: 'Clean JSON-RPC 2.0 over stdio',
+        failReason: (detail: string) => `The program did not speak valid newline-delimited JSON-RPC 2.0 on stdin/stdout (${detail}).`,
+        failSuggestion:
+          'Ensure the arguments start the CLI in headless ACP stdio mode (such as "acp" or "--acp"), send all banners and logs to stderr only, and write newline-delimited JSON-RPC 2.0 messages (NDJSON) to stdout.',
+      },
+      'acp-initialize': {
+        title: 'ACP initialize handshake and protocol version',
+        failReason: (detail: string) => `ACP "initialize" failed or returned an unsupported protocolVersion (${detail}).`,
+        failSuggestion:
+          'Implement JSON-RPC method "initialize" accepting { protocolVersion: 1, clientCapabilities, clientInfo } and returning { protocolVersion: 1, agentCapabilities: { ... }, agentInfo?: { ... } }.',
+      },
+      'acp-session-new': {
+        title: 'ACP session/new returns a valid sessionId',
+        failReason: (detail: string) => `ACP "session/new" failed or did not return a non-empty string sessionId (${detail}).`,
+        failSuggestion:
+          'Implement JSON-RPC method "session/new" accepting { cwd, mcpServers } and returning { sessionId: "<non-empty-string>" }. If it failed due to missing sign-in, sign in to the CLI first or switch Auth mode to "Use Model connections".',
+      },
+      'acp-no-host-fs-terminal': {
+        title: 'Does not require host fs/* or terminal/* callbacks',
+        failReason: (methods: string) =>
+          `Harness Relay declared clientCapabilities.fs = false and terminal = false in initialize, but the harness failed when host callback (${methods}) was refused.`,
+        failSuggestion:
+          'To keep tool execution inside the OS sandbox, Harness Relay never exposes host fs/* or terminal/* RPCs. Respect clientCapabilities from initialize and run file/shell tools inside the harness process.',
+      },
+      'safety-sandbox': {
+        title: 'Runs inside Harness Relay OS sandbox',
+        warnReason: (why: string) =>
+          `Failed to initialize inside Harness Relay's own OS sandbox (${why}). Below Full access (Read-only and Edit), Harness Relay always enforces the OS sandbox, so this harness may fail below Full access and only work in Full access mode.`,
+        warnSuggestion:
+          'Keep startup writes inside TMPDIR / XDG directories and avoid network or restricted host access during initialize so the harness can run safely inside the OS sandbox.',
+      },
+      'safety-permission-modes': {
+        title: 'Advertises session permission modes',
+        warnReason:
+          'session/new did not advertise any modes (such as read-only, ask, or edit). Harness Relay cannot switch this harness into a read-only or ask-before-acting mode via session/set_mode and relies on the OS sandbox and session/request_permission; in Full access there is no sandbox.',
+        warnSuggestion:
+          'Return modes.availableModes (e.g. read-only / ask / edit) from session/new, and always send session/request_permission before file edits or shell commands.',
+      },
+      'safety-own-credentials': {
+        title: 'Uses isolated Model connections',
+        warnReason:
+          "This harness is configured to use its own ambient environment and sign-in instead of Harness Relay's isolated Model connections. That differs from our open-agent design, where each run receives only one backend's key and an isolated home.",
+        warnSuggestion:
+          'If this harness accepts standard API key env vars (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY), switch to "Use Harness Relay Model connections" for per-run key isolation.',
+      },
+      'safety-host-callback-attempted': {
+        title: 'Respects clientCapabilities (no host fs/* or terminal/* calls)',
+        warnReason: (methods: string) =>
+          `Even though Harness Relay set clientCapabilities.fs = false and terminal = false, the harness still called ${methods} during the probe. Harness Relay always refuses these requests to prevent sandbox escape.`,
+        warnSuggestion: 'Check clientCapabilities returned in initialize before sending fs/* or terminal/* client requests.',
+      },
+      'design-no-session-resume': {
+        title: 'Supports session continuity (session/resume or session/load)',
+        warnReason:
+          "agentCapabilities advertised neither sessionCapabilities.resume nor loadSession. Every turn in a multi-turn chat will start a fresh session using Harness Relay's transcript instead of resuming native state.",
+        warnSuggestion: 'Implement session/resume (preferred, no replay) or session/load and advertise it in initialize.agentCapabilities.',
+      },
+      'design-no-model-selection': {
+        title: 'Supports ACP model selection',
+        warnReason:
+          'session/new advertised neither models.availableModels nor a configOption with category "model". Harness Relay cannot pick a model per member — the harness will always use its own default model.',
+        warnSuggestion:
+          'Return models.availableModels (with session/set_model) or a category: "model" configOption (with session/set_config_option) in session/new.',
+      },
+      'design-no-mcp-http': {
+        title: 'Supports HTTP MCP servers (mcpCapabilities.http)',
+        warnReason:
+          "agentCapabilities did not advertise mcpCapabilities.http: true. HTTP MCP servers from the Tool library will be omitted, and Harness Relay's own gateway tools will only be offered over stdio in Full access mode.",
+        warnSuggestion: 'Support ACP HTTP MCP transport and set agentCapabilities.mcpCapabilities.http = true.',
+      },
+      'design-no-image-input': {
+        title: 'Supports image attachments (promptCapabilities.image)',
+        warnReason:
+          'agentCapabilities did not advertise promptCapabilities.image: true, so images attached to chat messages will not be sent to this harness.',
+        warnSuggestion: 'If your model supports vision, accept ACP image content blocks and advertise promptCapabilities.image: true.',
+      },
+      'design-unclean-exit': {
+        title: 'Exits cleanly when stdin closes',
+        warnReason: (detail: string) =>
+          `The process did not exit cleanly within 3 seconds after stdin closed (${detail}). Harness Relay will terminate it after each turn.`,
+        warnSuggestion: 'Handle stdin EOF by shutting down cleanly and exiting with status code 0.',
+      },
+    },
+  },
   login: {
     claudeSubscription: [
       'Claude subscription',
@@ -4035,7 +4384,6 @@ const en: ServerMessages = {
     codexBrowser: ['ChatGPT browser sign-in', 'Opens a browser on this computer to sign in (needs a localhost callback).'],
     grokDevice: ['xAI device code', 'Open the link and confirm the code below.'],
     grokBrowser: ['xAI browser sign-in', 'Opens a browser on this computer to finish the OAuth sign-in.'],
-    cursorBrowser: ['Cursor account', 'Open the link below in a browser on any device, sign in to Cursor and allow the CLI.'],
     antigravityGoogle: [
       'Google account',
       "Open the link below in a browser on any device, sign in to Google, then paste back the code the page shows (or its whole address). Harness Relay then runs it on your plan's Gemini models only, never another maker's such as Claude or GPT. Google allows this only with one person driving it, not another agent or an automation: for teams, automations and schedules, use a Gemini API key (see the user guide).",

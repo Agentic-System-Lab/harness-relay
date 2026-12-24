@@ -18,7 +18,7 @@ export function searchTerms(query: string): string[] {
   return terms;
 }
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Matches any of the terms, ignoring case; longer terms first, so the longest match wins. */
 export function termPattern(terms: string[]): RegExp | undefined {

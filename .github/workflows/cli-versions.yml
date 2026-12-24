@@ -1,27 +1,25 @@
 name: CLI versions
 
 # Every day, whether a newer version of an agent CLI than the one Harness Relay was checked with
-# (src/shared/cliVersions.ts) is out, and the new version checked on Linux (docs/developer-guide.md,
+# (src/shared/cliVersions.ts) or of a pinned external binary (Cua, Ollama, whisper.cpp, sherpa-onnx,
+# ollaya, gh, PowerShell) is out, and the new version checked (docs/developer-guide.md,
 # "Checking a CLI's new version"):
 # - versions: layer 1 of scripts/cli-check.ts, from the makers' own public sources. It updates or closes
-#   the open cli-check issues, and lists each new version not checked yet. Cua, which the computer tools
-#   start (the version Settings installs: src/server/computer/release.ts), has no check of its own: its
-#   issue is opened here as soon as Cua releases a newer version, and closed once that version is the one
-#   installed (scripts/cli-check/cua.ts). A check that already settled
-#   is remembered from the previous successful run that was not a pull request (its cli-check-seen
-#   artifact), so an already settled version is not run again. A pull request uploads no artifact, so its success
-#   is not that run;
-# - check: for each of them, the new version and the one checked, got apart from where their makers
-#   publish them, layers 2 to 4 of each, the new one compared with the one checked as it ran here
-#   (scripts/cli-check/ci.ts). It runs what it downloads, so it gets a token that reads only, and every
-#   CLI runs in scratch folders with none of the job's variables;
-# - report: for CLIs with readable release notes (NOTES_SOURCES[cli].kind !== 'none'), opens an issue
-#   (or comments on the CLI's open issue) for each new version and posts the report there once, so its
-#   release notes are reviewed and its checked version can move forward; for the others (Grok, Cursor,
-#   Muse Code), opens one only when the check found a failed check or something removed, and a clean
-#   check opens none and closes an open issue for that CLI. The versions it settled are uploaded for
-#   the next run (a manually closed issue is not reopened for the same version).
-# A pull request that changes the check runs the checks for every CLI's newest version, and posts nothing.
+#   the open cli-check issues (for all 12 CLIs, Cua, Ollama, whisper, sherpa, ollaya, gh and pwsh), and
+#   lists each new version not checked yet. A check that already settled is remembered from the previous
+#   successful run that was not a pull request (its cli-check-seen artifact), so an already settled version
+#   is not run again. A pull request uploads no artifact, so its success is not that run;
+# - check: for each CLI on Linux, the new version and the one checked, got apart from where their makers
+#   publish them, layers 2 to 4 of each plus `scripts/mcp-headers-check.ts` for GATEWAY_OVER_HTTP CLIs,
+#   compared with the one checked as it ran here (scripts/cli-check/ci.ts). It runs what it downloads, so
+#   it gets a token that reads only, and every CLI runs in scratch folders with none of the job's variables;
+# - check-macos: for high-risk CLIs (`MACOS_CHECK_CLIS`), the same read-only check on macOS (Seatbelt
+#   sandbox, Apple Silicon / macOS launcher differences);
+# - check-tools: for each pinned external non-agent binary (Cua, Ollama, whisper.cpp, sherpa-onnx, ollaya,
+#   gh, pwsh) with a new version, its lightweight Layer 2 real-binary contract probe on Linux (no GPU/VM);
+# - report: posts CLI reports (and tool Layer 2 probe reports onto each tool's open issue) once per version,
+#   and uploads the settled versions artifact for the next run.
+# A pull request that changes the check runs the checks for every CLI's and tool's newest version, and posts nothing.
 on:
   schedule:
     # 09:23 in Taiwan.
@@ -31,7 +29,11 @@ on:
     paths:
       - 'scripts/cli-check.ts'
       - 'scripts/cli-check/**'
+      - 'scripts/mcp-headers-check.ts'
       - 'src/shared/cliVersions.ts'
+      - 'src/shared/toolVersions.ts'
+      - 'src/server/computer/release.ts'
+      - 'src/server/ollama.ts'
       - '.github/workflows/cli-versions.yml'
 
 # Each job asks for what it needs; none by default.
@@ -44,7 +46,7 @@ concurrency:
 
 jobs:
   versions:
-    name: Agent CLIs' newest versions
+    name: Agent CLIs' and external tools' newest versions
     # Not in a fork: its issues are not the project's. Not for a pull request: the next job.
     if: github.repository == 'Agentic-System-Lab/harness-relay' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -56,6 +58,10 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       count: ${{ steps.matrix.outputs.count }}
+      macos_matrix: ${{ steps.matrix.outputs.macos_matrix }}
+      macos_count: ${{ steps.matrix.outputs.macos_count }}
+      tool_matrix: ${{ steps.matrix.outputs.tool_matrix }}
+      tool_count: ${{ steps.matrix.outputs.tool_count }}
     steps:
       # Its token, which can write issues, is not left in .git/config for what npm ci runs.
       - uses: actions/checkout@v7
@@ -70,7 +76,7 @@ jobs:
       - name: Install
         run: npm ci
 
-      # The token reads GitHub's releases (a higher rate limit) and keeps the issues (Cua's too), through gh.
+      # The token reads GitHub's releases (a higher rate limit) and keeps the issues (Cua, Ollama and pinned tools too), through gh.
       - name: Compare and keep the issues
         run: npx tsx scripts/cli-check.ts versions --issues
         env:
@@ -98,9 +104,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           CLI_CHECK_SEEN: ${{ runner.temp }}/cli-check-seen/seen.json
 
-  # On a pull request that changes the check: every CLI's newest version, with a token that reads only.
+  # On a pull request that changes the check: every CLI's and tool's newest version, with a token that reads only.
   newest:
-    name: Agent CLIs' newest versions (pull request)
+    name: Agent CLIs' and tools' newest versions (pull request)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -109,6 +115,10 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       count: ${{ steps.matrix.outputs.count }}
+      macos_matrix: ${{ steps.matrix.outputs.macos_matrix }}
+      macos_count: ${{ steps.matrix.outputs.macos_count }}
+      tool_matrix: ${{ steps.matrix.outputs.tool_matrix }}
+      tool_count: ${{ steps.matrix.outputs.tool_count }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -129,7 +139,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
   check:
-    name: Check ${{ matrix.cli }} ${{ matrix.version }}
+    name: Check ${{ matrix.cli }} ${{ matrix.version }} (Linux)
     needs: [versions, newest]
     # One of the two jobs before ran (the other was skipped) and found something to check.
     if: ${{ !cancelled() && (needs.versions.outputs.count || needs.newest.outputs.count || '0') != '0' }}
@@ -198,12 +208,95 @@ jobs:
           path: ${{ runner.temp }}/cli-check-${{ matrix.cli }}/report.json
           if-no-files-found: ignore
 
+  check-macos:
+    name: Check ${{ matrix.cli }} ${{ matrix.version }} (macOS)
+    needs: [versions, newest]
+    if: ${{ !cancelled() && (needs.versions.outputs.macos_count || needs.newest.outputs.macos_count || '0') != '0' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    # Runs downloaded CLIs on macOS (Seatbelt sandbox & launcher checks): read-only token, no secret.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.versions.outputs.macos_matrix || needs.newest.outputs.macos_matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Check it on macOS
+        run: npx tsx scripts/cli-check/ci.ts check "$CLI" "$VERSION"
+        env:
+          CLI: ${{ matrix.cli }}
+          VERSION: ${{ matrix.version }}
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cli-check-macos-${{ matrix.cli }}
+          path: ${{ runner.temp }}/cli-check-${{ matrix.cli }}/report.json
+          if-no-files-found: ignore
+
+  check-tools:
+    name: Probe ${{ matrix.tool }} ${{ matrix.version }} (Linux)
+    needs: [versions, newest]
+    if: ${{ !cancelled() && (needs.versions.outputs.tool_count || needs.newest.outputs.tool_count || '0') != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Downloads and probes external binaries (Cua, Ollama, whisper, sherpa, ollaya, gh, pwsh): read-only token, no secret.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.versions.outputs.tool_matrix || needs.newest.outputs.tool_matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Ensure archive tools (zstd, bzip2, unzip)
+        run: |
+          missing=$(for p in zstd bzip2 unzip; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
+          if [ -n "$missing" ]; then sudo apt-get update -q && sudo apt-get install -y -q $missing; fi
+
+      - name: Probe external tool
+        run: npx tsx scripts/cli-check/ci.ts tool-check "$TOOL" "$VERSION"
+        env:
+          TOOL: ${{ matrix.tool }}
+          VERSION: ${{ matrix.version }}
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tool-check-${{ matrix.tool }}
+          path: ${{ runner.temp }}/tool-check-${{ matrix.tool }}/tool-report.json
+          if-no-files-found: ignore
+
   report:
     name: Post the reports
-    needs: [versions, check]
+    needs: [versions, check, check-macos, check-tools]
     # Also when nothing was checked: the settled versions are uploaded again, or the next success
     # would have no artifact and check every CLI once more. A failed check still reports the others.
-    if: ${{ !cancelled() && needs.versions.result == 'success' && (needs.versions.outputs.count != '0' || needs.check.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.versions.result == 'success' && (needs.versions.outputs.count != '0' || needs.versions.outputs.tool_count != '0' || needs.check.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -237,6 +330,12 @@ jobs:
         if: ${{ needs.versions.outputs.count != '0' }}
         with:
           pattern: cli-check-*
+          path: ${{ runner.temp }}/reports
+
+      - uses: actions/download-artifact@v8
+        if: ${{ needs.versions.outputs.tool_count != '0' }}
+        with:
+          pattern: tool-check-*
           path: ${{ runner.temp }}/reports
 
       - name: Post them to the issues

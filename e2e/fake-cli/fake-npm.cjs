@@ -47,6 +47,12 @@ const COMMANDS = {
   '@earendil-works/pi-coding-agent': 'pi',
 };
 
+/** Standalone recommended official CLIs installed via npm (`recommendedCliInstall.ts`). */
+const STANDALONE_TOOLS = {
+  'eas-cli': 'eas',
+  'firebase-tools': 'firebase',
+};
+
 /** The lines npm's cmd-shim writes before the one that runs the CLI (npm 11). */
 const NPM_PREAMBLE = '@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n';
 
@@ -98,6 +104,31 @@ function install() {
         `npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/${name} - Not found\nnpm error 404  '${spec}' is not in this registry.`,
       );
     }
+  }
+  const standalone = STANDALONE_TOOLS[name];
+  if (standalone) {
+    if (win) {
+      const pkgBin = path.join(prefix, 'node_modules', ...name.split('/'), 'bin');
+      fs.mkdirSync(pkgBin, { recursive: true });
+      fs.writeFileSync(path.join(pkgBin, `${standalone}.js`), `console.log('${standalone} 0.0.0-e2e');\n`);
+      const rel = ['node_modules', ...name.split('/'), 'bin', `${standalone}.js`].join('\\');
+      const shim =
+        NPM_PREAMBLE +
+        'IF EXIST "%dp0%\\node.exe" (\r\n' +
+        '  SET "_prog=%dp0%\\node.exe"\r\n' +
+        ') ELSE (\r\n' +
+        '  SET "_prog=node"\r\n' +
+        '  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n' +
+        ')\r\n' +
+        `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${rel}" %*\r\n`;
+      fs.writeFileSync(path.join(prefix, `${standalone}.cmd`), shim);
+    } else {
+      fs.mkdirSync(path.join(prefix, 'bin'), { recursive: true });
+      const target = path.join(prefix, 'bin', standalone);
+      fs.writeFileSync(target, `#!/bin/sh\necho "${standalone} 0.0.0-e2e"\n`, { mode: 0o755 });
+    }
+    process.stdout.write('\nadded 1 package in 0s\n');
+    return;
   }
   const command = COMMANDS[name];
   if (!command) fail(`fake npm: no fake CLI for ${spec}`);

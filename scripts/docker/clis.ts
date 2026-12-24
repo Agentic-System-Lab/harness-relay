@@ -21,7 +21,7 @@ import { mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
-import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { PROVIDERS, PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
 import { CLI_RECIPES, CliInstaller, INSTALLS_CHECKED, installedProgram } from '../../src/server/cliInstall';
 import { parseVersion } from '../../src/server/cliVersion';
 import { runProcess } from '../../src/server/process';

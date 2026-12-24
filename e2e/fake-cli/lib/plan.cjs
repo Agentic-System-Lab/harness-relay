@@ -54,6 +54,9 @@ const DIRECTIVES = {
   canvas:
     'end the reply with a ```relay-html canvas, *Fake canvas* (an interactive view, its card in the reply, which **Expand to panel** opens in the panel beside the chat); `=v2` emits a second version of *Fake canvas*, `=err` emits a canvas that throws a runtime error',
   svg: 'end the reply with a standalone ```svg illustration, *Fake badge* (rendered safely as an image and expandable to the side panel)',
+  imagegen: 'emit a native generated PNG image (Codex `imageGeneration` item or ACP `image` content block) in the turn',
+  audiogen: 'emit a native generated WAV audio clip (ACP `audio` content block) in the turn',
+  videogen: 'emit a native generated WebM video clip (ACP `resource` binary blob) in the turn',
   memory: "say the tool library's memory notes its briefing holds",
   env: 'say whether each variable named (`=NAME,OTHER`) is set in its environment, never its value',
   remember:
@@ -90,11 +93,16 @@ const DIRECTIVES = {
   taskcard:
     'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread (on the thread named `=<title>`, with _ for a space), titled with what the user said',
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
-  adjustments: 'in a project review request or goal: propose weekly-summary changes for available targets; =fail returns an invalid reply',
+  adjustments:
+    'in a project review request or goal: propose weekly-summary changes for available targets; =all also adds a message nudge; =fail returns an invalid reply',
   plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
   share:
     "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
   planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
+  recommend:
+    'in an auto-team design: suggest comma-separated catalog recommendation IDs (e.g. `e2e:recommend=skill:contract-redline,mcp:context7`) on the team plan',
+  attachtools:
+    'in an auto-team design: attach comma-separated on-demand tool library item names (e.g. `e2e:attachtools=skill:root-cause-debug`) to the first planned member',
 };
 
 /**
@@ -125,10 +133,13 @@ const withoutDirectives = (text) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-/** The last message the user wrote, in a turn prompt's chat (without the list of files it attached). */
+/** The last message the user wrote, in a turn prompt's chat or private side follow-up (without attached file lists). */
 function lastUserMessage(prompt) {
   let last;
-  for (const m of prompt.matchAll(/<message from="user"[^>]*>\n([\s\S]*?)\n<\/message>/g)) last = m[1];
+  for (const m of prompt.matchAll(/<user_question>\n([\s\S]*?)\n<\/user_question>/g)) last = m[1];
+  if (last === undefined) {
+    for (const m of prompt.matchAll(/<message from="user"[^>]*>\n([\s\S]*?)\n<\/message>/g)) last = m[1];
+  }
   return last === undefined ? undefined : last.replace(/\s*<attachments>[\s\S]*?<\/attachments>/g, '');
 }
 
@@ -184,6 +195,22 @@ function planText(d, skills = []) {
     return { name: count[provider] > 1 ? `${base}${count[provider]}` : base, provider, role: `Answer the question as ${base}.` };
   });
   const mode = ['roundtable', 'parallel', 'relay'].includes(d.mode) ? d.mode : 'roundtable';
+  const attachTools =
+    typeof d.attachtools === 'string'
+      ? d.attachtools
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .map((tool) => ({ tool, members: [agents[0].name] }))
+      : [];
+  const recommendedTools =
+    typeof d.recommend === 'string'
+      ? d.recommend
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean)
+          .map((id) => ({ id, members: [agents[0].name], reason: `Recommended for ${id}.` }))
+      : [];
   return json({
     choice: 'custom',
     name: typeof d.name === 'string' ? d.name.replace(/_/g, ' ') : 'E2E team',
@@ -193,6 +220,8 @@ function planText(d, skills = []) {
     maxHops: Number(d.hops) || 8,
     agents,
     ...(skills.length ? { skills: skillsFor(skills, agents) } : {}),
+    ...(attachTools.length ? { attachTools } : {}),
+    ...(recommendedTools.length ? { recommendedTools } : {}),
     reason: 'The fake lead agent picked the members the question asked for.',
   });
 }
@@ -311,7 +340,8 @@ function organizeReply(prompt) {
  */
 function projectReply(prompt) {
   const goal = tag(prompt, 'goal');
-  if (/e2e:planfail\b/.test(goal)) return 'The fake lead agent has no plan.';
+  const slow = slowMs(directivesIn(goal).slowplan);
+  if (/e2e:planfail\b/.test(goal)) return { text: 'The fake lead agent has no plan.', slow };
   const threads = [
     { title: 'Write the rules', purpose: 'Writes down the rules of the game', message: 'Write down the rules of the game e2e:team=claude' },
     {
@@ -328,14 +358,35 @@ function projectReply(prompt) {
       message: 'Test the game e2e:team=claude',
       dependsOn: ['Build the page'],
     });
-  return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', threads });
+  const extra = /e2e:planquestions\b/.test(goal)
+    ? {
+        assumptions: ['Single-player browser game with no backend persistence.'],
+        openQuestions: ['Should it support custom board sizes?', 'Do we need a leaderboard?'],
+      }
+    : {};
+  return { text: json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', ...extra, threads }), slow };
+}
+
+/** Synthesizes a project clarification discussion into a refined goal and lossless Markdown brief (`project-brief.md`). */
+function projectBriefReply(prompt) {
+  const goal = tag(prompt, 'goal');
+  const discussion = tag(prompt, 'discussion');
+  if (/e2e:brieffail\b/.test(goal + ' ' + discussion)) return 'The fake lead agent could not synthesize the brief.';
+  const cleanGoal = goal.replace(/e2e:\S+/g, '').trim() || 'Deliver the clarified project';
+  return json({
+    goal: `${cleanGoal} (clarified scope & acceptance criteria)`,
+    brief: `# Requirements Brief\n\n## Confirmed Scope\n${cleanGoal}\n\n## Discussion Highlights\n- Captured full clarification discussion (${discussion.length} chars).`,
+    summary: 'Clarified scope, constraints, and acceptance criteria from the discussion.',
+  });
 }
 
 /** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */
 function adjustmentReply(prompt) {
   const project = JSON.parse(tag(prompt, 'project_data'));
-  const directive = directivesIn(project.goal + ' ' + JSON.parse(tag(prompt, 'review_request'))).adjustments;
-  if (directive === 'fail') return 'Review unavailable.';
+  const d = directivesIn(project.goal + ' ' + JSON.parse(tag(prompt, 'review_request')));
+  const slow = slowMs(d.slowadjust);
+  const directive = d.adjustments;
+  if (directive === 'fail') return { text: 'Review unavailable.', slow };
   const initial = prompt.startsWith('Review this project for initial task planning and adjustments.');
   const zh = /[\u4e00-\u9fff]/.test(project.goal);
   if (initial && !directive) {
@@ -366,9 +417,9 @@ function adjustmentReply(prompt) {
           : 'The goal includes follow-up work not yet covered by existing tasks.',
       });
     }
-    return json({ items });
+    return { text: json({ items }), slow };
   }
-  if (!directive) return json({ items: [] });
+  if (!directive) return { text: json({ items: [] }), slow };
   const items = [];
   const title = zh ? '核對決議負責人' : 'Verify decision owners';
   const summary = zh ? '撰寫摘要' : 'Write the summary';
@@ -397,6 +448,45 @@ function adjustmentReply(prompt) {
       reason: zh ? '產品團隊希望直接從摘要找到後續行動。' : 'The product team asked for follow-up actions in the summary.',
     });
   }
+  if (
+    (directive === 'all' || directive === 'scope') &&
+    thread &&
+    thread.role !== 'discovery' &&
+    !thread.held &&
+    !thread.handedBack &&
+    !thread.hasUnreadAgentWake
+  ) {
+    items.push({
+      kind: 'message',
+      threadId: thread.id,
+      message: zh ? '請依最新的週五補充筆記更新摘要內容。' : 'Please update the summary with Friday’s addendum notes.',
+      reason: zh ? '這個任務目前閒置，傳訊可立即推進。' : 'The summary task is idle and can proceed right away.',
+    });
+  }
+  if (directive === 'scope') {
+    const nextGoal = zh
+      ? '每週五產出會議摘要，並附上各項決議負責人、到期日與追蹤指標。'
+      : 'Publish the weekly meeting summary with decision owners, due dates, and follow-up metrics.';
+    if (project.goal !== nextGoal) {
+      items.push({
+        kind: 'goal',
+        goal: nextGoal,
+        reason: zh
+          ? '新增了追蹤負責人與指標的任務，專案目標須同步更新以免矛盾。'
+          : 'Tasks now cover decision owners and follow-up metrics, so update the goal to stay consistent.',
+      });
+    }
+    const nextBrief = zh
+      ? '## 範圍\n- 整理週會決議摘要\n- 補齊各項決議的負責人與到期日\n- 追蹤每週後續指標\n\n## 驗收標準\n- 摘要內每項決議皆標註負責人'
+      : '## Scope\n- Publish weekly meeting summary\n- Confirm owner and due date for every decision\n- Track weekly follow-up metrics\n\n## Acceptance Criteria\n- Every decision lists a confirmed owner';
+    if (project.brief !== nextBrief) {
+      items.push({
+        kind: 'brief',
+        brief: nextBrief,
+        reason: zh ? '讓需求規格與調整後的任務範圍保持一致。' : 'Keep the requirements brief aligned with the updated task scope.',
+      });
+    }
+  }
   const card = project.cards.find((c) => c.status === 'done');
   if (card) {
     items.push({
@@ -405,7 +495,7 @@ function adjustmentReply(prompt) {
       reason: zh ? '週五的補充筆記在收齊後才送達，需要補進這次摘要。' : 'Friday’s addendum arrived after the notes were collected.',
     });
   }
-  return json({ items });
+  return { text: json({ items }), slow };
 }
 
 /**
@@ -539,8 +629,10 @@ function repairReply(prompt) {
 }
 
 function plan(prompt, turn) {
-  if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt))
-    return [{ type: 'text', text: adjustmentReply(prompt) }];
+  if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt)) {
+    const reply = adjustmentReply(prompt);
+    return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
+  }
   if (prompt.includes('Harness Relay checked your reply')) return [{ type: 'text', text: repairReply(prompt) }];
   if (prompt.includes(MODEL_CHECK_PROMPT)) {
     const fails = process.env.E2E_FAIL_MODEL_CHECK_CLIS?.split(',').includes(self.cli());
@@ -559,7 +651,9 @@ function plan(prompt, turn) {
   if (/Reply with only this JSON object, in a ```json code block:\n\{"create"/.test(prompt))
     return [{ type: 'text', text: organizeReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block:\n\{"direction"/.test(prompt))
-    return [{ type: 'text', text: projectReply(prompt) }];
+    return [{ type: 'text', ...projectReply(prompt) }];
+  if (/Reply with only this JSON object, in a ```json code block:\n\{"goal": "<refined goal>"/.test(prompt))
+    return [{ type: 'text', text: projectBriefReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))
@@ -599,6 +693,26 @@ function plan(prompt, turn) {
     });
   }
   if (d.tool) steps.push({ type: 'tool', kind: 'list', output: safeList(turn.cwd) });
+  if (d.imagegen) {
+    steps.push({
+      type: 'imagegen',
+      alt: 'Fake generated image',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    });
+  }
+  if (d.audiogen) {
+    steps.push({
+      type: 'audiogen',
+      data: 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==',
+    });
+  }
+  if (d.videogen) {
+    steps.push({
+      type: 'videogen',
+      // 1-second 64x36 grey WebM clip (534 bytes, same playable fixture as e2e/specs/mobile.spec.ts).
+      data: 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHmEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEeTbuMU6uEHFO7a1OsggHQ7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiECPQAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYhcf7hST/khzpyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhDuaygDgibCBQLqBJJqBAhJUw2f8c3OgY8CAZ8iaRaOHRU5DT0RFUkSHjUxhdmY2MC4xNi4xMDBzc9ZjwItjxYhcf7hST/khzmfIoUWjh0VOQ09ERVJEh5RMYXZjNjAuMzEuMTAyIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnWs54EAo6eBAACAsAIAnQEqQAAkAABHCIWFiJmEiAICAAaOT8zHm/FYAP7D4AAcU7trkbuPs4EAt4r3gQHxggGf8IED',
+    });
+  }
   if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });
   if (d.subagent) steps.push({ type: 'subagent', output: safeList(turn.cwd), wait: slowMs(d.subagent === true ? 1 : d.subagent) });
   if (d.approve)

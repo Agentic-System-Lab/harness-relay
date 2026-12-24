@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
   isFolderAttachment,
@@ -15,6 +16,8 @@ import {
   type TaskThread,
 } from '../../shared/types';
 import { api, projectFilesId } from '../api';
+import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
+import { navigate } from '../App';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
 import { OPEN_ADJUSTMENTS } from '../alerts';
@@ -40,18 +43,32 @@ import {
   taskFinished,
   taskThreads,
   type CardSort,
+  type HeldStatus,
 } from '../taskGroups';
 import { describeRepeat, scheduleTrouble } from '../schedule';
 import { hasUnshared, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime, statusLabel } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, ClockIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, SlidersIcon, TrashIcon } from './icons';
+import {
+  ArrowUpRightIcon,
+  BoardIcon,
+  ClockIcon,
+  FolderIcon,
+  MailIcon,
+  MoreIcon,
+  PaperclipIcon,
+  PencilIcon,
+  PlusIcon,
+  SlidersIcon,
+  TrashIcon,
+} from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
 import { ProjectFolderDialog, ProjectSettingsDrawer } from './TaskDialogs';
+import { ProjectBriefViewerDialog } from './ProjectBriefDialog';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
@@ -61,8 +78,9 @@ import { DependsEditor } from './TaskDepends';
 import { PlanThreadEditor } from './PlanThreadEditor';
 import { dependsGraph, type DependsGraph } from '../../shared/taskDepends';
 
-/** The Files panel, loaded when first opened (as the chat's). */
+/** The Files and App preview panels, loaded when first opened (as the chat's). */
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
+const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
 
 /** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
 const POLL_MS = 4000;
@@ -183,8 +201,27 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const k = t.taskGroup;
   const [board, setBoard] = useState<Board | null | undefined>(undefined);
   const [error, setError] = useState('');
-  /** The project's Files panel, and the dialog that sets an older project's folder. */
+  /** The project's Files panel, an app preview opened from it, and the dialog that sets an older project's folder. */
   const [files, setFiles] = useState(false);
+  const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
+  const [previewWidth, setPreviewWidth] = useState<number | undefined>(() => {
+    try {
+      return storedPreviewWidth(localStorage.getItem(PREVIEW_WIDTH_KEY));
+    } catch {
+      return undefined;
+    }
+  });
+  const resizePreview = useCallback((width: number | undefined, final: boolean) => {
+    setPreviewWidth(width);
+    if (!final) return;
+    try {
+      if (width === undefined) localStorage.removeItem(PREVIEW_WIDTH_KEY);
+      else localStorage.setItem(PREVIEW_WIDTH_KEY, String(width));
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+  const [viewingBriefId, setViewingBriefId] = useState<string | null>(null);
   const [settingRoot, setSettingRoot] = useState(false);
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(Boolean(adjustments));
@@ -204,8 +241,13 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     clearTimeout(highlightTimer.current);
     setHighlightedCardId(null);
     setJumpTarget(null);
+    setViewingBriefId(null);
+    setAppPreview(null);
     return () => clearTimeout(highlightTimer.current);
   }, [id]);
+  useEffect(() => {
+    if (!board?.root) setAppPreview(null);
+  }, [board?.root]);
   const jumpToCard = useCallback((cardId: string) => {
     setJumpTarget((was) => ({ cardId, seq: (was?.seq ?? 0) + 1 }));
     setHighlightedCardId(cardId);
@@ -272,8 +314,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const pageRef = useRef<HTMLDivElement>(null);
   const bandRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const planBannerRef = useRef<HTMLDivElement>(null);
   const [band, setBand] = useState<'top' | 'scrolled' | 'named'>('top');
   const shown = Boolean(board);
+  const planWorking = board?.plan?.state === 'planning' || board?.plan?.state === 'starting';
+  const adjustmentWorking = board?.adjustmentPlan?.state === 'planning' || board?.adjustmentPlan?.state === 'applying';
+  const hasPinnedBanner = planWorking || adjustmentWorking;
   useEffect(() => {
     const page = pageRef.current;
     if (!shown || !page) return;
@@ -290,6 +336,25 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
       window.removeEventListener('resize', check);
     };
   }, [shown]);
+
+  // Keep scroll-padding-top clear of the pinned planning banner while it is shown, so section jumps
+  // (ProjectSectionNav, Board links) never land behind it on any viewport width.
+  useEffect(() => {
+    const page = pageRef.current;
+    const banner = planBannerRef.current;
+    if (!page || !hasPinnedBanner || !banner) {
+      page?.style.removeProperty('--task-plan-banner-h');
+      return;
+    }
+    const sync = () => page.style.setProperty('--task-plan-banner-h', `${Math.ceil(banner.getBoundingClientRect().height)}px`);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(banner);
+    return () => {
+      ro.disconnect();
+      page.style.removeProperty('--task-plan-banner-h');
+    };
+  }, [hasPinnedBanner]);
 
   // The plan's card with a chat being changed: a new plan, its start or Not now from elsewhere closes the editors,
   // and the board says that what they held was not kept (from this page, Plan again and Not now close them first).
@@ -337,8 +402,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const purposes = new Map(board.threads.map((th) => [th.id, th]));
   const graph = dependsGraph(board.threads);
   const assignedCards = cardsByThread(board.cards);
-  // A task's row: in the list, and in the map's details for the task selected there (`inMap`).
-  const row = (c: ConversationSummary, inMap = false) => (
+  // A task's row: in the list, and in the map's details drawer for the task selected there (`inMap`).
+  const row = (c: ConversationSummary, inMap = false, onJumpCard?: () => void) => (
     <ThreadRow
       key={c.id}
       conv={c}
@@ -349,13 +414,16 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
       tasks={board.threads}
       graph={graph}
       inMap={inMap}
-      onSelectCard={jumpToCard}
+      onSelectCard={(cardId) => {
+        onJumpCard?.();
+        jumpToCard(cardId);
+      }}
       onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
       onDepends={(dependsOn) => act(() => api.setTaskDepends(c.id, dependsOn))}
       onReadNow={() => act(() => api.readTaskMessages(id, c.id))}
       onApprove={() => act(() => api.approveTask(c.id))}
       onStartNow={() => act(() => api.openTaskNow(c.id))}
-      held={heldBy(purposes.get(c.id), threads)}
+      held={heldBy(purposes.get(c.id), threads, board.threads)}
       onShare={async (opts) => {
         let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
         await act(async () => {
@@ -370,12 +438,35 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
 
   return (
     <>
-      <div ref={pageRef} className="page scroll task-page">
+      <div
+        ref={pageRef}
+        className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${appPreview && board.root ? ' previewing' : ''}`}
+        style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
+      >
         {/* The same name as the title, for the eye only (the title is the heading). */}
         <div ref={bandRef} className={`task-band ${band}`} aria-hidden="true">
           <span className="task-band-name">{board.name}</span>
         </div>
         <div className="page-inner task-board">
+          {hasPinnedBanner && (
+            <div ref={planBannerRef} className="task-plan-sticky">
+              {planWorking && board.plan && (
+                <PlanWorkingBanner
+                  plan={board.plan}
+                  onDismiss={() => {
+                    onPlanEditing(false);
+                    return act(() => api.dropProjectPlan(id));
+                  }}
+                />
+              )}
+              {adjustmentWorking && board.adjustmentPlan && (
+                <AdjustmentWorkingBanner
+                  plan={board.adjustmentPlan}
+                  onDismiss={() => act(() => api.discardProjectAdjustments(id, board.adjustmentPlan!.version))}
+                />
+              )}
+            </div>
+          )}
           <header className="page-head task-head">
             <div className="task-head-top">
               <span className="task-kicker">
@@ -433,6 +524,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 <dd>{t.permissions[board.permission ?? 'auto'].label}</dd>
               </div>
               <div>
+                <dt>{k.settings.leadReviewTerm}</dt>
+                <dd>{k.settings.leadReviewValue[board.leadReview ? 'on' : 'off']}</dd>
+              </div>
+              <div>
                 <dt>{k.settings.reviewTerm}</dt>
                 <dd>{k.settings.reviewValue[board.review ?? 'auto']}</dd>
               </div>
@@ -457,7 +552,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               <div className="task-goal-files">
                 {board.goalAttachments.map((file) => {
                   const folder = isFolderAttachment(file);
-                  const label = folder ? t.message.downloadFolder(file.name) : t.message.download(file.name);
+                  const isBrief = !folder && file.name === PROJECT_BRIEF_FILENAME;
+                  const label = isBrief
+                    ? k.discovery.briefViewAction
+                    : folder
+                      ? t.message.downloadFolder(file.name)
+                      : t.message.download(file.name);
                   return (
                     <button
                       type="button"
@@ -466,6 +566,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                       aria-label={label}
                       title={label}
                       onClick={async () => {
+                        if (isBrief) {
+                          setViewingBriefId(file.id);
+                          return;
+                        }
                         try {
                           const blob = await api.goalAttachment(id, file.id);
                           const link = document.createElement('a');
@@ -479,7 +583,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                       }}
                     >
                       {folder ? <FolderIcon size={14} /> : <PaperclipIcon size={14} />}
-                      <span className="ellipsis">{file.name}</span>
+                      <span className="ellipsis">{isBrief ? k.discovery.briefChip : file.name}</span>
                       <span className="muted">{formatBytes(file.size)}</span>
                     </button>
                   );
@@ -505,7 +609,14 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
           </header>
           {files && board.root && (
             <Deferred onClose={() => setFiles(false)}>
-              <FileBrowser conv={projectConv(id, board.name, board.root)} onClose={() => setFiles(false)} />
+              <FileBrowser
+                conv={projectConv(id, board.name, board.root)}
+                onClose={() => setFiles(false)}
+                onPreview={(target) => {
+                  setFiles(false);
+                  setAppPreview(target);
+                }}
+              />
             </Deferred>
           )}
           {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
@@ -530,6 +641,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             adjustments={board.adjustmentPlan}
             onReviewAdjustments={openAdjustments}
             decisions={decisionThreads(threads)}
+            openingFailed={board.threads.filter((th) => Boolean(th.held && th.openingError))}
+            stalledBlockers={board.threads.filter((th) => Boolean(th.stalled))}
             scheduleProposals={board.scheduleProposals}
             waiting={board.waiting}
             messages={board.pendingForUser}
@@ -538,13 +651,32 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
             onReadNow={(convId) => act(() => api.readTaskMessages(id, convId))}
             onApprove={(convId) => act(() => api.approveTask(convId))}
+            onShare={(convId) =>
+              act(async () => {
+                const res = await api.shareWithProject(convId);
+                if (res.status === 'refused') throw new Error(res.detail || k.part.notShared[res.reason ?? 'failed']);
+              })
+            }
+            onStartNow={(convId) => act(() => api.openTaskNow(convId))}
           />
 
-          {board.plan && (
+          {board.plan && !planWorking && (
             <PlanCard
               plan={board.plan}
               onStart={(threads, version) => act(() => api.startProjectPlan(id, threads, version))}
               onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
+              onClarify={async () => {
+                setError('');
+                try {
+                  const res = await api.startProjectClarification(id, true);
+                  await onChanged?.();
+                  navigate({ page: 'chat', id: res.conversationId });
+                  return true;
+                } catch (e) {
+                  setError((e as Error).message);
+                  return false;
+                }
+              }}
               onDismiss={() => act(() => api.dropProjectPlan(id))}
               projectTitles={board.threads.map((thread) => thread.title)}
               onEditing={onPlanEditing}
@@ -571,13 +703,32 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 <p className="muted small">{threads.length && view === 'map' ? k.map.help : k.threadsHelp}</p>
               </div>
               <div className="project-task-actions">
-                <ProjectAdjustmentToggle id={id} plan={board.adjustmentPlan} open={reviewOpen} toggle={() => setReviewOpen(!reviewOpen)} />
+                <ProjectAdjustmentToggle
+                  id={id}
+                  plan={board.adjustmentPlan}
+                  open={reviewOpen}
+                  toggle={() => {
+                    if (adjustmentWorking) {
+                      pageRef.current?.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+                      return;
+                    }
+                    setReviewOpen(!reviewOpen);
+                  }}
+                />
                 <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
                   <PlusIcon size={14} /> {k.newTask}
                 </a>
               </div>
             </div>
-            <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
+            <ProjectAdjustments
+              id={id}
+              visible={reviewOpen}
+              plan={board.adjustmentPlan}
+              threads={board.threads}
+              reload={async () => {
+                await Promise.all([load(), onChanged?.()]);
+              }}
+            />
             {threads.length > 0 && (
               <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
                 {(['map', 'list'] as const).map((v) => (
@@ -600,7 +751,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 threads={threads}
                 board={board}
                 seen={seen}
-                renderTask={(c: ConversationSummary) => row(c, true)}
+                renderTask={(c: ConversationSummary, onJumpCard: () => void) => row(c, true, onJumpCard)}
               />
             ) : threads.length ? (
               <ul className="task-threads">{threads.map((c) => row(c))}</ul>
@@ -657,23 +808,97 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             <MessageComposer threads={board.threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />
           </ProjectMessages>
         </div>
+        {appPreview && board.root && (
+          <Deferred onClose={() => setAppPreview(null)}>
+            <AppPreview
+              key={JSON.stringify(appPreview.request)}
+              convId={projectFilesId(id)}
+              target={appPreview}
+              onResize={resizePreview}
+              onClose={() => setAppPreview(null)}
+            />
+          </Deferred>
+        )}
       </div>
       <ProjectSectionNav id={id} page={pageRef} start={section} />
+      {viewingBriefId && (
+        <ProjectBriefViewerDialog groupId={id} groupName={board.name} fileId={viewingBriefId} onClose={() => setViewingBriefId(null)} />
+      )}
     </>
   );
 }
 
 /**
- * The lead member's plan for the project's chats (New project's choice): while it is being made (Stop), as
- * proposed, for the user to pick which chats start (each one's first message unfolds), change a chat by hand
- * (its pencil: `PlanThreadEditor`), plan again (with what should change) or set aside, while its chats start, and
- * when it could not be made (why, and Plan again).
+ * Pinned top-of-page waiting banner while the lead member is planning tasks or starting them:
+ * sticks at the top of the project page (below the mobile menu band on narrow screens) so the
+ * status and Stop action stay clearly visible even above long goals or while scrolling.
+ */
+function PlanWorkingBanner({ plan, onDismiss }: { plan: ProjectPlan; onDismiss: () => Promise<boolean> }) {
+  const t = useT();
+  const k = t.taskGroup.plan;
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="task-plan working" role="status" aria-live="polite" aria-label={k.title}>
+      <LogoSpinner size={18} />
+      <p>{plan.state === 'starting' ? k.starting : plan.mode === 'auto' ? k.planningAuto : k.planning}</p>
+      {plan.state === 'planning' && (
+        <button
+          type="button"
+          className="ghost small-button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void onDismiss().finally(() => setBusy(false));
+          }}
+        >
+          {k.stop}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Pinned top-of-page waiting banner while the lead member is reviewing/planning project task adjustments
+ * or applying accepted adjustments.
+ */
+function AdjustmentWorkingBanner({ plan, onDismiss }: { plan: NonNullable<Board['adjustmentPlan']>; onDismiss: () => Promise<boolean> }) {
+  const t = useT();
+  const k = t.taskGroup.adjustments;
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="task-plan working" role="status" aria-live="polite" aria-label={k.title}>
+      <LogoSpinner size={18} />
+      <p>{plan.state === 'applying' ? k.applying : k.planning}</p>
+      {plan.state === 'planning' && (
+        <button
+          type="button"
+          className="ghost small-button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void onDismiss().finally(() => setBusy(false));
+          }}
+        >
+          {t.taskGroup.plan.stop}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The lead member's plan for the project's chats (New project's choice): as proposed, for the user to pick
+ * which chats start (each one's first message unfolds), change a chat by hand (its pencil: `PlanThreadEditor`),
+ * plan again (with what should change) or set aside, and when it could not be made (why, and Plan again).
+ * While it is planning or starting, `PlanWorkingBanner` renders pinned at the top of the project page instead.
  */
 function PlanCard({
   plan,
   projectTitles,
   onStart,
   onPlan,
+  onClarify,
   onDismiss,
   onEdit,
   onEditing,
@@ -683,6 +908,8 @@ function PlanCard({
   projectTitles: readonly string[];
   onStart: (threads: PlannedThread[], version: string) => Promise<boolean>;
   onPlan: (ask: string) => Promise<boolean>;
+  /** Pivots from the proposed or failed plan into a read-only clarification chat with the lead member. */
+  onClarify: () => Promise<boolean>;
   onDismiss: () => Promise<boolean>;
   /** Saves a chat as edited; answers why it was refused, or nothing once saved. */
   onEdit: (index: number, thread: PlannedThread, renameMentions: boolean, version: string) => Promise<string | undefined>;
@@ -735,20 +962,6 @@ function PlanCard({
     run(f);
   };
   const kept = plan.retryStart ? threads : threads.filter((_, i) => !left.has(i));
-
-  if (plan.state === 'planning' || plan.state === 'starting') {
-    return (
-      <section className="task-plan working" aria-live="polite">
-        <LogoSpinner size={18} />
-        <p>{plan.state === 'starting' ? k.starting : plan.mode === 'auto' ? k.planningAuto : k.planning}</p>
-        {plan.state === 'planning' && (
-          <button type="button" className="ghost small-button" disabled={busy} onClick={() => replace(onDismiss)}>
-            {k.stop}
-          </button>
-        )}
-      </section>
-    );
-  }
   const again = (
     <div className="task-plan-again">
       <input value={ask} maxLength={2000} placeholder={k.adjust} aria-label={k.adjust} onChange={(e) => setAsk(e.target.value)} />
@@ -774,6 +987,9 @@ function PlanCard({
           <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
             {k.dismiss}
           </button>
+          <button type="button" className="ghost" disabled={busy} title={k.clarifyHint} onClick={() => replace(onClarify)}>
+            {k.clarify}
+          </button>
         </div>
       </section>
     );
@@ -787,6 +1003,30 @@ function PlanCard({
         </p>
       )}
       {plan.direction && <p className="task-plan-direction">{plan.direction}</p>}
+      {Boolean(plan.assumptions?.length) && (
+        <div className="task-plan-notes">
+          <p className="task-plan-notes-title small">{k.assumptions}</p>
+          <ul>
+            {plan.assumptions!.map((item, i) => (
+              <li key={i} className="small muted">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {Boolean(plan.openQuestions?.length) && (
+        <div className="task-plan-notes task-plan-questions">
+          <p className="task-plan-notes-title small">{k.openQuestions}</p>
+          <ul>
+            {plan.openQuestions!.map((item, i) => (
+              <li key={i} className="small">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ul className="task-plan-threads">
         {threads.map((th, i) =>
           editing.has(i) ? (
@@ -861,6 +1101,11 @@ function PlanCard({
         <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
           {k.dismiss}
         </button>
+        {!plan.retryStart && (
+          <button type="button" className="ghost" disabled={busy} title={k.clarifyHint} onClick={() => replace(onClarify)}>
+            {k.clarify}
+          </button>
+        )}
         <button
           type="button"
           className="primary"
@@ -907,7 +1152,7 @@ function ThreadRow({
   /** Cards assigned to this task, prioritized so blocked and in-progress cards surface first. */
   cards: readonly TaskCard[];
   /** The project's tasks, in its order, and what each depends on: the board's, as its dependencies are. */
-  tasks: readonly { id: string; title: string }[];
+  tasks: readonly { id: string; title: string; role?: TaskThread['role'] }[];
   graph: DependsGraph;
   inMap?: boolean;
   onSelectCard: (cardId: string) => void;
@@ -919,7 +1164,7 @@ function ThreadRow({
   /** The user starts it now, while it waits for the tasks it depends on (`TaskThread.held`). */
   onStartNow: () => Promise<boolean>;
   /** What it waits for before it starts (`heldBy()`), when it waits. */
-  held?: { review: boolean; titles: string[] };
+  held?: HeldStatus;
   /** Its folder shared with the project's (user overrides for secrets / check-config / failed checks); what became of it. */
   onShare: (
     opts: boolean | { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean },
@@ -973,7 +1218,10 @@ function ThreadRow({
   const decision = decided && (reviewing ? k.reviewTask : k.taskDecision[decided]);
   /** What its replies did not pass on, which approving goes on without: said before Approve, which it describes. */
   const undone = reviewing ? (conv.reviewUndone ?? 0) : 0;
+  const reviewUnshared = reviewing && Boolean(conv.reviewUnshared);
   const undoneId = useId();
+  const unsharedId = useId();
+  const approveDescribedBy = [undone > 0 ? undoneId : '', reviewUnshared ? unsharedId : ''].filter(Boolean).join(' ') || undefined;
   /** Its cards all done and nothing going on: the messages waiting for it are kept for its next turn, said quietly. */
   const finished = taskFinished(conv, cards, decided);
   const act = (change: () => Promise<boolean>) => {
@@ -1034,7 +1282,11 @@ function ThreadRow({
             </span>
           )}
           <span className="conv-title-text">{conv.title}</span>
+          <span className="task-link-icon" aria-hidden="true">
+            <ArrowUpRightIcon size={14} />
+          </span>
         </a>
+        {thread?.role === 'discovery' && <span className="task-tag">{k.discovery.tag}</span>}
         {status && <span className={`conv-status ${status}`}>{statusLabel(status, conv, t.sidebar)}</span>}
         <MemberDots agents={conv.agents} className="conv-dots" />
         <MenuButton triggerRef={more} className="icon-button task-thread-more" label={t.sidebar.moreFor(conv.title)} items={actions}>
@@ -1048,6 +1300,17 @@ function ThreadRow({
             e.preventDefault();
             void save();
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.nativeEvent.stopPropagation();
+              if (!busy) {
+                setEditing(false);
+                more.current?.focus();
+              }
+            }
+          }}
         >
           <input
             autoFocus
@@ -1058,13 +1321,6 @@ function ThreadRow({
             enterKeyHint="done"
             disabled={busy}
             onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                e.preventDefault();
-                setEditing(false);
-                more.current?.focus();
-              }
-            }}
           />
           <button type="submit" className="primary small-button" disabled={busy}>
             {t.common.save}
@@ -1128,6 +1384,9 @@ function ThreadRow({
                         {k.columns[card.status]}
                       </span>
                       <span className="task-thread-card-title">{card.title}</span>
+                      <span className="task-link-icon task-thread-card-icon" aria-hidden="true">
+                        <ArrowUpRightIcon size={14} />
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -1160,17 +1419,40 @@ function ThreadRow({
           )}
         </div>
       )}
+      {thread?.stalled && (
+        <div className="task-held-row">
+          <span className="task-review-undone">{k.stalledReason[thread.stalled](thread.blockingCount ?? 1)}</span>
+          <a className="task-inline-link" href={href}>
+            <span className="task-link-text">{k.resolveBlocker}</span>
+            <span className="task-link-icon" aria-hidden="true">
+              <ArrowUpRightIcon size={13} />
+            </span>
+          </a>
+        </div>
+      )}
       {held && (
         <div className="task-held-row">
-          <span className="muted small">{(held.review ? k.heldReview : k.held)(held.titles)}</span>
+          <span className={held.kind === 'failed' || held.kind === 'stalled' ? 'task-review-undone' : 'muted small'}>
+            {held.kind === 'failed'
+              ? k.heldFailed(held.error ?? '')
+              : held.kind === 'review'
+                ? k.heldReview(held.titles)
+                : held.kind === 'unshared'
+                  ? k.heldUnshared(held.titles)
+                  : held.kind === 'stalled'
+                    ? k.heldStalled(held.titles)
+                    : held.kind === 'waiting'
+                      ? k.held(held.titles)
+                      : k.heldReady}
+          </span>
           <button
             type="button"
-            className="ghost small-button"
+            className={held.kind === 'failed' ? 'primary small-button' : 'ghost small-button'}
             disabled={busy}
-            aria-label={k.decideIn(k.startNow, conv.title)}
+            aria-label={k.decideIn(held.kind === 'failed' ? k.retryStart : k.startNow, conv.title)}
             onClick={() => act(onStartNow)}
           >
-            {k.startNow}
+            {held.kind === 'failed' ? k.retryStart : k.startNow}
           </button>
         </div>
       )}
@@ -1187,14 +1469,26 @@ function ThreadRow({
               {k.reviewUndone(undone)}
             </span>
           )}
-          {decision && <a href={href}>{decision}</a>}
+          {reviewUnshared && (
+            <span id={unsharedId} className="task-review-undone">
+              {k.reviewUnshared}
+            </span>
+          )}
+          {decision && (
+            <a className="task-inline-link" href={href}>
+              <span className="task-link-text">{decision}</span>
+              <span className="task-link-icon" aria-hidden="true">
+                <ArrowUpRightIcon size={13} />
+              </span>
+            </a>
+          )}
           {reviewing && (
             <button
               type="button"
               className="primary small-button"
               disabled={busy}
               aria-label={k.decideIn(k.approve, conv.title)}
-              aria-describedby={undone > 0 ? undoneId : undefined}
+              aria-describedby={approveDescribedBy}
               onClick={() => act(onApprove)}
             >
               {k.approve}
@@ -1572,7 +1866,10 @@ function CardItem({
         <p className="task-card-title">
           {href ? (
             <a className="task-card-link" href={href} aria-label={k.openCard(card.title)}>
-              {card.title}
+              <span className="task-card-link-text">{card.title}</span>
+              <span className="task-link-icon task-card-link-icon" aria-hidden="true">
+                <ArrowUpRightIcon size={13} />
+              </span>
             </a>
           ) : (
             card.title

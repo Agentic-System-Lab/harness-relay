@@ -49,12 +49,27 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 80 takes away: its column, which cannot be added twice. */
-const UNDO_SCHEMA_80 = 'ALTER TABLE messages DROP COLUMN meta_extra;';
-/** What a rewind to before schema 79 takes away: its tables, and what came after (80), which cannot be added twice. */
-const UNDO_SCHEMA_79 = `${UNDO_SCHEMA_80} DROP TABLE IF EXISTS side_follow_up_messages; DROP TABLE IF EXISTS side_follow_up_threads;`;
-/** What a rewind to before schema 78 takes away: its columns, and what came after (79–80), which cannot be added twice. */
-const UNDO_SCHEMA_78 = `${UNDO_SCHEMA_79} ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;`;
+/** What a rewind to before schema 89 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_89 = 'ALTER TABLE messages DROP COLUMN meta_extra;';
+/** What a rewind to before schema 88 takes away: its table, and what came after (89). */
+const UNDO_SCHEMA_88 = `${UNDO_SCHEMA_89} DROP TABLE IF EXISTS custom_acp_harnesses;`;
+/** What a rewind to before schema 87 takes away: its columns, and what came after (88–89). */
+const UNDO_SCHEMA_87 = `${UNDO_SCHEMA_88} DROP INDEX IF EXISTS task_messages_open_reply; ALTER TABLE task_messages DROP COLUMN expect_reply; ALTER TABLE task_messages DROP COLUMN reply_cycle; ALTER TABLE task_messages DROP COLUMN reply_resolved_at;`;
+const UNDO_SCHEMA_86 = `${UNDO_SCHEMA_87} ALTER TABLE task_openings DROP COLUMN unattended_source; ALTER TABLE task_openings DROP COLUMN refuse_approvals;`;
+/** What a rewind to before schema 85 takes away: its columns, and what came after (86), which cannot be added twice. */
+const UNDO_SCHEMA_85 = `${UNDO_SCHEMA_86} ALTER TABLE task_openings DROP COLUMN last_error; ALTER TABLE task_openings DROP COLUMN failed_at;`;
+/** What a rewind to before schema 84 takes away: its columns and indexes, and what came after (85), which cannot be added twice. */
+const UNDO_SCHEMA_84 = `${UNDO_SCHEMA_85} DROP INDEX IF EXISTS messages_autonomous_created; DROP INDEX IF EXISTS messages_schedule_created; ALTER TABLE messages DROP COLUMN autonomous; ALTER TABLE schedules DROP COLUMN consecutive_failures; ALTER TABLE schedules DROP COLUMN idle_runs;`;
+/** What a rewind to before schema 83 takes away: its columns, and what came after (84), which cannot be added twice. */
+const UNDO_SCHEMA_83 = `${UNDO_SCHEMA_84} ALTER TABLE task_messages DROP COLUMN from_unattended; ALTER TABLE task_messages DROP COLUMN from_refuse_approvals;`;
+/** What a rewind to before schema 82 takes away: its column, and what came after (83), which cannot be added twice. */
+const UNDO_SCHEMA_82 = `${UNDO_SCHEMA_83} ALTER TABLE conversation_agents DROP COLUMN follows_lead;`;
+/** What a rewind to before schema 81 takes away: its column, and what came after (82), which cannot be added twice. */
+const UNDO_SCHEMA_81 = `${UNDO_SCHEMA_82} ALTER TABLE conversations DROP COLUMN task_role;`;
+/** What a rewind to before schema 80 takes away: its column, and what came after (81), which cannot be added twice. */
+const UNDO_SCHEMA_80 = `${UNDO_SCHEMA_81} ALTER TABLE conversation_groups DROP COLUMN task_lead_review;`;
+/** What a rewind to before schema 78 takes away: its columns, and what came after (80), which cannot be added twice. */
+const UNDO_SCHEMA_78 = `${UNDO_SCHEMA_80} ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;`;
 /** What a rewind to before schema 77 takes away: its columns and index, and what came after (78), which cannot be added twice. */
 const UNDO_SCHEMA_77 = `${UNDO_SCHEMA_78} DROP INDEX IF EXISTS messages_by_schedule; ALTER TABLE conversations DROP COLUMN budget; ALTER TABLE conversation_groups DROP COLUMN task_budget; ALTER TABLE schedules DROP COLUMN budget; ALTER TABLE messages DROP COLUMN schedule_id;`;
 /** What a rewind to before schema 76 takes away: its columns, and what came after (77), which cannot be added twice. */
@@ -705,6 +720,31 @@ describe('Store (SQLite)', () => {
     db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run('bogus', 'perm');
     store = new Store(reopen());
     expect(store.getGroup('perm')?.keptPermission).toBeUndefined();
+  });
+
+  it('persists a project default leadReview toggle across reopening and keeps it when demoted', () => {
+    let store = new Store(db);
+    store.createGroup({ id: 'lr', name: 'Reviewed Project' });
+    store.setTaskGroup('lr', true, 'Ship safely', 1000, { leadReview: true });
+    expect(store.getGroup('lr')?.task?.leadReview).toBe(true);
+    expect(store.taskBoard('lr')?.leadReview).toBe(true);
+
+    // Goal-only update preserves leadReview.
+    store.setTaskGroup('lr', true, 'Ship very safely', 2000);
+    store = new Store(reopen());
+    expect(store.getGroup('lr')?.task?.leadReview).toBe(true);
+    expect(store.taskBoard('lr')?.leadReview).toBe(true);
+
+    // Demoting keeps keptLeadReview for re-promotion.
+    store.setTaskGroup('lr', false);
+    store = new Store(reopen());
+    expect(store.getGroup('lr')).toMatchObject({ keptGoal: 'Ship very safely', keptLeadReview: true });
+
+    // Re-promoting with leadReview: false clears it cleanly.
+    store.setTaskGroup('lr', true, 'Ship very safely', 3000, { leadReview: false });
+    store = new Store(reopen());
+    expect(store.getGroup('lr')?.task?.leadReview).toBeUndefined();
+    expect(store.taskBoard('lr')?.leadReview).toBeUndefined();
   });
 
   it('backfills project activity from creation, cards, messages, plans and chats on upgrade', () => {
@@ -2757,8 +2797,8 @@ describe('SettingsStore (SQLite)', () => {
     expect(s.defaultModel('antigravity')).toBe('');
     expect(s.defaultModel('antigravity', work)).toBe('gemini-3.8-flash');
     // Other CLIs keep theirs, whoever made the model.
-    s.updateAccount('cursor', '', { defaultModel: 'claude-opus-5-5' });
-    expect(s.defaultModel('cursor')).toBe('claude-opus-5-5');
+    s.updateAccount('copilot', '', { defaultModel: 'claude-opus-5-5' });
+    expect(s.defaultModel('copilot')).toBe('claude-opus-5-5');
   });
 
   it('persists provider settings and keeps the database private', () => {
@@ -2795,7 +2835,6 @@ describe('SettingsStore (SQLite)', () => {
       expect(again.env('claude').CLAUDE_CONFIG_DIR).toBe(join(home, 'claude'));
       expect(again.env('codex').CODEX_HOME).toBe(join(home, 'codex'));
       expect(again.env('grok').GROK_HOME).toBe(join(home, 'grok'));
-      expect(again.env('cursor').CURSOR_CONFIG_DIR).toBe(join(home, 'cursor'));
       // Only its own variable: Claude Code does not get Codex's home.
       expect(again.env('claude').CODEX_HOME).toBe('');
       // Created, since Codex refuses a CODEX_HOME that does not exist.
@@ -2923,7 +2962,6 @@ describe('SettingsStore (SQLite)', () => {
       claude: 'keychain',
       codex: undefined,
       grok: 'keychain',
-      cursor: 'keychain',
       antigravity: 'keychain',
       copilot: 'keychain',
       muse: 'keychain',
@@ -3035,11 +3073,11 @@ describe('SettingsStore accounts', () => {
     for (const d of others) expect(s.signInHomes(), d).not.toContain(join(home, d));
     expect(s.isAccountFolder(project)).toBe(false);
     // As the server starts: one of the folders it makes, replaced by a link (to a project), is not recorded through it.
-    rmSync(join(moved, 'cursor'), { recursive: true, force: true });
+    rmSync(join(moved, 'copilot'), { recursive: true, force: true });
     if (process.platform !== 'win32') {
-      symlinkSync(project, join(moved, 'cursor'));
+      symlinkSync(project, join(moved, 'copilot'));
       new SettingsStore(db).makeSignInHomes();
-      expect(new SettingsStore(db).signInHomes()).not.toContain(join(moved, 'cursor'));
+      expect(new SettingsStore(db).signInHomes()).not.toContain(join(moved, 'copilot'));
     }
     // A folder gone while the server runs, made again (by the CLI, or now): recorded as it is now, as its account runs,
     // a default account's in the CLIs' own folder alike.
@@ -3063,7 +3101,7 @@ describe('SettingsStore accounts', () => {
     const upgraded = new SettingsStore(upgradedDb);
     const [inRoot, inData, gone, inLeft] = [
       join(earlier, 'grok-1a1a1a1a'),
-      join(ACCOUNTS_DIR, 'cursor-2b2b2b2b'),
+      join(ACCOUNTS_DIR, 'copilot-2b2b2b2b'),
       join(earlier, 'codex-4d4d4d4d'),
       join(left, 'codex-8e8e8e8e'),
     ];
@@ -3342,43 +3380,6 @@ describe('SettingsStore accounts', () => {
       // Claude Code's nesting variables, and an open agent's inherited keys, alike.
       expect(names(s.env('claude'))).not.toContain('CLAUDECODE');
       expect(names(s.env('opencode'))).not.toContain('ANTHROPIC_API_KEY');
-      // Cursor's key, however it is spelled, keeps its sign-in to the run.
-      vi.stubEnv('Cursor_Api_Key', 'key_shell');
-      expect(s.env('cursor').AGENT_CLI_CREDENTIAL_STORE).toBe('memory');
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("keeps Cursor's one sign-in to its default account: a key or another account signs in for the run only", () => {
-    vi.stubEnv('CURSOR_API_KEY', '');
-    vi.stubEnv('CURSOR_AUTH_TOKEN', '');
-    vi.stubEnv('AGENT_CLI_CREDENTIAL_STORE', '');
-    try {
-      const s = new SettingsStore(db);
-      const team = s.addAccount('cursor', 'Team');
-      const store = (account?: string) => s.env('cursor', account).AGENT_CLI_CREDENTIAL_STORE;
-      // The default account uses the sign-in Cursor keeps for this computer user.
-      expect(store()).toBe('');
-      // Another account never reads or replaces it, key or no key.
-      expect(store(team)).toBe('memory');
-      s.updateAccount('cursor', team, { apiKey: 'key_team' });
-      expect(s.env('cursor', team)).toMatchObject({ CURSOR_API_KEY: 'key_team', AGENT_CLI_CREDENTIAL_STORE: 'memory' });
-      // A key of the default account's (or the server's own) is not saved over the sign-in either.
-      s.updateAccount('cursor', '', { apiKey: 'key_default' });
-      expect(s.env('cursor')).toMatchObject({ CURSOR_API_KEY: 'key_default', AGENT_CLI_CREDENTIAL_STORE: 'memory' });
-      s.updateAccount('cursor', '', { apiKey: null });
-      // Even a key of spaces, whatever Cursor makes of it.
-      vi.stubEnv('CURSOR_API_KEY', '  ');
-      expect(store()).toBe('memory');
-      vi.stubEnv('CURSOR_API_KEY', '');
-      vi.stubEnv('CURSOR_AUTH_TOKEN', 'shell-token');
-      expect(store()).toBe('memory');
-      // The server's own credentials are the default account's only.
-      const other = s.addAccount('cursor', 'Other');
-      expect([s.env('cursor', other).CURSOR_AUTH_TOKEN, s.env('cursor').CURSOR_AUTH_TOKEN]).toEqual([undefined, 'shell-token']);
-      // Other CLIs are left alone.
-      expect(s.env('claude', s.addAccount('claude', 'Work')).AGENT_CLI_CREDENTIAL_STORE).toBe('');
     } finally {
       vi.unstubAllEnvs();
     }
@@ -4290,6 +4291,7 @@ describe('Store schedules', () => {
       totalTokens: 1250,
       costReportedReplies: 1,
       costUnreportedReplies: 0,
+      unmeteredReplies: 0,
     });
 
     // New budget columns & schedule_id round-trip cleanly after migration
@@ -4316,6 +4318,7 @@ describe('Store schedules', () => {
       totalTokens: 500,
       costReportedReplies: 1,
       costUnreportedReplies: 0,
+      unmeteredReplies: 0,
     });
   });
 
@@ -4360,4 +4363,528 @@ describe('Store schedules', () => {
     expect(cleared.defaultLimits('claude', '')).toBeUndefined();
     expect(cleared.defaultLimits('claude', extraId)).toEqual({ usd: 10 });
   });
+
+  it('upgrades cleanly from schema 79 to schema 80 and defaults existing projects to leadReview off', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'pre80', name: 'Legacy Project' });
+    store.setTaskGroup('pre80', true, 'Legacy goal', 1000, { permission: 'edit' });
+
+    // Rewind to schema 79 (dropping migration 80 column).
+    db.exec(`${UNDO_SCHEMA_80} PRAGMA user_version = 79;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(79);
+
+    // Reopen to trigger migration 79 -> 80.
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(80);
+    expect(upgraded.getGroup('pre80')?.task?.permission).toBe('edit');
+    expect(upgraded.getGroup('pre80')?.task?.leadReview).toBeUndefined();
+    expect(upgraded.taskBoard('pre80')?.leadReview).toBeUndefined();
+
+    // New task_lead_review column round-trips cleanly after migration.
+    upgraded.setTaskGroup('pre80', true, undefined, 2000, { leadReview: true });
+    const reloaded = new Store(reopen());
+    expect(reloaded.getGroup('pre80')?.task?.leadReview).toBe(true);
+    expect(reloaded.taskBoard('pre80')?.leadReview).toBe(true);
+  });
+
+  it('upgrades cleanly from schema 80 to schema 81 and persists taskRole across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'pre81', name: 'Discovery Project' });
+    store.setTaskGroup('pre81', true, 'Initial idea', 1000);
+    store.create({
+      id: 'c-pre81',
+      title: 'Existing chat',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+    });
+    store.moveToGroup('c-pre81', 'pre81');
+
+    // Rewind to schema 80 (dropping migration 81 column).
+    db.exec(`${UNDO_SCHEMA_81} PRAGMA user_version = 80;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(80);
+
+    // Reopen to trigger migration 80 -> 81.
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(81);
+    expect(upgraded.get('c-pre81')?.taskRole).toBeUndefined();
+
+    // New task_role column round-trips cleanly after migration.
+    upgraded.setTaskRole('c-pre81', 'discovery');
+    const reloaded = new Store(reopen());
+    expect(reloaded.get('c-pre81')?.taskRole).toBe('discovery');
+    expect(reloaded.taskThreads('pre81')[0]?.role).toBe('discovery');
+  });
+
+  it('migrates schema 81 to 82 and persists conversation_agents.follows_lead and discoveryIds()', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'pre82', name: 'Pre82 Project' });
+    store.setTaskGroup('pre82', true, 'Clarify goal', 1000);
+    store.create({
+      id: 'c-pre82',
+      title: 'Discovery',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: 'Lead role' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+      taskRole: 'discovery',
+    });
+    store.moveToGroup('c-pre82', 'pre82');
+    store.setTaskRole('c-pre82', 'discovery');
+
+    db.exec(`${UNDO_SCHEMA_82} PRAGMA user_version = 81;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(81);
+
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(82);
+    expect(upgraded.get('c-pre82')?.agents[0]?.followsLead).toBeUndefined();
+    expect(upgraded.discoveryIds()).toEqual(['c-pre82']);
+
+    const conv = upgraded.get('c-pre82')!;
+    conv.agents = [{ ...conv.agents[0]!, followsLead: true }];
+    upgraded.saveMeta(conv);
+    const reloadedTrue = new Store(reopen());
+    expect(reloadedTrue.get('c-pre82')?.agents[0]?.followsLead).toBe(true);
+
+    const conv2 = reloadedTrue.get('c-pre82')!;
+    conv2.agents = [{ ...conv2.agents[0]!, followsLead: false }];
+    reloadedTrue.saveMeta(conv2);
+    expect(new Store(reopen()).get('c-pre82')?.agents[0]?.followsLead).toBe(false);
+  });
+
+  it('migrates schema 82 to 83 and preserves unattended provenance on task_messages across sendOut() and pendingTaskWake()', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'p83', name: 'Pre83 Project' });
+    store.setTaskGroup('p83', true, 'Goal', 1000);
+    const makeConv = (id: string, title: string): Conversation => ({
+      id,
+      title,
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit', cwd: dir },
+    });
+    store.create(makeConv('src83', 'Source'));
+    store.create(makeConv('dst83', 'Target'));
+    store.moveToGroup('src83', 'p83');
+    store.moveToGroup('dst83', 'p83');
+
+    db.exec(`${UNDO_SCHEMA_83} PRAGMA user_version = 82;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(82);
+
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(83);
+
+    const hold = upgraded.holdSending('src83');
+    const sent = upgraded.addTaskMessage('p83', {
+      from: { threadId: 'src83', title: 'Source', name: 'Alice' },
+      fromPermission: 'edit',
+      fromUnattended: 'sched-src',
+      fromRefuseApprovals: true,
+      to: { threadId: 'dst83', title: 'Target' },
+      text: 'Hello from unattended run',
+    });
+    expect(sent.fromUnattended).toBe('sched-src');
+    expect(sent.fromRefuseApprovals).toBe(true);
+    expect(upgraded.pendingTaskWake('dst83')).toBeUndefined();
+
+    const released = upgraded.releaseSending(hold);
+    expect(released).toEqual(['dst83']);
+
+    const reloaded = new Store(reopen());
+    const pending = reloaded.pendingTaskWake('dst83');
+    expect(pending).toMatchObject({
+      senderPermissions: ['edit'],
+      unattended: 'sched-src',
+      refuseApprovals: true,
+    });
+  });
+
+  it('migrates schema 83 to 84 and persists messages.autonomous, schedules.consecutive_failures, schedules.idle_runs, and autonomousUsage()', () => {
+    const store = new Store(db);
+    const conv: Conversation = {
+      id: 'c84',
+      title: 'Schema 84 Chat',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+    };
+    store.create(conv);
+
+    db.exec(`${UNDO_SCHEMA_84} PRAGMA user_version = 83;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(83);
+
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(84);
+
+    const live = upgraded.get('c84')!;
+    live.schedule = {
+      text: 'digest',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 1000,
+      consecutiveFailures: 3,
+      idleRuns: 9,
+    };
+    upgraded.saveSchedule(live);
+    const now = 10_000_000;
+    const autoMsg: ChatMessage = {
+      id: 'm-auto',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: now - 1000,
+      status: 'done',
+      parts: [{ type: 'text', text: 'auto' }],
+      meta: { costUsd: 1.25 },
+      autonomous: true,
+    };
+    const humanMsg: ChatMessage = {
+      id: 'm-human',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: now - 500,
+      status: 'done',
+      parts: [{ type: 'text', text: 'human' }],
+      meta: { costUsd: 50 },
+    };
+    const unmeteredAutoMsg: ChatMessage = {
+      id: 'm-unmetered',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: now - 200,
+      status: 'done',
+      parts: [{ type: 'text', text: 'ollama' }],
+      autonomous: true,
+    };
+    live.messages.push(autoMsg, humanMsg, unmeteredAutoMsg);
+    upgraded.saveMessage(live.id, autoMsg, true);
+    upgraded.saveMessage(live.id, humanMsg, true);
+    upgraded.saveMessage(live.id, unmeteredAutoMsg, true);
+
+    const reloaded = new Store(reopen());
+    const c = reloaded.get('c84')!;
+    expect(c.schedule?.consecutiveFailures).toBe(3);
+    expect(c.schedule?.idleRuns).toBe(9);
+    expect(c.messages.find((m) => m.id === 'm-auto')?.autonomous).toBe(true);
+    expect(c.messages.find((m) => m.id === 'm-human')?.autonomous).toBeUndefined();
+    expect(reloaded.autonomousUsage('c84', now - 86_400_000)).toEqual({
+      costUsd: 1.25,
+      totalTokens: 0,
+      costReportedReplies: 1,
+      costUnreportedReplies: 1,
+      unmeteredReplies: 1,
+    });
+  });
+
+  it('migrates schema 84 to 85 and persists task_openings.last_error and failed_at', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g85', name: 'Schema 85 Project' });
+    store.setTaskGroup('g85', true, 'Ship v85');
+    const conv: Conversation = {
+      id: 'c85',
+      title: 'Schema 85 Task',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+    };
+    store.create(conv);
+    store.moveToGroup('c85', 'g85');
+    store.holdTaskOpening('g85', 'c85', 'Start downstream work', true, 'en');
+
+    db.exec(`${UNDO_SCHEMA_85} PRAGMA user_version = 84;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(84);
+
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(85);
+    expect(upgraded.taskOpening('c85')).toEqual({
+      convId: 'c85',
+      groupId: 'g85',
+      message: 'Start downstream work',
+      suggested: true,
+      lang: 'en',
+    });
+
+    upgraded.recordTaskOpeningError('c85', 'budget exceeded', 12345);
+    const reloaded = new Store(reopen());
+    expect(reloaded.taskOpening('c85')).toMatchObject({
+      lastError: 'budget exceeded',
+      failedAt: 12345,
+    });
+    expect(reloaded.taskThreads('g85')[0]).toMatchObject({
+      id: 'c85',
+      held: true,
+      openingError: 'budget exceeded',
+    });
+
+    reloaded.clearTaskOpeningError('c85');
+    expect(reloaded.taskOpening('c85')?.lastError).toBeUndefined();
+    expect(reloaded.taskOpening('c85')?.failedAt).toBeUndefined();
+  });
+
+  it('migrates schema 85 to 86 and durably taints dependent task_openings with unattended provenance', () => {
+    const s = new Store(db);
+    s.createGroup({ id: 'g86', name: 'Proj 86' });
+    s.setTaskGroup('g86', true, 'Goal', Date.now());
+    const mk = (id: string): Conversation => ({
+      id,
+      title: id,
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'full', cwd: dir },
+    });
+    const dep = mk('dep86');
+    const child = mk('child86');
+    s.create(dep);
+    s.create(child);
+    s.moveToGroup(dep.id, 'g86');
+    s.moveToGroup(child.id, 'g86');
+    s.setTaskDepends(child.id, 'g86', [dep.id]);
+    s.holdTaskOpening('g86', child.id, 'Start child', false, 'en');
+
+    db.exec(`${UNDO_SCHEMA_86} PRAGMA user_version = 85;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(85);
+    const s2 = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(86);
+
+    expect(s2.taskOpening(child.id)?.unattended).toBeUndefined();
+    expect(s2.taskOpening(child.id)?.refuseApprovals).toBeUndefined();
+    s2.taintTaskOpeningsDependingOn('g86', dep.id, { unattended: dep.id, refuseApprovals: false });
+    expect(s2.taskOpening(child.id)).toMatchObject({ unattended: dep.id });
+    expect(s2.taskOpening(child.id)?.refuseApprovals).toBeUndefined();
+    // Second taint preserves earliest unattended_source while OR-ing refuse_approvals.
+    s2.taintTaskOpeningsDependingOn('g86', dep.id, { unattended: 'other-sched', refuseApprovals: true });
+    expect(s2.taskOpening(child.id)).toMatchObject({ unattended: dep.id, refuseApprovals: true });
+    expect(s2.taskOpenings('g86')[0]).toMatchObject({ convId: child.id, unattended: dep.id, refuseApprovals: true });
+  });
+
+  it('migrates schema 86 to 87 and persists expect_reply, reply_cycle, and reply_resolved_at across sendOut() and pendingTaskWake()', () => {
+    const s = new Store(db);
+    s.createGroup({ id: 'g87', name: 'Proj 87' });
+    s.setTaskGroup('g87', true, 'Goal', Date.now());
+    const mk = (id: string): Conversation => ({
+      id,
+      title: id,
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit', cwd: dir },
+    });
+    const a = mk('a87');
+    const b = mk('b87');
+    s.create(a);
+    s.create(b);
+    s.moveToGroup(a.id, 'g87');
+    s.moveToGroup(b.id, 'g87');
+
+    db.exec(`${UNDO_SCHEMA_87} PRAGMA user_version = 86;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(86);
+    const s2 = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(87);
+
+    // Held expect-reply message preserves expect_reply across releaseTaskMessages()/sendOut().
+    s2.addTaskMessage('g87', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      to: { threadId: b.id, title: b.title },
+      text: 'Need spec',
+      expectReply: true,
+      held: true,
+    });
+    expect(s2.openReplyWaitGraph('g87').size).toBe(0);
+    s2.releaseTaskMessages('g87', a.id);
+    expect(s2.openReplyWaitGraph('g87')).toEqual(new Map([[a.id, [b.id]]]));
+    expect(s2.openReplyExpectationsFor('g87')).toEqual(new Map([[b.id, [a.id]]]));
+
+    // A user board message followed by a newer replyCycle agent message sets newerAgentReplyCycle = true (no piggybacking).
+    s2.addTaskMessage('g87', { to: { threadId: a.id, title: a.title }, text: 'User nudge' }, 100);
+    s2.addTaskMessage(
+      'g87',
+      {
+        from: { threadId: b.id, title: b.title, name: 'Bob' },
+        to: { threadId: a.id, title: a.title },
+        text: 'Need you first',
+        replyCycle: true,
+      },
+      200,
+    );
+    const pending = s2.pendingTaskWake(a.id);
+    expect(pending?.replyCycle).toBe(true);
+    expect(pending?.newerAgentReplyCycle).toBe(true);
+    // Sending from b -> a also resolved a's open expectation on b.
+    expect(s2.openReplyWaitGraph('g87').size).toBe(0);
+
+    // Releasing multiple HELD_REVIEW expect-reply messages that would form a 3-node cycle breaks the cycle at release time.
+    const c = mk('c87');
+    s2.create(c);
+    s2.moveToGroup(c.id, 'g87');
+    s2.addTaskMessage('g87', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      to: { threadId: b.id, title: b.title },
+      text: 'A -> B',
+      expectReply: true,
+      held: true,
+    });
+    s2.addTaskMessage('g87', {
+      from: { threadId: b.id, title: b.title, name: 'Bob' },
+      to: { threadId: c.id, title: c.title },
+      text: 'B -> C',
+      expectReply: true,
+      held: true,
+    });
+    s2.addTaskMessage('g87', {
+      from: { threadId: c.id, title: c.title, name: 'Carol' },
+      to: { threadId: a.id, title: a.title },
+      text: 'C -> A',
+      expectReply: true,
+      held: true,
+    });
+    // resolveExpectRepliesFrom() must NOT touch HELD_REVIEW rows.
+    s2.resolveExpectRepliesFrom('g87', a.id);
+    s2.releaseTaskMessages('g87');
+    const waitGraph = s2.openReplyWaitGraph('g87');
+    expect(waitGraph.get(a.id)).toEqual([b.id]);
+    expect(waitGraph.get(b.id)).toEqual([c.id]);
+    expect(waitGraph.has(c.id)).toBe(false);
+    expect(s2.pendingTaskWake(a.id)?.replyCycle).toBe(true);
+
+    // Moving a thread out and back in does not resurrect stale wait-for edges from before re-entry.
+    s2.moveToGroup(a.id, null);
+    expect(s2.openReplyWaitGraph('g87').has(a.id)).toBe(false);
+    s2.moveToGroup(a.id, 'g87');
+    expect(s2.openReplyWaitGraph('g87').has(a.id)).toBe(false);
+
+    // trimTaskHistory() retains unresolved expect_reply rows even past TASK_LIMITS.messagesKept.
+    s2.addTaskMessage('g87', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      to: { threadId: b.id, title: b.title },
+      text: 'Important open request',
+      expectReply: true,
+    });
+    for (let i = 0; i < 505; i++) {
+      s2.addTaskMessage('g87', {
+        from: { threadId: c.id, title: c.title, name: 'Carol' },
+        text: `noise ${i}`,
+      });
+    }
+    expect(s2.openReplyWaitGraph('g87').get(a.id)).toEqual([b.id]);
+  });
+
+  it('migrates schema 87 to 88 and creates custom_acp_harnesses', () => {
+    const conv = sampleConversation();
+    new Store(db).create(conv);
+
+    db.exec(`${UNDO_SCHEMA_88} PRAGMA user_version = 87;`);
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(88);
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeDefined();
+
+    const settings = new SettingsStore(reopened);
+    expect(settings.customAcp.list()).toEqual([]);
+    expect(new Store(reopened).get(conv.id)?.title).toBe(conv.title);
+  });
+
+  it.each([0, 1])(
+    'repairs missing custom_acp_harnesses when user_version is already latest+%i from an unreleased branch collision',
+    (offset) => {
+      const conv = sampleConversation();
+      new Store(db).create(conv);
+      const latestVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      const version = latestVersion + offset;
+      const expectedColumns = db.prepare("PRAGMA table_info('custom_acp_harnesses')").all();
+
+      // Simulate an unreleased branch (e.g. labs-proactive) that bumped user_version to 88+ with its own tables
+      // before PR #385 merged custom_acp_harnesses at schema version 88, plus a saved `acp:*` lead_agent that
+      // triggers `this.customAcp.has(...)` during `SettingsStore` construction.
+      db.exec(`
+        DROP TABLE custom_acp_harnesses;
+        CREATE TABLE proactive_items (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+        INSERT INTO proactive_items (id, title) VALUES ('pi-1', 'Keep me');
+        INSERT OR REPLACE INTO app_settings (key, value) VALUES ('lead_agent', '{"provider":"acp:missing"}');
+        PRAGMA user_version = ${version};
+      `);
+      expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeUndefined();
+
+      const reopened = reopen();
+      expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(version);
+      expect(reopened.prepare("PRAGMA table_info('custom_acp_harnesses')").all()).toEqual(expectedColumns);
+      expect(reopened.prepare('SELECT id, title FROM proactive_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
+      expect(new Store(reopened).get(conv.id)?.title).toBe(conv.title);
+
+      // Startup callers (`new SettingsStore(db)` checking lead_agent and `settings.customAcp.list()`) and full CRUD work without ERR_SQLITE_ERROR.
+      const settings = new SettingsStore(reopened);
+      expect(settings.customAcp.list()).toEqual([]);
+      expect(settings.customAcp.has('missing')).toBe(false);
+      const saved = settings.customAcp.save({
+        id: 'acme-acp',
+        name: 'Acme ACP',
+        bin: '/usr/local/bin/acme',
+        args: ['--acp'],
+        authMode: 'own',
+        probe: {
+          verdict: 'pass',
+          checkedAt: 1000,
+          checks: [],
+          capabilities: {
+            modes: [],
+            models: [],
+            efforts: [],
+            sessionResume: false,
+            loadSession: false,
+            mcpHttp: false,
+            imagePrompt: false,
+            sandboxOk: true,
+            modelVia: 'none',
+          },
+        },
+        warningsAcknowledged: false,
+        createdAt: 1000,
+        updatedAt: 1000,
+      });
+      expect(saved.provider).toBe('acp:acme-acp');
+
+      // Reopening a second time is idempotent and retains both custom_acp_harnesses and branch tables.
+      const reopenedAgain = reopen();
+      expect(Number((reopenedAgain.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(version);
+      const settingsAgain = new SettingsStore(reopenedAgain);
+      expect(settingsAgain.customAcp.list().map((h) => h.id)).toEqual(['acme-acp']);
+      expect(settingsAgain.customAcp.get('acme-acp')?.name).toBe('Acme ACP');
+      expect(settingsAgain.customAcp.remove('acme-acp')).toBe(true);
+      expect(settingsAgain.customAcp.list()).toEqual([]);
+      expect(reopenedAgain.prepare('SELECT id, title FROM proactive_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
+    },
+  );
 });

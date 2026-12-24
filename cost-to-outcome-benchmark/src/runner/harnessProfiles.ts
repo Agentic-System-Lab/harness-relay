@@ -1,5 +1,5 @@
 /**
- * Versioned Harness Profiles for all 12 Harness Relay CLIs & bench-v1 environment.
+ * Versioned Harness Profiles for all 11 built-in Harness Relay CLIs & bench-v1 environment.
  *
  * Aligns with Inventory v1.1 §1.2, §2.3 and Runner Architecture v0.3 §3.3–3.4.
  */
@@ -90,22 +90,6 @@ export const HARNESS_PROFILES: Record<HarnessProvider, HarnessProfile> = {
     home_harvest_paths: [],
     disable_telemetry_env: {},
     usage_semantics_version: 'copilot-usage/1',
-  },
-  cursor: {
-    harness: 'cursor',
-    checked_version: CHECKED_VERSIONS.cursor,
-    bench_permission: 'edit',
-    sandbox_class: 'approval_only',
-    supported_routes: ['native'],
-    protocol_for_route: { native: 'acp_native' },
-    usage_source_priority: ['relay_meta'],
-    zero_means_zero_in_relay_meta: false,
-    omitted_means_null: true,
-    has_relay_usage: false,
-    home_login_whitelist: ['.cursor/auth.json'],
-    home_harvest_paths: [],
-    disable_telemetry_env: {},
-    usage_semantics_version: 'cursor-usage/1',
   },
   antigravity: {
     harness: 'antigravity',

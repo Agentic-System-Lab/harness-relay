@@ -30,7 +30,6 @@ const lib: ToolLibraryView = {
     claude: '',
     codex: 'Run tests.',
     grok: '',
-    cursor: '',
     antigravity: '',
     copilot: '',
     muse: '',
@@ -94,7 +93,7 @@ describe("what a member's Tools say about its CLI's own setup", () => {
   const own = PROVIDERS.filter((x) => !isOpenProvider(x));
 
   it('says a CLI with a sign-in still loads its own setup, and where Settings lists it', () => {
-    expect(own).toHaveLength(7);
+    expect(own).toHaveLength(6);
     for (const p of own) {
       const cli = PROVIDER_LABEL[p];
       expect(ownSetupText(en, p)).toBe(en.team.toolsOwnSetup.own(cli));

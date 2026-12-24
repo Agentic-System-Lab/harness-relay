@@ -26,6 +26,7 @@ import {
   focusBoxAfterAnswer,
   FOLLOW_AGAIN,
   followsAfterScroll,
+  isImeComposing,
   isPathDetail,
   isSubagent,
   reviseRequest,
@@ -54,7 +55,17 @@ import type { Team } from '../src/web/components/TeamEditor';
 import { clip, clipPath } from '../src/server/agents/types';
 
 describe('Enter in a message box', () => {
-  const key = (k: string, mods: Partial<{ shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }> = {}) => ({
+  const key = (
+    k: string,
+    mods: Partial<{
+      shiftKey: boolean;
+      metaKey: boolean;
+      ctrlKey: boolean;
+      isComposing: boolean;
+      keyCode: number;
+      nativeEvent: { isComposing?: boolean; keyCode?: number };
+    }> = {},
+  ) => ({
     key: k,
     shiftKey: false,
     metaKey: false,
@@ -76,6 +87,26 @@ describe('Enter in a message box', () => {
     // A hardware keyboard on a tablet can still send with ⌘/Ctrl+Enter.
     expect(enterSends(key('Enter', { metaKey: true }), true)).toBe(true);
     expect(enterSends(key('Enter', { ctrlKey: true }), true)).toBe(true);
+  });
+
+  it('never sends during IME composition (Chromium/Firefox isComposing or Safari keyCode 229)', () => {
+    expect(isImeComposing({ isComposing: true })).toBe(true);
+    expect(isImeComposing({ nativeEvent: { isComposing: true } })).toBe(true);
+    expect(isImeComposing({ isComposing: false, keyCode: 229 })).toBe(true);
+    expect(isImeComposing({ nativeEvent: { isComposing: false, keyCode: 229 } })).toBe(true);
+    expect(isImeComposing({ isComposing: false, keyCode: 13, nativeEvent: { isComposing: false, keyCode: 13 } })).toBe(false);
+
+    for (const ime of [
+      { isComposing: true },
+      { nativeEvent: { isComposing: true } },
+      { keyCode: 229 },
+      { nativeEvent: { isComposing: false, keyCode: 229 } },
+    ]) {
+      expect(enterSends(key('Enter', ime), false)).toBe(false);
+      expect(enterSends(key('Enter', { ...ime, metaKey: true }), false)).toBe(false);
+      expect(enterSends(key('Enter', { ...ime, ctrlKey: true }), false)).toBe(false);
+      expect(enterSends(key('Enter', { ...ime, metaKey: true }), true)).toBe(false);
+    }
   });
 });
 

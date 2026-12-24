@@ -43,8 +43,8 @@ describe('RoutingProfile v1.2 Compiler, Lead Router, and Benchmark Explorer HTTP
       }
     }
 
-    // Cursor (M) has no usage / unverified capacity -> pos='NC', unpinned -> trust='T3'
-    const cfgM = profile.configs.find((c) => c.join.harness === 'cursor')!;
+    // Muse (M) has no usage / unverified capacity -> pos='NC', unpinned -> trust='T3'
+    const cfgM = profile.configs.find((c) => c.join.harness === 'muse')!;
     expect(cfgM.cells.impl?.pos).toBe('NC');
     expect(cfgM.cells.impl?.cost_ref.status).toBe('capacity_unverified');
     expect(cfgM.cells.impl?.trust).toBe('T3');
@@ -100,7 +100,7 @@ describe('RoutingProfile v1.2 Compiler, Lead Router, and Benchmark Explorer HTTP
     const reviewer = sugL3.members.find((m) => m.kind === 'reviewer')!;
     expect(primary).toBeDefined();
     expect(reviewer).toBeDefined();
-    expect(primary.provider).not.toBe('cursor'); // NC candidate M MUST NOT enter argmax (H-R5)
+    expect(primary.provider).not.toBe('muse'); // NC candidate M MUST NOT enter argmax (H-R5)
     expect(reviewer.reasons).toContain('R-REV-L3');
     expect(reviewer.candidate_id).not.toBe(primary.candidate_id);
 

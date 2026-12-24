@@ -322,13 +322,17 @@ function VoiceSetupDialog({
             {job && <JobProgress job={job} />}
             <p>{t.voice.intro}</p>
             <ul className="voice-items">
-              <li>
-                {engine.installed
-                  ? t.voice.engineReady(engine.path ?? '')
-                  : engine.installer === 'homebrew'
-                    ? t.voice.engineHomebrew
-                    : t.voice.engineDownload(formatBytes(engine.downloadSize ?? 0))}
-              </li>
+              {(engine.installed || engine.installer !== 'none') && (
+                <li>
+                  {engine.installed
+                    ? t.voice.engineReady(engine.path ?? '')
+                    : engine.installer === 'homebrew'
+                      ? t.voice.engineHomebrew
+                      : engine.accel === 'metal'
+                        ? t.voice.engineDownloadMetal(formatBytes(engine.downloadSize ?? 0))
+                        : t.voice.engineDownload(formatBytes(engine.downloadSize ?? 0))}
+                </li>
+              )}
               <li>{t.voice.modelLabel}</li>
             </ul>
             {blocked && <p className="warn-line">{engine.problem ?? engine.installerNote}</p>}

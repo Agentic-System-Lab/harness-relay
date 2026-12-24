@@ -1,0 +1,211 @@
+# Builds a standalone, static macOS Apple Silicon (arm64, Metal GPU) whisper-server binary from
+# ggml-org/whisper.cpp so macOS users can install local voice input with one click and without
+# Homebrew or Xcode Command Line Tools.
+#
+# Run by hand (Actions -> Build macOS whisper-server -> Run workflow):
+#   - publish=false (default): builds, verifies zero non-system dylibs, Metal linkage and embedded
+#     shader section, runs --help, uploads an artifact, and prints the ready-to-paste
+#     ENGINE_BUILDS['darwin-arm64'] entry in the summary.
+#   - publish=true (main only): also publishes whisper-bin-macos-arm64.tar.gz to the non-latest
+#     GitHub release tag `whisper-<whisper_tag>` (`--latest=false`, ignored by the desktop updater,
+#     website download buttons, and scripts/release.ts). Refuses to overwrite an existing release
+#     unless `clobber=true` is set explicitly, so pinned SHA-256 checksums are never silently broken.
+
+name: Build macOS whisper-server
+
+on:
+  workflow_dispatch:
+    inputs:
+      whisper_tag:
+        description: 'whisper.cpp git tag to build (matches ENGINE_TAG in src/server/voice.ts)'
+        required: true
+        default: 'b5907'
+        type: string
+      deployment_target:
+        description: 'Minimum macOS version (CMAKE_OSX_DEPLOYMENT_TARGET)'
+        required: true
+        default: '13.0'
+        type: string
+      publish:
+        description: 'Publish to non-latest GitHub release tag whisper-<whisper_tag> (main branch only)'
+        required: false
+        default: false
+        type: boolean
+      clobber:
+        description: 'Allow overwriting an already-published whisper-<whisper_tag> release asset (changes SHA-256!)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whisper-macos-${{ inputs.whisper_tag }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos-arm64:
+    name: Build whisper-server (macOS arm64, Metal)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Validate inputs
+        env:
+          WHISPER_TAG: ${{ inputs.whisper_tag }}
+          DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$WHISPER_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Invalid whisper_tag: $WHISPER_TAG"
+            exit 1
+          fi
+          if [[ ! "$DEPLOYMENT_TARGET" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid deployment_target: $DEPLOYMENT_TARGET"
+            exit 1
+          fi
+
+      - name: Check out whisper.cpp
+        uses: actions/checkout@v7
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ inputs.whisper_tag }}
+          path: whisper.cpp
+          persist-credentials: false
+
+      - name: Build static Metal whisper-server
+        env:
+          DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
+        run: |
+          set -euo pipefail
+          cd whisper.cpp
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_METAL=ON \
+            -DGGML_METAL_EMBED_LIBRARY=ON \
+            -DGGML_ACCELERATE=ON \
+            -DGGML_OPENMP=OFF \
+            -DGGML_CCACHE=OFF \
+            -DGGML_NATIVE=OFF \
+            -DWHISPER_BUILD_EXAMPLES=ON \
+            -DWHISPER_BUILD_SERVER=ON \
+            -DWHISPER_BUILD_TESTS=OFF \
+            -DWHISPER_SDL2=OFF
+          cmake --build build --target whisper-server --config Release -j "$(sysctl -n hw.ncpu)"
+          strip -u -r build/bin/whisper-server
+          codesign --force --sign - build/bin/whisper-server
+          codesign --verify --strict build/bin/whisper-server
+
+      - name: Verify standalone binary, Metal support, and flags
+        run: |
+          set -euo pipefail
+          BIN="whisper.cpp/build/bin/whisper-server"
+          file "$BIN" | grep -q 'arm64'
+          echo "=== otool -L ==="
+          otool -L "$BIN"
+          # Every linked library must come from macOS itself (/usr/lib or /System/Library/Frameworks).
+          BAD_LIBS="$(otool -L "$BIN" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/Frameworks/)' || true)"
+          if [[ -n "$BAD_LIBS" ]]; then
+            echo "::error::whisper-server links non-system libraries:"
+            echo "$BAD_LIBS"
+            exit 1
+          fi
+          # Confirm Metal is linked and the Metal shader library is embedded in the binary.
+          otool -L "$BIN" | grep -q '/System/Library/Frameworks/Metal.framework/'
+          otool -l "$BIN" | grep -q '__ggml_metallib'
+          echo "=== whisper-server --help ==="
+          HELP="$("$BIN" --help 2>&1)"
+          echo "$HELP" | head -n 40
+          echo "$HELP" | grep -q -- '--request-path'
+          echo "$HELP" | grep -q -- '--public'
+
+      - name: Package archive and compute checksum
+        env:
+          WHISPER_TAG: ${{ inputs.whisper_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/whisper-bin-macos-arm64
+          cp whisper.cpp/build/bin/whisper-server dist/whisper-bin-macos-arm64/whisper-server
+          chmod 0755 dist/whisper-bin-macos-arm64/whisper-server
+          COPYFILE_DISABLE=1 tar -czf dist/whisper-bin-macos-arm64.tar.gz -C dist whisper-bin-macos-arm64
+          ARCHIVE="dist/whisper-bin-macos-arm64.tar.gz"
+          SIZE="$(stat -f '%z' "$ARCHIVE")"
+          SHA256="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
+          printf '%s  whisper-bin-macos-arm64.tar.gz\n' "$SHA256" > dist/whisper-bin-macos-arm64.tar.gz.sha256
+          {
+            echo "### macOS arm64 whisper-server (\`${WHISPER_TAG}\`)"
+            echo ""
+            echo "- Archive: \`whisper-bin-macos-arm64.tar.gz\`"
+            echo "- Size: \`${SIZE}\` bytes"
+            echo "- SHA-256: \`${SHA256}\`"
+            echo ""
+            echo '```ts'
+            echo "  'darwin-arm64': {"
+            echo "    asset: 'whisper-bin-macos-arm64.tar.gz',"
+            echo "    size: ${SIZE},"
+            echo "    sha256: '${SHA256}',"
+            echo "    server: 'whisper-bin-macos-arm64/whisper-server',"
+            echo "    downloadUrl: \`\${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz\`,"
+            echo "    accel: 'metal',"
+            echo "  },"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: whisper-bin-macos-arm64
+          path: |
+            dist/whisper-bin-macos-arm64.tar.gz
+            dist/whisper-bin-macos-arm64.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish non-latest release asset
+    needs: build-macos-arm64
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: whisper-bin-macos-arm64
+          path: dist
+
+      - name: Verify checksum and publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WHISPER_TAG: ${{ inputs.whisper_tag }}
+          DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
+          ALLOW_CLOBBER: ${{ inputs.clobber }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c whisper-bin-macos-arm64.tar.gz.sha256
+          RELEASE_TAG="whisper-${WHISPER_TAG}"
+          if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            if [[ "$ALLOW_CLOBBER" != "true" ]]; then
+              echo "::error::Release $RELEASE_TAG already exists. Overwriting it would invalidate pinned SHA-256 checksums in shipped versions; re-run with clobber=true only if intentional, or use a new whisper_tag."
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" \
+              whisper-bin-macos-arm64.tar.gz \
+              whisper-bin-macos-arm64.tar.gz.sha256 \
+              --repo "$REPO" --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              whisper-bin-macos-arm64.tar.gz \
+              whisper-bin-macos-arm64.tar.gz.sha256 \
+              --repo "$REPO" \
+              --target "$GITHUB_SHA" \
+              --latest=false \
+              --title "whisper.cpp ${WHISPER_TAG} (macOS arm64 Metal)" \
+              --notes "Standalone static macOS arm64 (Metal GPU, macOS ${DEPLOYMENT_TARGET}+) build of ggml-org/whisper.cpp \`${WHISPER_TAG}\` for Harness Relay local voice input. Built by \`.github/workflows/whisper-macos.yml\`."
+          fi

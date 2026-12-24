@@ -42,7 +42,6 @@ describe('the Codespaces dialog on the landing page', () => {
       'Codex',
       'Copilot',
       'Grok',
-      'Cursor',
       'Antigravity',
       'Muse Code',
       'OpenCode',

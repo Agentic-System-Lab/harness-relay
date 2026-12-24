@@ -22,7 +22,7 @@
       content="用這週的會議筆記走一遍 Harness Relay 的第一次對話：請團隊整理成一頁摘要、看成員輪流工作，再由你決定何時寄出。也說明確認團隊、追問一位成員，以及各階段的 token 用量與費用。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/first-chat/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="zh_TW" />
@@ -141,16 +141,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="頁面段落">
-          <a href="../../use-cases/">使用情境</a>
-          <a href="../../#agents">成員</a>
-          <a href="../../#teams">團隊</a>
-          <a href="../../#more">功能</a>
-          <a href="../../#safety">安全</a>
-          <a href="../../#faq">常見問題</a>
-          <a href="../../#start">快速開始</a>
-          <a href="../" aria-current="true">文件</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>探索</summary>
@@ -162,7 +152,8 @@
               <a href="../../#safety">安全</a>
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
-              <a href="../" aria-current="true">文件</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
           <nav class="lang" aria-label="語言">
@@ -331,7 +322,7 @@
               <b>資料夾</b>：成員工作的資料夾。輸入路徑後按 <kbd>Enter</kbd>、從清單挑一個用過的，或在執行 Harness Relay 的那台電腦的瀏覽器裡，用資料夾按鈕在系統自己的對話框裡選。最多可以加八個；成員從第一個開始。資料夾還不存在時，Harness Relay 會問你要不要建立。
             </li>
             <li>
-              <b>檔案權限</b>：每位成員不必問你就能做的事：<b>唯讀</b>、<b>允許修改檔案</b>、<b>替我核准</b>（允許修改檔案，超出的動作由首席成員先放行它認為安全的）或<b>完全存取</b>。不確定的話，先用唯讀。在<b>更多設定</b>裡也可以直接在<b>管理團隊範本</b>上方設定選用的<b>軟預算上限</b>（上限值也會顯示在<b>更多設定</b>下方的摘要文字中）；之後也能在<b>團隊設定</b>單獨調低個別成員的權限（例如讓審查者保持<b>唯讀</b>），並在<b>進階設定</b>上方調整<b>軟預算上限</b>。<a href="../permissions/#levels">各級權限允許什麼</a>
+              <b>檔案權限</b>：每位成員不必問你就能做的事：<b>唯讀</b>、<b>允許修改檔案</b>、<b>替我核准</b>（允許修改檔案，超出的動作由首席成員先放行它認為安全的）或<b>完全存取</b>。不確定的話，先用唯讀。在<b>更多設定</b>裡也可以直接在<b>進階設定</b>上方設定選用的<b>軟預算上限</b>（上限值也會顯示在<b>更多設定</b>下方的摘要文字中）；之後也能在<b>團隊設定</b>單獨調低個別成員的權限（例如讓審查者保持<b>唯讀</b>），並在<b>進階設定</b>上方調整<b>軟預算上限</b>。<a href="../permissions/#levels">各級權限允許什麼</a>
             </li>
             <li>
               <b>權限範圍以外的動作</b>：<b>詢問我</b>（在對話中問你，成員會等你）或<b>自動拒絕</b>（成員會被告知不行，改用其他方式）。選替我核准或完全存取時不會顯示。
@@ -353,7 +344,7 @@
               loading="lazy"
             />
             <figcaption>
-              以「<a href="../../use-cases/#fix-a-bug">一個 bug 三種修法，留下最好的</a>」為例，在草稿勾選 GitHub，團隊就會在提問中看到這項要求。
+              在草稿勾選 GitHub，團隊就會在提問中看到這項要求。更多工作流請見<a href="../../use-cases/">使用情境</a>。
             </figcaption>
           </figure>
           <h3 id="ask">撰寫提問</h3>
@@ -410,7 +401,7 @@
           </p>
           <h3 id="while-they-work">團隊工作時</h3>
           <p>
-            回覆會一邊產生一邊顯示，對話標題下方的成員標籤會標出誰正在工作。平行模式下，成員會同時工作。成員的步驟（讀檔、執行指令）和步驟之間的思考，會收在它名字下方的一列裡，例如 <b>5 個動作 · 4 段思考</b>；展開就能看到每一步，以及哪些失敗或被拒絕。每則回覆都會顯示花了多久，成員有回報時也會顯示費用與 token 數。
+            回覆會一邊產生一邊顯示，對話標題下方的成員標籤會標出誰正在工作。平行模式下，成員會同時工作。成員的步驟（讀檔、執行指令）和步驟之間的思考，會收在它名字下方的一列裡，例如 <b>5 個動作 · 4 段思考</b>；展開就能看到每一步，以及哪些失敗或被拒絕。成員原生生成的圖片、音訊與影片——例如 Codex 的 <code>image_generation</code>（<code>$imagegen</code>）、Antigravity 的 <code>generate_image</code>，或其他成員與 MCP 工具回傳的媒體——即使在唯讀模式也會直接顯示或播放於回覆中。每則回覆都會顯示花了多久，成員有回報時也會顯示費用與 token 數。
           </p>
           <p>
             成員把一部分工作交給它自己的 subagent 時，subagent 的步驟會收在啟動它的那一步底下，標出它的名稱、模型與動作數；展開就能看到每一步和它回報的結果。成員的程式壓縮了上下文、重試請求或換了模型時，回覆裡會有一則說明。
@@ -555,14 +546,14 @@
           </p>
           <h3 id="interactive-views">檢視與編輯互動畫面</h3>
           <p>
-            當成員回覆視覺畫布、SVG 向量圖或 Mermaid 圖表時，會在對話旁的側邊面板展開（隨時也可從對話選單的<b>互動畫面</b>重開）。可在<b>預覽</b>、附行號上色的<b>檢視程式碼</b>與<b>編輯</b>之間切換，即時修改預覽、還原原版或將修改交給成員；也能切換跨回合版本（<code>v1</code>、<code>v2</code>…）、測試<b>平板</b>與<b>手機</b>寬度或圖表縮放、下載 HTML／SVG／PNG，或按<b>圈選請成員調整</b>點選元件／拖曳框選並直接標記 <code>@成員</code> 修改——成員調整完成後，已開啟的側邊面板會自動更新到最新版本。
+            當成員回覆視覺畫布、SVG 向量圖或 Mermaid 圖表時，會在對話旁的側邊面板展開（隨時也可從對話選單的<b>互動畫面</b>重開）。可在<b>預覽</b>、附行號上色的<b>檢視程式碼</b>與<b>編輯</b>之間切換，即時修改預覽、還原原版或將修改交給成員；也能切換跨回合版本（<code>v1</code>、<code>v2</code>…）、測試<b>平板</b>與<b>手機</b>寬度或圖表縮放、下載 HTML／SVG／PNG，或按<b>圈選提問</b>點選元件／拖曳框選並標記 <code>@成員</code> 提問或提出調整——成員調整完成後，已開啟的側邊面板會自動更新到最新版本。
             <a href="../conversations/#interactive-views">互動畫面與圖表</a>
           </p>
           <h3 id="app-preview">試用回覆裡的頁面</h3>
-          <p>按團隊回覆中 HTML 連結旁的 <b>預覽應用程式</b>，就能在面板中試用頁面。可切換到 <b>編輯</b> 直接修改可寫資料夾的檔案並儲存更新預覽，或按 <b>圈選請成員調整</b> 點選元件／拖曳框選並直接標記 <code>@成員</code> 調整——成員改完這個資料夾的檔案後，開著的預覽會自動更新。若出現錯誤，按 <b>將錯誤加入訊息</b>，在草稿中補上操作步驟再送出；對話中的成員也能唯讀查看執行中的預覽日誌、主控台錯誤與健康檢查（<a href="../tools/#per-member">唯讀預覽工具</a>）。<a href="../conversations/#app-preview">從檔案開啟預覽，或預覽 npm、Dockerfile 與 compose 專案</a> 試過沒問題後，按 <b>發布</b> 就能放上你自己的 Render 與 Neon 免費帳號。<a href="../conversations/#app-publish">發布應用程式</a></p>
+          <p>按團隊回覆中 HTML 連結旁的 <b>預覽應用程式</b>，就能在面板中試用頁面。可切換到 <b>編輯</b> 直接修改可寫資料夾的檔案並儲存更新預覽，或按 <b>圈選提問</b> 點選元件／拖曳框選並標記 <code>@成員</code> 提問或請成員調整——成員改完這個資料夾的檔案後，開著的預覽會自動更新。若出現錯誤，按 <b>將錯誤加入訊息</b>，在草稿中補上操作步驟再送出；對話中的成員也能唯讀查看執行中的預覽日誌、主控台錯誤與健康檢查（<a href="../tools/#per-member">唯讀預覽工具</a>）。<a href="../conversations/#app-preview">從檔案開啟預覽，或預覽 npm、Dockerfile 與 compose 專案</a> 試過沒問題後，按 <b>發布</b> 就能放上你自己的 Render 與 Neon 免費帳號。<a href="../conversations/#app-publish">發布應用程式</a></p>
           <h3 id="follow-up">追問一位成員</h3>
           <p>
-            想針對某位成員的回覆私下追問、不讓問答進入主對話也不讓其他成員看到，只要按該回覆下方的追問圖示（對話框裡一個問號），或是直接<b>選取回覆中的一段文字</b>再點浮出的<b>追問 @成員</b>按鈕，就會在對話右側打開唯讀的側邊追問面板（手機與平板為全螢幕面板），並同樣支援上傳檔案／圖片／資料夾附件與語音輸入。進行過整則追問後，回覆下方的追問按鈕會變成帶次數的彩色膠囊；進行過選取文字追問後，那段原文會保留底色標記，點按就能隨時回顧追問歷史——兩者在<a href="../conversations/#share">分享頁面</a>上也都能直接點開查看。
+            想針對某位成員的回覆私下追問、不讓問答進入主對話也不讓其他成員看到，只要按該回覆下方的追問圖示（對話框裡一個問號），或是直接<b>選取回覆中的一段文字</b>再點浮出的<b>追問 @成員</b>按鈕，就會在對話右側打開唯讀的側邊追問面板（手機與平板為全螢幕面板），並同樣支援上傳檔案／圖片／資料夾附件、語音輸入、編輯問題重新傳送，以及在回覆下方呈現耗時、回報費用與 token 用量。進行過整則追問後，回覆下方的追問按鈕會變成帶次數的彩色膠囊；進行過選取文字追問後，那段原文會保留底色標記，點按就能隨時回顧追問歷史——兩者在<a href="../conversations/#share">分享頁面</a>上也都能直接點開查看。
           </p>
           <p>
             在主對話輸入框裡，上一個問題只有一位成員回答時，下一個問題預設交給他（<b>接下來由 Claude 回答 · 改問全隊</b>）；有多位成員回答時，直接問「剛才的 <code>LOGIN_TIMEOUT</code> 是什麼原因？」且只有 QA 提過該錯誤碼（或測試名稱、檔名、引句），Relay 也會自動選到 QA。想交給全隊，在送出前按<b>改問全隊</b>：草稿會保留，上方會寫<b>這題會重新組隊</b>。
@@ -603,9 +594,9 @@
             <p>想在第一次對話時找文件，可按迴紋針前的<b>常用 App</b>（四個方格的圖示）。若 <b>Google Drive</b> 無法勾選，按<a href="../tools/#common-apps">管理 App 連線</a>，在<b>文件與筆記</b>找到 <b>Google Drive</b>，展開 Drive 列，保留預設的搜尋與讀取用途，再按<b>用 Google 登入</b>。如果看到<b>設定 Google 登入</b>，請先依照<a href="../tools/#google-oauth-setup">Google OAuth 設定步驟</a>完成登錄。在<b>選擇成員以啟用工具</b>勾選成員後，返回草稿並勾選 <b>Google Drive</b>，就可以請它依檔名找文件。若要寫入 Google 文件，請在 Drive 列找到已連結的 Google 帳號，按<b>開啟文件新增與編輯</b>。請已選好的成員起草一份文件，核對帳號、標題和內文，再按<b>建立文件</b>或<b>捨棄</b>。<a href="../tools/#google-drive">設定 Google 文件編輯</a></p>
             <p>若要使用 <b>Microsoft Teams</b>，請在<b>團隊通訊</b>展開 Teams，依提示安裝 PowerShell 7，再用工作或學校帳號登入。讀取頻道訊息所需的 <code>ChannelMessage.Read.All</code> 權限必須由管理員同意；如果租用戶已授予 Microsoft Graph PowerShell 這項權限，就能沿用。選擇可讀取頻道的成員。若要發文，請另行開啟發送權限，並在 Relay 確認每一則草稿。<a href="../tools/#microsoft-teams">設定 Microsoft Teams</a></p>
             <p>若要使用 Slack，請在<b>團隊通訊 → Slack</b>開啟 Claude 或 Codex 的連結，回到 Relay 即可驗證該帳號，也可以按<b>重新檢查連線</b>。若要透過 Relay 發文，可開啟<b>從 Relay 傳送訊息</b>，再勾選<b>可提議傳送訊息的成員</b>。這些訊息會等你在 Relay 聊天按<b>確認寄出</b>。透過代管連接器發文的權限則由 Claude 或 Codex 管理。<a href="../tools/#common-apps">連結 Slack</a></p>
-            <p>在<b>郵件與行事曆</b>展開<b>郵件</b>，從<b>選擇郵件服務</b>選 <b>Gmail</b>、<b>iCloud 郵件</b>、<b>Outlook</b>或<b>其他信箱</b>。若要連結行事曆，請展開<b>行事曆</b>，在<b>選擇行事曆服務</b>中選 <b>Google Calendar</b>、<b>iCloud 行事曆</b>、<b>Outlook</b> 或<b>其他（CalDAV）</b>，即可看到所選服務的設定。若選 Gmail 或 Google Calendar，按<b>用 Google 登入</b>。若看到<b>設定 Google 登入</b>，請先在此設定共用的用戶端。各列的<b>選擇成員以啟用工具</b>可選擇使用的成員。每個 Google 或 Microsoft 帳號在<b>已連結的信箱</b>或<b>已連結的行事曆</b>各顯示一次，可在該處單獨移除一個信箱或行事曆。若要解除該帳號所有服務的連結，請到<b>設定 → App 連線 → 登入設定（OAuth 2.0）</b>，在 Google 或 Microsoft 下找到該電子郵件地址。<a href="../tools/#accounts">管理信箱與行事曆帳號</a></p>
-            <p>若想用本機筆記，在<b>設定 → App 連線</b>的 <b>Obsidian</b> 按<b>選擇筆記庫</b>，之後可按<b>加入筆記庫</b>繼續加入。獲得授權的成員可存取所有已連結的筆記庫。請它把聊天中的一項決議整理成 Markdown 筆記，並指定要存入哪個筆記庫。檢閱筆記庫的完整路徑、庫內的筆記路徑與提議的內文，然後按<b>建立筆記</b>或<b>捨棄</b>。</p>
-            <p>若想請成員查看拉取請求，請在<b>設定 → App 連線</b>的<b>開發與瀏覽</b>中連結 <b>GitHub</b>。若看到<b>安裝 GitHub CLI</b>，請按下按鈕，等畫面出現登入選項。分享對話和 GitHub 自動任務也使用同一個 GitHub CLI 帳號。<a href="../tools/#github">管理或登出該帳號</a></p>
+            <p>在<b>郵件與行事曆</b>展開<b>郵件</b>，從<b>選擇郵件服務</b>選 <b>Gmail</b>、<b>iCloud 郵件</b>、<b>Outlook</b>或<b>其他信箱</b>。若要連結行事曆，請展開<b>行事曆</b>，在<b>選擇行事曆服務</b>中選 <b>Google Calendar</b>、<b>iCloud 行事曆</b>、<b>Outlook</b> 或<b>其他（CalDAV）</b>，即可看到所選服務的設定。若選 Gmail 或 Google Calendar，按<b>用 Google 登入</b>。若看到<b>設定 Google 登入</b>，請先在此設定共用的用戶端。各列的<b>選擇成員以啟用工具</b>可選擇使用的成員。每個 Google 或 Microsoft 帳號在<b>已連結的信箱</b>或<b>已連結的行事曆</b>各顯示一次，可在該處單獨移除一個信箱或行事曆。若要解除該帳號所有服務的連結，請到<b>設定 → 工具 → 登入設定（OAuth 2.0）</b>，在 Google 或 Microsoft 下找到該電子郵件地址。<a href="../tools/#accounts">管理信箱與行事曆帳號</a></p>
+            <p>若想用本機筆記，在<b>設定 → 工具</b>的 <b>Obsidian</b> 按<b>選擇筆記庫</b>，之後可按<b>加入筆記庫</b>繼續加入。獲得授權的成員可存取所有已連結的筆記庫。請它把聊天中的一項決議整理成 Markdown 筆記，並指定要存入哪個筆記庫。檢閱筆記庫的完整路徑、庫內的筆記路徑與提議的內文，然後按<b>建立筆記</b>或<b>捨棄</b>。</p>
+            <p>若想請成員查看拉取請求，請在<b>設定 → 工具</b>的<b>開發與瀏覽</b>中連結 <b>GitHub</b>。若看到<b>安裝 GitHub CLI</b>，請按下按鈕，等畫面出現登入選項。分享對話和 GitHub 自動任務也使用同一個 GitHub CLI 帳號。<a href="../tools/#github">管理或登出該帳號</a></p>
           </section>
 
           <section id="question-usage" aria-labelledby="question-usage-title">
@@ -630,22 +621,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="技術細節">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>對話的每個細節（附加檔案、回覆即時顯示、審閱的時機與費用）都在 GitHub 上的使用者說明裡：</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#3-開始對話新對話與範本">開始對話</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#4-對話">對話</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#追問一位成員">追問一位成員</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#用--挑技能">用 / 挑技能</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#問題用量明細">問題用量明細</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#首席成員審閱">首席成員審閱</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#重點閱讀">重點閱讀</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#語音輸入">語音輸入</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="頁面">
           <a href="../agents/" rel="prev"><span>上一頁</span><b>加入成員</b></a>

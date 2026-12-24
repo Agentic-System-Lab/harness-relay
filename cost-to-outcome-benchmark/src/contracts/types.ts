@@ -13,10 +13,10 @@
  *      routing-profile/1, LeadDigest, StaffingSuggestion.
  */
 
-import type { Provider } from '../../../src/shared/types.ts';
+import type { BuiltinProvider } from '../../../src/shared/types.ts';
 import type { DecimalString } from './decimal.ts';
 
-export type HarnessProvider = Provider;
+export type HarnessProvider = BuiltinProvider;
 
 export type Track = 'P' | 'H' | 'T';
 export type PublicTrack = 'P' | 'H';

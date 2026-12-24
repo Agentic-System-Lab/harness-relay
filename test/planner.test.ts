@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   PROVIDERS,
   currentPlan,
+  effortsFor,
+  isEffortAllowed,
   planSavable,
+  resolveRunEffort,
   type AccountUsage,
   type AgentConfig,
   type ChatMessage,
@@ -26,6 +29,7 @@ import {
   parsePlanReply,
   planFollowsTeam,
   plannerContext,
+  PlanUnavailableError,
   fromTemplate,
   leadReply,
   withoutNulls,
@@ -49,7 +53,7 @@ import {
 import { builtinPresets } from '../src/server/presets';
 import { REVIEWER_BRIEFING, REVIEW_SCHEMA } from '../src/server/reviewer';
 import { GROUP_SCHEMA } from '../src/server/grouping';
-import { ROLE_GUIDES } from '../src/server/roleGuides';
+import { MODEL_GUIDES, ROLE_GUIDES } from '../src/server/roleGuides';
 
 const catalog: ProviderModels[] = [
   {
@@ -67,7 +71,7 @@ describe("the lead agent's briefings", () => {
   it('name the kinds of agents the chat holds, the open-source ones too', () => {
     for (const briefing of [PLANNER_BRIEFING, REVISER_BRIEFING, REVIEWER_BRIEFING, TEMPLATE_BRIEFING]) {
       expect(briefing).toContain(
-        '(Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi)',
+        '(Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi)',
       );
     }
   });
@@ -314,7 +318,7 @@ describe('lead agent reply', () => {
     expect(prompt).toContain('How do I bake bread?');
     // Each model with the efforts it takes (its own list, else the CLI's), and the defaults.
     expect(prompt).toContain(
-      '- claude (Claude Code)\n  Models: opus (efforts low/medium/high; guide: Claude), haiku (efforts low; guide: Claude)\n  Default model opus',
+      '- claude (Claude Code)\n  Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)\n  Default model opus',
     );
     expect(prompt).not.toContain('- grok');
     const catalog = /<templates>\n(.*?)\n<\/templates>/s.exec(prompt)![1]!;
@@ -334,29 +338,73 @@ describe('lead agent reply', () => {
     };
     const guide = (f: keyof typeof ROLE_GUIDES, edits = true) =>
       `- ${ROLE_GUIDES[f].label} (${ROLE_GUIDES[f].about}): ${ROLE_GUIDES[f].text(edits)}`;
-    // Claude Code runs Claude, Codex lists no models here: GPT, its own.
+    const modelNote = (id: keyof typeof MODEL_GUIDES, edits = true) => {
+      const mg = MODEL_GUIDES[id];
+      return mg.mode === 'replace'
+        ? `- ${mg.label}${mg.about ? ` (${mg.about})` : ''}: ${mg.text(edits)}`
+        : `  - ${ROLE_GUIDES[mg.family].label} > ${mg.label}: ${mg.text(edits)}`;
+    };
+    // Claude Code runs Claude (Opus + Haiku extended notes), Codex lists no models here: GPT, its own.
     for (const prompt of [buildPlannerPrompt('q', settings, ctx), buildRevisePrompt('add a tester', draft, settings, ctx)]) {
-      expect(prompt).toContain(`${guide('claude')}\n${guide('gpt')}\n`);
-      expect(prompt).toContain('Models: opus (efforts low/medium/high; guide: Claude), haiku (efforts low; guide: Claude)');
+      expect(prompt).toContain(`${guide('claude')}\n${modelNote('claude-opus')}\n${modelNote('claude-haiku')}\n${guide('gpt')}\n`);
+      expect(prompt).toContain('Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)');
+      expect(prompt).toContain('a specific model note ("Family > Model") overrides or narrows its family guide wherever they differ');
       expect(prompt).toContain('- codex (Codex)\n  Its own models (not listed): guide: GPT');
       expect(prompt).toContain(' Write it for its model as the guides below say.');
+      expect(prompt).not.toContain('Claude > Fable');
       for (const f of ['gemini', 'grok', 'muse', 'composer', 'open'] as const) expect(prompt).not.toContain(ROLE_GUIDES[f].about);
     }
     // Read-only: the guides ask for no edits.
     const readOnly = buildPlannerPrompt('q', { ...settings, permission: 'read-only' }, ctx);
     expect(readOnly).toContain(guide('claude', false));
     expect(readOnly).not.toContain('Ask for the action itself');
-    // A model on the user's own server is open weights, and so marked; a default the CLI does not list is marked too.
-    const local: PlannerContext = {
+    // Dedicated open-weight model (Qwen3-Coder) replaces generic Open-weight fallback; unknown endpoint model gets Open-weight fallback.
+    const localStandalone: PlannerContext = {
       ...ctx,
       catalog: [
         { ...catalog[0]!, defaultModel: 'opus[1m]', models: [...catalog[0]!.models, { id: 'homelab/qwen3-coder', endpoint: 'homelab' }] },
       ],
     };
-    const prompt = buildPlannerPrompt('q', settings, local);
-    expect(prompt).toContain(guide('open'));
-    expect(prompt).toContain('homelab/qwen3-coder (efforts low/medium/high; guide: Open-weight)');
-    expect(prompt).toContain('Default model opus[1m] (guide: Claude)');
+    const standalonePrompt = buildPlannerPrompt('q', settings, localStandalone);
+    expect(standalonePrompt).toContain(modelNote('open-qwen-coder'));
+    expect(standalonePrompt).not.toContain(ROLE_GUIDES.open.about);
+    expect(standalonePrompt).toContain('homelab/qwen3-coder (efforts low/medium/high; guide: Qwen3-Coder)');
+    expect(standalonePrompt).toContain('Default model opus[1m] (guide: Claude > Opus)');
+    const localFallback: PlannerContext = {
+      ...ctx,
+      catalog: [{ ...catalog[0]!, models: [...catalog[0]!.models, { id: 'homelab/my-finetune', endpoint: 'homelab' }] }],
+    };
+    const fallbackPrompt = buildPlannerPrompt('q', settings, localFallback);
+    expect(fallbackPrompt).toContain(guide('open'));
+    expect(fallbackPrompt).toContain('homelab/my-finetune (efforts low/medium/high; guide: Open-weight)');
+    // Staffing-filtered models: quota-exhausted models hidden from agentsForLead do not emit their model-specific guides,
+    // and an exhausted staffing snapshot with zero available CLIs emits no guides at all.
+    const exhaustedOpus: PlannerContext = {
+      ...ctx,
+      available: ['claude'],
+      accounts: { claude: [''] },
+      catalog: [catalog[0]!],
+      staffing: {
+        now: 1_000,
+        usage: [
+          {
+            provider: 'claude',
+            account: '',
+            limits: [{ scope: 'opus', usedPercent: 100, resetsAt: 9_000 }],
+            checkedAt: 1_000,
+          },
+        ],
+      },
+    };
+    const filteredPrompt = buildPlannerPrompt('q', settings, exhaustedOpus);
+    expect(filteredPrompt).toContain('Models: haiku (efforts low; guide: Claude > Haiku)');
+    expect(filteredPrompt).toContain(modelNote('claude-haiku'));
+    expect(filteredPrompt).not.toContain('Claude > Opus');
+    const noneEligible: PlannerContext = {
+      ...exhaustedOpus,
+      available: [],
+    };
+    expect(buildPlannerPrompt('q', settings, noneEligible)).not.toContain('How to write a role for the model');
     // No family known (Copilot listed no models): no guides and no marks, and the roles are asked for without them.
     const unknown: PlannerContext = {
       ...ctx,
@@ -1271,7 +1319,6 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       claude: '',
       codex: 'Codex: run tests',
       grok: '',
-      cursor: '',
       antigravity: '',
       copilot: '',
       muse: '',
@@ -1366,11 +1413,21 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       rich,
       { current },
     );
-    // The account's default effort comes before a model's own (inheritedEffort()): only it is said.
+    // When the account's default effort is unsupported by a model (fable takes low/high/max, not medium),
+    // the model runs at its own default effort (high); when supported, only the account's default is said.
     expect(prompt).toContain(
-      "  Models: fable (Fable; always its family's newest; efforts low/high/max; guide: Claude), haiku (efforts low/medium; guide: Claude)",
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude > Fable), haiku (efforts low/medium; guide: Claude > Haiku)",
     );
     expect(prompt).toContain('  Default model fable, effort medium');
+    const supported = buildPlannerPrompt(
+      'Fix the login bug',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'edit', cwd: '/w' },
+      { ...rich, catalog: [{ ...rich.catalog![0]!, defaultEffort: 'low' }] },
+      { current },
+    );
+    expect(supported).toContain(
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; guide: Claude > Fable), haiku (efforts low/medium; guide: Claude > Haiku)",
+    );
     // With none, each model's own (Muse Code with its catalog: each model's top effort).
     const own = buildPlannerPrompt(
       'Fix the login bug',
@@ -1379,7 +1436,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       { current },
     );
     expect(own).toContain(
-      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude), haiku (efforts low/medium; guide: Claude)",
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude > Fable), haiku (efforts low/medium; guide: Claude > Haiku)",
     );
     expect(own).toContain('  Default model fable\n');
     // An endpoint model that does not offer the account's effort runs at its own (inheritedEffort()).
@@ -1425,7 +1482,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       },
       { current },
     );
-    expect(work).toContain('  Models: sonnet (efforts low; guide: Claude)');
+    expect(work).toContain('  Models: sonnet (efforts low; guide: Claude > Sonnet)');
     expect(work).toContain('  Default model sonnet, effort low');
     expect(work).not.toContain('Default model fable');
     expect(prompt).toContain('  Built-in tools: Bash, WebSearch');
@@ -1599,7 +1656,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
     expect(prompt).toContain(
       "  Its plan's included usage is used up: it runs on paid credits, billed for each turn. Prefer other coding agents when they fit the role as well.",
     );
-    expect(prompt).toContain('Models: gpt-6.2 (guide: GPT), gpt-6.1-spark (guide: GPT)');
+    expect(prompt).toContain('Models: gpt-6.2 (guide: GPT > GPT-6), gpt-6.1-spark (guide: GPT > GPT-6)');
     // Only a model's own limit is paid past: that model is marked.
     const scoped = await plannerContext(
       src({ provider: 'codex', account: '', checkedAt: now, limits: [{ ...spark, paidPast: true }], payer: 'additionalUsage' }),
@@ -1607,7 +1664,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       50,
     );
     const marked = buildPlannerPrompt('q', settings, scoped);
-    expect(marked).toContain('Models: gpt-6.2 (guide: GPT), gpt-6.1-spark (plan limit reached; guide: GPT)');
+    expect(marked).toContain('Models: gpt-6.2 (guide: GPT > GPT-6), gpt-6.1-spark (plan limit reached; guide: GPT > GPT-6)');
     expect(marked).toContain('Models marked "plan limit reached" run on paid additional usage, billed for each turn.');
     expect(marked).not.toContain("Its plan's included usage is used up");
     // Nothing used up, or nothing paying: no note.
@@ -1699,7 +1756,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
     expect(listed).toContain(
       'Models marked "plan limit reached" run on paid usage credits (extra usage), billed for each turn (the default model too).',
     );
-    expect(listed).toContain('Models: gpt-6.2 (plan limit reached; guide: GPT), gpt-6.1-spark (guide: GPT)');
+    expect(listed).toContain('Models: gpt-6.2 (plan limit reached; guide: GPT > GPT-6), gpt-6.1-spark (guide: GPT > GPT-6)');
     // A default the CLI does not list: only the default is billed, and no model is marked.
     const unlisted = prompt('gpt-6.3', { limits: [own('gpt-6.3')] });
     expect(unlisted).toContain(
@@ -1871,7 +1928,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       checkedAt: now,
       limits,
     });
-    const statuses = (['claude', 'codex', 'grok', 'cursor'] as const).map((provider) => ({
+    const statuses = (['claude', 'codex', 'grok', 'antigravity'] as const).map((provider) => ({
       provider,
       installed: true,
       bin: provider,
@@ -1888,7 +1945,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       usage('claude', '', [{ usedPercent: 100, span: 'week', resetsAt: now + 60_000 }]),
       usage('claude', 'work', [{ usedPercent: 100, scope: 'Opus' }]),
       usage('codex', '', [{ usedPercent: 100, resetsAt: now - 1000 }]),
-      { ...usage('cursor', '', []), problem: 'cliMissing' as const },
+      { ...usage('antigravity', '', []), problem: 'cliMissing' as const },
     ];
     const native = vi.fn(async () => ({ skills: [], mcpServers: [] }));
     const checked = await plannerContext(
@@ -1971,7 +2028,6 @@ describe("what the lead knows of each coding agent's tools and models", () => {
           claude: '',
           codex: '',
           grok: '',
-          cursor: '',
           antigravity: '',
           copilot: '',
           muse: '',
@@ -2030,7 +2086,6 @@ describe("what the lead knows of each coding agent's tools and models", () => {
           claude: '',
           codex: '',
           grok: '',
-          cursor: '',
           antigravity: '',
           copilot: '',
           muse: '',
@@ -2285,6 +2340,22 @@ describe('a template the lead agent writes', () => {
     expect(prompt).toContain('<templates>');
     expect(prompt).toContain('"name": "Claude"');
     expect(prompt).toContain('Every member must end up with a role.');
+    expect(prompt).toContain('Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)');
+    expect(prompt).toContain(`  - Claude > Opus: ${MODEL_GUIDES['claude-opus'].text(true)}`);
+    expect(prompt).toContain('a specific model note ("Family > Model") overrides or narrows its family guide wherever they differ');
+    const localTemplatePrompt = buildTemplatePrompt(
+      'local coder',
+      fresh,
+      {
+        ...ctx,
+        available: ['opencode'],
+        catalog: [{ provider: 'opencode', models: [{ id: 'homelab/qwen3-coder', endpoint: 'homelab' }], efforts: [], source: 'cli' }],
+      },
+      true,
+    );
+    expect(localTemplatePrompt).toContain('homelab/qwen3-coder (guide: Qwen3-Coder)');
+    expect(localTemplatePrompt).toContain(`- Qwen3-Coder (Alibaba): ${MODEL_GUIDES['open-qwen-coder'].text(true)}`);
+    expect(localTemplatePrompt).not.toContain(ROLE_GUIDES.open.about);
     expect(buildTemplatePrompt('x', { ...fresh, name: 'Mine' }, ctx, false)).not.toContain('only a starting point');
     expect((TEMPLATE_SCHEMA as { required: string[] }).required).toEqual([
       'name',
@@ -2322,5 +2393,160 @@ describe('a template the lead agent writes', () => {
       description: 'd'.repeat(2000),
       agents: fresh.agents,
     });
+  });
+
+  it('filters sandbox-refused providers below full access and drops unsupported efforts including empty-effort models', async () => {
+    const sources: PlannerSources = {
+      statuses: async () => [
+        {
+          provider: 'opencode',
+          installed: true,
+          bin: 'opencode',
+          auth: { loggedIn: true },
+          usingStoredApiKey: false,
+          accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+        },
+        {
+          provider: 'openhands',
+          installed: true,
+          bin: 'openhands',
+          auth: { loggedIn: true },
+          usingStoredApiKey: false,
+          accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+        },
+        {
+          provider: 'pi',
+          installed: true,
+          bin: 'pi',
+          auth: { loggedIn: true },
+          usingStoredApiKey: false,
+          accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+        },
+      ],
+      refusedBelowFullAccess: async () => ['opencode', 'openhands'],
+      catalog: async () => [
+        { provider: 'opencode', models: [{ id: 'homelab/qwen', endpoint: 'homelab', efforts: [] }], efforts: [], source: 'cli' },
+        {
+          provider: 'openhands',
+          models: [{ id: 'homelab/qwen', endpoint: 'homelab', efforts: ['none', 'low', 'medium', 'high'] }],
+          efforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+          source: 'cli',
+        },
+        {
+          provider: 'pi',
+          models: [
+            { id: 'homelab/qwen', endpoint: 'homelab', efforts: ['off', 'minimal', 'low', 'medium', 'high'] },
+            { id: 'openai/o3-mini', efforts: ['low', 'medium', 'high'] },
+          ],
+          efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+          source: 'cli',
+        },
+      ],
+      presets: () => [],
+      library: () => {
+        throw new Error('no library');
+      },
+      native: async () => ({ skills: [], mcpServers: [] }),
+    };
+
+    const readOnlyCtx = await plannerContext(sources, undefined, 100, [], 'read-only');
+    expect(readOnlyCtx.available).toEqual(['pi']);
+    expect(readOnlyCtx.refusedBelowFullAccess).toEqual(['opencode', 'openhands']);
+
+    const editCtx = await plannerContext(sources, undefined, 100, [], 'edit');
+    expect(editCtx.available).toEqual(['pi']);
+
+    const fullCtx = await plannerContext(sources, undefined, 100, [], 'full');
+    expect(fullCtx.available).toEqual(['opencode', 'openhands', 'pi']);
+    expect(fullCtx.refusedBelowFullAccess).toEqual(['opencode', 'openhands']);
+
+    // Keeping a current team with OpenCode in read-only is refused; fallback moves it to Pi and drops xhigh.
+    const current = {
+      agents: [{ id: 'a1', name: 'Analyst', provider: 'opencode' as const, role: 'Check repo', model: 'homelab/qwen', effort: 'xhigh' }],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 8 },
+    };
+    expect(() => decidePlan({ choice: 'keep', reason: 'fits' }, readOnlyCtx, { provider: 'pi' }, current, 'read-only')).toThrow();
+    const fb = fallbackPlan(readOnlyCtx, { provider: 'pi' }, 'failed', current, 'read-only');
+    expect(fb.agents[0]!.provider).toBe('pi');
+    expect(fb.agents[0]!.effort).toBeUndefined();
+
+    // Even if the lead outputs xhigh on Pi's endpoint model or high on an empty-effort model, fitAgents drops it.
+    const fittedPi = fitAgents(
+      [
+        { id: '1', name: 'Analyst', provider: 'pi', role: 'r', model: 'homelab/qwen', effort: 'xhigh' },
+        { id: '2', name: 'Helper', provider: 'pi', role: 'r', model: 'homelab/qwen', effort: 'high' },
+        { id: '3', name: 'Mini', provider: 'pi', role: 'r', model: 'openai/o3-mini', effort: 'xhigh' },
+      ],
+      readOnlyCtx,
+      { provider: 'pi' },
+      undefined,
+      false,
+      'read-only',
+    );
+    expect(fittedPi[0]!.effort).toBeUndefined();
+    expect(fittedPi[1]!.effort).toBe('high');
+    expect(fittedPi[2]!.effort).toBeUndefined();
+
+    // Empty-effort model (`efforts: []`) drops any effort in full access too.
+    const fittedOc = fitAgents(
+      [{ id: '1', name: 'Coder', provider: 'opencode', role: 'r', model: 'homelab/qwen', effort: 'high' }],
+      fullCtx,
+      { provider: 'pi' },
+      undefined,
+      false,
+      'full',
+    );
+    expect(fittedOc[0]!.provider).toBe('opencode');
+    expect(fittedOc[0]!.effort).toBeUndefined();
+
+    // Full-access prompt notes that refused providers cannot be given a narrower member permission,
+    // and keeps their models visible (never falsely claiming the default model is unavailable).
+    const fullPrompt = buildPlannerPrompt('Audit', { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'full', cwd: '/w' }, fullCtx);
+    expect(fullPrompt).toContain('Requires full access on this computer');
+    expect(fullPrompt).toContain('homelab/qwen');
+    expect(fullPrompt).not.toContain('The default model is unavailable.');
+
+    // With staffing in full access, refused-below-full providers still expose their models and default model to the lead.
+    const staffedFullCtx = {
+      ...fullCtx,
+      catalog: fullCtx.catalog.map((pm) => ({ ...pm, defaultModel: 'homelab/qwen' })),
+      staffing: {
+        usage: [],
+        now: Date.now(),
+        backends: { configured: ['homelab'], deletedEndpoints: [] },
+      },
+    };
+    const staffedFullPrompt = buildPlannerPrompt(
+      'Audit',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'full', cwd: '/w' },
+      staffedFullCtx,
+    );
+    expect(staffedFullPrompt).toContain('homelab/qwen');
+    expect(staffedFullPrompt).not.toContain('The default model is unavailable.');
+
+    // When !ctx.staffing and NO non-refused provider exists, fitAgents rejects instead of leaking a refused provider.
+    const onlyRefusedCtx = {
+      ...readOnlyCtx,
+      available: [],
+      refusedBelowFullAccess: ['opencode' as const],
+    };
+    expect(() =>
+      fitAgents(
+        [{ id: '1', name: 'Analyst', provider: 'opencode', role: 'r' }],
+        onlyRefusedCtx,
+        { provider: 'opencode' },
+        undefined,
+        false,
+        'read-only',
+      ),
+    ).toThrow(PlanUnavailableError);
+
+    // Unlisted API model on Pi (when Pi's catalog is loaded) caps efforts to off..high (piModelsJson has no thinkingLevelMap).
+    const piCatalog = readOnlyCtx.catalog.find((c) => c.provider === 'pi')!;
+    expect(effortsFor(piCatalog, 'xai/grok-future')).toEqual(['off', 'minimal', 'low', 'medium', 'high']);
+    expect(isEffortAllowed(piCatalog, 'xai/grok-future', 'xhigh', 'pi')).toBe(false);
+    expect(isEffortAllowed(piCatalog, 'xai/grok-future', 'high', 'pi')).toBe(true);
+    expect(resolveRunEffort(piCatalog, 'xai/grok-future', 'xhigh', undefined, 'pi')).toBeUndefined();
+    expect(resolveRunEffort(piCatalog, 'xai/grok-future', 'high', undefined, 'pi')).toBe('high');
   });
 });

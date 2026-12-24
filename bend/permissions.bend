@@ -102,7 +102,8 @@ def is_user_message_for_approval(origin: MessageOrigin) -> Bool:
 
 # What the Approve-for-me reviewer reads as the user's own words (`userWords()` in approvalReview.ts): each message
 # by its origin, and the goal of the project the conversation is in, which only the user writes
-# (`PUT /api/groups/:id/task`: `Proj.may_write_project_goal`). A lead-written opening stays a message of
+# (`PUT /api/groups/:id/task` or explicit user-approved `POST /api/groups/:id/task/adjustments/apply`:
+# `Proj.may_write_project_goal`). A lead-written opening stays a message of
 # `OriginSuggested{}`, never the user's, whatever the project's goal says.
 type ApprovalWords is Data:
   WordsMessage{origin: MessageOrigin}
@@ -132,10 +133,10 @@ type ApprovalOutcome is Data:
 
 def review_after_flags(is_unattended: Bool, reviewer_approved: Bool) -> ApprovalOutcome:
   match is_unattended reviewer_approved:
-    case _ True{}:
-      AutoApproved{}
-    case True{} False{}:
+    case True{} _:
       RefuseUnattended{}
+    case False{} True{}:
+      AutoApproved{}
     case False{} False{}:
       AskUser{}
 
@@ -319,6 +320,32 @@ def normalize_planned_member_permission(conv_perm: Permission, proposed: MemberP
     case Full{} _:
       InheritConv{}
 
+# Mirrors `normalizeAutoTeamMemberPermission()` in src/shared/types.ts: Auto Team designs under
+# `Full{}` always let all planned members inherit `Full{}` (avoiding unexpected read-only approval prompts);
+# below `Full{}` it delegates to `normalize_planned_member_permission`.
+def normalize_auto_team_member_permission(conv_perm: Permission, proposed: MemberPerm) -> MemberPerm:
+  match conv_perm proposed:
+    case Full{} _:
+      InheritConv{}
+    case ReadOnly{} _:
+      InheritConv{}
+    case Edit{} CapPerm{ReadOnly{}}:
+      CapPerm{ReadOnly{}}
+    case Edit{} _:
+      InheritConv{}
+
+# Mirrors `memberPermissionOnConvChange()` in src/shared/types.ts: transitioning a conversation
+# from below `Full{}` into `Full{}` clears existing member caps so every member becomes `Full{}`;
+# staying in `Full{}` (or any other transition) preserves manual per-member caps.
+def member_permission_on_conv_change(prev_conv: Permission, next_conv: Permission, member_perm: MemberPerm) -> MemberPerm:
+  match prev_conv next_conv member_perm:
+    case ReadOnly{} Full{} _:
+      InheritConv{}
+    case Edit{} Full{} _:
+      InheritConv{}
+    case _ _ m:
+      m
+
 # Pure file-reading shell command auto-allow gate (`allowReadOnlyCommand()` in src/server/readOnlyCommand.ts).
 # Never auto-allows sandbox escalations (`outside_sandbox`), network checks (`network`),
 # non-POSIX / Windows shells (`posix_non_win = False{}`), non-read-only commands (`is_read_only = False{}`),
@@ -342,4 +369,233 @@ def allow_read_only_command(
           False{}
     case _ _ _ _:
       False{}
+
+# Unattended & forced read-only turn permission clamp (`effectiveTurnPermission()` in src/shared/types.ts):
+# - When `forced_read_only == True{}`, ALWAYS returns `ReadOnly{}` regardless of conversation permission
+#   (even after switching to `Full{}` clears per-member caps).
+# - An unattended/autonomous run NEVER executes with unsandboxed `Full{}` access; `Full{}` degrades to
+#   `Edit{}` (or `ReadOnly{}` when edit mode is refused in the conversation's folder).
+def effective_turn_permission(
+  member_perm: Permission,
+  unattended: Bool,
+  edit_allowed: Bool,
+  forced_read_only: Bool
+) -> Permission:
+  match member_perm unattended edit_allowed forced_read_only:
+    case _ _ _ True{}:
+      ReadOnly{}
+    case Full{} True{} True{} False{}:
+      Edit{}
+    case Full{} True{} False{} False{}:
+      ReadOnly{}
+    case ReadOnly{} _ _ False{}:
+      ReadOnly{}
+    case Edit{} _ _ False{}:
+      Edit{}
+    case Full{} False{} _ False{}:
+      Full{}
+
+def unattended_turn_permission(member_perm: Permission, unattended: Bool, edit_allowed: Bool) -> Permission:
+  effective_turn_permission(member_perm, unattended, edit_allowed, False{})
+
+# Autonomous budget predicate (`isAutonomousBudgetRun()` in src/shared/types.ts / `Orchestrator.isAutonomousRun()`):
+# ANY autonomous run (schedules, `refuseApprovals` / `autoExplore`, `autoFix`, background job wakes,
+# or teammate `!byUser` cross-thread project wakes) is bounded by the rolling-24h autonomous budget safety net.
+def is_autonomous_budget_run(
+  autonomous: Bool,
+  unattended: Bool,
+  refuse_approvals: Bool,
+  auto_fix: Bool,
+  project_wake: Bool
+) -> Bool:
+  Bool.or(autonomous, Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, project_wake))))
+
+# Unattended permission/approval hardening predicate (`isUnattendedRun()` in src/shared/types.ts /
+# `Orchestrator.isUnattendedRun()`): schedules (`unattended`), approval-refusing background runs
+# (`refuse_approvals`, including `autoExplore` and unattended jobs), `auto_fix`, and non-project
+# autonomous runs (`autonomous && !project_wake`, e.g. background job wakes) are ALWAYS enforced as
+# unattended (never unsandboxed Full, never Approve-for-me, never always-allow bypass).
+# Interactive teammate cross-thread project wakes (`project_wake == True{}` with no `unattended`,
+# `refuse_approvals`, or `auto_fix` provenance) are already privilege-gated by `wake_permission_allowed`
+# and budget-bounded by `is_autonomous_budget_run`, so they keep the project's configured permission.
+def is_unattended_run(
+  autonomous: Bool,
+  unattended: Bool,
+  refuse_approvals: Bool,
+  auto_fix: Bool,
+  project_wake: Bool
+) -> Bool:
+  Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, Bool.and(autonomous, Bool.not(project_wake)))))
+
+# Whether conversation-wide `conv.allowRules` may auto-approve a request (`allowRuleApplies()` in src/shared/types.ts):
+# NEVER applies during unattended turns (`unattended == True{}`) OR forced read-only turns
+# (`forced_read_only == True{}`), even if the member inherits conv rules.
+def allow_rule_applies(unattended: Bool, forced_read_only: Bool, conv_perm: Permission, member_perm: MemberPerm) -> Bool:
+  match unattended forced_read_only:
+    case True{} _:
+      False{}
+    case False{} True{}:
+      False{}
+    case False{} False{}:
+      member_inherits_conv_allow_rules(conv_perm, member_perm)
+
+# Gateway tool call decision (`gatewayDecision()` in src/server/gateway.ts):
+# `GwSend` -> `GwOutbox`; `GwRead` -> `GwRun`; `GwAct` -> `GwRun` ONLY when `Full{}` AND attended
+# (`unattended == False{}`), otherwise `GwAsk` when `can_ask` else `GwRefuse`.
+type GatewayTierPerm is Data:
+  GwRead{}
+  GwAct{}
+  GwSend{}
+
+type GatewayOutcome is Data:
+  GwRun{}
+  GwAsk{}
+  GwRefuse{}
+  GwOutbox{}
+
+def is_gateway_run(o: GatewayOutcome) -> Bool:
+  match o:
+    case GwRun{}:
+      True{}
+    case _:
+      False{}
+
+def gateway_decision(tier: GatewayTierPerm, perm: Permission, can_ask: Bool, unattended: Bool) -> GatewayOutcome:
+  match tier:
+    case GwSend{}:
+      GwOutbox{}
+    case GwRead{}:
+      GwRun{}
+    case GwAct{}:
+      match perm can_ask unattended:
+        case Full{} _ False{}:
+          GwRun{}
+        case _ True{} _:
+          GwAsk{}
+        case _ False{} _:
+          GwRefuse{}
+
+# Whether turn hooks, end-of-run team checks, or share pre-checks run unsandboxed (`commandPlace()` /
+# `turnHooksOf()` / `finishChecks()` / `checkBeforeShare()` in src/server/orchestrator.ts):
+# only when the clamped effective turn permission is `Full{}` (never in an unattended run).
+def check_runs_unsandboxed(perm: Permission, unattended: Bool, edit_allowed: Bool) -> Bool:
+  perm_eq(unattended_turn_permission(perm, unattended, edit_allowed), Full{})
+
+# Whether a coding-agent provider may be assigned/kept by Auto Team or the planner (`plannerContext()`,
+# `providerRefusedAtPermission()`, `memberAvailable()`, `fitAgents()` in src/server/planner.ts and
+# `Orchestrator.designTeam()` in src/server/orchestrator.ts):
+# - A provider refused below full access on this computer (`refused_below_full == True{}`, e.g. OpenCode
+#   on Linux, OpenHands on macOS without its terminal switch, or any open agent on native Windows / when
+#   Harness Relay's own sandbox cannot start) is allowed ONLY when the effective turn permission is `Full{}`.
+# - Unattended runs (scheduled automations, auto-fixes, background wakes) degrade `Full{}` below full
+#   access, so a refused-below-full provider is NEVER allowed in an unattended run.
+# - Narrowing a member to `ReadOnly{}` or `Edit{}` (or forced read-only) NEVER allows a refused provider.
+def planner_provider_allowed(
+  conv_perm: Permission,
+  member_perm: MemberPerm,
+  unattended: Bool,
+  edit_allowed: Bool,
+  forced_read_only: Bool,
+  refused_below_full: Bool
+) -> Bool:
+  match refused_below_full:
+    case False{}:
+      True{}
+    case True{}:
+      perm_eq(
+        effective_turn_permission(effective_member_permission(conv_perm, member_perm), unattended, edit_allowed, forced_read_only),
+        Full{}
+      )
+
+# Outcome of resolving a turn's reasoning effort (`resolveRunEffort()` in src/shared/types.ts):
+# - `EffNone{}`: no effort sent (the CLI/model runs at its own default)
+# - `EffRequested{}`: the chosen effort (member's explicit effort, else account default) is sent
+# - `EffFallback{}`: a known-allowed fallback (`endpointEffort` or the model's allowed `defaultEffort`) is sent
+type EffortOutcome is Data:
+  EffNone{}
+  EffRequested{}
+  EffFallback{}
+
+def is_effort_requested(o: EffortOutcome) -> Bool:
+  match o:
+    case EffRequested{}:
+      True{}
+    case _:
+      False{}
+
+# Resolves the reasoning effort sent for a turn across all 12 CLIs (`resolveRunEffort()` in src/shared/types.ts):
+# - `has_chosen`: whether either `memberEffort` or `defaultEffort` is non-empty
+# - `efforts_known`: whether `knownModelEfforts()` knows the model's effort set
+#   (catalog model, open-agent custom endpoint via `OPEN_ENDPOINT_EFFORTS`, or non-empty provider list)
+# - `chosen_allowed`: whether `chosen` is in that known effort set
+# - `has_allowed_fallback`: whether an endpoint fallback (`endpointEffort`) or allowed model `defaultEffort` exists
+def resolve_run_effort(
+  has_chosen: Bool,
+  efforts_known: Bool,
+  chosen_allowed: Bool,
+  has_allowed_fallback: Bool
+) -> EffortOutcome:
+  match has_chosen:
+    case False{}:
+      EffNone{}
+    case True{}:
+      match efforts_known chosen_allowed:
+        case False{} _:
+          EffRequested{}
+        case True{} True{}:
+          EffRequested{}
+        case True{} False{}:
+          match has_allowed_fallback:
+            case True{}:
+              EffFallback{}
+            case False{}:
+              EffNone{}
+
+# Antigravity terminal sandbox activation (`antigravitySandboxEnabled()` in src/server/agents/antigravity.ts):
+# - Full access NEVER enables `--sandbox`.
+# - Below full access, `--sandbox` is active ONLY when the CLI version meets `ANTIGRAVITY_SANDBOX_MIN_VERSION`,
+#   the host OS sandbox primitive probe (`antigravitySandboxAvailable()`) succeeded, AND every protected path and
+#   working directory is safely representable in `agy`'s rule syntax (`paths_safe` / `antigravitySandboxPathsSafe()`),
+#   failing closed so an unavailable host or unrepresentable path falls back to unsandboxed approvals.
+def antigravity_sandbox_active(perm: Permission, version_ok: Bool, host_available: Bool, paths_safe: Bool) -> Bool:
+  match perm:
+    case Full{}:
+      False{}
+    case _:
+      Bool.and(version_ok, Bool.and(host_available, paths_safe))
+
+# Whether an Antigravity shell command is auto-allowed without asking the user (`antigravityPermissionDecision()`):
+# - Full access always allows.
+# - Below full access, a command requesting `BypassSandbox: true` is NEVER auto-allowed.
+# - In Edit mode with the sandbox active, sandboxed commands auto-run except publish/push (`is_publish`).
+# - In ReadOnly mode or when the sandbox is inactive, only verified read-only commands (`read_only_ok`) run.
+def antigravity_cmd_auto_allow(
+  perm: Permission,
+  sandbox_active: Bool,
+  bypass_sandbox: Bool,
+  is_publish: Bool,
+  read_only_ok: Bool
+) -> Bool:
+  match perm:
+    case Full{}:
+      True{}
+    case Edit{}:
+      match sandbox_active bypass_sandbox:
+        case _ True{}:
+          False{}
+        case True{} False{}:
+          Bool.not(is_publish)
+        case False{} False{}:
+          read_only_ok
+    case ReadOnly{}:
+      match bypass_sandbox:
+        case True{}:
+          False{}
+        case False{}:
+          read_only_ok
+
+# Whether an Antigravity command approval card must mark `outsideSandbox: true` (`antigravityApprovalRequest()`):
+# true whenever the terminal sandbox is not active OR the call explicitly requests `BypassSandbox: true`.
+def antigravity_cmd_outside_sandbox(sandbox_active: Bool, bypass_sandbox: Bool) -> Bool:
+  Bool.or(Bool.not(sandbox_active), bypass_sandbox)
 

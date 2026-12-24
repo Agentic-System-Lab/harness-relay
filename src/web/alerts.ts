@@ -59,7 +59,8 @@ export function parseAlertPrefs(value: string | null | undefined): BrowserAlertP
   } catch {
     /* defaults */
   }
-  const flag = (k: keyof BrowserAlertPrefs) => (typeof raw[k] === 'boolean' ? (raw[k] as boolean) : DEFAULT_ALERT_PREFS[k]);
+  const flag = (k: 'notify' | 'sound' | 'done' | 'needs'): boolean =>
+    typeof raw[k] === 'boolean' ? (raw[k] as boolean) : DEFAULT_ALERT_PREFS[k];
   return { notify: flag('notify'), sound: flag('sound'), done: flag('done'), needs: flag('needs') };
 }
 

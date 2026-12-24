@@ -1277,11 +1277,23 @@ describe('after the session starts', () => {
     ]);
   });
 
-  it('leaves the effort alone when none is given, when the model has none, or when it is already set', async () => {
+  it('leaves the effort alone when none is given, when the model has none, when not advertised, or when it is already set', async () => {
     for (const [effort, extra] of [
       [undefined, [{ id: 'effort', category: 'thought_level', currentValue: 'low' }]],
       ['high', []],
       ['high', [{ id: 'effort', category: 'thought_level', currentValue: 'high' }]],
+      [
+        'xhigh',
+        [
+          {
+            id: 'effort',
+            category: 'thought_level',
+            currentValue: 'low',
+            options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
+          },
+        ],
+      ],
+      ['high', [{ id: 'effort', category: 'thought_level', currentValue: 'low', options: [] }]],
     ] as const) {
       const ctx = unwatched(context(effort ? { effort } : {}));
       const conn = fakeConn(() => ({}));

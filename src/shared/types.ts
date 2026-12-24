@@ -1,6 +1,11 @@
 // Types shared by the server and the web client.
 
-export type Provider = 'claude' | 'codex' | 'grok' | 'cursor' | 'antigravity' | 'copilot' | 'muse' | OpenProvider;
+export type BuiltinProvider = 'claude' | 'codex' | 'grok' | 'antigravity' | 'copilot' | 'muse' | OpenProvider;
+
+/** A user-connected custom ACP-compatible harness (`acp:<slug>`). */
+export type CustomAcpProvider = `acp:${string}`;
+
+export type Provider = BuiltinProvider | CustomAcpProvider;
 
 /**
  * The open-source coding agents ("open agents"): they use the model backends set up in Settings
@@ -10,10 +15,37 @@ export type Provider = 'claude' | 'codex' | 'grok' | 'cursor' | 'antigravity' | 
 export type OpenProvider = 'opencode' | 'goose' | 'cline' | 'openhands' | 'pi';
 export const OPEN_PROVIDERS: OpenProvider[] = ['opencode', 'goose', 'cline', 'openhands', 'pi'];
 
-export const PROVIDERS: Provider[] = ['claude', 'codex', 'grok', 'cursor', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
+export const PROVIDERS: BuiltinProvider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
+
+/** Valid slug for a user-added custom ACP harness (lowercase ASCII letters, digits, hyphens; 2–40 chars). */
+export const CUSTOM_ACP_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+
+export const CUSTOM_ACP_LIMITS = {
+  maxHarnesses: 20,
+  maxNameLength: 60,
+  maxBinLength: 512,
+  maxArgs: 32,
+  maxArgLength: 256,
+} as const;
+
+export function isBuiltinProvider(p: string): p is BuiltinProvider {
+  return (PROVIDERS as readonly string[]).includes(p);
+}
+
+export function isCustomAcpProvider(p: string): p is CustomAcpProvider {
+  return p.startsWith('acp:') && CUSTOM_ACP_ID_RE.test(p.slice(4));
+}
+
+export function customAcpSlug(p: CustomAcpProvider): string {
+  return p.slice(4);
+}
+
+export function customAcpProvider(id: string): CustomAcpProvider {
+  return `acp:${id}`;
+}
 
 export function isOpenProvider(p: Provider): p is OpenProvider {
-  return (OPEN_PROVIDERS as Provider[]).includes(p);
+  return (OPEN_PROVIDERS as readonly string[]).includes(p);
 }
 
 /**
@@ -47,13 +79,39 @@ export const ENDPOINT_CLI: Record<EndpointCli, { path: string; efforts: string[]
 };
 
 /**
- * The effort a run of Claude Code, Codex or Grok on an endpoint sends: the one given when its
+ * The effort a run of Claude Code, Codex, Grok or Copilot on an endpoint sends: the one given when its
  * endpoint models offer it, else the CLI's `fallbackEffort` when one was given, else none.
  */
 export function endpointEffort(p: EndpointCli, effort: string | undefined): string | undefined {
   const e = effort?.trim();
   if (!e) return undefined;
   return ENDPOINT_CLI[p].efforts.includes(e) ? e : ENDPOINT_CLI[p].fallbackEffort;
+}
+
+/**
+ * Reasoning efforts each open agent's models on a custom endpoint offer (`discoverOpenModels()`):
+ * - OpenCode & Goose: none (OpenCode has no variants for endpoints; Goose's custom endpoints offer only `off`).
+ * - Cline & OpenHands: up to `high` (OpenAI-compatible servers do not accept `xhigh`).
+ * - Pi: `off` through `high` (`piModelsJson()` writes custom models without a `thinkingLevelMap`, so Pi's
+ *   `get_available_thinking_levels` returns `['off', 'minimal', 'low', 'medium', 'high']` and rejects `xhigh`/`max`).
+ */
+export const OPEN_ENDPOINT_EFFORTS: Record<OpenProvider, readonly string[]> = {
+  opencode: [],
+  goose: [],
+  cline: ['none', 'low', 'medium', 'high'],
+  openhands: ['none', 'low', 'medium', 'high'],
+  pi: ['off', 'minimal', 'low', 'medium', 'high'],
+};
+
+/**
+ * CLIs that run on the user's own endpoints but do not apply an endpoint model's context window
+ * (Cline does not compact over ACP; docs/open-agents.md, "Context windows"). Used by the UI to warn
+ * when picking an endpoint model for one of them.
+ */
+export const ENDPOINT_CONTEXT_IGNORED: readonly Provider[] = ['cline'];
+
+export function endpointContextIgnored(p: Provider): boolean {
+  return ENDPOINT_CONTEXT_IGNORED.includes(p);
 }
 
 /** The error `code` (with a 404) for a working directory that does not exist; resend with `createCwd: true` to create it. */
@@ -106,11 +164,10 @@ export const GH_SIGNED_OUT = 'gh-signed-out';
 /** The oldest GitHub CLI that shares work with: `gh gist delete --yes` came in 2.66.0. */
 export const GH_MIN_VERSION = '2.66.0';
 
-export const PROVIDER_LABEL: Record<Provider, string> = {
+export const PROVIDER_LABEL: Record<BuiltinProvider, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   grok: 'Grok',
-  cursor: 'Cursor',
   antigravity: 'Antigravity',
   copilot: 'Copilot',
   muse: 'Muse Code',
@@ -120,6 +177,22 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   openhands: 'OpenHands',
   pi: 'Pi',
 };
+
+/** Display name for any provider: built-in CLI label, or the custom ACP harness's saved name (falling back to its slug). */
+export function providerLabel(p: Provider, custom?: readonly { id: string; name: string }[] | readonly ProviderStatus[]): string {
+  if (isBuiltinProvider(p)) return PROVIDER_LABEL[p];
+  if (isCustomAcpProvider(p)) {
+    const slug = customAcpSlug(p);
+    if (custom) {
+      for (const item of custom) {
+        if ('provider' in item && item.provider === p && item.customAcp?.name) return item.customAcp.name;
+        if ('id' in item && item.id === slug) return item.name;
+      }
+    }
+    return slug;
+  }
+  return p;
+}
 
 /** UI languages. The server localizes its messages from the `X-Relay-Lang` request header. */
 export type Lang = 'zh-TW' | 'en';
@@ -159,6 +232,97 @@ export function effectiveMemberPermission(convPermission: Permission, memberPerm
 }
 
 /**
+ * Effective file-system permission for a turn once unattended status and turn-level forced read-only
+ * are applied:
+ * - When `forcedReadOnly` is true (e.g., silent read-only drafts/passes even on a `'full'` conversation
+ *   whose per-member caps were cleared on switch to `'full'`), ALWAYS enforces `'read-only'`.
+ * - An unattended/autonomous run NEVER runs with unsandboxed `'full'` access; `'full'` is capped to
+ *   `'edit'` (or `'read-only'` when edit mode is refused in the conversation's folder).
+ * Mirrors `unattended_turn_permission` in `bend/permissions.bend`.
+ */
+export function effectiveTurnPermission(
+  memberPermission: Permission,
+  unattended: boolean,
+  editAllowed = true,
+  forcedReadOnly = false,
+): Permission {
+  if (forcedReadOnly) return 'read-only';
+  if (!unattended || memberPermission !== 'full') return memberPermission;
+  return editAllowed ? 'edit' : 'read-only';
+}
+
+/**
+ * Whether a run counts as autonomous for rolling-24h budget safety-net enforcement and autonomous spend
+ * attribution (`messages.autonomous`): TRUE for schedules (`unattended`), approval-refusing background
+ * runs (`refuseApprovals`, e.g. `autoExplore` and automation job wakes), automatic check fixes (`autoFix`),
+ * background job wakes, and teammate `!byUser` cross-thread project wakes (`projectWake`).
+ * Mirrors `is_autonomous_budget_run` in `bend/permissions.bend`.
+ */
+export function isAutonomousBudgetRun(run: {
+  autonomous?: boolean;
+  unattended?: string | boolean;
+  refuseApprovals?: boolean;
+  autoFix?: number | boolean;
+  projectWake?: boolean;
+}): boolean {
+  return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix || run.projectWake);
+}
+
+/**
+ * Whether a run is enforced as unattended (clamping `'full'` to `'edit'`/`'read-only'`, disabling
+ * Approve-for-me, ignoring `conv.allowRules`, sandboxing hooks/checks, gating gateway `act` and browser
+ * hosts, and stamping unattended provenance on outgoing project messages):
+ * - ALWAYS TRUE for schedules (`unattended`), approval-refusing background runs (`refuseApprovals`,
+ *   including `autoExplore` and automation job wakes), automatic check fixes (`autoFix`), and non-project
+ *   autonomous runs (`autonomous && !projectWake`, e.g. background job wakes).
+ * - FALSE for interactive teammate cross-thread project wakes (`projectWake === true` with no unattended,
+ *   refuseApprovals, or autoFix flag), which are already privilege-gated by `wakePermissionCeiling`
+ *   (so lower-privilege or unattended senders can never wake a `'full'` thread) and budget-bounded by
+ *   `isAutonomousBudgetRun()`.
+ * Mirrors `is_unattended_run` in `bend/permissions.bend`.
+ */
+export function isUnattendedRun(run: {
+  autonomous?: boolean;
+  unattended?: string | boolean;
+  refuseApprovals?: boolean;
+  autoFix?: number | boolean;
+  projectWake?: boolean;
+}): boolean {
+  return Boolean(run.unattended || run.refuseApprovals || run.autoFix || (run.autonomous && !run.projectWake));
+}
+
+/**
+ * Whether a user-approved project plan/adjustment opening (`openPlannedChat()`) must run unattended:
+ * - FALSE whenever started explicitly by the user (`byUser === true`, e.g. Start now).
+ * - Otherwise TRUE whenever any upstream dependency settled via an unattended run (`anyDepUnattended === true`),
+ *   persisted durably on `task_openings` across multi-dependency fan-in and server restarts.
+ * Mirrors `project_opening_unattended` in `bend/projects.bend`.
+ */
+export function projectOpeningUnattended(byUser: boolean, anyDepUnattended: boolean): boolean {
+  return !byUser && anyDepUnattended;
+}
+
+/**
+ * Whether conversation-wide `conv.allowRules` ("always allow in this conversation") may auto-approve
+ * a request during a turn.
+ * - NEVER applies during unattended turns (`unattended === true`), so pre-existing
+ *   interactive always-allow rules cannot silently bypass unattended refusal or human-in-the-loop ask.
+ * - NEVER applies during a turn with `forcedReadOnly === true`, so conversation-wide edit/full allow
+ *   rules cannot bypass a turn-level forced read-only pass (even after member caps were cleared).
+ * - Otherwise follows `memberInheritsConvAllowRules()` (capped members never inherit conv rules).
+ * Mirrors `allow_rule_applies` in `bend/permissions.bend`.
+ */
+export function allowRuleApplies(
+  convPermission: Permission,
+  memberPermission: Permission | undefined,
+  unattended: boolean,
+  forcedReadOnly = false,
+): boolean {
+  if (unattended || forcedReadOnly) return false;
+  return memberInheritsConvAllowRules(convPermission, memberPermission);
+}
+
+/**
  * Effective approval policy for a member's turn: `"auto"` ("Approve for me") only applies when
  * the member's effective permission is `'edit'`; otherwise it degrades via `approvalsOf()`.
  */
@@ -192,6 +356,52 @@ export function normalizePlannedMemberPermission(convPermission: Permission, pro
   if (!proposed) return undefined;
   const eff = effectiveMemberPermission(convPermission, proposed);
   return eff === convPermission ? undefined : eff;
+}
+
+/**
+ * Normalize an optional per-member permission for an Auto Team design (`decidePlan`, `templateDecision`):
+ * when the conversation runs with `full` access, all auto-planned members inherit `full` (no automatic
+ * stricter caps that would trigger repeated approval prompts); the user may still manually cap a single
+ * member afterward. Below `full`, delegates to `normalizePlannedMemberPermission()`.
+ * Mirrors `normalize_auto_team_member_permission` in `bend/permissions.bend`.
+ */
+export function normalizeAutoTeamMemberPermission(convPermission: Permission, proposed?: Permission): Permission | undefined {
+  if (convPermission === 'full') return undefined;
+  return normalizePlannedMemberPermission(convPermission, proposed);
+}
+
+/**
+ * Resolve a member's stored permission cap when the conversation's file permission changes from
+ * `prevConvPermission` to `nextConvPermission`: transitioning into `full` clears existing member caps
+ * so every member becomes `full` (the user can still manually cap a specific member afterward); all
+ * other transitions leave the stored cap intact.
+ * Mirrors `member_permission_on_conv_change` in `bend/permissions.bend`.
+ */
+export function memberPermissionOnConvChange(
+  prevConvPermission: Permission,
+  nextConvPermission: Permission,
+  memberPermission?: Permission,
+): Permission | undefined {
+  if (nextConvPermission === 'full' && prevConvPermission !== 'full') return undefined;
+  return memberPermission;
+}
+
+/** Apply `memberPermissionOnConvChange()` across a team's agents when the conversation's permission changes. */
+export function applyConvPermissionToAgents(
+  prevConvPermission: Permission,
+  nextConvPermission: Permission,
+  agents: AgentConfig[],
+): AgentConfig[] {
+  if (nextConvPermission !== 'full' || prevConvPermission === 'full') return agents;
+  let changed = false;
+  const next = agents.map((a) => {
+    const perm = memberPermissionOnConvChange(prevConvPermission, nextConvPermission, a.permission);
+    if (perm === a.permission) return a;
+    changed = true;
+    const { permission: _old, ...rest } = a;
+    return perm ? { ...rest, permission: perm } : rest;
+  });
+  return changed ? next : agents;
 }
 
 /**
@@ -271,6 +481,13 @@ export interface AgentConfig {
    * Absent means inherit the conversation's permission.
    */
   permission?: Permission;
+  /**
+   * For a project requirements-clarification (`taskRole: 'discovery'`) chat's default lead member:
+   * `true` means this member automatically follows `settings.lead` (provider, model, effort, account)
+   * when the user switches the lead member in Settings; `false` means the user explicitly customized
+   * this chat's member in Team settings and pinned it.
+   */
+  followsLead?: boolean;
 }
 
 // --- A member's own limits: what one turn (or session) of its CLI may spend --------------------
@@ -307,12 +524,17 @@ export const AGENT_LIMITS: Partial<Record<Provider, AgentLimitSpec>> = {
   opencode: { key: 'steps', min: 1, max: 10_000, integer: true },
 };
 
-/** Soft spending limit on cumulative USD cost and/or total tokens (input + output). */
+/** Soft spending limit on cumulative USD cost, total tokens (input + output), and/or unmetered turns. */
 export interface BudgetLimit {
   /** Maximum cumulative cost in US dollars (soft cap checked before each turn/retry/run). */
   maxCostUsd?: number;
   /** Maximum cumulative total tokens (input + output, soft cap checked before each turn/retry/run). */
   maxTokens?: number;
+  /**
+   * Maximum number of unmetered agent replies (reporting neither USD cost nor tokens, e.g. custom
+   * endpoints / local Ollama adapters that omit usage) before stopping fail-closed.
+   */
+  maxUnmeteredTurns?: number;
 }
 
 /** Bounds for a soft budget limit (`validateBudget()`). */
@@ -321,12 +543,14 @@ export const BUDGET_LIMITS = {
   maxCostUsd: 100_000,
   minTokens: 1_000,
   maxTokens: 10_000_000_000,
+  minUnmeteredTurns: 1,
+  maxUnmeteredTurns: 10_000,
 } as const;
 
 export type BudgetScope = 'conversation' | 'project' | 'schedule';
-export type BudgetMetric = 'costUsd' | 'tokens';
+export type BudgetMetric = 'costUsd' | 'tokens' | 'unmeteredTurns';
 
-/** Cumulative recorded usage for one scope, plus USD coverage counts across agent replies. */
+/** Cumulative recorded usage for one scope, plus USD/token metering coverage counts across agent replies. */
 export interface BudgetUsage {
   costUsd: number;
   totalTokens: number;
@@ -334,6 +558,8 @@ export interface BudgetUsage {
   costReportedReplies: number;
   /** Agent replies that did not report a USD cost (e.g., Cursor, Muse, or custom endpoints). */
   costUnreportedReplies: number;
+  /** Agent replies that reported neither a positive USD cost nor positive input/output tokens. */
+  unmeteredReplies?: number;
 }
 
 /** Which scope and limit was reached or exceeded. */
@@ -350,6 +576,8 @@ export interface BudgetStatus {
   limit: BudgetLimit;
   usage: BudgetUsage;
   exceeded?: BudgetCheckHit;
+  /** True when this status represents the rolling-24h autonomous safety net rather than an explicit user cap. */
+  safetyNet?: true;
 }
 
 /** Whether `v` is a value `spec` takes. */
@@ -383,7 +611,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
  * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
- * Settings → Advanced → Tool library has them on and the member may edit files), `meeting` (local meeting
+ * Settings → Tools → Tool library has them on and the member may edit files), `meeting` (local meeting
  * notes transcript tool), and `preview` (read-only observation of this conversation's app preview).
  */
 export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview';
@@ -597,7 +825,7 @@ export function agentHasTool(agent: Pick<AgentConfig, 'tools'>, key: string, def
 }
 
 /** The shared memory has a part for everyone and a part for each CLI's agents. */
-export type MemoryScope = 'all' | Provider;
+export type MemoryScope = 'all' | BuiltinProvider;
 export const MEMORY_SCOPES: MemoryScope[] = ['all', ...PROVIDERS];
 
 /** MCP server names: they become part of tool names (`mcp__<name>__…`) and config keys. */
@@ -633,6 +861,11 @@ export interface McpServerView {
    */
   providers: Provider[];
   /**
+   * On-demand mode: kept in the tool library with no default CLIs so it costs zero tokens on unrelated
+   * chats, and the lead agent may attach it per member when a task matches.
+   */
+  onDemand?: boolean;
+  /**
    * An HTTP server's own sign-in (MCP's authorization, OAuth), once it signed in: `signed-in` (since
    * `signedInAt`), or `reauth`, its sign-in no longer works (`error`: why): sign in again. Never a token.
    */
@@ -656,6 +889,8 @@ export interface McpServerUpdate {
   headers?: { name: string; value?: string }[];
   /** Absent: every CLI. */
   providers?: Provider[];
+  /** When true (and providers is empty), the lead agent may attach this server on demand per task. */
+  onDemand?: boolean;
   /** When renaming: the server's current name (its stored values carry over). */
   previousName?: string;
 }
@@ -667,6 +902,8 @@ export interface SkillView {
   description: string;
   /** As for MCP servers: the CLIs whose agents get it by default. */
   providers: Provider[];
+  /** When true (and providers is empty), the lead agent may attach this skill on demand per task. */
+  onDemand?: boolean;
   /** Why agents cannot use it right now (no SKILL.md, a name another skill has). */
   problem?: string;
 }
@@ -810,7 +1047,9 @@ export interface ToolLibraryView {
   mcpServers: McpServerView[];
   skills: SkillView[];
   /** Harness Relay's own tool groups and the CLIs whose agents get each (none at first). */
-  relayTools: { group: RelayToolGroup; providers: Provider[] }[];
+  relayTools: { group: RelayToolGroup; providers: Provider[]; onDemand?: boolean }[];
+  /** Catalog recommendation item IDs the user explicitly disabled (hidden from Auto Team proposals). */
+  disabledRecommendations?: string[];
   /**
    * Whether this server can give agents its own tools: it needs a Node.js to run the gateway's MCP
    * server with (the desktop app's runtime is not one).
@@ -833,13 +1072,207 @@ export interface ToolLibraryView {
 
 export interface ToolLibraryUpdate {
   /** The whole list, replacing the current one. A folder of skills adds each skill in it. */
-  skills?: { path: string; providers?: Provider[] }[];
+  skills?: { path: string; providers?: Provider[]; onDemand?: boolean }[];
   /** The CLIs whose agents get each of Harness Relay's tool groups named. */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
+  /** On-demand flag for Harness Relay's own tool groups (true = lead agent may attach per task). */
+  relayToolsOnDemand?: Partial<Record<RelayToolGroup, boolean>>;
   /** The parts to change. */
   memory?: Partial<Record<MemoryScope, string>>;
   /** The browser the browser tools start: its executable, a full path to a file; empty for none (found by itself). */
   browser?: string;
+}
+
+// --- Recommended scenario tool kits & dynamic recommendations -----------------------------------
+
+export type ScenarioKitId =
+  | 'engineering'
+  | 'product-design'
+  | 'marketing-research'
+  | 'deep-research'
+  | 'data-analytics'
+  | 'finance-legal'
+  | 'investing-research'
+  | 'client-ops'
+  | 'hr-recruiting'
+  | 'game-dev'
+  | 'hardware-design'
+  | 'cybersecurity';
+
+export type RecommendedToolKind = 'skill' | 'mcp' | 'relay' | 'cli';
+export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';
+export type RecommendedApplyMode = 'on-demand' | 'always';
+export type RecommendedToolStatus =
+  'not-applied' | 'on-demand' | 'always' | 'needs-signin' | 'needs-connection' | 'installed' | 'not-installed' | 'disabled';
+export type RecommendedCliSandbox = 'sandbox-ok' | 'device-or-daemon';
+
+export interface RecommendedSkillSource {
+  repo: string;
+  path: string;
+  commit: string;
+  license: 'MIT' | 'Apache-2.0';
+}
+
+/** Bundled offline zero-dependency Node.js 24 script template paired with a skill (saved as a pinned fixed command). */
+export interface RecommendedCommandTemplate {
+  /** Fixed command name saved in HandoffStore (e.g. 'reconcile-csv'). */
+  name: string;
+  /** Safe basename inside `<folder>/.relay-scripts/` ending in `.mjs`. */
+  fileName: string;
+  /** Exact fixed command line run in Harness Relay's own sandbox (`node .relay-scripts/<fileName>`). */
+  command: string;
+  /** Allowed network hosts — always empty for bundled offline script templates. */
+  hosts: string[];
+  /** Required secret names — always empty for bundled offline script templates. */
+  secrets: string[];
+}
+
+export interface RecommendedCommandTemplatePreview extends RecommendedCommandTemplate {
+  /** Human description shown when saved as a fixed command. */
+  description: string;
+  /** Full read-only offline `.mjs` script source code for inspection before saving. */
+  content: string;
+}
+
+export interface SaveRecommendedCommandRequest {
+  itemId: string;
+  folder: string;
+}
+
+export interface SaveRecommendedCommandResult {
+  command: FixedCommand;
+  scriptPath: string;
+  created: boolean;
+}
+
+export interface RecommendedToolView {
+  id: string;
+  kind: RecommendedToolKind;
+  /** Skill slug, MCP server slug, built-in relay group name, or official CLI slug. */
+  slug: string;
+  kits: ScenarioKitId[];
+  auth: RecommendedToolAuth;
+  /** Official vendor/maintainer name for remote HTTPS MCP servers or official CLIs. */
+  officialBy?: string;
+  /** Endpoint URL for remote HTTPS MCP servers. */
+  url?: string;
+  /** Official APP_SERVERS key for OAuth MCP servers. */
+  app?: keyof typeof import('./apps').APP_SERVERS;
+  /** Public read-only MCP server (no mutation tools). */
+  readOnly?: true;
+  /** Upstream open-source provenance when adapted from a permissively-licensed repo; omitted for first-party skills. */
+  source?: RecommendedSkillSource;
+  /** Optional bundled offline pinned fixed-command template paired with a skill (never materialized automatically). */
+  commandTemplate?: RecommendedCommandTemplate;
+  /** Built-in relay tool group name when kind === 'relay'. */
+  group?: RelayToolGroup;
+  /** Executable name probed via findOnPath() when kind === 'cli'. */
+  binary?: string;
+  /** Official HTTPS installation/docs link when kind === 'cli'. */
+  docsUrl?: string;
+  /** Read-only official install command hint shown to the user when kind === 'cli' (never auto-executed). */
+  installHint?: string;
+  /** Sandbox execution compatibility note when kind === 'cli'. */
+  sandboxNote?: RecommendedCliSandbox;
+  /** Whether Harness Relay supports one-click isolated install for this CLI on this system. */
+  cliCanInstall?: boolean;
+  /** Whether this CLI is installed in Harness Relay's private clis/ folder (eligible for one-click remove). */
+  cliManaged?: boolean;
+  /** Pinned official version installed by Harness Relay's one-click installer when available. */
+  cliVersion?: string;
+  /** Live status in this installation. */
+  status: RecommendedToolStatus;
+  /** Saved MCP server name when applied (used for inline sign-in / management). */
+  serverName?: string;
+  /** Saved skill folder path when materialized & applied. */
+  skillPath?: string;
+  /** Whether the underlying relay app connection (or browser binary) is ready right now. */
+  connected?: boolean;
+}
+
+export interface ScenarioKitView {
+  id: ScenarioKitId;
+  useCases: string[];
+  items: string[];
+}
+
+export interface RecommendationsView {
+  kits: ScenarioKitView[];
+  items: RecommendedToolView[];
+  disabled: string[];
+}
+
+export interface RecommendationApplyRequest {
+  itemIds: string[];
+  mode: RecommendedApplyMode;
+  providers?: Provider[];
+}
+
+export interface RecommendationApplyResult {
+  library: ToolLibraryView;
+  recommendations: RecommendationsView;
+  applied: string[];
+  needsSignIn: string[];
+  needsConnection: string[];
+}
+
+export interface RecommendationDisableRequest {
+  itemId: string;
+  disabled: boolean;
+}
+
+export interface SkillPreview {
+  name: string;
+  content: string;
+  path?: string;
+  /** Matched catalog recommendation id (e.g. `skill:ledger-reconciliation`) when this skill comes from the curated catalog. */
+  itemId?: string;
+  /** True when a materialized recommended skill on disk differs from the bundled version. */
+  customized?: boolean;
+  /** True when this skill is registered in the Tool Library and its SKILL.md is a writable regular file (no symlinks). */
+  editable?: boolean;
+  /** True when this registered skill matches a bundled recommended skill and has been customized, so it can be reset. */
+  canReset?: boolean;
+  /** Upstream provenance when adapted from a permissively-licensed repo; omitted for first-party or custom local skills. */
+  source?: RecommendedSkillSource;
+  /** Optional bundled offline pinned fixed-command template paired with this skill (inspectable & saveable on click). */
+  commandTemplate?: RecommendedCommandTemplatePreview;
+}
+
+export interface SkillContentUpdateRequest {
+  path: string;
+  content: string;
+}
+
+export interface SkillContentUpdateResult {
+  preview: SkillPreview;
+  library: ToolLibraryView;
+}
+
+/** An on-demand tool library item that the lead agent attached to specific planned members. */
+export interface PlanAttachedTool {
+  /** Human-readable name (e.g. `skill:contract-redline`, `mcp:context7`, `relay:browser`). */
+  name: string;
+  kind: RecommendedToolKind;
+  members: string[];
+}
+
+/** A catalog tool not yet in the tool library that the lead agent suggests applying for this task. */
+export interface PlanRecommendedTool {
+  id: string;
+  kind: RecommendedToolKind;
+  slug: string;
+  members: string[];
+  reason: string;
+  auth: RecommendedToolAuth;
+  /** Official vendor name for remote MCP servers. */
+  officialBy?: string;
+  /** Endpoint URL for remote MCP servers. */
+  url?: string;
+  /** Set once applied from this plan card. */
+  appliedAt?: number;
+  /** Set when skipped or dismissed on this plan card. */
+  skipped?: boolean;
 }
 
 // --- Long-term memory: notes the agents keep across conversations ----------------------------
@@ -1007,14 +1440,13 @@ export type NativePart = (typeof NATIVE_PARTS)[number];
  * Claude Code lists its
  * built-in tools.
  */
-export const NATIVE_OFF_SUPPORT: Record<Provider, readonly NativePart[]> = {
+export const NATIVE_OFF_SUPPORT: Record<BuiltinProvider, readonly NativePart[]> = {
   // Claude Code: `subagents` denies its `Agent` tool (every subagent, built-in ones too).
   claude: ['skills', 'mcp', 'tools', 'instructions', 'memory', 'hooks', 'agents', 'plugins', 'subagents'],
   // Codex: `subagents` is `agents.enabled=false` with both multi-agent features off.
   codex: ['skills', 'mcp', 'instructions', 'memory', 'hooks', 'plugins', 'subagents'],
   // Grok: `subagents` is `GROK_SUBAGENTS=0`.
   grok: ['skills', 'mcp', 'memory', 'hooks', 'subagents'],
-  cursor: [],
   antigravity: [],
   copilot: ['skills', 'mcp', 'memory', 'hooks', 'plugins'],
   // Muse Code: its MCP servers and hooks are its settings', and each run has settings of its own.
@@ -1038,6 +1470,7 @@ export const NATIVE_OFF_SUPPORT: Record<Provider, readonly NativePart[]> = {
 
 /** The parts in `parts` that `provider` can leave out, once each, in NATIVE_PARTS order. */
 export function nativeOffFor(provider: Provider, parts: readonly string[]): NativePart[] {
+  if (!isBuiltinProvider(provider)) return [];
   return NATIVE_PARTS.filter((p) => NATIVE_OFF_SUPPORT[provider].includes(p) && parts.includes(p));
 }
 
@@ -1069,12 +1502,11 @@ export const NATIVE_ON_PARTS = ['workflows', 'ultracode'] as const;
 export type NativeOnPart = (typeof NATIVE_ON_PARTS)[number];
 
 /** Which of them each CLI has a switch for. A CLI without one runs as its own default (docs/architecture.md). */
-export const NATIVE_ON_SUPPORT: Record<Provider, readonly NativeOnPart[]> = {
+export const NATIVE_ON_SUPPORT: Record<BuiltinProvider, readonly NativeOnPart[]> = {
   claude: ['workflows', 'ultracode'],
   codex: [],
   // Grok: its background workflows and deep research (`GROK_WORKFLOWS`, Grok 1.0.92's docs).
   grok: ['workflows'],
-  cursor: [],
   antigravity: [],
   copilot: [],
   muse: [],
@@ -1097,6 +1529,7 @@ export function runNativeOn(provider: Provider, permission: Permission, on: read
 
 /** The parts in `parts` that `provider` can turn on, once each, in NATIVE_ON_PARTS order; `ultracode` only with `workflows`. */
 export function nativeOnFor(provider: Provider, parts: readonly string[]): NativeOnPart[] {
+  if (!isBuiltinProvider(provider)) return [];
   const on = NATIVE_ON_PARTS.filter((p) => NATIVE_ON_SUPPORT[provider].includes(p) && parts.includes(p));
   return on.includes('workflows') ? on : on.filter((p) => p !== 'ultracode');
 }
@@ -1124,11 +1557,10 @@ export type NativeItemsOff = Partial<Record<NativeItemKind, string[]>>;
  * run's own settings). Grok, Cursor
  * and Antigravity have no such setting for a single run.
  */
-export const NATIVE_ITEM_SUPPORT: Record<Provider, readonly NativeItemKind[]> = {
+export const NATIVE_ITEM_SUPPORT: Record<BuiltinProvider, readonly NativeItemKind[]> = {
   claude: ['skills', 'mcp', 'mcpTools', 'tools', 'instructions', 'agents', 'plugins'],
   codex: ['skills', 'mcp', 'mcpTools', 'hooks', 'plugins'],
   grok: [],
-  cursor: [],
   antigravity: [],
   copilot: ['skills', 'mcp'],
   // Muse Code: an MCP server of its settings by name.
@@ -1169,7 +1601,7 @@ export const MAX_NATIVE_ITEM_ID = 4096;
  */
 export function nativeItemsFor(provider: Provider, items: unknown): NativeItemsOff {
   const out: NativeItemsOff = {};
-  if (!items || typeof items !== 'object' || Array.isArray(items)) return out;
+  if (!isBuiltinProvider(provider) || !items || typeof items !== 'object' || Array.isArray(items)) return out;
   for (const kind of NATIVE_ITEM_KINDS) {
     const list = (items as Record<string, unknown>)[kind];
     if (!NATIVE_ITEM_SUPPORT[provider].includes(kind) || !Array.isArray(list)) continue;
@@ -1768,7 +2200,19 @@ export interface AuthSessionView {
  * for `checks`): the chat needs the user until then (`ConversationSummary.handedBack`, the alert `handback`),
  * and nothing Harness Relay sends by itself starts it meanwhile (`relayMade()` in `src/shared/handBack.ts`).
  */
-export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-permission', 'task-review', 'budget'] as const;
+export const HAND_BACK_REASONS = [
+  'relay',
+  'job-wakes',
+  'checks',
+  'task-wakes',
+  'task-permission',
+  'task-reply-cycle',
+  'task-review',
+  'task-unshared',
+  'budget',
+  'health',
+  'idle',
+] as const;
 export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 
 /**
@@ -1903,8 +2347,9 @@ export interface SuggestionSettings {
   /** On by default (unless `RELAY_SUGGESTIONS=off`); off, no pass runs and nothing is read. */
   enabled: boolean;
   /**
-   * Explore each new suggestion at once, on Approve for me in a worktree of its own (read-only with no folder of
-   * its own: `Orchestrator.startExploration`), and tell the user when its reply is done. Off by default.
+   * Explore each new suggestion at once, in unattended mode (approvals refused, isolated worktree when a
+   * folder allows edits; read-only otherwise: `Orchestrator.startExploration`), and tell the user when its
+   * reply is done. Off by default.
    */
   autoExplore: boolean;
   /**
@@ -1975,14 +2420,26 @@ export const SUGGESTION_LIMITS = {
   kept: 300,
 } as const;
 
+/** Quiet hours for push notifications: defers non-urgent pushes until the window ends. */
+export interface QuietHours {
+  enabled: boolean;
+  /** Local hour (0–23) when quiet hours begin (inclusive). */
+  startHour: number;
+  /** Local hour (0–23) when quiet hours end (exclusive); may be smaller than `startHour` for overnight windows. */
+  endHour: number;
+  /** Optional IANA time zone (defaults to the server's local time zone). */
+  timeZone?: string;
+}
+
 /**
  * Which alerts a browser wants (Settings → Notifications): replies that ended (`done` and `error`),
- * what needs the user (`approval`, `confirm`, `answer`), and with a sound or without.
+ * what needs the user (`approval`, `confirm`, `answer`), with a sound or without, and optional quiet hours.
  */
 export interface AlertPrefs {
   done: boolean;
   needs: boolean;
   sound: boolean;
+  quietHours?: QuietHours;
 }
 
 /**
@@ -2521,7 +2978,8 @@ export function resolveLeadNative(
   leadNative: LeadNativeConfig | undefined,
   forcedOffAll = false,
 ): LeadNativeConfig {
-  if (forcedOffAll) return { nativeOff: [...NATIVE_OFF_SUPPORT[provider]], nativeItems: {}, nativeOn: [] };
+  if (forcedOffAll)
+    return { nativeOff: isBuiltinProvider(provider) ? [...NATIVE_OFF_SUPPORT[provider]] : [], nativeItems: {}, nativeOn: [] };
   const base = leadNative ?? accountNative;
   return {
     nativeOff: runNativeOff(provider, permission, base.nativeOff),
@@ -2584,6 +3042,10 @@ export interface TeamPlan {
   agents?: AgentConfig[];
   /** For a message sent with several skills: which member uses each, as the lead member said (`SkillUse`). */
   skills?: PlanSkill[];
+  /** On-demand library tools the lead agent attached to specific members for this task. */
+  attachedTools?: PlanAttachedTool[];
+  /** Unapplied catalog tools the lead agent suggests for this task (applied automatically on autoConfirm, or selectable before confirming). */
+  recommendedTools?: PlanRecommendedTool[];
   /** Set once the user saved a custom team as a template. */
   savedPresetId?: string;
   /**
@@ -3348,6 +3810,11 @@ export type MessagePart =
        * wherever the user approves it.
        */
       undone?: number;
+      /**
+       * A project task's review note (`task-review`): whether the task still had unshared worktree changes when it
+       * entered review, which approving without sharing leaves out of the project folder.
+       */
+      unshared?: boolean;
       /** A project task's review note the user approved: the replies before it were reviewed (`outstandingBlocks()`). */
       approved?: true;
     }
@@ -3477,7 +3944,7 @@ export type MessagePart =
       ended?: HandoverEnded;
     }
   /**
-   * A background job the turn started (`job_start`, Settings → Advanced → Tool library): its command, run apart
+   * A background job the turn started (`job_start`, Settings → Tools → Tool library): its command, run apart
    * from the turn by Harness Relay (`src/server/jobs.ts`), and where it stands. Updated as it runs and
    * once it ended; Stop on its card ends it. `woke`: what became of the team once it ended.
    */
@@ -4068,6 +4535,8 @@ export interface ChatMessage {
   scheduled?: boolean;
   /** The automation (`ConversationSchedule.id`) whose run produced this agent reply, for cumulative schedule budgets. */
   scheduleId?: string;
+  /** Whether this agent reply was produced by an autonomous/unattended run (used for rolling 24h autonomous budget attribution). */
+  autonomous?: true;
   /**
    * A lead-written opening sent by Relay for an exploration or project task. Approval review keeps
    * its contents separate from instructions the user personally gave (`buildApprovalPrompt()`).
@@ -4271,7 +4740,17 @@ export const WATCH_LIMITS = {
 export type ScheduleResult = 'sent' | 'queued' | 'missed' | 'skipped' | 'failed' | 'ran' | 'noted';
 
 /** Longest scheduled message, and the longest interval in hours; `maxGoal`: the longest goal a schedule tracks. */
-export const SCHEDULE_LIMITS = { maxText: 4000, maxHours: 168, maxGoal: 2000 };
+export const SCHEDULE_LIMITS = {
+  maxText: 4000,
+  maxHours: 168,
+  maxGoal: 2000,
+  /** Consecutive failed runs before the automation health gate automatically pauses the schedule. */
+  maxConsecutiveFailures: 5,
+  /** Consecutive unattended runs without human interaction (together with `idleHibernateDays`) before idle hibernation pauses the schedule. */
+  idleHibernateRuns: 14,
+  /** Minimum elapsed days since the user last interacted with the chat before idle hibernation triggers. */
+  idleHibernateDays: 7,
+};
 
 /** Where a tracked goal stands: still being worked on, reached, or held up by something only the user can settle. */
 export type ProgressStatus = 'working' | 'done' | 'blocked';
@@ -4408,6 +4887,10 @@ export interface ConversationSchedule {
   skills?: SkillUse[];
   /** Optional cumulative soft spending limit across all runs triggered by this automation. */
   budget?: BudgetLimit;
+  /** Consecutive failed runs since the last successful run or user reset (health gate). */
+  consecutiveFailures?: number;
+  /** Consecutive unattended runs since the user last spoke in this chat or updated the schedule (idle hibernation). */
+  idleRuns?: number;
 }
 
 /** A moment's wall-clock date and time in a time zone (`zonedParts()`). */
@@ -4495,6 +4978,9 @@ export interface RunResume {
   direct?: boolean;
   refuseApprovals?: boolean;
   unattended?: string;
+  autonomous?: boolean;
+  projectWake?: boolean;
+  forcedReadOnly?: boolean;
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
   autoFix?: number;
@@ -4545,8 +5031,10 @@ export interface DurableCheckpoint {
   resume?: RunResume;
   tracking?: TrackedRun;
   signalId?: string;
-  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), refusing approvals or not. */
-  answerNext?: { refuseApprovals: boolean };
+  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous/read-only flags. */
+  answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean };
+  /** Unattended provenance recorded at run end so dependency-released project openings inherit it across restarts. */
+  unattendedEnd?: { unattended: string; refuseApprovals?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
   autoFixNext?: { messageId: string; agentId: string; attempt: number };
   /**
@@ -4760,6 +5248,15 @@ export interface Conversation {
   /** An agent asked the user something and the team waits for the answer. */
   pause?: RunPause;
   /**
+   * A project task whose opening message waits for dependencies (`task_openings`), surfaced to `ChatView` so the user
+   * sees the planned prompt, can start or discard it explicitly, and is warned before overwriting it with a custom send.
+   */
+  heldOpening?: {
+    message: string;
+    waitsFor: string[];
+    error?: string;
+  };
+  /**
    * The user pressed Stop, and has not gone on since. The chat waits for them, as it does for an answer to an agent's
    * question: Harness Relay starts nothing here by itself (`userHolds()`), neither the messages that wait, an
    * automation's time, event or webhook call, a job's end, a turn put off until a usage limit reset, a retry, nor a
@@ -4771,6 +5268,8 @@ export interface Conversation {
   schedule?: ConversationSchedule;
   /** Optional cumulative soft spending limit for this conversation. */
   budget?: BudgetLimit;
+  /** Role of this conversation inside a project (`'discovery'` for a requirements clarification chat). */
+  taskRole?: TaskThreadRole;
   /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
   budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
@@ -4892,6 +5391,8 @@ export interface ConversationSummary {
   handBackReason?: HandBackReason;
   /** A project task waiting for the user's review: the project blocks it did not pass on, which approving goes on without (its note's `undone`). */
   reviewUndone?: number;
+  /** A project task waiting for the user's review: whether it still has unshared worktree changes (its note's `unshared`). */
+  reviewUnshared?: boolean;
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**
@@ -4915,6 +5416,8 @@ export interface ConversationSummary {
   sorting?: boolean;
   /** It is a thread of a task group (`ConversationGroup.task`): what it is for in the task, when that was said. */
   taskPurpose?: string;
+  /** Role of this thread inside its project (`'discovery'` for a requirements clarification chat). */
+  taskRole?: TaskThreadRole;
   /**
    * It was branched from another conversation: that one's id, its title when it was branched (shown
    * once it has been deleted), and where that one came from once deleted (`ConversationBranch.via`).
@@ -4959,6 +5462,8 @@ export interface ConversationGroup {
   keptRoot?: string;
   /** The default file permission level it had as a project, offered again when it is made one. */
   keptPermission?: PermissionLevel;
+  /** Whether its tasks defaulted to lead review as a project, offered again when it is made one. */
+  keptLeadReview?: boolean;
   /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
   keptBudget?: BudgetLimit;
 }
@@ -4986,6 +5491,11 @@ export interface TaskGroupInfo {
    * Absent on older projects: defaults to `auto` (Approve for me).
    */
   permission?: PermissionLevel;
+  /**
+   * Default lead-review setting for new tasks started in this project (`ConversationSettings.leadReview`).
+   * Absent when off (the default).
+   */
+  leadReview?: boolean;
   /** How its tasks go on once one finishes (`TaskReview`): `manual`, else absent (`auto`, as a project made before the choice). */
   review?: 'manual';
   /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
@@ -4993,6 +5503,12 @@ export interface TaskGroupInfo {
   /** Optional cumulative soft spending limit across all threads in this project. */
   budget?: BudgetLimit;
 }
+
+/** Special role of a thread inside a project (`'discovery'` for a read-only requirements clarification chat). */
+export type TaskThreadRole = 'discovery';
+
+/** Why an idle project task is stalling downstream held tasks or another task awaiting its reply (`TaskThread.stalled`). */
+export type TaskStallReason = 'error' | 'stopped' | 'not-started' | 'awaiting-reply';
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
 export interface TaskThread {
@@ -5002,6 +5518,8 @@ export interface TaskThread {
   /** What it is for in the task, and who said so (an agent's never replaces the user's). */
   purpose?: string;
   purposeBy?: 'user' | 'agent';
+  /** Special role inside the project (`'discovery'` for a requirements clarification chat). */
+  role?: TaskThreadRole;
   /** It works in the project's folder (docs/architecture.md, "Project folders"): its team's worktree of it can be shared. */
   folder?: boolean;
   /**
@@ -5015,12 +5533,21 @@ export interface TaskThread {
    */
   dependsOn?: string[];
   /**
-   * A chat of the lead member's (its plan's, or one a review added) whose first message waits for the tasks it depends
-   * on to finish (and, in a project whose tasks the user reviews, to be approved): it has not started yet.
+   * A chat of the lead member's (its plan's, or one a review added) or a user-deferred task whose first message waits
+   * for the tasks it depends on to finish (and, in a project whose tasks the user reviews, to be approved): it has not
+   * started yet.
    */
   held?: true;
   /** While `held`: the tasks it depends on that are not finished yet (`Orchestrator.taskBoard()`), the project's order. */
   waitsFor?: string[];
+  /** While `held`: why the last automatic or manual attempt to deliver its opening message failed (`task_openings.last_error`). */
+  openingError?: string;
+  /** When idle and blocking downstream `held` tasks or unanswered `expect-reply` senders without an existing user decision: why it is stalled. */
+  stalled?: TaskStallReason;
+  /** While `stalled`: how many downstream `held` tasks or waiting senders are waiting on this task. */
+  blockingCount?: number;
+  /** Project thread ids currently awaiting a reply to an `expect-reply` message sent to this thread. */
+  replyExpectedBy?: string[];
 }
 
 /** A task board card's column, in the board's order. */
@@ -5127,6 +5654,10 @@ export interface TaskMessage {
   from?: { threadId: string; title: string; name: string };
   /** The sender thread's file permission snapshotted when the message was sent (for cross-thread wake authority ceiling). */
   fromPermission?: Permission;
+  /** The unattended automation source conversation ID snapshotted when sent from an unattended run. */
+  fromUnattended?: string;
+  /** Whether the sender run refused approval requests (`Run.refuseApprovals`). */
+  fromRefuseApprovals?: boolean;
   /** For the user, who can mark it handled from the project board. */
   toUser?: true;
   handledAt?: number;
@@ -5135,6 +5666,10 @@ export interface TaskMessage {
   text: string;
   /** Optional structured handoff metadata (owner, criteria, scope, risks, artifact/version). */
   handoff?: TaskMessageHandoff;
+  /** True when the sender explicitly requested a reply (`expect-reply="yes"` on a named-thread `<task-message>`). */
+  expectReply?: true;
+  /** True when `expect-reply="yes"` would have closed a wait-for cycle, so the wake hands back to the user (`task-reply-cycle`). */
+  replyCycle?: true;
   createdAt: number;
   /**
    * Sent by a task of a project whose tasks the user reviews (`TaskReview` `manual`): it goes out to the other tasks once
@@ -5237,6 +5772,8 @@ export interface TaskBoard {
   root?: string;
   /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */
   permission?: PermissionLevel;
+  /** Whether new tasks started in this project default to lead review (`TaskGroupInfo.leadReview`). */
+  leadReview?: boolean;
   /** How its tasks go on once one finishes (`TaskGroupInfo.review`, `auto` when absent). */
   review?: TaskReview;
   /** How it was set to start (`TaskGroupInfo.start`), when said. */
@@ -5249,10 +5786,11 @@ export interface TaskBoard {
 
 /**
  * How a new project starts (New project): the lead member plans its chats and the user reviews them first
- * (`review`), the lead member plans them and they start at once (`auto`), or the user starts them (`manual`).
+ * (`review`), the user clarifies requirements with the lead member first (`clarify`), the lead member plans
+ * them and they start at once (`auto`), or the user starts them (`manual`).
  * In each, the user can start a chat in it or step into one at any time.
  */
-export const PROJECT_STARTS = ['review', 'auto', 'manual'] as const;
+export const PROJECT_STARTS = ['clarify', 'review', 'auto', 'manual'] as const;
 export type ProjectStart = (typeof PROJECT_STARTS)[number];
 
 /**
@@ -5291,6 +5829,10 @@ export interface ProjectPlan {
   mode: 'review' | 'auto';
   /** How the lead member would go about the goal, in a few sentences. */
   direction?: string;
+  /** Key assumptions the lead member made where the goal left details unspecified. */
+  assumptions?: string[];
+  /** Important open questions that could materially change the task breakdown if answered differently. */
+  openQuestions?: string[];
   threads?: PlannedThread[];
   error?: string;
   at: number;
@@ -5301,6 +5843,9 @@ export type ProjectAdjustment = { id: string; reason: string } & (
   | ({ kind: 'add' } & PlannedThread)
   | { kind: 'purpose'; threadId: string; title: string; previous: string; purpose: string }
   | { kind: 'reopen'; cardId: string; title: string }
+  | { kind: 'message'; threadId: string; title: string; message: string }
+  | { kind: 'goal'; title: string; previous: string; goal: string }
+  | { kind: 'brief'; title: string; previous: string; brief: string }
 );
 
 export interface ProjectAdjustmentPlan {
@@ -5316,7 +5861,34 @@ export interface ProjectAdjustmentPlan {
 }
 
 /** A plan's sizes: the most chats it proposes, and how long each part may be. */
-export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direction: 1200 } as const;
+export const PROJECT_PLAN_LIMITS = {
+  threads: 6,
+  title: 80,
+  message: 4000,
+  direction: 1200,
+  assumptions: 5,
+  questions: 5,
+  noteChars: 300,
+} as const;
+
+/** Filename of the lossless requirements brief attached to a project's goal attachments. */
+export const PROJECT_BRIEF_FILENAME = 'project-brief.md';
+
+/** Bounds for synthesizing a project clarification chat into a refined goal and lossless brief. */
+export const PROJECT_BRIEF_LIMITS = {
+  briefChars: 24_000,
+  summaryChars: 600,
+  transcriptChars: 40_000,
+  promptBriefChars: 16_000,
+} as const;
+
+/** Read-only draft synthesized by the lead member from a clarification chat for user review before saving. */
+export interface ProjectBriefDraft {
+  goal: string;
+  brief: string;
+  summary: string;
+  meta?: MessageMeta;
+}
 
 /** Why a project message whose block was applied was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
 export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long';
@@ -5371,6 +5943,10 @@ export type TaskPartAction =
       hidden?: number;
       /** Sent, but held until the user approves this task's work (`TaskMessage.held`). */
       held?: true;
+      /** Sender requested a reply (`expect-reply="yes"`). */
+      expectReply?: true;
+      /** `expect-reply="yes"` would have closed a wait-for cycle; message delivered without opening a cyclic wait and recipient handed back. */
+      replyCycle?: true;
     }
   | {
       kind: 'card';
@@ -5570,6 +6146,7 @@ export type ServerEvent =
       schedule?: ConversationSchedule;
       budget?: BudgetLimit;
       budgetStatuses?: BudgetStatus[];
+      heldOpening?: Conversation['heldOpening'];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment }
@@ -5613,6 +6190,8 @@ export interface ProviderStatus {
    * each CLI, the status checked last (`newerStatuses()`).
    */
   checkedAt?: number;
+  /** Present when `provider` is a user-connected custom ACP harness (`acp:<slug>`). */
+  customAcp?: CustomAcpHarnessView;
 }
 
 /** One account of a CLI and its sign-in. */
@@ -5736,6 +6315,60 @@ export interface SandboxNeedView {
   blocked?: SandboxSetupBlock;
 }
 
+/** What keeps the Windows desktop app's server from running in WSL2, for the app and UI to say. */
+export type WslProblem =
+  /** No WSL of the Store's kind (`wsl --version` does not answer). */
+  | 'not-installed'
+  /** Older than `WSL_MIN_VERSION`. */
+  | 'old'
+  /** WSL2's virtual machine cannot start: virtualization is off, or this is a virtual machine without nested virtualization. */
+  | 'virtualization'
+  /** The Virtual Machine Platform feature is not turned on. */
+  | 'not-enabled'
+  /** The app's distribution runs as WSL1 (the user's default version), which has no user namespaces for the sandboxes. */
+  | 'wsl1'
+  /** Anything else: the output says what. */
+  | 'failed';
+
+/** Guided action the Windows desktop app can run to enable or switch to WSL2. */
+export type WslSetupAction = 'install' | 'update' | 'upgrade-version' | 'switch';
+
+/** Live progress of a WSL2 setup, switch or data copy run by the Windows desktop app. */
+export type WslSetupPhase = 'idle' | 'elevating' | 'preparing' | 'migrating' | 'reboot-required' | 'failed';
+
+/**
+ * Windows desktop app's WSL2 status, as the chat shows it (Settings → Advanced → Sandboxes and New
+ * chat's dialog). Present only when the Windows desktop app runs the server.
+ */
+export interface DesktopWslStatus {
+  /** Where the desktop app currently runs the server. */
+  runtime: 'wsl' | 'native';
+  /** What kept WSL2 from starting or being ready, when `runtime === 'native'`. */
+  problem?: WslProblem;
+  /** Guided action the app can run right now (absent for `virtualization` or when already in WSL2). */
+  action?: WslSetupAction;
+  /** Whether running `action` asks Windows for administrator approval (UAC). */
+  needsAdmin?: boolean;
+  /** Whether running `action` requires restarting Windows before Harness Relay automatically finishes switching to WSL2. */
+  needsReboot?: boolean;
+  /** Terminal command to run by hand if the user prefers or if automatic setup failed. */
+  command?: string;
+  /** Live state of a WSL2 setup/switch started from the app or tray menu. */
+  phase: WslSetupPhase;
+  /** Last failure detail when `phase === 'failed'`. */
+  error?: string;
+  /** Whether native Windows has existing Harness Relay data (`relay.db`) eligible to copy on first switch. */
+  hasNativeData: boolean;
+  /** Whether the `HarnessRelay` WSL2 distribution already has a `relay.db` (if true, never overwritten). */
+  hasWslData: boolean;
+  /** Number of active native Windows git worktrees (warned before copying, since worktrees are not copied). */
+  nativeWorktrees: number;
+  /** Whether Harness Relay is already queued to switch into WSL2 automatically on next start (e.g., after reboot). */
+  autoApplyPending?: boolean;
+  /** Whether copying native Windows data is queued along with the pending switch. */
+  migratePending?: boolean;
+}
+
 export interface SandboxSetupView {
   /** The server's system (`process.platform`): on Windows nothing is ever missing, as nothing Harness Relay installs helps there. */
   platform: string;
@@ -5747,6 +6380,8 @@ export interface SandboxSetupView {
   job?: CliInstallJobView;
   /** While it runs: whether it can be stopped (not once the system's package manager runs as administrator). */
   cancellable?: boolean;
+  /** Windows desktop app's WSL2 status and guided setup (present only when run by the Windows desktop app). */
+  wsl?: DesktopWslStatus;
 }
 
 /** How long one of a plan's limits runs before it starts over, when it is one of the usual spans. */
@@ -5840,7 +6475,7 @@ export interface AccountUsage {
  * another account's sign-in could replace the default one's.
  */
 export function keyOnlyAccount(p: Provider, account: string | undefined): boolean {
-  return (p === 'cursor' || p === 'antigravity' || p === 'muse') && Boolean(account);
+  return (p === 'antigravity' || p === 'muse') && Boolean(account);
 }
 
 /**
@@ -5906,6 +6541,16 @@ export interface ServerLimits {
   eventRetryMinutes: number;
   /** How long an automation's run waits for the user's answer before they are reminded, once (`RELAY_PAUSE_REMINDER_HOURS`; 0: never). */
   pauseReminderHours: number;
+  /**
+   * Default cumulative USD safety cap for autonomous/unattended runs when no explicit conversation, project, or
+   * schedule soft budget is configured (`RELAY_AUTONOMOUS_BUDGET_USD`; min 1, never unbounded).
+   */
+  autonomousBudgetUsd: number;
+  /**
+   * Default cumulative token safety cap (input + output) for autonomous/unattended runs when no explicit
+   * conversation, project, or schedule soft budget is configured (`RELAY_AUTONOMOUS_BUDGET_TOKENS`; min 1,000, never unbounded).
+   */
+  autonomousBudgetTokens: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -5929,6 +6574,8 @@ export const DEFAULT_LIMITS: ServerLimits = {
   eventRetries: 2,
   eventRetryMinutes: 2,
   pauseReminderHours: 4,
+  autonomousBudgetUsd: 20,
+  autonomousBudgetTokens: 20_000_000,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -5959,6 +6606,8 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'eventRetries',
   'eventRetryMinutes',
   'pauseReminderHours',
+  'autonomousBudgetUsd',
+  'autonomousBudgetTokens',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -6081,6 +6730,20 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: 0,
     max: 7 * 24,
     defaultValue: DEFAULT_LIMITS.pauseReminderHours,
+  },
+  autonomousBudgetUsd: {
+    key: 'autonomousBudgetUsd',
+    env: 'RELAY_AUTONOMOUS_BUDGET_USD',
+    min: 1,
+    max: BUDGET_LIMITS.maxCostUsd,
+    defaultValue: DEFAULT_LIMITS.autonomousBudgetUsd,
+  },
+  autonomousBudgetTokens: {
+    key: 'autonomousBudgetTokens',
+    env: 'RELAY_AUTONOMOUS_BUDGET_TOKENS',
+    min: BUDGET_LIMITS.minTokens,
+    max: BUDGET_LIMITS.maxTokens,
+    defaultValue: DEFAULT_LIMITS.autonomousBudgetTokens,
   },
 };
 
@@ -6291,17 +6954,96 @@ export function catalogFor(catalog: readonly ProviderModels[], provider: Provide
   return mine.find((c) => (c.account ?? '') === (account ?? '')) ?? mine.find((c) => !c.account) ?? mine[0];
 }
 
-/** Effort levels valid for a model (falls back to the provider-wide list). */
-export function effortsFor(pm: Pick<ProviderModels, 'models' | 'efforts'>, model?: string): string[] {
-  return pm.models.find((m) => m.id === model)?.efforts ?? pm.efforts;
+/** Effort levels valid for a model (falls back to the provider-wide list, or custom-endpoint efforts for unlisted open-agent endpoints). */
+export function effortsFor(
+  pm: Pick<ProviderModels, 'models' | 'efforts'> & Partial<Pick<ProviderModels, 'provider'>>,
+  model?: string,
+): string[] {
+  const found = pm.models.find((m) => m.id === model);
+  if (found) return found.efforts ?? pm.efforts;
+  if (model && pm.provider && isOpenProvider(pm.provider)) {
+    const parsed = parseBackendModel(model);
+    if (parsed && !isApiBackend(parsed.backend)) return [...OPEN_ENDPOINT_EFFORTS[pm.provider]];
+    // Pi defines unlisted API models in models.json without a thinkingLevelMap, so Pi only accepts off..high.
+    if (pm.provider === 'pi' && parsed && pm.models.length > 0) return [...OPEN_ENDPOINT_EFFORTS.pi];
+  }
+  return pm.efforts;
+}
+
+/**
+ * Whether `pm` knows the set of efforts `model` takes, and what that set is.
+ * A model listed in `pm.models` has a known set (its own `efforts` if present, even when `[]`, else
+ * `pm.efforts`). An unlisted custom-endpoint model on an open agent uses `OPEN_ENDPOINT_EFFORTS[provider]`;
+ * an unlisted API model on Pi (when Pi's catalog is loaded) uses `OPEN_ENDPOINT_EFFORTS.pi`; any other
+ * unlisted model uses `pm.efforts` when non-empty.
+ */
+export function knownModelEfforts(
+  pm: Pick<ProviderModels, 'provider' | 'models' | 'efforts' | 'defaultModel'> | undefined,
+  model?: string,
+  provider?: Provider,
+): { known: boolean; efforts: readonly string[]; option?: ModelOption } {
+  const effective = model?.trim() || pm?.defaultModel;
+  const p = pm?.provider ?? provider;
+  if (pm) {
+    const option = effective ? pm.models.find((x) => x.id === effective) : undefined;
+    if (option) return { known: true, efforts: option.efforts ?? pm.efforts, option };
+  }
+  if (effective && p && isOpenProvider(p)) {
+    const parsed = parseBackendModel(effective);
+    if (parsed && !isApiBackend(parsed.backend)) return { known: true, efforts: OPEN_ENDPOINT_EFFORTS[p] };
+    // Pi defines unlisted API models in models.json without a thinkingLevelMap, so Pi only accepts off..high.
+    if (p === 'pi' && parsed && pm && pm.models.length > 0) return { known: true, efforts: OPEN_ENDPOINT_EFFORTS.pi };
+  }
+  if (pm && pm.efforts.length > 0) return { known: true, efforts: pm.efforts };
+  return { known: false, efforts: [] };
+}
+
+/**
+ * Whether `effort` is allowed for `model` under `pm`: true when no effort is given or no effort set is
+ * known for the model; otherwise true iff `effort` is in that set (so `efforts: []` rejects every effort).
+ */
+export function isEffortAllowed(
+  pm: Pick<ProviderModels, 'provider' | 'models' | 'efforts' | 'defaultModel'> | undefined,
+  model: string | undefined,
+  effort: string | undefined,
+  provider?: Provider,
+): boolean {
+  const e = effort?.trim();
+  if (!e) return true;
+  const { known, efforts } = knownModelEfforts(pm, model, provider);
+  return !known || efforts.includes(e);
+}
+
+/**
+ * The effort a turn actually sends for `model`: `memberEffort` if set, else `defaultEffort`, checked
+ * against the known efforts for `model`. An effort the model does not take is replaced with its fallback
+ * (`endpointEffort()` on an endpoint CLI, or the model's `defaultEffort` when allowed), else dropped
+ * (`undefined`) so the CLI runs at its own default instead of failing with a rejected effort.
+ */
+export function resolveRunEffort(
+  pm: Pick<ProviderModels, 'provider' | 'models' | 'efforts' | 'defaultModel'> | undefined,
+  model: string | undefined,
+  memberEffort: string | undefined,
+  defaultEffort?: string,
+  provider?: Provider,
+): string | undefined {
+  const chosen = memberEffort?.trim() || defaultEffort?.trim() || undefined;
+  if (!chosen) return undefined;
+  const p = pm?.provider ?? provider;
+  const { known, efforts, option } = knownModelEfforts(pm, model, p);
+  if (!known || efforts.includes(chosen)) return chosen;
+  if (option?.endpoint && p && isEndpointCli(p)) return endpointEffort(p, chosen);
+  if (option?.defaultEffort && efforts.includes(option.defaultEffort)) return option.defaultEffort;
+  return undefined;
 }
 
 /** The effort that runs when an agent leaves effort on default, for the model it will use. */
 export function inheritedEffort(pm: ProviderModels, model?: string): string | undefined {
   const m = pm.models.find((x) => x.id === (model || pm.defaultModel));
-  // On an endpoint, an effort its models do not offer is not sent as it is (`endpointEffort`).
-  if (m?.endpoint) return pm.defaultEffort && !m.efforts?.includes(pm.defaultEffort) ? m.defaultEffort : pm.defaultEffort;
-  return pm.defaultEffort ?? m?.defaultEffort;
+  if (pm.defaultEffort) return resolveRunEffort(pm, model, undefined, pm.defaultEffort);
+  // On an endpoint, leaving effort on default sends none unless a defaultEffort was configured.
+  if (m?.endpoint) return undefined;
+  return m?.defaultEffort;
 }
 
 export interface SettingsView {
@@ -6343,6 +7085,140 @@ export interface SettingsView {
    * remove; absent: none. Chats and automations made before keep their own.
    */
   checksDefault?: CheckList;
+  /** User-connected custom ACP-compatible harnesses. */
+  customAcp?: CustomAcpHarnessView[];
+}
+
+// --- Custom ACP harnesses (src/server/customAcpProbe.ts, src/server/customAcpStore.ts) ---------
+
+/** How a custom ACP harness authenticates and picks models: its own setup, or Harness Relay's Model connections. */
+export type CustomAcpAuthMode = 'own' | 'backend';
+
+/** Severity of an automated compatibility / design check on a custom ACP harness. */
+export type CustomAcpCheckSeverity = 'blocker' | 'warning';
+
+export type CustomAcpCheckStatus = 'pass' | 'fail' | 'warn' | 'skip';
+
+export type CustomAcpCheckCategory = 'protocol' | 'lifecycle' | 'session' | 'safety' | 'design';
+
+export type CustomAcpBlockerId = 'binary-found' | 'jsonrpc-stdio' | 'acp-initialize' | 'acp-session-new' | 'acp-no-host-fs-terminal';
+
+export type CustomAcpWarningId =
+  | 'safety-sandbox'
+  | 'safety-permission-modes'
+  | 'safety-own-credentials'
+  | 'safety-host-callback-attempted'
+  | 'design-no-session-resume'
+  | 'design-no-model-selection'
+  | 'design-no-mcp-http'
+  | 'design-no-image-input'
+  | 'design-unclean-exit';
+
+export type CustomAcpCheckId = CustomAcpBlockerId | CustomAcpWarningId;
+
+/** Overall outcome of automated ACP compatibility + design/safety checks. */
+export type CustomAcpVerdict = 'pass' | 'warnings' | 'blocked';
+
+/** Admission gate decision mirrored by `bend/custom_acp.bend`. */
+export type CustomAcpAdmissionOutcome = 'admitted' | 'blocked_incompatible' | 'blocked_unverified' | 'blocked_unacknowledged_warnings';
+
+export interface CustomAcpCheck {
+  id: CustomAcpCheckId;
+  category: CustomAcpCheckCategory;
+  severity: CustomAcpCheckSeverity;
+  status: CustomAcpCheckStatus;
+  title: string;
+  /** Concrete reason for failure or design/safety warning (empty on pass). */
+  reason?: string;
+  /** Actionable modification suggestion for the harness author / user. */
+  suggestion?: string;
+  /** Raw diagnostic snippet (e.g. exit code, stderr tail, RPC error) when helpful for debugging or reporting. */
+  detail?: string;
+}
+
+export interface CustomAcpCapabilitiesSummary {
+  protocolVersion?: number;
+  agentName?: string;
+  agentVersion?: string;
+  sessionResume: boolean;
+  loadSession: boolean;
+  mcpHttp: boolean;
+  imagePrompt: boolean;
+  sandboxOk: boolean;
+  modes: { id: string; name?: string }[];
+  models: ModelOption[];
+  efforts: string[];
+  modelVia: 'set_model' | 'config_option' | 'none';
+  modelConfigId?: string;
+  effortConfigId?: string;
+  defaultModel?: string;
+  defaultEffort?: string;
+}
+
+export interface CustomAcpProbeReport {
+  verdict: CustomAcpVerdict;
+  checkedAt: number;
+  /** Observed checks in deterministic order (blockers first, then safety/design warnings). */
+  checks: CustomAcpCheck[];
+  capabilities: CustomAcpCapabilitiesSummary;
+  /** Non-secret diagnostic summary for one-click email reports. */
+  diagnostics?: {
+    platform: string;
+    exitCode?: number | null;
+    stdoutPollution?: boolean;
+    stderrTail?: string;
+  };
+}
+
+export interface CustomAcpProbeRequest {
+  name?: string;
+  bin: string;
+  args?: string[];
+  authMode?: CustomAcpAuthMode;
+}
+
+export interface CustomAcpProbeResponse {
+  /** Short-lived server-issued token bound to `(bin, args, authMode)` so save never trusts client verdicts. */
+  probeId: string;
+  report: CustomAcpProbeReport;
+}
+
+export interface CustomAcpCreateRequest {
+  id?: string;
+  name: string;
+  bin: string;
+  args: string[];
+  authMode: CustomAcpAuthMode;
+  defaultModel?: string;
+  defaultEffort?: string;
+  probeId?: string;
+  acknowledgeWarnings?: boolean;
+}
+
+export interface CustomAcpUpdateRequest {
+  name?: string;
+  bin?: string;
+  args?: string[];
+  authMode?: CustomAcpAuthMode;
+  defaultModel?: string;
+  defaultEffort?: string;
+  probeId?: string;
+  acknowledgeWarnings?: boolean;
+}
+
+export interface CustomAcpHarnessView {
+  id: string;
+  provider: CustomAcpProvider;
+  name: string;
+  bin: string;
+  args: string[];
+  authMode: CustomAcpAuthMode;
+  defaultModel?: string;
+  defaultEffort?: string;
+  probe: CustomAcpProbeReport;
+  warningsAcknowledged: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 
 /** `PUT /api/settings`: only the fields given change. */
@@ -6513,6 +7389,204 @@ export function parseBackendModel(id: string): BackendModel | undefined {
   const backend = text.slice(0, at);
   if (!isApiBackend(backend) && !ENDPOINT_ID_RE.test(backend)) return undefined;
   return { backend, model: text.slice(at + 1) };
+}
+
+// --- Local Ollama: one-click install/uninstall and quick-connect models ----------------------
+
+/** The managed endpoint ID used in ModelBackendStore for local Ollama quick-connect models. */
+export const OLLAMA_ENDPOINT_ID = 'ollama';
+
+/** Memory fit assessment for connecting a local Ollama model on this machine. */
+export type OllamaMemoryFit = 'fits' | 'tight' | 'insufficient' | 'unknown';
+
+/** Curated local Ollama models offered for quick one-click connect, spanning memory tiers. */
+export interface OllamaPresetModel {
+  /** Ollama model tag (e.g. `qwen3:8b`). */
+  id: string;
+  /** Short display name. */
+  name: string;
+  /** Parameter count label (e.g. `8B`). */
+  params: string;
+  /** Approximate download / disk size in bytes. */
+  diskBytes: number;
+  /** Estimated minimum runtime memory (RAM/VRAM) required in bytes (weights + KV cache + overhead). */
+  minMemoryBytes: number;
+  /** Default context window in tokens when known. */
+  contextWindow: number;
+  /** Category for quick scanning (`light`, `balanced`, `coding`, `heavy`). */
+  tier: 'light' | 'balanced' | 'coding' | 'heavy';
+}
+
+const GIB = 1024 * 1024 * 1024;
+
+export const OLLAMA_PRESET_MODELS: readonly OllamaPresetModel[] = [
+  {
+    id: 'qwen3:4b',
+    name: 'Qwen 3 4B',
+    params: '4B',
+    diskBytes: Math.round(2.6 * GIB),
+    minMemoryBytes: Math.round(4.0 * GIB),
+    contextWindow: 32768,
+    tier: 'light',
+  },
+  {
+    id: 'gemma4:e4b',
+    name: 'Gemma 4 E4B',
+    params: '4B',
+    diskBytes: Math.round(5.0 * GIB),
+    minMemoryBytes: Math.round(6.8 * GIB),
+    contextWindow: 32768,
+    tier: 'balanced',
+  },
+  {
+    id: 'qwen2.5-coder:7b',
+    name: 'Qwen 2.5 Coder 7B',
+    params: '7B',
+    diskBytes: Math.round(4.7 * GIB),
+    minMemoryBytes: Math.round(6.5 * GIB),
+    contextWindow: 32768,
+    tier: 'coding',
+  },
+  {
+    id: 'qwen3:8b',
+    name: 'Qwen 3 8B',
+    params: '8B',
+    diskBytes: Math.round(5.2 * GIB),
+    minMemoryBytes: Math.round(7.2 * GIB),
+    contextWindow: 32768,
+    tier: 'balanced',
+  },
+  {
+    id: 'llama3.1:8b',
+    name: 'Llama 3.1 8B',
+    params: '8B',
+    diskBytes: Math.round(4.9 * GIB),
+    minMemoryBytes: Math.round(6.8 * GIB),
+    contextWindow: 32768,
+    tier: 'balanced',
+  },
+  {
+    id: 'qwen2.5-coder:14b',
+    name: 'Qwen 2.5 Coder 14B',
+    params: '14B',
+    diskBytes: Math.round(9.0 * GIB),
+    minMemoryBytes: Math.round(12.0 * GIB),
+    contextWindow: 32768,
+    tier: 'coding',
+  },
+  {
+    id: 'qwen3:14b',
+    name: 'Qwen 3 14B',
+    params: '14B',
+    diskBytes: Math.round(9.3 * GIB),
+    minMemoryBytes: Math.round(12.5 * GIB),
+    contextWindow: 32768,
+    tier: 'heavy',
+  },
+  {
+    id: 'gemma4:26b',
+    name: 'Gemma 4 26B',
+    params: '26B',
+    diskBytes: Math.round(17.0 * GIB),
+    minMemoryBytes: Math.round(22.0 * GIB),
+    contextWindow: 32768,
+    tier: 'heavy',
+  },
+  {
+    id: 'qwen3:32b',
+    name: 'Qwen 3 32B',
+    params: '32B',
+    diskBytes: Math.round(20.0 * GIB),
+    minMemoryBytes: Math.round(26.0 * GIB),
+    contextWindow: 32768,
+    tier: 'heavy',
+  },
+];
+
+/** Detected host memory and GPU VRAM budget for local Ollama models. */
+export interface OllamaMemoryInfo {
+  totalRamBytes: number;
+  availableRamBytes: number;
+  gpuVramTotalBytes?: number;
+  gpuVramFreeBytes?: number;
+  /** True on Apple Silicon unified-memory machines. */
+  unifiedMemory: boolean;
+  /** Memory currently held by evictable idle Ollama models (from `/api/ps`). */
+  evictableOllamaBytes: number;
+  /** Effective memory ceiling in bytes available for loading one local Ollama model. */
+  effectiveBudgetBytes: number;
+  /** Short hardware description, e.g. `Apple Silicon · 36 GB` or `NVIDIA GPU · 16 GB VRAM`. */
+  label: string;
+}
+
+/** A model already downloaded in the local Ollama daemon (`/api/tags`). */
+export interface OllamaLocalModel {
+  name: string;
+  sizeBytes: number;
+  parameterSize?: string;
+  quantization?: string;
+  requiredMemoryBytes: number;
+  fit: OllamaMemoryFit;
+  connected: boolean;
+}
+
+/** A preset model enriched with local download, connection, and memory-fit state. */
+export interface OllamaPresetView extends OllamaPresetModel {
+  fit: OllamaMemoryFit;
+  downloaded: boolean;
+  connected: boolean;
+}
+
+/** A local Ollama model currently connected to Harness Relay's model backends. */
+export interface OllamaConnectedModel {
+  name: string;
+  /** Warm-up latency in ms recorded during this server session, if warmed now. */
+  warmupMs?: number;
+  sizeBytes?: number;
+  contextWindow?: number;
+}
+
+export type OllamaRuntimeSource = 'none' | 'managed' | 'system';
+
+export type OllamaOpKind = 'idle' | 'installing' | 'preparing' | 'uninstalling';
+
+export type OllamaPrepStage = 'checking-memory' | 'pulling' | 'verifying' | 'warming-up';
+
+/** Current single-flight operation state of the local Ollama manager. */
+export interface OllamaOpStatus {
+  op: OllamaOpKind;
+  stage?: OllamaPrepStage;
+  /** Model being prepared when `op === 'preparing'`, or last prepared model on completion/error. */
+  model?: string;
+  /** Progress percentage 0..100 while installing or preparing. */
+  progress?: number;
+  /** Human-readable status line (localized per request or runtime detail). */
+  message?: string;
+  /** Set when the last install/prepare/uninstall failed. */
+  error?: string;
+  /** Warm-up latency in ms of the last successfully connected model. */
+  warmupMs?: number;
+}
+
+/** Full status payload returned by `GET /api/backends/ollama` and mutating Ollama endpoints. */
+export interface OllamaStatusView {
+  runtime: {
+    source: OllamaRuntimeSource;
+    version?: string;
+    running: boolean;
+    url?: string;
+    /** Whether Harness Relay's own private copy of Ollama is installed on disk (and can be removed here). */
+    managedInstalled: boolean;
+    /** Whether this OS/architecture supports one-click managed Ollama installation. */
+    canInstall: boolean;
+    /** Endpoint ID used in ModelBackendStore (`ollama`, or `ollama-local` if `ollama` points remotely). */
+    endpointId: string;
+  };
+  memory: OllamaMemoryInfo;
+  connectedModels: OllamaConnectedModel[];
+  localModels: OllamaLocalModel[];
+  presets: OllamaPresetView[];
+  operation: OllamaOpStatus;
 }
 
 /**
@@ -6737,7 +7811,7 @@ export interface LabsView extends Omit<LabSettings, 'decision'> {
 }
 
 /**
- * Settings → Advanced → Tool library → Background jobs (`GET`/`PUT /api/jobs/settings`): whether members of a
+ * Settings → Tools → Tool library → Background jobs (`GET`/`PUT /api/jobs/settings`): whether members of a
  * chat that may edit files can start a long command that goes on after their turn, and are woken when it ends.
  */
 export interface JobsSettingsView {
@@ -6749,7 +7823,7 @@ export interface JobsSettingsView {
 }
 
 /**
- * Settings → Advanced → Tool library → Interactive replies (`GET`/`PUT /api/generative-ui/settings`):
+ * Settings → Tools → Tool library → Interactive replies (`GET`/`PUT /api/generative-ui/settings`):
  * whether agents may return interactive native UI cards (`relay-ui`) and sandboxed canvases (`relay-html`).
  * On by default unless turned off there or by `RELAY_GENERATIVE_UI=off`.
  */
@@ -6894,9 +7968,9 @@ export interface VoiceEngineInfo {
   installerNote?: string;
   /** Why the engine set in Settings cannot be used (its path does not exist). */
   problem?: string;
-  /** Bytes downloaded to install the engine (the prebuilt Linux and Windows builds). */
+  /** Bytes downloaded to install the engine (when `installer` is `'download'`). */
   downloadSize?: number;
-  /** Metal (GPU) on macOS; the prebuilt Linux and Windows engines run on the CPU. */
+  /** Metal (GPU) on Apple silicon; CPU for CPU-only prebuilt engines. */
   accel: 'metal' | 'cpu' | 'unknown';
 }
 
@@ -7042,6 +8116,8 @@ export type DesktopToServer =
   | { type: 'busy' }
   /** Its updates, each time that changes, and once the server listens. */
   | { type: 'update'; update: DesktopUpdate }
+  /** Windows: its WSL2 runtime/setup status, each time that changes and once the server listens. */
+  | { type: 'wsl'; wsl: DesktopWslStatus }
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
   | { type: 'picked-folder'; id: number; folders: string[] };
 
@@ -7056,6 +8132,11 @@ export type ServerToDesktop =
   | { type: 'update-check'; id: number }
   /** The user asks from the chat: update to the newer release (the app asks first, as from its menu). */
   | { type: 'update-install' }
+  /**
+   * Windows: the user asks from the chat (Settings → Advanced → Sandboxes or New chat's dialog) to
+   * install/update/enable WSL2 and switch to it, optionally copying native Windows data on first switch.
+   */
+  | { type: 'wsl-setup'; migrateData: boolean }
   /**
    * The language the chat in the app's own window shows, as it opens and when the user picks another
    * there: the app's menus and dialogs follow it.
@@ -7341,6 +8422,8 @@ export const MEETING_LIMITS = {
   maxNotesChars: 40_000,
   /** Maximum length of one context field (agenda / attendees). */
   maxContextChars: 4_000,
+  /** Maximum length of optional additional instructions in End & summarize. */
+  maxSummaryInstructionsChars: 2_000,
   /** Maximum characters of transcript injected into a turn prompt. */
   maxTranscriptPromptChars: 24_000,
   /** Maximum characters returned by one `meeting_transcript` tool call. */
@@ -7415,4 +8498,6 @@ export interface ActiveMeetingSummary {
 export interface MeetingSummaryRequest {
   runner?: MeetingSummaryRunner;
   template?: MeetingSummaryTemplate;
+  /** Optional user-entered additional requirements for organizing or presenting the meeting notes. */
+  instructions?: string;
 }

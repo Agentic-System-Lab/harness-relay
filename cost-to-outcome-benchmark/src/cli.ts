@@ -177,7 +177,7 @@ async function runOfflineDemo(storeDir: string): Promise<void> {
       relay_commit: '20f349e',
       bench_profile_version: BENCH_PROFILE_VERSION,
       account_class: accountClass,
-      sandbox_class: harness === 'cursor' ? 'approval_only' : harness === 'goose' ? 'relay_bwrap' : 'cli_native',
+      sandbox_class: harness === 'muse' ? 'approval_only' : harness === 'goose' ? 'relay_bwrap' : 'cli_native',
       billing_provider: billingProvider,
       billing_plan_id: billingPlanId,
       quota_pool_id: poolId,
@@ -195,7 +195,7 @@ async function runOfflineDemo(storeDir: string): Promise<void> {
       relay_commit: '20f349e',
       bench_profile_version: BENCH_PROFILE_VERSION,
       account_class: accountClass,
-      sandbox_class: harness === 'cursor' ? 'approval_only' : harness === 'goose' ? 'relay_bwrap' : 'cli_native',
+      sandbox_class: harness === 'muse' ? 'approval_only' : harness === 'goose' ? 'relay_bwrap' : 'cli_native',
       effort_requested: effort === 'cli_default' ? null : effort,
       billing_provider: billingProvider,
       billing_plan_id: billingPlanId,
@@ -233,16 +233,16 @@ async function runOfflineDemo(storeDir: string): Promise<void> {
       'pool_goose',
     ),
     mkBuild(
-      'cursor',
+      'muse',
       'auto',
       'cli_default',
       'native',
       'acp_native',
       'subscription',
-      'cursor',
-      'cursor-unverified',
-      'cursor_routed',
-      'pool_cursor',
+      'meta',
+      'muse-unverified',
+      'muse_routed',
+      'pool_muse',
       true,
       null,
     ),
@@ -290,7 +290,7 @@ async function runOfflineDemo(storeDir: string): Promise<void> {
     passPredicate: ({ harness, task }) => {
       if (harness === 'claude') return true;
       if (harness === 'codex') return task.difficulty !== 'L4';
-      if (harness === 'cursor') return true;
+      if (harness === 'muse') return true;
       return task.difficulty === 'L1';
     },
   });

@@ -145,12 +145,12 @@ describe('the job that tags the commit', () => {
   const jobs = jobsIn(releaseWorkflow());
   const version = jobs.get('version')!;
 
-  it('runs as the run starts, beside the tokens job, and everything else waits for it', () => {
-    expect([...jobs.keys()].slice(0, 2)).toEqual(['tokens', 'version']);
+  it('runs as the run starts, beside the tokens and signing jobs, and everything else waits for it', () => {
+    expect([...jobs.keys()].slice(0, 3)).toEqual(['tokens', 'version', 'signing']);
     expect(version).not.toMatch(/^ {4}needs:/m);
-    expect(jobs.get('check')).toMatch(/^ {4}needs: \[tokens, version\]$/m);
+    expect(jobs.get('check')).toMatch(/^ {4}needs: \[tokens, version, signing\]$/m);
     for (const [id, job] of jobs)
-      if (id !== 'tokens' && id !== 'version') expect(job, id).toMatch(/^ {4}needs: \[(?:[a-z]+, )*version[,\]]/m);
+      if (id !== 'tokens' && id !== 'version' && id !== 'signing') expect(job, id).toMatch(/^ {4}needs: \[(?:[a-z_]+, )*version[,\]]/m);
   });
 
   it("checks the version, then tags it with the job's own token", () => {

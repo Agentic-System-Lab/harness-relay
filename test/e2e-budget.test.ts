@@ -200,9 +200,9 @@ describe('the whole suite against its budget', () => {
     expect(budgetAnnotations(list)).toEqual([
       `::error::The end-to-end tests took ${(BUDGET_MINUTES.Linux + 1).toFixed(1)} minutes of test time on Linux with Node.js 24, over their budget of ${BUDGET_MINUTES.Linux} (scripts/e2e-budget.ts)`,
       `::warning::The end-to-end tests took ${(BUDGET_MINUTES.Windows + 1).toFixed(1)} minutes of test time on Windows with Node.js 24, over their budget of ${BUDGET_MINUTES.Windows} (scripts/e2e-budget.ts)`,
-      "::warning::The end-to-end tests' time on macOS with Node.js 24 was not counted: a half's results are missing",
+      "::warning::The end-to-end tests' time on macOS with Node.js 24 was not counted: a part's results are missing",
     ]);
-    expect(list.find((v) => v.system === 'macOS')!.missing).toBe("a half's results are missing");
+    expect(list.find((v) => v.system === 'macOS')!.missing).toBe("a part's results are missing");
     const text = budgetSummary(list);
     expect(text).toContain(
       `| Linux | 24 | ${(BUDGET_MINUTES.Linux + 1).toFixed(1)} (${(BUDGET_MINUTES.Linux / 2).toFixed(1)} + ${(BUDGET_MINUTES.Linux / 2 + 1).toFixed(1)}) | ${BUDGET_MINUTES.Linux} | **over it** |`,
@@ -210,7 +210,7 @@ describe('the whole suite against its budget', () => {
     expect(text).toContain('| Linux | 22 | 2.0 (1.0 + 1.0) |');
     expect(text).toContain('over it (reported only: its runners vary too much)');
     expect(text).toContain(
-      "| macOS | 24 | — | 80 | not counted: a half's results are missing |".replace('80', String(BUDGET_MINUTES.macOS)),
+      "| macOS | 24 | — | 80 | not counted: a part's results are missing |".replace('80', String(BUDGET_MINUTES.macOS)),
     );
     expect(text).toContain('raise `BUDGET_MINUTES` in scripts/e2e-budget.ts in the same commit, saying why');
     // Within it everywhere: passes.
@@ -230,13 +230,13 @@ describe('the whole suite against its budget', () => {
       `::error::No end-to-end results for Linux to check against the budget (${RESULTS_FILE} in each job's report)`,
     ]);
     expect(fails([])).toBe(true);
-    // One half.
+    // One part.
     const oneHalf = verdicts([...elsewhere, { job: job('Linux', '24', 1), ran: half(1) }], 2);
     expect(fails(oneHalf)).toBe(true);
     expect(budgetAnnotations(oneHalf)).toEqual([
-      "::error::The end-to-end tests' time on Linux with Node.js 24 was not counted: a half's results are missing",
+      "::error::The end-to-end tests' time on Linux with Node.js 24 was not counted: a part's results are missing",
     ]);
-    // Both halves, one with no test in Chromium (another browser's run): never 0 minutes within the budget.
+    // All parts, one with no test in Chromium (another browser's run): never 0 minutes within the budget.
     const webkit: Report = {
       suites: [
         { title: 'x', file: 'x.spec.ts', specs: [spec('t', 1, [{ project: 'webkit', results: [{ duration: 1000, status: 'passed' }] }])] },
@@ -247,7 +247,7 @@ describe('the whole suite against its budget', () => {
       2,
     );
     expect(noChromium.find((v) => v.system === 'Linux')).toMatchObject({
-      missing: 'a half ran no test in chromium',
+      missing: 'a part ran no test in chromium',
       minutes: 0,
       over: false,
     });
@@ -259,7 +259,7 @@ describe('the whole suite against its budget', () => {
     );
     expect(fails(counted)).toBe(false);
     expect(budgetAnnotations(counted)).toEqual([
-      "::warning::The end-to-end tests' time on Windows with Node.js 24 was not counted: a half's results are missing",
+      "::warning::The end-to-end tests' time on Windows with Node.js 24 was not counted: a part's results are missing",
     ]);
   });
 
@@ -297,7 +297,7 @@ describe('the whole suite against its budget', () => {
       // One job's results: its warnings and slowest, never a failure.
       const single = run(join(dir, 'e2e-report-ubuntu-latest-node24-part1-attempt1', RESULTS_FILE), '--system', 'Linux');
       expect(single.status, single.stderr).toBe(0);
-      expect(single.stdout).toContain("End-to-end tests' time (Linux, this half)");
+      expect(single.stdout).toContain("End-to-end tests' time (Linux, this part)");
       // Results it cannot read: a warning, still never the job's failure.
       const unread = run(join(dir, 'nowhere.json'), '--system', 'Linux');
       expect(unread.status).toBe(0);
@@ -329,7 +329,7 @@ describe('the whole suite against its budget', () => {
         },
       );
       expect(plain.status, plain.stderr).toBe(0);
-      expect(plain.stdout).toContain("End-to-end tests' time (Linux, this half)");
+      expect(plain.stdout).toContain("End-to-end tests' time (Linux, this part)");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

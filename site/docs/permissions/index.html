@@ -22,7 +22,7 @@
       content="Stay in charge of what the members do in Harness Relay: choose read-only, allow file changes, approve for me or full access, answer the cards that need your decision, send what waits in the outbox yourself, give secrets on a card for scripts Harness Relay runs itself, and review each reply's changes before you keep them."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/permissions/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="en_US" />
@@ -144,16 +144,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../#agents">Members</a>
-          <a href="../../#teams">Teams</a>
-          <a href="../../#more">Features</a>
-          <a href="../../#safety">Safety</a>
-          <a href="../../#faq">FAQ</a>
-          <a href="../../#start">Quick start</a>
-          <a href="../" aria-current="true">Docs</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>Explore</summary>
@@ -166,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
           <nav class="lang" aria-label="Language">
@@ -334,11 +325,14 @@
             Exactly what runs without asking differs a little from one member to another: below full access
             (<b>Read-only</b>, <b>Allow file changes</b> and <b>Approve for me</b>), pure file-reading shell commands
             (such as <code>cat</code>, <code>ls</code>, <code>rg</code>, <code>head</code>, <code>tail</code>,
-            <code>find</code> and <code>sed -n '…p'</code>) run without asking—kept inside the workspace and away from
+            <code>find</code>, <code>tr</code>, single-input <code>uniq</code>, <code>sed -n '…p'</code>,
+            workspace-contained <code>cd</code>, and harmless <code>2&gt;/dev/null</code> / <code>2&gt;&amp;1</code>
+            redirections) run without asking—kept inside the workspace and away from
             protected paths when the member has no sandbox—while a member without a sandbox still asks before any other
             command, tests and builds included. You can also cap an individual member
             below the conversation’s permission in <b>Team settings</b> (for example, keeping a reviewer or evaluator
-            <b>Read-only</b> inside an <b>Allow file changes</b> or <b>Full access</b> chat); a member’s effective
+            <b>Read-only</b>; switching a conversation to <b>Full access</b> clears existing member caps so everyone runs
+            at full access, and you can still manually cap a single member afterward); a member’s effective
             permission never exceeds the conversation’s, and a read-only evaluator can still inspect teammates’ diffs and
             observe the running app preview (<code>preview_observe</code>) without write access.
           </p>
@@ -389,8 +383,8 @@
               loading="lazy"
             />
             <figcaption>
-              A member asks before running a command, from the use case
-              <a href="../../use-cases/#fix-a-bug">Fix a bug three ways, keep the best one</a>.
+              A member asks before running a command outside its permission. See parallel worktree runs in
+              <a href="../../use-cases/#tune-a-game">Build and optimize a playable canvas game three ways</a>.
             </figcaption>
           </figure>
           <ul>
@@ -420,7 +414,7 @@
             <b>Decline</b>. What it approves goes ahead, the card saying <b>Approved for you by the lead member</b> and
             why. What it finds potentially unsafe, or could not review, waits for you with its reason; one it found
             potentially unsafe can then be allowed this once only, never always. Pushing and publishing always wait
-            for you. Each review takes a few seconds of the lead member's model.
+            for you, and <b>Approve for me</b> does not auto-approve unattended automation runs. Each review takes a few seconds of the lead member's model.
           </p>
           <p>
             A member's program can stop waiting for an answer while it goes on (its own rule or hook decided, say): the
@@ -494,8 +488,8 @@
               loading="lazy"
             />
             <figcaption>
-              One member's result, ready to apply, from the use case
-              <a href="../../use-cases/#fix-a-bug">Fix a bug three ways, keep the best one</a>.
+              One member's result in a parallel worktree, ready to apply. See
+              <a href="../../use-cases/#tune-a-game">Build and optimize a playable canvas game three ways</a>.
             </figcaption>
           </figure>
           <p>
@@ -552,7 +546,7 @@
               network or asks you before they reach a new host.
             </p>
             <ul>
-              <li>The open-source members run in Harness Relay's own sandbox.</li>
+              <li>The open-source members and user-connected custom ACP harnesses run in Harness Relay's own sandbox.</li>
               <li>A member that has no sandbox runs only workspace-contained pure file-reading commands without asking, and asks you before every other command instead.</li>
               <li>
                 When a sandbox lacks what it needs, the command fails: it never runs outside the sandbox. Harness Relay
@@ -561,8 +555,8 @@
             </ul>
             <p>
               What each sandbox covers differs by member and by system. On native Windows only Codex and Copilot have one that
-              works, and Claude Code runs its commands without one there; the desktop app on Windows runs Harness Relay in WSL2 by
-              default, where the members have their Linux sandboxes, as on Linux (Cursor and Antigravity have none anywhere, OpenCode needs full access there, and Grok's was not tried there yet). The technical docs list it member by member.
+              works, and Claude Code and Antigravity run their commands without one there; the desktop app on Windows runs Harness Relay in WSL2 by
+              default, where the members have their Linux sandboxes, as on Linux (Antigravity uses its sandbox from 1.6.2 on macOS and on Linux with unprivileged user namespaces, OpenCode needs full access there, and Grok's was not tried there yet). The technical docs list it member by member.
             </p>
             <p>
               From Claude Code 2.1.341, its sandbox also keeps commands from your saved SSH, cloud and similar logins, so
@@ -572,7 +566,7 @@
             </p>
             <p>
               The files you list as protected paths in <a href="../teams/#checks">team checks</a> are fenced off too: Claude
-              Code, Codex, Cursor, Copilot, Antigravity and the open-source members refuse to write them before it happens, each
+              Code, Codex, Copilot, Antigravity and the open-source members refuse to write them before it happens, each
               as far as it can (fewer of them with full access, and on Linux not always a file made during the turn). Reading
               them stays allowed. Grok and Muse Code do not refuse them yet; whatever gets through is found once the team has
               answered.
@@ -603,7 +597,7 @@
               A later proposal of the same name replaces a card you have not saved yet.
               When a reply tells of a card it left out (a member wrote a script that reads its secrets, with no command to run it), Harness Relay asks that member once more, and the card comes in the same reply.
               <b>Settings → Advanced → Secrets and fixed commands</b> lists each folder's secrets, by name only (<b>Replace</b> or <b>Remove</b> one), and its fixed commands with their last run.
-              Fixed commands do not run on native Windows yet. A command you allow outside a sandbox, and every member with full access, runs with your rights. <a href="../automations/">Automations</a>
+              Fixed commands do not run on native Windows yet. A command you allow outside a sandbox, and every member with full access in interactive runs (unattended runs cap full access below unsandboxed execution), runs with your rights. <a href="../automations/">Automations</a>
             </p>
           </section>
 
@@ -635,19 +629,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="Technical details">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>What each member's sandbox allows on each system, and every rule of approvals, are in the docs on GitHub:</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#conversation-rules">Conversation rules</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#approvals">Approvals</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#reviewing-and-applying-changes">Reviewing and applying changes</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.md">OS sandboxes by platform</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.md#the-teams-protected-paths">The team's protected paths, member by member</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../teams/" rel="prev"><span>Previous</span><b>Teams and modes</b></a>

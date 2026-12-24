@@ -1,0 +1,121 @@
+import Base
+
+# Formal model of user-connected custom ACP-compatible harnesses:
+# 1. Automated ACP compatibility & design/safety verdict classification
+# 2. Server-verified admission gate (blockers always refuse; warnings warn and admit with acknowledgement)
+# 3. Fail-closed runtime OS sandbox requirement below Full access
+# 4. Refusal of host fs/* and terminal/* client RPC callbacks
+# 5. Strict once-only ACP permission options (never allow_always / reject_always)
+#
+# Mirrors:
+#   - `src/shared/customAcp.ts` (`evaluateCustomAcpVerdict`, `canAdmitCustomAcp`,
+#     `customAcpSandboxRequired`, `customAcpClientRequestAllowed`, `customAcpPermissionOptionSafe`)
+#   - `src/server/app.ts` (`POST /api/custom-acp`, `PUT /api/custom-acp/:id`)
+#   - `src/server/agents/customAcp.ts` (`runCustomAcpTurn`, `answerCustomAcpPermission`)
+
+# --- 1. Automated probe verdict classification ------------------------------
+
+type AcpVerdict is Data:
+  VerdictPass{}
+  VerdictWarnings{}
+  VerdictBlocked{}
+
+def evaluate_custom_acp_verdict(
+  binary_found: Bool,
+  jsonrpc_stdio_ok: Bool,
+  initialize_ok: Bool,
+  session_new_ok: Bool,
+  no_host_crash: Bool,
+  all_design_ok: Bool
+) -> AcpVerdict:
+  match binary_found jsonrpc_stdio_ok initialize_ok session_new_ok no_host_crash all_design_ok:
+    case True{} True{} True{} True{} True{} True{}:
+      VerdictPass{}
+    case True{} True{} True{} True{} True{} False{}:
+      VerdictWarnings{}
+    case _ _ _ _ _ _:
+      VerdictBlocked{}
+
+# --- 2. Server-verified admission gate --------------------------------------
+
+type AdmissionOutcome is Data:
+  Admitted{}
+  BlockedIncompatible{}
+  BlockedUnverified{}
+  BlockedUnacknowledgedWarnings{}
+
+def custom_acp_admission(
+  verdict: AcpVerdict,
+  acknowledged_warnings: Bool,
+  server_verified: Bool
+) -> AdmissionOutcome:
+  match verdict acknowledged_warnings server_verified:
+    case _ _ False{}:
+      BlockedUnverified{}
+    case VerdictBlocked{} _ True{}:
+      BlockedIncompatible{}
+    case VerdictWarnings{} False{} True{}:
+      BlockedUnacknowledgedWarnings{}
+    case VerdictWarnings{} True{} True{}:
+      Admitted{}
+    case VerdictPass{} _ True{}:
+      Admitted{}
+
+def is_admitted(outcome: AdmissionOutcome) -> Bool:
+  match outcome:
+    case Admitted{}:
+      True{}
+    case _:
+      False{}
+
+# --- 3. Runtime OS sandbox enforcement below Full access --------------------
+
+type CustomPermission is Data:
+  PermReadOnly{}
+  PermEdit{}
+  PermFull{}
+
+# Even if a custom ACP harness emitted a `safety-sandbox` warning during onboarding,
+# Harness Relay NEVER disables the OS sandbox below Full access (fail-closed).
+def custom_acp_sandbox_required(perm: CustomPermission, probe_sandbox_ok: Bool) -> Bool:
+  match perm probe_sandbox_ok:
+    case PermFull{} _:
+      False{}
+    case PermReadOnly{} _:
+      True{}
+    case PermEdit{} _:
+      True{}
+
+# --- 4. Host client RPC refusal (fs/*, terminal/*) --------------------------
+
+type ClientRequestKind is Data:
+  ReqPermission{}
+  ReqFsRead{}
+  ReqFsWrite{}
+  ReqTerminal{}
+  ReqOther{}
+
+def custom_acp_host_request_allowed(req: ClientRequestKind) -> Bool:
+  match req:
+    case ReqPermission{}:
+      True{}
+    case _:
+      False{}
+
+# --- 5. Permission option safety (once-only, never persistent *_always) -----
+
+type PermissionOptionKind is Data:
+  OptAllowOnce{}
+  OptRejectOnce{}
+  OptAllowAlways{}
+  OptRejectAlways{}
+  OptUnknown{}
+
+def custom_acp_permission_option_safe(opt: PermissionOptionKind) -> Bool:
+  match opt:
+    case OptAllowOnce{}:
+      True{}
+    case OptRejectOnce{}:
+      True{}
+    case _:
+      False{}

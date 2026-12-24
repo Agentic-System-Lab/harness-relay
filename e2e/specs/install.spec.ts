@@ -77,7 +77,20 @@ test.describe('installing a CLI from Settings', () => {
     const npmRuns = relay.fakeLog().filter((e) => e.cli === 'npm');
     const cache = join(dir, 'install-cache');
     expect(npmRuns.map((e) => e.args)).toEqual([
-      ['install', '--global', '--prefix', dir, '--cache', join(cache, 'npm'), '--no-audit', '--no-fund', '--no-update-notifier', COPILOT],
+      [
+        'install',
+        '--global',
+        '--prefix',
+        dir,
+        '--cache',
+        join(cache, 'npm'),
+        '--no-audit',
+        '--no-fund',
+        '--no-update-notifier',
+        '--strict-allow-scripts=false',
+        '--ignore-scripts',
+        COPILOT,
+      ],
     ]);
     // npm's cache was the install's own, and went with it.
     expect(existsSync(cache)).toBe(false);
@@ -123,7 +136,7 @@ test.describe('installing a CLI from Settings', () => {
     await update.click();
     const failed = ours.locator('.login-panel.failed');
     await expect(failed).toContainText('Update failed');
-    await expect(failed).toContainText(`npm install -g --prefix ${dir} cline@${checked} failed (exit 1).`);
+    await expect(failed).toContainText(`npm install -g --prefix ${dir} --allow-scripts=cline cline@${checked} failed (exit 1).`);
     await expect(failed).toContainText('The copy you had is still there, as it was.');
     await expect(card.locator('.provider-head')).toContainText('v3.0.1');
     expect(existsSync(join(dir, 'harness-relay-install.json'))).toBe(true);
@@ -222,7 +235,7 @@ test.describe('installing a CLI from Settings', () => {
     const failed = card.locator('.login-panel.failed');
     await expect(failed).toContainText('Install failed');
     await expect(failed).toContainText(
-      `npm install -g --prefix ${dir} cline@${CHECKED_VERSIONS.cline} failed (exit 1). Its output is below.`,
+      `npm install -g --prefix ${dir} --allow-scripts=cline cline@${CHECKED_VERSIONS.cline} failed (exit 1). Its output is below.`,
     );
     await expect(failed.locator('.login-output pre')).toContainText(`'cline@${CHECKED_VERSIONS.cline}' is not in this registry.`);
     await expect(card.locator('.provider-head .pill')).toHaveText('Not installed');

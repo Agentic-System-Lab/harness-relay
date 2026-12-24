@@ -7,6 +7,7 @@ import {
   finishedReply,
   flowNext,
   homePage,
+  openCreationForMeasurement,
   openFromSidebar,
   openMoreSettings,
   openNewChat,
@@ -74,7 +75,7 @@ test.describe('the home page', () => {
     await expect(question).toBeFocused();
     await expect(examples).toHaveCount(0);
     await question.clear();
-    // The folder, file access, templates, confirmation and review wait under More settings, folded.
+    // The folder, file access, confirmation, review, soft budget and checks wait under More settings, folded.
     await expect(options).toContainText('More settings');
     await expect(direct).toBeHidden();
     await openMoreSettings(page);
@@ -83,9 +84,9 @@ test.describe('the home page', () => {
       .setInputFiles({ name: 'agenda.txt', mimeType: 'text/plain', buffer: Buffer.from('Release agenda') });
     await question.fill(' \n\t ');
     await expect(submit).toBeDisabled();
-    // A first new chat in this browser starts answering right away.
+    // A first new chat in this browser starts answering right away; team templates live in Settings → Teams.
     await expect(direct).toBeChecked();
-    await expect(page.locator('.template-library .preset-main').first()).toBeHidden();
+    await expect(page.locator('.template-library')).toHaveCount(0);
     await question.fill('Prepare a release summary');
     await expect(submit).toBeEnabled();
     await question.clear();
@@ -117,7 +118,7 @@ test.describe('the home page', () => {
     await question.fill('Prepare a release summary');
     await choices.getByRole('link', { name: 'Manage app connections' }).press('Enter');
     await expect(
-      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Apps', exact: true }),
+      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Tools', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('listitem', { name: 'Google Drive', exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Return to new chat draft' }).press('Enter');
@@ -186,7 +187,7 @@ test.describe('the home page', () => {
     const name = automation ? 'New automation' : 'New chat';
     test(name + ' pins its actions and indicates when the form can scroll further', async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1500 });
-      await openFromSidebar(page, name);
+      await openCreationForMeasurement(page, name);
       const pane = page.locator('.new-chat-body');
       const footer = page.locator('.creation-footer');
       const expectCenteredButtons = async () => {
@@ -367,7 +368,7 @@ test.describe('the home page', () => {
     }
   });
 
-  test('More settings: how the team starts and its lead review, then the templates, then the team checks, and no title; its line says whether the lead member reviews', async ({
+  test('More settings: how the team starts and its lead review, then soft budget, then the team checks, and no title or templates; its line says whether the lead member reviews', async ({
     page,
     relay,
   }) => {
@@ -386,28 +387,25 @@ test.describe('the home page', () => {
         /(Start answering right away|Accept the team automatically|Wait for my confirmation) · No lead review$/,
       );
       await line.click();
-      // In this order, with no line between them (soft budget directly above Manage team templates).
-      const parts = ['team-confirmation', 'lead-review', 'budget-fields', 'template-library', 'checks-editor'];
+      // In this order, with no line between them (soft budget directly above Advanced settings; team templates live in Settings → Teams).
+      const parts = ['team-confirmation', 'lead-review', 'budget-fields', 'checks-editor'];
       const order = await more.evaluate(
         (d, names) => [...d.querySelectorAll(names.map((n) => '.' + n).join(', '))].map((e) => names.find((n) => e.classList.contains(n))),
         parts,
       );
       expect(order, route).toEqual(parts);
+      await expect(more.locator('.template-library')).toHaveCount(0);
       await expect(more.locator('.checks-editor > summary')).toContainText('Advanced settings');
       expect(await more.locator('.creation-team-options').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('none');
-      // Soft budget, templates and team checks stay cleanly spaced apart without squeezing or sprawling.
+      // Soft budget and team checks stay cleanly spaced apart without squeezing or sprawling.
       const room = await more.evaluate((d) => {
         const words = (selector: string) => {
           const range = document.createRange();
           range.selectNodeContents(d.querySelector(selector)!);
           return range.getBoundingClientRect();
         };
-        const [budgetNote, templates, checks] = [
-          words('.budget-fields > :last-child'),
-          words('.template-library > summary'),
-          words('.checks-editor > summary'),
-        ];
-        return [templates.top - budgetNote.bottom, checks.top - templates.bottom];
+        const [budgetNote, checks] = [words('.budget-fields > :last-child'), words('.checks-editor > summary')];
+        return [checks.top - budgetNote.bottom];
       });
       for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeGreaterThanOrEqual(16);
       for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeLessThanOrEqual(36);

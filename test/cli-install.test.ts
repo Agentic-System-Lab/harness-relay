@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { PROVIDERS, type Provider } from '../src/shared/types';
+import { PROVIDERS, type BuiltinProvider as Provider } from '../src/shared/types';
 import { createApp } from '../src/server/app';
 import { beingReplaced } from '../src/server/cliReplacing';
 import {
@@ -42,6 +42,7 @@ import {
   installsVersion,
   linkFolders,
   nodeBuildFor,
+  npmInstallArgs,
   npmLaunch,
   pathFirst,
   scriptEnv,
@@ -219,7 +220,7 @@ function installer(
   return { clis, settings, changed, calls, dir, registry };
 }
 
-const script = (p: 'grok' | 'cursor' | 'antigravity' | 'muse' | 'goose') => CLI_RECIPES[p] as Extract<CliRecipe, { method: 'script' }>;
+const script = (p: 'grok' | 'antigravity' | 'muse' | 'goose') => CLI_RECIPES[p] as Extract<CliRecipe, { method: 'script' }>;
 
 /** Waits until the CLI's install has ended, and returns its view. */
 async function ended(clis: CliInstaller, p: Provider) {
@@ -266,6 +267,13 @@ describe('the recipes', () => {
 
   it('says what each runs, as one would type it', () => {
     expect(installCommand(CLI_RECIPES.codex)).toBe(`npm install -g ${CODEX}`);
+    expect(installCommand(CLI_RECIPES.claude)).toBe(`npm install -g --allow-scripts=@anthropic-ai/claude-code ${CLAUDE}`);
+    expect(installCommand(CLI_RECIPES.opencode)).toBe(
+      `npm install -g --allow-scripts=opencode-ai opencode-ai@${CHECKED_VERSIONS.opencode}`,
+    );
+    expect(installCommand(CLI_RECIPES.cline)).toBe(`npm install -g --allow-scripts=cline cline@${CHECKED_VERSIONS.cline}`);
+    expect(installCommand(CLI_RECIPES.copilot)).toBe(`npm install -g @github/copilot@${CHECKED_VERSIONS.copilot}`);
+    expect(installCommand(CLI_RECIPES.pi)).toBe(`npm install -g @earendil-works/pi-coding-agent@${CHECKED_VERSIONS.pi}`);
     expect(installCommand(CLI_RECIPES.openhands, 'linux')).toBe('uv tool install --with authlib==1.9.10 openhands==1.16.0');
     // Without uv, uv's own installer first.
     expect(installCommand(CLI_RECIPES.openhands, 'darwin', true)).toBe(
@@ -281,7 +289,6 @@ describe('the recipes', () => {
     expect(installCommand(CLI_RECIPES.grok, 'linux')).toBe('curl -fsSL https://x.ai/cli/install.sh | bash');
     // On Windows, the makers' PowerShell installers; Goose's bash script under Git Bash.
     expect(installCommand(CLI_RECIPES.grok, 'win32')).toBe('irm https://x.ai/cli/install.ps1 | iex');
-    expect(installCommand(CLI_RECIPES.cursor, 'win32')).toBe('irm https://cursor.com/install?win32=true | iex');
     expect(installCommand(CLI_RECIPES.antigravity, 'win32')).toBe('irm https://antigravity.google/cli/install.ps1 | iex');
     expect(installCommand(CLI_RECIPES.muse, 'win32')).toBe('irm https://dev.meta.ai/install.ps1 | iex');
     expect(installCommand(CLI_RECIPES.goose, 'win32')).toMatch(
@@ -296,15 +303,44 @@ describe('the recipes', () => {
     expect(installedProgram(CLI_RECIPES.codex, d, 'win32')).toBe(join(d, 'codex.cmd'));
     expect(installedProgram(CLI_RECIPES.openhands, d, 'darwin')).toBe(join(d, 'bin', 'openhands'));
     expect(installedProgram(CLI_RECIPES.openhands, d, 'win32')).toBe(join(d, 'bin', 'openhands.exe'));
-    expect(installedProgram(CLI_RECIPES.cursor, d, 'linux')).toBe(join(d, 'home', '.local', 'bin', 'cursor-agent'));
     expect(installedProgram(CLI_RECIPES.muse, d, 'darwin')).toBe(join(d, 'bin', 'muse'));
-    // Windows: what each maker's installer makes there (Cursor's and Muse Code's launchers `winLaunch.ts` starts).
+    // Windows: what each maker's installer makes there (Muse Code's launcher `winLaunch.ts` starts).
     expect(installedProgram(CLI_RECIPES.grok, d, 'win32')).toBe(join(d, 'bin', 'grok.exe'));
-    expect(installedProgram(CLI_RECIPES.cursor, d, 'win32')).toBe(join(d, 'home', 'AppData', 'Local', 'cursor-agent', 'cursor-agent.cmd'));
     expect(installedProgram(CLI_RECIPES.antigravity, d, 'win32')).toBe(join(d, 'bin', 'agy.exe'));
     expect(installedProgram(CLI_RECIPES.muse, d, 'win32')).toBe(join(d, 'bin', 'muse.cmd'));
     expect(installedProgram(CLI_RECIPES.goose, d, 'win32')).toBe(join(d, 'bin', 'goose.exe'));
     expect(join(d, ...UV_INSTALLERS.windows.bin)).toBe(join(d, 'uv', 'bin', 'uv.exe'));
+  });
+  it('passes explicit --allow-scripts only for recipes that need postinstall, and --ignore-scripts for the rest', () => {
+    const dir = join(root, 'p');
+    const cache = join(dir, INSTALL_CACHE, 'npm');
+    const opencodeArgs = npmInstallArgs([], dir, cache, CLI_RECIPES.opencode as Extract<CliRecipe, { method: 'npm' }>);
+    expect(opencodeArgs).toEqual([
+      'install',
+      '--global',
+      '--prefix',
+      dir,
+      '--cache',
+      cache,
+      '--no-audit',
+      '--no-fund',
+      '--no-update-notifier',
+      '--ignore-scripts=false',
+      '--strict-allow-scripts=false',
+      '--dangerously-allow-all-scripts=false',
+      '--allow-scripts=opencode-ai',
+      `opencode-ai@${CHECKED_VERSIONS.opencode}`,
+    ]);
+    const claudeArgs = npmInstallArgs(['/npm-cli.js'], dir, cache, CLI_RECIPES.claude as Extract<CliRecipe, { method: 'npm' }>);
+    expect(claudeArgs).toContain('--ignore-scripts=false');
+    expect(claudeArgs).toContain('--strict-allow-scripts=false');
+    expect(claudeArgs).toContain('--dangerously-allow-all-scripts=false');
+    expect(claudeArgs).toContain('--allow-scripts=@anthropic-ai/claude-code');
+    expect(claudeArgs).not.toContain('--dangerously-allow-all-scripts');
+    const piArgs = npmInstallArgs([], dir, cache, CLI_RECIPES.pi as Extract<CliRecipe, { method: 'npm' }>);
+    expect(piArgs).toContain('--strict-allow-scripts=false');
+    expect(piArgs).toContain('--ignore-scripts');
+    expect(piArgs.some((a) => a.startsWith('--allow-scripts'))).toBe(false);
   });
 });
 
@@ -430,6 +466,11 @@ describe('the installers’ environment', () => {
       npm_lifecycle_event: 'start',
       npm_package_name: 'harness-relay',
       npm_config_local_prefix: '/repo',
+      npm_config_ignore_scripts: 'true',
+      NPM_CONFIG_IGNORE_SCRIPTS: 'true',
+      npm_config_strict_allow_scripts: 'true',
+      npm_config_allow_scripts: 'other-pkg',
+      npm_config_dangerously_allow_all_scripts: 'true',
       INIT_CWD: '/repo',
       npm_config_registry: 'https://r',
       PATH: '/bin',
@@ -465,11 +506,10 @@ describe('the installers’ environment', () => {
     for (const k of ['ZDOTDIR', 'GROK_HOME', 'CURSOR_CONFIG_DIR', 'USERPROFILE']) expect(env[k], k).toBeUndefined();
     const muse = scriptEnv({}, d, script('muse').posix, 'darwin');
     expect(muse).toMatchObject({ MUSE_INSTALL_DIR: join(d, 'bin'), MUSE_NO_MODIFY_PATH: '1', PATH: join(d, 'bin') });
-    expect(scriptEnv({ PATH: '/bin' }, d, script('cursor').posix, 'linux').PATH).toBe(`${join(d, 'home', '.local', 'bin')}:/bin`);
   });
 
   it('gives a script on Windows the folder as USERPROFILE, LOCALAPPDATA and APPDATA too, and its PATH as Windows spells it', () => {
-    const d = join(root, 'cursor');
+    const d = join(root, 'antigravity');
     const env = scriptEnv(
       {
         Path: 'C:\\Windows\\System32',
@@ -478,7 +518,7 @@ describe('the installers’ environment', () => {
         XDG_CONFIG_HOME: 'C:\\x',
       },
       d,
-      script('cursor').windows,
+      script('antigravity').windows,
       'win32',
     );
     const home = join(d, 'home');
@@ -488,7 +528,7 @@ describe('the installers’ environment', () => {
       APPDATA: join(home, 'AppData', 'Roaming'),
       XDG_CONFIG_HOME: join(home, '.config'),
     });
-    expect(env.Path).toBe(`${join(home, 'AppData', 'Local', 'cursor-agent')};C:\\Windows\\System32`);
+    expect(env.Path).toBe(`${join(d, 'bin')};C:\\Windows\\System32`);
     expect(env.PATH).toBeUndefined();
   });
 
@@ -528,7 +568,7 @@ describe('CliInstaller', () => {
     // Without uv, uv's own installer, which takes curl and bash.
     expect(none.view('openhands').blocked).toBe('curl');
     expect(none.view('grok').blocked).toBe('curl');
-    expect(installer({ tools: ['/fake/bin/curl'] }).clis.view('cursor').blocked).toBe('bash');
+    expect(installer({ tools: ['/fake/bin/curl'] }).clis.view('antigravity').blocked).toBe('bash');
     // Goose's download is a .tar.bz2, which a fresh WSL Ubuntu has no bzip2 for: said before its script fails.
     const noBzip2 = installer({ tools: TOOLS.filter((t) => !t.endsWith('/bzip2')) }).clis;
     expect(noBzip2.view('goose').blocked).toBe('bzip2');
@@ -556,7 +596,7 @@ describe('CliInstaller', () => {
     // MinGit, or no Git: Goose's bash script has no bash to run in; the PowerShell ones still do.
     const noGitBash = installer({ platform: 'win32', tools: WIN_TOOLS.filter((t) => !/\\Git\\/.test(t)) }).clis;
     expect(noGitBash.view('goose').blocked).toBe('gitBash');
-    expect(noGitBash.view('cursor').blocked).toBeUndefined();
+    expect(noGitBash.view('antigravity').blocked).toBeUndefined();
     const noCurl = installer({ platform: 'win32', tools: WIN_TOOLS.filter((t) => !t.endsWith('curl.exe')) }).clis;
     expect(noCurl.view('muse').blocked).toBe('curl');
     const noPowerShell = installer({ platform: 'win32', tools: WIN_TOOLS.filter((t) => !t.endsWith('powershell.exe')) }).clis;
@@ -580,7 +620,20 @@ describe('CliInstaller', () => {
     expect(calls[0]).toMatchObject({
       bin: '/fake/bin/npm',
       cwd: dir,
-      args: ['install', '--global', '--prefix', dir, '--cache', cache, '--no-audit', '--no-fund', '--no-update-notifier', CODEX],
+      args: [
+        'install',
+        '--global',
+        '--prefix',
+        dir,
+        '--cache',
+        cache,
+        '--no-audit',
+        '--no-fund',
+        '--no-update-notifier',
+        '--strict-allow-scripts=false',
+        '--ignore-scripts',
+        CODEX,
+      ],
     });
     // npm's cache was the install's alone: not in the user's ~/.npm, and gone once it is done.
     expect(existsSync(join(dir, INSTALL_CACHE))).toBe(false);
@@ -734,14 +787,14 @@ describe('CliInstaller', () => {
     const { clis, registry, dir } = installer({
       platform: 'win32',
       onRun: (s) => {
-        // Cursor's: reads the user PATH expanded with the folder as USERPROFILE, writes it back with its own.
+        // An installer that reads the user PATH expanded with the folder as USERPROFILE, and writes it back with its own.
         if (s.script === POWERSHELL_RUN_SCRIPT)
-          registry.path = `String:${b64(`${s.env.USERPROFILE}\\AppData\\Local\\Microsoft\\WindowsApps;${s.env.LOCALAPPDATA}\\cursor-agent`)}`;
+          registry.path = `String:${b64(`${s.env.USERPROFILE}\\AppData\\Local\\Microsoft\\WindowsApps;${s.env.LOCALAPPDATA}\\agy`)}`;
         return undefined;
       },
     });
-    clis.install('cursor');
-    const v = await ended(clis, 'cursor');
+    clis.install('antigravity');
+    const v = await ended(clis, 'antigravity');
     expect(v.job?.state).toBe('success');
     expect(registry.path).toBe(STOCK_USER_PATH);
     expect(v.job?.log).toContain('Put the user PATH back as it was before the installer ran');
@@ -749,7 +802,7 @@ describe('CliInstaller', () => {
     expect(existsSync(join(dir, USER_PATH_SAVED))).toBe(false);
     // Nothing touched when it is removed: nothing of it is left in the PATH.
     registry.restores.length = 0;
-    await clis.remove('cursor');
+    await clis.remove('antigravity');
     expect(registry.restores).toEqual([]);
   });
 
@@ -787,10 +840,10 @@ describe('CliInstaller', () => {
     expect(bash.registry.reads).toBe(1);
 
     const unread = installer({ platform: 'win32', readUserPath: () => Promise.reject(new Error('Access denied')) });
-    unread.clis.install('cursor');
-    const u = await ended(unread.clis, 'cursor');
+    unread.clis.install('antigravity');
+    const u = await ended(unread.clis, 'antigravity');
     expect(u.job?.state).toBe('failed');
-    expect(withLang('en', () => unread.clis.view('cursor').job?.error)).toBe(
+    expect(withLang('en', () => unread.clis.view('antigravity').job?.error)).toBe(
       'Could not read your user PATH, which is put back as it was once the installer has run, so the installer was not run: Access denied',
     );
     expect(unread.calls.filter((c) => c.script === POWERSHELL_RUN_SCRIPT)).toEqual([]);
@@ -813,10 +866,10 @@ describe('CliInstaller', () => {
         return undefined;
       },
     });
-    clis.install('cursor');
-    const v = await ended(clis, 'cursor');
+    clis.install('antigravity');
+    const v = await ended(clis, 'antigravity');
     expect(v.job?.state).toBe('failed');
-    expect(withLang('en', () => clis.view('cursor').job?.error)).toContain(
+    expect(withLang('en', () => clis.view('antigravity').job?.error)).toContain(
       'Could not put your user PATH back as it was before the installer ran: registry locked',
     );
     expect(readFileSync(join(dir, USER_PATH_SAVED), 'utf8')).toBe(STOCK_USER_PATH);
@@ -850,13 +903,13 @@ describe('CliInstaller', () => {
         return undefined;
       },
     });
-    clis.install('cursor');
+    clis.install('antigravity');
     clis.install('grok');
-    const [c, g] = [await ended(clis, 'cursor'), await ended(clis, 'grok')];
+    const [c, g] = [await ended(clis, 'antigravity'), await ended(clis, 'grok')];
     expect([c.job?.state, g.job?.state]).toEqual(['success', 'success']);
     // Whichever reached the PATH's turn first (both start at once) ran alone, then the other.
     const first = order[0]!.split(' ')[0]!;
-    const second = first === 'cursor' ? 'grok' : 'cursor';
+    const second = first === 'antigravity' ? 'grok' : 'antigravity';
     expect(order).toEqual([`${first} starts`, `${first} ends`, `${second} starts`, `${second} ends`]);
     expect((second === 'grok' ? g : c).job?.log).toContain('Waiting for another install to end');
     // Each read the PATH as the user had it, and put that back.
@@ -877,8 +930,8 @@ describe('CliInstaller', () => {
       return result(0, script === USER_PATH_READ_SCRIPT ? `${answer}\r\n` : 'changed');
     };
     const clis = new CliInstaller(new SettingsStore(openDatabase(':memory:')), {}, host);
-    clis.install('cursor');
-    const v = await ended(clis, 'cursor');
+    clis.install('antigravity');
+    const v = await ended(clis, 'antigravity');
     expect(v.job?.state).toBe('success');
     expect(scripts.map((s) => s.script)).toEqual([USER_PATH_READ_SCRIPT, USER_PATH_RESTORE_SCRIPT]);
     expect(scripts[1]!.env.HARNESS_RELAY_USER_PATH).toBe(STOCK_USER_PATH);
@@ -890,10 +943,10 @@ describe('CliInstaller', () => {
 
     // An answer that is not one: no installer runs.
     answer = 'Path=C:\\x';
-    await clis.remove('cursor');
-    clis.install('cursor');
-    expect((await ended(clis, 'cursor')).job?.state).toBe('failed');
-    expect(withLang('en', () => clis.view('cursor').job?.error)).toContain('Unexpected answer: Path=C:\\x');
+    await clis.remove('antigravity');
+    clis.install('antigravity');
+    expect((await ended(clis, 'antigravity')).job?.state).toBe('failed');
+    expect(withLang('en', () => clis.view('antigravity').job?.error)).toContain('Unexpected answer: Path=C:\\x');
   });
 
   it('on Windows, runs Goose’s bash script in Git for Windows’ bash, with its paths written for it', async () => {
@@ -1078,6 +1131,8 @@ describe('CliInstaller', () => {
       '--no-audit',
       '--no-fund',
       '--no-update-notifier',
+      '--strict-allow-scripts=false',
+      '--ignore-scripts',
       CODEX,
     ]);
     expect(v.job?.log).toContain(`npm is not on the PATH: Node.js 26.0.0, with its npm, goes into ${dir} first`);
@@ -1147,7 +1202,10 @@ describe('CliInstaller', () => {
     expect(installer({ tools: ['/fake/bin/tar'], nodeBuild: build }).clis.view('copilot').blocked).toBe('curl');
     // No build for this computer: npm it is, as for the open agents.
     const none = installer({ tools: ['/fake/bin/curl', '/fake/bin/tar'], nodeBuild: () => undefined }).clis;
-    expect(none.view('claude')).toMatchObject({ blocked: 'npm', command: `npm install -g ${CLAUDE}` });
+    expect(none.view('claude')).toMatchObject({
+      blocked: 'npm',
+      command: `npm install -g --allow-scripts=@anthropic-ai/claude-code ${CLAUDE}`,
+    });
     expect(none.view('claude').node).toBeUndefined();
     expect(installer({ tools: ['/fake/bin/curl', '/fake/bin/tar'], nodeBuild: build }).clis.view('pi').blocked).toBe('npm');
     // The default build follows the computer's system and processor.

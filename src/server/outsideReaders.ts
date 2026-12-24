@@ -443,80 +443,6 @@ const grok: OutsideReader = {
   },
 };
 
-// --- Cursor (cursor-agent 2026.11.11) --------------------------------------------------------------------
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** The time of Cursor's `<timestamp>Monday, Nov 30, 2026, 2:08 PM (UTC+8)</timestamp>` (to the minute); 0 when unreadable. */
-export function cursorTime(text: string): number {
-  const m =
-    /<timestamp>[^,<]*,\s*([A-Z][a-z]{2})[a-z]*\s+(\d{1,2}),\s*(\d{4}),\s*(\d{1,2}):(\d{2})\s*([AP]M)\s*\(UTC([+-]\d{1,2})(?::?(\d{2}))?\)<\/timestamp>/.exec(
-      text,
-    );
-  if (!m) return 0;
-  const month = MONTHS.indexOf(m[1]!);
-  if (month < 0) return 0;
-  const hour = (Number(m[4]) % 12) + (m[6] === 'PM' ? 12 : 0);
-  const offset = Number(m[7]) * 60 + Math.sign(Number(m[7]) || 1) * Number(m[8] ?? 0);
-  return Date.UTC(Number(m[3]), month, Number(m[2]), hour, Number(m[5])) - offset * 60_000;
-}
-
-/**
- * The prompts the user typed in a Cursor transcript (`agent-transcripts/<id>/<id>.jsonl`): the user lines'
- * `<user_query>`, not a notification or the context Cursor adds (a string, or text with no query); none
- * (`own: false`) for one Harness Relay's briefing opens. A prompt whose time cannot be read counts as `at`.
- */
-export function cursorPrompts(lines: readonly string[], since: number, at: number): SessionRead {
-  const prompts: string[] = [];
-  for (const line of lines) {
-    const e = parse(line);
-    if (!e || e.role !== 'user' || !Array.isArray(e.message?.content)) continue;
-    for (const part of e.message.content) {
-      if (!part || part.type !== 'text' || typeof part.text !== 'string') continue;
-      const q = /<user_query>\n?([\s\S]*?)\n?<\/user_query>/.exec(part.text);
-      if (!q) continue;
-      const text = q[1]!.trim();
-      if (text.startsWith('<harness-relay-briefing>')) return { own: false, marked: true, prompts: [] };
-      const when = cursorTime(part.text) || at;
-      if (since && when <= since) continue;
-      if (text && !ADDED.test(text)) prompts.push(text);
-    }
-  }
-  return { own: true, prompts };
-}
-
-const cursor: OutsideReader = {
-  cli: 'cursor',
-  folders: (env, home) => [join(env.CURSOR_DATA_DIR?.trim() || join(home, '.cursor'), 'projects')],
-  // Harness Relay's runs keep their sessions in a config folder of their own and write no transcript.
-  shared: false,
-  marked: false,
-  async list(root, since) {
-    // `<project>/agent-transcripts/<id>/<id>.jsonl` (a subagent's in `subagents/` below, left out).
-    const transcripts = (await Promise.all((await dirsBelow(root, 1)).map((p) => dirsBelow(join(p, 'agent-transcripts'), 1)))).flat();
-    const files = (
-      await Promise.all(
-        transcripts.map(async (dir) => ({
-          dir,
-          file: join(dir, `${baseName(dir)}.jsonl`),
-          at: await mtimeOf(join(dir, `${baseName(dir)}.jsonl`)),
-        })),
-      )
-    )
-      .filter((f) => f.at > since)
-      .sort((a, b) => b.at - a.at);
-    return files.map((f) => ({
-      cli: 'cursor' as const,
-      at: f.at,
-      async read(after) {
-        const parts = await readParts(f.file);
-        if (!parts) return { own: false, prompts: [] };
-        return { ...cursorPrompts(tailLines(parts.tail, parts.whole), after, f.at), id: baseName(f.dir) };
-      },
-    }));
-  },
-};
-
 // --- Antigravity (agy 1.5.6–1.5.15) ----------------------------------------------------------------------
 
 /**
@@ -855,17 +781,4 @@ type DatabaseLike = Pick<DatabaseSync, 'prepare'>;
 const baseName = (path: string) => path.replace(/[\\/]+$/, '').replace(/^.*[\\/]/, '');
 
 /** Every CLI whose sessions outside Harness Relay can be read. */
-export const READERS: readonly OutsideReader[] = [
-  claude,
-  codex,
-  grok,
-  cursor,
-  antigravity,
-  copilot,
-  muse,
-  opencode,
-  goose,
-  cline,
-  openhands,
-  pi,
-];
+export const READERS: readonly OutsideReader[] = [claude, codex, grok, antigravity, copilot, muse, opencode, goose, cline, openhands, pi];

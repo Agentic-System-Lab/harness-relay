@@ -3,7 +3,7 @@ import { finishedReply, openTeamChat, replies, send } from '../support/app';
 import { relaySandbox } from '../support/clis';
 
 /*
- * Background jobs (Settings → Advanced → Tool library → Background jobs): a member starts one with Harness Relay's `job_start` tool,
+ * Background jobs (Settings → Tools → Tool library → Background jobs): a member starts one with Harness Relay's `job_start` tool,
  * its card in the reply follows it, and its end wakes the member with a message Harness Relay sends. With
  * full access it runs as the member does; below full access the user is asked first, and it runs in
  * Harness Relay's own sandbox, writing only in its results folder.

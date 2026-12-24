@@ -46,7 +46,7 @@ export function CreationOptions({
 
 /**
  * New chat's and New automation's team checks ("Advanced settings"), last under More settings: after the
- * team's confirmation and lead review, and the team templates (`CreationOptions` with `checksApart`).
+ * team's confirmation, lead review, and optional soft budget limit (`CreationOptions` with `checksApart`).
  */
 export function CreationChecks({
   team,

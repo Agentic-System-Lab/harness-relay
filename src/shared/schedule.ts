@@ -1,4 +1,11 @@
-import type { ConversationSchedule, ScheduleTrigger, ScheduleWatch, ZonedParts } from './types';
+import {
+  SCHEDULE_LIMITS,
+  type ConversationSchedule,
+  type ScheduleResult,
+  type ScheduleTrigger,
+  type ScheduleWatch,
+  type ZonedParts,
+} from './types';
 
 /*
  * When a conversation's schedule sends its message. Pure functions, used by the server (to decide when
@@ -268,4 +275,49 @@ export function eventRefusal(
     return undefined;
   }
   return s.repeat.kind === 'event' && s.repeat.triggers.some((tr) => triggerKey(tr) === from.trigger) ? undefined : 'triggerGone';
+}
+
+/**
+ * Automation health gate (A1): update consecutive failure count after a scheduled or event-triggered
+ * outcome and determine whether to trip the circuit breaker and pause the schedule.
+ * - `'failed'` increments `consecutiveFailures`.
+ * - Synchronous completed command-only outcomes (`'ran'`, `'noted'`) reset `consecutiveFailures` to 0.
+ * - Async run dispatches (`'sent'`, `'queued'`) and non-failure holds (`'skipped'`, `'missed'`) leave
+ *   `consecutiveFailures` unchanged; async runs update health when the run itself completes
+ *   (`Orchestrator.recordScheduleRunHealth()`).
+ * Mirrors `schedule_health_trips` in `bend/automations.bend`.
+ */
+export function nextScheduleHealth(
+  consecutiveFailures: number,
+  outcome: ScheduleResult,
+  limit = SCHEDULE_LIMITS.maxConsecutiveFailures,
+): { consecutiveFailures: number; tripHealthGate: boolean } {
+  const prev = Math.max(0, Math.floor(consecutiveFailures));
+  if (outcome === 'failed') {
+    const next = prev + 1;
+    return { consecutiveFailures: next, tripHealthGate: next >= limit };
+  }
+  if (outcome === 'ran' || outcome === 'noted') {
+    return { consecutiveFailures: 0, tripHealthGate: false };
+  }
+  return { consecutiveFailures: prev, tripHealthGate: false };
+}
+
+/**
+ * Automation idle hibernation gate (D3): returns true when an automation has executed at least
+ * `maxRuns` consecutive unattended runs AND at least `maxIdleMs` has elapsed since the human user
+ * last interacted with the conversation (or updated/re-enabled the schedule).
+ * Independent of soft budgets: raising a budget never clears idle hibernation.
+ * Mirrors `schedule_idle_hibernates` in `bend/automations.bend`.
+ */
+export function shouldHibernateIdle(o: {
+  idleRuns: number;
+  lastHumanAt: number;
+  now: number;
+  maxRuns?: number;
+  maxIdleMs?: number;
+}): boolean {
+  const maxRuns = o.maxRuns ?? SCHEDULE_LIMITS.idleHibernateRuns;
+  const maxIdleMs = o.maxIdleMs ?? SCHEDULE_LIMITS.idleHibernateDays * 86_400_000;
+  return o.idleRuns >= maxRuns && o.now - o.lastHumanAt >= maxIdleMs;
 }

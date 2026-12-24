@@ -79,12 +79,15 @@ describe('client routes', () => {
     // Common apps and the tool library are cards of their own now, in Apps and in Advanced.
     expect(sectionId('tools')).toBe('settings-tools');
     expect(sectionId('apps')).toBe('settings-apps');
+    expect(sectionId('templates')).toBe('settings-templates');
     // The agents' menu and old Environment variables links: the members' list.
     expect(sectionId('agents')).toBe('settings-overview');
     expect(sectionId('env')).toBe('settings-overview');
     expect(hashFor(routeFromHash('#/settings/tools'))).toBe('#/settings/tools');
+    expect(hashFor(routeFromHash('#/settings/tour'))).toBe('#/settings/tour');
     expect(hashFor(routeFromHash('#/settings/agents'))).toBe('#/settings/agents');
     expect(hashFor(routeFromHash('#/settings/env'))).toBe('#/settings/env');
+    expect(sectionId('tour')).toBe('settings-tour');
     expect(sectionId('voice')).toBe('settings-voice');
   });
 
@@ -134,8 +137,8 @@ describe('client routes', () => {
     expect(routeFromHash('#/settings/nope/computer')).toEqual({ page: 'settings' });
   });
 
-  it('puts every card in one of five categories, every CLI under Members', () => {
-    expect(SETTINGS_CATEGORIES).toEqual(['members', 'apps', 'notifications', 'appearance', 'advanced']);
+  it('puts every card in one of six categories, every CLI under Members and templates under Teams', () => {
+    expect(SETTINGS_CATEGORIES).toEqual(['members', 'teams', 'apps', 'notifications', 'appearance', 'advanced']);
     expect(CATEGORY_SECTIONS).toEqual({
       // The model connections after the members: the open agents run on them, and the others on their endpoints too.
       members: [
@@ -145,7 +148,6 @@ describe('client routes', () => {
         'claude',
         'codex',
         'grok',
-        'cursor',
         'antigravity',
         'copilot',
         'muse',
@@ -154,18 +156,19 @@ describe('client routes', () => {
         'cline',
         'openhands',
         'pi',
+        'custom-acp',
         'backends',
       ],
-      apps: ['apps'],
+      teams: ['teams', 'templates'],
+      apps: ['apps', 'tools'],
       notifications: ['notifications', 'home-screen'],
-      appearance: ['appearance', 'language', 'theme', 'tour'],
+      appearance: ['appearance', 'language', 'theme'],
       // The version and the default folder first, Labs last (Environment variables live on each member's card).
       advanced: [
         'advanced',
         'version',
         'cwd',
         'voice',
-        'tools',
         'sandboxes',
         'limits',
         'handoffs',
@@ -185,12 +188,19 @@ describe('client routes', () => {
       for (const s of CATEGORY_SECTIONS[c]) expect(categoryOf(s), s).toBe(c);
     }
     expect(isCategory('lead')).toBe(false);
-    // The page opens on Members, as do the links to the agents' menu; a row of the tool library opens Advanced.
+    expect(isCategory('templates')).toBe(false);
+    expect(isCategory('tour')).toBe(false);
+    expect(categoryOf('templates')).toBe('teams');
+    expect(categoryOf('tour')).toBe('members');
+    expect(routeFromHash('#/settings/teams')).toEqual({ page: 'settings', section: 'teams' });
+    expect(routeFromHash('#/settings/templates')).toEqual({ page: 'settings', section: 'templates' });
+    expect(routeFromHash('#/settings/tour')).toEqual({ page: 'settings', section: 'tour' });
+    // The page opens on Members, as do the links to the agents' menu; a row of the tool library opens Tools (`apps`).
     expect(categoryOf(undefined)).toBe('members');
     expect(categoryOf('agents')).toBe('members');
     expect(categoryOf('env')).toBe('members');
     const tools = routeFromHash(itemHref('mcp'));
-    expect(tools.page === 'settings' && categoryOf(tools.section)).toBe('advanced');
+    expect(tools.page === 'settings' && categoryOf(tools.section)).toBe('apps');
     const apps = routeFromHash(itemHref('mail'));
     expect(apps.page === 'settings' && categoryOf(apps.section)).toBe('apps');
   });

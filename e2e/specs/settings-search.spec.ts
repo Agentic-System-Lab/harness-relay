@@ -31,11 +31,14 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(s.status).toHaveText('');
 
   // A word it is also called by: the result in place of the category, the word marked, where it is beside it.
-  await s.field.fill('dark mode');
+  await s.field.fill('night mode');
   await expect(s.results).toBeVisible();
   await expect(page.locator('#settings-category-members')).toBeHidden();
   await expect(s.status).toHaveText('1 setting found');
   await expect(s.count).toHaveText('1 setting found');
+  // Other entries can match parts of both words (e.g. LaunchDarkly). Appearance should still rank first.
+  await s.field.fill('dark mode');
+  await expect(s.rows.first().locator('.settings-result-title')).toHaveText('Appearance');
   const theme = s.result('Appearance');
   await expect(theme).toHaveAttribute('href', '#/settings/theme');
   await expect(theme.locator('mark').first()).toHaveText('dark');
@@ -52,8 +55,8 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(page.locator('#settings-theme .section-title a')).toBeFocused();
   await expect(page.locator('#settings-theme')).toBeInViewport();
 
-  // The same result again, its address the one shown: it still goes there (from the next card's title).
-  await page.locator('#settings-tour button').focus();
+  // The same result again, its address the one shown: it still goes there (from the header tour button).
+  await page.locator('#settings-tour').focus();
   await s.field.fill('theme');
   await s.result('Appearance').click();
   await expect(page.locator('#settings-theme .section-title a')).toBeFocused();
@@ -61,22 +64,22 @@ test('Settings’ search finds a setting by its name or other words and opens it
   // Enter opens the first result: a row of the tool library, unfolded at its own address, its title focused.
   await s.field.fill('mcp');
   await expect(s.rows.first()).toContainText('MCP servers');
-  await expect(s.rows.first()).toContainText('Advanced › Tool library');
+  await expect(s.rows.first()).toContainText('Tools › Tool library');
   await s.field.press('Enter');
   await expect(page).toHaveURL(/#\/settings\/tools\/mcp$/);
   await expect(page.locator('#settings-tools-mcp')).toHaveAttribute('open', '');
   await expect(page.locator('#settings-tools-mcp > summary')).toBeFocused();
-  await expect(s.category('Advanced')).toHaveAttribute('aria-current', 'page');
+  await expect(s.category('Tools')).toHaveAttribute('aria-current', 'page');
 
   // ↓ moves to the results, End and Home to the last and the first.
   await s.field.fill('memory');
-  await expect(s.rows).toHaveCount(4);
+  await expect(s.rows).toHaveCount(6);
   await s.field.press('ArrowDown');
   await expect(s.rows.nth(0).getByRole('link')).toBeFocused();
   await page.keyboard.press('End');
-  await expect(s.rows.nth(3).getByRole('link')).toBeFocused();
+  await expect(s.rows.nth(5).getByRole('link')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(s.rows.nth(3).getByRole('link')).toBeFocused();
+  await expect(s.rows.nth(5).getByRole('link')).toBeFocused();
   await page.keyboard.press('Home');
   await expect(s.rows.nth(0).getByRole('link')).toBeFocused();
 
@@ -107,11 +110,22 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(page.locator('#oauth-client-settings')).toHaveAttribute('open', '');
   await expect(page.locator('#oauth-client-settings')).toBeInViewport();
 
-  // The tour's card has no title to focus: its one button takes the focus.
+  // Guided tour lives in Settings' header: its button takes focus directly.
   await s.field.fill('guided tour');
+  await expect(s.rows.first().locator('.settings-result-where')).toHaveText('Settings');
   await s.field.press('Enter');
   await expect(page).toHaveURL(/#\/settings\/tour$/);
-  await expect(page.locator('#settings-tour').getByRole('button')).toBeFocused();
+  await expect(page.locator('#settings-tour')).toBeFocused();
+
+  // Team templates live under Settings → Teams and open directly from Search settings.
+  await s.field.fill('team templates');
+  await expect(s.rows.first().locator('.settings-result-title')).toHaveText('Team templates');
+  await expect(s.rows.first().locator('.settings-result-where')).toHaveText('Teams');
+  await s.field.press('Enter');
+  await expect(page).toHaveURL(/#\/settings\/templates$/);
+  await expect(s.category('Teams')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#settings-templates .section-title a')).toBeFocused();
+  await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
 
   // Every word must match: none here, which says so and how to go on.
   await s.field.fill('mail zzzz');
@@ -123,11 +137,11 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(s.field).toHaveValue('');
   await expect(s.results).toHaveCount(0);
   await expect(s.status).toHaveText('');
-  await expect(s.category('Appearance')).toHaveAttribute('aria-current', 'page');
+  await expect(s.category('Teams')).toHaveAttribute('aria-current', 'page');
 
   // A category clicked while searching shows that category, the search cleared; so does the one shown before.
   await s.field.fill('voice');
-  await s.category('Apps').click();
+  await s.category('Tools').click();
   await expect(s.field).toHaveValue('');
   await expect(page.getByRole('region', { name: 'Common apps' })).toBeVisible();
   await s.field.fill('voice');
@@ -239,11 +253,11 @@ test.describe('in Chinese', () => {
   test('finds settings by Chinese words and the English ones people type, the name that matches first', async ({ page, relay }) => {
     await page.goto(relay.base + '/#/settings');
     const s = settings(page, 'zh-TW');
-    // Both memories: the tool library's and the lead member's, each saying where it is (and the lead member's agent config).
+    // Both memories: the tool library's and the lead member's, each saying where it is (plus the lead member's agent config and Ollama's memory-related entries).
     await s.field.fill('記憶');
-    await expect(s.status).toHaveText('找到 4 項設定');
+    await expect(s.status).toHaveText('找到 6 項設定');
     await expect(s.rows.nth(0).locator('.settings-result-title')).toHaveText('記憶');
-    await expect(s.rows.nth(0).locator('.settings-result-where')).toHaveText('進階 › 工具庫');
+    await expect(s.rows.nth(0).locator('.settings-result-where')).toHaveText('工具 › 工具庫');
     await expect(s.rows.nth(1).locator('.settings-result-title')).toHaveText('長期記憶');
     await expect(s.rows.nth(1).locator('.settings-result-where')).toHaveText('成員 › 首席成員');
     // An update is the version's first, before the members (whose cards also update their CLI).
@@ -252,9 +266,12 @@ test.describe('in Chinese', () => {
     // English words people type in a Chinese interface.
     await s.field.fill('dark');
     await expect(s.rows.first().locator('.settings-result-title')).toHaveText('外觀');
+    await s.field.fill('管理團隊範本');
+    await expect(s.rows.first().locator('.settings-result-title')).toHaveText('團隊範本');
+    await expect(s.rows.first().locator('.settings-result-where')).toHaveText('團隊');
     await s.field.fill('Gmail');
     await expect(s.rows.first().locator('.settings-result-title')).toHaveText('郵件');
-    await expect(s.rows.first().locator('.settings-result-where')).toHaveText('App 連線 › 郵件與行事曆');
+    await expect(s.rows.first().locator('.settings-result-where')).toHaveText('工具 › 郵件與行事曆');
     await s.rows.first().getByRole('link').click();
     await expect(page).toHaveURL(/#\/settings\/apps\/mail$/);
     await expect(page.locator('#settings-apps-mail > details')).toHaveAttribute('open', '');

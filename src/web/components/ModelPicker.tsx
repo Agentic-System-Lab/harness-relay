@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { effortsFor, type ProviderModels } from '../../shared/types';
+import { effortsFor, isEffortAllowed, providerLabel, type ProviderModels } from '../../shared/types';
+import { showsEndpointContextWarning } from '../backends';
 import { useT } from '../i18n';
 
 const CUSTOM = '__custom__';
@@ -12,15 +13,22 @@ interface Props {
   /** Text for the "inherit" option of each select, e.g. "預設（gpt-6.1-sol）". */
   inheritModelLabel: string;
   inheritEffortLabel: (model: string) => string;
+  /**
+   * Model effective when `model` is empty (defaults to `catalog?.defaultModel`).
+   * Settings' account-default pickers pass `catalog?.cliDefaultModel ?? ''` so clearing the Relay
+   * default does not treat the previously saved default as still active.
+   */
+  inheritedModel?: string;
 }
 
 /** Model + reasoning-effort selects driven by the models each CLI reports. */
-export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabel, inheritEffortLabel }: Props) {
+export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabel, inheritEffortLabel, inheritedModel }: Props) {
   const t = useT();
   const models = catalog?.models ?? [];
-  // The CLI's own models, then those of the user's own endpoints (Claude Code, Codex and Grok), apart.
+  // The CLI's own models, then those of the user's own endpoints (open agents and endpoint CLIs), apart.
   const own = models.filter((m) => !m.endpoint);
   const onEndpoints = models.filter((m) => m.endpoint);
+  const endpointContextWarning = showsEndpointContextWarning(catalog, model, inheritedModel);
   const option = (m: (typeof models)[number]) => (
     <option key={m.id} value={m.id}>
       {(m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id) + (m.latest ? ` · ${t.models.latest}` : '')}
@@ -40,9 +48,9 @@ export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabe
       return;
     }
     setCustomMode(false);
-    const allowed = catalog ? effortsFor(catalog, value || catalog.defaultModel) : [];
-    // Drop an effort the newly selected model does not support.
-    onChange({ model: value, effort: effort && allowed.length && !allowed.includes(effort) ? '' : effort });
+    // Drop an effort the newly selected model does not support (including models with efforts: []).
+    const targetModel = value || inheritedModel || catalog?.defaultModel;
+    onChange({ model: value, effort: effort && catalog && !isEffortAllowed(catalog, targetModel, effort) ? '' : effort });
   };
 
   return (
@@ -76,6 +84,11 @@ export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabe
           ))}
         </select>
       </label>
+      {endpointContextWarning && catalog && (
+        <p className="warn-line model-picker-note" role="note">
+          {t.models.endpointContextIgnored(providerLabel(catalog.provider))}
+        </p>
+      )}
     </div>
   );
 }

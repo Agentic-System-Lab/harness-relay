@@ -513,7 +513,7 @@ describe('harness-relay-doctor', () => {
   it('reports what each CLI loads, what is left out, what can be, and where to change it', () => {
     const report = doctorReport([
       cli(),
-      cli({ provider: 'cursor', accountLabel: 'default', members: [], setup: undefined, problem: 'timed out' }),
+      cli({ provider: 'antigravity', accountLabel: 'default', members: [], setup: undefined, problem: 'timed out' }),
     ]);
     expect(report).toContain('## Claude Code, account "Work"; members on it here: @Alice');
     expect(report).toContain('[Claude Code](#/settings/claude)');
@@ -524,7 +524,7 @@ describe('harness-relay-doctor', () => {
     expect(report).toContain("Turned on for its runs (each adds to a turn's work): workflows.");
     expect(report).toContain('Hooks (1');
     expect(report).toContain('memory (about 100 tokens, in every briefing)');
-    expect(report).toContain('## Cursor');
+    expect(report).toContain('## Antigravity');
     expect(report).toContain('Harness Relay cannot leave out anything this CLI loads by itself');
     expect(report).toContain('Could not be asked fully: timed out');
     expect(report).not.toContain('agent config of its own');

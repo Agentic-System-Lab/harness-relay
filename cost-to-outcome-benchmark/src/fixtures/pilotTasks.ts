@@ -306,9 +306,9 @@ export function createDefaultCostPolicy(rateCardId: string, lockedAt = '2026-12-
           N300_cold: { capacity_status: 'verified' as const, overage_usd_per_extra_task: '0', evidence_ref: 'plan://pro20/n300-cold' },
         },
       },
-      'cursor-unverified': {
-        billing_plan_id: 'cursor-unverified',
-        billing_provider: 'cursor',
+      'muse-unverified': {
+        billing_plan_id: 'muse-unverified',
+        billing_provider: 'meta',
         period: 'month' as const,
         fixed_fee_usd: '20',
         capacity_by_case: {

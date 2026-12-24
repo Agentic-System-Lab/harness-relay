@@ -76,7 +76,30 @@ describe("the landing page's header", () => {
     expect(inside(360, ':root')).toContain('--gutter: 12px;');
     expect(inside(360, '.header-tools')).toContain('gap: 6px;');
     expect(inside(360, '.lang a')).toContain('padding: 4px 8px;');
+    expect(inside(360, '.explore summary')).toContain('height: 32px;');
+    expect(inside(360, '.explore summary')).toContain('font-size: 13px;');
     expect(inside(360, '.header-tools .btn.theme-toggle')).toContain('width: 32px;');
     expect(inside(300, '.lang a')).toContain('padding: 4px 6px;');
+    expect(inside(300, '.explore summary')).toContain('font-size: 11.5px;');
+  });
+
+  it('keeps the Explore disclosure visible at all widths, contained in the viewport, 44px to tap on touch screens, and wired for dismissal', () => {
+    expect(rule('.explore')).toContain('display: block;');
+    expect(css).not.toContain('.site-nav');
+    const nav = rule('.explore nav');
+    expect(nav).toContain('position: absolute;');
+    expect(nav).toContain('max-width: calc(100vw - 24px);');
+    expect(nav).toContain('max-height: calc(100dvh - 72px);');
+    expect(nav).toContain('overflow-y: auto;');
+    expect(nav).toContain('overscroll-behavior: contain;');
+    const coarse = css.slice(css.indexOf('@media (pointer: coarse) {', css.indexOf('\n.explore nav {')));
+    expect(coarse.slice(0, coarse.indexOf('\n}\n'))).toMatch(/\.explore nav a \{\n {4}min-height: 44px;/);
+    // site.js closes Explore on outside click, link click, Escape (returning focus to summary), and focusout.
+    const js = read('site/assets/site.js');
+    expect(js).toContain("const explore = document.querySelector('.explore');");
+    expect(js).toContain("if (!explore.contains(event.target) || event.target.closest('a')) explore.open = false;");
+    expect(js).toContain("if (event.key === 'Escape' && explore.open) {");
+    expect(js).toContain("explore.querySelector('summary').focus();");
+    expect(js).toContain("explore.addEventListener('focusout'");
   });
 });

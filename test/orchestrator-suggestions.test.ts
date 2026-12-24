@@ -159,7 +159,7 @@ describe('a pass over the chats', () => {
 
   it('keeps the desktop app from updating only while the lead agent is asked, not while a pass reads', async () => {
     await chat('Build speed', 'How do I make our CI build faster?');
-    orchestrator.suggestions.updateSettings({ enabled: true });
+    orchestrator.suggestions.updateSettings({ enabled: true, outside: true });
     let open!: () => void;
     fake.suggestGate = new Promise((r) => (open = r));
     fake.suggestReply = reply(idea());
@@ -288,7 +288,7 @@ describe('exploring a suggestion', () => {
     expect(store.get(conversationId)!.settings.cwd).toBe(project);
   });
 
-  it('explores each new one at once when told to, on Approve for me, and announces them', async () => {
+  it('explores each new one at once when told to, in an isolated worktree without Approve for me, and announces them', async () => {
     await chat('Build speed', 'How do I make our CI build faster?');
     orchestrator.suggestions.updateSettings({ enabled: true, autoExplore: true });
     const announced: Suggestion[] = [];
@@ -300,7 +300,7 @@ describe('exploring a suggestion', () => {
     expect(s).toMatchObject({ state: 'explored', auto: true, read: false });
     await finish(s.conversationId!);
     const explored = store.get(s.conversationId!)!;
-    expect(explored.settings).toMatchObject({ permission: 'edit', approvals: 'auto', autoTeam: true, cwd: project });
+    expect(explored.settings).toMatchObject({ permission: 'edit', approvals: 'deny', autoTeam: true, cwd: project });
     // Its first message is the lead agent's, never taken for the user's words.
     expect(firstUserMessage(explored)).toMatchObject({ suggested: true, openingSource: 'exploration' });
     // Its team worked in a worktree of its own: the folder is as it was, until the user applies the changes.
@@ -312,7 +312,7 @@ describe('exploring a suggestion', () => {
         .filter((m) => m.author.kind === 'system')
         .map(textOf)
         .join('\n'),
-    ).toContain('this chat started without asking you, on Approve for me');
+    ).toContain('Unattended runs never use Approve for me or always-allow rules');
     expect(announced.map((a) => a.state)).toEqual(['explored']);
     // The inbox shows it, and the user may still say it is not for them.
     expect(orchestrator.suggestions.inbox().map((x) => x.id)).toEqual([s.id]);
@@ -443,8 +443,8 @@ describe('a pass by itself', () => {
     });
     try {
       // Off in the tests (`RELAY_SUGGESTIONS=off`, test/setup.ts) for the orchestrator's own, so that the chats below
-      // start no pass of their own; this one is on as a new install's is.
-      expect(own.config).toEqual({ enabled: true, autoExplore: false, outside: true });
+      // start no pass of their own; this one is on as a new install's is, with outside sessions opt-in (`outside: false`).
+      expect(own.config).toEqual({ enabled: true, autoExplore: false, outside: false });
       // A chat from before it came on by itself (the server's start): never read by a pass by itself.
       await chat('Old plans', 'What did we decide about the database last month?', 'And the backups?', 'And the region?');
       own.start();
@@ -505,7 +505,7 @@ describe('the HTTP API', () => {
     expect(((await (await req(a, '/api/suggestions')).json()) as SuggestionsView).settings).toEqual({
       enabled: false,
       autoExplore: false,
-      outside: true,
+      outside: false,
     });
     expect((await req(a, '/api/suggestions/look', 'POST')).status).toBe(409);
     expect((await req(a, '/api/suggestions/settings', 'PUT', { enabled: 'yes' })).status).toBe(400);

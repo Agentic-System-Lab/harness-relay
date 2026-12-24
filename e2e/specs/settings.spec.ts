@@ -23,18 +23,20 @@ withClis('codex', 'grok');
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-test('Common apps is in Apps and the tool library in Advanced, each at its own address, a draft kept while another category shows', async ({
+test('Recommended kits, Common apps, and Tool library sit together in Tools, each at its own address, a draft kept while another category shows', async ({
   page,
   relay,
 }) => {
   await page.goto(relay.base + '/#/settings');
   const nav = page.getByRole('navigation', { name: 'Settings categories' });
   const category = (name: string) => nav.getByRole('link', { name, exact: true });
-  await category('Apps').click();
+  await category('Tools').click();
   await expect(page).toHaveURL(/#\/settings\/apps$/);
-  await expect(category('Apps')).toHaveAttribute('aria-current', 'page');
+  await expect(category('Tools')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#recommended-tools')).toBeVisible();
   const card = page.getByRole('region', { name: 'Common apps' });
   await expect(card).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Tool library' })).toBeVisible();
   const rows = card.locator('.common-apps .app-row');
   await expect(rows).toHaveCount(11);
   const groups = card.locator('.common-apps > section');
@@ -57,22 +59,22 @@ test('Common apps is in Apps and the tool library in Advanced, each at its own a
     await expect(rows.and(page.getByRole('listitem', { name, exact: true })).locator('.app-chat-access')).toHaveCount(0);
   }
 
-  // The tool library, under Advanced: a draft there stays while Apps shows, and Back returns to it.
+  // The tool library, also under Tools: a draft there stays while Advanced shows, and Back returns to it.
   await page.goto(relay.base + '/#/settings/tools');
-  await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
+  await expect(category('Tools')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#settings-tools .app-chat-access')).toHaveCount(0);
   const memory = await openToolCategory(page, 'Memory');
   const field = memory.getByRole('textbox', { name: 'Memory: All members' });
   await field.fill('Unfinished draft');
-  await category('Apps').click();
-  await expect(page).toHaveURL(/#\/settings\/apps$/);
+  await category('Advanced').click();
+  await expect(page).toHaveURL(/#\/settings\/advanced$/);
   await expect(field).toBeHidden();
   await page.goBack();
   await expect(page).toHaveURL(/#\/settings\/tools$/);
   await expect(field).toHaveValue('Unfinished draft');
   await page.reload();
   await expect(page.getByRole('region', { name: 'Tool library' })).toBeInViewport();
-  await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
+  await expect(category('Tools')).toHaveAttribute('aria-current', 'page');
 });
 
 test('each row of Apps and tools has an address of its own, which opens it in its category at the top of the view', async ({
@@ -125,7 +127,7 @@ test('each row of Apps and tools has an address of its own, which opens it in it
   for (const item of [...APPS_ITEMS, ...LIBRARY_ITEMS]) {
     await page.evaluate((hash) => (location.hash = hash), itemHref(item));
     const apps = itemTab(item) === 'apps';
-    await expect(nav.getByRole('link', { name: apps ? 'Apps' : 'Advanced', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByRole('link', { name: 'Tools', exact: true })).toHaveAttribute('aria-current', 'page');
     const row = apps
       ? page.locator('#settings-apps').getByRole('listitem', { name: names[item], exact: true })
       : page.locator('#settings-tools .library-category').and(page.getByRole('group', { name: names[item], exact: true }));
@@ -138,7 +140,7 @@ test('each row of Apps and tools has an address of its own, which opens it in it
   }
   // A row this version does not have: the card in its category, nothing opened.
   await page.evaluate(() => (location.hash = '#/settings/tools/nope'));
-  await expect(nav.getByRole('link', { name: 'Advanced', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: 'Tools', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#settings-tools')).toBeInViewport();
 });
 
@@ -256,7 +258,7 @@ test.describe('a CLI that is not signed in', () => {
 
 test.describe('a CLI that is not installed', () => {
   // Left out, as they are by default (the CLIs installed here are Claude Code, Codex and Grok).
-  test.use({ missingClis: [...new Set<Provider>([...notInstalledBut(['codex', 'grok']), 'cursor', 'antigravity'])] });
+  test.use({ missingClis: [...new Set<Provider>([...notInstalledBut(['codex', 'grok']), 'copilot', 'antigravity'])] });
 
   test('shows so in Settings and the sidebar', async ({ page }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -264,25 +266,25 @@ test.describe('a CLI that is not installed', () => {
     await expect(overview).toBeInViewport();
     await expect(overview.getByRole('link', { name: 'Claude Code Ready' })).toBeVisible();
     // Not ready: neither in the list nor with a card of its own, until ＋ Add a member lists it.
-    const cursor = overview.getByRole('link', { name: 'Connect Cursor' });
-    await expect(cursor).toBeHidden();
-    await expect(page.locator('#settings-cursor')).toBeHidden();
+    const copilot = overview.getByRole('link', { name: 'Connect Copilot' });
+    await expect(copilot).toBeHidden();
+    await expect(page.locator('#settings-copilot')).toBeHidden();
     const add = overview.getByRole('button', { name: '＋ Add a member' });
     await add.click();
-    await expect(page.locator('#settings-cursor')).toBeVisible();
+    await expect(page.locator('#settings-copilot')).toBeVisible();
     // Closed again: the list and the cards it showed go.
     await add.click();
     await expect(add).toHaveAttribute('aria-expanded', 'false');
-    await expect(cursor).toBeHidden();
-    await expect(page.locator('#settings-cursor')).toBeHidden();
+    await expect(copilot).toBeHidden();
+    await expect(page.locator('#settings-copilot')).toBeHidden();
     await add.click();
-    await expect(overview.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText(
+    await expect(overview.getByRole('listitem').filter({ hasText: 'Copilot' })).toContainText(
       /Needs installation|View install requirements/,
     );
-    await expect(overview.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText('Not ready yet');
-    await cursor.click();
-    await expect(page.locator('#settings-cursor')).toBeInViewport();
-    for (const c of SIGNED_IN.filter((x) => x.provider === 'cursor' || x.provider === 'antigravity')) {
+    await expect(overview.getByRole('listitem').filter({ hasText: 'Copilot' })).toContainText('Not ready yet');
+    await copilot.click();
+    await expect(page.locator('#settings-copilot')).toBeInViewport();
+    for (const c of SIGNED_IN.filter((x) => x.provider === 'copilot' || x.provider === 'antigravity')) {
       await expect(page.locator(`.provider-health .health.off[href="#/settings/${c.provider}"]`)).toHaveAttribute(
         'title',
         `${c.label} · Not installed`,
@@ -418,17 +420,23 @@ test.describe('settings', () => {
   test("a CLI's executable path can be set, and a wrong one shows it as missing", async ({ page }) => {
     await page.goto(page.url().replace(/#.*$/, '#/settings/grok'));
     const card = page.locator('#settings-grok');
-    // Loaded first: the box shows the saved path once the settings come.
+    // The version can arrive before the settings, which populate the executable field and
+    // enable the account's Rename button. Typing sooner lets the saved path overwrite the edit.
     await expect(card.locator('.provider-head')).toContainText('v1.0.999');
-    await card.locator('summary', { hasText: 'Executable' }).click();
-    const bin = card.getByRole('textbox', { name: 'Executable' });
+    await expect(card.getByRole('button', { name: 'Rename', exact: true })).toBeEnabled();
+    const executable = card.locator('details.sub').filter({ has: page.locator('summary', { hasText: 'Executable' }) });
+    await executable.locator('summary').click();
+    const bin = executable.getByRole('textbox', { name: 'Executable' });
+    const save = executable.getByRole('button', { name: 'Save', exact: true });
     await bin.fill('/no/such/grok');
+    await expect(save).toBeEnabled();
     await bin.press('Enter');
     // The server looks for it again at that path (a process started): on a busy runner, more than a moment.
     await expect(card.locator('.provider-head .pill')).toHaveText('Not installed', { timeout: 30_000 });
     await expect(card).toContainText('/no/such/grok');
 
     await bin.fill('');
+    await expect(save).toBeEnabled();
     await bin.press('Enter');
     await expect(card.locator('.provider-head')).toContainText('v1.0.999');
   });
@@ -451,7 +459,7 @@ test.describe('settings', () => {
     await expect(overview).toBeInViewport();
   });
 
-  test("Settings' five categories show one at a time, each with its first sentence, kept on the left as the page scrolls; a card's address opens its category", async ({
+  test("Settings' six categories show one at a time, each with its first sentence, kept on the left as the page scrolls; a card's address opens its category", async ({
     page,
     relay,
   }) => {
@@ -459,7 +467,7 @@ test.describe('settings', () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     const category = (name: string) => nav.getByRole('link', { name, exact: true });
-    await expect(nav.getByRole('link')).toHaveText(['Members', 'Apps', 'Notifications', 'Appearance', 'Advanced']);
+    await expect(nav.getByRole('link')).toHaveText(['Members', 'Teams', 'Tools', 'Notifications', 'Appearance', 'Advanced']);
     // Members first: the members who can start, then the lead member.
     await expect(category('Members')).toHaveAttribute('aria-current', 'page');
     const members = page.getByRole('region', { name: 'Members', exact: true });
@@ -491,7 +499,7 @@ test.describe('settings', () => {
     await expect(category('Advanced')).toBeInViewport();
     // Each category, picked with the page scrolled down, shows from its top: its name and first sentence in
     // view (Apps and Notifications too, whose address is also their first card's).
-    for (const name of ['Apps', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
+    for (const name of ['Teams', 'Tools', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
       await page.locator('.settings-page').evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await category(name).click();
       await expect(category(name)).toHaveAttribute('aria-current', 'page');
@@ -500,12 +508,21 @@ test.describe('settings', () => {
       await expect.poll(() => page.locator('.settings-page').evaluate((el) => el.scrollTop)).toBe(0);
     }
     // A card's address: its category, the card at the top.
+    await page.goto(relay.base + '/#/settings/templates');
+    await expect(category('Teams')).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#settings-templates')).toBeInViewport();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
     await page.goto(relay.base + '/#/settings/voice');
     await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#settings-voice')).toBeInViewport();
-    await page.goto(relay.base + '/#/settings/tour');
+    // Guided tour lives in Settings' top-right header (not as a card under Appearance).
+    await page.goto(relay.base + '/#/settings/appearance');
     await expect(category('Appearance')).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' })).toBeVisible();
+    await expect(page.locator('#settings-category-appearance #settings-tour')).toHaveCount(0);
+    await expect(page.locator('.page-title-actions #settings-tour')).toHaveText('Guided tour');
+    await expect(page.locator('.page-title-actions #settings-tour')).toBeInViewport();
+    await page.goto(relay.base + '/#/settings/tour');
+    await expect(page.locator('#settings-tour')).toBeInViewport();
     // Settings that come late (half a second on a slow computer) leave a category where the reader has
     // scrolled it by then: its top was shown once, as its link was followed.
     let release = () => {};
@@ -535,7 +552,7 @@ test.describe('settings', () => {
     await page.goto(relay.base + '/#/settings');
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     const links = nav.getByRole('link');
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(6);
     const boxes = await links.evaluateAll((all) =>
       all.map((a) => a.getBoundingClientRect()).map((r) => ({ top: r.top, height: r.height })),
     );
@@ -551,14 +568,19 @@ test.describe('settings', () => {
 
   test('the language can be switched, and the choice is kept', async ({ page, relay }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    // Visiting Teams first loads English built-in templates; switching language refreshes them live without reload.
+    await openSettingsCategory(page, 'Teams');
+    await expect(page.locator('#settings-templates .preset-card', { hasText: 'Three-way debate' })).toBeVisible();
     await openSettingsCategory(page, 'Appearance');
     const languages = page.locator('#settings-language');
     await languages.getByRole('radio', { name: '繁體中文' }).click();
     await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: '設定分類' });
+    await nav.getByRole('link', { name: '團隊', exact: true }).click();
+    await expect(page.locator('#settings-templates .preset-card', { hasText: '三方辯論' })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
-    const nav = page.getByRole('navigation', { name: '設定分類' });
-    await expect(nav.getByRole('link')).toHaveText(['成員', 'App 連線', '通知', '外觀', '進階']);
+    await expect(nav.getByRole('link')).toHaveText(['成員', '團隊', '工具', '通知', '外觀', '進階']);
     await page.goto(relay.base + '/#/settings/backends');
     const title = page.locator('#settings-backends .section-title');
     await expect(title).toHaveAccessibleName('模型連線');
@@ -570,11 +592,14 @@ test.describe('settings', () => {
     await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link')).toHaveText([
       'Members',
-      'Apps',
+      'Teams',
+      'Tools',
       'Notifications',
       'Appearance',
       'Advanced',
     ]);
+    await openSettingsCategory(page, 'Teams');
+    await expect(page.locator('#settings-templates .preset-card', { hasText: 'Three-way debate' })).toBeVisible();
     await page.goto(relay.base + '/#/settings/backends');
     await expect(title).toHaveAccessibleName('Model connections');
     await expect(backends.locator('.backend-keys > summary', { hasText: 'API keys for open-source members' })).toBeVisible();
@@ -750,6 +775,58 @@ test.describe('settings', () => {
     await expect(row).toContainText(`${first} 16,384, output limit 2,048 · ${second} 32,768 (from the server)`);
     const saved = (await relay.api<ModelBackendsView>('/api/backends')).endpoints.find((e) => e.id === 'ctx');
     expect(saved?.limits).toEqual({ [first]: { context: 16384, output: 2048 }, [second]: { reported: { context: 32768 } } });
+  });
+
+  test.describe('endpoint context window warning', () => {
+    withClis('cline', 'copilot');
+
+    test('warns in the model picker when picking an endpoint model for Cline (not Copilot), with no overflow across viewports', async ({
+      page,
+      relay,
+    }) => {
+      const endpointModel = `e2e/${relay.fakeEndpoint.models[0]}`;
+      await page.goto(relay.base + '/#/settings/backends');
+      const backends = page.locator('#settings-backends');
+      await backends.locator('summary', { hasText: 'Custom endpoints' }).click();
+      await backends.getByRole('button', { name: 'Edit' }).first().click();
+      await backends.locator('summary', { hasText: 'Context windows and output limits' }).click();
+      await expect(backends).toContainText('Cline cannot compact over ACP and does not use it');
+
+      await page.goto(relay.base + '/#/settings/cline');
+      const cline = page.locator('#settings-cline');
+      await cline.locator('summary', { hasText: 'Default model and reasoning effort' }).click();
+      const select = cline.getByRole('combobox', { name: 'Model', exact: true });
+      await select.selectOption(endpointModel);
+      const note = cline.locator('.model-picker-note');
+      await expect(note).toBeVisible();
+      await expect(note).toContainText("Cline does not use this endpoint's context window (it cannot compact over ACP).");
+
+      for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await expect(note).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `width ${width}`).toBeLessThanOrEqual(0);
+      }
+
+      // Save Cline's endpoint default, then confirm clearing back to "No default" hides the note immediately (even before Save),
+      // while Lead member inherits Cline's saved endpoint default and shows the note.
+      await cline.locator('details.sub').first().getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(cline.locator('details.sub > summary').first()).toContainText(endpointModel);
+      await select.selectOption('');
+      await expect(note).toHaveCount(0);
+
+      const lead = page.locator('#settings-lead');
+      await lead.getByRole('radio', { name: 'Cline', exact: true }).click();
+      await expect(lead.locator('.model-picker-note')).toBeVisible();
+      await expect(lead.locator('.model-picker-note')).toContainText("Cline does not use this endpoint's context window");
+
+      // Copilot uses the endpoint's context window and shows no warning.
+      await page.goto(relay.base + '/#/settings/copilot');
+      const copilot = page.locator('#settings-copilot');
+      await copilot.locator('summary', { hasText: 'Default model and reasoning effort' }).click();
+      await copilot.getByRole('combobox', { name: 'Model', exact: true }).selectOption(endpointModel);
+      await expect(copilot.locator('.model-picker-note')).toHaveCount(0);
+    });
   });
 
   test('settings subheadings stay close to the first field or description on desktop and phone', async ({ page, relay }) => {

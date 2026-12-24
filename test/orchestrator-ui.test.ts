@@ -13,7 +13,6 @@ import { antigravityBriefing, antigravitySessionMeta } from '../src/server/agent
 import { claudeArgs } from '../src/server/agents/claude';
 import { clineBriefingFile } from '../src/server/agents/cline';
 import { copilotInstructions } from '../src/server/agents/copilot';
-import { cursorPromptText } from '../src/server/agents/cursor';
 import { gooseBriefing } from '../src/server/agents/goose';
 import { museArgs, museBriefing, musePromptText } from '../src/server/agents/muse';
 import { opencodeBriefing } from '../src/server/agents/opencode';
@@ -431,7 +430,6 @@ describe('Generative UI — Tool library toggle, orchestrator & HTTP API', () =>
       'claude',
       'codex',
       'grok',
-      'cursor',
       'antigravity',
       'copilot',
       'muse',
@@ -537,10 +535,6 @@ function verifyAdapterBriefingPreservation(provider: Provider, briefing: string,
       // Codex sends developerInstructions: o.systemPrompt; Grok sends _meta.rules: o.systemPrompt;
       // OpenHands writes harness-relay-briefing.md verbatim; Pi writes PI_BRIEFING_FILE verbatim.
       expect(briefing.trim()).toContain(marker);
-      break;
-    }
-    case 'cursor': {
-      expect(cursorPromptText('hi', briefing)).toContain(marker);
       break;
     }
     case 'antigravity': {

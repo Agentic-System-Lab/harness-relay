@@ -17,13 +17,21 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ANTIGRAVITY_NOTES,
+  ANTIGRAVITY_SANDBOX_MIN_VERSION,
   antigravityProjectFiles,
   antigravityProjectFingerprint,
+  antigravitySandboxAvailable,
+  antigravitySandboxEnabled,
+  antigravitySandboxPathsSafe,
+  antigravitySandboxPermissions,
   commandGroups,
   elapsedSeconds,
+  isAntigravitySandboxBypass,
   parseProcs,
   strayProcs,
   ANTIGRAVITY_RUN_PREFIX,
+  ANTIGRAVITY_MAX_PROMPT_BYTES,
+  AntigravityPrompts,
   antigravityAiCredits,
   antigravityAppDir,
   antigravityApprovalRequest,
@@ -44,6 +52,7 @@ import {
   antigravityRunSettings,
   antigravityRunner,
   antigravitySessionMeta,
+  fitAntigravityPrompt,
   createAntigravityUpdateHandler,
   prepareAntigravityRun,
   type AntigravityToolCall,
@@ -189,6 +198,8 @@ describe('Antigravity permission policy (it has no sandbox Harness Relay uses)',
       '.claude/settings.json',
       'sub/.cursor/mcp.json',
       '.mcp.json',
+      '.copilot/mcp-config.json',
+      '.copilot/skills/s/SKILL.md',
       '.github/hooks/h.json',
       '.github/copilot/settings.json',
       '.github/agents/a.agent.md',
@@ -1360,6 +1371,20 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     expect(sent(r, 'session/prompt')!.params.prompt[0].text).toBe(antigravityPromptText('Write hello.txt', 'Be @Ada.'));
   });
 
+  it('fits oversized CJK prompts within ANTIGRAVITY_MAX_PROMPT_BYTES while preserving the newest tail and cue', async () => {
+    const oldLines = Array.from({ length: 800 }, (_, i) => `2026-12-20 舊訊息 ${i}：${'統計資料'.repeat(25)}`).join('\n');
+    const newest = "2026-12-22 最新固定指令輸出：營收 987654\n\nIt's your turn, @Ada.";
+    const hugePrompt = `Here is the group chat so far:\n<chat>\n${oldLines}\n${newest}\n</chat>`;
+    expect(Buffer.byteLength(hugePrompt, 'utf8')).toBeGreaterThan(ANTIGRAVITY_MAX_PROMPT_BYTES);
+    const r = run(undefined, { prompt: hugePrompt });
+    await antigravityRunner.run(r.o);
+    const delivered: string = sent(r, 'session/prompt')!.params.prompt[0].text;
+    expect(Buffer.byteLength(delivered, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
+    expect(delivered).toContain('2026-12-22 最新固定指令輸出：營收 987654');
+    expect(delivered).toContain("It's your turn, @Ada.");
+    expect(delivered).toContain('[Harness Relay: omitted ');
+  });
+
   it("says what went wrong when agy's logout fails", async () => {
     const r = run(undefined);
     r.o.env.FAKE_AGY_LOGOUT_FAIL = '1';
@@ -1408,4 +1433,375 @@ describe.skipIf(process.platform === 'win32')("Antigravity and the team checks' 
       });
     });
   });
+});
+
+describe('fitAntigravityPrompt', () => {
+  it('returns prompts already within the byte cap unchanged', () => {
+    const prompt = '簡短中文訊息 Hello';
+    expect(fitAntigravityPrompt(prompt, 100)).toBe(prompt);
+  });
+
+  it('keeps the newest tail (including CJK and 4-byte emoji) and never exceeds maxBytes or splits surrogate pairs', () => {
+    const old = `${'舊紀錄😀'.repeat(400)}\n`;
+    const latest = "2026-12-22 最新需求：產生統計圖表 📊\nIt's your turn, @Ada.";
+    const fitted = fitAntigravityPrompt(old + latest, 1000);
+    expect(Buffer.byteLength(fitted, 'utf8')).toBeLessThanOrEqual(1000);
+    expect(fitted.endsWith(latest)).toBe(true);
+    expect(fitted).toContain('[Harness Relay: omitted ');
+    // No broken UTF-16 surrogates (round-tripping UTF-8 would turn any lone surrogate into U+FFFD).
+    expect(Buffer.from(fitted, 'utf8').toString('utf8')).toBe(fitted);
+  });
+
+  it('preserves a compact leading briefing and <carry_over_snapshot> while dropping earlier chat lines', () => {
+    const briefing = antigravityBriefing('Be @Ada.');
+    const snapshot = '<carry_over_snapshot messages="10">\n- Opening request: track metrics\n</carry_over_snapshot>\n';
+    const middle = Array.from({ length: 200 }, (_, i) => `old line ${i}: ${'中'.repeat(20)}`).join('\n');
+    const tail = "\nLATEST_COMMAND_OUTPUT: ok\nIt's your turn, @Ada.";
+    const input = `${briefing}\n\nHere is the group chat so far:\n${snapshot}<chat>\n${middle}${tail}\n</chat>`;
+    const fitted = fitAntigravityPrompt(input, 4000);
+    expect(Buffer.byteLength(fitted, 'utf8')).toBeLessThanOrEqual(4000);
+    expect(fitted.startsWith(briefing)).toBe(true);
+    expect(fitted).toContain(snapshot);
+    expect(fitted).toContain('LATEST_COMMAND_OUTPUT: ok');
+    expect(fitted).toContain("It's your turn, @Ada.");
+  });
+
+  it('falls back cleanly on tiny limits without throwing or exceeding maxBytes', () => {
+    const fitted = fitAntigravityPrompt('一二三四五六七八九十', 12);
+    expect(Buffer.byteLength(fitted, 'utf8')).toBeLessThanOrEqual(12);
+    expect(fitted).toBe('七八九十');
+    expect(fitAntigravityPrompt('abc', 0)).toBe('');
+  });
+
+  it('fits oversized steering prompts in AntigravityPrompts.steer within ANTIGRAVITY_MAX_PROMPT_BYTES while keeping the tail', async () => {
+    const sentPrompts: string[] = [];
+    const prompts = new AntigravityPrompts(
+      async (blocks) => {
+        const first = blocks[0] as { text?: string } | undefined;
+        if (first?.text) sentPrompts.push(first.text);
+        return { stopReason: 'end_turn' };
+      },
+      [{ type: 'text', text: 'initial' }],
+      10,
+    );
+    const hugeSteer = `${'舊插話內容'.repeat(20_000)}\n最新插話指示：請改用柱狀圖`;
+    expect(Buffer.byteLength(hugeSteer, 'utf8')).toBeGreaterThan(ANTIGRAVITY_MAX_PROMPT_BYTES);
+    await prompts.steer(hugeSteer);
+    await prompts.done();
+    expect(sentPrompts).toHaveLength(2);
+    expect(Buffer.byteLength(sentPrompts[1]!, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
+    expect(sentPrompts[1]).toContain('最新插話指示：請改用柱狀圖');
+  });
+});
+
+describe('Antigravity terminal sandbox (--sandbox on agy >= 1.6.2)', () => {
+  const cmd = (CommandLine: string, extra: Record<string, unknown> = {}): AntigravityToolCall => ({
+    name: 'run_command',
+    kind: 'execute',
+    title: CommandLine,
+    rawInput: { CommandLine, toolSummary: 'Run', ...extra },
+  });
+
+  it('activates only below full access when version >= min, host OS sandbox is available, and paths are rule-safe', () => {
+    expect(antigravitySandboxEnabled('full', ANTIGRAVITY_SANDBOX_MIN_VERSION, true)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', '1.5.6', true)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', '1.6.1', true)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', undefined, true)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', ANTIGRAVITY_SANDBOX_MIN_VERSION, false)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', ANTIGRAVITY_SANDBOX_MIN_VERSION, true, false)).toBe(false);
+    expect(antigravitySandboxEnabled('read-only', ANTIGRAVITY_SANDBOX_MIN_VERSION, true, false)).toBe(false);
+    expect(antigravitySandboxEnabled('read-only', ANTIGRAVITY_SANDBOX_MIN_VERSION, true)).toBe(true);
+    expect(antigravitySandboxEnabled('edit', '1.7.0', true)).toBe(true);
+
+    expect(antigravitySandboxPathsSafe(['/home/user/.ssh'], ['/work/app'])).toBe(true);
+    expect(antigravitySandboxPathsSafe(['/tmp/Project (Old)/.env'], ['/work/app'])).toBe(false);
+    expect(antigravitySandboxPathsSafe(['/home/user/.ssh'], ['/tmp/work (1)'])).toBe(false);
+    expect(antigravitySandboxPathsSafe(['/tmp/a\nb'], ['/work/app'])).toBe(false);
+    expect(antigravitySandboxPathsSafe(['/tmp/a\0b'], ['/work/app'])).toBe(false);
+  });
+
+  it('passes --sandbox in antigravityArgs only below full access when sandboxed is true', () => {
+    expect(antigravityArgs({}, 'read-only', 'r1', false)).toEqual(['acp', '--cli_dir_name', 'r1']);
+    expect(antigravityArgs({}, 'read-only', 'r1', true)).toEqual(['acp', '--cli_dir_name', 'r1', '--sandbox']);
+    expect(antigravityArgs({}, 'edit', 'r1', true)).toEqual(['acp', '--cli_dir_name', 'r1', '--sandbox']);
+    expect(antigravityArgs({}, 'full', 'r1', true)).toEqual(['acp', '--cli_dir_name', 'r1', '--dangerously-skip-permissions']);
+  });
+
+  it('builds read-only and edit sandbox permissions (mounts, protected paths, caches, agent configs, WriteGuard)', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-agy-sb-'));
+    const work = join(tmp, 'work');
+    const extra = join(tmp, 'extra');
+    const skills = join(tmp, 'skills');
+    const fakeHome = join(tmp, 'home');
+    const secret = join(fakeHome, '.ssh');
+    mkdirSync(join(work, '.git', 'modules', 'submod'), { recursive: true });
+    writeFileSync(join(work, '.git', 'modules', 'submod', 'HEAD'), 'ref: refs/heads/main\n');
+    mkdirSync(extra, { recursive: true });
+    mkdirSync(skills, { recursive: true });
+    mkdirSync(secret, { recursive: true });
+    writeFileSync(join(work, '.env.local'), 'X=1');
+    try {
+      const ro = antigravitySandboxPermissions(
+        { permission: 'read-only', cwd: work, addDirs: [extra], readDirs: [skills], protectedPaths: [secret] },
+        {},
+        fakeHome,
+        'linux',
+      );
+      expect(ro.allow).toContain(`read_file(${work})`);
+      expect(ro.allow).toContain(`read_file(${extra})`);
+      expect(ro.allow).toContain(`read_file(${skills})`);
+      expect(ro.allow.some((r) => r.startsWith('write_file('))).toBe(false);
+      expect(ro.deny).toContain(`read_file(${secret})`);
+      expect(ro.deny).toContain(`write_file(${secret})`);
+      expect(ro.deny).toContain(`write_file(${join(fakeHome, '.cache')})`);
+
+      const ed = antigravitySandboxPermissions(
+        {
+          permission: 'edit',
+          cwd: work,
+          addDirs: [extra],
+          protectedPaths: [secret],
+          guard: { dirs: [work], patterns: ['.env', '.env.local', '*.secret'] },
+        },
+        {},
+        fakeHome,
+        'darwin',
+      );
+      expect(ed.allow).toContain(`write_file(${work})`);
+      expect(ed.allow).toContain(`write_file(${extra})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.agents')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.claude')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.git', 'hooks')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.git', 'config')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.git', 'modules', 'submod', 'hooks')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.github', 'hooks')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.env')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.env.local')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '*.secret')})`);
+      expect(ed.deny).toContain(`write_file(${join(fakeHome, 'Library', 'Caches')})`);
+
+      const settings = antigravityRunSettings({}, 'edit', true, false, false, { permission: 'edit', cwd: work }, {}, fakeHome, 'linux');
+      expect(settings.enableTerminalSandbox).toBe(true);
+      expect(settings.toolPermission).toBe('request-review');
+      expect((settings.permissions as { allow: string[] }).allow).toContain(`write_file(${work})`);
+
+      const fullSettings = antigravityRunSettings({}, 'full', true, false, false, { permission: 'edit', cwd: work }, {}, fakeHome, 'linux');
+      expect(fullSettings.enableTerminalSandbox).toBeUndefined();
+      expect(fullSettings.permissions).toBeUndefined();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('auto-allows sandboxed edit commands except publish and BypassSandbox, and marks outsideSandbox accurately', () => {
+    expect(isAntigravitySandboxBypass(cmd('npm test'))).toBe(false);
+    expect(isAntigravitySandboxBypass(cmd('npm test', { BypassSandbox: true }))).toBe(true);
+    expect(isAntigravitySandboxBypass(cmd('npm test', { bypass_sandbox: true }))).toBe(true);
+
+    // Sandboxed edit: normal commands auto-allow, publish & BypassSandbox ask.
+    expect(antigravityPermissionDecision('edit', cmd('npm test'), CWD, [], [], undefined, [], undefined, 'linux', true)).toEqual({
+      run: 'allow',
+    });
+    expect(
+      antigravityPermissionDecision('edit', cmd('git push origin main'), CWD, [], [], undefined, [], undefined, 'linux', true),
+    ).toEqual({ run: 'ask' });
+    expect(
+      antigravityPermissionDecision('edit', cmd('npm test', { BypassSandbox: true }), CWD, [], [], undefined, [], undefined, 'linux', true),
+    ).toEqual({ run: 'ask' });
+
+    // Sandboxed read-only: pure read-only commands allow even outside cwd; mutating & BypassSandbox ask.
+    expect(antigravityPermissionDecision('read-only', cmd('cat /etc/hosts'), CWD, [], [], undefined, [], undefined, 'linux', true)).toEqual(
+      {
+        run: 'allow',
+      },
+    );
+    expect(antigravityPermissionDecision('read-only', cmd('npm test'), CWD, [], [], undefined, [], undefined, 'linux', true)).toEqual({
+      run: 'ask',
+    });
+    expect(
+      antigravityPermissionDecision('read-only', cmd('ls', { BypassSandbox: true }), CWD, [], [], undefined, [], undefined, 'linux', true),
+    ).toEqual({ run: 'ask' });
+
+    // Approval cards: outsideSandbox only when unsandboxed OR BypassSandbox: true.
+    expect(antigravityApprovalRequest('read-only', cmd('npm test'), CWD, [], true).outsideSandbox).toBeUndefined();
+    expect(antigravityApprovalRequest('edit', cmd('git push'), CWD, [], true).outsideSandbox).toBeUndefined();
+    expect(antigravityApprovalRequest('edit', cmd('npm test', { BypassSandbox: true }), CWD, [], true).outsideSandbox).toBe(true);
+    expect(antigravityApprovalRequest('edit', cmd('npm test'), CWD, [], false).outsideSandbox).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('runs a sandboxed turn with agy >= 1.6.2 when host OS sandbox is available', async () => {
+    if (!antigravitySandboxAvailable()) return;
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-agy-sb-turn-'));
+    const sbBin = writeFakeAntigravity(join(tmp, 'fake-agy-162.cjs'));
+    const cwd = join(tmp, 'work');
+    const home = join(tmp, 'home');
+    const logFile = join(tmp, 'log.jsonl');
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(home, { recursive: true });
+    const approvals: ApprovalRequest[] = [];
+    const abort = new AbortController();
+    try {
+      await withLang('en', () =>
+        antigravityRunner.run({
+          bin: sbBin,
+          env: {
+            PATH: process.env.PATH,
+            FAKE_AGY_VERSION: '1.6.2',
+            FAKE_AGY_LOG: logFile,
+            FAKE_AGY_CWD: cwd,
+            FAKE_AGY_FIXTURE: join(FIX, 'edit.jsonl'),
+            [ANTIGRAVITY_HOME_ENV]: home,
+            GEMINI_API_KEY: 'AIza-test-0000',
+          },
+          prompt: 'Write hello.txt',
+          systemPrompt: 'You are @Ada on a team.',
+          cwd,
+          permission: 'edit',
+          signal: abort.signal,
+          onEvent: () => undefined,
+          protectedPaths: ['/home/user/Library/Cookies'],
+          requestApproval: async (req) => {
+            approvals.push(req);
+            return { allow: true };
+          },
+        }),
+      );
+      const entries = readFileSync(logFile, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as Record<string, any>);
+      const start = entries[0]!;
+      expect(start.argv).toContain('--sandbox');
+      expect(start.settings.enableTerminalSandbox).toBe(true);
+      expect(start.settings.permissions.allow).toContain(`write_file(${cwd})`);
+      expect(start.settings.permissions.deny).toContain('read_file(/home/user/Library/Cookies)');
+      // In sandboxed edit mode, `false` is auto-allowed without prompting!
+      expect(approvals).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'falls back to unsandboxed approvals when agy < 1.6.2 or a protected path contains ")"',
+    async () => {
+      const tmp = mkdtempSync(join(tmpdir(), 'relay-agy-sb-fallback-'));
+      const sbBin = writeFakeAntigravity(join(tmp, 'fake-agy-fb.cjs'));
+      const cwd = join(tmp, 'work');
+      const home = join(tmp, 'home');
+      mkdirSync(cwd, { recursive: true });
+      mkdirSync(home, { recursive: true });
+      try {
+        // 1. agy 1.5.6 (< 1.6.2): no --sandbox, command prompts with outsideSandbox: true.
+        const logOld = join(tmp, 'log-old.jsonl');
+        const approvalsOld: ApprovalRequest[] = [];
+        await withLang('en', () =>
+          antigravityRunner.run({
+            bin: sbBin,
+            env: {
+              PATH: process.env.PATH,
+              FAKE_AGY_VERSION: '1.5.6',
+              FAKE_AGY_LOG: logOld,
+              FAKE_AGY_CWD: cwd,
+              FAKE_AGY_FIXTURE: join(FIX, 'edit.jsonl'),
+              [ANTIGRAVITY_HOME_ENV]: home,
+              GEMINI_API_KEY: 'AIza-test-0000',
+            },
+            prompt: 'Write hello.txt',
+            systemPrompt: 'You are @Ada on a team.',
+            cwd,
+            permission: 'edit',
+            signal: new AbortController().signal,
+            onEvent: () => undefined,
+            protectedPaths: ['/home/user/Library/Cookies'],
+            requestApproval: async (req) => {
+              approvalsOld.push(req);
+              return { allow: true };
+            },
+          }),
+        );
+        const startOld = JSON.parse(readFileSync(logOld, 'utf8').trim().split('\n')[0]!) as Record<string, any>;
+        expect(startOld.argv).not.toContain('--sandbox');
+        expect(startOld.settings.enableTerminalSandbox).toBeUndefined();
+        expect(approvalsOld.some((a) => a.kind === 'command' && a.outsideSandbox === true)).toBe(true);
+
+        // 2. agy 1.6.2 with `)` in a protected path: fails closed to unsandboxed instead of dropping the deny rule.
+        const logParen = join(tmp, 'log-paren.jsonl');
+        const approvalsParen: ApprovalRequest[] = [];
+        await withLang('en', () =>
+          antigravityRunner.run({
+            bin: sbBin,
+            env: {
+              PATH: process.env.PATH,
+              FAKE_AGY_VERSION: '1.6.2',
+              FAKE_AGY_LOG: logParen,
+              FAKE_AGY_CWD: cwd,
+              FAKE_AGY_FIXTURE: join(FIX, 'edit.jsonl'),
+              [ANTIGRAVITY_HOME_ENV]: home,
+              GEMINI_API_KEY: 'AIza-test-0000',
+            },
+            prompt: 'Write hello.txt',
+            systemPrompt: 'You are @Ada on a team.',
+            cwd,
+            permission: 'edit',
+            signal: new AbortController().signal,
+            onEvent: () => undefined,
+            protectedPaths: ['/tmp/Project (Old)/.env'],
+            requestApproval: async (req) => {
+              approvalsParen.push(req);
+              return { allow: true };
+            },
+          }),
+        );
+        const startParen = JSON.parse(readFileSync(logParen, 'utf8').trim().split('\n')[0]!) as Record<string, any>;
+        expect(startParen.argv).not.toContain('--sandbox');
+        expect(startParen.settings.enableTerminalSandbox).toBeUndefined();
+        expect(approvalsParen.some((a) => a.kind === 'command' && a.outsideSandbox === true)).toBe(true);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a sandboxed turn before starting agy when a protected path contains glob characters (*, ?, [)',
+    async () => {
+      if (!antigravitySandboxAvailable()) return;
+      const tmp = mkdtempSync(join(tmpdir(), 'relay-agy-sb-glob-'));
+      const sbBin = writeFakeAntigravity(join(tmp, 'fake-agy-glob.cjs'));
+      const cwd = join(tmp, 'work');
+      const home = join(tmp, 'home');
+      const logFile = join(tmp, 'log.jsonl');
+      mkdirSync(cwd, { recursive: true });
+      mkdirSync(home, { recursive: true });
+      try {
+        const badPath = '/tmp/app/[id]/.env';
+        await expect(
+          withLang('en', () =>
+            antigravityRunner.run({
+              bin: sbBin,
+              env: {
+                PATH: process.env.PATH,
+                FAKE_AGY_VERSION: '1.6.2',
+                FAKE_AGY_LOG: logFile,
+                FAKE_AGY_CWD: cwd,
+                [ANTIGRAVITY_HOME_ENV]: home,
+                GEMINI_API_KEY: 'AIza-test-0000',
+              },
+              prompt: 'hi',
+              systemPrompt: '',
+              cwd,
+              permission: 'edit',
+              signal: new AbortController().signal,
+              onEvent: () => undefined,
+              protectedPaths: [badPath],
+            }),
+          ),
+        ).rejects.toThrow(withLang('en', () => t().protectedPattern(badPath)));
+        expect(existsSync(logFile)).toBe(false);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  );
 });

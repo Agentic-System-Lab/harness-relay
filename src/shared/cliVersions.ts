@@ -1,4 +1,4 @@
-import type { Provider } from './types';
+import type { BuiltinProvider, Provider } from './types';
 
 /**
  * The version of each agent CLI that Harness Relay was last checked with, end to end, against the
@@ -13,19 +13,18 @@ import type { Provider } from './types';
  * what it reported was looked at (docs/developer-guide.md, "Checking a CLI's new version"), in the
  * same commit as the shapes it saved (`--accept`) and the user guide's lines.
  */
-export const CHECKED_VERSIONS: Record<Provider, string> = {
-  claude: '2.1.346',
-  codex: '0.167.0',
+export const CHECKED_VERSIONS: Record<BuiltinProvider, string> = {
+  claude: '2.1.357',
+  codex: '0.180.0',
   grok: '1.0.77',
-  cursor: '2026.11.11-043ef28',
-  antigravity: '1.5.6',
-  copilot: '1.0.125',
-  muse: '1.4.28',
-  opencode: '1.19.5',
-  goose: '1.61.1',
-  cline: '3.0.76',
+  antigravity: '1.6.3',
+  copilot: '1.0.129',
+  muse: '1.5.1',
+  opencode: '1.19.6',
+  goose: '1.64.0',
+  cline: '3.0.77',
   openhands: '1.16.0',
-  pi: '1.10.0',
+  pi: '1.11.0',
 };
 
 /**
@@ -70,7 +69,6 @@ export const MIN_VERSIONS: Partial<Record<Provider, string>> = {
   claude: '2.1.83',
   codex: '0.133.0',
   grok: '1.0.0',
-  cursor: '2026.05.15',
   antigravity: '1.5.0',
   copilot: '1.0.103',
   muse: '1.4.18',

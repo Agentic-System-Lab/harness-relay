@@ -3,7 +3,7 @@ import type { VoiceJobView, VoiceStatus } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { en } from '../../src/web/locales/en';
 import { syntheticMicrophone } from '../support/voice';
-import { openFromSidebar, openTeamChat } from '../support/app';
+import { openCreationForMeasurement, openTeamChat } from '../support/app';
 
 const MB = 1024 * 1024;
 
@@ -95,7 +95,7 @@ test.describe("voice input's install", () => {
       expect(box.y).toBeCloseTo(button.y + 2, 0);
     };
     for (const name of ['New chat', 'New automation'] as const) {
-      await openFromSidebar(page, name);
+      await openCreationForMeasurement(page, name);
       await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
       await expectBadgeOnMic(page.locator('.first-input .mic-button'));
     }
@@ -121,6 +121,65 @@ test.describe("voice input's install", () => {
     await expect(steps.nth(2)).toContainText('(not started)');
     await expect(page.locator('.voice-job [aria-current]')).toHaveCount(0);
     await expect(page.locator('.voice-progress')).toHaveCount(0);
+  });
+
+  test('describes a prebuilt macOS Metal engine as Metal GPU in Settings and the setup dialog', async ({ page, relay }) => {
+    await page.route('**/api/voice', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const res = await fetchAgain(() => route.fetch());
+      const status = (await res.json()) as VoiceStatus;
+      await route.fulfill({
+        response: res,
+        json: {
+          ...status,
+          ready: false,
+          mode: 'local',
+          engine: { installed: false, installer: 'download', downloadSize: 2 * MB, accel: 'metal' },
+        },
+      });
+    });
+    await page.goto(`${relay.base}/#/settings/voice`);
+    const engineRow = page.locator('#settings-voice .voice-row').filter({ hasText: en.voice.engine });
+    await expect(engineRow).toContainText('prebuilt macOS whisper.cpp build from GitHub');
+    await expect(engineRow).toContainText('Metal GPU');
+    await expect(engineRow).not.toContainText('brew install');
+
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
+    await page.locator('.first-input .mic-button').click();
+    const dialog = page.locator('.voice-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Metal GPU acceleration');
+    await expect(dialog).not.toContainText('runs on the CPU');
+    await expect(dialog).not.toContainText('Homebrew');
+  });
+
+  test('does not show a 0 B prebuilt bullet in the setup dialog when no installer is available on macOS', async ({ page, relay }) => {
+    await page.route('**/api/voice', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const res = await fetchAgain(() => route.fetch());
+      const status = (await res.json()) as VoiceStatus;
+      await route.fulfill({
+        response: res,
+        json: {
+          ...status,
+          ready: false,
+          mode: 'local',
+          engine: {
+            installed: false,
+            installer: 'none',
+            installerNote: 'On macOS whisper.cpp is installed with Homebrew, but brew was not found.',
+            accel: 'metal',
+          },
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
+    await page.locator('.first-input .mic-button').click();
+    const dialog = page.locator('.voice-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('brew was not found');
+    await expect(dialog).not.toContainText('prebuilt for macOS');
+    await expect(dialog).not.toContainText('0 B');
   });
 });
 
@@ -150,7 +209,7 @@ test('leaving New chat releases a microphone granted after navigation', async ({
 for (const name of ['New chat', 'New automation'] as const) {
   test(name + ' keeps the attachment and microphone buttons in place', async ({ page, relay }) => {
     await syntheticMicrophone(page, await relay.api<VoiceStatus>('/api/voice'));
-    await openFromSidebar(page, name);
+    await openCreationForMeasurement(page, name);
     // The paperclip, whose menu offers files or a folder.
     const attach = page.getByRole('button', { name: en.composer.attachFilesOrFolder });
     const mic = page.getByRole('button', { name: en.voice.start, exact: true });

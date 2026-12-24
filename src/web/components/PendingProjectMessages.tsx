@@ -5,8 +5,8 @@ import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskSched
 import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
-import { awaitsReview, offersReadNow, type TaskDecision } from '../taskGroups';
-import { ClockIcon } from './icons';
+import { awaitsReview, awaitsShare, offersReadNow, type TaskDecision } from '../taskGroups';
+import { ArrowUpRightIcon, ClockIcon } from './icons';
 
 const PREVIEW = 3;
 
@@ -22,6 +22,8 @@ export function PendingProjectMessages({
   adjustments,
   onReviewAdjustments,
   decisions,
+  openingFailed = [],
+  stalledBlockers = [],
   scheduleProposals = [],
   waiting,
   messages,
@@ -30,11 +32,17 @@ export function PendingProjectMessages({
   onHandle,
   onReadNow,
   onApprove,
+  onShare,
+  onStartNow,
 }: {
   heading: string;
   adjustments?: ProjectAdjustmentPlan;
   onReviewAdjustments?: () => void;
   decisions: { conv: ConversationSummary; status: TaskDecision }[];
+  /** Held tasks whose automatic opening delivery failed (`TaskThread.openingError`). */
+  openingFailed?: TaskThread[];
+  /** Idle upstream tasks blocking waiting downstream tasks without an existing user decision (`TaskThread.stalled`). */
+  stalledBlockers?: TaskThread[];
   scheduleProposals?: TaskScheduleProposal[];
   waiting: Record<string, number>;
   messages: TaskMessage[];
@@ -44,6 +52,10 @@ export function PendingProjectMessages({
   onReadNow: (convId: string) => Promise<boolean>;
   /** The user approves a finished task's work (`task-review`) from here: the project goes on. */
   onApprove?: (convId: string) => Promise<boolean>;
+  /** Shares an unshared task's worktree (`task-unshared`) directly from For me to handle. */
+  onShare?: (convId: string) => Promise<boolean>;
+  /** Retries starting a held task whose automatic opening failed. */
+  onStartNow?: (convId: string) => Promise<boolean>;
 }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
@@ -54,7 +66,13 @@ export function PendingProjectMessages({
   const [reading, setReading] = useState<string>();
   const zone = browserTimeZone();
   const adjustmentItems = suggestedAdjustments(adjustments);
-  const count = (adjustmentItems.length > 0 ? 1 : 0) + decisions.length + scheduleProposals.length + messages.length;
+  const count =
+    (adjustmentItems.length > 0 ? 1 : 0) +
+    decisions.length +
+    openingFailed.length +
+    stalledBlockers.length +
+    scheduleProposals.length +
+    messages.length;
   return (
     <section className="project-pending" aria-labelledby={heading}>
       <div className="project-pending-head">
@@ -85,10 +103,14 @@ export function PendingProjectMessages({
           {decisions.map(({ conv, status }) => {
             const waitingCount = waiting[conv.id] ?? 0;
             const reviewing = awaitsReview(conv);
-            const canReadNow = status === 'handback' && !reviewing && offersReadNow(conv, waitingCount, status);
+            const sharing = awaitsShare(conv);
+            const canReadNow = status === 'handback' && !reviewing && !sharing && offersReadNow(conv, waitingCount, status);
             const link = reviewing ? k.reviewTask : k.taskDecision[status];
             const undone = reviewing ? (conv.reviewUndone ?? 0) : 0;
+            const unshared = reviewing && Boolean(conv.reviewUnshared);
             const undoneId = `${list}-undone-${conv.id}`;
+            const unsharedId = `${list}-unshared-${conv.id}`;
+            const approveDescribedBy = [undone > 0 ? undoneId : '', unshared ? unsharedId : ''].filter(Boolean).join(' ') || undefined;
             const summary = status === 'handback' && conv.handBackReason ? k.handBackReason[conv.handBackReason] : t.sidebar.status[status];
             return (
               <li key={`decision-${conv.id}`} className="project-pending-decision">
@@ -100,6 +122,11 @@ export function PendingProjectMessages({
                 {undone > 0 && (
                   <p id={undoneId} className="task-review-undone">
                     {k.reviewUndone(undone)}
+                  </p>
+                )}
+                {unshared && (
+                  <p id={unsharedId} className="task-review-undone">
+                    {k.reviewUnshared}
                   </p>
                 )}
                 <div className="project-pending-actions">
@@ -126,8 +153,11 @@ export function PendingProjectMessages({
                       {k.readNow}
                     </button>
                   )}
-                  <a href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(link, conv.title)}>
-                    {link}
+                  <a className="task-inline-link" href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(link, conv.title)}>
+                    <span className="task-link-text">{link}</span>
+                    <span className="task-link-icon" aria-hidden="true">
+                      <ArrowUpRightIcon size={13} />
+                    </span>
                   </a>
                   {reviewing && onApprove && (
                     <button
@@ -135,7 +165,7 @@ export function PendingProjectMessages({
                       className="primary small-button"
                       disabled={reading !== undefined}
                       aria-label={k.decideIn(k.approve, conv.title)}
-                      aria-describedby={undone > 0 ? undoneId : undefined}
+                      aria-describedby={approveDescribedBy}
                       onClick={async () => {
                         setReading(conv.id);
                         try {
@@ -153,10 +183,91 @@ export function PendingProjectMessages({
                       {k.approve}
                     </button>
                   )}
+                  {sharing && onShare && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={reading !== undefined}
+                      aria-label={k.decideIn(k.share, conv.title)}
+                      onClick={async () => {
+                        setReading(conv.id);
+                        try {
+                          const ok = await onShare(conv.id);
+                          if (ok) {
+                            requestAnimationFrame(() => {
+                              if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                            });
+                          }
+                        } finally {
+                          setReading(undefined);
+                        }
+                      }}
+                    >
+                      {k.share}
+                    </button>
+                  )}
                 </div>
               </li>
             );
           })}
+          {openingFailed.map((th) => (
+            <li key={`opening-failed-${th.id}`} className="project-pending-decision">
+              <div className="project-pending-meta muted small">
+                <span>{th.title}</span>
+              </div>
+              <p className="task-message-text">{k.heldFailed(th.openingError ?? '')}</p>
+              <div className="project-pending-actions">
+                <a
+                  className="task-inline-link"
+                  href={hashFor({ page: 'chat', id: th.id })}
+                  aria-label={k.decideIn(k.resolveBlocker, th.title)}
+                >
+                  <span className="task-link-text">{k.resolveBlocker}</span>
+                  <span className="task-link-icon" aria-hidden="true">
+                    <ArrowUpRightIcon size={13} />
+                  </span>
+                </a>
+                {onStartNow && (
+                  <button
+                    type="button"
+                    className="primary small-button"
+                    disabled={reading !== undefined}
+                    aria-label={k.decideIn(k.retryStart, th.title)}
+                    onClick={async () => {
+                      setReading(th.id);
+                      try {
+                        await onStartNow(th.id);
+                      } finally {
+                        setReading(undefined);
+                      }
+                    }}
+                  >
+                    {k.retryStart}
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+          {stalledBlockers.map((th) => (
+            <li key={`stalled-${th.id}`} className="project-pending-decision">
+              <div className="project-pending-meta muted small">
+                <span>{th.title}</span>
+              </div>
+              <p className="task-message-text">{k.stalledReason[th.stalled!](th.blockingCount ?? 1)}</p>
+              <div className="project-pending-actions">
+                <a
+                  className="task-inline-link"
+                  href={hashFor({ page: 'chat', id: th.id })}
+                  aria-label={k.decideIn(k.resolveBlocker, th.title)}
+                >
+                  <span className="task-link-text">{k.resolveBlocker}</span>
+                  <span className="task-link-icon" aria-hidden="true">
+                    <ArrowUpRightIcon size={13} />
+                  </span>
+                </a>
+              </div>
+            </li>
+          ))}
           {scheduleProposals.map((item) => {
             const when = describeRepeat(proposalUpdate(item.proposal, zone).repeat, t, lang);
             return (
@@ -175,10 +286,14 @@ export function PendingProjectMessages({
                 <p className="task-message-text">{item.proposal.text}</p>
                 <div className="project-pending-actions">
                   <a
+                    className="task-inline-link"
                     href={hashFor({ page: 'chat', id: item.threadId, messageId: item.messageId })}
                     aria-label={k.decideIn(k.reviewProposal, item.threadTitle)}
                   >
-                    {k.reviewProposal}
+                    <span className="task-link-text">{k.reviewProposal}</span>
+                    <span className="task-link-icon" aria-hidden="true">
+                      <ArrowUpRightIcon size={13} />
+                    </span>
                   </a>
                 </div>
               </li>
@@ -195,7 +310,14 @@ export function PendingProjectMessages({
                 </div>
                 <p className="task-message-text">{message.text}</p>
                 <div className="project-pending-actions">
-                  {chat && <a href={hashFor({ page: 'chat', id: chat.id })}>{k.sourceTask}</a>}
+                  {chat && (
+                    <a className="task-inline-link" href={hashFor({ page: 'chat', id: chat.id })}>
+                      <span className="task-link-text">{k.sourceTask}</span>
+                      <span className="task-link-icon" aria-hidden="true">
+                        <ArrowUpRightIcon size={13} />
+                      </span>
+                    </a>
+                  )}
                   <button
                     type="button"
                     className="ghost small-button"

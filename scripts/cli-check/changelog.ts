@@ -5,7 +5,7 @@
  * a project file it now loads by itself, a sandbox flag that means something else. And the slower
  * checks the CLI needs before its version moves forward, with their commands.
  */
-import type { Provider } from '../../src/shared/types';
+import type { BuiltinProvider as Provider } from '../../src/shared/types';
 import { compareVersions, githubRepo, normalizeVersion, type Fetch } from './versions';
 
 export type NotesSource =
@@ -26,7 +26,6 @@ export const NOTES_SOURCES: Record<Provider, NotesSource> = {
   },
   codex: { kind: 'releases', repo: 'openai/codex', tag: /^rust-v(\d+\.\d+\.\d+)$/ },
   grok: { kind: 'none', where: 'no release notes are published for the Grok CLI; read its --help and the docs at https://docs.x.ai' },
-  cursor: { kind: 'none', where: 'https://cursor.com/changelog (the CLI’s entries among the editor’s)' },
   antigravity: { kind: 'command', args: ['changelog'] },
   copilot: { kind: 'releases', repo: 'github/copilot-cli', tag: /^v(\d+\.\d+\.\d+)$/ },
   muse: {

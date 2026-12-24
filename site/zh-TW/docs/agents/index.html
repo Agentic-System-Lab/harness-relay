@@ -22,7 +22,7 @@
       content="安裝成員的程式、登入並在「模型連線」設定開源成員的 API Key 或自訂端點，也可以新增帳號、查看方案用量和選擇首席成員；首席成員也會保存長期記憶、主動提議探索的主題。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/agents/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="zh_TW" />
@@ -141,16 +141,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="頁面段落">
-          <a href="../../use-cases/">使用情境</a>
-          <a href="../../#agents">成員</a>
-          <a href="../../#teams">團隊</a>
-          <a href="../../#more">功能</a>
-          <a href="../../#safety">安全</a>
-          <a href="../../#faq">常見問題</a>
-          <a href="../../#start">快速開始</a>
-          <a href="../" aria-current="true">文件</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>探索</summary>
@@ -162,7 +152,8 @@
               <a href="../../#safety">安全</a>
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
-              <a href="../" aria-current="true">文件</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
           <nav class="lang" aria-label="語言">
@@ -293,6 +284,7 @@
                   </details>
                 </li>
                 <li><a href="#subagents">Subagent 與 workflow</a></li>
+                <li><a href="#custom-acp">自訂 ACP 成員</a></li>
               </ol>
             </details>
           </li>
@@ -364,10 +356,6 @@
                 <td>用 xAI 的裝置碼或在瀏覽器登入：打開連結並確認代碼。</td>
               </tr>
               <tr>
-                <th scope="row"><span class="keep">Cursor</span></th>
-                <td>用你的 Cursor 帳號：在任何一台裝置的瀏覽器打開連結，登入 Cursor 並允許。</td>
-              </tr>
-              <tr>
                 <th scope="row">Antigravity</th>
                 <td>用你的 Google 帳號：在任何一台裝置打開連結並登入 Google，再把頁面顯示的授權碼貼到輸入框，按<b>送出</b>。</td>
               </tr>
@@ -420,13 +408,13 @@
             與預設模型。在團隊裡，用成員卡片上的<b>帳號</b>選擇它用哪個帳號；沒有選的成員使用預設帳號。按<b>移除</b>會登出並刪除多出來的帳號。在完全存取以下，在 macOS 與 Linux 上，Harness Relay 替帳號保管的資料夾，其他帳號與成員的指令在沙箱管得到的地方都碰不到（預設帳號平常的資料夾，例如
             <code>~/.claude</code>，不在此列）。
           </p>
-          <p>Cursor、Antigravity 與 Muse Code 在整個電腦使用者只存一個登入，所以它們多出來的帳號改用 API key（Cursor API key、Gemini API key、Meta API key）。</p>
+          <p>Antigravity 與 Muse Code 在整個電腦使用者只存一個登入，所以它們多出來的帳號改用 API key（Gemini API key、Meta API key）。</p>
           <h3 id="plan-usage">方案用量</h3>
           <p>
             帳號登入後，它的框會顯示<b>方案用量</b>：成員回報的方案還剩多少，每個額度一條長條，以及何時重置（例如 Claude Code 的 5 小時與每週額度，或 Copilot 這個月的 premium 請求）。Harness
             Relay 查詢時不會送出 prompt，所以查看不會用掉額度。按<b>重新查詢</b>會再問一次。用 API key 的帳號（Claude Code、Codex、Grok、Antigravity、Muse
             Code）沒有方案額度：供應商依用量向金鑰計費，餘額請到供應商的主控台查看。用 GitHub token 的 Copilot 會顯示那個 GitHub
-            帳號的方案。Cursor 的框只會寫出方案名稱；用 Cursor API key 的帳號則什麼都不顯示。額度用完、但成員會繼續執行並另外計費時（點數、Claude Code 的用量點數、Copilot 的額外付費用量、Grok 的隨用隨付，以及開啟 Use AI Credits 後 Antigravity 的 AI 點數），會顯示<b>已達方案上限</b>與改用什麼；首席成員仍會用這個帳號，但因為每回合都要花錢，會優先選其他一樣合適的。
+            帳號的方案。額度用完、但成員會繼續執行並另外計費時（點數、Claude Code 的用量點數、Copilot 的額外付費用量、Grok 的隨用隨付，以及開啟 Use AI Credits 後 Antigravity 的 AI 點數），會顯示<b>已達方案上限</b>與改用什麼；首席成員仍會用這個帳號，但因為每回合都要花錢，會優先選其他一樣合適的。
           </p>
         </section>
 
@@ -434,7 +422,7 @@
           <h2 id="models-title">預設模型與首席成員</h2>
           <h3 id="default-model">預設模型與推理強度</h3>
           <p>
-            每個帳號框都有<b>預設模型與推理強度</b>：成員的模型維持<i>預設</i>時用的模型。維持 <b>CLI 預設</b>時，成員用它自己的設定，和在終端機一樣。在團隊裡，你隨時可以給單一成員指定別的模型。
+            每個帳號框都有<b>預設模型與推理強度</b>：成員的模型維持<i>預設</i>時用的模型。維持 <b>CLI 預設</b>時，成員用它自己的設定，和在終端機一樣。在團隊裡，你隨時可以給單一成員指定別的模型；若該模型不支援所選或繼承的推理強度（例如自訂端點模型不支援 <code>xhigh</code>），Harness Relay 會自動改用該模型支援的備援強度，或交由 CLI 預設值執行，而不會讓該回合失敗。
           </p>
           <h3 id="lead-agent">選擇首席成員</h3>
           <p>
@@ -483,8 +471,8 @@
           <ul>
             <li><b>探索</b>會以這個主題開一個唯讀的新對話，由首席成員組隊，團隊立刻回答。</li>
             <li><b>沒興趣</b>可以寫原因（選填）。之後的提議會知道你探索了什麼、對什麼沒興趣，越來越符合你的需要。提議過的主題只要還保留著就不會再提，但換個說法可能再出現。</li>
-            <li><b>不先問我，直接探索，完成後通知我</b>要你勾選才會開啟，會讓每則新提議立刻開一個對話，權限是<b>替我核准</b>，團隊在自己的 worktree 裡工作：修改要等你按<b>套用到資料夾</b>才會進到資料夾，超出的由首席成員審查，只有可能不安全的才問你。沒有自己的資料夾（來自 Harness Relay 以外對話的提議），或資料夾不能修改（例如 Harness Relay 自己的資料夾）的提議，則以唯讀探索，需要你核准的事都會被拒絕。回覆完成時通知你。</li>
-            <li><b>也讀取我在 Harness Relay 以外，自己直接使用這些程式的對話</b>預設開啟，取消勾選才會關閉，會加上你自己直接使用 Claude Code、Codex 等成員的程式時打的字：不讀它們的回覆、執行的指令或你的檔案。Harness Relay 執行的對話不讀，靠的是它的執行回報的 id 與各程式自己的標記。看起來像金鑰、權杖或密碼的字會先遮掉。</li>
+            <li><b>不先問我，直接探索，完成後通知我</b>要你勾選才會開啟，會讓每則新提議立刻以無人值守模式開一個對話，團隊在自己的 worktree 裡工作：修改要等你按<b>套用到資料夾</b>才會進到資料夾，超出的動作會自動拒絕，不會啟用<b>替我核准</b>。沒有自己的資料夾（來自 Harness Relay 以外對話的提議），或資料夾不能修改（例如 Harness Relay 自己的資料夾）的提議，則以唯讀探索，需要你核准的事都會被拒絕。回覆完成時通知你。</li>
+            <li><b>也讀取我在 Harness Relay 以外，自己直接使用這些程式的對話</b>預設關閉，勾選才會開啟，會加上你自己直接使用 Claude Code、Codex 等成員的程式時打的字：不讀它們的回覆、執行的指令或你的檔案。Harness Relay 執行的對話不讀，靠的是它的執行回報的 id 與各程式自己的標記。看起來像金鑰、權杖或密碼的字會先遮掉。</li>
           </ul>
           <p>
             它每天最多自己找一次，而且要你送出幾則新的訊息之後，只讀它開啟後你說的話（之前的對話只有按<b>立即找</b>時才會讀）；也可以按<b>立即找</b>馬上找。卡片依狀態列出每則提議，可以在那裡探索、標為沒興趣或忘掉。取消勾選<b>從我的對話整理出可能感興趣的主題，主動提議探索</b>並按卡片的<b>儲存</b>就會關閉。它讀的內容會交給首席成員的模型，使用首席成員的帳號。
@@ -502,12 +490,11 @@
           <summary>進階</summary>
           <section id="api-keys" aria-labelledby="api-keys-title">
             <h2 id="api-keys-title">或使用 API key</h2>
-            <p>不登入的話，七位成員都可以在帳號框的 <b>API key</b> 填一把金鑰。Claude Code、Codex、Grok、Antigravity 與 Muse Code 的金鑰由成員的供應商依用量計費，而不是算在訂閱方案裡：</p>
+            <p>不登入的話，六位成員都可以在帳號框的 <b>API key</b> 填一把金鑰。Claude Code、Codex、Grok、Antigravity 與 Muse Code 的金鑰由成員的供應商依用量計費，而不是算在訂閱方案裡：</p>
             <ul>
               <li><b>Claude Code</b>：Anthropic API key。它優先於你的 Claude 訂閱。</li>
               <li><b>Codex</b>：OpenAI API key。Codex 會保存它，並取代你的 ChatGPT 登入。</li>
               <li><b>Grok</b>：xAI API key。</li>
-              <li><b>Cursor</b>：Cursor API key，只用在 Harness Relay 的執行；你自己的 Cursor 登入維持原樣。</li>
               <li><b>Antigravity</b>：Gemini API key。之後 Antigravity 改用 Gemini API 執行，而不是你的 Google 登入。</li>
               <li><b>Copilot</b>：具有「Copilot Requests」權限的 fine-grained GitHub token（classic token 不能用）。它用的是那個 GitHub 帳號的方案。</li>
               <li><b>Muse Code</b>：Meta API key。</li>
@@ -522,6 +509,9 @@
             <ul>
               <li>
                 展開<b>開源成員的 API Key</b>，即可為上述五位成員設定金鑰。<b>OpenAI</b>、<b>Anthropic</b>、<b>xAI</b> 各一把。貼上後按<b>儲存</b>。這裡不能用你的 Claude 訂閱或 Grok 登入：Anthropic 不允許在其他應用程式中使用它的訂閱。
+              </li>
+              <li>
+                <b>Ollama（本機）</b>讓你按一下<b>一鍵安裝 Ollama</b> 就將通過檢查碼驗證的官方 Ollama 裝進 Harness Relay 專用資料夾，隨時可按<b>移除 Ollama</b> 刪除（不會移除系統原有的 Ollama），或沿用已啟動的本機 Ollama。展開後會顯示目前可用的模型記憶體，並可逐一快速連線多個模型給五位開源成員以及 Claude Code、Codex、Grok 與 GitHub Copilot 使用。每個模型連線前都會先檢查記憶體並完成預熱確認，通過後才以 <code>ollama/…</code> 加入成員選單；一次僅能準備一個模型，也可個別中斷連線。
               </li>
               <li>
                 <b>自訂端點</b>即使收合也會列出支援的成員。上述五位開源成員，加上 Claude Code、Codex、Grok 與 GitHub Copilot，都能使用自己的伺服器。展開後即可連接 vLLM、Ollama、LM Studio、llama.cpp 等 OpenAI 相容伺服器。
@@ -556,14 +546,14 @@
             </p>
             <h3 id="agents-on-your-server">其他成員也能用你自己的模型</h3>
             <p>
-              Claude Code、Codex、Grok 與 Copilot 也能在你的自訂端點上執行：它們的模型選單會在自己的模型後面列出端點的模型。給成員選其中一個，那位成員就在你的伺服器上工作，而不是用它供應商的服務。你的伺服器要提供那位成員用的 API；vLLM、Ollama、LM Studio 與 llama.cpp 都提供。這時 Claude Code、Codex 與 Copilot 不需要登入；Grok 仍需要它自己的登入。Cursor、Antigravity 與 Muse Code
+              Claude Code、Codex、Grok 與 Copilot 也能在你的自訂端點上執行：它們的模型選單會在自己的模型後面列出端點的模型。給成員選其中一個，那位成員就在你的伺服器上工作，而不是用它供應商的服務。你的伺服器要提供那位成員用的 API；vLLM、Ollama、LM Studio 與 llama.cpp 都提供。這時 Claude Code、Codex 與 Copilot 不需要登入；Grok 仍需要它自己的登入。Antigravity 與 Muse Code
               只能用它們自己的服務。
             </p>
             <h3 id="context-windows">你自己模型的上下文長度</h3>
             <p>
               在<b>上下文長度與輸出上限</b>底下，你在端點勾選的每個模型都有一次能容納的 token 數，以及一次回答最多的 token 數。
-              <b>儲存</b>時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。開源成員會依它在小模型的上下文填滿之前就壓縮對話，
-              也讓很長的工具結果不超過它。
+              <b>儲存</b>時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Claude Code、Codex、Grok 與
+              GitHub Copilot 會依它在上下文填滿之前就壓縮對話並守住上限；Cline 在 ACP 下無法壓縮對話，不會套用這項設定，替它選端點模型時選單會顯示提示。
             </p>
             <figure class="doc-figure">
               <img
@@ -586,7 +576,7 @@
             </p>
             <p>
               完全存取以外，Harness Relay 一律關閉 Codex、Grok、OpenCode、OpenHands 與 Cline 的 subagent，否則它們可能不經詢問、或在對話的保護之外行動。
-              Cursor、Antigravity、Copilot 與 Muse Code 沒有關閉它們的開關，框裡會說明。
+              Antigravity、Copilot 與 Muse Code 沒有關閉它們的開關，框裡會說明。
             </p>
             <figure class="doc-figure">
               <img
@@ -599,23 +589,27 @@
               <figcaption>這些開關只在 Harness Relay 啟動它時生效，不會修改成員自己的設定。</figcaption>
             </figure>
           </section>
+
+          <section id="custom-acp" aria-labelledby="custom-acp-title">
+            <h2 id="custom-acp-title">自訂 ACP 成員</h2>
+            <p>
+              在<b>設定 → 成員 → 自訂 ACP 成員</b>，你可以把任何支援 Agent Client Protocol（ACP）stdio 的程式接進團隊。選擇它要使用自己的登入與模型，或是使用 Harness Relay 的<b>模型連線</b>，再按<b>執行自動檢查</b>。
+            </p>
+            <p>Harness Relay 會在新增前自動檢查這個程式：</p>
+            <ul>
+              <li>
+                <b>阻擋新增（不符合必要 ACP 條件）：</b>若找不到或無法直接啟動執行檔、沒有在 stdin/stdout 上使用純淨的 JSON-RPC 2.0、<code>initialize</code> 或 <code>session/new</code> 失敗，或在 Harness Relay 拒絕主機端 <code>fs/*</code>／<code>terminal/*</code> 回呼後崩潰，系統將不允許新增。設定頁會逐項列出失敗原因、具體修改建議，並提供<b>一鍵寄信通知我們</b>按鈕（不含 API 金鑰或本機檔案）。
+              </li>
+              <li>
+                <b>警告但仍可新增（符合 ACP，但與現有安全或設計不同）：</b>若程式通過必要 ACP 檢查，但在安全或設計上與 Harness Relay 的規範不同——例如無法在 OS 沙箱內啟動、未宣告權限模式、使用自有環境憑證、未宣告工作階段延續或模型選擇，或關閉 stdin 後未正常結束——設定頁會列出每項差異與原因。確認了解後仍可將成員加入團隊。
+              </li>
+            </ul>
+            <p>
+              在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕執行），且永遠不會取得主機端 <code>fs/*</code>／<code>terminal/*</code> 存取或永久的 <code>allow_always</code> 規則。
+            </p>
+          </section>
         </details>
 
-        <aside class="doc-more" aria-label="技術細節">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>使用者說明有更多細節：每位成員的登入與它特別的地方、每位成員需要你的伺服器提供哪種 API、各帳號分開保存了什麼、每位成員自己會載入哪些東西，以及首席成員的長期記憶與主動提議探索會讀取、保存什麼。</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#2-分別登入各個-agent設定">分別登入各位成員</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#模型連線">模型連線</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#多個帳號">多個帳號</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#subagent-與-workflow">Subagent 與 workflow</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#長期記憶">長期記憶</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#主動提議探索">主動提議探索</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/open-agents.zh-TW.md">開源成員</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="頁面">
           <a href="../install/" rel="prev"><span>上一頁</span><b>安裝</b></a>

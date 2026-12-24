@@ -4,7 +4,14 @@ import type { Conversation, PlannedThread, ProjectAdjustment, ProjectAdjustmentP
 import { HttpError } from './errors';
 import { t } from './i18n';
 import type { LeadDrafts } from './leadDrafts';
-import { ADJUSTMENT_COOLDOWN, adjustmentTarget } from './projectAdjustments';
+import {
+  ADJUSTMENT_COOLDOWN,
+  adjustmentEditable,
+  adjustmentTarget,
+  editAdjustmentItem,
+  shouldTriggerQuiescenceReview,
+  type AdjustmentItemEdit,
+} from './projectAdjustments';
 import type { Store } from './store';
 
 /** A newly proposed batch of project task adjustments, for push notifications. */
@@ -15,10 +22,15 @@ export interface ProposedProjectAdjustments {
   items: ProjectAdjustment[];
 }
 
+const QUIESCENCE_REVIEW_REQUEST =
+  'All execution tasks in this project are now idle with no pending user decisions, while a stall signal remains (a blocked card, an unanswered expect-reply wait, or cross-task messaging with an in-progress card). Check whether any task stalled or forgot a handoff, and propose concrete adjustments (such as messaging a task to continue, clarifying a purpose, or adding a missing step) only if warranted.';
+
 interface ProjectChats {
   unavailable(groupId: string): HttpError | undefined;
   create(groupId: string, threads: PlannedThread[]): Conversation[];
   open(groupId: string, id: string, message: string): Promise<void>;
+  /** Wakes an existing task after a user-approved `kind: 'message'` adjustment was posted to it. */
+  wake?(convId: string): void;
   /** Called once a review finishes with at least one suggested adjustment. */
   proposed?(proposal: ProposedProjectAdjustments): void;
 }
@@ -51,9 +63,42 @@ export class AdjustmentReviews {
     this.startReview(id, '', true);
   }
 
+  /**
+   * Triggered when every execution task of an active project has gone idle while a concrete stall/coordination signal
+   * remains (`quiescenceHasSignal()`: a blocked card, an open `expect-reply` wait, or cross-thread messaging with a
+   * `doing` card) and no user decision/hand-back/stop or pending wake is already queued.
+   */
+  quiescent(
+    id: string,
+    check: {
+      hasExecutionThreads: boolean;
+      allIdle: boolean;
+      hasStallSignal: boolean;
+      hasUserDecision: boolean;
+      hasPendingWake: boolean;
+    },
+    now = Date.now(),
+  ): boolean {
+    if (this.chats.unavailable(id) || !this.store.adjustmentBoard(id)) return false;
+    const current = this.store.storedAdjustments(id);
+    const busyOrProposed =
+      this.active(id) ||
+      Boolean(this.store.taskPlan(id)) ||
+      Boolean(current && !current.launch?.complete && (current.state === 'planning' || current.launch || current.items?.length));
+    const cooldownElapsed = this.store.adjustmentReviewedAt(id) + ADJUSTMENT_COOLDOWN <= now;
+    if (!shouldTriggerQuiescenceReview({ ...check, cooldownElapsed, busyOrProposed })) return false;
+    try {
+      this.startReview(id, QUIESCENCE_REVIEW_REQUEST, true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** The goal write and its pending flag committed together. Open an outstanding accepted batch first. */
   changedGoal(id: string): void {
     if (!this.store.goalReviewPending(id) || this.active(id) || this.chats.unavailable(id)) return;
+    if (!this.store.taskThreads(id).some((th) => th.role !== 'discovery')) return;
     const current = this.store.storedAdjustments(id);
     const initial = this.store.storedTaskPlan(id);
     if ((current?.launch && !current.launch.complete) || (initial?.launch && !initial.launch.complete)) return;
@@ -140,6 +185,39 @@ export class AdjustmentReviews {
     this.store.readNotifications({ groupId: id });
   }
 
+  /**
+   * Edits one proposed adjustment (`add`, `purpose`, `message`, `goal`, or `brief`) by hand on the exact `version`
+   * the user saw, before any selection is reserved (`adjustmentEditable()`) and only while that item's target still
+   * matches the reviewed snapshot (`adjustmentTarget()`). Rotates `version` (keeping `at` and item IDs) so stale
+   * tabs cannot apply or overwrite it.
+   */
+  edit(id: string, version: string, itemId: string, edit: AdjustmentItemEdit): void {
+    this.ensureAvailable(id);
+    if (this.active(id)) throw new HttpError(409, t().projectPlanStarting);
+    const board = this.store.adjustmentBoard(id);
+    if (!board) throw new HttpError(404, t().groupNotFound);
+    const current = this.store.storedAdjustments(id);
+    if (!current || !adjustmentEditable(current, version)) {
+      throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
+    }
+    const old = current.items?.find((item) => item.id === itemId);
+    if (!old || old.kind === 'reopen') throw new HttpError(400, t().invalidField('itemId'));
+    if (adjustmentTarget(board, old) !== current.targets?.[old.id]) {
+      throw new HttpError(409, t().projectAdjustmentTargetChanged(old.title), 'adjustment-target-changed');
+    }
+    const result = editAdjustmentItem(current.items ?? [], itemId, edit, board);
+    if (typeof result === 'string') {
+      const title = (edit.title ?? '').replace(/\s+/g, ' ').trim();
+      if (result === 'titleInPlan') throw new HttpError(409, t().projectAdjustmentTitleInPlan(title));
+      if (result === 'titleInProject') throw new HttpError(409, t().projectAdjustmentTitleTaken(title));
+      throw new HttpError(400, t().invalidField(result === 'kind' ? 'itemId' : result));
+    }
+    if (!Array.isArray(result)) throw new HttpError(400, t().projectAdjustmentMentionTooLong(result.tooLong));
+    const updated = result.find((item) => item.id === old.id)!;
+    const targets = old.kind === 'add' ? { ...current.targets!, [old.id]: adjustmentTarget(board, updated) } : current.targets;
+    this.store.setAdjustments(id, { ...current, items: result, targets, version: randomUUID(), error: undefined });
+  }
+
   async apply(id: string, version: string, ids: string[]): Promise<string[]> {
     this.ensureAvailable(id);
     const changed = () => new HttpError(409, t().projectPlanChanged);
@@ -160,10 +238,15 @@ export class AdjustmentReviews {
       if (running) return running;
     }
     const additions = selected.filter((item) => item.kind === 'add');
+    const messages = selected.filter((item): item is Extract<ProjectAdjustment, { kind: 'message' }> => item.kind === 'message');
+    const freshReserve = !current.launch;
     const plan = current.launch
       ? { ...current, state: 'applying' as const, error: undefined }
       : this.store.reserveAdjustments(id, version, ids, additions.length ? this.chats.create(id, additions) : []);
     if (current.launch) this.store.setAdjustments(id, plan);
+    if (freshReserve) {
+      for (const item of messages) this.chats.wake?.(item.threadId);
+    }
     this.store.readNotifications({ groupId: id });
     const launch = plan.launch!;
     const work = Promise.resolve().then(async () => {

@@ -22,7 +22,7 @@
       content="怎麼安裝 Harness Relay：macOS、Windows 與 Linux 的桌面 app、第一次打開時要做什麼、還需要什麼（成員、Git、沙箱需要的東西）、它怎麼自己更新，以及怎麼解除安裝。也可以在 GitHub Codespaces 試用，或在伺服器上用 Docker 執行。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/install/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="zh_TW" />
@@ -142,16 +142,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="頁面段落">
-          <a href="../../use-cases/">使用情境</a>
-          <a href="../../#agents">成員</a>
-          <a href="../../#teams">團隊</a>
-          <a href="../../#more">功能</a>
-          <a href="../../#safety">安全</a>
-          <a href="../../#faq">常見問題</a>
-          <a href="../../#start">快速開始</a>
-          <a href="../" aria-current="true">文件</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>探索</summary>
@@ -163,7 +153,8 @@
               <a href="../../#safety">安全</a>
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
-              <a href="../" aria-current="true">文件</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
           <nav class="lang" aria-label="語言">
@@ -358,7 +349,7 @@
 
         <section id="first-open" aria-labelledby="first-open-title">
           <h2 id="first-open-title">第一次打開</h2>
-          <p>安裝檔還沒有為發佈簽章，所以第一次打開 app 時，系統會跳出警告。各系統的處理方式如下：</p>
+          <p>macOS 安裝檔已完成 Apple Developer ID 簽章與公證，可直接開啟。Windows 與 Linux 安裝檔還沒有為發佈簽章，各系統的安裝與首次開啟方式如下：</p>
           <table class="doc-table">
             <thead>
               <tr>
@@ -369,7 +360,7 @@
             <tbody>
               <tr>
                 <th scope="row"><span class="keep">macOS</span></th>
-                <td>打開 <code>.dmg</code>，把 Harness Relay 拖到「應用程式」。第一次打開時，macOS 顯示「Apple 無法驗證『Harness Relay』」。打開<b>系統設定 → 隱私權與安全性</b>，在 Harness Relay 旁按<b>強制打開</b>。</td>
+                <td>打開 <code>.dmg</code>，把 Harness Relay 拖到「應用程式」，直接開啟即可。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">Windows</span></th>
@@ -382,6 +373,10 @@
             </tbody>
           </table>
           <p>
+            想驗證下載到的安裝檔確實由 Harness Relay 的發佈流程建置，可以用 GitHub CLI 執行
+            <code>gh attestation verify Harness-Relay-… --repo Agentic-System-Lab/harness-relay</code>。
+          </p>
+          <p>
             接著 Harness Relay 會在它自己的視窗打開對話，已經登入，不用輸入代碼。在 Mac 上，之後成員第一次在「文件」或「桌面」等資料夾工作，或你第一次使用語音輸入時，macOS
             會詢問 Harness Relay 能否這樣做。詢問裡寫的是這個 app 的名稱，因為成員在它裡面執行：請選<b>允許</b>。
           </p>
@@ -392,7 +387,7 @@
             </li>
             <li>顏色會跟著系統的淺色／深色模式。想固定其中一種，就在<b>設定 → 外觀</b>選<b>淺色</b>或<b>深色</b>；選<b>跟隨系統</b>則改回來。</li>
             <li>
-              第一次打開時，首頁會提供<b>看導覽</b>，一段簡短的使用導覽：十一個主題，每個都有插圖與簡短說明，看過的會打勾（<kbd>←</kbd> 與 <kbd>→</kbd> 切換，<kbd>Esc</kbd> 關閉）。下次首頁會問你要不要看剩下的。想再打開，到<b>設定 → 外觀</b>按<b>第一次用？看 1 分鐘導覽</b>。
+              第一次打開時，首頁會提供<b>看導覽</b>，一段簡短的使用導覽：十一個主題，每個都有插圖與簡短說明，看過的會打勾（<kbd>←</kbd> 與 <kbd>→</kbd> 切換，<kbd>Esc</kbd> 關閉）。下次首頁會問你要不要看剩下的。想再打開，隨時按<b>設定</b>右上角的<b>使用導覽</b>即可。
             </li>
             <li>
               要找某項設定，就在設定分類上方的<b>搜尋設定</b>輸入它的名稱或其他說法（<i>深色</i>、<i>Gmail</i>、<i>API key</i>）。點一筆結果，或按 <kbd>Enter</kbd> 開第一筆，設定就會打開它。
@@ -440,7 +435,7 @@
               </tr>
               <tr>
                 <th scope="row"><span class="keep">在 WSL2 中執行（建議）</span></th>
-                <td>只在 Windows 上：讓 Harness Relay 在 WSL2 中執行，在那裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱裡執行（Cursor 與 Antigravity 在哪裡都沒有沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。新安裝預設開啟；見<a href="#sandbox-requirements">沙箱需要的東西</a>。</td>
+                <td>只在 Windows 上：讓 Harness Relay 在 WSL2 中執行，在那裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱裡執行（Antigravity 1.6.2 起在支援非特權 user namespace 的 Linux 上會啟用沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。新安裝預設開啟；若已有原本 Windows 上的對話，第一次切換到 WSL2 時會詢問是否一併複製過去。見<a href="#sandbox-requirements">沙箱需要的東西</a>。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">更新到 …</span></th>
@@ -463,12 +458,12 @@
           <h2 id="what-else-title">還需要什麼</h2>
           <h3 id="install-an-agent">至少一位成員</h3>
           <p>
-            你的成員就是你手上已有的程式：七個要登入的（Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 與 Muse Code），或五個開源的（OpenCode、Goose、Cline、OpenHands
+            你的成員就是你手上已有的程式：六個要登入的（Claude Code、Codex、Grok、Antigravity、Copilot 與 Muse Code），或五個開源的（OpenCode、Goose、Cline、OpenHands
             與 Pi），任意組合都可以。有一個就能開始。怎麼登入每一位，見<a href="../agents/">加入成員</a>。
           </p>
           <p>
             不必自己安裝。Harness Relay 找不到某位成員的程式時，它在<b>設定 → 成員</b>的<b>＋ 加入成員</b>裡的卡片會出現安裝按鈕。按一下就會把它裝進專屬的資料夾、只給 Harness Relay 用，一邊安裝一邊顯示安裝程式的輸出，並確認它能執行；按<b>移除</b>就會再拿掉。Claude
-            Code、Codex 與 Copilot 即使電腦上沒有 Node.js 也能這樣安裝。每位都裝 Harness Relay 測試過的版本（Grok、Cursor、Antigravity 與 Muse
+            Code、Codex 與 Copilot 即使電腦上沒有 Node.js 也能這樣安裝。每位都裝 Harness Relay 測試過的版本（Grok、Antigravity 與 Muse
             Code 裝最新版，它們的安裝程式不能指定版本）；較新的 Harness Relay 測試過較新的版本後，卡片會提供<b>更新到 …</b>，新版裝不起來時照舊用原本那份，裝好後也把原本那份留在旁邊：新版有問題時，按<b>退回 …</b>並確認，就會立刻放回原本那份並刪掉新版，之後按<b>更新</b>就會再裝回來。如果你在 app 開著時自己在終端機裝了成員的程式，請在選單選<b>重新啟動伺服器…</b>，它才找得到。
           </p>
           <h3 id="install-git">Git，給修改檔案與平行模式用</h3>
@@ -533,7 +528,7 @@
           <section id="use-codespaces" aria-labelledby="use-codespaces-title">
             <h2 id="use-codespaces-title">手邊沒有能安裝它的電腦？</h2>
             <p>
-              可以在 GitHub Codespaces 試用：GitHub 雲端上一台屬於你的 Linux 機器，在瀏覽器裡就能用，已經裝好七位非開源的成員並啟動 Harness Relay。它用你的 GitHub
+              可以在 GitHub Codespaces 試用：GitHub 雲端上一台屬於你的 Linux 機器，在瀏覽器裡就能用，已經裝好六位非開源的成員並啟動 Harness Relay。它用你的 GitHub
               帳號執行：免費的個人帳號每月大約包含 60 小時。請從<a href="../../#start">首頁的快速開始</a>進入，那裡會先說明要注意什麼，或閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.zh-TW.md">在 GitHub Codespaces 試用</a>。
             </p>
             <p>
@@ -579,7 +574,7 @@ EOF
             <h3 id="docker-offline">離線映像檔</h3>
             <p>
               和一般映像檔一樣，tag 是 <code>offline</code>，但一開始就附帶原本要從設定下載的東西：語音輸入的引擎、三個模型與語者分離，以及電腦工具用的 Cua（多約 2.9
-              GB）。這些指令也會在它旁邊的容器裡啟動電腦的桌面，所有對話共用這台電腦（下載約 1.4 GB，佔磁碟約 3.3 GB）。在<b>設定 → App 連線 → 電腦（Cua）</b>選擇哪些成員可以使用它。
+              GB）。這些指令也會在它旁邊的容器裡啟動電腦的桌面，所有對話共用這台電腦（下載約 1.4 GB，佔磁碟約 3.3 GB）。在<b>設定 → 工具 → 電腦（Cua）</b>選擇哪些成員可以使用它。
             </p>
             <div class="cmd">
               <pre id="cmd-docker-offline"><span class="prompt">$ </span>git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
@@ -632,8 +627,8 @@ EOF
             <p>
               除非你給對話完全存取，大多數成員執行的指令都在系統的沙箱裡，只能寫入對話的資料夾。這台電腦缺少沙箱需要的東西時，按<b>新對話</b>會先跳出一個列出缺少項目的對話框。請選<b>安裝（強烈建議）</b>：在
               Linux 上它會詢問系統管理員密碼（或給你一行在終端機執行的指令），再安裝套件；按<b>先不要</b>則關掉它。同樣的清單與<b>安裝</b>按鈕，一直都在<b>設定 → 進階 → 沙箱</b>。在 Windows
-              上，新安裝的 app 會讓 Harness Relay 在 WSL2 中執行，第一次會自己在那裡把沙箱設定好（需要幾分鐘：它會下載 Ubuntu 與 Node.js）；請像在另一台電腦上一樣，從設定頁在那裡安裝成員並登入。WSL2
-              無法執行時（沒有虛擬化，或沒有安裝 WSL），它會改在 Windows 上執行並說明原因：那裡只有 Codex 與 Copilot 有沙箱，而且它們什麼都不需要。選單的<b>在 WSL2 中執行</b>可以切換兩者。
+              上，新安裝的 app 會讓 Harness Relay 在 WSL2 中執行，第一次會自己在那裡把沙箱設定好（需要幾分鐘：它會下載 Ubuntu 與 Node.js）；請像在另一台電腦上一樣，從設定頁在那裡安裝成員並登入。如果電腦尚未安裝
+              WSL、尚未開啟虛擬機器平台，或 WSL 版本太舊，app 會先在 Windows 上執行（那裡只有 Codex 與 Copilot 有沙箱，而且它們什麼都不需要），並在<b>設定 → 進階 → 沙箱</b>與<b>新對話</b>對話框提供引導按鈕，請求 Windows 系統管理員權限執行 <code>wsl --install --no-distribution</code> 或 <code>wsl --update</code>，完成後自動套用 WSL2（不需重開機時立即切換，需要重開機時會在重新啟動電腦後下次打開 app 自動套用；若已重新開機也可在設定頁直接按按鈕立即檢查並套用）。如果你原本在原生 Windows 已有對話與設定，第一次切換到 WSL2 時可以選擇一併把對話、設定與金鑰複製過去，原本的 Windows 資料會保留不動。選單的<b>在 WSL2 中執行</b>也可以隨時切換兩者。
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>
@@ -646,19 +641,6 @@ EOF
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="技術細節">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>其他細節都在使用者說明裡：每個選單項目、怎麼檢查更新、和從原始碼執行有什麼不同，以及 app 保存哪些資料。</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#桌面-app">桌面 app</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#從設定頁安裝-cli">從設定頁安裝成員</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#安裝沙箱需要的元件">安裝沙箱需要的元件</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.zh-TW.md">在 GitHub Codespaces 試用</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md">用 Docker 執行</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="頁面">
           <a href="../" rel="prev"><span>上一頁</span><b>總覽</b></a>

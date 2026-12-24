@@ -5,7 +5,7 @@ import { useT } from '../i18n';
 import { LibraryCategory } from './ToolsSettings';
 
 /**
- * Settings → Advanced → Tool library → Interactive replies (`src/shared/ui.ts`), a row of its own with its
+ * Settings → Tools → Tool library → Interactive replies (`src/shared/ui.ts`), a row of its own with its
  * own link (#/settings/tools/ui): whether members may enrich replies with declarative native UI cards
  * (`relay-ui`) and sandboxed interactive canvases (`relay-html`). On by default.
  */

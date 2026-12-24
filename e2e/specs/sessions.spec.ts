@@ -310,28 +310,28 @@ test.describe('AgentsView', () => {
 
   test.describe(() => {
     // Beside Claude Code and Codex (VIEWED[1]), which this file's other tests have too.
-    withClis('cursor', 'codex');
+    withClis('goose', 'codex');
 
-    test("a Cursor member's session is the one Harness Relay recorded, sent after the thread and filed under it", async ({
+    test("an open member's session is the one Harness Relay recorded, sent after the thread and filed under it", async ({
       page,
       relay,
       agentsView,
     }) => {
-      needsFake('cursor');
+      needsFake('goose');
       const { view } = await sessionsCard(page, relay);
       await view.getByPlaceholder('http://127.0.0.1:8080').fill(agentsView.url);
       await view.getByRole('button', { name: 'Save' }).click();
       await expect(view).toContainText('AgentsView is set; it is updated after every turn');
 
-      const team: Member[] = [VIEWED[1]!, { name: 'Cursor', provider: 'cursor' }];
-      const id = await openTeamChat(page, relay, team, {}, 'Pelican report');
+      const team: Member[] = [VIEWED[1]!, { name: 'Goose', provider: 'goose' }];
+      const id = await openTeamChat(page, relay, team, { permission: 'full' }, 'Pelican report');
       await send(page, 'Count the pelicans e2e:think e2e:tool');
       for (const m of team) await finishedReply(page, m.name);
       await settled(relay, id);
 
       const conv = await relay.api<Conversation>(`/api/conversations/${id}`);
-      const cursor = conv.agents.find((a) => a.provider === 'cursor')!;
-      const session = memberSessionId(id, cursor.id);
+      const goose = conv.agents.find((a) => a.provider === 'goose')!;
+      const session = memberSessionId(id, goose.id);
       const uploads = () => agentsView.hits.filter((h) => h.method === 'POST' && h.path === '/api/v1/sessions/upload');
       const recorded = () => uploads().filter((h) => h.body.includes(`filename="${session}.jsonl"`));
       await expect.poll(() => recorded().some((h) => records(h).some((r) => r.type === 'custom-title'))).toBe(true);
@@ -344,23 +344,23 @@ test.describe('AgentsView', () => {
 
       const r = records(upload);
       expect(r.every((x) => !x.sessionId || x.sessionId === session)).toBe(true);
-      // What it heard, then its thinking and its call (listing the folder: Claude Code's Read, with the folder), the call's result, its reply.
+      // What it heard, then its thinking and its call, the call's result, its reply.
       expect(r[0]!).toMatchObject({ type: 'user', message: { content: expect.stringContaining('Count the pelicans') } });
       const calls = r.filter((x) => x.type === 'assistant').flatMap((x) => x.message.content);
       expect(calls.some((b: { type: string }) => b.type === 'thinking')).toBe(true);
       const read = calls.find((b: { type: string }) => b.type === 'tool_use');
-      expect(read).toMatchObject({ name: 'Read', input: { file_path: expect.any(String) } });
+      expect(read).toBeTruthy();
       const result = r.find((x) => x.type === 'user' && Array.isArray(x.message.content))!.message.content[0];
       expect(result).toMatchObject({ type: 'tool_result', tool_use_id: read.id });
-      expect(calls.some((b: { type: string; text?: string }) => b.type === 'text' && b.text?.includes('Hello from Cursor'))).toBe(true);
-      expect(r.at(-1)).toEqual({ type: 'custom-title', customTitle: 'Cursor · Cursor — Pelican report', sessionId: session });
+      expect(calls.some((b: { type: string; text?: string }) => b.type === 'text' && b.text?.includes('Hello from Goose'))).toBe(true);
+      expect(r.at(-1)).toEqual({ type: 'custom-title', customTitle: 'Goose · Goose — Pelican report', sessionId: session });
 
-      // Linked under the thread; Cursor's own session id is never sent.
+      // Linked under the thread; Goose's own session id is never sent.
       const link = () => agentsView.hits.find((h) => h.method === 'PUT' && h.path === `/api/v1/sessions/${session}/parent`);
       await expect.poll(() => Boolean(link())).toBe(true);
       expect(JSON.parse(link()!.body)).toEqual({ parent_session_id: id });
-      const cursorSession = startedSessions(relay, 'cursor')[0]!;
-      expect(agentsView.hits.some((h) => h.path.includes(cursorSession))).toBe(false);
+      const gooseSession = startedSessions(relay, 'goose')[0]!;
+      expect(agentsView.hits.some((h) => h.path.includes(gooseSession))).toBe(false);
     });
   });
 

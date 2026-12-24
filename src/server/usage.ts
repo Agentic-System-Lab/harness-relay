@@ -760,35 +760,6 @@ async function askAntigravity(bin: string, env: NodeJS.ProcessEnv, signal?: Abor
 }
 
 // ---------------------------------------------------------------------------
-// Cursor
-
-/** `cursor-agent about --format json`: its plan only (`subscriptionTier`). */
-export function parseCursorAbout(stdout: string): UsageAnswer | undefined {
-  const start = stdout.indexOf('{');
-  const end = stdout.lastIndexOf('}');
-  if (start < 0 || end <= start) return undefined;
-  try {
-    const o = JSON.parse(stdout.slice(start, end + 1)) as Record<string, any>;
-    return none('notReported', text(o.subscriptionTier));
-  } catch {
-    return undefined;
-  }
-}
-
-async function askCursor(bin: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<UsageAnswer> {
-  const r = await runProcess({
-    bin,
-    args: ['about', '--format', 'json'],
-    env: { ...env, NO_OPEN_BROWSER: '1' },
-    signal,
-    timeoutMs: USAGE_TIMEOUT_MS,
-    maxCapture: 1024 * 1024,
-  });
-  // Its plan is all it could say: without it, there is still no usage to show.
-  return parseCursorAbout(r.stdout) ?? none('notReported');
-}
-
-// ---------------------------------------------------------------------------
 
 /**
  * How much of one account's plan is used, asked of its CLI in that account's environment (`env`,
@@ -812,10 +783,6 @@ export async function askUsage(p: Provider, bin: string, env: NodeJS.ProcessEnv,
       return apiKey ? none('apiKey') : askGrok(bin, env, signal);
     case 'muse':
       return apiKey ? none('apiKey') : askMuse(bin, env, signal);
-    case 'cursor':
-      // `about` reads the computer's one Cursor sign-in (`CURSOR_SHARED_SIGN_IN`), whatever key the
-      // account runs on: it would name another plan than the key's.
-      return CREDENTIAL_ENV.cursor.some((k) => env[k]) ? none('notReported') : askCursor(bin, env, signal);
     case 'antigravity':
       return apiKey ? none('apiKey') : askAntigravity(bin, env, signal);
     case 'copilot':

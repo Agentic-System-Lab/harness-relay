@@ -186,3 +186,221 @@ test.describe('what the sandboxes need, in a development build', () => {
     await expect(card.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
   });
 });
+
+test.describe('Windows desktop WSL2 guided setup and data migration', () => {
+  test.use({ sandboxAsk: true });
+
+  const wslNotInstalled: SandboxSetupView = {
+    platform: 'win32',
+    needs: [],
+    wsl: {
+      runtime: 'native',
+      problem: 'not-installed',
+      action: 'install',
+      needsAdmin: true,
+      needsReboot: true,
+      command: 'wsl --install --no-distribution',
+      phase: 'idle',
+      hasNativeData: true,
+      hasWslData: false,
+      nativeWorktrees: 2,
+    },
+  };
+
+  test('Settings offers elevated WSL install with data copy checkbox, worktree warning, and auto-apply after reboot', async ({ page }) => {
+    const requests: { method: string; path: string; body?: unknown }[] = [];
+    let phase: 'idle' | 'elevating' | 'reboot-required' = 'idle';
+    let migrateQueued = false;
+    await page.route(/\/api\/sandbox-setup(\/wsl)?$/, async (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (req.method() === 'POST' && path.endsWith('/wsl')) {
+        const body = req.postDataJSON() as { migrateData?: boolean };
+        requests.push({ method: req.method(), path, body });
+        migrateQueued = Boolean(body.migrateData);
+        phase = 'elevating';
+        return route.fulfill({
+          json: {
+            ...wslNotInstalled,
+            wsl: { ...wslNotInstalled.wsl!, phase: 'elevating', migratePending: migrateQueued },
+          },
+        });
+      }
+      requests.push({ method: req.method(), path });
+      const current = phase;
+      if (phase === 'elevating') phase = 'reboot-required';
+      return route.fulfill({
+        json: {
+          ...wslNotInstalled,
+          wsl: {
+            ...wslNotInstalled.wsl!,
+            phase: current,
+            ...(current === 'reboot-required' ? { autoApplyPending: true, migratePending: migrateQueued } : {}),
+          },
+        },
+      });
+    });
+
+    await page.goto(page.url().replace(/#.*$/, '#/settings/sandboxes'));
+    const card = page.locator('#settings-sandboxes');
+    await expect(card).toContainText('WSL is not installed on this computer');
+    await expect(card).toContainText('Windows will show an administrator permission (UAC) prompt.');
+    await expect(card).toContainText('2 active parallel or project worktrees on Windows will not be copied.');
+
+    const checkbox = card.getByRole('checkbox', { name: 'Also copy my current Windows conversations, settings, and keys to WSL2' });
+    await expect(checkbox).toBeChecked();
+
+    await card.getByRole('button', { name: 'Install WSL and use WSL2' }).click();
+    await expect(card).toContainText('WSL is installed — restart Windows to finish enabling it.');
+    await expect(card).toContainText('Copying your Windows conversations, settings, and keys is also queued for after the restart.');
+    expect(requests.find((r) => r.method === 'POST')).toEqual({
+      method: 'POST',
+      path: '/api/sandbox-setup/wsl',
+      body: { migrateData: true },
+    });
+  });
+
+  test('New chat dialog offers WSL2 setup on Windows desktop, respects unchecking data copy, and fits 320px width', async ({ page }) => {
+    const sent: unknown[] = [];
+    const view: SandboxSetupView = {
+      platform: 'win32',
+      needs: [],
+      wsl: {
+        runtime: 'native',
+        problem: 'old',
+        action: 'update',
+        needsAdmin: true,
+        needsReboot: false,
+        command: 'wsl --update',
+        phase: 'idle',
+        hasNativeData: true,
+        hasWslData: false,
+        nativeWorktrees: 0,
+      },
+    };
+    let done = false;
+    await page.route(/\/api\/sandbox-setup(\/wsl)?$/, async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        sent.push(req.postDataJSON());
+        done = true;
+        return route.fulfill({
+          json: {
+            platform: 'linux',
+            needs: [],
+            wsl: { ...view.wsl!, runtime: 'wsl', problem: undefined, action: undefined, phase: 'idle', hasWslData: true },
+          },
+        });
+      }
+      return route.fulfill({
+        json: done
+          ? {
+              platform: 'linux',
+              needs: [],
+              wsl: { ...view.wsl!, runtime: 'wsl', problem: undefined, action: undefined, phase: 'idle', hasWslData: true },
+            }
+          : view,
+      });
+    });
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await newChat(page);
+
+    const d = page.getByRole('dialog', { name: 'Run in WSL2 for full sandbox protection' });
+    await expect(d).toBeVisible();
+    await expect(d).toContainText('WSL is older than 2.4.4');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+    const checkbox = d.getByRole('checkbox', { name: 'Also copy my current Windows conversations, settings, and keys to WSL2' });
+    await checkbox.uncheck();
+    await d.getByRole('button', { name: 'Update WSL and use WSL2' }).click();
+    await expect(d).toContainText('Running in WSL2: member commands below full access run inside Linux sandboxes.');
+    expect(sent).toEqual([{ migrateData: false }]);
+  });
+
+  test('Settings lets the user retry WSL2 from reboot-required at 320px and surfaces a real post-reboot virtualization error', async ({
+    page,
+  }) => {
+    const sent: unknown[] = [];
+    let state: 'reboot-required' | 'preparing' | 'virtualization' = 'reboot-required';
+    const rebootView: SandboxSetupView = {
+      platform: 'win32',
+      needs: [],
+      wsl: {
+        runtime: 'native',
+        problem: 'not-installed',
+        action: 'install',
+        needsAdmin: true,
+        needsReboot: true,
+        phase: 'reboot-required',
+        hasNativeData: true,
+        hasWslData: false,
+        nativeWorktrees: 0,
+        autoApplyPending: true,
+        migratePending: true,
+      },
+    };
+    await page.route(/\/api\/sandbox-setup(\/wsl)?$/, async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        sent.push(req.postDataJSON());
+        state = 'preparing';
+        return route.fulfill({
+          json: {
+            ...rebootView,
+            wsl: { ...rebootView.wsl!, phase: 'preparing', autoApplyPending: undefined },
+          },
+        });
+      }
+      if (state === 'preparing') {
+        state = 'virtualization';
+        return route.fulfill({
+          json: {
+            ...rebootView,
+            wsl: { ...rebootView.wsl!, phase: 'preparing', autoApplyPending: undefined },
+          },
+        });
+      }
+      if (state === 'virtualization') {
+        return route.fulfill({
+          json: {
+            platform: 'win32',
+            needs: [],
+            wsl: {
+              runtime: 'native',
+              problem: 'virtualization',
+              phase: 'idle',
+              hasNativeData: true,
+              hasWslData: false,
+              nativeWorktrees: 0,
+              migratePending: true,
+            },
+          },
+        });
+      }
+      return route.fulfill({ json: rebootView });
+    });
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(page.url().replace(/#.*$/, '#/settings/sandboxes'));
+    const card = page.locator('#settings-sandboxes');
+    await expect(card).toContainText('WSL is installed — restart Windows to finish enabling it.');
+    const retryBtn = card.getByRole('button', { name: 'Already restarted? Check and apply WSL2 now' });
+    await expect(retryBtn).toBeVisible();
+    const [btnBox, cardBox, cardFits] = await Promise.all([
+      retryBtn.boundingBox(),
+      card.boundingBox(),
+      card.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ]);
+    expect(btnBox!.x + btnBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 0.5);
+    expect(cardFits).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+    await retryBtn.click();
+    await expect(card).toContainText('virtualization is turned off in firmware or this VM lacks nested virtualization');
+    await expect(card).not.toContainText('WSL is installed — restart Windows');
+    await expect(retryBtn).toHaveCount(0);
+    expect(sent).toEqual([{ migrateData: true }]);
+  });
+});

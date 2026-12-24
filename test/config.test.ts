@@ -27,6 +27,8 @@ describe('server configuration from the environment', () => {
       eventRetries: 2,
       eventRetryMinutes: 2,
       pauseReminderHours: 4,
+      autonomousBudgetUsd: 20,
+      autonomousBudgetTokens: 20_000_000,
       voiceModelBaseUrl: undefined,
       voiceEngineBaseUrl: undefined,
       voiceDir: undefined,
@@ -313,14 +315,31 @@ describe('server configuration from the environment', () => {
   });
 
   it("reads an automation's event retries (0 off), their first wait in minutes and the reminder in hours (0 off)", () => {
-    const set = readConfig({ RELAY_EVENT_RETRIES: '0', RELAY_EVENT_RETRY_MIN: '30', RELAY_PAUSE_REMINDER_HOURS: '0' });
+    const set = readConfig({
+      RELAY_EVENT_RETRIES: '0',
+      RELAY_EVENT_RETRY_MIN: '30',
+      RELAY_PAUSE_REMINDER_HOURS: '0',
+      RELAY_AUTONOMOUS_BUDGET_USD: '50',
+      RELAY_AUTONOMOUS_BUDGET_TOKENS: '50000000',
+    });
     expect(set.problems).toEqual([]);
-    expect(limitsOf(set.config)).toEqual({ ...DEFAULT_LIMITS, eventRetries: 0, eventRetryMinutes: 30, pauseReminderHours: 0 });
+    expect(limitsOf(set.config)).toEqual({
+      ...DEFAULT_LIMITS,
+      eventRetries: 0,
+      eventRetryMinutes: 30,
+      pauseReminderHours: 0,
+      autonomousBudgetUsd: 50,
+      autonomousBudgetTokens: 50_000_000,
+    });
     for (const [name, value, range] of [
       ['RELAY_EVENT_RETRIES', '6', '0 to 5'],
       ['RELAY_EVENT_RETRY_MIN', '0', '1 to 1440'],
       ['RELAY_EVENT_RETRY_MIN', '1441', '1 to 1440'],
       ['RELAY_PAUSE_REMINDER_HOURS', '169', '0 to 168'],
+      ['RELAY_AUTONOMOUS_BUDGET_USD', '0', '1 to 100000'],
+      ['RELAY_AUTONOMOUS_BUDGET_USD', '100001', '1 to 100000'],
+      ['RELAY_AUTONOMOUS_BUDGET_TOKENS', '0', '1000 to 10000000000'],
+      ['RELAY_AUTONOMOUS_BUDGET_TOKENS', '999', '1000 to 10000000000'],
     ] as const) {
       const { config, problems } = readConfig({ [name]: value });
       expect(problems, `${name}=${value}`).toEqual([

@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { uiPlainText } from '../shared/ui';
 import {
-  PROVIDER_LABEL,
+  isBuiltinProvider,
+  isCustomAcpProvider,
+  providerLabel,
+  type BuiltinProvider,
   type ChatMessage,
   type Conversation,
   type MessagePart,
@@ -35,7 +38,7 @@ import {
  *   syncs a given path only inside them): OpenCode's, Goose's, Cline's and OpenHands' at a fixed
  *   place below each, so it would take a setting per member.
  */
-export const AGENTSVIEW_SESSIONS: Record<Provider, { prefix: string } | 'recorded'> = {
+export const AGENTSVIEW_SESSIONS: Record<BuiltinProvider, { prefix: string } | 'recorded'> = {
   claude: { prefix: '' },
   codex: { prefix: 'codex:' },
   grok: { prefix: 'grok:' },
@@ -45,7 +48,6 @@ export const AGENTSVIEW_SESSIONS: Record<Provider, { prefix: string } | 'recorde
   copilot: { prefix: 'copilot:' },
   // Muse's sessions (`${XDG_DATA_HOME:-~/.local/share}/muse/sessions/YYYY/MM/DD/<id>/session.jsonl`), AgentsView's "Muse Code" (0.46.1).
   muse: { prefix: 'muse:' },
-  cursor: 'recorded',
   opencode: 'recorded',
   goose: 'recorded',
   cline: 'recorded',
@@ -55,14 +57,14 @@ export const AGENTSVIEW_SESSIONS: Record<Provider, { prefix: string } | 'recorde
 
 /** How AgentsView names a CLI's own session; undefined for a CLI whose sessions Harness Relay records itself. */
 export function agentsViewSessionId(provider: Provider, sessionId: string): string | undefined {
-  // `undefined` for a CLI this build does not know (data a newer one wrote).
-  const how = AGENTSVIEW_SESSIONS[provider] as (typeof AGENTSVIEW_SESSIONS)[Provider] | undefined;
+  if (!isBuiltinProvider(provider)) return undefined;
+  const how = AGENTSVIEW_SESSIONS[provider] as (typeof AGENTSVIEW_SESSIONS)[BuiltinProvider] | undefined;
   return !how || how === 'recorded' ? undefined : `${how.prefix}${sessionId}`;
 }
 
 /** Whether a reply's session is Harness Relay's record of it rather than the CLI's own. */
 export function recordedSession(provider: Provider): boolean {
-  return AGENTSVIEW_SESSIONS[provider] === 'recorded';
+  return isCustomAcpProvider(provider) || (isBuiltinProvider(provider) && AGENTSVIEW_SESSIONS[provider] === 'recorded');
 }
 
 /** The agents' current sessions in AgentsView's naming (those AgentsView reads itself). */
@@ -440,7 +442,7 @@ export function memberTranscript(conv: Conversation, agentId: string): string {
   const title = conv.title.trim();
   records.push({
     type: 'custom-title',
-    customTitle: `${last.name} · ${PROVIDER_LABEL[last.provider]}${title ? ` — ${title}` : ''}`,
+    customTitle: `${last.name} · ${providerLabel(last.provider)}${title ? ` — ${title}` : ''}`,
     sessionId,
   });
   return toJsonl(records);

@@ -3,8 +3,9 @@ import {
   LEAD_SKILL_AGENT_ID,
   MEMORY_BASES,
   MEMORY_LIMITS,
-  PROVIDER_LABEL,
+  providerLabel,
   cwdsOf,
+  resolveRunEffort,
   type AgentConfig,
   type ChatMessage,
   type Conversation,
@@ -21,7 +22,7 @@ import {
   type Provider,
 } from '../shared/types';
 import { memoryNeedsReview, pinnedFor, recallFor, type MemoryOp } from '../shared/memory';
-import { runners } from './agents';
+import { AgentRunError, runnerFor } from './agents';
 import { stateKeys } from './agents/types';
 import { CONFIG } from './config';
 import { HttpError } from './errors';
@@ -88,6 +89,8 @@ export interface MemoryHooks {
   cardChanged?: (note: MemoryCardRef, status: MemoryPartNote['status']) => void;
   /** The model the lead agent runs on (`Orchestrator.modelFor`). */
   modelFor?: (p: Provider, chosen?: string, account?: string) => Promise<string | undefined>;
+  /** The reasoning effort the lead agent runs at (`Orchestrator.effortFor`). */
+  effortFor?: (p: Provider, model: string | undefined, chosen?: string, account?: string) => Promise<string | undefined>;
 }
 
 interface Meta {
@@ -477,7 +480,15 @@ export class LongTermMemory {
       });
     const lead = this.settings.lead;
     let reply = '';
-    await runners[lead.provider].run({
+    const model = this.hooks.modelFor
+      ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)
+      : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined;
+    const effort = this.hooks.effortFor
+      ? await this.hooks.effortFor(lead.provider, model, lead.effort, lead.account)
+      : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
+    const runner = runnerFor(lead.provider, this.settings.customAcp);
+    if (!runner) throw new AgentRunError(t().unknownProvider(lead.provider));
+    await runner.run({
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),
       backends: this.settings.backendsFor(lead.provider),
@@ -493,10 +504,8 @@ export class LongTermMemory {
       stateKey: stateKeys.memory(),
       // Nothing of an earlier tidying is read again: each one starts from the notes as they are.
       freshState: true,
-      model: this.hooks.modelFor
-        ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)
-        : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined,
-      effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+      model,
+      effort,
       signal,
       onEvent: (e) => {
         if (e.type === 'text') reply += e.text;
@@ -581,7 +590,7 @@ export function buildTidyPrompt(
   const lines = notes.map((n) => {
     const pin = n.pinned === 'user' ? ' · pinned by the user' : n.pinned === 'lead' ? ' · pinned' : '';
     const used = n.usedAt ? ` · last given to an agent ${new Date(n.usedAt).toISOString().slice(0, 10)}` : '';
-    const by = n.author.kind === 'agent' ? ` (${PROVIDER_LABEL[n.author.provider]})` : '';
+    const by = n.author.kind === 'agent' ? ` (${providerLabel(n.author.provider)})` : '';
     return dataBody(memoryLine(n) + `${by}${pin}${used}`, TIDY_TAGS);
   });
   const record = sources.length

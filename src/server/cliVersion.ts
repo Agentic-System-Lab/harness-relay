@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { MIN_VERSIONS, tooOldFor } from '../shared/cliVersions';
-import { PROVIDER_LABEL, type Provider } from '../shared/types';
+import { cliStartGate } from '../shared/installLifecycle';
+import { providerLabel, type Provider } from '../shared/types';
 import { findOnPath } from './executable';
 import { t } from './i18n';
 import { capture, stripAnsi } from './process';
@@ -96,12 +97,13 @@ export async function tooOld(p: Provider, bin: string, env: NodeJS.ProcessEnv): 
     return undefined;
   }
   const min = tooOldFor(p, version);
-  return min && version ? { version, min } : undefined;
+  const blocked = cliStartGate(Boolean(MIN_VERSIONS[p]), Boolean(version), Boolean(min), false) === 'refused_too_old';
+  return blocked && min && version ? { version, min } : undefined;
 }
 
 /** What Harness Relay says of a CLI that is too old, in the request's language. */
 export function tooOldText(p: Provider, old: TooOld): string {
-  return t().cliTooOld(PROVIDER_LABEL[p], old.version, old.min);
+  return t().cliTooOld(providerLabel(p), old.version, old.min);
 }
 
 /** A CLI is too old to be started (`tooOld()`): its message says which version it needs. */

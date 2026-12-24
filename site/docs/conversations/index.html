@@ -22,7 +22,7 @@
       content="How to find, pin, group and search your Harness Relay conversations (the lead member names new chats and suggests how to organize your groups), branch one to try another way, browse and download the files the members made, try the app the team built in a preview panel and publish it to your own cloud accounts, share a conversation as a link, and be told when the team is done or needs you."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/conversations/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="en_US" />
@@ -144,16 +144,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../#agents">Members</a>
-          <a href="../../#teams">Teams</a>
-          <a href="../../#more">Features</a>
-          <a href="../../#safety">Safety</a>
-          <a href="../../#faq">FAQ</a>
-          <a href="../../#start">Quick start</a>
-          <a href="../" aria-current="true">Docs</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>Explore</summary>
@@ -166,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
           <nav class="lang" aria-label="Language">
@@ -447,7 +438,7 @@
           <p>
             Click <b>Search</b> under <b>New chat</b> to open the <b>Search conversations</b> dialog. Before you type, it
             automatically groups your active threads into three sections so you can switch right away when multiple chats
-            are running: <b>Needs your reply</b>, <b>New replies</b> (not yet opened), and <b>In progress</b>. Type to
+            are running: <b>In progress</b>, <b>Needs your reply</b>, and <b>New replies</b> (not yet opened). Type to
             search every conversation whose title or messages contain every word you typed, ignoring case, with the words
             highlighted and title matches first. Click any thread (or use the arrow keys and <kbd>Enter</kbd>) to open it,
             or press <kbd>Esc</kbd> to close the dialog. Chinese works without spaces.
@@ -616,9 +607,9 @@
           <h2 id="files-title">Browse the files</h2>
           <p>
             <b>⋯ → Files</b>, at the top of the chat, opens the conversation's folder. Click a file to preview it:
-            code with line numbers, formatted Markdown, Jupyter notebook cells and their saved outputs, images and videos;
+            code with line numbers, formatted Markdown, CSV and TSV tables (with <b>Preview</b> / <b>Source</b>), Jupyter notebook cells and their saved outputs, images and videos;
             audio files play with your browser's own controls. Nothing in a file scrolls sideways, at any width: long lines
-            wrap, each line's number beside its first row, and a Markdown table too wide for the panel shows a card for each
+            wrap, each line's number beside its first row, and a Markdown, CSV or TSV table too wide for the panel shows a card for each
             row, each cell under its column's name. Only a formula too wide to wrap, or a diagram you show at actual size,
             scrolls in its own box.
           </p>
@@ -635,7 +626,10 @@
           </ul>
           <p>
             Files a member made for you also show as links in its reply, with a download arrow: click one to save the
-            file. A link to a video or an audio file has <b>Play</b> beside it, which plays it under the link;
+            file. Images, audio and video generated natively by a member (such as Codex's <code>image_generation</code>, Antigravity's
+            <code>generate_image</code>, or media blocks from any other coding agent or MCP tool) are saved with the
+            conversation (or in a private side follow-up's own isolated folder) and shown or played inline in its reply, even in read-only mode, and stay intact when you branch
+            the conversation (generated images stay intact on shared pages too, including inside side follow-up drawers). A link to a video or an audio file has <b>Play</b> beside it, which plays it under the link;
             <b>Hide player</b> puts it away. On a phone, Files takes the whole screen and the list and the preview take turns:
             an open file has <b>Back to the list</b> beside <b>Close</b> at the top, and its name and buttons scroll away with its
             text, so that reading it takes the screen.
@@ -654,7 +648,7 @@
             <b>View code</b>, and live <b>Edit</b> (with Reset and <code>@Member</code> handoff), step across versions
             (<code>v1</code>, <code>v2</code>…) with automatic sync when a newer version arrives, test <b>Fit / Tablet / Mobile</b>
             widths or diagram zoom, copy or download (HTML, SVG, or 2× PNG), and expand to <b>Fullscreen</b>. Click
-            <b>Point &amp; ask</b> to pick an element or drag a box and tag <code>@Member</code> directly (<b>Reselect</b> clears
+            <b>Point &amp; ask</b> to pick an element or drag a box and tag <code>@Member</code> to ask a question or request a change (<b>Reselect</b> clears
             all selection overlays); runtime or offline-isolation errors appear below with <b>Ask @Member to fix</b>.
           </p>
           <h3 id="app-preview">Try an app the team made</h3>
@@ -680,7 +674,7 @@
             </a>
             <figcaption>Choose Install Docker on the computer running Relay. The preview opens automatically when the engine is ready.</figcaption>
           </figure>
-          <p>Choose <b>Point &amp; ask</b> to click an element or drag a box on the running page and tag <code>@Member</code> directly with a note (<b>Reselect</b> clears the selection box); when the member finishes updating files in the open preview folder, the preview refreshes automatically (container previews below full access prompt you with <b>Rebuild preview</b> first). Switch to <b>Edit</b> to edit text files in writable preview folders and save to refresh or rebuild the preview right away, or hand your edits to a member (read-only folders and worktrees show read-only code and let you tag a member via <b>Point &amp; ask</b>). Choose <b>Add errors to message</b> and describe what you clicked before sending. Agents in this conversation can also inspect the running preview read-only with <code>preview_observe</code> (status, snapshot version, recent logs, captured iframe console errors, and an optional read-only HTTP probe scoped strictly to this conversation’s preview, with secrets masked). Use <b>Refresh</b> to reload the app's page within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">dedicated HTTPS preview domain</a>.</p>
+          <p>Choose <b>Point &amp; ask</b> to click an element or drag a box on the running page and tag <code>@Member</code> with a question or change request (<b>Reselect</b> clears the selection box); when the member finishes updating files in the open preview folder, the preview refreshes automatically (container previews below full access prompt you with <b>Rebuild preview</b> first). Switch to <b>Edit</b> to edit text files in writable preview folders and save to refresh or rebuild the preview right away, or hand your edits to a member (read-only folders and worktrees show read-only code and let you tag a member via <b>Point &amp; ask</b>). Choose <b>Add errors to message</b> and describe what you clicked before sending. Agents in this conversation can also inspect the running preview read-only with <code>preview_observe</code> (status, snapshot version, recent logs, captured iframe console errors, and an optional read-only HTTP probe scoped strictly to this conversation’s preview, with secrets masked). Use <b>Refresh</b> to reload the app's page within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">dedicated HTTPS preview domain</a>.</p>
           <h3 id="app-publish">Publish an app</h3>
           <p>Once a preview works, <b>Publish</b> in the preview panel puts it online in your own free accounts: <a href="https://render.com">Render</a> runs the site or backend, and <a href="https://neon.com">Neon</a> keeps its PostgreSQL database. Set them up once in <b>Settings → Advanced → Publish to the cloud</b> with their API keys (step by step: <a href="#render-setup">Render</a>, <a href="#neon-setup">Neon</a>), and have the GitHub CLI (<code>gh</code>) signed in, as for sharing. Render builds each app from a private repository in your GitHub account, so let <a href="https://github.com/apps/render/installations/new">Render's GitHub app</a> access your repositories.</p>
           <figure class="doc-figure">
@@ -741,7 +735,7 @@
             as <b>Was waiting for a decision</b>, and none of the page's buttons can be pressed: nothing on it is the
             reader's to decide. Private side follow-ups attached to included replies still travel with the copy: the changed
             follow-up history pill under a reply and any highlighted passage inside a reply can be clicked to open the
-            read-only side Q&amp;A drawer.
+            read-only side Q&amp;A drawer (including inlined side-generated images and audio/video placeholders). During a live private side follow-up, Harness Relay also carries that reply's own thinking and tool steps into the author's fresh side context—privately, never to teammates—so they can answer accurately about how they reached their reply.
           </p>
           <p>
             Pasted in a chat app or a social network, the link shows a preview: the conversation's title, which agents
@@ -797,15 +791,15 @@
               loading="lazy"
             />
             <figcaption>
-              The bell's list, after the team finished. A frame of the use case
-              <a href="../../use-cases/#triage-an-alert">Triage an alert the moment it fires</a>.
+              The bell's list after a background team run finished. Watch twelve live runs on the
+              <a href="../../use-cases/">use cases</a> page.
             </figcaption>
           </figure>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">
           <h2 id="trouble-title">If something goes wrong</h2>
-          <p>If you can't find a conversation in the sidebar, click <b>Search</b> at the top: it opens a dialog that lists threads needing your reply, with new replies or in progress right away, and searches both titles and messages.</p>
+          <p>If you can't find a conversation in the sidebar, click <b>Search</b> at the top: it opens a dialog that lists threads in progress, needing your reply or with new replies right away, and searches both titles and messages.</p>
         </section>
 
         <p class="doc-next"><a href="../meetings/">Next → Take meeting notes</a></p>
@@ -939,18 +933,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="Technical details">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>Every badge, how branches sit in the sidebar, the limits on shared pages and files, and push notifications in detail are in the user guide:</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#conversation-list">Conversation list</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#branching-a-conversation">Branching a conversation</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#sharing-a-conversation">Sharing a conversation</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#notifications-and-sound">Notifications and sound</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../permissions/" rel="prev"><span>Previous</span><b>Permissions and approvals</b></a>

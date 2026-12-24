@@ -69,7 +69,6 @@ const AGENTS = [
   require('./agents/claude.cjs'),
   require('./agents/codex.cjs'),
   require('./agents/grok.cjs'),
-  require('./agents/cursor.cjs'),
   require('./agents/antigravity.cjs'),
   require('./agents/copilot.cjs'),
   require('./agents/muse.cjs'),

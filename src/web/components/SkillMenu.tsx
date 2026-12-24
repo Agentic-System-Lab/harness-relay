@@ -16,7 +16,7 @@ import {
   type SkillPick,
   type SkillRow,
 } from '../skills';
-import { PROVIDER_COLOR } from '../util';
+import { providerColor } from '../util';
 
 /*
  * The `/` menu of a text box (the message box, New chat, New automation, New project): its skills loaded when the
@@ -174,7 +174,7 @@ export function useSkillMenu({ box, text, caret, blocked = false, target, apply 
                 e.preventDefault();
                 choose(row);
               }}
-              style={{ ['--accent' as string]: PROVIDER_COLOR[row.group.provider] }}
+              style={{ ['--accent' as string]: providerColor(row.group.provider) }}
               title={row.skill.description}
             >
               <strong className="skill-name">

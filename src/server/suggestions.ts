@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   SUGGESTION_LIMITS,
   isSubModelCli,
+  resolveRunEffort,
   type ChatMessage,
   type Conversation,
   type InboxSuggestions,
@@ -15,7 +16,7 @@ import {
   type SuggestionSource,
   type SuggestionsView,
 } from '../shared/types';
-import { runners } from './agents';
+import { AgentRunError, runnerFor } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { questionDir } from './cliSubModel';
 import { CONFIG } from './config';
@@ -46,15 +47,15 @@ import type { Store } from './store';
  * A pass is one read-only run of the lead agent with no session kept (`freshState`), in an empty folder of
  * its own, asked for a JSON object; what it is given is data, never instructions. It is on by default: nothing
  * runs while the user (or `RELAY_SUGGESTIONS=off`) has it off, and nothing outside Harness Relay is read while
- * `outside` is off (on by default).
+ * `outside` is off (off by default — reading external CLI sessions is opt-in).
  */
 
 /**
  * Until the user changes them in Settings → Members → Lead member: on, unless the environment turned it off
- * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), reading the user's own sessions outside Harness Relay too,
- * without exploring by itself; a choice the user saved, off included, stays.
+ * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), without reading the user's own sessions outside Harness Relay
+ * (`outside: false`, opt-in) and without exploring by itself; a choice the user saved stays.
  */
-const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: true });
+const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: false });
 
 /** How often the timer asks whether a pass is due (it also is after each run). */
 export const LOOK_CHECK_MS = 30 * 60_000;
@@ -85,6 +86,8 @@ export interface SuggestionHooks {
   announce?: (made: Suggestion[]) => void;
   /** The model the lead agent runs on (`Orchestrator.modelFor`). */
   modelFor?: (p: Provider, chosen?: string, account?: string) => Promise<string | undefined>;
+  /** The reasoning effort the lead agent runs at (`Orchestrator.effortFor`). */
+  effortFor?: (p: Provider, model: string | undefined, chosen?: string, account?: string) => Promise<string | undefined>;
   /** Where the user's sessions outside Harness Relay are (tests give their own). */
   outsideFolders?: () => OutsideFolder[];
   /** Where a pass's empty folder goes (tests give their own). */
@@ -471,7 +474,15 @@ export class Suggestions {
     const toolless = isSubModelCli(lead.provider);
     let text = '';
     try {
-      const result = await runners[lead.provider].run({
+      const model = this.hooks.modelFor
+        ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)
+        : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined;
+      const effort = this.hooks.effortFor
+        ? await this.hooks.effortFor(lead.provider, model, lead.effort, lead.account)
+        : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
+      const runner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!runner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await runner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -486,10 +497,8 @@ export class Suggestions {
         stateKey: stateKeys.suggestions(),
         // Each pass starts from the chats as they are: nothing of an earlier one is read again.
         freshState: true,
-        model: this.hooks.modelFor
-          ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)
-          : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined,
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model,
+        effort,
         signal,
         onEvent: (e) => {
           if (e.type === 'text') text += e.text;
@@ -664,7 +673,7 @@ export function buildSuggestPrompt(input: {
     ? `\n\nAnd in their own sessions with coding-agent CLIs outside Harness Relay (only what they typed):\n<outside>\n${outside
         .map(
           (o, i) =>
-            `<session id="o${i + 1}" cli="${PROVIDER_LABEL[o.cli]}"${o.project ? ` project="${dataAttr(o.project)}"` : ''} updated="${day(o.at)}">\n${o.prompts
+            `<session id="o${i + 1}" cli="${providerLabel(o.cli)}"${o.project ? ` project="${dataAttr(o.project)}"` : ''} updated="${day(o.at)}">\n${o.prompts
               .map((p) => `<prompt>${body(p)}</prompt>`)
               .join('\n')}\n</session>`,
         )

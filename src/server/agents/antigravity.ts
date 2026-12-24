@@ -1,12 +1,27 @@
 import type { ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { versionBefore } from '../../shared/cliVersions';
 import type { Permission } from '../../shared/types';
+import { cliVersion } from '../cliVersion';
+import { isPublishCommand } from '../commands';
+import { findOnPath } from '../executable';
 import { t } from '../i18n';
 import { converse, runProcess, runSync, tail } from '../process';
-import { agentProtectedReads, realPath } from '../protect';
+import { agentProtectedReads, patternPath, realPath } from '../protect';
 import { addUsageBuckets } from '../../shared/turnTelemetry';
 import type { MessageUsageBuckets } from '../../shared/types';
 import { allowReadOnlyCommand, extractCommandCwd } from '../readOnlyCommand';
@@ -26,6 +41,7 @@ import {
   askUnlessEnded,
   endedAnswer,
 } from './acp';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -41,29 +57,50 @@ import {
   type RunResult,
   type SteerTurn,
 } from './types';
-import { isGuarded, type WriteGuard } from '../writeGuard';
+import { guardedNow, isGuarded, type WriteGuard } from '../writeGuard';
+import { fitPromptToBytes } from '../promptFit';
 
 /*
  * Antigravity runs as an ACP agent (`agy acp`: JSON-RPC over stdin/stdout), like Grok and Cursor. What
- * its ACP server does, as read from agy 1.5.6 and tried with it (on a Gemini API key, against a
- * stand-in for the Gemini API):
+ * its ACP server does, as read from agy 1.5.6 and checked again with agy 1.6.2 (on a Gemini API key,
+ * against a stand-in for the Gemini API):
  *
  * - In its `default` mode it asks (`session/request_permission`, allow-once or deny-once) before every
- *   command, every write and edit, and every read outside the workspace; it reads in the workspace and
- *   searches the web without asking. Its own permission rules (`permissions.allow` / `deny` in its
- *   settings) do not apply over ACP, but its `toolPermission` setting does: `proceed-in-sandbox` or
- *   `always-proceed` would run commands without asking. Each run therefore gets settings of its own
- *   (`--cli_dir_name`: a folder in the account's `antigravity-cli` folder, removed after the run) with
- *   `toolPermission: "request-review"`, so everything it would ask about comes to Harness Relay.
- * - Its terminal sandbox (`--sandbox`) lets commands write nowhere in the working directory over ACP
- *   (only in the temporary folder), so it is not turned on: as with Cursor, every command goes to the
- *   user below full access, and one they allow runs outside any sandbox.
- * - Full access: `--dangerously-skip-permissions` (nothing asks).
+ *   command, every write and edit (unless covered by `permissions.allow`), and every read outside the
+ *   workspace; it reads in the workspace and searches the web without asking. Its `toolPermission`
+ *   setting applies over ACP (`proceed-in-sandbox` or `always-proceed` would run commands without
+ *   asking), so each run gets settings of its own (`--cli_dir_name`: a folder in the account's
+ *   `antigravity-cli` folder, removed after the run) with `toolPermission: "request-review"`, so every
+ *   shell command still comes to Harness Relay.
+ * - Its terminal sandbox (`--sandbox` + `enableTerminalSandbox: true`: Seatbelt on macOS, kernel
+ *   namespaces on Linux, AppContainer on Windows 11 24H2+): over ACP agy still creates its backend with
+ *   `workspaceDirs=[]`, so `--sandbox` alone blocks reading and writing the working directory. From agy
+ *   1.6.2, however, `permissions.allow` and `permissions.deny` in the run's `settings.json` DO govern
+ *   the sandbox mounts and file tools over ACP: `read_file(<dir>)` mounts a working directory read-only
+ *   (read-only mode), `write_file(<dir>)` mounts it read-write (edit mode), and `permissions.deny`
+ *   blocks protected paths, shared user caches (`~/.cache`, `~/Library/Caches`), top-level agent config
+ *   folders/git hooks, and `WriteGuard` paths in both Seatbelt and `write_file`. Network (including
+ *   loopback) is blocked by default. Because `--sandbox` fails open when a host lacks OS sandbox
+ *   support (Ubuntu with `apparmor_restrict_unprivileged_userns=1`, containers blocking userns, older
+ *   Windows), Harness Relay enables `--sandbox` below full access only when `agy` is at least
+ *   `ANTIGRAVITY_SANDBOX_MIN_VERSION` and `antigravitySandboxAvailable()` verifies the host OS primitive
+ *   works (macOS Seatbelt, Linux unprivileged userns; native Windows stays unsandboxed). Whenever the
+ *   sandbox is active, a command requesting `BypassSandbox: true` is never auto-allowed and its card
+ *   marks `outsideSandbox: true`. Where the sandbox is unavailable or `agy` is older, Harness Relay runs
+ *   without `--sandbox` and asks about every non-read-only command with `outsideSandbox: true`.
+ * - Full access: `--dangerously-skip-permissions` (nothing asks, no sandbox).
  * - A refused call ends its turn: Antigravity tells the model nothing and stops (`stopReason:
  *   "end_turn"`), whatever the answer's `_meta` says.
  * - The briefing goes into its system prompt (`_meta.antigravity.systemPrompt.append` on `session/new`
  *   and `session/resume`, which it advertises). Each one sent is added to the session's system prompt,
  *   so a resumed session is given it again only when it changed.
+ * - Its `session/prompt` user message has a hard 192,000-byte (UTF-8) cap after agy wraps it in
+ *   `<USER_REQUEST>…</USER_REQUEST>` plus `<ADDITIONAL_METADATA>` / `<USER_SETTINGS_CHANGE>`
+ *   (~400–800 bytes), silently slicing from the tail and appending `<truncated N bytes>` (seen on
+ *   agy 1.6.1). Because Harness Relay puts the newest messages and turn cue at the end, prompts are
+ *   kept within `ANTIGRAVITY_MAX_PROMPT_BYTES`: main turns first compact older history into
+ *   `<carry_over_snapshot>`, and `fitAntigravityPrompt()` guards every prompt and steer as a tail-
+ *   preserving last resort.
  * - Its home has no variable: `--gemini-dir` moves the whole `.gemini` folder for `agy acp`.
  * - Model and thinking level are the session's config options `model` and `thought_level`; a resumed
  *   session starts again on the account's default model, so both are set on every turn they are given.
@@ -222,18 +259,279 @@ export async function antigravityLogout(bin: string, env: NodeJS.ProcessEnv, tim
 export const ANTIGRAVITY_RUN_PREFIX = 'harness-relay-';
 
 /**
- * The arguments of a run: its home (`--gemini-dir`, when the account has one of Harness Relay's own),
- * its own settings folder (`--cli_dir_name`, relative to the CLI folder: agy takes no absolute one), and
- * in full access nothing asks.
+ * The oldest `agy` version checked to honour `permissions.allow` / `permissions.deny` over ACP so
+ * `--sandbox` mounts the chat's working directories (read-only or read-write) and enforces denies.
  */
-export function antigravityArgs(env: NodeJS.ProcessEnv, permission: Permission, runDir: string): string[] {
+export const ANTIGRAVITY_SANDBOX_MIN_VERSION = '1.6.2';
+
+/**
+ * Whether a run turns on Antigravity's own terminal sandbox: only below full access, on an `agy`
+ * version that honours `permissions` mounts over ACP, when this computer's OS sandbox primitive
+ * works (`antigravitySandboxAvailable`), and when every protected path and working directory can be
+ * encoded in `agy`'s rule syntax (`antigravitySandboxPathsSafe`). Mirrored in `bend/permissions.bend`
+ * (`antigravity_sandbox_active`).
+ */
+export function antigravitySandboxEnabled(
+  permission: Permission,
+  version: string | undefined,
+  hostAvailable: boolean,
+  pathsSafe = true,
+): boolean {
+  if (permission === 'full') return false;
+  if (!hostAvailable || !version || !pathsSafe) return false;
+  return versionBefore(version, ANTIGRAVITY_SANDBOX_MIN_VERSION) === false;
+}
+
+/**
+ * Whether every protected path and working directory (both as given and resolved via `realPath`)
+ * can be safely encoded in `agy`'s `read_file(...)` / `write_file(...)` rule syntax without being
+ * silently dropped. If any path fails this check, callers fail closed by falling back to unsandboxed
+ * approvals where Harness Relay checks exact paths itself.
+ */
+export function antigravitySandboxPathsSafe(protectedPaths: readonly string[], workDirs: readonly string[]): boolean {
+  for (const p of [...protectedPaths, ...workDirs]) {
+    if (!safeRulePath(p) || !safeRulePath(realPath(p))) return false;
+  }
+  return true;
+}
+
+const SANDBOX_PROBE_OK_TTL_MS = 10 * 60_000;
+const SANDBOX_PROBE_FAIL_TTL_MS = 30_000;
+let sandboxProbeCache: { key: string; at: number; ok: boolean } | undefined;
+
+/** Clears the cached host sandbox probe result (for tests). */
+export function resetAntigravitySandboxProbe(): void {
+  sandboxProbeCache = undefined;
+}
+
+/**
+ * Whether this computer can run Antigravity's terminal sandbox without failing open (`agy --sandbox`
+ * silently drops sandboxing on hosts without OS sandbox support):
+ * - macOS: Seatbelt (`/usr/bin/sandbox-exec`) runs a trivial profile cleanly.
+ * - Linux: `agy` creates kernel namespaces directly (not through `/usr/bin/bwrap`), so Ubuntu's
+ *   `apparmor_restrict_unprivileged_userns=1` blocks it even when Harness Relay's bwrap profile is
+ *   installed; verified by checking that sysctl and probing `unshare --user --map-root-user --mount
+ *   --net /bin/true`.
+ * - Windows / other: returns false (AppContainer availability over ACP is not probed).
+ */
+export function antigravitySandboxAvailable(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (platform !== 'darwin' && platform !== 'linux') return false;
+  const key = `${platform}\0${env.PATH ?? ''}`;
+  const now = Date.now();
+  if (
+    sandboxProbeCache &&
+    sandboxProbeCache.key === key &&
+    now - sandboxProbeCache.at < (sandboxProbeCache.ok ? SANDBOX_PROBE_OK_TTL_MS : SANDBOX_PROBE_FAIL_TTL_MS)
+  ) {
+    return sandboxProbeCache.ok;
+  }
+  let ok = false;
+  if (platform === 'darwin') {
+    const r = runSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true'], { timeoutMs: 3000 });
+    ok = !r.error && r.status === 0;
+  } else {
+    let restricted = false;
+    try {
+      restricted = readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1';
+    } catch {
+      // absent on kernels without AppArmor userns restriction
+    }
+    if (!restricted) {
+      const unshare = findOnPath('unshare', env, 'linux');
+      if (unshare) {
+        const r = runSync(unshare, ['--user', '--map-root-user', '--mount', '--net', '/bin/true'], { timeoutMs: 3000 });
+        ok = !r.error && r.status === 0;
+      }
+    }
+  }
+  sandboxProbeCache = { key, at: now, ok };
+  return ok;
+}
+
+/**
+ * The arguments of a run: its home (`--gemini-dir`, when the account has one of Harness Relay's own),
+ * its own settings folder (`--cli_dir_name`, relative to the CLI folder: agy takes no absolute one),
+ * `--sandbox` below full access when its terminal sandbox is active, and in full access nothing asks.
+ */
+export function antigravityArgs(env: NodeJS.ProcessEnv, permission: Permission, runDir: string, sandboxed = false): string[] {
   return [
     'acp',
     ...(env[ANTIGRAVITY_HOME_ENV] ? ['--gemini-dir', antigravityGeminiDir(env)] : []),
     '--cli_dir_name',
     runDir,
-    ...(permission === 'full' ? ['--dangerously-skip-permissions'] : []),
+    ...(permission === 'full' ? ['--dangerously-skip-permissions'] : sandboxed ? ['--sandbox'] : []),
   ];
+}
+
+/** What a sandboxed Antigravity run needs to build its `settings.json` `permissions` rules. */
+export interface AntigravitySandboxPolicy {
+  permission: 'read-only' | 'edit';
+  cwd: string;
+  addDirs?: readonly string[];
+  readDirs?: readonly string[];
+  attachmentsDir?: string;
+  protectedPaths?: readonly string[];
+  guard?: WriteGuard;
+}
+
+/** Formats a path for agy's `read_file(<path>)` / `write_file(<path>)` rule syntax, skipping unsafe characters. */
+function safeRulePath(path: string): string | undefined {
+  const cleaned = path.replace(/[\\/]+$/, '') || path;
+  if (!cleaned || /[)\r\n\0]/.test(cleaned)) return undefined;
+  return cleaned;
+}
+
+/** Both the path as given and its resolved real path (deduped), filtered for safe rule syntax. */
+function ruleSpellings(path: string): string[] {
+  const out = new Set<string>();
+  for (const p of [path, realPath(path)]) {
+    const s = safeRulePath(p);
+    if (s) out.add(s);
+  }
+  return [...out];
+}
+
+/** Whether `outer` equals or encloses `inner` (real paths resolved). */
+function encloses(outer: string, inner: string): boolean {
+  const rel = relative(realPath(resolve(outer)), realPath(resolve(inner)));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/** Submodule `.git/modules/<name>/hooks` and `…/config` paths inside `dir`, scanned safely to a shallow depth. */
+function submoduleGitConfigs(dir: string): string[] {
+  const modulesDir = join(dir, '.git', 'modules');
+  const out: string[] = [];
+  const walk = (at: string, depth: number) => {
+    if (depth > 3) return;
+    let entries;
+    try {
+      entries = readdirSync(at, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.isSymbolicLink()) continue;
+      const sub = join(at, e.name);
+      if (existsSync(join(sub, 'HEAD')) || existsSync(join(sub, 'config')) || existsSync(join(sub, 'hooks'))) {
+        out.push(join(sub, 'hooks'), join(sub, 'config'));
+      }
+      walk(sub, depth + 1);
+    }
+  };
+  walk(modulesDir, 0);
+  return out;
+}
+
+/**
+ * The `permissions` rules written into a sandboxed run's `settings.json`:
+ * - `allow`: workspace directories (`write_file` in edit mode, `read_file` in read-only mode), extra
+ *   read directories (`readDirs`, `attachmentsDir`), user git config files (never `~/.config/git` as a
+ *   whole, which may hold `credentials`), and on macOS `/var/db/xcode_select_link` + CommandLineTools so
+ *   `/usr/bin/git` runs inside Seatbelt.
+ * - `deny`: `protectedPaths` (`read_file` and `write_file`), shared user caches (`~/.cache`,
+ *   `XDG_CACHE_HOME`, `~/Library/Caches` on macOS: agy's default sandbox mounts caches writable) unless
+ *   they enclose a workspace directory, and in edit mode top-level agent config paths (`AGENT_CONFIG`,
+ *   `.github/<GITHUB_AGENT_CONFIG>`, `.git/hooks`, `.git/config`, submodule git hooks/config) plus
+ *   `WriteGuard` paths (existing matches from `guardedNow` and literal/single-star patterns).
+ */
+export function antigravitySandboxPermissions(
+  policy: AntigravitySandboxPolicy,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+  platform: NodeJS.Platform = process.platform,
+): { allow: string[]; deny: string[] } {
+  const allow = new Set<string>();
+  const deny = new Set<string>();
+  const workDirs = [policy.cwd, ...(policy.addDirs ?? [])];
+  const protectedPaths = policy.protectedPaths ?? [];
+  const isProtectedPath = (p: string) => protectedPaths.some((prot) => encloses(prot, p));
+
+  const wsOp = policy.permission === 'edit' ? 'write_file' : 'read_file';
+  for (const d of workDirs) {
+    for (const s of ruleSpellings(d)) allow.add(`${wsOp}(${s})`);
+  }
+  for (const d of [...(policy.readDirs ?? []), ...(policy.attachmentsDir ? [policy.attachmentsDir] : [])]) {
+    if (!d || isProtectedPath(d)) continue;
+    for (const s of ruleSpellings(d)) allow.add(`read_file(${s})`);
+  }
+
+  // User git config files (read-only, never the whole `~/.config/git` folder which may hold credentials).
+  const xdgGit = join(env.XDG_CONFIG_HOME || join(home, '.config'), 'git');
+  for (const f of [join(home, '.gitconfig'), ...['config', 'ignore', 'attributes'].map((n) => join(xdgGit, n))]) {
+    if (existsSync(f) && !isProtectedPath(f)) {
+      for (const s of ruleSpellings(f)) allow.add(`read_file(${s})`);
+    }
+  }
+
+  // On macOS, `/usr/bin/git` is an xcrun shim that reads `/var/db/xcode_select_link` and CommandLineTools.
+  if (platform === 'darwin') {
+    const xcodeLink = '/var/db/xcode_select_link';
+    try {
+      lstatSync(xcodeLink);
+      allow.add(`read_file(${xcodeLink})`);
+      try {
+        const target = safeRulePath(realpathSync(xcodeLink));
+        if (target) allow.add(`read_file(${target})`);
+      } catch {
+        // dangling symlink: xcrun falls back to CommandLineTools once it can inspect the link
+      }
+    } catch {
+      // absent
+    }
+    const clt = '/Library/Developer/CommandLineTools';
+    if (existsSync(clt)) allow.add(`read_file(${clt})`);
+  }
+
+  // Protected paths: blocked from both reading and writing (tools and sandboxed commands).
+  for (const p of protectedPaths) {
+    for (const s of ruleSpellings(p)) {
+      deny.add(`read_file(${s})`);
+      deny.add(`write_file(${s})`);
+    }
+  }
+
+  // Shared user caches that agy's default sandbox mounts writable (blocked for writes unless inside/enclosing a workspace).
+  const caches = [
+    join(home, '.cache'),
+    ...(env.XDG_CACHE_HOME && isAbsolute(env.XDG_CACHE_HOME) ? [env.XDG_CACHE_HOME] : []),
+    ...(platform === 'darwin' ? [join(home, 'Library', 'Caches')] : []),
+  ];
+  for (const c of caches) {
+    if (workDirs.some((w) => encloses(c, w) || encloses(w, c))) continue;
+    for (const s of ruleSpellings(c)) deny.add(`write_file(${s})`);
+  }
+
+  if (policy.permission === 'edit') {
+    for (const d of workDirs) {
+      for (const base of ruleSpellings(d)) {
+        for (const name of AGENT_CONFIG) deny.add(`write_file(${join(base, name)})`);
+        for (const name of GITHUB_AGENT_CONFIG) deny.add(`write_file(${join(base, '.github', name)})`);
+        deny.add(`write_file(${join(base, '.git', 'hooks')})`);
+        deny.add(`write_file(${join(base, '.git', 'config')})`);
+      }
+      for (const sub of submoduleGitConfigs(d)) {
+        for (const s of ruleSpellings(sub)) deny.add(`write_file(${s})`);
+      }
+    }
+    if (policy.guard) {
+      for (const p of guardedNow(policy.guard)) {
+        for (const s of ruleSpellings(p)) deny.add(`write_file(${s})`);
+      }
+      // Literal and single-star patterns block even files that do not exist yet (e.g. `.env`, `*.secret`).
+      for (const d of policy.guard.dirs) {
+        const base = safeRulePath(d);
+        if (!base) continue;
+        for (const pattern of policy.guard.patterns) {
+          const body = pattern.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+          if (!body || body.includes('**') || /[?[\]]/.test(body)) continue;
+          const candidate = safeRulePath(`${base}${sep}${body.split('/').join(sep)}`);
+          if (candidate) deny.add(`write_file(${candidate})`);
+        }
+      }
+    }
+  }
+
+  return { allow: [...allow], deny: [...deny] };
 }
 
 /**
@@ -266,6 +564,10 @@ export function antigravityRunSettings(
   apiKey: boolean,
   keyOnly = false,
   sharedAiCredits = false,
+  sandbox?: AntigravitySandboxPolicy,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, unknown> {
   const base = own && typeof own === 'object' && !Array.isArray(own) ? (own as Record<string, unknown>) : {};
   const onKey = apiKey || keyOnly;
@@ -279,6 +581,9 @@ export function antigravityRunSettings(
     toolPermission: permission === 'full' ? 'always-proceed' : 'request-review',
     agentMode: '',
     ...(permission === 'full' ? {} : { allowNonWorkspaceAccess: false }),
+    ...(permission !== 'full' && sandbox
+      ? { enableTerminalSandbox: true, permissions: antigravitySandboxPermissions(sandbox, env, home, platform) }
+      : {}),
     ...(onKey ? { modelProvider: 'gemini' } : {}),
     ...(aiCredits ? { useG1Credits: true } : {}),
   };
@@ -329,6 +634,8 @@ export function prepareAntigravityRun(
   apiKey: boolean,
   keyOnly = false,
   timeoutMs = TURN_TIMEOUT_MS,
+  sandbox?: AntigravitySandboxPolicy,
+  env: NodeJS.ProcessEnv = process.env,
 ): AntigravityRun {
   const own = readSettings(join(appDir, 'settings.json')); // none yet, or not JSON: agy's defaults
   const shared = antigravitySharedAiCredits(appDir);
@@ -346,7 +653,7 @@ export function prepareAntigravityRun(
   try {
     writeFileSync(
       join(dir, 'settings.json'),
-      `${JSON.stringify(antigravityRunSettings(own, permission, apiKey, keyOnly, shared), null, 2)}\n`,
+      `${JSON.stringify(antigravityRunSettings(own, permission, apiKey, keyOnly, shared, sandbox, env), null, 2)}\n`,
       {
         mode: 0o600,
       },
@@ -599,6 +906,21 @@ export function antigravityPromptText(prompt: string, briefing: string, lastBrie
   return `${antigravityBriefing(briefing)}\n\n${prompt}`;
 }
 
+/**
+ * Safe UTF-8 byte budget for one `agy` `session/prompt` text payload: `agy` truncates the rendered
+ * `<USER_REQUEST>` + metadata wrapper (~400–800 bytes) at 192,000 UTF-8 bytes from the tail.
+ */
+export const ANTIGRAVITY_MAX_PROMPT_BYTES = 188_000;
+
+/**
+ * Fits a prompt within `maxBytes` UTF-8 bytes while preserving the newest tail (latest messages,
+ * fixed-command output, user request, and turn cue) instead of letting `agy` slice the tail off at
+ * 192,000 bytes. Keeps any compact leading briefing or `<carry_over_snapshot>` prefix intact.
+ */
+export function fitAntigravityPrompt(text: string, maxBytes = ANTIGRAVITY_MAX_PROMPT_BYTES): string {
+  return fitPromptToBytes(text, maxBytes, { encoding: 'utf8', label: 'Antigravity' });
+}
+
 function rememberBriefing(sessionId: string, briefing: string): void {
   briefed.delete(sessionId);
   briefed.set(sessionId, hashOf(briefing));
@@ -623,6 +945,12 @@ export interface AntigravityToolCall {
 export function antigravityCommand(call: AntigravityToolCall): string {
   const cmd = call.rawInput?.CommandLine ?? call.rawInput?.command;
   return typeof cmd === 'string' && cmd ? cmd : (call.title ?? '');
+}
+
+/** Whether a `run_command` call explicitly requests bypassing Antigravity's terminal sandbox. */
+export function isAntigravitySandboxBypass(call: AntigravityToolCall): boolean {
+  const input = call.rawInput;
+  return input?.BypassSandbox === true || input?.bypassSandbox === true || input?.bypass_sandbox === true;
 }
 
 /** The input keys a tool call names a file or folder by. */
@@ -683,6 +1011,7 @@ const AGENT_CONFIG = new Set([
   '_agents',
   '_agent',
   '.gemini',
+  '.copilot',
   '.muse',
   '.claude',
   '.codex',
@@ -743,12 +1072,18 @@ const isRead = (call: AntigravityToolCall) =>
 export type AntigravityDecision = { run: 'allow' } | { run: 'ask' } | { run: 'refuse'; reason: string };
 
 /**
- * Whether to approve a call Antigravity asks about under this permission. Below full access it has no
- * sandbox Harness Relay uses, so the permission covers reads (except protected paths, which are
- * refused), web searches and fetches, workspace-contained pure file-reading POSIX shell commands
- * (`allowReadOnlyCommand`, outside protected paths), and in edit mode writes in the conversation's
- * working directories (except where a write could change how agents run, which go to the user). Other
- * commands, MCP tool calls and anything else go to the user.
+ * Whether to approve a call Antigravity asks about under this permission.
+ * - Below full access, reads of protected paths and guarded writes are refused without asking; web
+ *   searches/fetches and other reads run.
+ * - For shell commands:
+ *   - A command asking to bypass the sandbox (`BypassSandbox: true`) is NEVER auto-allowed below full access.
+ *   - In edit mode when Antigravity's terminal sandbox is active (`sandboxed === true`), sandboxed
+ *     commands run without asking except pushing and publishing (`isPublishCommand`).
+ *   - In read-only mode, or when the sandbox is not active (`sandboxed === false`), only pure
+ *     file-reading POSIX shell commands (`allowReadOnlyCommand`, strictly workspace-contained when
+ *     unsandboxed) run without asking; every other command asks.
+ * - In edit mode, writes in the conversation's working directories run (except agent config paths, which ask).
+ * - MCP tool calls and anything else go to the user.
  */
 export function antigravityPermissionDecision(
   permission: Permission,
@@ -760,26 +1095,33 @@ export function antigravityPermissionDecision(
   readDirs: readonly string[] = [],
   attachmentsDir?: string,
   platform: NodeJS.Platform = process.platform,
+  sandboxed = false,
 ): AntigravityDecision {
   if (permission === 'full') return { run: 'allow' };
   // Every path it names: a move or a call with several locations is about all of them.
   const paths = antigravityPaths(call);
   if (paths.some((path) => protectedPaths.some((p) => within(cwd, path, p)))) return { run: 'refuse', reason: t().antigravityProtected };
-  // A write to one of the team's protected paths: below full access agy asks before every write.
+  // A write to one of the team's protected paths: refused before writing.
   if (isWrite(call) && paths.some((path) => isGuarded(guard, resolve(cwd, path)))) return { run: 'refuse', reason: t().guardRefused };
   if (isWeb(call)) return { run: 'allow' };
   if (isRead(call)) return { run: 'allow' };
   if (call.kind === 'execute' || call.name === 'run_command') {
+    const bypass = isAntigravitySandboxBypass(call);
+    if (bypass) return { run: 'ask' };
     const cmdLine = call.rawInput?.CommandLine;
     const cmdAlt = call.rawInput?.command;
     // Fail closed if both keys are present with conflicting values.
     const conflict = cmdLine !== undefined && cmdAlt !== undefined && cmdLine !== cmdAlt;
     const rawCmd = conflict ? undefined : (cmdLine ?? cmdAlt);
     const command = typeof rawCmd === 'string' && rawCmd ? rawCmd : undefined;
+    if (permission === 'edit' && sandboxed) {
+      return command && !isPublishCommand(command) ? { run: 'allow' } : { run: 'ask' };
+    }
     if (
       allowReadOnlyCommand({
         command,
-        sandboxed: false,
+        sandboxed,
+        outsideSandbox: bypass,
         shell: 'posix',
         cwd,
         commandCwd: extractCommandCwd(call.rawInput),
@@ -803,18 +1145,21 @@ export function antigravityPermissionDecision(
 
 /**
  * What to show the user when Antigravity asks about a call the permission does not cover. A command
- * it runs once allowed runs outside any sandbox, and the card says so; a write says why it was asked.
+ * marks `outsideSandbox: true` whenever the terminal sandbox is not active or the call explicitly
+ * requests `BypassSandbox: true`; a write says why it was asked.
  */
 export function antigravityApprovalRequest(
   permission: Permission,
   call: AntigravityToolCall,
   cwd: string,
   addDirs: readonly string[] = [],
+  sandboxed = false,
 ): ApprovalRequest {
   const input = call.rawInput ?? {};
   const summary = typeof input.toolSummary === 'string' && input.toolSummary ? input.toolSummary : undefined;
   if (call.kind === 'execute' || call.name === 'run_command') {
-    return { kind: 'command', detail: antigravityCommand(call), reason: summary, outsideSandbox: true };
+    const outsideSandbox = !sandboxed || isAntigravitySandboxBypass(call);
+    return { kind: 'command', detail: antigravityCommand(call), reason: summary, ...(outsideSandbox ? { outsideSandbox: true } : {}) };
   }
   if (isWrite(call)) {
     const path = antigravityPath(call);
@@ -933,6 +1278,16 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
       ? undefined
       : (why ?? (code !== undefined && code !== 0 ? t().antigravityExitCode(code) : printed.trim() ? tailText(printed, 500) : undefined));
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}) });
+    if (ok) {
+      for (const media of extractToolMedia({
+        name: c.name || c.title,
+        kind: c.kind,
+        content: u.content,
+        rawOutput: u.rawOutput,
+      })) {
+        emit({ type: 'media', ...media, toolId: id });
+      }
+    }
   };
 
   function handle(u: Record<string, any> | undefined): void {
@@ -940,9 +1295,16 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
     switch (u.sessionUpdate) {
       case 'agent_message_chunk': {
         const text = u.content?.text;
-        if (typeof text !== 'string' || !text) break;
-        inText = true;
-        emit({ type: 'text', text });
+        if (typeof text === 'string' && text) {
+          inText = true;
+          emit({ type: 'text', text });
+          break;
+        }
+        const items = extractContentMedia(u.content);
+        if (items.length) {
+          closeText();
+          for (const media of items) emit({ type: 'media', ...media });
+        }
         break;
       }
       case 'agent_thought_chunk': {
@@ -1006,6 +1368,30 @@ export const antigravityRunner: AgentRunner = {
     // Google's own models only: another maker's is refused before agy starts.
     if (o.model && !antigravityGoogleModel(o.model)) throw new AgentRunError(t().antigravityOtherMaker(o.model));
     await antigravityProjectGate(o);
+    const protectedPaths = o.permission === 'full' ? [] : (o.protectedPaths ?? agentProtectedReads());
+    let sandboxed = false;
+    if (o.permission !== 'full') {
+      const ver = await cliVersion(o.bin, antigravityProbeEnv(o.env)).catch(() => undefined);
+      const workDirs = [o.cwd, ...(o.addDirs ?? [])];
+      const pathsSafe = antigravitySandboxPathsSafe(protectedPaths, workDirs);
+      sandboxed = antigravitySandboxEnabled(o.permission, ver, antigravitySandboxAvailable(process.platform, o.env), pathsSafe);
+      if (sandboxed) {
+        const bad = patternPath(protectedPaths);
+        if (bad) throw new AgentRunError(t().protectedPattern(bad));
+      }
+    }
+    const sandboxPolicy: AntigravitySandboxPolicy | undefined =
+      sandboxed && o.permission !== 'full'
+        ? {
+            permission: o.permission,
+            cwd: o.cwd,
+            addDirs: o.addDirs,
+            readDirs: o.readDirs,
+            attachmentsDir: o.attachmentsDir,
+            protectedPaths,
+            guard: o.guard,
+          }
+        : undefined;
     let run: AntigravityRun;
     try {
       run = prepareAntigravityRun(
@@ -1014,12 +1400,14 @@ export const antigravityRunner: AgentRunner = {
         antigravityHasKey(o.env),
         antigravityKeyOnly(o.env),
         turnTimeoutMs(o),
+        sandboxPolicy,
+        o.env,
       );
     } catch (err) {
       throw new AgentRunError(t().antigravityConfigFailed((err as Error).message));
     }
     try {
-      return await antigravityTurn(o, run.name);
+      return await antigravityTurn(o, run.name, sandboxed, protectedPaths);
     } finally {
       run.done();
     }
@@ -1064,7 +1452,7 @@ export class AntigravityPrompts {
   readonly steer: SteerTurn = (text) => {
     if (this.closed) return Promise.resolve(false);
     const before = this.prompts.filter((p) => !p.settled).map((p) => p.done);
-    const entry = this.add([{ type: 'text', text }]);
+    const entry = this.add([{ type: 'text', text: fitAntigravityPrompt(text) }]);
     return new Promise<boolean>((resolve) => {
       let answered = false;
       const answer = (taken: boolean) => {
@@ -1133,7 +1521,7 @@ export class AntigravityPrompts {
 }
 
 /** One Antigravity turn over ACP, with its own settings folder `runDir` (in the account's CLI folder). */
-async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult> {
+async function antigravityTurn(o: RunOptions, runDir: string, sandboxed: boolean, protectedPaths: readonly string[]): Promise<RunResult> {
   let child: ChildProcess | undefined;
   let sessionId: string | undefined;
   let userAborted = false;
@@ -1143,7 +1531,6 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
   let prompts: AntigravityPrompts | undefined;
   const stop = new AbortController();
   const stopSoon = (ms: number) => setTimeout(() => stop.abort(), ms).unref();
-  const protectedPaths = o.permission === 'full' ? [] : (o.protectedPaths ?? agentProtectedReads());
 
   const conn = new JsonRpcConnection((line) => child?.stdin?.write(line + '\n'));
   // The calls it reports ended: a request about one is withdrawn, or not asked at all.
@@ -1179,6 +1566,8 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
       o.guard,
       o.readDirs,
       o.attachmentsDir,
+      process.platform,
+      sandboxed,
     );
     let decision: AcpDecision;
     let label = `${t().antigravityRefused}${t().antigravityEndsTurn}`;
@@ -1190,7 +1579,7 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
       // Not asked, or withdrawn, when the CLI withdrew it (no answer goes) or reported its call ended:
       // neither is the user's refusal.
       const asked = await askUnlessEnded(endedCalls, params, withdrawn, (signal) =>
-        o.requestApproval!(antigravityApprovalRequest(o.permission, call, o.cwd, o.addDirs), signal),
+        o.requestApproval!(antigravityApprovalRequest(o.permission, call, o.cwd, o.addDirs, sandboxed), signal),
       );
       if ('gone' in asked) return asked.gone === 'withdrawn' ? null : endedAnswer(options);
       const answer = asked.answer;
@@ -1216,7 +1605,7 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
   delete env[ANTIGRAVITY_KEY_ONLY_ENV];
   const exited = runProcess({
     bin: o.bin,
-    args: antigravityArgs(o.env, o.permission, runDir),
+    args: antigravityArgs(o.env, o.permission, runDir, sandboxed),
     cwd: o.cwd, // agy reads its rules (GEMINI.md, AGENTS.md, .agents/) from the folder it starts in up to the repository's root
     env,
     signal: stop.signal,
@@ -1276,7 +1665,7 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
 
     await setAntigravityOptions(conn, sessionId, opened, o);
 
-    const text = systemPrompt ? o.prompt : antigravityPromptText(o.prompt, o.systemPrompt, last);
+    const text = fitAntigravityPrompt(systemPrompt ? o.prompt : antigravityPromptText(o.prompt, o.systemPrompt, last));
     const promptSession = sessionId;
     prompts = new AntigravityPrompts(
       (prompt) => conn.request('session/prompt', { sessionId: promptSession, prompt }),
