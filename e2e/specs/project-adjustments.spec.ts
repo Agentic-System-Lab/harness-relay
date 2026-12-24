@@ -760,7 +760,7 @@ test('project adjustments with long names, paths, tables, and code blocks never 
   await briefChip.click();
   const viewer = page.getByRole('dialog');
   await expect(viewer.locator('table')).toBeVisible();
-  for (const width of [320, 390, 768, 1280]) {
+  for (const width of [320, 390, 768, 1024, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const dialogBad = await viewer.evaluate((el) => {
       const vw = window.innerWidth;
