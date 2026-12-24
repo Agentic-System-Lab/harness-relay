@@ -245,6 +245,7 @@
           <li><a href="#settings">設定裡的成員</a></li>
           <li><a href="#character-avatars">成員卡通角色與動態著裝</a></li>
           <li><a href="#sign-in">登入成員</a></li>
+          <li><a href="#pause-member">暫停或恢復成員</a></li>
           <li>
             <details>
               <summary>帳號與方案用量</summary>
@@ -328,6 +329,10 @@
                 <th scope="row"><span class="keep">橘色</span></th>
                 <td>還沒登入，或它的程式需要更新；開源成員則是還沒有模型來源。</td>
               </tr>
+              <tr>
+                <th scope="row"><span class="keep">空心圓圈</span></th>
+                <td>已在設定裡暫停：保留登入與設定，但在恢復前不會參與團隊討論，也不會被派進新隊伍。</td>
+              </tr>
             </tbody>
           </table>
           <p>這台電腦上沒有程式的成員不會列在那裡。點成員會打開它的卡片，按<b>＋ 加入成員</b>則看其他成員。</p>
@@ -410,6 +415,26 @@
           </div>
         </section>
 
+        <section id="pause-member" aria-labelledby="pause-member-title">
+          <h2 id="pause-member-title">暫停或恢復成員</h2>
+          <p>
+            想暫時讓某位成員休息，但不想登出帳號、刪除 API key、移除 CLI 程式或刪除自訂 ACP 成員？打開<b>設定 → 成員</b>，在<b>可用的成員</b>清單、該成員卡片標題列或<b>自訂 ACP 成員</b>項目中按一下<b>暫停</b>。
+          </p>
+          <ul>
+            <li>
+              <b>設定完整保留：</b>登入狀態、多個帳號、API key、預設模型、自訂 ACP 註冊與歷史對話全部保留，不會登出或刪除。
+            </li>
+            <li>
+              <b>不派進新隊伍：</b>首席成員在自動組隊與新範本裡都會略過已暫停的成員，你也不能把它加進隊伍或將其他成員切換成它。
+            </li>
+            <li>
+              <b>既有團隊不發言：</b>既有對話在圓桌、平行、接力交棒、重試與側邊追問中都會略過已暫停的成員，其他隊友照常討論。若暫停時它正在發言，只會中止它自己的回合，不會影響正在工作的隊友。
+            </li>
+            <li>
+              <b>隨時一鍵恢復：</b>已暫停的成員仍會留在<b>可用的成員</b>清單並標示<b>已暫停</b>（側邊欄顯示空心圓圈）。按一下<b>恢復</b>即可立刻重新參與討論與新隊伍。
+            </li>
+          </ul>
+        </section>
 
         <section id="accounts" aria-labelledby="accounts-title">
           <h2 id="accounts-title">帳號與方案用量</h2>

@@ -248,6 +248,7 @@
           <li><a href="#settings">Members in Settings</a></li>
           <li><a href="#character-avatars">Member characters &amp; role outfits</a></li>
           <li><a href="#sign-in">Sign in to a member</a></li>
+          <li><a href="#pause-member">Pause or resume a member</a></li>
           <li>
             <details>
               <summary>Accounts and plan usage</summary>
@@ -335,6 +336,10 @@
               <tr>
                 <th scope="row">Orange</th>
                 <td>Not signed in yet, or its program needs an update; for an open-source member, no model backend yet.</td>
+              </tr>
+              <tr>
+                <th scope="row">Hollow ring</th>
+                <td>Paused in Settings: sign-in and settings are kept, but it skips team discussions and is not assigned to new teams until resumed.</td>
               </tr>
             </tbody>
           </table>
@@ -438,6 +443,33 @@
           </div>
         </section>
 
+        <section id="pause-member" aria-labelledby="pause-member-title">
+          <h2 id="pause-member-title">Pause or resume a member</h2>
+          <p>
+            Need a member to sit out for a while without signing out, deleting API keys, uninstalling its CLI or removing a
+            custom ACP harness? Open <b>Settings → Members</b> and click <b>Pause</b> beside it in <b>Available members</b>
+            or in its member card header (or in its row under <b>Custom ACP harnesses</b>).
+          </p>
+          <ul>
+            <li>
+              <b>Everything stays intact:</b> its sign-in, accounts, API keys, model defaults, custom ACP setup and past
+              chat history are untouched.
+            </li>
+            <li>
+              <b>No new teams:</b> the lead member excludes it from Auto Team and new templates, and you cannot add it or
+              switch another member onto it while paused.
+            </li>
+            <li>
+              <b>Silent in existing chats:</b> ongoing teams skip the paused member (in roundtable, parallel, relay
+              handoffs, retries and side follow-ups) while other members keep working. If it is mid-turn when you pause it,
+              only its own turn stops while teammates finish theirs.
+            </li>
+            <li>
+              <b>One-click resume:</b> paused members stay listed in <b>Available members</b> with a <b>Paused</b> badge
+              and hollow ring in the sidebar. Click <b>Resume</b> at any time to bring it back immediately.
+            </li>
+          </ul>
+        </section>
 
         <section id="accounts" aria-labelledby="accounts-title">
           <h2 id="accounts-title">Accounts and plan usage</h2>

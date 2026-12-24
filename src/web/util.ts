@@ -133,6 +133,7 @@ export function accountOf(status: ProviderStatus | undefined, account: string | 
 /** Whether an agent can run as its account: the CLI is installed, and that account signed in (or has a key). */
 export function accountState(status: ProviderStatus | undefined, account: string | undefined): 'ok' | 'warn' | 'off' {
   if (!status || !status.installed) return 'off';
+  if (status.paused) return 'warn';
   const a = accountOf(status, account);
   return !a || accountUsable(a) ? 'ok' : 'warn';
 }

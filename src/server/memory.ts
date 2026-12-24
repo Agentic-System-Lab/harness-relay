@@ -479,6 +479,9 @@ export class LongTermMemory {
         return excerpt ? [{ note: n.id, ...excerpt }] : [];
       });
     const lead = this.settings.lead;
+    if (this.settings.isProviderPaused(lead.provider)) {
+      throw new AgentRunError(t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+    }
     let reply = '';
     const model = this.hooks.modelFor
       ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { validTimeZone } from '../shared/schedule';
 import {
   PROVIDERS,
+  providerLabel,
   isSubModelCli,
   isOpenProvider,
   REVISE_REQUEST_MAX,
@@ -390,6 +391,9 @@ export class LeadDrafts {
     const stopped = () => new HttpError(409, t().draftStopped);
     if (signal.aborted) throw stopped();
     const lead = this.settings.lead;
+    if (this.settings.isProviderPaused(lead.provider)) {
+      throw new HttpError(409, t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+    }
     const inputs = d.projectGroup ? projectInputs(this.store, d.projectGroup) : undefined;
     let own: ReturnType<typeof questionDir> | undefined;
     const started = Date.now();

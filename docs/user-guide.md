@@ -279,6 +279,15 @@ Under **Settings → Members → Custom ACP harnesses**, you can connect any cus
    - **Warnings (ACP-compatible with design or safety differences):** If all required ACP checks pass but the harness differs from Harness Relay's security or design expectations (failing the OS sandbox check, advertising no permission modes, using ambient credentials instead of Model connections, attempting host `fs/*` / `terminal/*` callbacks, lacking session resume/load, model selection, HTTP MCP, image input, or clean stdin EOF exit), Settings lists each difference and why it matters. Once you acknowledge the warnings, you can still add and use the harness in any team.
 3. Below full access, custom ACP harnesses always run inside Harness Relay's own OS sandbox (fail-closed) and only ever receive `allow_once` / `reject_once` permission answers.
 
+### Pausing and resuming a member
+
+Any added member—built-in sign-in CLI, open-source agent, or custom ACP harness—can be paused without signing out or deleting it:
+
+- Click **Pause** beside the member in **Settings → Members → Available members** (or in the member's own card header / Custom ACP list).
+- While paused, its sign-in, API keys, accounts, CLI installation, and conversation history stay intact, and it remains visible in **Available members** with a **Resume** button.
+- A paused member will **not participate in ongoing team discussions** (roundtable, parallel, relay, `@mentions`, hand-offs, retries, side follow-ups, or lead tasks) and **cannot be dispatched into new teams** (auto-team, templates, or manual team setup). Pausing mid-turn stops only that member's active turn while teammates continue.
+- Click **Resume** anytime to immediately restore the member to existing teams and new team assignments.
+
 ### Model connections
 
 OpenCode, Goose, Cline, OpenHands and Pi run on the model backends you set up under **Settings → Members → Model connections**, never on a sign-in of their own. The Claude subscription and Grok's sign-in cannot be used by these CLIs (Anthropic does not allow its subscription in third-party agents): give them an API key or your own endpoint. Claude Code and Grok themselves keep using their sign-ins for their own models.

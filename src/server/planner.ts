@@ -151,6 +151,11 @@ export interface PlannerContext {
    * and rejected whenever a member's effective permission is below full access.
    */
   refusedBelowFullAccess?: Provider[];
+  /**
+   * Providers paused by the user in Settings → Members (`ProviderStatus.paused`): excluded from
+   * `available` and never assigned to new or kept teams.
+   */
+  paused?: Provider[];
 }
 
 /** How long a design waits for a CLI to say what it loads by itself (the CLIs' probes go on, and are kept). */
@@ -438,6 +443,7 @@ export function assignmentKey(ctx: PlannerContext, member: ModelAssignment): str
 
 /** Whether this exact assignment can be used, including the account's default when no model was picked. */
 export function memberAvailable(ctx: PlannerContext, member: ModelAssignment, requireListed = false, convPermission?: Permission): boolean {
+  if (ctx.paused?.includes(member.provider)) return false;
   if (providerRefusedAtPermission(ctx, member.provider, convPermission, member.permission)) return false;
   if (!ctx.staffing) return true;
   if (ctx.staffing.failedModels?.has(assignmentKey(ctx, member))) return false;
@@ -514,17 +520,22 @@ export async function plannerContext(
         })
     : Promise.resolve(undefined);
   const statusesPromise = src.statuses();
+  const pausedPromise = statusesPromise.then((statuses) => statuses.filter((s) => s.paused).map((s) => s.provider));
   const signedIn = statusesPromise.then((statuses) =>
-    statuses.map((s) => ({ provider: s.provider, ids: s.installed ? s.accounts.filter(accountUsable).map((a) => a.id) : [] })),
+    statuses.map((s) => ({
+      provider: s.provider,
+      ids: s.installed && !s.paused ? s.accounts.filter(accountUsable).map((a) => a.id) : [],
+    })),
   );
   const refusedPromise: Promise<Set<Provider>> = src.refusedBelowFullAccess
     ? statusesPromise.then((statuses) => Promise.resolve(src.refusedBelowFullAccess!(statuses)).then((r) => new Set(r)))
     : Promise.resolve(new Set<Provider>());
-  const [usable, catalog, staffing, refused] = await Promise.all([
+  const [usable, catalog, staffing, refused, paused] = await Promise.all([
     signedIn,
     src.catalog(),
     usage && signedIn.then((accounts) => staffingUsage(usage, accounts, Math.min(waitMs, USAGE_WAIT_MS))),
     refusedPromise,
+    pausedPromise,
   ]);
   if (staffing && src.backends) staffing.backends = src.backends();
   // Below full access (including when permission is unspecified, e.g. templates), leave out providers
@@ -597,6 +608,7 @@ export async function plannerContext(
     ...(recommendations ? { recommendations } : {}),
     ...(liveLimits ? { maxTeamAgents: liveLimits.maxTeamAgents, maxAutoTeamAgents: liveLimits.maxAutoTeamAgents } : {}),
     ...(refused.size ? { refusedBelowFullAccess: [...refused] } : {}),
+    ...(paused.length ? { paused } : {}),
   };
 }
 
@@ -1598,12 +1610,18 @@ export function fitAgents(
   const taken = new Set<string>();
   return agents.map((a) => {
     const out: AgentConfig = { ...a, id: randomUUID() };
-    const allowedProviders = ctx.available.filter((p) => !providerRefusedAtPermission(ctx, p, convPermission, out.permission));
+    const isPaused = (p: Provider) => Boolean(ctx.paused?.includes(p));
+    const allowedProviders = ctx.available.filter(
+      (p) => !isPaused(p) && !providerRefusedAtPermission(ctx, p, convPermission, out.permission),
+    );
     const fallbackProvider = allowedProviders.includes(lead.provider)
       ? lead.provider
-      : (allowedProviders[0] ?? (ctx.available.includes(lead.provider) ? lead.provider : (ctx.available[0] ?? lead.provider)));
+      : (allowedProviders[0] ??
+        (ctx.available.includes(lead.provider) && !isPaused(lead.provider)
+          ? lead.provider
+          : (ctx.available.find((p) => !isPaused(p)) ?? lead.provider)));
     if (!ctx.staffing) {
-      const refused = providerRefusedAtPermission(ctx, out.provider, convPermission, out.permission);
+      const refused = isPaused(out.provider) || providerRefusedAtPermission(ctx, out.provider, convPermission, out.permission);
       if (refused && !allowedProviders.length) {
         throw new PlanUnavailableError(t().planNoAvailableModel(false));
       }

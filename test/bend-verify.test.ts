@@ -20,6 +20,16 @@ import {
   projectProgressPhase,
   taskProgressDone,
 } from '../src/shared/projectProgress';
+import {
+  leadCanRun,
+  memberCanBeAssigned,
+  memberCanJoinNewTeam,
+  memberCanSpeak,
+  memberOverviewState,
+  memberStaysInOverview,
+} from '../src/shared/memberPause';
+import { assistantReadiness } from '../src/web/clis';
+import { readyProviders } from '../src/web/templates';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
@@ -109,7 +119,7 @@ import {
 import { copyableText } from '../src/web/files';
 import { previewAcceptsSelectMessage, previewShowsEditTab, previewShowsProblemsBar } from '../src/web/appPreview';
 import { projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
-import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, WslProblem, WslSetupAction } from '../src/shared/types';
+import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, ProviderStatus, WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
@@ -8480,6 +8490,108 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const tsClass =
         out === 'lead' ? 'OutfitLead' : out === 'default' ? 'OutfitDefault' : tc.expectedOutfit ? 'OutfitMatched' : 'OutfitRoleFallback';
       expect(tsClass).toBe(bendClass);
+    }
+  });
+
+  it('cross-checks member pause invariants against bend/member_pause.bend', async () => {
+    const mp = await load('member_pause');
+
+    // 1. Exhaustive truth-table cross-check across all 6 Bend functions vs src/shared/memberPause.ts.
+    for (const installed of [false, true]) {
+      for (const tooOld of [false, true]) {
+        for (const usable of [false, true]) {
+          for (const paused of [false, true]) {
+            const input = { installed, tooOld, usable, paused };
+            expect(memberCanJoinNewTeam(input)).toBe(mp.member_can_join_new_team!(installed, tooOld, usable, paused));
+
+            const bendOverview = (mp.member_overview_state!(installed, tooOld, usable, paused) as { $: string }).$;
+            const tsOverview = memberOverviewState(input);
+            const expectedTag = tsOverview === 'paused' ? 'OverviewPaused' : tsOverview === 'ready' ? 'OverviewReady' : 'OverviewNotReady';
+            expect(expectedTag).toBe(bendOverview);
+
+            // Real client helpers: assistantReadiness & readyProviders agree with Bend.
+            const status: ProviderStatus = {
+              provider: 'claude',
+              bin: 'claude',
+              installed,
+              tooOld: tooOld ? '1.0.0' : undefined,
+              auth: { loggedIn: usable },
+              usingStoredApiKey: false,
+              accounts: [{ id: '', label: '', auth: { loggedIn: usable }, usingStoredApiKey: false }],
+              ...(paused ? { paused: true } : {}),
+            };
+            const readiness = assistantReadiness(status, undefined);
+            expect(readiness.kind === 'ready').toBe(mp.member_can_join_new_team!(installed, tooOld, usable, paused));
+            if (paused) expect(readiness.kind).toBe('paused');
+            expect((readyProviders([status]) ?? []).includes('claude')).toBe(
+              mp.member_can_join_new_team!(installed, tooOld, usable, paused),
+            );
+          }
+        }
+      }
+    }
+
+    for (const paused of [false, true]) {
+      expect(memberCanSpeak(paused)).toBe(mp.member_can_speak!(paused));
+      for (const available of [false, true]) {
+        expect(leadCanRun({ available, paused })).toBe(mp.lead_can_run!(available, paused));
+      }
+      for (const already of [false, true]) {
+        expect(memberCanBeAssigned({ paused, alreadyOnSameProvider: already })).toBe(mp.member_can_be_assigned!(paused, already));
+      }
+      for (const ready of [false, true]) {
+        expect(memberStaysInOverview({ ready, paused })).toBe(mp.member_stays_in_overview!(ready, paused));
+      }
+    }
+
+    // 2. Real server plannerContext & SettingsStore agree with Bend's member_can_join_new_team.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-member-pause-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const s = new SettingsStore(db);
+        expect(s.isProviderPaused('claude')).toBe(false);
+        s.update('claude', { paused: true });
+        expect(s.isProviderPaused('claude')).toBe(true);
+        const statuses: ProviderStatus[] = [
+          {
+            provider: 'claude',
+            bin: 'claude',
+            installed: true,
+            auth: { loggedIn: true },
+            usingStoredApiKey: false,
+            accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+            paused: true,
+          },
+          {
+            provider: 'codex',
+            bin: 'codex',
+            installed: true,
+            auth: { loggedIn: true },
+            usingStoredApiKey: false,
+            accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+          },
+        ];
+        // adoptFirstLead skips paused claude and adopts codex.
+        s.adoptFirstLead(statuses);
+        expect(s.lead.provider).toBe('codex');
+
+        const emptyMemory = {} as Record<import('../src/shared/types').MemoryScope, string>;
+        const ctx = await plannerContext({
+          statuses: async () => statuses,
+          catalog: async () => [],
+          presets: () => [],
+          library: () => ({ mcpServers: [], skills: [], memory: emptyMemory }),
+          native: async () => ({ agents: [], builtinTools: [], mcpServers: [], plugins: [], skills: [] }),
+        });
+        expect(ctx.available.includes('claude')).toBe(mp.member_can_join_new_team!(true, false, true, true));
+        expect(ctx.available.includes('codex')).toBe(mp.member_can_join_new_team!(true, false, true, false));
+        expect(ctx.paused).toEqual(['claude']);
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -225,6 +225,7 @@ export class AutoGrouper {
     const leadGroups = fast.handledGroup ? [] : groups;
     const leadName = name;
     if (!leadGroups.length && !leadName) return;
+    if (this.settings.isProviderPaused(lead.provider)) return;
 
     const prompt = buildGroupPrompt(
       question,

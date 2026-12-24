@@ -557,6 +557,10 @@ export function validateProviderUpdate(input: unknown): ProviderSettingsUpdate {
     if ('tooMany' in list) bad(t().tooManyEnvNames(MAX_PASS_ENV));
     out.passEnv = list.names;
   }
+  if (u.paused !== undefined) {
+    if (typeof u.paused !== 'boolean') bad(t().invalidField('paused'));
+    out.paused = u.paused;
+  }
   return out;
 }
 
@@ -1734,5 +1738,9 @@ export function validateCustomAcpUpdate(input: unknown): CustomAcpUpdateRequest 
   if (b.defaultEffort !== undefined) out.defaultEffort = optionalString(b.defaultEffort, 'defaultEffort') ?? '';
   if (typeof b.probeId === 'string' && b.probeId.trim()) out.probeId = b.probeId.trim();
   if (b.acknowledgeWarnings === true) out.acknowledgeWarnings = true;
+  if (b.paused !== undefined) {
+    if (typeof b.paused !== 'boolean') bad(t().invalidField('paused'));
+    out.paused = b.paused;
+  }
   return out;
 }
