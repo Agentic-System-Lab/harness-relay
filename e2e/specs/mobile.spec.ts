@@ -824,6 +824,27 @@ test.describe('on a phone', () => {
     expect(await sideways()).toBeLessThanOrEqual(1);
   });
 
+  test('grouped resolved approvals have a 44px touch target and never overflow at 320px', async ({ page, relay }) => {
+    await page.setViewportSize({ width: 320, height: viewport.height });
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'read-only' });
+    await composer(page).fill('Run four times e2e:approve=repeat');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    await page
+      .getByRole('region', { name: '@Claude wants to run a command' })
+      .getByRole('button', { name: /^Always allow/ })
+      .tap();
+    const reply = await finishedReply(page, 'Claude');
+    const group = reply.locator('.approval-group');
+    const summary = group.locator('> summary');
+    await expect(summary).toBeVisible();
+    const box = await summary.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await summary.tap();
+    await expect(group.locator('> ul > li')).toHaveCount(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
   test.describe("a member that ran out of its plan's usage", () => {
     // Its usage says the plan is used up, and when it resets.
     test.use({ serverEnv: { E2E_EXHAUSTED_CLIS: 'claude' } });

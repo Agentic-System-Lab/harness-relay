@@ -2474,6 +2474,75 @@ law focus_unfolded_reply_hides_nothing:
   for answer: Bool
   {Focus.segment_hidden(False{}, kind, answer) == False{} : Bool}
 
+law focus_notable_approvals_never_hidden:
+  for folds: Bool
+  for answer: Bool
+  {Focus.segment_hidden(folds, Focus.SegApprovals{True{}}, answer) == False{} : Bool}
+
+law focus_routine_approvals_fold_as_detail:
+  for answer: Bool
+  {Focus.segment_layer(Focus.SegApprovals{False{}}, answer) == Focus.LayerDetail{} : Focus.Layer}
+
+law approval_live_pending_splits_activity:
+  {Focus.approval_splits_activity(Focus.StatusPending{}, True{}) == True{} : Bool}
+
+law approval_finished_never_pending:
+  for status: Focus.ApprovalStatus
+  {Focus.approval_is_pending(status, False{}) == False{} : Bool}
+
+law approval_allowed_never_splits_activity:
+  for live: Bool
+  {Focus.approval_splits_activity(Focus.StatusAllowed{}, live) == False{} : Bool}
+
+law approval_denied_never_splits_activity:
+  for live: Bool
+  {Focus.approval_splits_activity(Focus.StatusDenied{}, live) == False{} : Bool}
+
+law approval_withdrawn_never_splits_activity:
+  for live: Bool
+  {Focus.approval_splits_activity(Focus.StatusWithdrawn{}, live) == False{} : Bool}
+
+law approval_expired_never_splits_activity:
+  for live: Bool
+  {Focus.approval_splits_activity(Focus.StatusExpired{}, live) == False{} : Bool}
+
+law approval_denied_always_notable:
+  for live: Bool
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusDenied{}, live, auto, rev, always)) == True{} : Bool}
+
+law approval_withdrawn_always_notable:
+  for live: Bool
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusWithdrawn{}, live, auto, rev, always)) == True{} : Bool}
+
+law approval_dead_pending_expires_notable:
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusPending{}, False{}, auto, rev, always)) == True{} : Bool}
+
+law approval_allowed_never_notable:
+  for live: Bool
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusAllowed{}, live, auto, rev, always)) == False{} : Bool}
+
+law approval_display_empty:
+  {Focus.approval_display_mode(0n) == Focus.DispEmpty{} : Focus.ApprovalDisplay}
+
+law approval_display_inline:
+  {Focus.approval_display_mode(1n) == Focus.DispInline{} : Focus.ApprovalDisplay}
+
+law approval_display_group:
+  for k: Nat
+  {Focus.approval_display_mode(1n+1n+k) == Focus.DispGroup{} : Focus.ApprovalDisplay}
+
 law focus_decisions_always_listed:
   for running: Bool
   {Focus.needs_listed(Focus.NeedDecision{}, running, True{}) == True{} : Bool}

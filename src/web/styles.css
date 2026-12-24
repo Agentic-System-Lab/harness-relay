@@ -9317,12 +9317,117 @@ mark.side-follow-up-mark.flash {
   overflow-wrap: anywhere;
 }
 
-.approval-done.allowed .approval-mark {
+.approval-done.allowed > .approval-mark,
+.approval-done.allowed > summary > .approval-mark {
   color: var(--ok);
 }
 
-.approval-done.denied .approval-mark {
+.approval-done.denied > .approval-mark,
+.approval-done.denied > summary > .approval-mark {
   color: var(--danger);
+}
+
+.approval-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+/*
+ * Multiple distinct resolved approvals in one work stretch: one quiet collapsible row matching
+ * `.tool-group` (same border, radius and 16px icon slot), expanding to the deduplicated list.
+ */
+.approval-group {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  background: var(--bg);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.approval-group > summary {
+  cursor: pointer;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 2px;
+  list-style: none;
+  min-width: 0;
+}
+
+.approval-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.approval-group > summary > .approval-mark {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 16px;
+}
+
+.approval-group-main {
+  flex: 1 1 10rem;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  row-gap: 2px;
+}
+
+.approval-group-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-group-breakdown,
+.approval-group-extra {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.approval-group-denied {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.approval-group > ul {
+  list-style: none;
+  margin: 0;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.approval-group > ul > li {
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  .approval-group > summary {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
 }
 
 .approval-banner {

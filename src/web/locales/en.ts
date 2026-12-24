@@ -2336,6 +2336,20 @@ export const en: Messages = {
     pageTitle: (n) => `(${n}) Needs you · Harness Relay`,
     withNote: (note) => `: ${note}`,
     moreLines: (n) => (n === 1 ? '+1 line' : `+${n} lines`),
+    times: (n) => `${n} times`,
+    group: {
+      allowed: (n) => (n === 1 ? '1 action allowed' : `${n} actions allowed`),
+      allowedAuto: (n) => (n === 1 ? '1 action allowed automatically' : `${n} actions allowed automatically`),
+      reviewApproved: (n) => (n === 1 ? '1 action approved by the lead member' : `${n} actions approved by the lead member`),
+      denied: (n) => (n === 1 ? '1 action declined' : `${n} actions declined`),
+      withdrawn: (n) => (n === 1 ? '1 action withdrawn' : `${n} actions withdrawn`),
+      expired: (n) => (n === 1 ? '1 action unanswered' : `${n} actions unanswered`),
+      autoCount: (n) => `${n} automatic`,
+      reviewCount: (n) => `${n} by lead member`,
+      deniedCount: (n) => `${n} declined`,
+      withdrawnCount: (n) => `${n} withdrawn`,
+      expiredCount: (n) => `${n} unanswered`,
+    },
     explainLine: (actions, more) =>
       `This command will ${new Intl.ListFormat('en', { type: 'conjunction' }).format(more ? [...actions, 'more'] : actions)}.`,
     explain: {

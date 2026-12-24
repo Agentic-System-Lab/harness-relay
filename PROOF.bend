@@ -2978,6 +2978,77 @@ def Laws.focus_answer_never_hidden(folds):
 def Laws.focus_unfolded_reply_hides_nothing(kind, answer):
   {==}
 
+def Laws.focus_notable_approvals_never_hidden(folds, answer):
+  match folds:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.focus_routine_approvals_fold_as_detail(answer):
+  {==}
+
+def Laws.approval_live_pending_splits_activity():
+  {==}
+
+def Laws.approval_finished_never_pending(status):
+  match status:
+    case Focus.StatusPending{}:
+      {==}
+    case Focus.StatusAllowed{}:
+      {==}
+    case Focus.StatusDenied{}:
+      {==}
+    case Focus.StatusWithdrawn{}:
+      {==}
+    case Focus.StatusExpired{}:
+      {==}
+
+def Laws.approval_allowed_never_splits_activity(live):
+  {==}
+
+def Laws.approval_denied_never_splits_activity(live):
+  {==}
+
+def Laws.approval_withdrawn_never_splits_activity(live):
+  {==}
+
+def Laws.approval_expired_never_splits_activity(live):
+  {==}
+
+def Laws.approval_denied_always_notable(live, auto, rev, always):
+  {==}
+
+def Laws.approval_withdrawn_always_notable(live, auto, rev, always):
+  {==}
+
+def Laws.approval_dead_pending_expires_notable(auto, rev, always):
+  {==}
+
+def Laws.approval_allowed_never_notable(live, auto, rev, always):
+  match auto:
+    case True{}:
+      {==}
+    case False{}:
+      match rev:
+        case True{}:
+          {==}
+        case False{}:
+          match always:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def Laws.approval_display_empty():
+  {==}
+
+def Laws.approval_display_inline():
+  {==}
+
+def Laws.approval_display_group(k):
+  {==}
+
 def Laws.focus_decisions_always_listed(running):
   {==}
 

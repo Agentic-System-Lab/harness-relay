@@ -30,14 +30,23 @@ type SegKind is Data:
   SegActivity{}
   # Its to-do list.
   SegTodo{}
-  # A card that asks the user or hands them something to do (approval, outbox, handover, secrets,
+  # A card that asks the user or hands them something to do (pending approval, outbox, handover, secrets,
   # command, steps, interactive, ui, schedule).
   SegAsk{}
+  # Resolved approvals from one work stretch: notable when any was declined, withdrawn or expired.
+  SegApprovals{notable: Bool}
   # What a reply shows for itself (progress, memory, task, notice, job, canvas).
   SegNote{}
 
 def text_layer(answer: Bool) -> Layer:
   match answer:
+    case True{}:
+      LayerKnow{}
+    case False{}:
+      LayerDetail{}
+
+def approvals_layer(notable: Bool) -> Layer:
+  match notable:
     case True{}:
       LayerKnow{}
     case False{}:
@@ -54,6 +63,8 @@ def segment_layer(kind: SegKind, answer: Bool) -> Layer:
       LayerDetail{}
     case SegAsk{}:
       LayerAct{}
+    case SegApprovals{notable}:
+      approvals_layer(notable)
     case SegNote{}:
       LayerKnow{}
 
@@ -261,3 +272,135 @@ def search_section_before(a: SearchSection, b: SearchSection) -> Bool:
           True{}
     case SecNone{}:
       False{}
+
+# Resolved approval grouping and presentation (`src/web/chat.ts`):
+# - Live pending approvals stay standalone interactive cards and split activity runs.
+# - Resolved approvals (allowed, auto-allowed, lead-approved, declined, withdrawn, expired, or
+#   pending on a finished turn) coalesce alongside activity without splitting it.
+# - Declined, withdrawn and expired approvals are notable (`LayerKnow`: never hidden in focus reading);
+#   routine allowed approvals fold cleanly as `LayerDetail`.
+# - Display mode: 0 unique entries -> empty, 1 unique entry -> inline (with ×N if repeated), 2+ -> group.
+
+type ApprovalStatus is Data:
+  StatusPending{}
+  StatusAllowed{}
+  StatusDenied{}
+  StatusWithdrawn{}
+  StatusExpired{}
+
+type ApprovalOutcome is Data:
+  OutPending{}
+  OutAllowed{}
+  OutAllowedAlways{}
+  OutAllowedAuto{}
+  OutReviewApproved{}
+  OutDenied{}
+  OutWithdrawn{}
+  OutExpired{}
+
+type ApprovalDisplay is Data:
+  DispEmpty{}
+  DispInline{}
+  DispGroup{}
+
+def effective_approval_status(status: ApprovalStatus, live: Bool) -> ApprovalStatus:
+  match status:
+    case StatusPending{}:
+      match live:
+        case True{}:
+          StatusPending{}
+        case False{}:
+          StatusExpired{}
+    case StatusAllowed{}:
+      StatusAllowed{}
+    case StatusDenied{}:
+      StatusDenied{}
+    case StatusWithdrawn{}:
+      StatusWithdrawn{}
+    case StatusExpired{}:
+      StatusExpired{}
+
+def approval_is_pending(status: ApprovalStatus, live: Bool) -> Bool:
+  match status:
+    case StatusPending{}:
+      live
+    case StatusAllowed{}:
+      False{}
+    case StatusDenied{}:
+      False{}
+    case StatusWithdrawn{}:
+      False{}
+    case StatusExpired{}:
+      False{}
+
+def approval_splits_activity(status: ApprovalStatus, live: Bool) -> Bool:
+  approval_is_pending(status, live)
+
+def allowed_outcome(auto: Bool, review_approved: Bool, always: Bool) -> ApprovalOutcome:
+  match auto:
+    case True{}:
+      OutAllowedAuto{}
+    case False{}:
+      match review_approved:
+        case True{}:
+          OutReviewApproved{}
+        case False{}:
+          match always:
+            case True{}:
+              OutAllowedAlways{}
+            case False{}:
+              OutAllowed{}
+
+def approval_outcome(
+  status: ApprovalStatus,
+  live: Bool,
+  auto: Bool,
+  review_approved: Bool,
+  always: Bool
+) -> ApprovalOutcome:
+  match status:
+    case StatusPending{}:
+      match live:
+        case True{}:
+          OutPending{}
+        case False{}:
+          OutExpired{}
+    case StatusAllowed{}:
+      allowed_outcome(auto, review_approved, always)
+    case StatusDenied{}:
+      OutDenied{}
+    case StatusWithdrawn{}:
+      OutWithdrawn{}
+    case StatusExpired{}:
+      OutExpired{}
+
+def approval_outcome_notable(outcome: ApprovalOutcome) -> Bool:
+  match outcome:
+    case OutPending{}:
+      False{}
+    case OutAllowed{}:
+      False{}
+    case OutAllowedAlways{}:
+      False{}
+    case OutAllowedAuto{}:
+      False{}
+    case OutReviewApproved{}:
+      False{}
+    case OutDenied{}:
+      True{}
+    case OutWithdrawn{}:
+      True{}
+    case OutExpired{}:
+      True{}
+
+def approval_display_mode(unique: Nat) -> ApprovalDisplay:
+  match unique:
+    case 0n:
+      DispEmpty{}
+    case 1n+rest:
+      match rest:
+        case 0n:
+          DispInline{}
+        case 1n+_:
+          DispGroup{}
+
