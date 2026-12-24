@@ -1,6 +1,6 @@
 import { followUpSource, topicCutoff, type FollowUpSource } from './followUp';
 import { quoteKey } from './review';
-import type { AgentConfig, Approvals, Conversation, Permission, SideFollowUpKind, SideFollowUpThread } from './types';
+import type { AgentConfig, Approvals, ChatMessage, Conversation, Permission, SideFollowUpKind, SideFollowUpThread } from './types';
 
 /** Maximum characters accepted for a selected-text quote in a side follow-up. */
 export const SIDE_FOLLOW_UP_QUOTE_MAX = 2000;
@@ -58,6 +58,54 @@ export function sideFollowUpMayStart(g: SideFollowUpStartGate): boolean {
   if (!g.hasQuestion) return false;
   if (g.isSelection && !g.hasValidQuote) return false;
   return true;
+}
+
+export interface SideFollowUpMediaGate {
+  sameConv: boolean;
+  sameThread: boolean;
+  isAgentMsg: boolean;
+  isMainAttachments: boolean;
+  isOtherThreadDir: boolean;
+  pathAllowed: boolean;
+}
+
+/**
+ * Single gate deciding whether a side follow-up media request may serve a file.
+ * Mirrors `side_follow_up_media_allowed` in `bend/features.bend`.
+ */
+export function sideFollowUpMediaAllowed(g: SideFollowUpMediaGate): boolean {
+  if (!g.sameConv || !g.sameThread || !g.isAgentMsg) return false;
+  if (g.isMainAttachments || g.isOtherThreadDir) return false;
+  return g.pathAllowed;
+}
+
+export interface SideFollowUpStepsGate {
+  isSideFollowUp: boolean;
+  sameAuthor: boolean;
+  isTargetReply: boolean;
+  isFreshSession: boolean;
+}
+
+/**
+ * Single gate deciding whether a target reply's private thinking/tool steps may be carried into a prompt.
+ * Only allowed for a fresh private side follow-up directed to the exact same author of the target reply —
+ * never forwarded to other teammates or duplicated on resumed sessions.
+ * Mirrors `side_follow_up_steps_allowed` in `bend/features.bend`.
+ */
+export function sideFollowUpStepsAllowed(g: SideFollowUpStepsGate): boolean {
+  return g.isSideFollowUp && g.sameAuthor && g.isTargetReply && g.isFreshSession;
+}
+
+/** Counts non-empty thinking blocks and tool/plan steps on a reply for the side follow-up context indicator. */
+export function sideFollowUpReplyStepCounts(reply: Pick<ChatMessage, 'parts'>): { thoughts: number; actions: number } {
+  let thoughts = 0;
+  let actions = 0;
+  for (const part of reply.parts) {
+    if (part.type === 'thinking' && part.text.trim()) thoughts++;
+    else if (part.type === 'tool') actions++;
+    else if (part.type === 'plan' && part.entries.length > 0) actions++;
+  }
+  return { thoughts, actions };
 }
 
 /** Whether `quote` is a valid non-empty selection quote within the character cap. */

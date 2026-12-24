@@ -83,8 +83,8 @@ describe('a template only on CLIs that can run here', () => {
     // The page had just loaded: no member at all, not one per CLI (the bug: all twelve, installed or not).
     expect(blankAgents([])).toEqual([]);
     expect(blankAgents(statuses([], ['codex']))).toEqual([]);
-    const agents = blankAgents(statuses(['claude', 'cursor'], ['codex']));
-    expect(agents.map((a) => a.provider)).toEqual(['claude', 'cursor']);
+    const agents = blankAgents(statuses(['claude', 'antigravity'], ['codex']));
+    expect(agents.map((a) => a.provider)).toEqual(['claude', 'antigravity']);
   });
 
   it("moves a template's members off CLIs that cannot run here, keeping a team of different CLIs different", () => {
@@ -93,21 +93,21 @@ describe('a template only on CLIs that can run here', () => {
       { id: '2', name: 'Pragmatist', provider: 'codex', role: 'Weigh it.', model: 'gpt-5', effort: 'high', account: 'other' },
       { id: '3', name: 'Skeptic', provider: 'grok', role: 'Doubt it.' },
     ];
-    // Claude Code and Cursor ready, Codex installed but signed out, Grok missing: Codex's and Grok's
-    // members move, first to the ready CLI the template does not use (Cursor), then back to the first.
-    const fit = fitTemplateAgents(debate, statuses(['claude', 'cursor'], ['codex']));
-    expect(fit.agents.map((a) => a.provider)).toEqual(['claude', 'cursor', 'claude']);
+    // Claude Code and Antigravity ready, Codex installed but signed out, Grok missing: Codex's and Grok's
+    // members move, first to the ready CLI the template does not use (Antigravity), then back to the first.
+    const fit = fitTemplateAgents(debate, statuses(['claude', 'antigravity'], ['codex']));
+    expect(fit.agents.map((a) => a.provider)).toEqual(['claude', 'antigravity', 'claude']);
     expect(fit.moved).toEqual(['Pragmatist', 'Skeptic']);
     // A member that stays keeps everything; one that moves keeps its name and role, not its CLI's model, effort or account.
     expect(fit.agents[0]).toBe(debate[0]);
-    expect(fit.agents[1]).toEqual({ id: '2', name: 'Pragmatist', provider: 'cursor', role: 'Weigh it.' });
+    expect(fit.agents[1]).toEqual({ id: '2', name: 'Pragmatist', provider: 'antigravity', role: 'Weigh it.' });
     // Members that shared a CLI move together.
     const pair = fitTemplateAgents(
       [
         { ...debate[1]!, id: 'a' },
         { ...debate[1]!, id: 'b', name: 'Second' },
       ],
-      statuses(['claude', 'cursor']),
+      statuses(['claude', 'antigravity']),
     );
     expect(pair.agents.map((a) => a.provider)).toEqual(['claude', 'claude']);
   });

@@ -1,20 +1,31 @@
 import { resolve } from 'node:path';
-import { PROVIDER_LABEL, isOpenProvider, type OpenProvider, type Provider } from '../../shared/types';
+import {
+  PROVIDER_LABEL,
+  customAcpSlug,
+  isBuiltinProvider,
+  isCustomAcpProvider,
+  isOpenProvider,
+  type BuiltinProvider,
+  type OpenProvider,
+  type Provider,
+} from '../../shared/types';
+import type { CustomAcpStore } from '../customAcpStore';
+import { customAcpRunner } from './customAcp';
 import { beingReplaced } from '../cliReplacing';
 import { CliKilledError, CliTooOldError, tooOld } from '../cliVersion';
 import { t } from '../i18n';
-import { antigravityRunner } from './antigravity';
+import { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityRunner } from './antigravity';
 import { claudeRunner } from './claude';
 import { clineAgent } from './cline';
 import { codexRunner } from './codex';
 import { copilotRunner } from './copilot';
-import { cursorRunner } from './cursor';
 import { gooseAgent } from './goose';
 import { grokRunner } from './grok';
 import { museRunner } from './muse';
 import { openHomeEnv, type OpenAgentDefinition } from './open';
 import { opencodeAgent } from './opencode';
-import { openhandsAgent } from './openhands';
+import { openhandsAgent, OPENHANDS_MAX_PROMPT_BYTES } from './openhands';
+import type { PromptByteEncoding } from '../promptFit';
 import { piAgent } from './pi';
 import { agentProtectedReads, realPath, signInFolders } from '../protect';
 import { AgentRunError, type AgentRunner, type RunOptions } from './types';
@@ -28,6 +39,18 @@ export const openAgents: Record<OpenProvider, OpenAgentDefinition> = {
   pi: piAgent,
 };
 
+/**
+ * Hard byte cap on one turn prompt for CLIs that silently truncate longer prompts from the tail
+ * (Antigravity's `agy`: 192,000 UTF-8 bytes) or reject stdin JSON-RPC lines past a fixed buffer
+ * (OpenHands' `openhands acp`: 65,536 JSON-UTF-8 bytes via Python's `asyncio.StreamReader`).
+ * Undefined when the CLI has no such cap.
+ */
+export function providerPromptLimit(provider: Provider): { maxBytes: number; encoding: PromptByteEncoding } | undefined {
+  if (provider === 'antigravity') return { maxBytes: ANTIGRAVITY_MAX_PROMPT_BYTES, encoding: 'utf8' };
+  if (provider === 'openhands') return { maxBytes: OPENHANDS_MAX_PROMPT_BYTES, encoding: 'json-utf8' };
+  return undefined;
+}
+
 /** The environment a CLI's version is asked in (`--version`): an open agent's own home, not the user's. */
 export function versionEnv(p: Provider, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return isOpenProvider(p) ? openHomeEnv(openAgents[p].process, env) : env;
@@ -35,9 +58,9 @@ export function versionEnv(p: Provider, env: NodeJS.ProcessEnv): NodeJS.ProcessE
 
 /**
  * The CLIs whose own sandbox reads a protected path as a pattern, and which refuse to run for one that looks like it
- * (`patternPath()`). Antigravity matches its protected paths by name, as Harness Relay's own sandbox does.
+ * (`patternPath()`). Harness Relay's own sandbox (used by the open agents) matches its protected paths by name.
  */
-export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['claude', 'codex', 'copilot', 'cursor', 'grok', 'muse']);
+export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['claude', 'codex', 'antigravity', 'copilot', 'grok', 'muse']);
 
 /**
  * What a CLI's run may not read, as its own sandbox takes it: every account folder Harness Relay keeps is kept from
@@ -45,7 +68,7 @@ export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['clau
  * set by `SettingsStore.env()`), in any spelling, where it is one of them (a link planted at its path, leading to
  * something else that is kept, gives nothing back); and, for a CLI whose sandbox reads them as patterns
  * (`PATTERN_SANDBOXES`), the spellings of the others with `*`, `?` or `[` (`patternPath()` would refuse every run for
- * one), which Harness Relay's own sandbox and Antigravity, taking every path as a name, keep from their runs all the
+ * one), which Harness Relay's own sandbox, taking every path as a name, keeps from its runs all the
  * same. The list as given (undefined for the adapter's own default) where nothing is left out, and always for an open
  * agent's run (an open agent is no account, and runs in that sandbox), one at full access (no sandbox), or with the
  * server not telling which folders (tests).
@@ -79,7 +102,7 @@ export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permi
  * UI and fails). The runner is looked up when a run starts: its module may still be loading when this
  * one is (an import cycle through `models.ts`).
  */
-export function newEnoughOnly(provider: Provider, runner: () => AgentRunner): AgentRunner {
+export function newEnoughOnly(provider: BuiltinProvider, runner: () => AgentRunner): AgentRunner {
   return {
     provider,
     run: async (o) => {
@@ -120,11 +143,10 @@ function logSession(provider: Provider, sessionId: string): void {
   }
 }
 
-export const runners: Record<Provider, AgentRunner> = {
+export const runners: Record<BuiltinProvider, AgentRunner> = {
   claude: newEnoughOnly('claude', () => claudeRunner),
   codex: newEnoughOnly('codex', () => codexRunner),
   grok: newEnoughOnly('grok', () => grokRunner),
-  cursor: newEnoughOnly('cursor', () => cursorRunner),
   antigravity: newEnoughOnly('antigravity', () => antigravityRunner),
   copilot: newEnoughOnly('copilot', () => copilotRunner),
   muse: newEnoughOnly('muse', () => museRunner),
@@ -134,5 +156,15 @@ export const runners: Record<Provider, AgentRunner> = {
   openhands: newEnoughOnly('openhands', () => openhandsAgent.runner),
   pi: newEnoughOnly('pi', () => piAgent.runner),
 };
+
+/** Resolves the runner for any provider: built-in CLI runner, or a saved custom ACP harness runner. */
+export function runnerFor(provider: Provider, customAcp?: CustomAcpStore): AgentRunner | undefined {
+  if (isBuiltinProvider(provider)) return runners[provider];
+  if (isCustomAcpProvider(provider)) {
+    const harness = customAcp?.get(customAcpSlug(provider));
+    return harness ? customAcpRunner(harness) : undefined;
+  }
+  return undefined;
+}
 
 export * from './types';

@@ -28,10 +28,10 @@ export const goose: CliFacts = {
   otherCwdWriteAsks: false,
   mcpHttp: true,
   images: true,
-  // Team settings offers Goose's five levels for every model, but an endpoint's provider offers only
-  // `off`, so Harness Relay does not set the one picked: the turn runs with `off`. Goose names the model
-  // alone (GOOSE_MODEL), its provider apart (`relay-e2e`).
-  pickModel: { model: 'e2e/e2e-model-mini', effort: 'high', logged: { model: 'e2e-model-mini', effort: 'off' } },
+  // An endpoint's provider offers only `off` in Goose, so Team settings offers no effort levels for
+  // it (`OPEN_ENDPOINT_EFFORTS.goose`): the effort stays the default and the turn runs with `off`.
+  // Goose names the model alone (GOOSE_MODEL), its provider apart (`relay-e2e`).
+  pickModel: { model: 'e2e/e2e-model-mini', effort: '', logged: { model: 'e2e-model-mini', effort: 'off' } },
   defaultHome: { in: 'data', path: ['agent-homes', 'goose'] },
   accounts: 'none',
   // Its stdio MCP servers get the user's HOME back, and below full access caches in the run's temp folder (gooseMcpServers).

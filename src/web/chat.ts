@@ -374,11 +374,36 @@ export function isTouchScreen(): boolean {
 }
 
 /**
+ * Whether a keyboard event is part of an IME composition (such as Zhuyin/Pinyin candidate selection).
+ * Safari fires `compositionend` before the confirming `keydown`, reporting `keyCode === 229` with
+ * `isComposing === false`, so both must be checked.
+ */
+export function isImeComposing(key: {
+  isComposing?: boolean;
+  keyCode?: number;
+  nativeEvent?: { isComposing?: boolean; keyCode?: number };
+}): boolean {
+  return Boolean(key.isComposing || key.nativeEvent?.isComposing || key.keyCode === 229 || key.nativeEvent?.keyCode === 229);
+}
+
+/**
  * Whether a key press in a message box sends what was typed. Enter sends; Shift+Enter starts a new line.
  * On a touch screen Enter starts a new line, since an on-screen keyboard has no Shift+Enter, and the send
- * button sends; ⌘/Ctrl+Enter from a hardware keyboard still sends.
+ * button sends; ⌘/Ctrl+Enter from a hardware keyboard still sends. IME composition keys never send.
  */
-export function enterSends(key: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }, touch: boolean): boolean {
+export function enterSends(
+  key: {
+    key: string;
+    shiftKey: boolean;
+    metaKey: boolean;
+    ctrlKey: boolean;
+    isComposing?: boolean;
+    keyCode?: number;
+    nativeEvent?: { isComposing?: boolean; keyCode?: number };
+  },
+  touch: boolean,
+): boolean {
+  if (isImeComposing(key)) return false;
   if (key.key !== 'Enter' || key.shiftKey) return false;
   return !touch || key.metaKey || key.ctrlKey;
 }

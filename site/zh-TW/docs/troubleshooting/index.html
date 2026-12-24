@@ -22,7 +22,7 @@
       content="Harness Relay 使用者最常遇到的狀況與快速解法：成員未登入或找不到、回覆停住或在等你、資料夾被佔用或被拒絕、桌面 app、語音輸入與手機；以及資料存在哪裡、怎麼回報問題。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/troubleshooting/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="zh_TW" />
@@ -141,16 +141,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="頁面段落">
-          <a href="../../use-cases/">使用情境</a>
-          <a href="../../#agents">成員</a>
-          <a href="../../#teams">團隊</a>
-          <a href="../../#more">功能</a>
-          <a href="../../#safety">安全</a>
-          <a href="../../#faq">常見問題</a>
-          <a href="../../#start">快速開始</a>
-          <a href="../" aria-current="true">文件</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>探索</summary>
@@ -162,7 +152,8 @@
               <a href="../../#safety">安全</a>
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
-              <a href="../" aria-current="true">文件</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
           <nav class="lang" aria-label="語言">
@@ -374,8 +365,8 @@
                 <td>成員無法接著原本的進度時，Harness Relay 會讓它重新開始，像新加入的成員一樣讀取對話：長對話裡較舊的部分是一段摘要，重要的細節請再說一次。更換資料夾或成員用的程式，或提高權限之後，這是正常的。<a href="../conversations/#interrupted">工作被打斷時</a></td>
               </tr>
               <tr>
-                <th scope="row">Cursor 或 Antigravity 每個指令都要問，連測試也是</th>
-                <td>正常現象：兩者在 Harness Relay 裡都沒有沙箱，所以在完全存取以外的權限，它們的指令都會問你。選<b>本對話都允許</b>可以涵蓋之後類似的指令。</td>
+                <th scope="row">Antigravity 每個指令都要問，連測試也是</th>
+                <td>當環境無法啟用 Antigravity 的終端機沙箱時（原生 Windows、<code>agy</code> 版本低於 1.6.2，或 Linux 限制了非特權 user namespace），這是正常現象：完全存取以外的指令都會先問你。在 macOS/Linux 更新至 <code>agy</code> 1.6.2 以上，或選<b>本對話都允許</b>涵蓋之後類似的指令。</td>
               </tr>
               <tr>
                 <th scope="row">一拒絕某件事，Antigravity 或 Copilot 就停了</th>
@@ -446,10 +437,6 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row">macOS 說無法驗證 Harness Relay</th>
-                <td>打開<b>系統設定 → 隱私權與安全性</b>，按<b>強制打開</b>。安裝檔還沒有簽章，所以第一次會這樣。</td>
-              </tr>
-              <tr>
                 <th scope="row">Windows 說它已保護你的電腦</th>
                 <td>按<b>其他資訊</b>，再按<b>仍要執行</b>。</td>
               </tr>
@@ -501,7 +488,7 @@
               </tr>
               <tr>
                 <th scope="row"><span class="keep">語音輸入裝不起來</span></th>
-                <td>打開<b>設定 → 進階 → 語音輸入</b>，看錯誤與安裝紀錄。macOS 請先安裝 <a href="https://brew.sh">Homebrew</a>。</td>
+                <td>打開<b>設定 → 進階 → 語音輸入</b>，看錯誤與安裝紀錄。Intel Mac 請安裝 <a href="https://brew.sh">Homebrew</a> 或在進階設定指定本機的 <code>whisper-server</code> 路徑。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">語音轉文字很慢</span></th>
@@ -583,7 +570,8 @@
           <ul>
             <li>
               <b>API key 與密碼</b>不在那個資料夾裡：它們在系統的金鑰儲存區（macOS 的鑰匙圈、Windows 的認證管理員、Linux 的 keyring）。伺服器在 WSL2
-              中執行時，因為 WSL 沒有金鑰儲存區，它們加密後存在 <code>data</code> 資料夾的資料庫裡。
+              中執行時，因為 WSL 沒有金鑰儲存區，它們加密後存在 <code>data</code> 資料夾的資料庫裡。在 Windows 桌面 app 第一次切換到 WSL2
+              時，Harness Relay 可以把原本 Windows 的對話、設定與金鑰一併複製過去，原本的 Windows 資料會保留不動。
             </li>
             <li>
               <b>需要登入的成員</b>照樣把自己的工作紀錄放在它平常放的地方，就像你自己執行它時一樣；多出來的帳號與開源成員則放在 <code>data</code> 資料夾裡。伺服器在 WSL2 中執行時，在那裡登入的成員把紀錄放在 App 的 WSL 發行版裡（<code>/home/relay</code> 底下）。
@@ -642,17 +630,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="技術細節">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>每位成員自己的訊息，以及從原始碼或在伺服器上執行時的問題，都在 GitHub 上的文件裡：</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#7-疑難排解">完整的疑難排解</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#6-資料存在哪裡">資料存在哪裡</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#疑難排解">手機連線的疑難排解</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="頁面">
           <a href="../phone/" rel="prev"><span>上一頁</span><b>在手機上使用</b></a>

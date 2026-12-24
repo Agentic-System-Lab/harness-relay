@@ -345,6 +345,8 @@ function MessageHeading({
       </span>
       {row.message.toUser && <span className="muted">{row.message.handledAt != null ? k.handled : k.forMe}</span>}
       {row.message.held && <span className="task-tag task-message-held">{k.heldMessage}</span>}
+      {row.message.expectReply && <span className="task-tag">{k.expectReplyMessage}</span>}
+      {row.message.replyCycle && <span className="task-tag task-message-held">{k.replyCycleMessage}</span>}
       <time className="muted" dateTime={new Date(createdAt).toISOString()} title={fullTime} aria-label={fullTime}>
         {clock ? clock.format(createdAt) : fullTime}
       </time>

@@ -1,8 +1,41 @@
 import type { Element as HastElement, Root, RootContent, Text as HastText } from 'hast';
 import { findAllQuotes, findQuoteOccurrence, texText } from '../shared/review';
 import { findExistingSideFollowUp } from '../shared/sideFollowUp';
-import type { SideFollowUpKind, SideFollowUpMessage, SideFollowUpThread } from '../shared/types';
+import type { MessageMeta, SideFollowUpKind, SideFollowUpMessage, SideFollowUpThread } from '../shared/types';
 import { textOf, type HtmlNode } from './markdownPlugins';
+import { formatDuration, formatTokens } from './util';
+
+/** Whether a side follow-up reply has any displayable usage metadata (duration, cost, or tokens). */
+export function hasSideFollowUpMeta(m?: MessageMeta): m is MessageMeta {
+  return Boolean(
+    m &&
+    (m.durationMs !== undefined ||
+      (typeof m.costUsd === 'number' && Number.isFinite(m.costUsd)) ||
+      m.inputTokens !== undefined ||
+      m.outputTokens !== undefined),
+  );
+}
+
+/**
+ * Formats a side follow-up reply's timing, cost, and token usage consistently with main-chat `MetaText`:
+ * e.g. `1.2s · $0.015 · 1.2k in / 340 out`.
+ */
+export function formatSideFollowUpMeta(
+  m: MessageMeta,
+  labels: { tokensIn: (n: string) => string; tokensOut: (n: string) => string },
+): string {
+  const parts: string[] = [];
+  if (m.durationMs !== undefined) parts.push(formatDuration(m.durationMs));
+  if (typeof m.costUsd === 'number' && Number.isFinite(m.costUsd)) parts.push(`$${m.costUsd.toFixed(3)}`);
+  const tokens = [
+    m.inputTokens !== undefined ? labels.tokensIn(formatTokens(m.inputTokens)) : '',
+    m.outputTokens !== undefined ? labels.tokensOut(formatTokens(m.outputTokens)) : '',
+  ]
+    .filter(Boolean)
+    .join(' / ');
+  if (tokens) parts.push(tokens);
+  return parts.join(' · ');
+}
 
 /** Target opened in the SideFollowUpPanel: either an existing thread or a new draft anchored to a reply. */
 export type SideFollowUpTarget =

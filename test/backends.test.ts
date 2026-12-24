@@ -23,6 +23,7 @@ import {
   limitsTyped,
   normalizedBaseUrl,
   parseModelList,
+  showsEndpointContextWarning,
   tokenCount,
   tokensTyped,
   validBaseUrl,
@@ -737,13 +738,17 @@ describe('Claude Code, Codex and Grok on the user’s own endpoints', () => {
     expect(inheritedEffort(pm('xhigh'), 'gpt-6.1-sol')).toBe('xhigh');
   });
 
-  it('leaves Cursor out: its models run only through Cursor’s own service', async () => {
-    expect(['claude', 'codex', 'grok', 'cursor', 'goose'].filter((p) => isEndpointCli(p as never))).toEqual(['claude', 'codex', 'grok']);
+  it('leaves Antigravity out: its models run only through Antigravity’s own service', async () => {
+    expect(['claude', 'codex', 'grok', 'antigravity', 'goose'].filter((p) => isEndpointCli(p as never))).toEqual([
+      'claude',
+      'codex',
+      'grok',
+    ]);
     const view = backends.endpoints.map(({ apiKey: _, ...e }) => ({ ...e, keyMasked: '', keyStorage: 'keychain' as const }));
     // Not installed: no CLI runs, and its menu has none of the endpoints' models.
-    const cursor = await discoverModels('cursor', join(root, 'no-such-cursor'), { PATH: '' }, { configured: [], endpoints: view });
-    expect(cursor.provider).toBe('cursor');
-    expect(cursor.models.filter((m) => m.endpoint || m.id.startsWith('homelab/') || m.id.startsWith('studio/'))).toEqual([]);
+    const agy = await discoverModels('antigravity', join(root, 'no-such-agy'), { PATH: '' }, { configured: [], endpoints: view });
+    expect(agy.provider).toBe('antigravity');
+    expect(agy.models.filter((m) => m.endpoint || m.id.startsWith('homelab/') || m.id.startsWith('studio/'))).toEqual([]);
   });
 });
 
@@ -761,9 +766,8 @@ describe('an open agent’s environment', () => {
       expect(env.OPENAI_BASE_URL).toBeUndefined();
       expect(env.ANTHROPIC_API_KEY).toBe('sk-ant-settings');
       expect(env[OPEN_AGENT_HOME_ENV]).toBe(join(OPEN_HOMES_DIR, 'goose'));
-      // Nor Cursor's sign-in by key, which is Cursor's own.
+      // Nor Cursor's sign-in by key (still scrubbed from open agents).
       expect(env.CURSOR_API_KEY).toBeUndefined();
-      expect(s.env('cursor').CURSOR_API_KEY).toBe('key_from-the-shell');
       expect(s.backendsFor('goose')).toEqual({ apis: { anthropic: 'sk-ant-settings' }, endpoints: [] });
       // The other CLIs keep theirs, and get the user's own endpoints only, never the API backends' keys.
       expect(s.env('claude').ANTHROPIC_API_KEY).toBe('sk-ant-from-the-shell');
@@ -779,13 +783,13 @@ describe('an open agent’s environment', () => {
         apis: {},
         endpoints: [{ id: 'homelab', name: 'Homelab', baseUrl: 'http://10.0.0.5:11434/v1', models: ['gemma4:e4b'], apiKey: 'lab-key' }],
       });
-      // Cursor runs only on Cursor's own models: no endpoint, and no key, reaches its runs.
-      expect(s.backendsFor('cursor')).toEqual({ apis: {}, endpoints: [] });
+      // Antigravity runs only on its own service: no endpoint, and no key, reaches its runs.
+      expect(s.backendsFor('antigravity')).toEqual({ apis: {}, endpoints: [] });
       // The endpoints deleted in Settings reach Claude Code's, Codex's and Grok's runs, to fail a model of one.
       s.backends.putEndpoint('oldlab', { name: 'Old lab', baseUrl: 'http://10.0.0.7:8000/v1', models: ['x'] });
       s.backends.deleteEndpoint('oldlab');
       for (const p of ['claude', 'codex', 'grok'] as const) expect(s.backendsFor(p).deletedEndpoints, p).toEqual(['oldlab']);
-      expect(s.backendsFor('cursor')).toEqual({ apis: {}, endpoints: [] });
+      expect(s.backendsFor('antigravity')).toEqual({ apis: {}, endpoints: [] });
       // With an agent-home folder, the open agents' homes are in it too.
       s.setAgentHome(join(root, 'homes'));
       expect(s.env('pi')[OPEN_AGENT_HOME_ENV]).toBe(join(root, 'homes', 'pi'));
@@ -1559,10 +1563,39 @@ describe('model backends over HTTP, and the open agents in Settings', () => {
       expect(goose.efforts).toEqual(['low', 'high']);
       expect(goose.cliDefaultModel).toBeUndefined(); // on a backend that is not set up
       expect(goose.source).toBe('cli');
-      // Without a catalog: the endpoints' typed models.
+      // Without a catalog: the endpoints' typed models, each marked with its endpoint and allowed efforts.
       expect((await providers.models('cline', true)).models).toEqual([
-        { id: 'homelab/muse-glimmer-30b-nvfp4', label: 'muse-glimmer-30b-nvfp4 · Homelab' },
+        {
+          id: 'homelab/muse-glimmer-30b-nvfp4',
+          label: 'muse-glimmer-30b-nvfp4 · Homelab',
+          endpoint: 'homelab',
+          efforts: ['none', 'low', 'medium', 'high'],
+        },
       ]);
+      // Every open agent's endpoint models carry their exact endpoint effort list (none include xhigh or max).
+      for (const [p, expected] of [
+        ['pi', ['off', 'minimal', 'low', 'medium', 'high']],
+        ['opencode', []],
+        ['goose', []],
+        ['cline', ['none', 'low', 'medium', 'high']],
+        ['openhands', ['none', 'low', 'medium', 'high']],
+      ] as const) {
+        const orig = openAgents[p].models;
+        openAgents[p].models = undefined;
+        try {
+          const pm = await providers.models(p, true);
+          expect(pm.models, p).toEqual([
+            {
+              id: 'homelab/muse-glimmer-30b-nvfp4',
+              label: 'muse-glimmer-30b-nvfp4 · Homelab',
+              endpoint: 'homelab',
+              efforts: [...expected],
+            },
+          ]);
+        } finally {
+          openAgents[p].models = orig;
+        }
+      }
       // Relay's own default comes first.
       settings.updateAccount('goose', '', { defaultModel: 'homelab/muse-glimmer-30b-nvfp4' });
       providers.invalidate('goose');
@@ -1651,5 +1684,33 @@ describe('the endpoint form (Settings → Members → Model connections)', () =>
     ])
       expect(endpointProblems({ ...cleared, limits: withLimit(cleared, 'm1', bad) }, []), JSON.stringify(bad)).toEqual(['limits']);
     expect(limitsTyped({ limits: { m9: { context: 'x', output: '' } } }, ['m1'])).toEqual({});
+  });
+
+  it('warns only when picking an endpoint model on a CLI that ignores endpoint context windows', () => {
+    // Open-agent catalogs identify custom endpoints by their `<backend>/<model>` prefix (no `endpoint` field on options).
+    const clineCatalog = {
+      provider: 'cline' as const,
+      models: [
+        { id: 'openai/gpt-5', label: 'GPT-5' },
+        { id: 'homelab/qwen3', label: 'qwen3' },
+      ],
+      defaultModel: 'openai/gpt-5',
+      fetchedAt: 0,
+    };
+    expect(showsEndpointContextWarning(undefined, 'homelab/qwen3')).toBe(false);
+    expect(showsEndpointContextWarning(clineCatalog, '')).toBe(false);
+    expect(showsEndpointContextWarning(clineCatalog, 'openai/gpt-5')).toBe(false);
+    expect(showsEndpointContextWarning(clineCatalog, 'openai/custom-model')).toBe(false);
+    expect(showsEndpointContextWarning(clineCatalog, 'homelab/qwen3')).toBe(true);
+    // Manually typed custom endpoint model on Cline also warns.
+    expect(showsEndpointContextWarning(clineCatalog, 'homelab/unlisted')).toBe(true);
+    // Inheriting a default model that lives on an endpoint warns (LeadCard / TeamEditor).
+    expect(showsEndpointContextWarning({ ...clineCatalog, defaultModel: 'homelab/qwen3' }, '')).toBe(true);
+    // Clearing Cline's saved default in Settings (passing `inheritedModel = ''`) hides the warning immediately.
+    expect(showsEndpointContextWarning({ ...clineCatalog, defaultModel: 'homelab/qwen3' }, '', '')).toBe(false);
+    // CLIs that honor endpoint context windows do not warn.
+    for (const provider of ['copilot', 'grok', 'opencode', 'goose', 'openhands', 'pi', 'claude', 'codex'] as const) {
+      expect(showsEndpointContextWarning({ ...clineCatalog, provider }, 'homelab/qwen3'), provider).toBe(false);
+    }
   });
 });

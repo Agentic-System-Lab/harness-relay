@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test as base } from '../fixtures';
-import { chooseChatAction, openTeamChat } from '../support/app';
+import { chooseChatAction, expectLinkAffordance, openTeamChat } from '../support/app';
 import { NEON_KEY, RENDER_KEY, startCloud, type FakeCloud } from '../support/cloud';
 import type { RelayServer } from '../support/relay';
 
@@ -128,7 +128,9 @@ test('Settings keeps the keys, a static preview publishes in one click, and Sett
   // Settings lists it with its address, and unpublishes it; the repository stays.
   await page.goto(relay.base + '/#/settings/publish');
   const row = card.locator('.publish-app').filter({ hasText: 'site' });
-  await expect(row.getByRole('link', { name: 'site', exact: true })).toHaveAttribute('href', 'https://site.onrender.com/');
+  const siteLink = row.getByRole('link', { name: 'site', exact: true });
+  await expect(siteLink).toHaveAttribute('href', 'https://site.onrender.com/');
+  await expectLinkAffordance(siteLink, '.share-row-title-text');
   await expect(row).toContainText('Live');
   await row.getByRole('button', { name: 'Unpublish' }).click();
   await expect(row).toContainText('Unpublish "site"? Its Render service is deleted');

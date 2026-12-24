@@ -11,7 +11,7 @@
  * Code's channel. All of them are public; GitHub's API takes the workflow's token when it is given one.
  */
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
-import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { PROVIDERS, PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
 
 export type VersionSource =
   /** npm's registry: the package's `latest` tag. */
@@ -30,8 +30,6 @@ export const VERSION_SOURCES: Record<Provider, VersionSource> = {
   codex: { kind: 'npm', package: '@openai/codex' },
   // What https://x.ai/cli/install.sh installs: the stable channel's version.
   grok: { kind: 'text', url: 'https://x.ai/cli/stable', pattern: /^\s*(\d+\.\d+\.\d+[\w.-]*)/ },
-  // Cursor's install script names the version it downloads.
-  cursor: { kind: 'text', url: 'https://cursor.com/install', pattern: /downloads\.cursor\.com\/lab\/([\w.-]+)\// },
   // The manifest Antigravity's install script reads (one per system; they name the same version).
   antigravity: {
     kind: 'json',

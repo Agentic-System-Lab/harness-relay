@@ -9,7 +9,7 @@ import {
   SHARE_FILE_LINKS_MAX,
   SHARE_FILE_URL_MAX,
   SHARE_MAX_BYTES,
-  PROVIDER_LABEL,
+  providerLabel,
   LEAD_SKILL_AGENT_ID,
   type ChatMessage,
   type Provider,
@@ -20,7 +20,7 @@ import {
   type SideFollowUpThread,
 } from '../shared/types';
 import { sideFollowUpElementId } from '../shared/sideFollowUp';
-import { PROVIDER_COLOR, initials } from './util';
+import { providerColor, initials } from './util';
 import { looksSecret, shareFileHref } from '../shared/share';
 export { looksSecret } from '../shared/share';
 import { messageText } from './copy';
@@ -72,6 +72,7 @@ export const SHARE_DROP = [
   '.typing',
   '.live-tag',
   '.plan-confirm',
+  '.plan-rec-actions',
   '.plan-next',
   '.plan-diagnostic',
   '.plan-note',
@@ -158,7 +159,7 @@ export function shareAgents(messages: readonly ChatMessage[]): Provider[] {
  * user's), in the page's language. Empty when it has neither.
  */
 export function shareSummary(messages: readonly ChatMessage[], words: Messages['share']['page']): string {
-  const agents = shareAgents(messages).map((p) => PROVIDER_LABEL[p]);
+  const agents = shareAgents(messages).map((p) => providerLabel(p));
   const first = messages.find((m) => m.author.kind === 'user');
   const opening = first ? clip(plainLine(messageText(first)), SHARE_OPENING_CHARS) : '';
   if (!agents.length) return opening;
@@ -169,9 +170,11 @@ export function shareSummary(messages: readonly ChatMessage[], words: Messages['
 /** MessageItem's roots. Plans, reviews and checks are system messages rendered as plan cards. */
 const MESSAGE_CLASSES = ['msg-user', 'msg-agent', 'msg-system', 'plan-card'];
 
-/** Only the messages, in order, even when ChatView puts a preview card or other controls alongside them. */
+/** Only the messages, in order, even when ChatView puts a preview card, task purpose note or other controls alongside them. */
 export function messageElements<T extends { classList: { contains(name: string): boolean } }>(children: T[]): T[] {
-  return children.filter((el) => MESSAGE_CLASSES.some((name) => el.classList.contains(name)));
+  return children.filter(
+    (el) => MESSAGE_CLASSES.some((name) => el.classList.contains(name)) && !el.classList.contains('task-purpose-note'),
+  );
 }
 
 /**
@@ -414,6 +417,7 @@ export function shareSideFollowUpPanel(o: {
     role: 'user' | 'agent';
     html: string;
     attachmentsHtml?: string;
+    metaText?: string;
     status: SideFollowUpThread['messages'][number]['status'];
     error?: string;
   }[];
@@ -449,20 +453,21 @@ export function shareSideFollowUpPanel(o: {
           : m.status === 'aborted'
             ? `<p class="muted small">${escapeHtml(o.stoppedNote)}</p>`
             : '';
-      return `<div class="side-follow-up-msg agent">${m.html}${extra}</div>`;
+      const meta = m.metaText ? `<div class="side-follow-up-msg-foot"><span class="msg-meta">${escapeHtml(m.metaText)}</span></div>` : '';
+      return `<div class="side-follow-up-msg agent">${m.html}${extra}${meta}</div>`;
     })
     .join('');
   return (
     `<aside id="${escapeHtml(sideFollowUpElementId(thread.id))}" class="share-side-follow-up" aria-label="${escapeHtml(displayName)} · ${escapeHtml(o.badge)}">` +
     `<a class="share-side-scrim" href="${escapeHtml(closeHref)}" aria-label="${escapeHtml(o.closeLabel)}"></a>` +
-    `<div class="share-side-drawer" style="--accent: ${PROVIDER_COLOR[thread.provider]}">` +
+    `<div class="share-side-drawer" style="--accent: ${providerColor(thread.provider)}">` +
     '<header class="side-follow-up-head">' +
     '<div class="side-follow-up-identity">' +
     `<span class="avatar side-follow-up-avatar" aria-hidden="true">${escapeHtml(initials(thread.agentName))}</span>` +
     '<div class="side-follow-up-titles">' +
     '<div class="side-follow-up-title-row">' +
     `<strong class="ellipsis">${escapeHtml(displayName)}</strong>` +
-    `<span class="provider-tag">${escapeHtml(PROVIDER_LABEL[thread.provider])}</span>` +
+    `<span class="provider-tag">${escapeHtml(providerLabel(thread.provider))}</span>` +
     '</div>' +
     `<span class="side-follow-up-privacy">${escapeHtml(o.badge)}</span>` +
     '</div>' +

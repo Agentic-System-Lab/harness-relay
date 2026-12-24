@@ -3,16 +3,19 @@ import {
   MAX_CWDS,
   PERMISSION_ORDER,
   PROVIDERS,
-  PROVIDER_LABEL,
+  providerLabel,
   accountUsable,
   agentLimitsFor,
   catalogFor,
   cwdSettings,
   cwdsOf,
+  effectiveMemberPermission,
   effortsFor,
   isApiBackend,
+  isEffortAllowed,
   isEndpointCli,
   isOpenProvider,
+  normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
   parseBackendModel,
   toolKey,
@@ -26,10 +29,15 @@ import {
   type Mode,
   type NativeSetup,
   type Permission,
+  type PlanAttachedTool,
+  type PlanRecommendedTool,
   type Provider,
   type ProviderModels,
   type ProviderStatus,
   type PlanSkill,
+  type RecommendedToolAuth,
+  type RecommendedToolKind,
+  type RecommendationsView,
   type SkillUse,
   type TeamPlan,
   type TeamPreset,
@@ -38,6 +46,7 @@ import {
   type UsagePayer,
   attachmentLabel,
 } from '../shared/types';
+import { MAX_PLAN_RECOMMENDATIONS, canAttachOnDemandTool, canProposeRecommendation, recommendedToolById } from '../shared/recommendedTools';
 import { unknownMentions } from '../shared/mentions';
 import { roundUsd } from '../shared/budget';
 import { uiPlainText } from '../shared/ui';
@@ -45,7 +54,7 @@ import { dataAttr, dataBody, dataLine } from './gateway';
 import { CONFIG } from './config';
 import { t } from './i18n';
 import { probeCompleteness, type NativeProblem } from './native';
-import { familiesForLead, familyOf, guideMark, roleGuidesForLead, unlistedFamily } from './roleGuides';
+import { guideMark, guidesForLead, resolveRoleGuide, roleGuidesForLead, unlistedFamily } from './roleGuides';
 import { validateAgents } from './validate';
 import type { OutputSchema } from './agents/types';
 
@@ -80,7 +89,7 @@ export interface CliTools {
 
 /** An item of Harness Relay's tool library, as the lead reads it. */
 export interface LibraryItem {
-  /** How the lead reads it: `mcp:<name>`, `skill:<name>`, `memory` or `memory:<cli>`. */
+  /** How the lead reads it: `mcp:<name>`, `skill:<name>`, `relay:<group>`, `memory` or `memory:<cli>`. */
   name: string;
   /** Its tool key (`toolKey`). */
   key: string;
@@ -88,8 +97,20 @@ export interface LibraryItem {
   about?: string;
   /** The CLIs whose members get it unless they turn it off. */
   providers: Provider[];
+  /** On-demand: off by default to save tokens; the lead agent may attach it per member when a task matches. */
+  onDemand?: boolean;
   /** A CLI's own memory part: only that CLI's members can have it. */
   only?: Provider;
+}
+
+/** An unapplied, non-disabled catalog item the lead agent may suggest applying for a task. */
+export interface CatalogPromptItem {
+  id: string;
+  kind: RecommendedToolKind;
+  slug: string;
+  auth: RecommendedToolAuth;
+  summary: string;
+  connected?: boolean;
 }
 
 /** What the lead agent may choose from. */
@@ -117,10 +138,19 @@ export interface PlannerContext {
   native?: Partial<Record<Provider, CliTools>>;
   /** Harness Relay's tool library; absent = unknown. */
   library?: LibraryItem[];
+  /** Unapplied, non-disabled curated recommendations the lead may suggest for the task; absent = none. */
+  recommendations?: CatalogPromptItem[];
   /** Most members a team may have; absent = `RELAY_MAX_TEAM_AGENTS`, else 8 (tests set others). */
   maxTeamAgents?: number;
   /** Most members of a team the lead agent designs by itself; absent = `RELAY_MAX_AUTO_TEAM_AGENTS`, else 5 (capped by `maxTeamAgents`). */
   maxAutoTeamAgents?: number;
+  /**
+   * Providers whose runs below full access are refused on this computer (`belowFullAccessRefusal()`):
+   * e.g. OpenCode on Linux, OpenHands on macOS without its terminal switch, or all open agents on
+   * native Windows / when the relay sandbox cannot start. Excluded from `available` below full access,
+   * and rejected whenever a member's effective permission is below full access.
+   */
+  refusedBelowFullAccess?: Provider[];
 }
 
 /** How long a design waits for a CLI to say what it loads by itself (the CLIs' probes go on, and are kept). */
@@ -149,10 +179,19 @@ export function cliToolsForLead(setup: Pick<NativeSetup, 'skills' | 'mcpServers'
   };
 }
 
-/** The tool library's items members can be given, as the lead names them (a skill that cannot be used is left out). */
-export function libraryForLead(view: Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'>): LibraryItem[] {
+/** The tool library's items members can be given, as the lead names them (unusable skills and unsigned-in OAuth apps are left out). */
+export function libraryForLead(
+  view: Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'> & Partial<Pick<ToolLibraryView, 'relayTools' | 'gateway'>>,
+): LibraryItem[] {
   const items: LibraryItem[] = [
-    ...view.mcpServers.map((m) => ({ name: `mcp:${m.name}`, key: toolKey('mcp', m.id), providers: [...m.providers] })),
+    ...view.mcpServers
+      .filter((m) => !m.app || m.oauth?.status === 'signed-in')
+      .map((m) => ({
+        name: `mcp:${m.name}`,
+        key: toolKey('mcp', m.id),
+        providers: [...m.providers],
+        ...(m.onDemand && !m.providers.length ? { onDemand: true } : {}),
+      })),
     ...view.skills
       .filter((sk) => !sk.problem)
       .map((sk) => ({
@@ -160,8 +199,21 @@ export function libraryForLead(view: Pick<ToolLibraryView, 'mcpServers' | 'skill
         key: toolKey('skill', sk.path),
         about: shorten(sk.description.trim(), TOOL_ABOUT_MAX),
         providers: [...sk.providers],
+        ...(sk.onDemand && !sk.providers.length ? { onDemand: true } : {}),
       })),
   ];
+  if (view.relayTools && view.gateway?.available !== false) {
+    for (const g of view.relayTools) {
+      if (g.providers.length || g.onDemand) {
+        items.push({
+          name: `relay:${g.group}`,
+          key: toolKey('relay', g.group),
+          providers: [...g.providers],
+          ...(g.onDemand && !g.providers.length ? { onDemand: true } : {}),
+        });
+      }
+    }
+  }
   const memory = view.memory.all.trim();
   if (memory)
     items.push({
@@ -184,6 +236,27 @@ export function libraryForLead(view: Pick<ToolLibraryView, 'mcpServers' | 'skill
   return items;
 }
 
+/** Curated catalog items not yet applied and not disabled by the user, formatted compactly for the lead agent. */
+export function recommendationsForLead(view: RecommendationsView): CatalogPromptItem[] {
+  const out: CatalogPromptItem[] = [];
+  for (const item of view.items) {
+    const spec = recommendedToolById(item.id);
+    if (!spec || spec.kind === 'cli') continue;
+    const applied = item.status === 'on-demand' || item.status === 'always' || item.status === 'needs-signin';
+    const disabled = item.status === 'disabled';
+    if (!canProposeRecommendation(true, applied, disabled)) continue;
+    out.push({
+      id: item.id,
+      kind: item.kind,
+      slug: item.slug,
+      auth: item.auth,
+      summary: spec.leadSummary,
+      ...(item.connected !== undefined ? { connected: item.connected } : {}),
+    });
+  }
+  return out;
+}
+
 /**
  * The tool library items a member gets, as the lead reads them: its CLI's defaults with the member's
  * exceptions applied, as `ToolLibrary.forAgent` gives them (a CLI's memory part only to that CLI's
@@ -202,11 +275,14 @@ export function memberLibraryTools(
 /** What the lead agent may choose from, gathered for a design or a revision in `cwd`. */
 export interface PlannerSources {
   statuses(): Promise<ProviderStatus[]>;
+  /** Providers whose runs below full access are refused on this computer (`ProviderService.refusedBelowFullAccess`). */
+  refusedBelowFullAccess?(statuses: readonly ProviderStatus[]): Promise<Iterable<Provider>>;
   catalog(): Promise<ProviderModels[]>;
   usage?(p: Provider, account: string): Promise<AccountUsage | undefined>;
   backends?(): NonNullable<Staffing['backends']>;
   presets(): TeamPreset[];
-  library(): Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'>;
+  library(): Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'> & Partial<Pick<ToolLibraryView, 'relayTools' | 'gateway'>>;
+  recommendations?(): RecommendationsView | Promise<RecommendationsView>;
   /**
    * What a CLI loads by itself in a folder, asked without a prompt in the home of `account` (empty: the
    * default account's), as `NativeSetupService.recent` answers.
@@ -333,7 +409,23 @@ function paidUsage(
   return used ? usage.payer : undefined;
 }
 
-type ModelAssignment = Pick<AgentConfig, 'provider' | 'account' | 'model'>;
+type ModelAssignment = Pick<AgentConfig, 'provider' | 'account' | 'model' | 'permission'>;
+
+/**
+ * Whether `provider` is refused by Harness Relay's sandbox on this computer at the effective permission
+ * of `(convPermission, memberPermission)` (anything below `'full'`). When `convPermission` is omitted
+ * (such as template drafting), defaults to `'edit'` unless `memberPermission` is explicitly `'full'`.
+ */
+export function providerRefusedAtPermission(
+  ctx: Pick<PlannerContext, 'refusedBelowFullAccess'>,
+  provider: Provider,
+  convPermission?: Permission,
+  memberPermission?: Permission,
+): boolean {
+  if (!ctx.refusedBelowFullAccess?.includes(provider)) return false;
+  const effective = convPermission ? effectiveMemberPermission(convPermission, memberPermission) : (memberPermission ?? 'edit');
+  return effective !== 'full';
+}
 
 export function assignmentModel(ctx: PlannerContext, { provider, account, model }: ModelAssignment): string | undefined {
   return model || catalogFor(ctx.catalog, provider, account)?.defaultModel;
@@ -345,7 +437,8 @@ export function assignmentKey(ctx: PlannerContext, member: ModelAssignment): str
 }
 
 /** Whether this exact assignment can be used, including the account's default when no model was picked. */
-export function memberAvailable(ctx: PlannerContext, member: ModelAssignment, requireListed = false): boolean {
+export function memberAvailable(ctx: PlannerContext, member: ModelAssignment, requireListed = false, convPermission?: Permission): boolean {
+  if (providerRefusedAtPermission(ctx, member.provider, convPermission, member.permission)) return false;
   if (!ctx.staffing) return true;
   if (ctx.staffing.failedModels?.has(assignmentKey(ctx, member))) return false;
   const { provider, model, account = '' } = member;
@@ -404,22 +497,43 @@ export async function plannerContext(
   cwd?: string,
   waitMs = NATIVE_WAIT_MS,
   addDirs: readonly string[] = [],
+  permission?: Permission,
 ): Promise<PlannerContext> {
   const usage = src.usage;
-  const signedIn = src
-    .statuses()
-    .then((statuses) =>
-      statuses.map((s) => ({ provider: s.provider, ids: s.installed ? s.accounts.filter(accountUsable).map((a) => a.id) : [] })),
-    );
-  const [usable, catalog, staffing] = await Promise.all([
+  // Start recommendations lookup immediately so it overlaps with statuses/catalog/native probes.
+  const recommendationsPromise: Promise<CatalogPromptItem[] | undefined> = src.recommendations
+    ? Promise.resolve()
+        .then(() => src.recommendations!())
+        .then((recView) => {
+          const list = recommendationsForLead(recView);
+          return list.length ? list : undefined;
+        })
+        .catch((err) => {
+          console.warn('[planner] could not read tool recommendations:', (err as Error).message);
+          return undefined;
+        })
+    : Promise.resolve(undefined);
+  const statusesPromise = src.statuses();
+  const signedIn = statusesPromise.then((statuses) =>
+    statuses.map((s) => ({ provider: s.provider, ids: s.installed ? s.accounts.filter(accountUsable).map((a) => a.id) : [] })),
+  );
+  const refusedPromise: Promise<Set<Provider>> = src.refusedBelowFullAccess
+    ? statusesPromise.then((statuses) => Promise.resolve(src.refusedBelowFullAccess!(statuses)).then((r) => new Set(r)))
+    : Promise.resolve(new Set<Provider>());
+  const [usable, catalog, staffing, refused] = await Promise.all([
     signedIn,
     src.catalog(),
     usage && signedIn.then((accounts) => staffingUsage(usage, accounts, Math.min(waitMs, USAGE_WAIT_MS))),
+    refusedPromise,
   ]);
   if (staffing && src.backends) staffing.backends = src.backends();
+  // Below full access (including when permission is unspecified, e.g. templates), leave out providers
+  // whose sandbox is refused on this computer so the lead never assigns them there.
+  const filterBelowFull = permission !== 'full';
   // Keep accounts with at least one usable model, even when their default cannot run.
   const accounts: NonNullable<PlannerContext['accounts']> = {};
   const available = usable.flatMap(({ provider, ids }) => {
+    if (filterBelowFull && refused.has(provider)) return [];
     /** How an account runs at best: 'free' on its plan's included usage, 'paid' only past it, or not at all. */
     const runs = (id: string): 'free' | 'paid' | undefined => {
       if (!staffing) return 'free';
@@ -445,31 +559,32 @@ export async function plannerContext(
     console.warn('[planner] could not read the tool library:', (err as Error).message);
   }
   const native: Partial<Record<Provider, CliTools>> = {};
-  if (cwd) {
-    await Promise.all(
-      available.map(async (p) => {
-        let timer: NodeJS.Timeout | undefined;
-        const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), waitMs)));
-        try {
-          const probe = await Promise.race([src.native(p, cwd, accounts[p]![0]!, addDirs), late]);
-          if (!probe) {
-            native[p] = { skills: [], mcpServers: [], unknown: 'late' };
-            return;
+  const nativePromise = cwd
+    ? Promise.all(
+        available.map(async (p) => {
+          let timer: NodeJS.Timeout | undefined;
+          const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), waitMs)));
+          try {
+            const probe = await Promise.race([src.native(p, cwd, accounts[p]![0]!, addDirs), late]);
+            if (!probe) {
+              native[p] = { skills: [], mcpServers: [], unknown: 'late' };
+              return;
+            }
+            // A question it refused, or a part it did not answer, leaves its other answers standing (also
+            // empty ones: it has nothing of its own); only a CLI that could not be asked at all is unknown.
+            const got = probeCompleteness(probe);
+            if (got === 'late' || got === 'failed') native[p] = { skills: [], mcpServers: [], unknown: got };
+            else native[p] = got === 'incomplete' ? { ...cliToolsForLead(probe), incomplete: true } : cliToolsForLead(probe);
+          } catch (err) {
+            console.warn(`[planner] could not ask ${p} what it loads:`, (err as Error).message);
+            native[p] = { skills: [], mcpServers: [], unknown: 'failed' };
+          } finally {
+            clearTimeout(timer);
           }
-          // A question it refused, or a part it did not answer, leaves its other answers standing (also
-          // empty ones: it has nothing of its own); only a CLI that could not be asked at all is unknown.
-          const got = probeCompleteness(probe);
-          if (got === 'late' || got === 'failed') native[p] = { skills: [], mcpServers: [], unknown: got };
-          else native[p] = got === 'incomplete' ? { ...cliToolsForLead(probe), incomplete: true } : cliToolsForLead(probe);
-        } catch (err) {
-          console.warn(`[planner] could not ask ${p} what it loads:`, (err as Error).message);
-          native[p] = { skills: [], mcpServers: [], unknown: 'failed' };
-        } finally {
-          clearTimeout(timer);
-        }
-      }),
-    );
-  }
+        }),
+      )
+    : Promise.resolve();
+  const [recommendations] = await Promise.all([recommendationsPromise, nativePromise]);
   const liveLimits = src.limits?.();
   return {
     available,
@@ -479,7 +594,9 @@ export async function plannerContext(
     ...(staffing ? { staffing } : {}),
     ...(cwd ? { native } : {}),
     ...(library ? { library } : {}),
+    ...(recommendations ? { recommendations } : {}),
     ...(liveLimits ? { maxTeamAgents: liveLimits.maxTeamAgents, maxAutoTeamAgents: liveLimits.maxAutoTeamAgents } : {}),
+    ...(refused.size ? { refusedBelowFullAccess: [...refused] } : {}),
   };
 }
 
@@ -544,7 +661,7 @@ ${p.others.length ? p.others.map((o) => line(o.title, o.purpose)).join('\n') : '
 
 /** The parts of a TeamPlan the planner decides. */
 export type PlanDecision = Required<Pick<TeamPlan, 'source' | 'name' | 'reason' | 'settings' | 'agents'>> &
-  Pick<TeamPlan, 'presetId' | 'basedOn' | 'description' | 'fallback'>;
+  Pick<TeamPlan, 'presetId' | 'basedOn' | 'description' | 'fallback' | 'attachedTools' | 'recommendedTools'>;
 
 const MODES: Mode[] = ['roundtable', 'parallel', 'relay'];
 const FALLBACK_PRESET = 'builtin-general';
@@ -573,7 +690,7 @@ const HISTORY_MESSAGE_CHARS = 1500;
 const HISTORY_CHARS = 12000;
 
 export const PLANNER_BRIEFING =
-  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
+  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
   "work together on the user's questions in a group chat. Right now your only job is to choose the team for the user's new question. " +
   'Do not answer the question or do the work yourself. Reply with the JSON object you are asked for and nothing else.';
 
@@ -589,7 +706,7 @@ function templateForLead(p: TeamPreset, library?: LibraryItem[], convPermission?
     id: p.id,
     name: p.name,
     ...(p.description ? { description: p.description } : {}),
-    ...teamForLead(p.settings, p.agents, library, convPermission),
+    ...teamForLead(p.settings, p.agents, library, convPermission, true),
   };
 }
 
@@ -599,13 +716,18 @@ function teamForLead(
   agents: AgentConfig[],
   library?: LibraryItem[],
   convPermission?: Permission,
+  forAutoTeam = false,
 ): Record<string, unknown> {
   return {
     mode: s.mode,
     ...(s.mode === 'relay' ? { maxHops: s.maxHops } : { rounds: s.rounds }),
     agents: agents.map((a) => {
       const tools = library?.length ? memberLibraryTools(a, library) : undefined;
-      const perm = convPermission ? normalizePlannedMemberPermission(convPermission, a.permission) : a.permission;
+      const perm = convPermission
+        ? forAutoTeam
+          ? normalizeAutoTeamMemberPermission(convPermission, a.permission)
+          : normalizePlannedMemberPermission(convPermission, a.permission)
+        : a.permission;
       return {
         name: a.name,
         provider: a.provider,
@@ -664,7 +786,7 @@ export function historyForLead(messages: ChatMessage[]): string {
             : m.taskWake && !('byUser' in m.taskWake)
               ? 'Harness Relay (project message)'
               : 'User'
-        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider]})` : ''}`;
+        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${providerLabel(m.provider)})` : ''}`;
     lines.push(`[${who}]: ${shorten(text, HISTORY_MESSAGE_CHARS)}`);
   }
   const kept: string[] = [];
@@ -711,27 +833,74 @@ function paidFor(ctx: PlannerContext, provider: Provider, account: string | unde
  * A CLI's models as the lead reads them: each one's name, its efforts and its default effort (when it is
  * the one the model runs at: the account's own comes first, which the line of its defaults says, but on
  * an endpoint model that does not offer it, `inheritedEffort()`), and with `guided` (the lead reads role
- * guides) the guide its role follows (`familyOf`).
+ * guides) the guide its role follows (`resolveRoleGuide`).
  */
 function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (model: string) => UsagePayer | undefined): string {
   return c.models
     .map((m) => {
       const efforts = effortsFor(c, m.id);
-      const family = guided ? familyOf(p, m.id, m) : undefined;
+      const guide = guided ? resolveRoleGuide(p, m.id, m) : undefined;
       const payer = paid?.(m.id);
       const notes = [
         m.label && m.label !== m.id ? m.label : '',
         payer ? 'plan limit reached' : '',
         m.latest ? "always its family's newest" : '',
         efforts.length ? `efforts ${efforts.join('/')}` : '',
-        m.defaultEffort && (!c.defaultEffort || (m.endpoint && !m.efforts?.includes(c.defaultEffort)))
-          ? `default effort ${m.defaultEffort}`
-          : '',
-        family ? guideMark(family) : '',
+        m.defaultEffort && (!c.defaultEffort || !efforts.includes(c.defaultEffort)) ? `default effort ${m.defaultEffort}` : '',
+        guide ? guideMark(guide) : '',
       ].filter(Boolean);
       return notes.length ? `${m.id} (${notes.join('; ')})` : m.id;
     })
     .join(', ');
+}
+
+/**
+ * The exact providers and staffing-filtered catalogs visible to the lead agent (`agentsForLead()` and
+ * `leadRoleGuidesForPrompt()` share this single source of truth so quota-exhausted or failed models
+ * never leak their guides when hidden from the CLI list).
+ */
+function visibleProvidersForLead(
+  ctx: PlannerContext,
+  convPermission?: Permission,
+): {
+  provider: Provider;
+  account: string | undefined;
+  catalog: ProviderModels | undefined;
+  defaultAllowed: boolean;
+}[] {
+  const base = ctx.staffing || ctx.available.length ? ctx.available : PROVIDERS;
+  const available = base.filter((p) => !providerRefusedAtPermission(ctx, p, convPermission));
+  return available.map((provider) => {
+    // As its new members run it: in the home of the account they get, with that account's defaults.
+    const account = ctx.accounts?.[provider]?.[0];
+    const raw = catalogFor(ctx.catalog, provider, account);
+    const defaultAllowed = memberAvailable(ctx, { provider, account }, false, convPermission);
+    const catalog =
+      raw && ctx.staffing
+        ? {
+            ...raw,
+            models: raw.models.filter((m) => memberAvailable(ctx, { provider, account, model: m.id }, false, convPermission)),
+            defaultModel: defaultAllowed ? raw.defaultModel : undefined,
+          }
+        : raw;
+    return { provider, account, catalog, defaultAllowed };
+  });
+}
+
+function leadRoleGuidesForPrompt(ctx: PlannerContext, permission: Permission): string {
+  const visible = visibleProvidersForLead(ctx, permission);
+  const catalog = visible.flatMap((v) => (v.catalog ? [v.catalog] : []));
+  const skipUnlisted = visible.filter((v) => !v.defaultAllowed).map((v) => v.provider);
+  return roleGuidesForLead(
+    guidesForLead({
+      available: visible.map((v) => v.provider),
+      catalog,
+      accounts: ctx.accounts,
+      strictAvailable: Boolean(ctx.staffing),
+      skipUnlisted,
+    }),
+    permission,
+  );
 }
 
 /**
@@ -741,23 +910,13 @@ function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (
  * (built-in tools, skills, MCP servers with their tools, subagents, plugins), and what its members get
  * from the tool library by default.
  */
-function agentsForLead(ctx: PlannerContext, guided: boolean): string {
-  const available = ctx.staffing || ctx.available.length ? ctx.available : PROVIDERS;
-  return available
-    .map((p) => {
-      const lines = [`- ${p} (${PROVIDER_LABEL[p]})`];
-      // As its new members run it: in the home of the account they get, with that account's defaults.
-      const account = ctx.accounts?.[p]?.[0];
-      const catalog = catalogFor(ctx.catalog, p, account);
-      const defaultAllowed = memberAvailable(ctx, { provider: p, account });
-      const c =
-        catalog && ctx.staffing
-          ? {
-              ...catalog,
-              models: catalog.models.filter((m) => memberAvailable(ctx, { provider: p, account, model: m.id })),
-              defaultModel: defaultAllowed ? catalog.defaultModel : undefined,
-            }
-          : catalog;
+function agentsForLead(ctx: PlannerContext, guided: boolean, convPermission?: Permission): string {
+  return visibleProvidersForLead(ctx, convPermission)
+    .map(({ provider: p, account, catalog: c, defaultAllowed }) => {
+      const lines = [`- ${p} (${providerLabel(p)})`];
+      if (convPermission === 'full' && ctx.refusedBelowFullAccess?.includes(p)) {
+        lines.push('  Requires full access on this computer (cannot run with a narrower read-only or edit member permission).');
+      }
       if (!defaultAllowed) lines.push('  The default model is unavailable. Choose an explicit model below.');
       // Models whose plan usage is used up but that run on, billed: all of them in one line.
       const hasDefault = defaultAllowed && (Boolean(c?.defaultModel) || !c?.models.length);
@@ -779,7 +938,7 @@ function agentsForLead(ctx: PlannerContext, guided: boolean): string {
       const paid = allPaid ? undefined : (model: string) => paidFor(ctx, p, account, model);
       if (c?.models.length) lines.push(`  Models: ${modelsForLead(p, c, guided, paid)}`);
       const unlisted =
-        guided && c?.defaultModel && !c.models.some((m) => m.id === c.defaultModel) ? familyOf(p, c.defaultModel) : undefined;
+        guided && c?.defaultModel && !c.models.some((m) => m.id === c.defaultModel) ? resolveRoleGuide(p, c.defaultModel) : undefined;
       const defaults = [
         c?.defaultModel ? `model ${c.defaultModel}${unlisted ? ` (${guideMark(unlisted)})` : ''}` : '',
         c?.defaultEffort ? `effort ${c.defaultEffort}` : '',
@@ -826,21 +985,53 @@ function agentsForLead(ctx: PlannerContext, guided: boolean): string {
 
 /**
  * Harness Relay's tool library as the lead reads it, for reference: each item and whose members get it.
- * The user decides who gets what (in Settings and the team editor); the lead only staffs by it.
+ * Items marked on-demand are off by default to save tokens, and the lead may attach them per member.
  */
 function libraryForPrompt(ctx: PlannerContext): string {
   if (!ctx.library?.length) return '';
+  const hasOnDemand = ctx.library.some((i) => i.onDemand);
   const items = ctx.library.map((i) => {
     const who = i.only
       ? `only for ${i.only} members`
-      : i.providers.length
-        ? `${i.providers.join(', ')} members get it`
-        : 'no member gets it unless the user gives it';
+      : i.onDemand
+        ? 'on-demand (off by default to save tokens; attach to a member when their role needs it)'
+        : i.providers.length
+          ? `${i.providers.join(', ')} members get it`
+          : 'no member gets it unless the user gives it';
     return `- ${i.name}${i.about ? ` (${i.about})` : ''}: ${who}`;
   });
   return `
-Harness Relay's tool library, which members get on top of what their coding agent loads by itself (the user decides who gets what; a member of the teams below lists what it gets as "fromToolLibrary"):
+Harness Relay's tool library, which members get on top of what their coding agent loads by itself (a member of the teams below lists what it gets as "fromToolLibrary"${
+    hasOnDemand
+      ? '; for items marked "on-demand", include their exact name in a member\'s "tools" list or top-level "attachTools" only when that member genuinely needs it for this task'
+      : ''
+  }):
 ${items.join('\n')}
+`;
+}
+
+/**
+ * Unapplied curated tools from Harness Relay's built-in recommendation catalog that the user has not
+ * disabled. The lead may optionally suggest 1-3 of them (applied automatically on demand when
+ * autoConfirm is enabled, or selectable inside the team design card when waiting for confirmation).
+ */
+function recommendationsForPrompt(ctx: PlannerContext): string {
+  if (!ctx.recommendations?.length) return '';
+  const items = ctx.recommendations.map((r) => {
+    const note =
+      r.auth === 'oauth'
+        ? 'requires OAuth sign-in'
+        : r.auth === 'connection'
+          ? r.connected
+            ? 'already connected, ready to enable'
+            : 'needs app connection in Settings'
+          : 'ready immediately, no sign-in needed';
+    return `- ${r.id} [${r.kind}, ${note}]: ${r.summary}`;
+  });
+  return `
+Curated tools available to recommend (NOT in the user's tool library yet):
+${items.join('\n')}
+If (and only if) 1 to ${MAX_PLAN_RECOMMENDATIONS} of these tools would meaningfully improve this specific task, suggest them in "recommendedTools": [{"id": "<exact id above>", "members": ["<member name>"], "reason": "<one concise sentence in the user's language>"}]. Never suggest tools for simple or general questions, and prefer ready-immediately skills/tools when equally helpful.
 `;
 }
 
@@ -930,11 +1121,11 @@ export function buildPlannerPrompt(
   ctx: PlannerContext,
   conv: PlanConversation = {},
 ): string {
-  const guides = roleGuidesForLead(familiesForLead(ctx), settings.permission);
-  const agents = agentsForLead(ctx, Boolean(guides));
+  const guides = leadRoleGuidesForPrompt(ctx, settings.permission);
+  const agents = agentsForLead(ctx, Boolean(guides), settings.permission);
   const templates = JSON.stringify(usablePresets(ctx).map((p) => templateForLead(p, ctx.library, settings.permission)));
   const current = conv.current?.agents.length ? conv.current : undefined;
-  const canKeep = current && current.agents.every((a) => memberAvailable(ctx, a));
+  const canKeep = current && current.agents.every((a) => memberAvailable(ctx, a, false, settings.permission));
   const history = conv.history?.trim();
   // Like a template, without an id: it is not one.
   const currentTeam = current && JSON.stringify(teamForLead(current.settings, current.agents, ctx.library, settings.permission));
@@ -1005,14 +1196,16 @@ It @mentions ${addressed.map((n) => `@${n}`).join(', ')}. If these name the peop
 }
 ${conv.skills?.length ? skillsForLead(conv.skills) : ''}Coding agents you can use (only these), with what their members can use:
 ${agents}
-${ctx.staffing ? 'Some models or accounts may be unavailable because their quota is exhausted. Use only the coding agents and models listed above, even when adapting a template or the current team. Keep a team or template as it is only if all its assignments are available.\n' : ''}${libraryForPrompt(ctx)}
+${ctx.staffing ? 'Some models or accounts may be unavailable because their quota is exhausted. Use only the coding agents and models listed above, even when adapting a template or the current team. Keep a team or template as it is only if all its assignments are available.\n' : ''}${libraryForPrompt(ctx)}${recommendationsForPrompt(ctx)}
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
 The user already chose the file permission "${settings.permission}" and ${workingDirectories(settings)}; you cannot change them.${
-    settings.permission !== 'read-only'
-      ? ` You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator${settings.permission === 'full' ? ', or "edit" on a member that should stay inside the working directory' : ''}) so non-writing roles stay read-only while still inspecting files, diffs, and app previews; omit "permission" (or set null) to inherit "${settings.permission}". You can never raise a member above "${settings.permission}".`
-      : ''
+    settings.permission === 'edit'
+      ? ' You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator) so non-writing roles stay read-only while still inspecting files, diffs, and app previews; omit "permission" (or set null) to inherit "edit". You can never raise a member above "edit".'
+      : settings.permission === 'full'
+        ? ' With "full" access, every planned member runs with full access: omit "permission" (or set null) for all members and do not cap them stricter than "full".'
+        : ''
   }${budgetForLead(conv.budgets, current?.agents, ctx.catalog)}
 
 Templates (built-in and saved by the user), in full:
@@ -1031,9 +1224,11 @@ ${STAFFING}
 ${ROLE_RULE("each member's role", guides)}
 - Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. A member who stays on from the current team keeps its name and coding agent, so it keeps what it learned.
 - Give "model" and "effort" (from the lists above) only when the member's work needs other than its coding agent's default.${
-    settings.permission !== 'read-only'
-      ? `\n- Give "permission" only when a member should be capped stricter than "${settings.permission}" (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator); leave it out to inherit "${settings.permission}".`
-      : ''
+    settings.permission === 'edit'
+      ? '\n- Give "permission" only when a member should be capped stricter than "edit" (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator); leave it out to inherit "edit".'
+      : settings.permission === 'full'
+        ? '\n- Leave "permission" out (or null) for every member so everyone inherits "full" access.'
+        : ''
   }
 ${guides}
 Write the reason (and for a new team its name, description and roles) in the language of the user's question. Do not use tools unless the choice depends on the files in the working directory.
@@ -1147,66 +1342,126 @@ export const strictObject = (properties: Record<string, unknown>, description?: 
 const PERMISSIONS: Permission[] = [...PERMISSION_ORDER];
 const MODE_SCHEMA = { type: 'string', enum: MODES };
 
+/** All providers a structured output schema allows: the built-in CLIs plus any extra (custom ACP) providers. */
+function providerEnum(extra?: readonly Provider[]): Provider[] {
+  const out: Provider[] = [...PROVIDERS];
+  if (extra) {
+    for (const p of extra) if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
 /** A member of a new or adapted team, as TEAM_FIELDS has it. */
-const PLAN_MEMBER_SCHEMA = strictObject({
-  name: { type: 'string', description: 'Letters, digits, _ or - only, unique' },
-  provider: { type: 'string', enum: PROVIDERS },
-  role: { type: 'string' },
-  model: orNull('string', "null for its coding agent's default"),
-  effort: orNull('string', "null for its coding agent's default"),
-  permission: {
-    anyOf: [{ type: 'string', enum: PERMISSIONS }, { type: 'null' }],
-    description: 'null to inherit the conversation permission; or a stricter level (e.g. "read-only") to cap this member',
-  },
-});
+const planMemberSchema = (providers: readonly Provider[]) =>
+  strictObject({
+    name: { type: 'string', description: 'Letters, digits, _ or - only, unique' },
+    provider: { type: 'string', enum: [...providers] },
+    role: { type: 'string' },
+    model: orNull('string', "null for its coding agent's default"),
+    effort: orNull('string', "null for its coding agent's default"),
+    permission: {
+      anyOf: [{ type: 'string', enum: PERMISSIONS }, { type: 'null' }],
+      description: 'null to inherit the conversation permission; or a stricter level (e.g. "read-only") to cap this member',
+    },
+    tools: {
+      anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }],
+      description: 'null unless attaching on-demand tool library items by exact name (e.g. "skill:root-cause-debug", "mcp:context7")',
+    },
+  });
 
 /** The team design (`buildPlannerPrompt()`, `decidePlan()`): one object for every choice, the others' fields null. */
-export const PLAN_SCHEMA: OutputSchema = strictObject({
-  choice: { type: 'string', enum: ['keep', 'template', 'adapted', 'custom'] },
-  templateId: orNull('string', 'For "template": the template\'s id'),
-  baseTemplateId: orNull('string', 'For "adapted": the id of the template it starts from'),
-  name: orNull('string', 'For "adapted" and "custom": a short team name'),
-  description: orNull('string', 'For "adapted" and "custom": one line'),
-  mode: { anyOf: [MODE_SCHEMA, { type: 'null' }] },
-  rounds: orNull('integer', '1-5'),
-  maxHops: orNull('integer', '1-30'),
-  agents: {
-    anyOf: [{ type: 'array', items: PLAN_MEMBER_SCHEMA }, { type: 'null' }],
-    description: 'For "adapted" and "custom": the whole team',
-  },
-  skills: {
-    anyOf: [
-      { type: 'array', items: strictObject({ skill: { type: 'string' }, member: { type: 'string', description: "The member's name" } }) },
-      { type: 'null' },
-    ],
-    description: 'Only when the user picked skills: which member uses each',
-  },
-  reason: { type: 'string' },
-});
+function buildPlanSchema(providers: readonly Provider[]): OutputSchema {
+  return strictObject({
+    choice: { type: 'string', enum: ['keep', 'template', 'adapted', 'custom'] },
+    templateId: orNull('string', 'For "template": the template\'s id'),
+    baseTemplateId: orNull('string', 'For "adapted": the id of the template it starts from'),
+    name: orNull('string', 'For "adapted" and "custom": a short team name'),
+    description: orNull('string', 'For "adapted" and "custom": one line'),
+    mode: { anyOf: [MODE_SCHEMA, { type: 'null' }] },
+    rounds: orNull('integer', '1-5'),
+    maxHops: orNull('integer', '1-30'),
+    agents: {
+      anyOf: [{ type: 'array', items: planMemberSchema(providers) }, { type: 'null' }],
+      description: 'For "adapted" and "custom": the whole team',
+    },
+    skills: {
+      anyOf: [
+        { type: 'array', items: strictObject({ skill: { type: 'string' }, member: { type: 'string', description: "The member's name" } }) },
+        { type: 'null' },
+      ],
+      description: 'Only when the user picked skills: which member uses each',
+    },
+    attachTools: {
+      anyOf: [
+        {
+          type: 'array',
+          items: strictObject({
+            tool: { type: 'string', description: 'Exact on-demand library item name (e.g. "skill:contract-redline", "mcp:context7")' },
+            members: { type: 'array', items: { type: 'string' }, description: 'Planned member names that need this tool' },
+          }),
+        },
+        { type: 'null' },
+      ],
+      description: 'Optional: attach already-installed on-demand tool library items to planned members',
+    },
+    recommendedTools: {
+      anyOf: [
+        {
+          type: 'array',
+          items: strictObject({
+            id: { type: 'string', description: 'Exact catalog recommendation id from the available recommendations list' },
+            members: { type: 'array', items: { type: 'string' }, description: 'Planned member names that would use this tool' },
+            reason: { type: 'string', description: 'One short sentence explaining why this tool helps this task' },
+          }),
+        },
+        { type: 'null' },
+      ],
+      description:
+        'Optional: suggest up to 3 unapplied curated tools for this task (applied on demand on confirm or automatically on autoConfirm)',
+    },
+    reason: { type: 'string' },
+  });
+}
+
+export const PLAN_SCHEMA: OutputSchema = buildPlanSchema(PROVIDERS);
+
+export function planSchema(providers?: readonly Provider[]): OutputSchema {
+  const all = providerEnum(providers);
+  return all.length === PROVIDERS.length ? PLAN_SCHEMA : buildPlanSchema(all);
+}
 
 /** The changed team (`buildRevisePrompt()`, `decideRevision()`): null for what a member keeps. */
-export const REVISION_SCHEMA: OutputSchema = strictObject({
-  mode: MODE_SCHEMA,
-  rounds: { type: 'integer', description: '1-5' },
-  maxHops: { type: 'integer', description: '1-30' },
-  agents: {
-    type: 'array',
-    description: 'Every member, in speaking order',
-    items: strictObject({
-      name: { type: 'string' },
-      provider: { type: 'string', enum: PROVIDERS },
-      role: orNull('string', 'Only for a new member or a role you rewrite; null keeps it'),
-      model: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
-      effort: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
-      permission: {
-        anyOf: [{ type: 'string', enum: [...PERMISSIONS, ''] }, { type: 'null' }],
-        description: 'null keeps what it has; "" or the conversation permission clears a cap; a stricter level caps this member',
-      },
-      was: orNull('string', 'Its current name: only for a member you renamed or moved to another coding agent'),
-    }),
-  },
-  reason: { type: 'string' },
-});
+function buildRevisionSchema(providers: readonly Provider[]): OutputSchema {
+  return strictObject({
+    mode: MODE_SCHEMA,
+    rounds: { type: 'integer', description: '1-5' },
+    maxHops: { type: 'integer', description: '1-30' },
+    agents: {
+      type: 'array',
+      description: 'Every member, in speaking order',
+      items: strictObject({
+        name: { type: 'string' },
+        provider: { type: 'string', enum: [...providers] },
+        role: orNull('string', 'Only for a new member or a role you rewrite; null keeps it'),
+        model: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
+        effort: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
+        permission: {
+          anyOf: [{ type: 'string', enum: [...PERMISSIONS, ''] }, { type: 'null' }],
+          description: 'null keeps what it has; "" or the conversation permission clears a cap; a stricter level caps this member',
+        },
+        was: orNull('string', 'Its current name: only for a member you renamed or moved to another coding agent'),
+      }),
+    },
+    reason: { type: 'string' },
+  });
+}
+
+export const REVISION_SCHEMA: OutputSchema = buildRevisionSchema(PROVIDERS);
+
+export function revisionSchema(providers?: readonly Provider[]): OutputSchema {
+  const all = providerEnum(providers);
+  return all.length === PROVIDERS.length ? REVISION_SCHEMA : buildRevisionSchema(all);
+}
 
 /** `v` with its null properties left out, all the way down (and null items of arrays). */
 export function withoutNulls(v: unknown): unknown {
@@ -1237,21 +1492,28 @@ function clampInt(v: unknown, min: number, max: number, fallback: number): numbe
 }
 
 /** Keep the requested model if another account offers it, then try that CLI's other models. */
-function fitAssignment(ctx: PlannerContext, member: AgentConfig, lead: LeadAgentSettings, requireListed: boolean): void {
-  if (memberAvailable(ctx, member, requireListed)) {
-    if (paidFor(ctx, member.provider, member.account, member.model)) toIncludedUsage(ctx, member);
+function fitAssignment(
+  ctx: PlannerContext,
+  member: AgentConfig,
+  lead: LeadAgentSettings,
+  requireListed: boolean,
+  convPermission?: Permission,
+): void {
+  if (memberAvailable(ctx, member, requireListed, convPermission)) {
+    if (paidFor(ctx, member.provider, member.account, member.model)) toIncludedUsage(ctx, member, convPermission);
     return;
   }
-  const { provider, model, account } = member;
+  const { provider, model, permission } = member;
   const effective = assignmentModel(ctx, member);
   const staffing = ctx.staffing!;
   const endpoint = privateEndpoint(provider, effective, staffing);
   if (endpoint && staffing.backends?.deletedEndpoints.includes(endpoint)) {
-    throw new PlanUnavailableError(t().endpointDeleted(PROVIDER_LABEL[provider], endpoint, effective!));
+    throw new PlanUnavailableError(t().endpointDeleted(providerLabel(provider), endpoint, effective!));
   }
 
   const providers = [...new Set([provider, lead.provider, ...ctx.available])];
   for (const p of providers) {
+    if (providerRefusedAtPermission(ctx, p, convPermission, permission)) continue;
     const accounts = ctx.accounts?.[p] ?? [];
     const sameModel =
       p === provider &&
@@ -1260,17 +1522,20 @@ function fitAssignment(ctx: PlannerContext, member: AgentConfig, lead: LeadAgent
           provider: p,
           account,
           model: !model && effective === catalogFor(ctx.catalog, p, account)?.defaultModel ? undefined : effective,
+          permission,
         }))
-        .find((a) => memberAvailable(ctx, a, true));
+        .find((a) => memberAvailable(ctx, a, true, convPermission));
     const choices = accounts.flatMap((account) => {
       const c = catalogFor(ctx.catalog, p, account);
-      return [undefined, ...(c?.models.map((m) => m.id) ?? [])].map((model) => ({ provider: p, account, model }));
+      return [undefined, ...(c?.models.map((m) => m.id) ?? [])].map((model) => ({ provider: p, account, model, permission }));
     });
     // A private member may change model or CLI within its endpoint. Never send its prompt elsewhere.
     const next =
       sameModel ||
       choices.find(
-        (a) => (!endpoint || privateEndpoint(a.provider, assignmentModel(ctx, a), staffing) === endpoint) && memberAvailable(ctx, a),
+        (a) =>
+          (!endpoint || privateEndpoint(a.provider, assignmentModel(ctx, a), staffing) === endpoint) &&
+          memberAvailable(ctx, a, false, convPermission),
       );
     if (!next) continue;
     if (provider !== next.provider || effective !== (next.model || catalogFor(ctx.catalog, p, next.account)?.defaultModel)) {
@@ -1289,8 +1554,8 @@ function fitAssignment(ctx: PlannerContext, member: AgentConfig, lead: LeadAgent
  * A member whose assignment runs billed past its account's plan (`paidFor`) moves to the same model on
  * another account of its CLI that still runs it on its plan's included usage, when there is one.
  */
-function toIncludedUsage(ctx: PlannerContext, member: AgentConfig): void {
-  const { provider, model, account = '' } = member;
+function toIncludedUsage(ctx: PlannerContext, member: AgentConfig, convPermission?: Permission): void {
+  const { provider, model, account = '', permission } = member;
   const effective = assignmentModel(ctx, member);
   const free = (ctx.accounts?.[provider] ?? [])
     .filter((id) => id !== account)
@@ -1298,8 +1563,9 @@ function toIncludedUsage(ctx: PlannerContext, member: AgentConfig): void {
       provider,
       account: id,
       model: !model && effective === catalogFor(ctx.catalog, provider, id)?.defaultModel ? undefined : effective,
+      permission,
     }))
-    .find((a) => memberAvailable(ctx, a, true) && !paidFor(ctx, provider, a.account, a.model));
+    .find((a) => memberAvailable(ctx, a, true, convPermission) && !paidFor(ctx, provider, a.account, a.model));
   if (!free) return;
   member.model = free.model;
   if (free.account) member.account = free.account;
@@ -1320,16 +1586,26 @@ export function fitAgents(
   lead: LeadAgentSettings,
   staying?: AgentConfig[],
   requireListed = true,
+  convPermission?: Permission,
 ): AgentConfig[] {
-  const fallbackProvider = ctx.available.includes(lead.provider) ? lead.provider : (ctx.available[0] ?? lead.provider);
   const taken = new Set<string>();
   return agents.map((a) => {
     const out: AgentConfig = { ...a, id: randomUUID() };
-    if (!ctx.staffing && ctx.available.length && !ctx.available.includes(out.provider)) {
-      out.provider = fallbackProvider;
-      out.model = undefined;
-      out.effort = undefined;
-      delete out.account; // the other CLI's
+    const allowedProviders = ctx.available.filter((p) => !providerRefusedAtPermission(ctx, p, convPermission, out.permission));
+    const fallbackProvider = allowedProviders.includes(lead.provider)
+      ? lead.provider
+      : (allowedProviders[0] ?? (ctx.available.includes(lead.provider) ? lead.provider : (ctx.available[0] ?? lead.provider)));
+    if (!ctx.staffing) {
+      const refused = providerRefusedAtPermission(ctx, out.provider, convPermission, out.permission);
+      if (refused && !allowedProviders.length) {
+        throw new PlanUnavailableError(t().planNoAvailableModel(false));
+      }
+      if ((ctx.available.length && !ctx.available.includes(out.provider)) || refused) {
+        out.provider = fallbackProvider;
+        out.model = undefined;
+        out.effort = undefined;
+        delete out.account; // the other CLI's
+      }
     }
     const same = staying?.find((c) => !taken.has(c.id) && c.provider === out.provider && c.name.toLowerCase() === out.name.toLowerCase());
     if (same) {
@@ -1338,17 +1614,14 @@ export function fitAgents(
       else delete out.account;
     }
     const usable = ctx.accounts?.[out.provider];
-    if (ctx.staffing) fitAssignment(ctx, out, lead, requireListed && (!same || same.model !== out.model));
+    if (ctx.staffing) fitAssignment(ctx, out, lead, requireListed && (!same || same.model !== out.model), convPermission);
     else if (!same && usable?.length && !usable.includes(out.account ?? '')) {
       if (usable[0]) out.account = usable[0];
       else delete out.account;
     }
     const c = catalogFor(ctx.catalog, out.provider, out.account);
     if (!ctx.staffing && out.model && c?.models.length && !c.models.some((m) => m.id === out.model)) out.model = undefined;
-    if (out.effort && c) {
-      const efforts = effortsFor(c, out.model || c.defaultModel);
-      if (efforts.length && !efforts.includes(out.effort)) out.effort = undefined;
-    }
+    if (out.effort && !isEffortAllowed(c, out.model, out.effort, out.provider)) out.effort = undefined;
     return out;
   });
 }
@@ -1363,11 +1636,11 @@ function staffingReason(reason: string, ctx: PlannerContext, requested: AgentCon
   return adjusted ? [reason, t().planAssignmentsAdjusted].filter(Boolean).join(' ') : reason;
 }
 
-/** Normalize each member's optional permission against the conversation's ceiling. */
+/** Normalize each auto-planned member's optional permission against the conversation's ceiling (full inherits full). */
 function clampPlanAgents(agents: AgentConfig[], convPermission?: Permission): AgentConfig[] {
   if (!convPermission) return agents;
   return agents.map((a) => {
-    const perm = normalizePlannedMemberPermission(convPermission, a.permission);
+    const perm = normalizeAutoTeamMemberPermission(convPermission, a.permission);
     if (perm === a.permission) return a;
     const { permission: _old, ...rest } = a;
     return perm ? { ...rest, permission: perm } : rest;
@@ -1385,8 +1658,8 @@ function templateDecision(
   convPermission?: Permission,
 ): PlanDecision {
   // A fallback template may be larger when the team limit is low.
-  const requested = preset.agents.slice(0, teamLimit(ctx));
-  const agents = clampPlanAgents(fitAgents(requested, ctx, lead, staying, false), convPermission);
+  const requested = clampPlanAgents(preset.agents.slice(0, teamLimit(ctx)), convPermission);
+  const agents = fitAgents(requested, ctx, lead, staying, false, convPermission);
   return {
     source,
     presetId: preset.id,
@@ -1432,6 +1705,105 @@ function keptDecision(current: NonNullable<PlanConversation['current']>, source:
 }
 
 /**
+ * Applies valid on-demand library tool attachments from the lead's JSON (`agent.tools` and/or
+ * top-level `attachTools`) onto the planned members, and extracts validated catalog recommendations.
+ */
+function applyPlanToolsAndRecommendations(
+  decision: PlanDecision,
+  raw: Record<string, any>,
+  ctx: PlannerContext,
+  perAgentRequested?: Map<string, string[]>,
+): PlanDecision {
+  const onDemandByName = new Map<string, LibraryItem>();
+  for (const item of ctx.library ?? []) {
+    if (canAttachOnDemandTool(true, Boolean(item.onDemand), true)) {
+      onDemandByName.set(item.name.toLowerCase(), item);
+    }
+  }
+  const kindOf = (name: string): RecommendedToolKind | undefined =>
+    name.startsWith('skill:') ? 'skill' : name.startsWith('mcp:') ? 'mcp' : name.startsWith('relay:') ? 'relay' : undefined;
+  const attachedByTool = new Map<string, { item: LibraryItem; kind: RecommendedToolKind; members: Set<string> }>();
+  const attach = (memberName: string, toolName: string) => {
+    const item = onDemandByName.get(toolName.trim().toLowerCase());
+    const kind = item ? kindOf(item.name) : undefined;
+    if (!item || !kind) return;
+    const agent = decision.agents.find((a) => a.name.toLowerCase() === memberName.trim().toLowerCase());
+    if (!agent) return;
+    agent.tools = { ...(agent.tools ?? {}), [item.key]: true };
+    const rec = attachedByTool.get(item.name) ?? { item, kind, members: new Set<string>() };
+    rec.members.add(agent.name);
+    attachedByTool.set(item.name, rec);
+  };
+
+  if (perAgentRequested) {
+    for (const [memberName, names] of perAgentRequested) {
+      for (const toolName of names) attach(memberName, toolName);
+    }
+  }
+  if (Array.isArray(raw.attachTools)) {
+    for (const entry of raw.attachTools) {
+      if (!entry || typeof entry !== 'object') continue;
+      const toolName = typeof entry.tool === 'string' ? entry.tool : '';
+      const members = Array.isArray(entry.members) ? entry.members.filter((m: unknown): m is string => typeof m === 'string') : [];
+      for (const m of members) attach(m, toolName);
+    }
+  }
+
+  const attachedTools: PlanAttachedTool[] = [...attachedByTool.values()].map(({ item, kind, members }) => ({
+    name: item.name,
+    kind,
+    members: [...members],
+  }));
+
+  const allowedRecs = new Map((ctx.recommendations ?? []).map((r) => [r.id, r]));
+  const recommendedTools: PlanRecommendedTool[] = [];
+  const seenRecs = new Set<string>();
+  if (Array.isArray(raw.recommendedTools) && allowedRecs.size) {
+    for (const entry of raw.recommendedTools) {
+      if (recommendedTools.length >= MAX_PLAN_RECOMMENDATIONS) break;
+      if (!entry || typeof entry !== 'object') continue;
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      if (!id || seenRecs.has(id)) continue;
+      const promptRec = allowedRecs.get(id);
+      const spec = recommendedToolById(id);
+      if (!promptRec || !spec) continue;
+      const reason = String(entry.reason ?? '')
+        .trim()
+        .slice(0, 240);
+      if (!reason) continue;
+      const requestedMembers: string[] = Array.isArray(entry.members)
+        ? entry.members.filter((m: unknown): m is string => typeof m === 'string')
+        : [];
+      const matchedMembers: string[] = [
+        ...new Set(
+          requestedMembers
+            .map((name: string) => decision.agents.find((a) => a.name.toLowerCase() === name.trim().toLowerCase())?.name)
+            .filter((name: string | undefined): name is string => Boolean(name)),
+        ),
+      ];
+      const members: string[] = matchedMembers.length ? matchedMembers : decision.agents[0] ? [decision.agents[0].name] : [];
+      if (!members.length) continue;
+      seenRecs.add(id);
+      recommendedTools.push({
+        id: spec.id,
+        kind: spec.kind,
+        slug: spec.kind === 'relay' ? spec.group : spec.slug,
+        members,
+        reason,
+        auth: promptRec.auth,
+        ...(spec.kind === 'mcp' ? { officialBy: spec.officialBy, url: spec.url } : {}),
+      });
+    }
+  }
+
+  return {
+    ...decision,
+    ...(attachedTools.length ? { attachedTools } : {}),
+    ...(recommendedTools.length ? { recommendedTools } : {}),
+  };
+}
+
+/**
  * Turn the lead's JSON into a team. Throws (with a user-readable message) when it is unusable.
  * `current`: the conversation's team, which the lead may keep.
  */
@@ -1447,8 +1819,8 @@ export function decidePlan(
     .slice(0, 800);
   if (raw.choice === 'keep') {
     if (!current?.agents.length) throw new Error(t().planNoCurrentTeam);
-    if (!current.agents.every((a) => memberAvailable(ctx, a))) throw new Error(t().planCurrentUnavailable);
-    return keptDecision(current, 'kept', reason || t().planKeepFits);
+    if (!current.agents.every((a) => memberAvailable(ctx, a, false, convPermission))) throw new Error(t().planCurrentUnavailable);
+    return applyPlanToolsAndRecommendations(keptDecision(current, 'kept', reason || t().planKeepFits), raw, ctx);
   }
   if (raw.choice === 'template') {
     const id = String(raw.templateId ?? '');
@@ -1456,14 +1828,24 @@ export function decidePlan(
     if (!preset) throw new Error(t().planUnknownTemplate(id));
     // Not offered to the lead (one saved before the limit was lowered), but named all the same.
     if (preset.agents.length > teamLimit(ctx)) throw new Error(t().planTemplateTooBig(preset.name, teamLimit(ctx)));
-    return templateDecision(preset, 'template', reason || t().planTemplateFits(preset.name), ctx, lead, current?.agents, convPermission);
+    return applyPlanToolsAndRecommendations(
+      templateDecision(preset, 'template', reason || t().planTemplateFits(preset.name), ctx, lead, current?.agents, convPermission),
+      raw,
+      ctx,
+    );
   }
   const listed = Array.isArray(raw.agents) ? raw.agents.slice(0, newTeamLimit(ctx)) : [];
+  const perAgentRequested = new Map<string, string[]>();
   const rawAgents = validateAgents(
     listed.map((a: any) => {
       const p = typeof a?.permission === 'string' ? a.permission.trim() : '';
+      const name = String(a?.name ?? '').replace(/\s+/g, '_');
+      if (Array.isArray(a?.tools)) {
+        const list = a.tools.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0);
+        if (list.length) perAgentRequested.set(name, list);
+      }
       return {
-        name: String(a?.name ?? '').replace(/\s+/g, '_'),
+        name,
         provider: String(a?.provider ?? '').toLowerCase(),
         role: String(a?.role ?? ''),
         model: a?.model ? String(a.model) : undefined,
@@ -1479,27 +1861,38 @@ export function decidePlan(
   // A "new" team that is exactly a template is that template: nothing new to save. The lead's
   // reason would describe changes that were not made, so the card says plainly what happened.
   const same = usablePresets(ctx).find((p) => sameTeam(p, settings, agents));
-  if (same) return templateDecision(same, 'template', t().planTemplateFits(same.name), ctx, lead, current?.agents, convPermission);
+  if (same)
+    return applyPlanToolsAndRecommendations(
+      templateDecision(same, 'template', t().planTemplateFits(same.name), ctx, lead, current?.agents, convPermission),
+      raw,
+      ctx,
+      perAgentRequested,
+    );
   const base = raw.choice === 'adapted' ? usablePresets(ctx).find((p) => p.id === String(raw.baseTemplateId ?? '')) : undefined;
   // Pass rawAgents to fromTemplate so an explicit permission equal to convPermission clears the template's
   // stricter cap before clampPlanAgents strips redundant caps equal to convPermission.
   const requested = clampPlanAgents(base ? fromTemplate(rawAgents, base) : agents, convPermission);
-  const fitted = fitAgents(requested, ctx, lead, current?.agents);
-  return {
-    source: base ? 'adapted' : 'custom',
-    ...(base ? { basedOn: { id: base.id, name: base.name } } : {}),
-    name:
-      String(raw.name ?? '')
-        .trim()
-        .slice(0, 80) || agents.map((a) => a.name).join(' · '),
-    description:
-      String(raw.description ?? '')
-        .trim()
-        .slice(0, 200) || undefined,
-    reason: staffingReason(reason, ctx, requested, fitted),
-    settings,
-    agents: fitted,
-  };
+  const fitted = fitAgents(requested, ctx, lead, current?.agents, true, convPermission);
+  return applyPlanToolsAndRecommendations(
+    {
+      source: base ? 'adapted' : 'custom',
+      ...(base ? { basedOn: { id: base.id, name: base.name } } : {}),
+      name:
+        String(raw.name ?? '')
+          .trim()
+          .slice(0, 80) || agents.map((a) => a.name).join(' · '),
+      description:
+        String(raw.description ?? '')
+          .trim()
+          .slice(0, 200) || undefined,
+      reason: staffingReason(reason, ctx, requested, fitted),
+      settings,
+      agents: fitted,
+    },
+    raw,
+    ctx,
+    perAgentRequested,
+  );
 }
 
 /** When planning fails: the current team, or the general-question template when there is none. */
@@ -1508,6 +1901,7 @@ export function fallbackPlan(
   lead: LeadAgentSettings,
   why: string,
   current?: PlanConversation['current'],
+  convPermission?: Permission,
 ): PlanDecision {
   const fallback: NonNullable<TeamPlan['fallback']> = { diagnostic: why };
   if (ctx.staffing) {
@@ -1517,18 +1911,19 @@ export function fallbackPlan(
     if (typeof availability === 'object') fallback.limit = { span: availability.span, resetsAt: availability.resetsAt };
   }
   if (current?.agents.length) {
-    if (current.agents.every((a) => memberAvailable(ctx, a))) return { ...keptDecision(current, 'fallback', ''), fallback };
+    if (current.agents.every((a) => memberAvailable(ctx, a, false, convPermission)))
+      return { ...keptDecision(current, 'fallback', ''), fallback };
     return {
       ...keptDecision(current, 'fallback', t().planAssignmentsAdjusted),
       fallback,
-      agents: fitAgents(current.agents, ctx, lead, undefined, false),
+      agents: fitAgents(clampPlanAgents(current.agents, convPermission), ctx, lead, undefined, false, convPermission),
     };
   }
   // A template within the team limit, else the general one cut to it.
   const usable = usablePresets(ctx);
   const preset =
     usable.find((p) => p.id === FALLBACK_PRESET) ?? usable[0] ?? ctx.presets.find((p) => p.id === FALLBACK_PRESET) ?? ctx.presets[0]!;
-  return { ...templateDecision(preset, 'fallback', '', ctx, lead), fallback };
+  return { ...templateDecision(preset, 'fallback', '', ctx, lead, undefined, convPermission), fallback };
 }
 
 /**
@@ -1625,7 +2020,7 @@ export function fromTemplate(agents: AgentConfig[], template: TeamPreset): Agent
  */
 
 export const REVISER_BRIEFING =
-  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
+  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
   "work together on the user's questions in a group chat. Right now your only job is to change the conversation's team the way the user asks. " +
   "Do not answer the conversation's questions or do the work yourself. Reply with the JSON object you are asked for and nothing else.";
 
@@ -1702,7 +2097,7 @@ export function buildRevisePrompt(
 ): string {
   const history = conv.history?.trim();
   const scheduled = conv.schedule?.text.trim();
-  const guides = roleGuidesForLead(familiesForLead(ctx), settings.permission);
+  const guides = leadRoleGuidesForPrompt(ctx, settings.permission);
   const opening =
     conv.pending === 'schedule' && !conv.schedule
       ? "The user is reviewing the team you designed for the conversation's schedule, which has been deleted since, and asks you to change it. Once the user saves the team, it is the conversation's team."
@@ -1745,15 +2140,17 @@ ${request}
 </request>
 
 Coding agents you can use (only these), with what their members can use:
-${agentsForLead(ctx, Boolean(guides))}
+${agentsForLead(ctx, Boolean(guides), settings.permission)}
 ${libraryForPrompt(ctx)}
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
 The file permission "${settings.permission}" and ${workingDirectories(settings)} are the user's to set; you cannot change them.${
-    settings.permission !== 'read-only'
-      ? ` You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator${settings.permission === 'full' ? ', or "edit" on a member that should stay inside the working directory' : ''}); you can never raise a member above "${settings.permission}".`
-      : ''
+    settings.permission === 'edit'
+      ? ' You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator); you can never raise a member above "edit".'
+      : settings.permission === 'full'
+        ? ' With "full" access, members default to full access: do not add a stricter "permission" cap unless the user explicitly asks to restrict a member; you can never raise a member above "full".'
+        : ''
   }${
     conv.savedCwd && conv.savedCwd !== settings.cwd
       ? ` The user has not saved that working directory yet: you are running in the one saved now, ${conv.savedCwd}.`
@@ -1775,9 +2172,11 @@ How to change the team:
 ${ROLE_RULE('a new or rewritten role', guides)}
 - Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. At most ${memberCount(teamLimit(ctx))}.
 - "model" and "effort": for a member who stays, leave them out to keep what it has, or give "" for its coding agent's default. For a new member, give them (from the lists above) only when its work needs other than its coding agent's default.${
-    settings.permission !== 'read-only'
-      ? `\n- "permission": for a member who stays, leave it out to keep its current cap, give "" or "${settings.permission}" to clear a cap and inherit "${settings.permission}", or give a stricter level (e.g. "read-only") to cap it. For a new member, give it only when it should be capped stricter than "${settings.permission}".`
-      : ''
+    settings.permission === 'edit'
+      ? '\n- "permission": for a member who stays, leave it out to keep its current cap, give "" or "edit" to clear a cap and inherit "edit", or give a stricter level (e.g. "read-only") to cap it. For a new member, give it only when it should be capped stricter than "edit".'
+      : settings.permission === 'full'
+        ? '\n- "permission": for a member who stays, leave it out to keep its current cap, give "" or "full" to clear a cap and inherit "full", or give a stricter level only if the user explicitly asked to restrict it. For a new member, leave it out to inherit "full" unless the user explicitly asked to restrict it.'
+        : ''
   }
 ${STAFFING}
 - When the request cannot be done this way (for example, it asks to change the file permission, or to clear a member's role, which the user does in the editor), return the team as it is and say why in the reason.
@@ -1909,11 +2308,21 @@ export function decideRevision(
   });
   const agents = validateAgents(members, teamLimit(ctx)).map((a) => {
     const same = taken.get(a.id);
-    if (!same || same.provider !== a.provider) return { ...fitAgents([a], ctx, lead)[0]!, id: a.id };
+    if (!same || same.provider !== a.provider) return { ...fitAgents([a], ctx, lead, undefined, true, convPermission)[0]!, id: a.id };
     if ((a.model || undefined) === (same.model || undefined) && (a.effort || undefined) === (same.effort || undefined)) return a;
     // Its CLI and account stay (no remapping, even when signed out: the user chose them); only a model
     // or effort that CLI does not offer is dropped.
-    return { ...fitAgents([a], { ...ctx, available: [], accounts: undefined }, lead)[0]!, id: a.id };
+    return {
+      ...fitAgents(
+        [a],
+        { ...ctx, available: [], accounts: undefined, refusedBelowFullAccess: undefined },
+        lead,
+        undefined,
+        true,
+        convPermission,
+      )[0]!,
+      id: a.id,
+    };
   });
   return { agents, settings, reason };
 }
@@ -1926,7 +2335,7 @@ export function decideRevision(
  */
 
 export const TEMPLATE_BRIEFING =
-  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
+  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
   "work together on the user's questions in a group chat. Right now your only job is to write a team template the way the user asks: a team you, as the lead agent, may later pick for the user's questions. " +
   'Do not do any of the work the team would do. Reply with the JSON object you are asked for and nothing else.';
 
@@ -1944,7 +2353,7 @@ export const TEMPLATE_TEXT_MAX = { name: 100, description: 2000 };
  * coding agent that can run here with no role (`blankAgents()` in the client), which the lead may drop.
  */
 export function buildTemplatePrompt(request: string, draft: TemplateDraft, ctx: PlannerContext, fresh: boolean): string {
-  const guides = roleGuidesForLead(familiesForLead(ctx), 'edit');
+  const guides = leadRoleGuidesForPrompt(ctx, 'edit');
   const now = {
     name: draft.name,
     description: draft.description,
@@ -1967,7 +2376,7 @@ ${request}
 </request>
 
 Coding agents you can use (only these), with what their members can use:
-${agentsForLead(ctx, Boolean(guides))}
+${agentsForLead(ctx, Boolean(guides), 'edit')}
 ${libraryForPrompt(ctx)}
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}

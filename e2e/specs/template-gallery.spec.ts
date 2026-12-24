@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Locator } from '@playwright/test';
 import { test as base, expect } from '../fixtures';
-import { openMoreSettings, openNewChat } from '../support/app';
+import { openTeamTemplates } from '../support/app';
 
 /** A member in a template shown read-only, by its name (others' positions may @mention it). */
 const member = (box: Locator, name: string) =>
@@ -112,11 +112,9 @@ const test = base.extend<{ gallery: Gallery }>({
   },
 });
 
-/** Opens Load a template on the New chat page, picks the gallery's template, and adds it to the user's own. */
+/** Opens Load a template under Settings → Teams, picks the gallery's template, and adds it to the user's own. */
 async function loadFromGallery(page: import('@playwright/test').Page): Promise<void> {
-  await openNewChat(page);
-  await openMoreSettings(page);
-  await page.locator('.template-library > summary').click();
+  await openTeamTemplates(page);
   await page.locator('.preset-card', { hasText: 'Load a template' }).locator('.preset-main').click();
   const dialog = page.getByRole('dialog', { name: 'Load a template' });
   await dialog.locator('.preset-card', { hasText: 'Spec and build' }).locator('.preset-main').click();
@@ -126,9 +124,7 @@ async function loadFromGallery(page: import('@playwright/test').Page): Promise<v
 
 test.describe('the template gallery', () => {
   test('a template from the gallery is read in full, then added as a copy of the user’s own', async ({ page, gallery }) => {
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     await page.locator('.preset-card', { hasText: 'Load a template' }).locator('.preset-main').click();
     const dialog = page.getByRole('dialog', { name: 'Load a template' });
     await expect(dialog.getByRole('link', { name: /Open the template gallery/ })).toHaveAttribute('href', gallery.url);
@@ -162,16 +158,14 @@ test.describe('the template gallery', () => {
     await page.goto(`${relay.base}/#/template/${ID}`);
     const dialog = page.getByRole('dialog', { name: 'Load a template' });
     await expect(dialog.locator('.template-view h3')).toHaveText('Spec and build');
-    // Closing it leaves the page's address as a plain new chat.
+    // Closing it leaves the page's address on Settings → Teams.
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toBeHidden();
-    await expect(page).toHaveURL(/#\/new$/);
+    await expect(page).toHaveURL(/#\/settings\/templates$/);
   });
 
   test('a template file is loaded, and a template of one’s own is shared as one', async ({ page }) => {
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     await page.locator('.preset-card', { hasText: 'Load a template' }).locator('.preset-main').click();
     const dialog = page.getByRole('dialog', { name: 'Load a template' });
     await dialog.getByTestId('template-file').setInputFiles({

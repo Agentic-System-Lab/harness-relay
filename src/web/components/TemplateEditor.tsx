@@ -130,9 +130,35 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
   const stepProblems = step === 0 ? [] : step === 1 ? teamIssues : problems;
   const title = !preset ? t.template.newTitle : builtin ? t.template.builtinTitle(preset.name) : t.template.editTitle(preset.name);
   // Closed with changes, the template is kept as a draft the library offers again; without, a draft it was is gone.
+  const settledRef = useRef(false);
+  const draftState = useRef({ changed, draftKey, preset, name, description, team, moved, step, opened });
+  draftState.current = { changed, draftKey, preset, name, description, team, moved, step, opened };
+  const persistDraft = () => {
+    const s = draftState.current;
+    if (s.changed) {
+      templateDrafts.set({
+        key: s.draftKey,
+        preset: s.preset,
+        name: s.name,
+        description: s.description,
+        team: s.team,
+        moved: s.moved,
+        step: s.step,
+        opened: s.opened,
+      });
+    } else if (templateDrafts.get()?.key === s.draftKey) {
+      templateDrafts.set(undefined);
+    }
+  };
+  useEffect(
+    () => () => {
+      if (!settledRef.current && draftState.current.changed) persistDraft();
+    },
+    [],
+  );
   const close = () => {
-    if (changed) templateDrafts.set({ key: draftKey, preset, name, description, team, moved, step, opened });
-    else if (templateDrafts.get()?.key === draftKey) templateDrafts.set(undefined);
+    settledRef.current = true;
+    persistDraft();
     onClose();
   };
   const dialog = useRef<HTMLDivElement>(null);
@@ -151,6 +177,7 @@ export function TemplateEditor({ preset, resume, providers, catalog, onSaved, on
         agents: team.agents,
         settings,
       });
+      settledRef.current = true;
       if (templateDrafts.get()?.key === draftKey) templateDrafts.set(undefined);
       onSaved(saved);
     } catch (e) {

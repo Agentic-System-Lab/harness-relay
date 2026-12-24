@@ -137,7 +137,7 @@ export function cuaIssueBody(r: CuaRow): string {
   return [
     `Cua ${r.latest} is out; Settings installs ${r.checked} (\`CUA_VERSION\` in \`src/server/computer/release.ts\`), and the copy it installed stays at that version until a Harness Relay with a newer one offers to update it.`,
     '',
-    'No layer of `scripts/cli-check.ts` checks Cua (its computers need a VM or Docker), so this issue is opened as soon as a newer release is out. To move to it:',
+    'The CLI versions workflow probes the new `cua` binary in Layer 2 (`scripts/cli-check.ts tool cua`, checking `--version`, `--help`, `sb`, and `mcp` flags without a VM) and posts the probe report here, while VM/Docker end-to-end tests stay manual. To move to it:',
     '',
     `1. Read Cua's release notes since ${r.checked} (the \`cua-sdk-v*\` releases of https://github.com/trycua/cua/releases) for what the computer tools use: \`cua mcp\`'s tools, the \`sb\` commands, the images and the Linux runtimes; raise \`CUA_MIN_VERSION\` when they come to need the new version.`,
     `2. In \`src/server/computer/release.ts\`, set \`CUA_VERSION\` to \`${r.latest}\`, and the sizes and checksums to the release's, checked against its \`checksums.txt\` (https://github.com/trycua/cua/releases/download/cua-sdk-v${r.latest}/checksums.txt).${r.archives ? " Cua's manifest lists them as:" : " Cua's manifest did not list all six archives: take them from the release."}`,

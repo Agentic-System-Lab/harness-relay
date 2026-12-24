@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PROVIDER_LABEL, type CliInstallView, type Provider, type ProviderStatus } from '../../shared/types';
+import { providerLabel, type CliInstallView, type Provider, type ProviderStatus } from '../../shared/types';
 import { api, requestGitInstall } from '../api';
 import { cliInstallShown, logTail } from '../clis';
 import { useT } from '../i18n';
@@ -27,7 +27,7 @@ export function CliInstall({
 }) {
   const t = useT();
   const i = t.settings.cliInstall;
-  const label = PROVIDER_LABEL[provider];
+  const label = providerLabel(provider);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean }>({ text: '' });
   const shown = cliInstallShown(status, view);

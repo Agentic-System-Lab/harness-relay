@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { hashFor, sectionId } from '../route';
 import { filesGistUrl, ghProblem, shareScope } from '../share';
+import { ExternalIcon } from './icons';
 import { GhHelp } from './GhHelp';
 import { SectionTitle } from './SectionTitle';
 import { Loading } from './Loading';
@@ -108,14 +109,20 @@ export function SharesCard() {
                   {s.unfinished ? (
                     s.gistUrl ? (
                       <a className="share-row-title" href={s.gistUrl} target="_blank" rel="noreferrer" title={s.gistUrl}>
-                        {s.title}
+                        <span className="share-row-title-text">{s.title}</span>
+                        <span className="inline-link-icon" aria-hidden="true">
+                          <ExternalIcon size={13} />
+                        </span>
                       </a>
                     ) : (
                       <span className="share-row-title">{s.title}</span>
                     )
                   ) : (
                     <a className="share-row-title" href={s.url} target="_blank" rel="noreferrer" title={s.url}>
-                      {s.title}
+                      <span className="share-row-title-text">{s.title}</span>
+                      <span className="inline-link-icon" aria-hidden="true">
+                        <ExternalIcon size={13} />
+                      </span>
                     </a>
                   )}
                   {s.unfinished && <span className="small warn-text">{l.unfinished}</span>}

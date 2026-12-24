@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import {
   API_BACKENDS,
+  OPEN_ENDPOINT_EFFORTS,
   backendModelId,
   type ApiBackend,
   type ModelOption,
@@ -22,11 +23,12 @@ import type { NativeProbe } from '../native';
 import { converse, runProcess, runShellScript } from '../process';
 import { RpcError, type JsonRpcConnection } from './acp';
 import { acpBriefing, acpRunner, type AcpAgentSpec, type AcpCallInfo, type AcpToolCall } from './acpTurn';
+import { extractContentMedia, extractMediaPathFromRawOutput } from './media';
 import { openAgentHome, type OpenAgentDefinition, type OpenCatalog, type OpenRunContext, type OpenSandboxNeeds } from './open';
 import { AgentRunError, webSearchDetail, type McpServerSpec, type RunOptions, type RunResult } from './types';
 
 /*
- * Cline: `cline` (npm `cline`) over ACP, `cline --acp`, checked with 3.0.76 (its source at the tag
+ * Cline: `cline` (npm `cline`) over ACP, `cline --acp`, checked with 3.0.77 (its source at the tag
  * `cli-v3.0.76`, and the real CLI with isolated homes). The `cline` on PATH is a small Node launcher
  * that starts the Bun-compiled CLI next to it. See docs/open-agents.md, "Cline".
  *
@@ -133,6 +135,7 @@ export const CLINE_EMPTY_ENV = [
   'CLINE_MARKETPLACE_CATALOG_URL',
   'CLINE_USER_ID',
   'CLINE_LOG_PATH',
+  'CLINE_TRUST_WORKSPACE',
 ];
 
 /**
@@ -217,12 +220,14 @@ export function clineApiKey(run: BackendRun): string {
 }
 
 /** The reasoning effort a run gives Cline as `--thinking`; undefined: none, so thinking is off. */
-export const clineEffort = (o: Pick<RunOptions, 'effort'>): string | undefined =>
-  o.effort && CLINE_EFFORTS.includes(o.effort) ? o.effort : undefined;
+export const clineEffort = (o: Pick<RunOptions, 'effort'>, endpoint = false): string | undefined => {
+  const allowed: readonly string[] = endpoint ? OPEN_ENDPOINT_EFFORTS.cline : CLINE_EFFORTS;
+  return o.effort && allowed.includes(o.effort) ? o.effort : undefined;
+};
 
 /** Its arguments: ACP, always-approve with full access, the reasoning effort as `--thinking`. */
-export function clineArgs(o: Pick<RunOptions, 'permission' | 'effort'>): string[] {
-  const effort = clineEffort(o);
+export function clineArgs(o: Pick<RunOptions, 'permission' | 'effort'>, endpoint = false): string[] {
+  const effort = clineEffort(o, endpoint);
   return ['--acp', ...(o.permission === 'full' ? ['--auto-approve', 'true'] : []), ...(effort ? ['--thinking', effort] : [])];
 }
 
@@ -482,7 +487,30 @@ export function clineUpdate(update: Record<string, any>): Record<string, any> {
   }
   if ('rawOutput' in update && (update.status === 'completed' || update.status === 'failed')) {
     const res = clineOutput(update.rawOutput);
-    if (res.text) out.content = [{ type: 'content', content: { type: 'text', text: res.text } }];
+    const mediaBlocks = res.failed
+      ? []
+      : [
+          ...extractContentMedia(update.content),
+          ...extractContentMedia(
+            update.rawOutput && typeof update.rawOutput === 'object' && !Array.isArray(update.rawOutput)
+              ? (update.rawOutput as Record<string, unknown>).content
+              : undefined,
+          ),
+        ].map((m) => ({
+          type: 'content',
+          content: {
+            type: m.kind,
+            ...(m.data ? { data: m.data } : {}),
+            ...(m.mimeType ? { mimeType: m.mimeType } : {}),
+            ...(m.alt ? { alt: m.alt } : {}),
+          },
+        }));
+    const blocks = [...(res.text ? [{ type: 'content', content: { type: 'text', text: res.text } }] : []), ...mediaBlocks];
+    if (blocks.length) out.content = blocks;
+    if (!res.failed && !mediaBlocks.length) {
+      const saved = extractMediaPathFromRawOutput(update.rawOutput);
+      if (saved) out.rawOutput = { path: saved.path };
+    }
     if (res.failed) out.status = 'failed';
     // A provider's web search says what it looked for only with its result.
     if (res.detail) out.rawInput = { ...out.rawInput, query: res.detail };
@@ -628,7 +656,7 @@ export function wrapClineConnection(conn: JsonRpcConnection, sessionId: string, 
       result = await request(method, params);
     } catch (err) {
       if (signal.aborted || err instanceof AgentRunError) throw err;
-      throw clineError(err, ctx.run, clineEffort(ctx.o));
+      throw clineError(err, ctx.run, clineEffort(ctx.o, ctx.run.kind === 'endpoint'));
     }
     let after = readClineUsage(file);
     for (let waited = 0; sameUsage(after, before) && waited < waitMs && !signal.aborted; waited += 100) {
@@ -645,7 +673,7 @@ export function wrapClineConnection(conn: JsonRpcConnection, sessionId: string, 
 export const clineAcp: AcpAgentSpec = {
   provider: 'cline',
   implemented: true,
-  args: (ctx) => clineArgs(ctx.o),
+  args: (ctx) => clineArgs(ctx.o, ctx.run.kind === 'endpoint'),
   // Bun reads the `.env`, `.env.local`, `.env.<NODE_ENV>…` and `bunfig.toml` (its `preload` runs code)
   // of the folder it starts in: Cline starts in the run's own temp folder; the session is the project.
   processCwd: (ctx) => ctx.tmpDir,
@@ -892,6 +920,10 @@ export async function clineNative(
           cwd: dir,
           env: {
             ...probeEnv,
+            // Since Cline 3.0.77, non-interactive `cline config <kind> --json` exits 1 in untrusted
+            // folders unless `CLINE_TRUST_WORKSPACE=1`; this probe only lists config files (no hooks
+            // or plugins execute). Agent runs clear `CLINE_TRUST_WORKSPACE` via `CLINE_EMPTY_ENV`.
+            CLINE_TRUST_WORKSPACE: '1',
             HARNESS_RELAY_CLINE: bin,
             HARNESS_RELAY_CLINE_KIND: kind,
             HARNESS_RELAY_CLINE_OUT: out,

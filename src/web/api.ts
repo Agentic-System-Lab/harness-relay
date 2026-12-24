@@ -6,6 +6,8 @@ import type {
   PublishRequest,
   PublishSettingsView,
   RenderRegion,
+  SaveRecommendedCommandRequest,
+  SaveRecommendedCommandResult,
 } from '../shared/types';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
@@ -24,7 +26,13 @@ import type {
   BudgetLimit,
   BudgetStatus,
   BudgetUsage,
+  CustomAcpCreateRequest,
+  CustomAcpHarnessView,
+  CustomAcpProbeRequest,
+  CustomAcpProbeResponse,
+  CustomAcpUpdateRequest,
   ModelBackendsView,
+  OllamaStatusView,
   DecisionPresetId,
   DecisionSetupStatus,
   LabSettings,
@@ -49,6 +57,7 @@ import type {
   CheckOutcome,
   Permission,
   PermissionLevel,
+  ProjectBriefDraft,
   ProjectStart,
   TaskReview,
   Conversation,
@@ -93,6 +102,12 @@ import type {
   Provider,
   ProviderAccountUpdate,
   ProviderModels,
+  RecommendationApplyRequest,
+  RecommendationApplyResult,
+  RecommendationDisableRequest,
+  RecommendationsView,
+  SkillContentUpdateResult,
+  SkillPreview,
   ProviderSettingsUpdate,
   ProviderStatus,
   PushStatus,
@@ -213,9 +228,11 @@ export class ApiError extends Error {
 /** The id the Files panel shows a project's folder under, on its board: its reads go to the project's routes. */
 export const projectFilesId = (groupId: string): string => `project:${groupId}`;
 
-/** Where the Files panel's reads go: a conversation's, or (`projectFilesId()`) a project's board's. */
+/** Where the Files and App Preview routes go: a conversation's, or (`projectFilesId()`) a project's board's. */
 function filesBase(id: string): string {
-  return id.startsWith('project:') ? `/api/groups/${encodeURIComponent(id.slice('project:'.length))}` : `/api/conversations/${id}`;
+  return id.startsWith('project:')
+    ? `/api/groups/${encodeURIComponent(id.slice('project:'.length))}`
+    : `/api/conversations/${encodeURIComponent(id)}`;
 }
 
 export async function orCreateCwd<T>(call: (createCwd: boolean) => Promise<T>, ask: (missing: string) => boolean): Promise<T> {
@@ -494,6 +511,8 @@ export const api = {
     groupId?: string;
     /** In a project: the project's tasks it depends on. */
     dependsOn?: string[];
+    /** Hold the text-only first message until selected dependencies finish (`task_openings`). */
+    waitForDepends?: boolean;
     /** Skills picked with `/` for the first message, each for a CLI (`newChatSkills()`'s menu). */
     skills?: SkillRequest[];
     /** Optional soft spending limit for this conversation. */
@@ -532,6 +551,8 @@ export const api = {
   approveTask: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/task-review`, {}),
   /** Start a task that waits for the tasks it depends on, now. */
   openTaskNow: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/task-opening`, {}),
+  /** Discard a task's held opening message without sending it. */
+  discardTaskOpening: (id: string) => request<{ ok: true }>('DELETE', `/api/conversations/${encodeURIComponent(id)}/task-opening`),
   /** Pin it to the top of the sidebar, or unpin it. */
   pinConversation: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/conversations/${id}/pin`, { pinned }),
   /** Set the conversation's schedule (it replaces the one there was). */
@@ -592,7 +613,14 @@ export const api = {
     createRoot = false,
     attachments?: AttachmentUpload[],
     permission?: PermissionLevel,
-    more: { review?: TaskReview; start?: ProjectStart; budget?: BudgetLimit | null } = {},
+    more: {
+      leadReview?: boolean;
+      review?: TaskReview;
+      start?: ProjectStart;
+      budget?: BudgetLimit | null;
+      brief?: string;
+      skipAdjustmentReview?: boolean;
+    } = {},
   ) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
@@ -600,9 +628,12 @@ export const api = {
       ...(attachments?.length ? { attachments } : {}),
       ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
       ...(permission !== undefined ? { permission } : {}),
+      ...(more.leadReview !== undefined ? { leadReview: more.leadReview } : {}),
       ...(more.review !== undefined ? { review: more.review } : {}),
       ...(more.start !== undefined ? { start: more.start } : {}),
       ...(more.budget !== undefined ? { budget: more.budget } : {}),
+      ...(more.brief !== undefined ? { brief: more.brief } : {}),
+      ...(more.skipAdjustmentReview ? { skipAdjustmentReview: true } : {}),
     }),
   taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
   goalAttachment: async (id: string, fileId: string): Promise<Blob> => {
@@ -617,6 +648,14 @@ export const api = {
   /** The lead agent plans the project's chats, in the background: for the user's review, or started at once (`auto`). */
   planProject: (id: string, mode: 'review' | 'auto', ask?: string) =>
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan`, { mode, ...(ask ? { request: ask } : {}) }),
+  /** Reads the saved lossless requirements brief (`project-brief.md`) for a project, when present. */
+  projectBrief: (id: string) => request<{ brief: string }>('GET', `/api/groups/${encodeURIComponent(id)}/task/brief`),
+  /** Starts a read-only 1-on-1 requirements-clarification chat with the lead member inside the project. */
+  startProjectClarification: (id: string, fromPlan = false) =>
+    request<{ conversationId: string }>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify`, fromPlan ? { fromPlan: true } : {}),
+  /** Read-only synthesis of a clarification chat into a draft project goal and lossless Markdown brief for user review. */
+  synthesizeProjectBrief: (id: string, conversationId: string, signal?: AbortSignal) =>
+    request<ProjectBriefDraft>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify/synthesize`, { conversationId }, signal),
   /** Starts the plan's chats the user kept, then sets the plan aside. */
   startProjectPlan: (id: string, threads: PlannedThread[], version?: string) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan/start`, { threads, version }),
@@ -641,6 +680,25 @@ export const api = {
     }),
   applyProjectAdjustments: (id: string, version: string, ids: string[]) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments/apply`, { version, ids }),
+  /** Edits one proposed project adjustment (`add`, `purpose`, `message`, `goal`, or `brief`) on the `version` the page shows. */
+  editProjectAdjustment: (
+    id: string,
+    itemId: string,
+    version: string,
+    edit: {
+      title?: string;
+      purpose?: string;
+      message?: string;
+      goal?: string;
+      brief?: string;
+      dependsOn?: string[];
+      renameMentions?: boolean;
+    },
+  ) =>
+    request<TaskBoard>('PUT', `/api/groups/${encodeURIComponent(id)}/task/adjustments/${encodeURIComponent(itemId)}`, {
+      version,
+      ...edit,
+    }),
   discardProjectAdjustments: (id: string, version: string) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/adjustments?version=${encodeURIComponent(version)}`),
   addTaskCard: (id: string, card: { title: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) =>
@@ -702,6 +760,9 @@ export const api = {
   attachmentUrl: (convId: string, attachmentId: string) => `/api/conversations/${convId}/attachments/${attachmentId}`,
   /** Serves the images, videos and audio a message embeds or plays; add `?path=`. */
   mediaBase: (convId: string, messageId: string) => `/api/conversations/${convId}/messages/${messageId}/media`,
+  /** Serves the images, videos and audio a private side follow-up reply embeds or plays; add `?path=`. */
+  sideFollowUpMediaBase: (convId: string, threadId: string, sideMessageId: string) =>
+    `/api/conversations/${encodeURIComponent(convId)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}/media`,
   /** Downloads the files a message links to; add `?path=`. */
   downloadBase: (convId: string, messageId: string) => `/api/conversations/${convId}/messages/${messageId}/download`,
   resend: (id: string, messageId: string, text: string) =>
@@ -733,6 +794,13 @@ export const api = {
     request<{ ok: true; stopped: boolean }>(
       'POST',
       `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/stop`,
+    ),
+  /** Edit a private side follow-up user question and resend from there (dropping later messages in that thread). */
+  resendSideFollowUp: (id: string, threadId: string, sideMessageId: string, text: string) =>
+    request<{ ok: true; threadId: string; userMessageId: string; agentMessageId: string }>(
+      'PUT',
+      `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}`,
+      { text },
     ),
   /** A new conversation with the messages up to and including this agent reply; returns it. */
   branchPoint: (id: string, messageId?: string) =>
@@ -932,8 +1000,20 @@ export const api = {
   /** Send or discard what an agent asked to send (an outbox item); only Send sends it. */
   answerOutbox: (id: string, itemId: string, action: 'send' | 'discard') =>
     request<OutboxItem>('POST', `/api/conversations/${id}/outbox/${itemId}`, { action }),
-  confirmPlan: (id: string, messageId: string) =>
-    request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/confirm-plan`),
+  confirmPlan: (id: string, messageId: string, applyRecommendations?: string[]) =>
+    request<{ ok: true }>(
+      'POST',
+      `/api/conversations/${id}/messages/${messageId}/confirm-plan`,
+      applyRecommendations?.length ? { applyRecommendations } : undefined,
+    ),
+  applyPlanRecommendations: (id: string, messageId: string, itemIds: string[]) =>
+    request<{ applied: string[]; needsSignIn: string[]; needsConnection: string[] }>(
+      'POST',
+      `/api/conversations/${id}/messages/${messageId}/recommendations/apply`,
+      { itemIds },
+    ),
+  dismissPlanRecommendation: (id: string, messageId: string, itemId: string, disable = false) =>
+    request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/recommendations/dismiss`, { itemId, disable }),
   declinePlan: (id: string, messageId: string) =>
     request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/decline-plan`),
   /** Lead review on or off (at any time); returns whether it is on now. */
@@ -1009,6 +1089,33 @@ export const api = {
   // Tool library
   tools: () => request<ToolLibraryView>('GET', '/api/tools'),
   updateTools: (b: ToolLibraryUpdate) => request<ToolLibraryView>('PUT', '/api/tools', b),
+  toolRecommendations: () => request<RecommendationsView>('GET', '/api/tools/recommendations'),
+  applyRecommendations: (b: RecommendationApplyRequest) =>
+    request<RecommendationApplyResult>('POST', '/api/tools/recommendations/apply', b),
+  disableRecommendation: (b: RecommendationDisableRequest) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/disable', b),
+  removeRecommendation: (itemId: string) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/remove', { itemId }),
+  removeRecommendations: (itemIds: string[]) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/remove', { itemIds }),
+  previewRecommendedSkill: (itemId: string) =>
+    request<SkillPreview>('GET', `/api/tools/recommendations/preview?itemId=${encodeURIComponent(itemId)}`),
+  previewLibrarySkill: (path: string) => request<SkillPreview>('GET', `/api/tools/skills/preview?path=${encodeURIComponent(path)}`),
+  updateLibrarySkillContent: (path: string, content: string) =>
+    request<SkillContentUpdateResult>('PUT', '/api/tools/skills/content', { path, content }),
+  resetLibrarySkillContent: (path: string) => request<SkillContentUpdateResult>('POST', '/api/tools/skills/reset', { path }),
+  saveRecommendedCommand: (b: SaveRecommendedCommandRequest) =>
+    request<SaveRecommendedCommandResult>('POST', '/api/tools/recommendations/command', b),
+  installRecommendedCli: (itemId: string) =>
+    request<{ installed: { installed: true; managed: true; version: string }; recommendations: RecommendationsView }>(
+      'POST',
+      '/api/tools/recommendations/cli/install',
+      { itemId },
+    ),
+  removeRecommendedCli: (itemId: string) =>
+    request<{ removed: { removed: true }; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/cli/remove', {
+      itemId,
+    }),
   // Long-term memory: each change answers with the whole view.
   memory: () => request<MemoryView>('GET', '/api/memory'),
   memorySettings: (s: Partial<MemorySettings>) => request<MemoryView>('PUT', '/api/memory/settings', s),
@@ -1068,12 +1175,7 @@ export const api = {
     request<{ path: string; skills: SkillCandidate[] }>('GET', `/api/tools/skills/scan?path=${encodeURIComponent(path)}`),
 
   appPreviewTarget: (id: string, target: AppPreviewRequest, signal?: AbortSignal) =>
-    request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string }>(
-      'POST',
-      `/api/conversations/${encodeURIComponent(id)}/preview/target`,
-      target,
-      signal,
-    ),
+    request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string }>('POST', `${filesBase(id)}/preview/target`, target, signal),
   /** The app a finished turn made, from the files it added or changed (404: none that runs). */
   appPreviewChanged: (id: string, messageId: string, signal?: AbortSignal) =>
     request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string; shown: string }>(
@@ -1084,15 +1186,15 @@ export const api = {
     ),
   /** A single-use address that opens a running preview's page in a tab of its own. */
   appPreviewTab: (id: string, session: string) =>
-    request<{ url: string }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/tab`, {}),
+    request<{ url: string }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/tab`, {}),
   startAppPreview: (id: string, target: AppPreviewRequest, signal: AbortSignal) =>
-    request<AppPreviewSession>('POST', `/api/conversations/${encodeURIComponent(id)}/preview`, target, signal),
+    request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal),
   /**
    * A container preview's terminal, as the server streams it (SSE). Read with fetch, not EventSource,
    * so that the key goes in its header like every other request's.
    */
   appPreviewTerminal: async (id: string, session: string, signal: AbortSignal): Promise<Response> => {
-    const res = await fetch(`/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/terminal`, {
+    const res = await fetch(`${filesBase(id)}/preview/${encodeURIComponent(session)}/terminal`, {
       headers: headers(false, readKey()),
       signal,
     });
@@ -1104,17 +1206,13 @@ export const api = {
   },
   /** Keystrokes for a container preview's terminal, or its new size. */
   appPreviewTerminalSend: (id: string, session: string, body: { input?: string; cols?: number; rows?: number }) =>
-    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/terminal`, body),
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/terminal`, body),
   /** Runs a container preview's app again: with its own command, or with the command line given. */
   appPreviewRun: (id: string, session: string, command?: string) =>
-    request<{ ok: true }>(
-      'POST',
-      `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/run`,
-      command === undefined ? {} : { command },
-    ),
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/run`, command === undefined ? {} : { command }),
   /** Reports a preview iframe runtime/console error so read-only agent preview observation can inspect it. */
   appPreviewConsoleError: (id: string, session: string, message: string) =>
-    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/console`, {
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/console`, {
       message,
     }),
   /** What publishing a running preview would do (Render, Neon), for the dialog. */
@@ -1137,13 +1235,7 @@ export const api = {
       `/api/publish/apps/${encodeURIComponent(appId)}${forget ? '?forget=1' : database ? '?database=1' : ''}`,
     ),
   stopAppPreview: (id: string, session: string) =>
-    request<{ ok: true }>(
-      'DELETE',
-      `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}`,
-      undefined,
-      undefined,
-      { keepalive: true },
-    ),
+    request<{ ok: true }>('DELETE', `${filesBase(id)}/preview/${encodeURIComponent(session)}`, undefined, undefined, { keepalive: true }),
 
   // Files of a conversation's working directory (root: 'cwd' or an agent id)
   listFiles: (id: string, root: string, path: string) => request<FileListing>('GET', `${filesBase(id)}/files?${fileQuery(root, path)}`),
@@ -1185,10 +1277,10 @@ export const api = {
       '/api/labs/decision/test',
       decision ? { decision } : {},
     ),
-  // Settings → Advanced → Tool library → Background jobs
+  // Settings → Tools → Tool library → Background jobs
   jobsSettings: () => request<JobsSettingsView>('GET', '/api/jobs/settings'),
   updateJobsSettings: (on: boolean) => request<JobsSettingsView>('PUT', '/api/jobs/settings', { on }),
-  // Settings → Advanced → Tool library → Interactive replies (Generative UI)
+  // Settings → Tools → Tool library → Interactive replies (Generative UI)
   generativeUiSettings: () => request<GenerativeUiSettingsView>('GET', '/api/generative-ui/settings'),
   updateGenerativeUiSettings: (on: boolean) => request<GenerativeUiSettingsView>('PUT', '/api/generative-ui/settings', { on }),
   answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>) =>
@@ -1205,6 +1297,21 @@ export const api = {
     request<ModelBackendsView>('PUT', `/api/backends/endpoints/${encodeURIComponent(id)}`, { ...b, verifyModels: true }),
   deleteEndpoint: (id: string) => request<ModelBackendsView>('DELETE', `/api/backends/endpoints/${encodeURIComponent(id)}`),
   forgetDeletedEndpoint: (id: string) => request<ModelBackendsView>('DELETE', `/api/backends/deleted-endpoints/${encodeURIComponent(id)}`),
+  ollamaStatus: () => request<OllamaStatusView>('GET', '/api/backends/ollama'),
+  installOllama: () => request<OllamaStatusView>('POST', '/api/backends/ollama/install', {}),
+  uninstallOllama: () => request<{ ollama: OllamaStatusView; backends: ModelBackendsView }>('DELETE', '/api/backends/ollama/install', {}),
+  connectOllamaModel: (model: string) => request<OllamaStatusView>('POST', '/api/backends/ollama/models', { model }),
+  disconnectOllamaModel: (model: string) =>
+    request<{ ollama: OllamaStatusView; backends: ModelBackendsView }>('DELETE', '/api/backends/ollama/models', { model }),
+  cancelOllama: () => request<OllamaStatusView>('POST', '/api/backends/ollama/cancel', {}),
+  // Settings → Members → Custom ACP harnesses
+  customAcpList: () => request<{ harnesses: CustomAcpHarnessView[] }>('GET', '/api/custom-acp'),
+  customAcpProbe: (b: CustomAcpProbeRequest) => request<CustomAcpProbeResponse>('POST', '/api/custom-acp/probe', b),
+  customAcpCreate: (b: CustomAcpCreateRequest) =>
+    request<{ harness: CustomAcpHarnessView; harnesses: CustomAcpHarnessView[] }>('POST', '/api/custom-acp', b),
+  customAcpUpdate: (id: string, b: CustomAcpUpdateRequest) =>
+    request<{ harness: CustomAcpHarnessView; harnesses: CustomAcpHarnessView[] }>('PUT', `/api/custom-acp/${encodeURIComponent(id)}`, b),
+  customAcpDelete: (id: string) => request<{ harnesses: CustomAcpHarnessView[] }>('DELETE', `/api/custom-acp/${encodeURIComponent(id)}`),
   // The options as booleans: the server merges the patch into the default, so `false` turns one off.
   updateCheckDefaults: (patch: Omit<CheckList, 'fromDefault' | 'previewApp' | 'autoFix'> & { previewApp?: boolean; autoFix?: boolean }) =>
     request<CheckList>('PATCH', '/api/settings/checks-default', patch),
@@ -1309,6 +1416,7 @@ export const api = {
   sandboxSetup: () => request<SandboxSetupView>('GET', '/api/sandbox-setup'),
   installSandboxSetup: () => request<SandboxSetupView>('POST', '/api/sandbox-setup/install'),
   cancelSandboxSetup: () => request<SandboxSetupView>('DELETE', '/api/sandbox-setup/install'),
+  setupWsl: (migrateData: boolean) => request<SandboxSetupView>('POST', '/api/sandbox-setup/wsl', { migrateData }),
   // voice input
   voice: () => request<VoiceStatus>('GET', '/api/voice'),
   updateVoice: (b: VoiceSettingsUpdate) => request<VoiceStatus>('PUT', '/api/voice/settings', b),

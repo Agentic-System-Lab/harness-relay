@@ -47,6 +47,9 @@ export function formatBudgetBadge(status: BudgetStatus): string {
   if (status.limit.maxTokens !== undefined) {
     parts.push(`${compactTokens(status.usage.totalTokens)}/${compactTokens(status.limit.maxTokens)} tok`);
   }
+  if (status.limit.maxUnmeteredTurns !== undefined && (status.exceeded?.metric === 'unmeteredTurns' || parts.length === 0)) {
+    parts.push(`${status.usage.unmeteredReplies ?? 0}/${status.limit.maxUnmeteredTurns} turns`);
+  }
   return parts.join(' · ');
 }
 

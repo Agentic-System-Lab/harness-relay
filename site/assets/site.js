@@ -23,7 +23,7 @@ for (const link of document.querySelectorAll('[data-lang]')) {
   link.addEventListener('click', () => store('harness-relay.lang', link.dataset.lang));
 }
 
-// The header's narrow-screen disclosure also works without JavaScript.
+// The header's navigation disclosure also works without JavaScript.
 const explore = document.querySelector('.explore');
 if (explore) {
   document.addEventListener('click', (event) => {
@@ -47,6 +47,18 @@ if (header) {
   const onScroll = () => header.classList.toggle('is-scrolled', window.scrollY > 8);
   onScroll();
   window.addEventListener('scroll', onScroll, { passive: true });
+}
+
+// ---------- Use cases: show the first 6 on desktop until expanded ----------
+
+const casesGrid = document.querySelector('[data-cases]');
+const casesToggle = document.querySelector('[data-cases-toggle]');
+if (casesGrid && casesToggle) {
+  casesToggle.addEventListener('click', () => {
+    const expanded = casesGrid.classList.toggle('is-expanded');
+    casesToggle.setAttribute('aria-expanded', String(expanded));
+    casesToggle.textContent = expanded ? casesToggle.dataset.less : casesToggle.dataset.more;
+  });
 }
 
 // ---------- Copy buttons ----------
@@ -536,20 +548,209 @@ function initTabbedDiagrams({ sectionId, tabSelector, panelSelector, svgSelector
 }
 
 initTabbedDiagrams({
-  sectionId: 'modes',
-  tabSelector: '.modes-tabs [role="tab"]',
-  panelSelector: '.mode-panel',
-  svgSelector: '.mode-svg',
-  threshold: 0.2,
-});
-
-initTabbedDiagrams({
   sectionId: 'more',
   tabSelector: '.more-tabs [role="tab"]',
   panelSelector: '.more-panel',
   svgSelector: '.structure-svg',
   threshold: 0.08,
 });
+
+// ---------- Recommended scenario kits: switch workflows and toggle on-demand preview ----------
+
+const kitsStage = document.querySelector('[data-kits]');
+if (kitsStage) {
+  const tabs = [...kitsStage.querySelectorAll('[data-kit-tab]')];
+  const panels = [...kitsStage.querySelectorAll('[data-kit-panel]')];
+  const updateListEdges = (list) => {
+    if (!list) return;
+    const scrolls = list.scrollHeight > list.clientHeight + 1;
+    list.classList.toggle('more-above', scrolls && list.scrollTop > 1);
+    list.classList.toggle('more-below', scrolls && list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  };
+  for (const panel of panels) {
+    const list = panel.querySelector('.kit-items');
+    if (!list) continue;
+    list.addEventListener('scroll', () => updateListEdges(list), { passive: true });
+    if ('ResizeObserver' in window) new ResizeObserver(() => updateListEdges(list)).observe(list);
+    updateListEdges(list);
+  }
+  if (tabs.length && tabs.length === panels.length) {
+    const rail = kitsStage.querySelector('.kits-rail');
+    const picker = document.createElement('div');
+    picker.className = 'kit-picker';
+    const label = document.createElement('span');
+    label.className = 'kit-picker-label';
+    label.id = 'kit-picker-label';
+    label.textContent = rail?.getAttribute('aria-label') || '';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'kit-picker-btn';
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', 'kit-picker-list');
+    const current = document.createElement('span');
+    current.className = 'kit-picker-current';
+    current.id = 'kit-picker-value';
+    const currentName = document.createElement('span');
+    currentName.className = 'kit-picker-name';
+    const currentCount = document.createElement('span');
+    currentCount.className = 'kit-tab-count';
+    current.append(currentName, currentCount);
+    button.append(current);
+    button.setAttribute('aria-labelledby', 'kit-picker-label kit-picker-value');
+    const list = document.createElement('ul');
+    list.id = 'kit-picker-list';
+    list.className = 'kit-picker-list';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-labelledby', 'kit-picker-label');
+    list.hidden = true;
+    const options = tabs.map((tab) => {
+      const option = document.createElement('li');
+      option.setAttribute('role', 'option');
+      option.id = `kit-option-${tab.dataset.kitTab}`;
+      const name = document.createElement('span');
+      name.className = 'kit-picker-name';
+      name.textContent = tab.querySelector('.kit-tab-name')?.textContent ?? '';
+      const count = document.createElement('span');
+      count.className = 'kit-tab-count';
+      count.textContent = tab.querySelector('.kit-tab-count')?.textContent ?? '';
+      option.append(name, count);
+      return option;
+    });
+    list.append(...options);
+    picker.append(label, button, list);
+    rail?.before(picker);
+
+    const narrow = window.matchMedia('(max-width: 920px)');
+    const placeList = () => {
+      if (list.hidden) {
+        list.style.maxHeight = '';
+        return;
+      }
+      const room = Math.floor(window.innerHeight - button.getBoundingClientRect().bottom - 12);
+      list.style.maxHeight = `${Math.max(120, Math.min(room, 520))}px`;
+    };
+    const setOpen = (open) => {
+      picker.classList.toggle('is-open', open);
+      button.setAttribute('aria-expanded', String(open));
+      list.hidden = !open;
+      if (open) {
+        placeList();
+        const want = Math.min(520, list.scrollHeight);
+        const header = document.querySelector('.site-header')?.getBoundingClientRect().height ?? 64;
+        const btnBox = button.getBoundingClientRect();
+        const room = window.innerHeight - btnBox.bottom - 12;
+        if (room + 4 < want) {
+          const delta = Math.min(want - room, Math.max(0, btnBox.top - header - 8));
+          // Instant: the page's smooth scrolling would finish after the menu height is chosen.
+          if (delta > 0) window.scrollBy({ top: delta, behavior: 'instant' });
+        }
+      }
+      placeList();
+      if (!open) return;
+      const selected = options.find((option) => option.getAttribute('aria-selected') === 'true');
+      if (!selected) return;
+      const top = selected.offsetTop;
+      const bottom = top + selected.offsetHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    };
+    const syncPicker = (index) => {
+      currentName.textContent = options[index].querySelector('.kit-picker-name').textContent;
+      currentCount.textContent = options[index].querySelector('.kit-tab-count').textContent;
+      options.forEach((option, i) => option.setAttribute('aria-selected', String(i === index)));
+      button.setAttribute('aria-activedescendant', options[index].id);
+    };
+
+    const selectKit = (index, focus) => {
+      tabs.forEach((tab, i) => {
+        const on = i === index;
+        tab.setAttribute('aria-selected', String(on));
+        tab.tabIndex = on ? 0 : -1;
+        panels[i].classList.toggle('is-active', on);
+      });
+      syncPicker(index);
+      const activeList = panels[index].querySelector('.kit-items');
+      if (activeList) {
+        activeList.scrollTop = 0;
+        requestAnimationFrame(() => updateListEdges(activeList));
+      }
+      if (focus) tabs[index].focus();
+    };
+
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => selectKit(i, false));
+      tab.addEventListener('keydown', (e) => {
+        const keys = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: 'first', End: 'last' };
+        if (!(e.key in keys)) return;
+        e.preventDefault();
+        const k = keys[e.key];
+        const to = k === 'first' ? 0 : k === 'last' ? tabs.length - 1 : (i + k + tabs.length) % tabs.length;
+        selectKit(to, true);
+      });
+    });
+    options.forEach((option, i) => {
+      option.addEventListener('click', () => {
+        selectKit(i, false);
+        setOpen(false);
+        button.focus();
+      });
+    });
+    button.addEventListener('click', () => setOpen(list.hidden));
+    button.addEventListener('keydown', (event) => {
+      const selected = Math.max(
+        0,
+        options.findIndex((option) => option.getAttribute('aria-selected') === 'true'),
+      );
+      if (event.key === 'Escape') {
+        setOpen(false);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        setOpen(list.hidden);
+        return;
+      }
+      const step =
+        event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null;
+      if (step === null) return;
+      event.preventDefault();
+      if (list.hidden) {
+        setOpen(true);
+        return;
+      }
+      const to = step === 'first' ? 0 : step === 'last' ? options.length - 1 : (selected + step + options.length) % options.length;
+      selectKit(to, false);
+    });
+    document.addEventListener('click', (event) => {
+      if (!picker.contains(event.target)) setOpen(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') setOpen(false);
+    });
+    narrow.addEventListener('change', () => {
+      if (!narrow.matches) setOpen(false);
+      else placeList();
+    });
+    window.addEventListener('resize', placeList);
+    syncPicker(
+      Math.max(
+        0,
+        tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true'),
+      ),
+    );
+
+    kitsStage.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-kit-apply]');
+      const panel = button?.closest('[data-kit-panel]');
+      if (!button || !panel) return;
+      const applied = panel.classList.toggle('is-applied');
+      button.setAttribute('aria-pressed', String(applied));
+      const live = panel.querySelector('[data-kit-live]');
+      if (live) live.textContent = applied ? (live.dataset.applied ?? '') : (live.dataset.idle ?? '');
+    });
+  }
+}
 
 // ---------- The docs: their pages behind a button on a narrow screen, and the section on screen ----------
 // At 1180px and narrower the docs' pages fold behind a button (site.css shows them only with .is-open); the

@@ -1,6 +1,6 @@
 {
   "provider": "claude",
-  "version": "2.1.346",
+  "version": "2.1.357",
   "shapes": {
     "probe": {
       "kinds": {
@@ -80,6 +80,7 @@
           "response.response.eventCatalog[].summary:string",
           "response.response.eventCatalog[].supportsMatcher:boolean",
           "response.response.events:[]",
+          "response.response.hasBuiltInGuard:boolean",
           "response.response.hooks:[]",
           "response.response.policy.allDisabled:boolean",
           "response.response.policy.disabledByPolicy:boolean",
@@ -163,9 +164,6 @@
           "response.response.commands[].name=dataviz",
           "response.response.commands[].name=debug",
           "response.response.commands[].name=deep-research",
-          "response.response.commands[].name=design",
-          "response.response.commands[].name=design-consent",
-          "response.response.commands[].name=design-revoke",
           "response.response.commands[].name=design-sync",
           "response.response.commands[].name=doctor",
           "response.response.commands[].name=effort",
@@ -196,6 +194,7 @@
           "response.response.commands[].name=verify",
           "response.response.commands[].name=workflow-authoring",
           "response.response.commands[].name=workflow-launch-exec",
+          "response.response.commands[].source:string",
           "response.response.current_permission_mode:string",
           "response.response.fast_mode_disabled_reason:string",
           "response.response.fast_mode_state:string",
@@ -225,6 +224,7 @@
           "response.response.user_output_styles_dir:string",
           "response.response.work_in_flight.background_tasks:number",
           "response.response.work_in_flight.busy:boolean",
+          "response.response.work_in_flight.session_cron_list:[]",
           "response.response.work_in_flight.session_crons:number",
           "response.subtype=success",
           "type=control_response"
@@ -312,6 +312,8 @@
           "per_turn_effort_active:boolean",
           "permissionMode=default",
           "plugins[].name=cc-plugin-agents-md",
+          "plugins[].name=cc-plugin-flag",
+          "plugins[].name=cc-plugin-flag-gate",
           "plugins[].name=cc-plugin-plugin-authoring",
           "plugins[].name=cc-plugin-privacy",
           "plugins[].name=cc-plugin-telemetry",
@@ -498,7 +500,6 @@
           "builtinTools[].name=CronCreate",
           "builtinTools[].name=CronDelete",
           "builtinTools[].name=CronList",
-          "builtinTools[].name=DesignSync",
           "builtinTools[].name=Edit",
           "builtinTools[].name=EnterWorktree",
           "builtinTools[].name=ExitWorktree",
@@ -524,6 +525,8 @@
           "memoryFromFiles:boolean",
           "mods[].id:string",
           "mods[].name=cc-plugin-agents-md@builtin",
+          "mods[].name=cc-plugin-flag-gate@builtin",
+          "mods[].name=cc-plugin-flag@builtin",
           "mods[].name=cc-plugin-plugin-authoring@builtin",
           "mods[].name=cc-plugin-privacy@builtin",
           "mods[].name=cc-plugin-telemetry@builtin",

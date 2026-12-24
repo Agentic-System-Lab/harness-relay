@@ -26,7 +26,7 @@ test.describe("other providers' keys in the server's environment", () => {
       await expect(dialog).toBeVisible();
       // The three CLIs installed here, each with both keys; none that is not installed.
       for (const cli of ['Claude Code', 'Codex', 'Grok']) await expect(dialog).toContainText(`${cli}: MISTRAL_API_KEY, HF_TOKEN`);
-      await expect(dialog).not.toContainText('Cursor');
+      await expect(dialog).not.toContainText('Antigravity');
       await expect(dialog).not.toContainText('e2e-value');
       await dialog.getByRole('link', { name: 'Open Settings' }).click();
       await expect(dialog).toHaveCount(0);

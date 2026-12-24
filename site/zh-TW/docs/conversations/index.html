@@ -22,7 +22,7 @@
       content="怎麼找到、釘選、分組與搜尋你的 Harness Relay 對話（首席成員會替新對話命名，也會建議群組怎麼整理），分支對話換個方式再試，瀏覽與下載成員做出來的檔案，在預覽面板試用團隊做的應用程式並發布到你自己的雲端帳號，把對話分享成連結，並在團隊完成或需要你時收到通知。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/conversations/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="zh_TW" />
@@ -141,16 +141,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="頁面段落">
-          <a href="../../use-cases/">使用情境</a>
-          <a href="../../#agents">成員</a>
-          <a href="../../#teams">團隊</a>
-          <a href="../../#more">功能</a>
-          <a href="../../#safety">安全</a>
-          <a href="../../#faq">常見問題</a>
-          <a href="../../#start">快速開始</a>
-          <a href="../" aria-current="true">文件</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>探索</summary>
@@ -162,7 +152,8 @@
               <a href="../../#safety">安全</a>
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
-              <a href="../" aria-current="true">文件</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
           <nav class="lang" aria-label="語言">
@@ -402,7 +393,7 @@
           <p>建立專案、分配任務和追蹤進度的步驟，請見<a href="../projects/">專案使用指南</a>。</p>
           <h3 id="search-conversations">搜尋</h3>
           <p>
-            按 <b>新對話</b> 下方的 <b>搜尋</b> 會跳出 <b>搜尋對話</b> 對話框。還沒輸入關鍵字時，畫面會自動分三個區塊列出正在進行或需要留意的對話，方便快速切換：<b>需要你回覆</b>、<b>新回覆</b>（尚未打開），以及 <b>正在進行中</b>。輸入關鍵字後，標題或訊息包含每個詞的對話都會列出來，不分大小寫並標出關鍵字，標題符合的排在前面。點任一對話（或用方向鍵與 <kbd>Enter</kbd>）即可直接切換，按 <kbd>Esc</kbd> 關閉對話框。中文不必空格。
+            按 <b>新對話</b> 下方的 <b>搜尋</b> 會跳出 <b>搜尋對話</b> 對話框。還沒輸入關鍵字時，畫面會自動分三個區塊列出正在進行或需要留意的對話，方便快速切換：<b>正在進行中</b>、<b>需要你回覆</b>，以及 <b>新回覆</b>（尚未打開）。輸入關鍵字後，標題或訊息包含每個詞的對話都會列出來，不分大小寫並標出關鍵字，標題符合的排在前面。點任一對話（或用方向鍵與 <kbd>Enter</kbd>）即可直接切換，按 <kbd>Esc</kbd> 關閉對話框。中文不必空格。
           </p>
         </section>
 
@@ -524,7 +515,7 @@
 
         <section id="files" aria-labelledby="files-title">
           <h2 id="files-title">瀏覽檔案</h2>
-          <p>聊天畫面上方的 <b>⋯ → 檔案</b> 會打開這個對話的資料夾。點檔案就能預覽：程式碼附行號，Markdown 會排版，Jupyter 筆記本會逐格顯示內容和已儲存的輸出，也能看圖片和影片；音檔用瀏覽器自己的控制列直接播放。任何寬度都不會左右捲動：長行會換行，行號標在每行的第一列；Markdown 表格比面板寬時，每一列變成一張卡片，每格上方寫欄名。只有無法換行的過寬數學式，或你選了實際大小的圖，會在自己的框裡左右捲動。</p>
+          <p>聊天畫面上方的 <b>⋯ → 檔案</b> 會打開這個對話的資料夾。點檔案就能預覽：程式碼附行號，Markdown 會排版，CSV／TSV 會直接顯示成表格（可切換<b>預覽</b>／<b>原始內容</b>），Jupyter 筆記本會逐格顯示內容和已儲存的輸出，也能看圖片和影片；音檔用瀏覽器自己的控制列直接播放。任何寬度都不會左右捲動：長行會換行，行號標在每行的第一列；Markdown 與 CSV／TSV 表格比面板寬時，每一列變成一張卡片，每格上方寫欄名。只有無法換行的過寬數學式，或你選了實際大小的圖，會在自己的框裡左右捲動。</p>
           <ul>
             <li><b>下載</b>：把任何檔案存到你正在用的裝置，手機也可以，包括無法預覽的檔案，例如 PDF 或簡報。</li>
             <li><b>複製內容</b>：一鍵把文字檔的全部內容複製到剪貼簿，例如程式碼、Markdown（複製的是原始內容）或 CSV。不是文字的檔案、空檔案、不是 UTF-8 的文字，以及超過 512 KB、只顯示開頭的檔案沒有這個按鈕，請改用下載。位置不夠時只顯示圖示，或收進 <b>⋯</b>。</li>
@@ -534,7 +525,7 @@
             </li>
             <li>平行模式下，也可以選某位成員自己的那份資料夾，在套用前先看它的結果。</li>
           </ul>
-          <p>成員為你做出的檔案，也會在它的回覆裡顯示成附有下載箭頭的連結：點一下就能存下檔案。連到影片或音檔的連結旁有 <b>播放</b>，按了在連結下方播放，按 <b>收合</b> 收起來。在手機上，「檔案」佔滿整個畫面，列表和預覽輪流顯示：打開的檔案最上方是 <b>返回列表</b> 和 <b>關閉</b>，檔名和按鈕會隨內文捲上去，讀的時候整個畫面都是內容。</p>
+          <p>成員為你做出的檔案，也會在它的回覆裡顯示成附有下載箭頭的連結：點一下就能存下檔案。成員原生生成的圖片、音訊與影片（例如 Codex 的 <code>image_generation</code>、Antigravity 的 <code>generate_image</code>，或其他程式與 MCP 工具回傳的媒體區塊）會隨對話（或在私下側邊追問專屬的隔離資料夾中）保存並直接顯示或播放於回覆裡，即使在唯讀模式也看得到與聽得到，分支對話時也會一併保留（生成的圖片在分享對話與側邊追問抽屜裡也會一併保留）。連到影片或音檔的連結旁有 <b>播放</b>，按了在連結下方播放，按 <b>收合</b> 收起來。在手機上，「檔案」佔滿整個畫面，列表和預覽輪流顯示：打開的檔案最上方是 <b>返回列表</b> 和 <b>關閉</b>，檔名和按鈕會隨內文捲上去，讀的時候整個畫面都是內容。</p>
           <p>你也可以自己修改檔案，用手機也行，不必請成員代勞：例如在 <code>queue.csv</code> 加一列。</p>
           <ul>
             <li><b>編輯</b>：在文字框中打開文字檔（最多 512 KB），按 <b>儲存</b> 寫回。如果你打開之後，成員或另一台裝置存過這個檔案，儲存會被拒絕：先複製你的修改，再按 <b>重新載入</b>。</li>
@@ -544,7 +535,7 @@
           </ul>
           <h3 id="interactive-views">互動畫面與圖表</h3>
           <p>
-            團隊回覆中的單檔 HTML 互動畫布、獨立 SVG 向量圖與 Mermaid 圖表會統一在對話旁的側邊面板呈現（隨時可從 <b>⋯ → 互動畫面</b> 重新開啟）。可切換 <b>預覽</b>、附行號上色的 <b>檢視程式碼</b> 與即時 <b>編輯</b>（支援還原原版與交給 <code>@成員</code> 接手），在跨回合版本（<code>v1</code>、<code>v2</code>…）間切換並於新版本抵達時自動同步，切換 <b>自適應／平板／手機</b> 寬度或圖表縮放，複製、下載（HTML、SVG 或 2× PNG）或進入 <b>全螢幕</b>。按 <b>圈選請成員調整</b> 可點選元件或拖曳框選後直接標記 <code>@成員</code>（按 <b>重選</b> 清空所有選取框）；發生執行期或離線隔離錯誤時會在下方列出並提供 <b>請 @成員 修正</b>。
+            團隊回覆中的單檔 HTML 互動畫布、獨立 SVG 向量圖與 Mermaid 圖表會統一在對話旁的側邊面板呈現（隨時可從 <b>⋯ → 互動畫面</b> 重新開啟）。可切換 <b>預覽</b>、附行號上色的 <b>檢視程式碼</b> 與即時 <b>編輯</b>（支援還原原版與交給 <code>@成員</code> 接手），在跨回合版本（<code>v1</code>、<code>v2</code>…）間切換並於新版本抵達時自動同步，切換 <b>自適應／平板／手機</b> 寬度或圖表縮放，複製、下載（HTML、SVG 或 2× PNG）或進入 <b>全螢幕</b>。按 <b>圈選提問</b> 可點選元件或拖曳框選後標記 <code>@成員</code> 提問或請成員調整（按 <b>重選</b> 清空所有選取框）；發生執行期或離線隔離錯誤時會在下方列出並提供 <b>請 @成員 修正</b>。
           </p>
           <h3 id="app-preview">試用團隊做的應用程式</h3>
           <p>選取 HTML 頁面、Node.js 專案的 <code>package.json</code>，或 <code>Dockerfile</code>、compose 檔，再按 <b>預覽應用程式</b>。也可以按回覆中連結旁的同一個按鈕，或進入資料夾後按 <b>預覽這個資料夾</b>。平行模式下，回覆中的連結會使用該成員的檔案。</p>
@@ -569,7 +560,7 @@
             </a>
             <figcaption>按「安裝 Docker」在執行 Relay 的電腦上安裝。引擎就緒後，預覽會自動開啟。</figcaption>
           </figure>
-          <p>按 <b>圈選請成員調整</b> 就能直接點選或拖曳框選預覽畫面裡的元件，並標記 <code>@成員</code> 說明要調整的地方（按 <b>重選</b> 會清空框線）；成員修改完目前預覽資料夾裡的檔案後，開著的預覽會自動更新（完全存取以下的容器預覽會先在面板提示按 <b>重建預覽</b>）。切換到 <b>編輯</b> 可直接修改可寫預覽資料夾內的文字檔，儲存後自動重新整理或重建預覽，也能把修改交給成員接手（唯讀資料夾與 worktree 會以唯讀方式顯示程式碼，並可改用 <b>圈選請成員調整</b> 請成員修改）。按 <b>將錯誤加入訊息</b>，寫下剛才的操作後再送出。這個對話裡的成員也能透過唯讀的 <code>preview_observe</code> 工具查看執行中的預覽（狀態、快照版本、近期紀錄、從預覽 iframe 收集的錯誤，以及僅限本對話預覽的唯讀 HTTP 探測，並自動遮蔽機密）。按 <b>重新整理</b> 會重新載入這次執行的頁面。修改完成後，按 <b>重建預覽</b> 載入新副本。重新整理 Relay 聊天頁面會關閉預覽。按 <b>停止預覽</b> 會關閉這次執行並清除後端暫存資料。手機另外需要<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#應用程式預覽">專用的 HTTPS 預覽網域</a>。</p>
+          <p>按 <b>圈選提問</b> 就能直接點選或拖曳框選預覽畫面裡的元件，並標記 <code>@成員</code> 提問或說明要調整的地方（按 <b>重選</b> 會清空框線）；成員修改完目前預覽資料夾裡的檔案後，開著的預覽會自動更新（完全存取以下的容器預覽會先在面板提示按 <b>重建預覽</b>）。切換到 <b>編輯</b> 可直接修改可寫預覽資料夾內的文字檔，儲存後自動重新整理或重建預覽，也能把修改交給成員接手（唯讀資料夾與 worktree 會以唯讀方式顯示程式碼，並可改用 <b>圈選提問</b> 向成員提問或請成員調整）。按 <b>將錯誤加入訊息</b>，寫下剛才的操作後再送出。這個對話裡的成員也能透過唯讀的 <code>preview_observe</code> 工具查看執行中的預覽（狀態、快照版本、近期紀錄、從預覽 iframe 收集的錯誤，以及僅限本對話預覽的唯讀 HTTP 探測，並自動遮蔽機密）。按 <b>重新整理</b> 會重新載入這次執行的頁面。修改完成後，按 <b>重建預覽</b> 載入新副本。重新整理 Relay 聊天頁面會關閉預覽。按 <b>停止預覽</b> 會關閉這次執行並清除後端暫存資料。手機另外需要<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#應用程式預覽">專用的 HTTPS 預覽網域</a>。</p>
           <h3 id="app-publish">發布應用程式</h3>
           <p>預覽沒問題之後，按預覽面板的 <b>發布</b>，就能放上你自己的免費帳號：<a href="https://render.com">Render</a> 執行網站或後端，<a href="https://neon.com">Neon</a> 存放它的 PostgreSQL 資料庫。先在 <b>設定 → 進階 → 發布到雲端</b> 填入它們的 API 金鑰（一步步說明：<a href="#render-setup">Render</a>、<a href="#neon-setup">Neon</a>），並和分享一樣登入 GitHub CLI（<code>gh</code>）。Render 從你 GitHub 帳號裡的私人儲存庫建置每個應用程式，所以請讓 <a href="https://github.com/apps/render/installations/new">Render 的 GitHub App</a> 能存取你的儲存庫。</p>
           <figure class="doc-figure">
@@ -610,7 +601,7 @@
               <p>secret gist 只是不公開列出，並不是私人的：任何拿到連結的人，都能打開頁面並下載一起附上的檔案。</p>
             </div>
           </div>
-          <p>分享出去的頁面最上方有一列，寫著對話標題、分享的日期（例如 <b>分享於 2026年11月29日</b>）和 <b>這是分享的副本</b>。當時等你決定的卡片會變成灰色，標題是 <b>當時等待決定</b>，頁上的按鈕都不能按：看的人不必替你決定任何事。附在已包含回覆上的側邊私下追問仍會一起保留：回覆下方變色的追問紀錄按鈕，以及回覆中加上色底的選取文字，都可以直接點開查看唯讀的追問歷史。</p>
+          <p>分享出去的頁面最上方有一列，寫著對話標題、分享的日期（例如 <b>分享於 2026年11月29日</b>）和 <b>這是分享的副本</b>。當時等你決定的卡片會變成灰色，標題是 <b>當時等待決定</b>，頁上的按鈕都不能按：看的人不必替你決定任何事。附在已包含回覆上的側邊私下追問仍會一起保留：回覆下方變色的追問紀錄按鈕，以及回覆中加上色底的選取文字，都可以直接點開查看唯讀的追問歷史（包含內嵌的側邊生成圖片與音訊／影片佔位提示）。在對話中開啟私下追問時，Harness Relay 也會把該回覆本身的思考與工具步驟私下帶給原作者（絕不轉給其他隊友），讓追問回答更準確。</p>
           <p>
             貼到聊天 App 或社群網站時，連結會顯示預覽：對話的標題、哪些 agent 回答（Claude Code、Codex…），以及對話怎麼開頭，再加上一張寫著標題與這些 agent、分享時畫好的卡片。為了顯示預覽，每次連結被打開時，Harness Relay 在 Cloudflare 上的連結服務會從 GitHub 讀取你的 gist 的開頭：它不保存任何東西，但 Cloudflare 會像對任何網站一樣看到這次請求。之前分享的連結仍然能打開，但預覽沒有標題：<b>設定 → 進階 → 分享的對話</b> 會為每一個給出新的連結。
           </p>
@@ -643,13 +634,13 @@
               alt="從側邊欄頂端的鈴鐺打開的「通知收件匣」：一則未讀通知寫著「告警根因分析與值班第一步建議 · 11/29 14:06」裡的 LogReader 回覆完了，附上回覆的開頭；較早、已讀的一則寫著首席成員設計好團隊了，等你確認。下方有「清除全部」與「全部標為已讀」。"
               loading="lazy"
             />
-            <figcaption>團隊完成後，鈴鐺裡的通知。取自使用情境<a href="../../use-cases/#triage-an-alert">告警一響，就開始排查</a>的一個畫面。</figcaption>
+            <figcaption>背景團隊完成後，鈴鐺裡的通知收件匣。更多實錄請見<a href="../../use-cases/">使用情境</a>頁。</figcaption>
           </figure>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">
           <h2 id="trouble-title">遇到問題</h2>
-          <p>側邊欄找不到對話時，按上方的 <b>搜尋</b> 打開對話框：會先列出需要你回覆、新回覆與正在進行中的對話，也能搜尋標題與所有訊息內容。</p>
+          <p>側邊欄找不到對話時，按上方的 <b>搜尋</b> 打開對話框：會先列出正在進行中、需要你回覆與新回覆的對話，也能搜尋標題與所有訊息內容。</p>
         </section>
 
         <p class="doc-next"><a href="../meetings/">下一步 → 用會議筆記整理通話與影片</a></p>
@@ -783,18 +774,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="技術細節">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>每個標籤的細節、分支在側邊欄怎麼排列、分享頁面與檔案的限制，以及推播通知怎麼運作，都在使用者說明裡：</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#對話列表">對話列表</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#分支對話">分支對話</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#分享對話">分享對話</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#通知與提示音">通知與提示音</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="頁面">
           <a href="../permissions/" rel="prev"><span>上一頁</span><b>權限與核准</b></a>

@@ -23,6 +23,7 @@ import {
   grokEndpointModelId,
   grokEnv,
   grokHome,
+  grokModelLimits,
   grokModelsBlock,
   grokBlockEndpoints,
   grokRunner,
@@ -963,6 +964,58 @@ describe("Grok on the user's own endpoints", () => {
     expect(grokModelsBlock([{ ...lab, models: [] }])).toBe('');
   });
 
+  it('writes context_window and max_completion_tokens for endpoint models whose limits Settings knows', () => {
+    expect(grokModelLimits(undefined)).toEqual({});
+    expect(grokModelLimits({ context: 32768 })).toEqual({ context_window: 32768, max_completion_tokens: 8192 });
+    expect(grokModelLimits({ context: 200000 })).toEqual({ context_window: 200000, max_completion_tokens: 32000 });
+    expect(grokModelLimits({ context: 32768, output: 4096 })).toEqual({ context_window: 32768, max_completion_tokens: 4096 });
+    expect(grokModelLimits({ output: 2048 })).toEqual({ max_completion_tokens: 2048 });
+
+    const block = grokModelsBlock([
+      {
+        ...lab,
+        models: ['gemma4:e4b', 'qwen/qwen3', 'plain'],
+        limits: {
+          'gemma4:e4b': { context: 32768, output: 4096 },
+          'qwen/qwen3': { output: 2048 },
+        },
+      },
+    ]);
+    expect(block).toContain(
+      [
+        '[model."harness-relay/homelab/gemma4:e4b"]',
+        'model = "gemma4:e4b"',
+        'base_url = "http://10.0.0.5:11434/v1"',
+        'name = "gemma4:e4b · Homelab"',
+        'env_key = "HARNESS_RELAY_ENDPOINT_API_KEY"',
+        'hidden = true',
+        'context_window = 32768',
+        'max_completion_tokens = 4096',
+      ].join('\n'),
+    );
+    expect(block).toContain(
+      [
+        '[model."harness-relay/homelab/qwen/qwen3"]',
+        'model = "qwen/qwen3"',
+        'base_url = "http://10.0.0.5:11434/v1"',
+        'name = "qwen/qwen3 · Homelab"',
+        'env_key = "HARNESS_RELAY_ENDPOINT_API_KEY"',
+        'hidden = true',
+        'max_completion_tokens = 2048',
+      ].join('\n'),
+    );
+    expect(block).toContain(
+      [
+        '[model."harness-relay/homelab/plain"]',
+        'model = "plain"',
+        'base_url = "http://10.0.0.5:11434/v1"',
+        'name = "plain · Homelab"',
+        'env_key = "HARNESS_RELAY_ENDPOINT_API_KEY"',
+        'hidden = true',
+      ].join('\n'),
+    );
+  });
+
   it("goes after the user's own settings, is replaced in place, and comes out with the last endpoint", () => {
     const user = '[models]\ndefault = "grok-4.7"\n';
     const block = grokModelsBlock([lab]);
@@ -1261,6 +1314,64 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         expect(typed.filter((l) => l.method === 'session/set_config_option').map((l) => l.params.value)).toEqual([
           'harness-relay/homelab/qwen3:32b',
         ]);
+
+        // A model whose updated configOptions do not advertise the requested effort skips reasoning_effort.
+        const unadvertisedLog = join(dir, 'unadvertised.jsonl');
+        const bin2 = join(dir, 'fake-grok-efforts');
+        writeFileSync(
+          bin2,
+          `#!/usr/bin/env node
+const fs = require('node:fs');
+const log = (o) => fs.appendFileSync(process.env.FAKE_GROK_LOG, JSON.stringify(o) + '\\n');
+const out = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'session/set_config_option') log(m.params);
+  const reply = (result) => out({ id: m.id, result });
+  if (m.method === 'initialize') return reply({ protocolVersion: 1, agentCapabilities: {} });
+  if (m.method === 'session/new') {
+    return reply({
+      sessionId: 's-2',
+      configOptions: [
+        { id: 'model', currentValue: 'grok-4.7' },
+        { id: 'reasoning_effort', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] },
+      ],
+    });
+  }
+  if (m.method === 'session/set_config_option') {
+    // Switching to grok-4-fast narrows the advertised reasoning_effort options to low..high (no xhigh).
+    return reply({
+      configOptions: [
+        { id: 'model', currentValue: 'grok-4-fast' },
+        { id: 'reasoning_effort', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+      ],
+    });
+  }
+  if (m.method === 'session/prompt') {
+    out({ method: 'session/update', params: { sessionId: 's-2', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } });
+    return reply({ stopReason: 'end_turn' });
+  }
+});
+`,
+          { mode: 0o755 },
+        );
+        await grokRunner.run({
+          bin: bin2,
+          env: { ...process.env, GROK_HOME: home, FAKE_GROK_LOG: unadvertisedLog },
+          prompt: 'hello',
+          systemPrompt: 'briefing',
+          cwd: dir,
+          permission: 'full',
+          model: 'grok-4-fast',
+          effort: 'xhigh',
+          signal: new AbortController().signal,
+          onEvent: () => undefined,
+        });
+        const setCalls = readFileSync(unadvertisedLog, 'utf8')
+          .trim()
+          .split('\n')
+          .map((l) => JSON.parse(l) as Record<string, any>);
+        expect(setCalls).toEqual([{ sessionId: 's-2', configId: 'model', value: 'grok-4-fast' }]);
 
         // A model of an endpoint deleted in Settings fails before Grok starts: its id would go to xAI.
         const goneLog = join(dir, 'gone.jsonl');

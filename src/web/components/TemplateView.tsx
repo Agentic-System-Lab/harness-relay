@@ -1,6 +1,6 @@
-import { PROVIDER_LABEL, type SharedTemplate } from '../../shared/types';
+import { providerLabel, type SharedTemplate } from '../../shared/types';
 import { useI18n } from '../i18n';
-import { PROVIDER_COLOR } from '../util';
+import { providerColor } from '../util';
 
 /** The day a gallery template was published, in the UI language; nothing for a date that is not one. */
 function day(iso: string | undefined, lang: string): string | undefined {
@@ -40,9 +40,9 @@ export function SharedTemplateView({ template }: { template: SharedTemplate }) {
         {template.agents.map((a) => (
           <li key={a.name} className="template-view-member">
             <div className="template-view-who">
-              <i className="template-view-dot" style={{ background: PROVIDER_COLOR[a.provider] }} aria-hidden="true" />
+              <i className="template-view-dot" style={{ background: providerColor(a.provider) }} aria-hidden="true" />
               <strong>@{a.name}</strong>
-              <span className="muted small">{[PROVIDER_LABEL[a.provider], a.model, a.effort].filter(Boolean).join(' · ')}</span>
+              <span className="muted small">{[providerLabel(a.provider), a.model, a.effort].filter(Boolean).join(' · ')}</span>
             </div>
             {a.role.trim() ? <p className="template-view-role">{a.role.trim()}</p> : <p className="muted small">{v.noRole}</p>}
           </li>

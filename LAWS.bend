@@ -10,6 +10,11 @@ import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
+import ./bend/ollama.bend as Oll
+import ./bend/role_guides.bend as RG
+import ./bend/install_lifecycle.bend as Inst
+import ./bend/wsl_setup.bend as Wsl
+import ./bend/custom_acp.bend as CustomAcp
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -164,8 +169,140 @@ law non_proposed_adjustment_never_surfaces:
     Bool.or(Proj.surfaces_adjustment(Proj.AdjApplying{}, has_items, is_retry), Proj.surfaces_adjustment(Proj.AdjFailed{}, has_items, is_retry))
   ) == False{} : Bool}
 
+law quiescence_never_triggers_while_active:
+  for e: Bool
+  for u: Bool
+  for d: Bool
+  for w: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, False{}, u, d, w, c, b) == False{} : Bool}
+
+law quiescence_never_triggers_when_finished:
+  for e: Bool
+  for i: Bool
+  for d: Bool
+  for w: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, i, False{}, d, w, c, b) == False{} : Bool}
+
+law quiescence_never_triggers_with_user_decision:
+  for e: Bool
+  for i: Bool
+  for u: Bool
+  for w: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, i, u, True{}, w, c, b) == False{} : Bool}
+
+law quiescence_never_triggers_with_pending_wake:
+  for e: Bool
+  for i: Bool
+  for u: Bool
+  for d: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, i, u, d, True{}, c, b) == False{} : Bool}
+
+law quiescence_never_triggers_during_cooldown:
+  for e: Bool
+  for i: Bool
+  for u: Bool
+  for d: Bool
+  for w: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, i, u, d, w, False{}, b) == False{} : Bool}
+
+law quiescence_never_triggers_when_busy_or_proposed:
+  for e: Bool
+  for i: Bool
+  for u: Bool
+  for d: Bool
+  for w: Bool
+  for c: Bool
+  {Proj.quiescence_triggers_review(e, i, u, d, w, c, True{}) == False{} : Bool}
+
+law quiescence_never_triggers_without_execution_threads:
+  for i: Bool
+  for u: Bool
+  for d: Bool
+  for w: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(False{}, i, u, d, w, c, b) == False{} : Bool}
+
+law quiescence_signal_never_on_lone_doing:
+  for d: Bool
+  {Proj.quiescence_has_signal(False{}, False{}, d, False{}) == False{} : Bool}
+
+law quiescence_signal_never_without_work_or_wait:
+  for m: Bool
+  {Proj.quiescence_has_signal(False{}, False{}, False{}, m) == False{} : Bool}
+
+law quiescence_signal_on_blocked:
+  for w: Bool
+  for d: Bool
+  for m: Bool
+  {Proj.quiescence_has_signal(True{}, w, d, m) == True{} : Bool}
+
+law quiescence_signal_on_open_reply_wait:
+  for b: Bool
+  for d: Bool
+  for m: Bool
+  {Proj.quiescence_has_signal(b, True{}, d, m) == True{} : Bool}
+
+law quiescence_signal_on_doing_with_cross_thread_msgs:
+  for b: Bool
+  for w: Bool
+  {Proj.quiescence_has_signal(b, w, True{}, True{}) == True{} : Bool}
+
+law quiescence_triggers_when_all_conditions_met:
+  {Proj.quiescence_triggers_review(True{}, True{}, True{}, False{}, False{}, True{}, False{}) == True{} : Bool}
+
+law adjustment_message_never_targets_missing:
+  for d: Bool
+  for h: Bool
+  for hb: Bool
+  for uw: Bool
+  {Proj.adjustment_message_target_allowed(False{}, d, h, hb, uw) == False{} : Bool}
+
+law adjustment_message_never_targets_discovery:
+  for ex: Bool
+  for h: Bool
+  for hb: Bool
+  for uw: Bool
+  {Proj.adjustment_message_target_allowed(ex, True{}, h, hb, uw) == False{} : Bool}
+
+law adjustment_message_never_targets_held:
+  for ex: Bool
+  for d: Bool
+  for hb: Bool
+  for uw: Bool
+  {Proj.adjustment_message_target_allowed(ex, d, True{}, hb, uw) == False{} : Bool}
+
+law adjustment_message_never_targets_handed_back:
+  for ex: Bool
+  for d: Bool
+  for h: Bool
+  for uw: Bool
+  {Proj.adjustment_message_target_allowed(ex, d, h, True{}, uw) == False{} : Bool}
+
+law adjustment_message_never_targets_unread_agent_wake:
+  for ex: Bool
+  for d: Bool
+  for h: Bool
+  for hb: Bool
+  {Proj.adjustment_message_target_allowed(ex, d, h, hb, True{}) == False{} : Bool}
+
+law adjustment_message_targets_active_execution:
+  {Proj.adjustment_message_target_allowed(True{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
 law group_with_chats_never_auto_starts:
   {Proj.effective_project_start(Proj.StartAuto{}, True{}) == Proj.StartReview{} : Proj.ProjectStartMode}
+
+law group_with_chats_never_starts_clarify:
+  {Proj.effective_project_start(Proj.StartClarify{}, True{}) == Proj.StartReview{} : Proj.ProjectStartMode}
 
 law empty_group_keeps_start_mode:
   for mode: Proj.ProjectStartMode
@@ -192,6 +329,44 @@ law plan_with_reserved_chats_is_never_edited:
 
 law current_proposed_plan_is_edited:
   {Proj.edits_plan(True{}, True{}, False{}) == True{} : Bool}
+
+law stale_adjustment_version_is_never_edited:
+  for proposed: Bool
+  for reserved: Bool
+  for editable_kind: Bool
+  for target_current: Bool
+  {Proj.edits_adjustment(False{}, proposed, reserved, editable_kind, target_current) == False{} : Bool}
+
+law adjustment_not_proposed_is_never_edited:
+  for version: Bool
+  for reserved: Bool
+  for editable_kind: Bool
+  for target_current: Bool
+  {Proj.edits_adjustment(version, False{}, reserved, editable_kind, target_current) == False{} : Bool}
+
+law reserved_adjustment_is_never_edited:
+  for version: Bool
+  for proposed: Bool
+  for editable_kind: Bool
+  for target_current: Bool
+  {Proj.edits_adjustment(version, proposed, True{}, editable_kind, target_current) == False{} : Bool}
+
+law non_editable_adjustment_kind_is_never_edited:
+  for version: Bool
+  for proposed: Bool
+  for reserved: Bool
+  for target_current: Bool
+  {Proj.edits_adjustment(version, proposed, reserved, False{}, target_current) == False{} : Bool}
+
+law stale_adjustment_target_is_never_edited:
+  for version: Bool
+  for proposed: Bool
+  for reserved: Bool
+  for editable_kind: Bool
+  {Proj.edits_adjustment(version, proposed, reserved, editable_kind, False{}) == False{} : Bool}
+
+law current_editable_adjustment_is_edited:
+  {Proj.edits_adjustment(True{}, True{}, False{}, True{}, True{}) == True{} : Bool}
 
 law manual_processing_never_answers_a_pending_decision:
   for member: Bool
@@ -262,6 +437,12 @@ law depends_bounded:
   for l: Bool
   {Proj.depends_accepted(p, l, False{}) == False{} : Bool}
 
+law depends_never_targets_discovery:
+  for p: Bool
+  for l: Bool
+  for w: Bool
+  {Proj.depends_accepted_target(p, l, w, True{}) == False{} : Bool}
+
 law leaving_task_drops_its_depends:
   for other: Bool
   for kept: Bool
@@ -291,6 +472,11 @@ law auto_review_never_holds:
   for u: Bool
   {Proj.holds_task_message(Proj.ReviewAuto{}, u) == False{} : Bool}
 
+law discovery_chat_never_holds_message:
+  for m: Proj.TaskReviewMode
+  for u: Bool
+  {Proj.task_holds_message(m, u, True{}) == False{} : Bool}
+
 law held_message_never_read:
   {Proj.task_message_readable(True{}) == False{} : Bool}
 
@@ -317,6 +503,21 @@ law reviewed_run_end_never_releases:
 law settled_reviewed_task_asks_for_review:
   {Proj.run_end_step(Proj.ReviewManual{}, True{}, False{}) == Proj.StepReview{} : Proj.RunEndStep}
 
+law discovery_chat_never_asks_for_review_or_releases:
+  for m: Proj.TaskReviewMode
+  for s: Bool
+  for h: Bool
+  {Proj.task_run_end_step(m, s, h, True{}) == Proj.StepNone{} : Proj.RunEndStep}
+
+law unshared_auto_task_never_releases:
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {Proj.releases_dependents(Proj.task_run_end_step_unshared(Proj.ReviewAuto{}, s, h, d, True{})) == False{} : Bool}
+
+law settled_unshared_auto_task_hands_back:
+  {Proj.task_run_end_step_unshared(Proj.ReviewAuto{}, True{}, False{}, False{}, True{}) == Proj.StepUnshared{} : Proj.RunEndStep}
+
 # A task handed back (waiting for the user's review among others) is never finished, so a task that depends on it
 # never starts by itself: only the user's Start now does.
 law handed_back_task_never_finished:
@@ -329,6 +530,82 @@ law opening_never_starts_before_its_dependencies:
 law opening_waits_for_handed_back_dependency:
   for s: Bool
   {Proj.opening_starts(Bool.not(Proj.task_finished(s, True{})), False{}) == False{} : Bool}
+
+law failed_opening_not_auto_retried_silently:
+  for w: Bool
+  {Proj.opening_auto_starts(w, True{}, False{}, False{}) == False{} : Bool}
+
+law user_always_retries_failed_opening:
+  for w: Bool
+  for f: Bool
+  for r: Bool
+  {Proj.opening_auto_starts(w, f, r, True{}) == True{} : Bool}
+
+law silent_last_job_checks_task_end:
+  {Proj.job_end_checks_task(False{}, False{}, False{}) == True{} : Bool}
+
+law busy_chat_job_end_never_checks_task_end:
+  for rem: Bool
+  for w: Bool
+  {Proj.job_end_checks_task(True{}, rem, w) == False{} : Bool}
+
+law remaining_jobs_never_check_task_end:
+  for rep: Bool
+  for w: Bool
+  {Proj.job_end_checks_task(rep, True{}, w) == False{} : Bool}
+
+law no_dependents_never_stalled_blocker:
+  for a: Bool
+  for e: Bool
+  for s: Bool
+  for r: Bool
+  {Proj.task_stalled_blocker(False{}, a, e, s, r) == Proj.StallNone{} : Proj.StallKind}
+
+law active_or_decided_never_stalled_blocker:
+  for e: Bool
+  for s: Bool
+  for r: Bool
+  {Proj.task_stalled_blocker(True{}, True{}, e, s, r) == Proj.StallNone{} : Proj.StallKind}
+
+law errored_upstream_with_dependents_is_stalled:
+  for s: Bool
+  for r: Bool
+  {Proj.task_stalled_blocker(True{}, False{}, True{}, s, r) == Proj.StallError{} : Proj.StallKind}
+
+law unnamed_expect_reply_always_ignored:
+  for c: Bool
+  {Proj.expect_reply_outcome(False{}, c) == Proj.ExpectReplyIgnored{} : Proj.ExpectReplyOutcome}
+
+law cyclic_expect_reply_never_opens:
+  {Proj.expect_reply_outcome(True{}, True{}) == Proj.ExpectReplyCycle{} : Proj.ExpectReplyOutcome}
+
+law reply_cycle_agent_wake_hands_back:
+  for n: Bool
+  {Proj.wake_reply_cycle_hands_back(False{}, True{}, n) == True{} : Bool}
+
+law non_cyclic_agent_wake_not_blocked:
+  for n: Bool
+  {Proj.wake_reply_cycle_hands_back(False{}, False{}, n) == False{} : Bool}
+
+law newer_agent_reply_cycle_never_piggybacks_user_wake:
+  for c: Bool
+  {Proj.wake_reply_cycle_hands_back(True{}, c, True{}) == True{} : Bool}
+
+law user_wake_without_newer_cycle_not_blocked:
+  for c: Bool
+  {Proj.wake_reply_cycle_hands_back(True{}, c, False{}) == False{} : Bool}
+
+law idle_done_task_with_awaiting_replies_is_stalled:
+  for d: Bool
+  {Proj.task_stalled_with_replies(d, True{}, False{}, False{}, False{}, True{}) == Proj.StallAwaitingReply{} : Proj.StallKind}
+
+law active_or_decided_never_stalled_with_replies:
+  for d: Bool
+  for w: Bool
+  for e: Bool
+  for s: Bool
+  for r: Bool
+  {Proj.task_stalled_with_replies(d, w, True{}, e, s, r) == Proj.StallNone{} : Proj.StallKind}
 
 # A project block a reply wrote is applied only from a reply that finished, taken as a block and within the blocks a reply
 # may hold; one that is not is never applied, whatever it says.
@@ -407,6 +684,26 @@ law lead_never_writes_project_goal:
 
 law agent_reply_never_writes_project_goal:
   {Proj.may_write_project_goal(Proj.GoalByAgentReply{}) == False{} : Bool}
+
+law discovery_synthesis_never_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByDiscoverySynthesis{}) == False{} : Bool}
+
+law stale_version_adjustment_never_writes_project_goal:
+  for selected: Bool
+  for targets_current: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{False{}, selected, targets_current}) == False{} : Bool}
+
+law unselected_adjustment_never_writes_project_goal:
+  for current_version: Bool
+  for targets_current: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{current_version, False{}, targets_current}) == False{} : Bool}
+
+law stale_target_adjustment_never_writes_project_goal:
+  for selected: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{True{}, selected, False{}}) == False{} : Bool}
+
+law approved_current_adjustment_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{True{}, True{}, True{}}) == True{} : Bool}
 
 law project_folder_unreadable_unprotected:
   for r: Bool
@@ -1604,6 +1901,13 @@ law approval_comes_before_a_hand_back:
   for r: Bool
   {Feat.needs_of(True{}, c, r, a, b, h) == Feat.NeedApproval{} : Feat.NeedKind}
 
+law confirm_team_needs_the_user:
+  for r: Bool
+  for a: Bool
+  for b: Bool
+  for h: Bool
+  {Feat.needs_of(False{}, True{}, r, a, b, h) == Feat.NeedConfirm{} : Feat.NeedKind}
+
 law question_comes_before_a_hand_back:
   for b: Bool
   for h: Bool
@@ -1902,6 +2206,28 @@ law meeting_audio_refused_when_ended:
 law meeting_audio_allowed_while_paused_flush:
   {Feat.can_append_meeting_audio(Feat.MeetPaused{}, True{}) == True{} : Bool}
 
+law meeting_summary_instructions_require_string:
+  for non_blank: Bool
+  {Feat.meeting_summary_includes_instructions(False{}, non_blank) == False{} : Bool}
+
+law meeting_summary_instructions_require_non_blank:
+  for is_str: Bool
+  {Feat.meeting_summary_includes_instructions(is_str, False{}) == False{} : Bool}
+
+law meeting_summary_instructions_included_when_present:
+  {Feat.meeting_summary_includes_instructions(True{}, True{}) == True{} : Bool}
+
+law meeting_summary_keeps_opening_marker:
+  for tmpl: Feat.SummaryTemplate
+  for runner: Feat.SummaryRunner
+  for is_str: Bool
+  for non_blank: Bool
+  {Feat.meeting_summary_keeps_opening(Feat.meeting_summary_prompt_shape(tmpl, runner, is_str, non_blank)) == True{} : Bool}
+
+law meeting_summary_lead_never_gets_team_format_note:
+  for tmpl: Feat.SummaryTemplate
+  {Feat.meeting_summary_team_format_note(tmpl, Feat.SumLead{}) == False{} : Bool}
+
 law voice_cloud_ready_without_local_engine:
   {Feat.voice_is_ready(Feat.VoiceCloud{}, False{}, False{}, True{}, True{}) == True{} : Bool}
 
@@ -1930,6 +2256,21 @@ law voice_cloud_explicit_chat_audio_overrides:
 law voice_cloud_multimodal_host_auto_uses_chat_audio:
   for mm: Bool
   {Feat.resolve_cloud_api(Feat.ApiAuto{}, True{}, mm) == Feat.ResolvedChatAudio{} : Feat.CloudApiResolved}
+
+law voice_prebuilt_always_downloads:
+  for plat: Feat.VoicePlatform
+  for hb: Bool
+  {Feat.voice_engine_installer(plat, True{}, hb) == Feat.VoiceInstDownload{} : Feat.VoiceEngineInstaller}
+
+law voice_macos_falls_back_to_homebrew:
+  {Feat.voice_engine_installer(Feat.VoiceMac{}, False{}, True{}) == Feat.VoiceInstHomebrew{} : Feat.VoiceEngineInstaller}
+
+law voice_macos_without_prebuilt_or_brew_is_none:
+  {Feat.voice_engine_installer(Feat.VoiceMac{}, False{}, False{}) == Feat.VoiceInstNone{} : Feat.VoiceEngineInstaller}
+
+law voice_non_macos_never_uses_homebrew:
+  for hb: Bool
+  {Feat.voice_engine_installer(Feat.VoiceOtherOs{}, False{}, hb) == Feat.VoiceInstNone{} : Feat.VoiceEngineInstaller}
 
 # --- 10. Labs: CodeAct / RLM & Decision Model -------------------------------
 
@@ -2983,6 +3324,52 @@ law durable_continue_as_new_never_when_off:
 law durable_continue_as_new_for_a_fresh_session_over_the_limit:
   {Dur.should_continue_as_new(True{}, True{}, True{}) == True{} : Bool}
 
+law durable_provider_byte_limit_never_compacts_without_cap:
+  for ex: Bool
+  for mult: Bool
+  {Dur.should_compact_for_byte_limit(False{}, ex, mult) == False{} : Bool}
+
+law durable_provider_byte_limit_never_compacts_within_cap:
+  for lim: Bool
+  for mult: Bool
+  {Dur.should_compact_for_byte_limit(lim, False{}, mult) == False{} : Bool}
+
+law durable_provider_byte_limit_never_compacts_single_message:
+  for lim: Bool
+  for ex: Bool
+  {Dur.should_compact_for_byte_limit(lim, ex, False{}) == False{} : Bool}
+
+law durable_provider_byte_limit_compacts_multi_message_over_cap:
+  {Dur.should_compact_for_byte_limit(True{}, True{}, True{}) == True{} : Bool}
+
+law durable_provider_byte_action_always_fits_provider_cap:
+  for lim: Bool
+  for ex: Bool
+  for mult: Bool
+  {Dur.prompt_fits_provider_cap(lim, ex, mult) == True{} : Bool}
+
+law durable_provider_byte_action_always_preserves_tail:
+  for lim: Bool
+  for ex: Bool
+  for mult: Bool
+  {Dur.prompt_preserves_tail(Dur.prompt_byte_action(lim, ex, mult)) == True{} : Bool}
+
+law durable_provider_byte_action_passes_without_cap:
+  for ex: Bool
+  for mult: Bool
+  {Dur.prompt_byte_action(False{}, ex, mult) == Dur.PromptPass{} : Dur.PromptByteAction}
+
+law durable_provider_byte_action_passes_within_cap:
+  for lim: Bool
+  for mult: Bool
+  {Dur.prompt_byte_action(lim, False{}, mult) == Dur.PromptPass{} : Dur.PromptByteAction}
+
+law durable_provider_byte_action_fits_tail_for_single_oversized_message:
+  {Dur.prompt_byte_action(True{}, True{}, False{}) == Dur.PromptFitTail{} : Dur.PromptByteAction}
+
+law durable_provider_byte_action_compacts_and_fits_for_multi_message_over_cap:
+  {Dur.prompt_byte_action(True{}, True{}, True{}) == Dur.PromptCompactAndFit{} : Dur.PromptByteAction}
+
 # --- 14. Agent CLI Accounts, Sign-in Folders & Member Limits ----------------
 
 law other_account_never_gets_server_sign_in:
@@ -3252,6 +3639,36 @@ law planned_member_perm_edit_conv_clamps_full_to_inherit:
 law planned_member_perm_edit_conv_keeps_readonly_cap:
   {Perm.normalize_planned_member_permission(Perm.Edit{}, Perm.CapPerm{Perm.ReadOnly{}}) == Perm.CapPerm{Perm.ReadOnly{}} : Perm.MemberPerm}
 
+law auto_team_member_perm_never_exceeds_conv:
+  for c: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.perm_le(Perm.effective_member_permission(c, Perm.normalize_auto_team_member_permission(c, m)), c) == True{} : Bool}
+
+law auto_team_member_perm_full_conv_always_inherits:
+  for m: Perm.MemberPerm
+  {Perm.normalize_auto_team_member_permission(Perm.Full{}, m) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law auto_team_member_perm_edit_conv_keeps_readonly_cap:
+  {Perm.normalize_auto_team_member_permission(Perm.Edit{}, Perm.CapPerm{Perm.ReadOnly{}}) == Perm.CapPerm{Perm.ReadOnly{}} : Perm.MemberPerm}
+
+law member_perm_on_conv_change_readonly_to_full_clears_cap:
+  for m: Perm.MemberPerm
+  {Perm.member_permission_on_conv_change(Perm.ReadOnly{}, Perm.Full{}, m) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law member_perm_on_conv_change_edit_to_full_clears_cap:
+  for m: Perm.MemberPerm
+  {Perm.member_permission_on_conv_change(Perm.Edit{}, Perm.Full{}, m) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law member_perm_on_conv_change_staying_full_keeps_manual_cap:
+  for m: Perm.MemberPerm
+  {Perm.member_permission_on_conv_change(Perm.Full{}, Perm.Full{}, m) == m : Perm.MemberPerm}
+
+law member_perm_on_conv_change_never_exceeds_next_conv:
+  for prev: Perm.Permission
+  for next: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.perm_le(Perm.effective_member_permission(next, Perm.member_permission_on_conv_change(prev, next, m)), next) == True{} : Bool}
+
 # --- 17. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
 
 law budget_conv_exceeded_stops:
@@ -3402,6 +3819,30 @@ law search_empty_idle_without_need_is_none:
   for unseen: Bool
   {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
 
+law search_running_section_comes_first:
+  {Focus.search_section_rank(Focus.SecRunning{}) == 0n : Nat}
+
+law search_needs_reply_section_comes_second:
+  {Focus.search_section_rank(Focus.SecNeedsReply{}) == 1n : Nat}
+
+law search_unread_section_comes_third:
+  {Focus.search_section_rank(Focus.SecUnread{}) == 2n : Nat}
+
+law search_running_precedes_needs_reply_and_unread:
+  {Bool.and(Focus.search_section_before(Focus.SecRunning{}, Focus.SecNeedsReply{}), Focus.search_section_before(Focus.SecNeedsReply{}, Focus.SecUnread{})) == True{} : Bool}
+
+law search_nothing_precedes_running:
+  for s: Focus.SearchSection
+  {Focus.search_section_before(s, Focus.SecRunning{}) == False{} : Bool}
+
+law search_none_precedes_nothing:
+  for s: Focus.SearchSection
+  {Focus.search_section_before(Focus.SecNone{}, s) == False{} : Bool}
+
+law search_section_before_irreflexive:
+  for s: Focus.SearchSection
+  {Focus.search_section_before(s, s) == False{} : Bool}
+
 # --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
 
 law read_only_cmd_never_allows_outside_sandbox:
@@ -3543,3 +3984,1685 @@ law side_follow_up_share_excludes_out_of_range:
 law side_follow_up_share_excludes_empty:
   for ir: Bool
   {Feat.side_follow_up_share_included(ir, False{}) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_conv:
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(False{}, st, am, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_thread:
+  for sc: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, False{}, am, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_user_msg:
+  for sc: Bool
+  for st: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, False{}, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_main_attachments:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, True{}, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_thread_dir:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, ma, True{}, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_disallowed_path:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, ma, ot, False{}) == False{} : Bool}
+
+law side_follow_up_media_allows_valid:
+  {Feat.side_follow_up_media_allowed(True{}, True{}, True{}, False{}, False{}, True{}) == True{} : Bool}
+
+law side_follow_up_steps_never_in_main_chat:
+  for sa: Bool
+  for tr: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(False{}, sa, tr, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_other_author:
+  for sf: Bool
+  for tr: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, False{}, tr, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_non_target_msg:
+  for sf: Bool
+  for sa: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, sa, False{}, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_resumed_session:
+  for sf: Bool
+  for sa: Bool
+  for tr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, sa, tr, False{}) == False{} : Bool}
+
+law side_follow_up_steps_allows_fresh_same_author_target:
+  {Feat.side_follow_up_steps_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
+
+law npm_cli_never_allows_unlisted_scripts:
+  for has_allow: Bool
+  {Sec.npm_script_runs_for(Sec.npm_install_script_policy(has_allow), False{}) == False{} : Bool}
+
+law npm_cli_without_allowlist_ignores_all_scripts:
+  for listed: Bool
+  {Sec.npm_script_runs_for(Sec.npm_install_script_policy(False{}), listed) == False{} : Bool}
+
+law npm_cli_with_allowlist_runs_listed_script:
+  {Sec.npm_script_runs_for(Sec.npm_install_script_policy(True{}), True{}) == True{} : Bool}
+
+law installer_strips_npm_script_and_prefix_overrides:
+  {Sec.installer_env_keeps(Sec.InstallerNpmScriptOrPrefixOverride{}) == False{} : Bool}
+
+law installer_strips_nesting:
+  {Sec.installer_env_keeps(Sec.InstallerNesting{}) == False{} : Bool}
+
+law installer_strips_npm_lifecycle:
+  {Sec.installer_env_keeps(Sec.InstallerNpmLifecycle{}) == False{} : Bool}
+
+law copilot_endpoint_clears_inherited_byok_vars:
+  {Sec.copilot_endpoint_keeps_inherited(Sec.CopilotByokSetByRun{}) == False{} : Bool}
+
+law copilot_endpoint_clears_other_byok_vars:
+  {Sec.copilot_endpoint_keeps_inherited(Sec.CopilotByokOther{}) == False{} : Bool}
+
+law cline_agent_run_never_trusts_workspace:
+  {Sec.cline_trust_workspace_allowed(Sec.ClineAgentRun{}) == False{} : Bool}
+
+law cline_catalog_probe_never_trusts_workspace:
+  {Sec.cline_trust_workspace_allowed(Sec.ClineCatalogProbe{}) == False{} : Bool}
+
+law cline_native_config_probe_allows_trust_workspace:
+  {Sec.cline_trust_workspace_allowed(Sec.ClineNativeConfigProbe{}) == True{} : Bool}
+
+law endpoint_context_warning_shown_when_ignored_on_endpoint:
+  {Sec.endpoint_context_warning_shown(True{}, True{}) == True{} : Bool}
+
+law endpoint_context_warning_silent_when_supported:
+  for ep: Bool
+  {Sec.endpoint_context_warning_shown(False{}, ep) == False{} : Bool}
+
+law endpoint_context_warning_silent_for_non_endpoint:
+  for ign: Bool
+  {Sec.endpoint_context_warning_shown(ign, False{}) == False{} : Bool}
+
+# --- 22. Curated Tool Recommendations, On-Demand Auto-Attach & No Auto-Upgrade ---
+
+law rec_unknown_never_proposed:
+  for applied: Bool
+  for disabled: Bool
+  {Feat.rec_can_propose(False{}, applied, disabled) == False{} : Bool}
+
+law rec_applied_never_proposed:
+  for in_cat: Bool
+  for disabled: Bool
+  {Feat.rec_can_propose(in_cat, True{}, disabled) == False{} : Bool}
+
+law rec_disabled_never_proposed:
+  for in_cat: Bool
+  for applied: Bool
+  {Feat.rec_can_propose(in_cat, applied, True{}) == False{} : Bool}
+
+law rec_disabled_never_applied_by_plan:
+  for in_cat: Bool
+  for on_plan: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, on_plan, True{}, user_sel, auto_c) == False{} : Bool}
+
+law rec_wait_for_confirm_requires_user_selection:
+  for in_cat: Bool
+  for on_plan: Bool
+  for disabled: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, on_plan, disabled, False{}, False{}) == False{} : Bool}
+
+law rec_autoconfirm_applies_valid_plan_recommendations:
+  for user_sel: Bool
+  {Feat.rec_can_apply_on_plan(True{}, True{}, False{}, user_sel, True{}) == True{} : Bool}
+
+law rec_unknown_never_applied_by_plan:
+  for on_plan: Bool
+  for disabled: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(False{}, on_plan, disabled, user_sel, auto_c) == False{} : Bool}
+
+law rec_off_plan_never_applied_by_plan:
+  for in_cat: Bool
+  for disabled: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, False{}, disabled, user_sel, auto_c) == False{} : Bool}
+
+law rec_autoconfirm_auto_applies_recommended_tools:
+  {Feat.rec_should_auto_apply_on_plan(True{}, True{}) == True{} : Bool}
+
+law rec_wait_for_confirm_never_auto_applies:
+  for has_recs: Bool
+  {Feat.rec_should_auto_apply_on_plan(False{}, has_recs) == False{} : Bool}
+
+law rec_autoconfirm_chat_always_auto_proceeds:
+  {Feat.rec_can_auto_proceed_plan(True{}, False{}) == True{} : Bool}
+
+law rec_schedule_never_auto_proceeds:
+  for auto_c: Bool
+  {Feat.rec_can_auto_proceed_plan(auto_c, True{}) == False{} : Bool}
+
+law rec_never_both_await_confirmation_and_auto_apply:
+  for auto_c: Bool
+  for has_recs: Bool
+  {Bool.and(Feat.rec_should_await_confirmation(auto_c), Feat.rec_should_auto_apply_on_plan(auto_c, has_recs)) == False{} : Bool}
+
+law rec_never_both_await_confirmation_and_auto_proceed:
+  for auto_c: Bool
+  for for_sched: Bool
+  {Bool.and(Feat.rec_should_await_confirmation(auto_c), Feat.rec_can_auto_proceed_plan(auto_c, for_sched)) == False{} : Bool}
+
+law rec_skill_apply_never_overwrites_existing:
+  {Feat.rec_may_overwrite_skill(True{}) == False{} : Bool}
+
+law rec_ondemand_requires_library_membership:
+  for on_demand: Bool
+  for usable: Bool
+  {Feat.rec_can_attach_on_demand(False{}, on_demand, usable) == False{} : Bool}
+
+law rec_ondemand_requires_flag:
+  for in_lib: Bool
+  for usable: Bool
+  {Feat.rec_can_attach_on_demand(in_lib, False{}, usable) == False{} : Bool}
+
+law rec_ondemand_requires_usable:
+  for in_lib: Bool
+  for on_demand: Bool
+  {Feat.rec_can_attach_on_demand(in_lib, on_demand, False{}) == False{} : Bool}
+
+law rec_oauth_mcp_never_active_before_signin:
+  for unreadable: Bool
+  {Feat.rec_can_hand_catalog_mcp(True{}, False{}, unreadable) == False{} : Bool}
+
+law rec_mcp_never_handed_with_unreadable_secrets:
+  for is_oauth: Bool
+  for signed_in: Bool
+  {Feat.rec_can_hand_catalog_mcp(is_oauth, signed_in, True{}) == False{} : Bool}
+
+law rec_skill_edit_requires_registered:
+  for dir_ok: Bool
+  for file_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(False{}, dir_ok, file_ok, valid) == False{} : Bool}
+
+law rec_skill_edit_refuses_symlink_dir:
+  for reg: Bool
+  for file_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(reg, False{}, file_ok, valid) == False{} : Bool}
+
+law rec_skill_edit_refuses_symlink_file:
+  for reg: Bool
+  for dir_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(reg, dir_ok, False{}, valid) == False{} : Bool}
+
+law rec_skill_edit_requires_valid_content:
+  for reg: Bool
+  for dir_ok: Bool
+  for file_ok: Bool
+  {Feat.rec_can_edit_library_skill(reg, dir_ok, file_ok, False{}) == False{} : Bool}
+
+law rec_cli_never_auto_installed:
+  for is_cli: Bool
+  {Feat.rec_can_auto_install_cli(is_cli) == False{} : Bool}
+
+law rec_script_requires_catalog:
+  for has_tpl: Bool
+  for user_ok: Bool
+  for dir_ok: Bool
+  for exists: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(False{}, has_tpl, user_ok, dir_ok, exists, hosts_empty) == False{} : Bool}
+
+law rec_script_requires_template:
+  for in_cat: Bool
+  for user_ok: Bool
+  for dir_ok: Bool
+  for exists: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(in_cat, False{}, user_ok, dir_ok, exists, hosts_empty) == False{} : Bool}
+
+law rec_script_requires_user_confirmation:
+  for in_cat: Bool
+  for has_tpl: Bool
+  for dir_ok: Bool
+  for exists: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(in_cat, has_tpl, False{}, dir_ok, exists, hosts_empty) == False{} : Bool}
+
+law rec_script_refuses_symlink_dir:
+  for in_cat: Bool
+  for has_tpl: Bool
+  for user_ok: Bool
+  for exists: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(in_cat, has_tpl, user_ok, False{}, exists, hosts_empty) == False{} : Bool}
+
+law rec_script_never_overwrites_existing:
+  for in_cat: Bool
+  for has_tpl: Bool
+  for user_ok: Bool
+  for dir_ok: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(in_cat, has_tpl, user_ok, dir_ok, True{}, hosts_empty) == False{} : Bool}
+
+law rec_script_requires_no_network_hosts:
+  for in_cat: Bool
+  for has_tpl: Bool
+  for user_ok: Bool
+  for dir_ok: Bool
+  for exists: Bool
+  {Feat.rec_can_materialize_script(in_cat, has_tpl, user_ok, dir_ok, exists, False{}) == False{} : Bool}
+
+law rec_cli_install_requires_catalog:
+  for is_cli: Bool
+  for has_recipe: Bool
+  for user_clicked: Bool
+  for disabled: Bool
+  {Feat.rec_can_install_cli(False{}, is_cli, has_recipe, user_clicked, disabled) == False{} : Bool}
+
+law rec_cli_install_requires_cli_kind:
+  for in_cat: Bool
+  for has_recipe: Bool
+  for user_clicked: Bool
+  for disabled: Bool
+  {Feat.rec_can_install_cli(in_cat, False{}, has_recipe, user_clicked, disabled) == False{} : Bool}
+
+law rec_cli_install_requires_recipe:
+  for in_cat: Bool
+  for is_cli: Bool
+  for user_clicked: Bool
+  for disabled: Bool
+  {Feat.rec_can_install_cli(in_cat, is_cli, False{}, user_clicked, disabled) == False{} : Bool}
+
+law rec_cli_install_requires_user_click:
+  for in_cat: Bool
+  for is_cli: Bool
+  for has_recipe: Bool
+  for disabled: Bool
+  {Feat.rec_can_install_cli(in_cat, is_cli, has_recipe, False{}, disabled) == False{} : Bool}
+
+law rec_cli_install_refuses_disabled:
+  for in_cat: Bool
+  for is_cli: Bool
+  for has_recipe: Bool
+  for user_clicked: Bool
+  {Feat.rec_can_install_cli(in_cat, is_cli, has_recipe, user_clicked, True{}) == False{} : Bool}
+
+law rec_cli_remove_requires_catalog:
+  for is_cli: Bool
+  for relay_managed: Bool
+  for user_clicked: Bool
+  {Feat.rec_can_remove_cli(False{}, is_cli, relay_managed, user_clicked) == False{} : Bool}
+
+law rec_cli_remove_requires_cli_kind:
+  for in_cat: Bool
+  for relay_managed: Bool
+  for user_clicked: Bool
+  {Feat.rec_can_remove_cli(in_cat, False{}, relay_managed, user_clicked) == False{} : Bool}
+
+law rec_cli_remove_requires_relay_managed:
+  for in_cat: Bool
+  for is_cli: Bool
+  for user_clicked: Bool
+  {Feat.rec_can_remove_cli(in_cat, is_cli, False{}, user_clicked) == False{} : Bool}
+
+law rec_cli_remove_requires_user_click:
+  for in_cat: Bool
+  for is_cli: Bool
+  for relay_managed: Bool
+  {Feat.rec_can_remove_cli(in_cat, is_cli, relay_managed, False{}) == False{} : Bool}
+
+# Saving a clarified project brief when execution tasks already exist NEVER starts a fresh initial
+# task plan (it reviews & adjusts existing tasks, or saves only when follow-up is unchecked).
+law brief_save_with_tasks_never_plans:
+  for f: Bool
+  {Proj.is_brief_save_plan(Proj.brief_save_action(True{}, f)) == False{} : Bool}
+
+law brief_save_without_followup_is_none:
+  for t: Bool
+  {Proj.brief_save_action(t, False{}) == Proj.BriefSaveNone{} : Proj.BriefSaveAction}
+
+law brief_save_with_tasks_and_followup_adjusts:
+  {Proj.brief_save_action(True{}, True{}) == Proj.BriefSaveAdjust{} : Proj.BriefSaveAction}
+
+law brief_save_without_tasks_and_followup_plans:
+  {Proj.brief_save_action(False{}, True{}) == Proj.BriefSavePlan{} : Proj.BriefSaveAction}
+
+# Switching the global lead member NEVER overwrites a manually pinned discovery member, a
+# multi-member team, or a non-discovery conversation.
+law pinned_discovery_member_never_tracks_lead:
+  for d: Bool
+  for s: Bool
+  for l: Bool
+  {Proj.discovery_lead_tracks(d, s, Proj.LeadFollowPinned{}, l) == False{} : Bool}
+
+law non_discovery_chat_never_tracks_lead:
+  for s: Bool
+  for m: Proj.LeadFollowMode
+  for l: Bool
+  {Proj.discovery_lead_tracks(False{}, s, m, l) == False{} : Bool}
+
+law multi_member_discovery_never_tracks_lead:
+  for d: Bool
+  for m: Proj.LeadFollowMode
+  for l: Bool
+  {Proj.discovery_lead_tracks(d, False{}, m, l) == False{} : Bool}
+
+# --- Unattended Safety & Governance Gates (Budget, Schedule Brakes, Approvals/Full) ---
+
+# 1. Autonomous runs with no configured scope enforce the default autonomous fallback budget.
+law budget_autonomous_unconfigured_enforces_fallback:
+  for ce: Bool
+  for pe: Bool
+  for se: Bool
+  for fs: BudAuth.BudgetScope
+  {BudAuth.is_budget_allowed(BudAuth.check_budget_with_fallback(False{}, ce, False{}, pe, False{}, se, True{}, fs, True{})) == False{} : Bool}
+
+# `newChat` schedules ALWAYS enforce the source conversation's budget (never `includeConv: false`).
+law budget_new_chat_source_conv_exceeded_stops:
+  for p: Bool
+  for s: Bool
+  {BudAuth.new_chat_budget_decision(True{}, p, s) == BudAuth.BudgetStop{BudAuth.ScopeConversation{}} : BudAuth.BudgetDecision}
+
+# 2. Scheduled/automated messages NEVER resume a handed-back conversation.
+law scheduled_message_waits_after_hand_back:
+  {Orch.may_start_while(Perm.OriginScheduled{}, True{}) == False{} : Bool}
+
+# Unified pre-dispatch schedule brake blocks ALL modes (in-chat, newChat, commandOnly).
+law schedule_brake_stop_blocks_all_modes:
+  for m: Auto.ScheduleMode
+  for p: Bool
+  for h: Bool
+  for b: Bool
+  {Auto.schedule_brake_allows(m, False{}, p, True{}, h, False{}, b) == False{} : Bool}
+
+law schedule_brake_outdated_blocks_all_modes:
+  for m: Auto.ScheduleMode
+  for p: Bool
+  for st: Bool
+  for h: Bool
+  for u: Bool
+  for b: Bool
+  {Auto.schedule_brake_allows(m, True{}, p, st, h, u, b) == False{} : Bool}
+
+law schedule_brake_pause_blocks_all_modes:
+  for m: Auto.ScheduleMode
+  for st: Bool
+  for h: Bool
+  for u: Bool
+  for b: Bool
+  {Auto.schedule_brake_allows(m, False{}, True{}, st, h, u, b) == False{} : Bool}
+
+law schedule_brake_handback_blocks_auto_all_modes:
+  for m: Auto.ScheduleMode
+  for p: Bool
+  for st: Bool
+  for b: Bool
+  {Auto.schedule_brake_allows(m, False{}, p, st, True{}, False{}, b) == False{} : Bool}
+
+law schedule_brake_budget_blocks_all_modes:
+  for m: Auto.ScheduleMode
+  for p: Bool
+  for st: Bool
+  for h: Bool
+  for u: Bool
+  {Auto.schedule_brake_allows(m, False{}, p, st, h, u, True{}) == False{} : Bool}
+
+# 3. Unattended runs NEVER auto-approve via Approve-for-me, NEVER run unsandboxed Full access,
+# and NEVER execute gateway `act` calls directly without approval.
+law unattended_never_auto_approves:
+  for p: Bool
+  for g: Bool
+  for o: Bool
+  for r: Bool
+  {Perm.approval_review_gate(Perm.ApprovalReq{p, g, o, True{}, r}) == Perm.RefuseUnattended{} : Perm.ApprovalOutcome}
+
+law unattended_turn_never_full:
+  for p: Perm.Permission
+  for e: Bool
+  {Perm.perm_eq(Perm.unattended_turn_permission(p, True{}, e), Perm.Full{}) == False{} : Bool}
+
+law unattended_turn_respects_folder_edit_refusal:
+  {Perm.unattended_turn_permission(Perm.Full{}, True{}, False{}) == Perm.ReadOnly{} : Perm.Permission}
+
+law unattended_gateway_act_never_runs_directly:
+  for p: Perm.Permission
+  for a: Bool
+  {Perm.is_gateway_run(Perm.gateway_decision(Perm.GwAct{}, p, a, True{})) == False{} : Bool}
+
+# Unattended turn hooks, end-of-run team checks, and share pre-checks NEVER run unsandboxed.
+law unattended_checks_and_hooks_never_unsandboxed:
+  for p: Perm.Permission
+  for e: Bool
+  {Perm.check_runs_unsandboxed(p, True{}, e) == False{} : Bool}
+
+# Cross-thread project wakes propagate unattended provenance and stamp clamped sender permissions.
+law cross_thread_agent_wake_propagates_unattended:
+  for n: Bool
+  {Proj.wake_propagates_unattended(False{}, True{}, n) == True{} : Bool}
+
+law cross_thread_newer_unattended_cannot_piggyback_user:
+  for s: Bool
+  {Proj.wake_propagates_unattended(True{}, s, True{}) == True{} : Bool}
+
+law cross_thread_unattended_sender_never_stamps_full:
+  for p: Perm.Permission
+  for e: Bool
+  {Perm.perm_eq(Proj.wake_stamped_permission(p, True{}, e), Perm.Full{}) == False{} : Bool}
+
+# --- 13. Local Ollama Install/Uninstall & Quick-Connect Pipeline ------------
+
+# Single-flight preparation lock: only ONE model preparation (or install/uninstall op) can run at once.
+law ollama_prepare_refused_while_preparing:
+  for r: Bool
+  for v: Bool
+  for lim: Bool
+  for mem: Bool
+  {Oll.ollama_prepare_gate(Oll.OpPreparing{}, r, v, lim, mem) == Oll.PrepRefusedBusy{} : Oll.PrepareGateOutcome}
+
+law ollama_prepare_refused_while_installing:
+  for r: Bool
+  for v: Bool
+  for lim: Bool
+  for mem: Bool
+  {Oll.ollama_prepare_gate(Oll.OpInstalling{}, r, v, lim, mem) == Oll.PrepRefusedBusy{} : Oll.PrepareGateOutcome}
+
+law ollama_prepare_refused_while_uninstalling:
+  for r: Bool
+  for v: Bool
+  for lim: Bool
+  for mem: Bool
+  {Oll.ollama_prepare_gate(Oll.OpUninstalling{}, r, v, lim, mem) == Oll.PrepRefusedBusy{} : Oll.PrepareGateOutcome}
+
+# Pre-flight runtime, validation, limit, and memory sufficiency checks.
+law ollama_prepare_requires_runtime:
+  for v: Bool
+  for lim: Bool
+  for mem: Bool
+  {Oll.ollama_prepare_gate(Oll.OpIdle{}, False{}, v, lim, mem) == Oll.PrepRefusedNoRuntime{} : Oll.PrepareGateOutcome}
+
+law ollama_prepare_requires_valid_model:
+  for lim: Bool
+  for mem: Bool
+  {Oll.ollama_prepare_gate(Oll.OpIdle{}, True{}, False{}, lim, mem) == Oll.PrepRefusedInvalidModel{} : Oll.PrepareGateOutcome}
+
+law ollama_prepare_respects_model_limit:
+  for mem: Bool
+  {Oll.ollama_prepare_gate(Oll.OpIdle{}, True{}, True{}, True{}, mem) == Oll.PrepRefusedModelLimit{} : Oll.PrepareGateOutcome}
+
+law ollama_prepare_refuses_insufficient_memory:
+  {Oll.ollama_prepare_gate(Oll.OpIdle{}, True{}, True{}, False{}, False{}) == Oll.PrepRefusedInsufficientMemory{} : Oll.PrepareGateOutcome}
+
+law ollama_prepare_allowed_when_all_gates_pass:
+  {Oll.ollama_prepare_gate(Oll.OpIdle{}, True{}, True{}, False{}, True{}) == Oll.PrepAllowed{} : Oll.PrepareGateOutcome}
+
+# Post-pull memory check & cancellation gate warm-up.
+law ollama_warmup_requires_local_presence:
+  for mem: Bool
+  for nc: Bool
+  {Oll.ollama_may_warmup(False{}, mem, nc) == False{} : Bool}
+
+law ollama_warmup_requires_post_pull_memory:
+  for present: Bool
+  for nc: Bool
+  {Oll.ollama_may_warmup(present, False{}, nc) == False{} : Bool}
+
+law ollama_warmup_requires_not_cancelled:
+  for present: Bool
+  for mem: Bool
+  {Oll.ollama_may_warmup(present, mem, False{}) == False{} : Bool}
+
+# Committing a connected model requires local presence, post-pull memory sufficiency, successful warm-up, and no cancellation.
+law ollama_commit_requires_local_presence:
+  for mem: Bool
+  for warm: Bool
+  for nc: Bool
+  {Oll.ollama_may_commit_connect(False{}, mem, warm, nc) == False{} : Bool}
+
+law ollama_commit_requires_post_pull_memory:
+  for present: Bool
+  for warm: Bool
+  for nc: Bool
+  {Oll.ollama_may_commit_connect(present, False{}, warm, nc) == False{} : Bool}
+
+law ollama_commit_requires_warmup:
+  for present: Bool
+  for mem: Bool
+  for nc: Bool
+  {Oll.ollama_may_commit_connect(present, mem, False{}, nc) == False{} : Bool}
+
+law ollama_commit_requires_not_cancelled:
+  for present: Bool
+  for mem: Bool
+  for warm: Bool
+  {Oll.ollama_may_commit_connect(present, mem, warm, False{}) == False{} : Bool}
+
+law ollama_commit_succeeds_when_all_pass:
+  {Oll.ollama_may_commit_connect(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# One-click install requires explicit user click, idle state, supported platform, and SHA-256 + probe verification.
+law ollama_never_auto_installed:
+  for op: Oll.OllamaOp
+  for sup: Bool
+  {Oll.ollama_install_gate(op, False{}, sup) == Oll.InstallRefusedNotUser{} : Oll.InstallGateOutcome}
+
+law ollama_install_refused_while_preparing:
+  for sup: Bool
+  {Oll.ollama_install_gate(Oll.OpPreparing{}, True{}, sup) == Oll.InstallRefusedBusy{} : Oll.InstallGateOutcome}
+
+law ollama_install_refused_while_installing:
+  for sup: Bool
+  {Oll.ollama_install_gate(Oll.OpInstalling{}, True{}, sup) == Oll.InstallRefusedBusy{} : Oll.InstallGateOutcome}
+
+law ollama_install_refused_while_uninstalling:
+  for sup: Bool
+  {Oll.ollama_install_gate(Oll.OpUninstalling{}, True{}, sup) == Oll.InstallRefusedBusy{} : Oll.InstallGateOutcome}
+
+law ollama_install_requires_sha256:
+  for probe: Bool
+  for nc: Bool
+  {Oll.ollama_may_publish_install(False{}, probe, nc) == False{} : Bool}
+
+law ollama_install_requires_probe:
+  for sha: Bool
+  for nc: Bool
+  {Oll.ollama_may_publish_install(sha, False{}, nc) == False{} : Bool}
+
+law ollama_install_requires_not_cancelled:
+  for sha: Bool
+  for probe: Bool
+  {Oll.ollama_may_publish_install(sha, probe, False{}) == False{} : Bool}
+
+# Uninstall only deletes Harness Relay's own managed copy inside Relay's data dir, never while busy.
+law ollama_uninstall_refused_while_busy_installing:
+  for m: Bool
+  for inside: Bool
+  {Oll.ollama_uninstall_gate(Oll.OpInstalling{}, m, inside) == Oll.UninstallRefusedBusy{} : Oll.UninstallGateOutcome}
+
+law ollama_uninstall_refused_while_busy_preparing:
+  for m: Bool
+  for inside: Bool
+  {Oll.ollama_uninstall_gate(Oll.OpPreparing{}, m, inside) == Oll.UninstallRefusedBusy{} : Oll.UninstallGateOutcome}
+
+law ollama_uninstall_refused_while_busy_uninstalling:
+  for m: Bool
+  for inside: Bool
+  {Oll.ollama_uninstall_gate(Oll.OpUninstalling{}, m, inside) == Oll.UninstallRefusedBusy{} : Oll.UninstallGateOutcome}
+
+law ollama_uninstall_never_deletes_system_install:
+  for inside: Bool
+  {Oll.ollama_uninstall_gate(Oll.OpIdle{}, False{}, inside) == Oll.UninstallRefusedSystem{} : Oll.UninstallGateOutcome}
+
+law ollama_uninstall_never_escapes_relay_data:
+  {Oll.ollama_uninstall_gate(Oll.OpIdle{}, True{}, False{}) == Oll.UninstallRefusedOutsideData{} : Oll.UninstallGateOutcome}
+
+law ollama_uninstall_allowed_for_idle_managed_copy:
+  {Oll.ollama_uninstall_gate(Oll.OpIdle{}, True{}, True{}) == Oll.UninstallAllowed{} : Oll.UninstallGateOutcome}
+
+# Disconnecting a model is blocked while uninstalling or preparing that same model.
+law ollama_disconnect_refused_while_uninstalling:
+  for same: Bool
+  {Oll.ollama_disconnect_allowed(Oll.OpUninstalling{}, same) == False{} : Bool}
+
+law ollama_disconnect_refused_for_preparing_model:
+  {Oll.ollama_disconnect_allowed(Oll.OpPreparing{}, True{}) == False{} : Bool}
+
+law ollama_disconnect_allowed_when_idle:
+  for same: Bool
+  {Oll.ollama_disconnect_allowed(Oll.OpIdle{}, same) == True{} : Bool}
+
+# --- 13. Model-level role guide priority & composition ----------------------
+
+law role_guide_replace_beats_fallbacks:
+  for ep: Bool
+  for api: Bool
+  for cli: Bool
+  {RG.resolve_guide(RG.MatchReplace{}, ep, api, cli) == RG.ResReplace{} : RG.ResolvedGuide}
+
+law role_guide_extend_beats_fallbacks:
+  for ep: Bool
+  for api: Bool
+  for cli: Bool
+  {RG.resolve_guide(RG.MatchExtend{}, ep, api, cli) == RG.ResExtend{} : RG.ResolvedGuide}
+
+law role_guide_hosted_extend_isolated_on_endpoint:
+  for api: Bool
+  for cli: Bool
+  {RG.resolve_guide(RG.MatchHostedExtend{}, True{}, api, cli) == RG.ResOpenFallback{} : RG.ResolvedGuide}
+
+law role_guide_hosted_family_isolated_on_endpoint:
+  for api: Bool
+  for cli: Bool
+  {RG.resolve_guide(RG.MatchHostedFamily{}, True{}, api, cli) == RG.ResOpenFallback{} : RG.ResolvedGuide}
+
+law role_guide_hosted_extend_active_off_endpoint:
+  for api: Bool
+  for cli: Bool
+  {RG.resolve_guide(RG.MatchHostedExtend{}, False{}, api, cli) == RG.ResExtend{} : RG.ResolvedGuide}
+
+law role_guide_unknown_on_endpoint_is_open_fallback:
+  for api: Bool
+  for cli: Bool
+  {RG.resolve_guide(RG.MatchNone{}, True{}, api, cli) == RG.ResOpenFallback{} : RG.ResolvedGuide}
+
+law role_guide_unknown_without_fallbacks_is_none:
+  {RG.resolve_guide(RG.MatchNone{}, False{}, False{}, False{}) == RG.ResNone{} : RG.ResolvedGuide}
+
+law role_guide_replace_never_emits_open_fallback:
+  {RG.emits_open_fallback(RG.ResReplace{}) == False{} : Bool}
+
+law role_guide_replace_never_emits_parent_family:
+  {RG.emits_parent_family(RG.ResReplace{}) == False{} : Bool}
+
+law role_guide_replace_emits_standalone:
+  {RG.emits_standalone(RG.ResReplace{}) == True{} : Bool}
+
+law role_guide_only_replace_or_extend_is_specific:
+  for r: RG.ResolvedGuide
+  {RG.is_specific_model_guide(r) == Bool.or(RG.emits_standalone(r), RG.emits_model_delta(r)) : Bool}
+
+law role_guide_extend_always_emits_parent_and_delta:
+  {Bool.and(RG.emits_parent_family(RG.ResExtend{}), RG.emits_model_delta(RG.ResExtend{})) == True{} : Bool}
+
+law role_guide_read_only_never_allows_edits:
+  for r: RG.ResolvedGuide
+  {RG.guide_allows_edits(RG.PermReadOnly{}, r) == False{} : Bool}
+
+law role_guide_relay_rules_always_win:
+  for other: RG.GuideLayer
+  {RG.winning_layer(RG.LayerRelayRules{}, other) == RG.LayerRelayRules{} : RG.GuideLayer}
+
+law role_guide_relay_rules_always_win_right:
+  for other: RG.GuideLayer
+  {RG.winning_layer(other, RG.LayerRelayRules{}) == RG.LayerRelayRules{} : RG.GuideLayer}
+
+law role_guide_model_layer_beats_family_layer:
+  {RG.winning_layer(RG.LayerModelGuide{}, RG.LayerFamilyGuide{}) == RG.LayerModelGuide{} : RG.GuideLayer}
+
+law role_guide_model_layer_beats_family_layer_right:
+  {RG.winning_layer(RG.LayerFamilyGuide{}, RG.LayerModelGuide{}) == RG.LayerModelGuide{} : RG.GuideLayer}
+
+law role_guide_family_layer_beats_none:
+  {RG.winning_layer(RG.LayerFamilyGuide{}, RG.LayerNone{}) == RG.LayerFamilyGuide{} : RG.GuideLayer}
+
+law role_guide_layer_ranks_strictly_ordered:
+  {Bool.and(Nat.is_lt(RG.layer_rank(RG.LayerNone{}), RG.layer_rank(RG.LayerFamilyGuide{})), Bool.and(Nat.is_lt(RG.layer_rank(RG.LayerFamilyGuide{}), RG.layer_rank(RG.LayerModelGuide{})), Nat.is_lt(RG.layer_rank(RG.LayerModelGuide{}), RG.layer_rank(RG.LayerRelayRules{})))) == True{} : Bool}
+
+# --- 14. Autonomous/Unattended Unification, Non-Replaceable Safety Net, Forced Read-Only & Operational Gates ---
+
+# Autonomous safety net is NEVER replaced or bypassed by configuring larger explicit caps.
+law budget_autonomous_safety_net_never_replaced_by_explicit:
+  for cc: Bool
+  for ce: Bool
+  for pc: Bool
+  for pe: Bool
+  for sc: Bool
+  for se: Bool
+  for fs: BudAuth.BudgetScope
+  {BudAuth.is_budget_allowed(BudAuth.check_budget_with_fallback(cc, ce, pc, pe, sc, se, True{}, fs, True{})) == False{} : Bool}
+
+# Unmetered turns (e.g. custom endpoint / local Ollama reporting neither USD nor tokens) still fail closed.
+law budget_unmetered_turns_stops_without_cost_or_tokens:
+  {BudAuth.scope_exceeded_metrics(True{}, False{}, False{}, True{}) == True{} : Bool}
+
+# Turn-level forced read-only ALWAYS enforces ReadOnly even on Full conversations after member caps are cleared.
+law forced_read_only_always_read_only:
+  for p: Perm.Permission
+  for u: Bool
+  for e: Bool
+  {Perm.effective_turn_permission(p, u, e, True{}) == Perm.ReadOnly{} : Perm.Permission}
+
+# Conversation always-allow rules NEVER auto-approve during unattended or forced read-only turns.
+law unattended_always_allow_never_applies:
+  for fr: Bool
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  {Perm.allow_rule_applies(True{}, fr, cp, mp) == False{} : Bool}
+
+law forced_read_only_always_allow_never_applies:
+  for u: Bool
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
+
+# Unattended run classification: schedules, refuseApprovals, autoFix, and non-project autonomous runs
+# are ALWAYS unattended; interactive teammate project wakes stay budget-autonomous without silently
+# clamping Full access; and unattended upstream releases keep downstream project openings unattended.
+law schedule_run_always_unattended:
+  for a: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  {Perm.is_unattended_run(a, True{}, r, f, pw) == True{} : Bool}
+
+law refuse_approvals_run_always_unattended:
+  for a: Bool
+  for u: Bool
+  for f: Bool
+  for pw: Bool
+  {Perm.is_unattended_run(a, u, True{}, f, pw) == True{} : Bool}
+
+law non_project_autonomous_run_always_unattended:
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  {Perm.is_unattended_run(True{}, u, r, f, False{}) == True{} : Bool}
+
+law auto_fix_run_always_unattended:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for pw: Bool
+  {Perm.is_unattended_run(a, u, r, True{}, pw) == True{} : Bool}
+
+law project_wake_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, True{}) == True{} : Bool}
+
+law interactive_project_wake_preserves_permission:
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+
+# Monotonicity: every unattended run ALWAYS counts toward the autonomous budget safety net.
+law unattended_implies_autonomous_budget:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw), Bool.not(Perm.is_unattended_run(a, u, r, f, pw))) == True{} : Bool}
+
+law unattended_release_keeps_project_opening_unattended:
+  {Proj.project_opening_unattended(False{}, True{}) == True{} : Bool}
+
+law user_start_now_clears_project_opening_unattended:
+  for dep: Bool
+  {Proj.project_opening_unattended(True{}, dep) == False{} : Bool}
+
+law attended_project_opening_not_unattended:
+  for by_user: Bool
+  {Proj.project_opening_unattended(by_user, False{}) == False{} : Bool}
+
+# Local-only webhook peer gate: non-loopback peers and proxy forwarding headers are ALWAYS rejected.
+law hook_non_loopback_always_denied:
+  for f: Bool
+  {Sec.hook_peer_allowed(False{}, f) == False{} : Bool}
+
+law hook_forwarded_header_always_denied:
+  for l: Bool
+  {Sec.hook_peer_allowed(l, True{}) == False{} : Bool}
+
+law hook_direct_loopback_allowed:
+  {Sec.hook_peer_allowed(True{}, False{}) == True{} : Bool}
+
+# Automation health gate (A1) & idle hibernation gate (D3).
+law schedule_health_gate_never_trips_on_non_failure:
+  for n: Nat
+  for lim: Nat
+  {Auto.schedule_health_trips(False{}, n, lim) == False{} : Bool}
+
+law schedule_health_gate_trips_at_or_above_limit:
+  for lim: Nat
+  for extra: Nat
+  {Auto.schedule_health_trips(True{}, Nat.add(lim, extra), 1n+lim) == True{} : Bool}
+
+law schedule_idle_requires_runs:
+  for e: Bool
+  {Auto.schedule_idle_hibernates(False{}, e) == False{} : Bool}
+
+law schedule_idle_requires_elapsed_time:
+  for r: Bool
+  {Auto.schedule_idle_hibernates(r, False{}) == False{} : Bool}
+
+law schedule_idle_hibernates_when_both_met:
+  {Auto.schedule_idle_hibernates(True{}, True{}) == True{} : Bool}
+
+# commandOnly inbox/alert status (C1).
+law command_only_passed_silent:
+  {Auto.command_only_notifies(Auto.CmdPassed{}) == False{} : Bool}
+
+law command_only_news_notifies:
+  {Auto.command_only_notifies(Auto.CmdNews{}) == True{} : Bool}
+
+law command_only_changed_notifies:
+  {Auto.command_only_notifies(Auto.CmdChanged{}) == True{} : Bool}
+
+law command_only_failed_notifies:
+  {Auto.command_only_notifies(Auto.CmdFailed{}) == True{} : Bool}
+
+# Quiet hours (D1): urgent human-action alerts NEVER deferred; non-urgent deferred during quiet hours.
+law quiet_hours_never_defers_urgent:
+  for q: Bool
+  {Auto.quiet_hours_defers(q, True{}) == False{} : Bool}
+
+law quiet_hours_defers_non_urgent:
+  {Auto.quiet_hours_defers(True{}, False{}) == True{} : Bool}
+
+# --- External-tool install, update, rollback, recovery & version gating -----
+
+# 1. Minimum-version gating
+law cli_version_probe_always_allowed:
+  for m: Bool
+  for k: Bool
+  for b: Bool
+  {Inst.cli_start_gate(m, k, b, True{}) == Inst.StartAllowed{} : Inst.CliStartOutcome}
+
+law cli_too_old_never_starts_non_probe:
+  {Inst.cli_start_gate(True{}, True{}, True{}, False{}) == Inst.StartRefusedTooOld{} : Inst.CliStartOutcome}
+
+law cli_meeting_min_version_allowed:
+  for m: Bool
+  for k: Bool
+  {Inst.cli_start_gate(m, k, False{}, False{}) == Inst.StartAllowed{} : Inst.CliStartOutcome}
+
+law cua_own_too_old_never_usable_nor_falls_back:
+  for hu: Bool
+  for um: Bool
+  {Inst.cua_usability_gate(True{}, False{}, hu, um) == Inst.CuaOwnTooOld{} : Inst.CuaUsability}
+
+law cua_own_too_old_not_usable:
+  for hu: Bool
+  for um: Bool
+  {Inst.is_cua_usable(Inst.cua_usability_gate(True{}, False{}, hu, um)) == False{} : Bool}
+
+law cua_user_copy_never_marked_outdated:
+  for hv: Bool
+  for mt: Bool
+  {Inst.cua_outdated_gate(False{}, hv, mt) == False{} : Bool}
+
+law cua_own_at_target_not_outdated:
+  for hv: Bool
+  {Inst.cua_outdated_gate(True{}, hv, True{}) == False{} : Bool}
+
+# 2. CLI Installer update, rollback & startup settle recovery
+law cli_update_refused_while_op_busy:
+  for s: Bool
+  for i: Bool
+  for a: Bool
+  for b: Bool
+  {Inst.cli_update_gate(True{}, s, i, a, b) == Inst.CliUpdateRefusedBusy{} : Inst.CliUpdateOutcome}
+
+law cli_update_refused_while_agents_busy:
+  for b: Bool
+  {Inst.cli_update_gate(False{}, False{}, True{}, True{}, b) == Inst.CliUpdateRefusedAgentsBusy{} : Inst.CliUpdateOutcome}
+
+law cli_update_refused_when_blocked:
+  {Inst.cli_update_gate(False{}, False{}, True{}, False{}, True{}) == Inst.CliUpdateRefusedBlocked{} : Inst.CliUpdateOutcome}
+
+law cli_rollback_refused_while_op_busy:
+  for s: Bool
+  for i: Bool
+  for p: Bool
+  for a: Bool
+  {Inst.cli_rollback_gate(True{}, s, i, p, a) == Inst.CliRollbackRefusedBusy{} : Inst.CliRollbackOutcome}
+
+law cli_rollback_refused_without_previous:
+  for a: Bool
+  {Inst.cli_rollback_gate(False{}, False{}, True{}, False{}, a) == Inst.CliRollbackRefusedNoPrevious{} : Inst.CliRollbackOutcome}
+
+law cli_rollback_refused_while_agents_busy:
+  {Inst.cli_rollback_gate(False{}, False{}, True{}, True{}, True{}) == Inst.CliRollbackRefusedAgentsBusy{} : Inst.CliRollbackOutcome}
+
+law cli_settle_noop_while_busy:
+  for m: Bool
+  for r: Bool
+  for c: Bool
+  {Inst.cli_settle_step(True{}, m, r, c) == Inst.SettleNoop{} : Inst.SettleAction}
+
+law cli_settle_moving_takes_priority_over_rolled_back_when_current_missing:
+  for r: Bool
+  {Inst.cli_settle_step(False{}, True{}, r, False{}) == Inst.SettleRestoreMoving{} : Inst.SettleAction}
+
+law cli_settle_moving_promotes_to_previous_when_current_valid:
+  for r: Bool
+  {Inst.cli_settle_step(False{}, True{}, r, True{}) == Inst.SettlePromoteMoving{} : Inst.SettleAction}
+
+law cli_settle_rolled_back_restored_when_current_missing:
+  {Inst.cli_settle_step(False{}, False{}, True{}, False{}) == Inst.SettleRestoreRolledBack{} : Inst.SettleAction}
+
+law cli_settle_rolled_back_deleted_when_current_valid:
+  {Inst.cli_settle_step(False{}, False{}, True{}, True{}) == Inst.SettleDeleteRolledBack{} : Inst.SettleAction}
+
+law cli_never_keeps_too_old_replaced_copy:
+  for e: Bool
+  {Inst.cli_keep_replaced(e, True{}) == False{} : Bool}
+
+law cli_previous_copy_never_rolls_back_to_same_or_newer:
+  for n: Bool
+  for p: Bool
+  {Inst.cli_previous_copy_valid(n, p, True{}, False{}) == False{} : Bool}
+
+# 3. Cua InstallGuard, backup & rollback
+law cua_guard_refuses_when_stopping:
+  for r: Bool
+  for rb: Bool
+  {Inst.cua_guard_gate(True{}, r, rb) == Inst.CuaGuardRefuseStopping{} : Inst.CuaGuardOutcome}
+
+law cua_guard_refuses_when_removing:
+  for rb: Bool
+  {Inst.cua_guard_gate(False{}, True{}, rb) == Inst.CuaGuardRefuseRemoving{} : Inst.CuaGuardOutcome}
+
+law cua_guard_refuses_when_rolling_back:
+  {Inst.cua_guard_gate(False{}, False{}, True{}) == Inst.CuaGuardRefuseRollingBack{} : Inst.CuaGuardOutcome}
+
+law cua_never_keeps_below_min_previous:
+  for hr: Bool
+  for d: Bool
+  {Inst.cua_keep_previous(hr, False{}, d) == False{} : Bool}
+
+law cua_rollback_never_offered_over_user_copy:
+  for u: Bool
+  for s: Bool
+  for m: Bool
+  for d: Bool
+  {Inst.cua_rollback_offered(u, False{}, s, m, d) == False{} : Bool}
+
+law cua_rollback_never_offered_when_stale:
+  for u: Bool
+  for o: Bool
+  for m: Bool
+  for d: Bool
+  {Inst.cua_rollback_offered(u, o, True{}, m, d) == False{} : Bool}
+
+# 4. Atomic portable archive publish & swap
+law portable_publish_requires_sha256:
+  for t: Bool
+  for d: Bool
+  for e: Bool
+  for p: Bool
+  for nc: Bool
+  {Inst.portable_may_publish(t, d, False{}, e, p, nc) == False{} : Bool}
+
+law portable_publish_requires_probe:
+  for t: Bool
+  for d: Bool
+  for s: Bool
+  for e: Bool
+  for nc: Bool
+  {Inst.portable_may_publish(t, d, s, e, False{}, nc) == False{} : Bool}
+
+law portable_publish_requires_not_cancelled:
+  for t: Bool
+  for d: Bool
+  for s: Bool
+  for e: Bool
+  for p: Bool
+  {Inst.portable_may_publish(t, d, s, e, p, False{}) == False{} : Bool}
+
+law portable_swap_restores_previous_on_move_failure:
+  for c: Bool
+  {Inst.portable_swap_outcome(True{}, False{}, c) == Inst.SwapRestoredPrevious{} : Inst.PortableSwapOutcome}
+
+law portable_swap_restores_previous_on_cancel_after_move:
+  for m: Bool
+  {Inst.portable_swap_outcome(True{}, m, True{}) == Inst.SwapRestoredPrevious{} : Inst.PortableSwapOutcome}
+
+law portable_swap_publishes_only_when_ok_and_not_cancelled:
+  for h: Bool
+  {Inst.portable_swap_outcome(h, True{}, False{}) == Inst.SwapPublished{} : Inst.PortableSwapOutcome}
+
+# ==============================================================================
+# Planner Sandbox-Refused Providers & Reasoning Effort Compatibility
+# ==============================================================================
+
+# 1. Providers refused below full access (OpenCode on Linux, OpenHands on macOS without terminal switch,
+#    all open agents on native Windows / without relay sandbox) are NEVER assigned below full access.
+law planner_refused_provider_never_allowed_in_readonly:
+  for mp: Perm.MemberPerm
+  for un: Bool
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(Perm.ReadOnly{}, mp, un, ea, fr, True{}) == False{} : Bool}
+
+law planner_refused_provider_never_allowed_in_edit:
+  for mp: Perm.MemberPerm
+  for un: Bool
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(Perm.Edit{}, mp, un, ea, fr, True{}) == False{} : Bool}
+
+# Unattended runs (schedules, auto-fixes, background wakes) degrade Full below full access,
+# so a refused-below-full provider is NEVER allowed in an unattended run even if conv_perm == Full.
+law planner_refused_provider_never_allowed_unattended:
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(cp, mp, True{}, ea, fr, True{}) == False{} : Bool}
+
+# A member capped to ReadOnly or Edit NEVER uses a refused-below-full provider, even in a Full chat.
+law planner_refused_provider_never_allowed_when_capped_readonly:
+  for cp: Perm.Permission
+  for un: Bool
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(cp, Perm.CapPerm{Perm.ReadOnly{}}, un, ea, fr, True{}) == False{} : Bool}
+
+law planner_refused_provider_never_allowed_when_capped_edit:
+  for cp: Perm.Permission
+  for un: Bool
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(cp, Perm.CapPerm{Perm.Edit{}}, un, ea, fr, True{}) == False{} : Bool}
+
+# Forced read-only runs NEVER allow a refused-below-full provider.
+law planner_refused_provider_never_allowed_when_forced_readonly:
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  for un: Bool
+  for ea: Bool
+  {Perm.planner_provider_allowed(cp, mp, un, ea, True{}, True{}) == False{} : Bool}
+
+# An attended Full-access chat inheriting Full (or capped to Full) DOES allow a refused-below-full provider.
+law planner_refused_provider_allowed_in_attended_full:
+  for ea: Bool
+  {Perm.planner_provider_allowed(Perm.Full{}, Perm.InheritConv{}, False{}, ea, False{}, True{}) == True{} : Bool}
+
+law planner_refused_provider_allowed_in_attended_full_cap_full:
+  for ea: Bool
+  {Perm.planner_provider_allowed(Perm.Full{}, Perm.CapPerm{Perm.Full{}}, False{}, ea, False{}, True{}) == True{} : Bool}
+
+# 2. Reasoning effort resolution across all 12 CLIs NEVER sends a known-unsupported effort.
+law effort_never_sends_known_unsupported:
+  for hc: Bool
+  for fb: Bool
+  {Perm.is_effort_requested(Perm.resolve_run_effort(hc, True{}, False{}, fb)) == False{} : Bool}
+
+law effort_drops_unsupported_without_fallback:
+  {Perm.resolve_run_effort(True{}, True{}, False{}, False{}) == Perm.EffNone{} : Perm.EffortOutcome}
+
+law effort_uses_allowed_fallback_when_unsupported:
+  {Perm.resolve_run_effort(True{}, True{}, False{}, True{}) == Perm.EffFallback{} : Perm.EffortOutcome}
+
+law effort_keeps_known_allowed:
+  for fb: Bool
+  {Perm.resolve_run_effort(True{}, True{}, True{}, fb) == Perm.EffRequested{} : Perm.EffortOutcome}
+
+law effort_keeps_when_unknown:
+  for a: Bool
+  for fb: Bool
+  {Perm.resolve_run_effort(True{}, False{}, a, fb) == Perm.EffRequested{} : Perm.EffortOutcome}
+
+law effort_none_when_unset:
+  for k: Bool
+  for a: Bool
+  for fb: Bool
+  {Perm.resolve_run_effort(False{}, k, a, fb) == Perm.EffNone{} : Perm.EffortOutcome}
+
+# --- Antigravity Terminal Sandbox -------------------------------------------
+
+# Full access NEVER enables Antigravity's terminal sandbox.
+law antigravity_full_never_sandboxes:
+  for v: Bool
+  for h: Bool
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(Perm.Full{}, v, h, ps) == False{} : Bool}
+
+# Antigravity's terminal sandbox is NEVER active when the CLI version is too old, the host lacks OS sandbox support, or any protected/workspace path cannot be safely encoded in agy's rule syntax.
+law antigravity_sandbox_requires_version:
+  for p: Perm.Permission
+  for h: Bool
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(p, False{}, h, ps) == False{} : Bool}
+
+law antigravity_sandbox_requires_host:
+  for p: Perm.Permission
+  for v: Bool
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(p, v, False{}, ps) == False{} : Bool}
+
+law antigravity_sandbox_requires_safe_paths:
+  for p: Perm.Permission
+  for v: Bool
+  for h: Bool
+  {Perm.antigravity_sandbox_active(p, v, h, False{}) == False{} : Bool}
+
+# Below full access, a command requesting `BypassSandbox: true` is NEVER auto-allowed.
+law antigravity_bypass_never_auto_allowed_in_readonly:
+  for sbx: Bool
+  for pub: Bool
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.ReadOnly{}, sbx, True{}, pub, ro) == False{} : Bool}
+
+law antigravity_bypass_never_auto_allowed_in_edit:
+  for sbx: Bool
+  for pub: Bool
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.Edit{}, sbx, True{}, pub, ro) == False{} : Bool}
+
+# Publish/push commands are NEVER auto-allowed in sandboxed Edit mode.
+law antigravity_publish_never_auto_allowed_in_edit:
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.Edit{}, True{}, False{}, True{}, ro) == False{} : Bool}
+
+# An approval card ALWAYS marks `outsideSandbox: true` when the sandbox is inactive or bypassed.
+law antigravity_bypass_marks_outside_sandbox:
+  for sbx: Bool
+  {Perm.antigravity_cmd_outside_sandbox(sbx, True{}) == True{} : Bool}
+
+law antigravity_unsandboxed_marks_outside_sandbox:
+  for byp: Bool
+  {Perm.antigravity_cmd_outside_sandbox(False{}, byp) == True{} : Bool}
+
+law antigravity_sandboxed_non_bypass_not_outside:
+  {Perm.antigravity_cmd_outside_sandbox(True{}, False{}) == False{} : Bool}
+
+# --- 17. Windows WSL2 guided setup, UAC boundary & native data migration ----
+
+# Virtualization disabled in firmware/VM NEVER offers an executable setup action or UAC prompt.
+law wsl_virtualization_never_actionable:
+  {Wsl.wsl_action_for(Wsl.ProbVirtualization{}) == Wsl.ActNone{} : Wsl.WslActionKind}
+
+law wsl_none_action_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.ActNone{}) == False{} : Bool}
+
+# Missing WSL / Virtual Machine Platform requires admin elevation and reboot.
+law wsl_not_installed_elevates_and_reboots:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNotInstalled{})), Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbNotInstalled{}))) == True{} : Bool}
+
+law wsl_not_enabled_elevates_and_reboots:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNotEnabled{})), Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbNotEnabled{}))) == True{} : Bool}
+
+# Outdated WSL elevates for `wsl --update` without requiring a reboot.
+law wsl_old_elevates_without_reboot:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbOld{})), Bool.not(Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbOld{})))) == True{} : Bool}
+
+# WSL1 upgrade and ready switch NEVER request administrator privileges.
+law wsl_wsl1_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbWsl1{})) == False{} : Bool}
+
+law wsl_ready_switch_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNone{})) == False{} : Bool}
+
+# Native Windows → WSL2 migration NEVER overwrites an existing WSL2 database.
+law wsl_migration_never_overwrites_target:
+  for req: Bool
+  for src: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, src, True{}, busy)) == False{} : Bool}
+
+# Migration NEVER runs without explicit user opt-in.
+law wsl_migration_requires_user_request:
+  for src: Bool
+  for tgt: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(False{}, src, tgt, busy)) == False{} : Bool}
+
+# Migration NEVER runs while the native Windows server is still running.
+law wsl_migration_refuses_running_native_server:
+  for req: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, src, tgt, True{})) == False{} : Bool}
+
+# Migration NEVER runs when there is no native database to copy.
+law wsl_migration_requires_source_db:
+  for req: Bool
+  for tgt: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, False{}, tgt, busy)) == False{} : Bool}
+
+# Migration succeeds when explicitly requested, source exists, target is empty, and native server is stopped.
+law wsl_migration_allows_clean_first_copy:
+  {Wsl.wsl_migration_gate(True{}, True{}, False{}, False{}) == Wsl.MigAllow{} : Wsl.MigrationGate}
+
+# Failed or UAC-cancelled setup NEVER mutates persisted runtime or pending flags.
+law wsl_failed_setup_never_forces_runtime:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.trans_set_runtime_wsl(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt)) == False{} : Bool}
+
+law wsl_failed_setup_never_sets_reboot_or_migrate:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.or(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt)), Wsl.trans_migrate_pending(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt))) == False{} : Bool}
+
+# ActNone{} NEVER mutates runtime or pending flags even if succeeded is passed as True.
+law wsl_none_action_never_mutates:
+  for suc: Bool
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.wsl_post_install_transition(Wsl.ActNone{}, suc, reb, mig, src, tgt) == Wsl.WslTrans{False{}, False{}, False{}, False{}} : Wsl.WslTransition}
+
+# Successful runnable setup ALWAYS marks runtime=WSL (and ActNone{} never does), never queues
+# migration when WSL2 already has data, and either waits for reboot or switches immediately.
+law wsl_succeeded_setup_sets_runtime_wsl:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.trans_set_runtime_wsl(Wsl.wsl_post_install_transition(act, True{}, reb, mig, src, tgt)) == Wsl.is_runnable_action(act) : Bool}
+
+law wsl_succeeded_setup_never_queues_migrate_when_target_exists:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  {Wsl.trans_migrate_pending(Wsl.wsl_post_install_transition(act, True{}, reb, mig, src, True{})) == False{} : Bool}
+
+law wsl_succeeded_install_with_reboot_defers_switch:
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.and(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(Wsl.ActInstall{}, True{}, True{}, mig, src, tgt)), Bool.not(Wsl.trans_switch_now(Wsl.wsl_post_install_transition(Wsl.ActInstall{}, True{}, True{}, mig, src, tgt)))) == True{} : Bool}
+
+law wsl_succeeded_update_switches_immediately:
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.and(Wsl.trans_switch_now(Wsl.wsl_post_install_transition(Wsl.ActUpdate{}, True{}, reb, mig, src, tgt)), Bool.not(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(Wsl.ActUpdate{}, True{}, reb, mig, src, tgt)))) == True{} : Bool}
+
+# Server runtime resolution invariants: non-Windows is always Native; explicit Wsl choice overrides native_data;
+# existing native_data without choice stays Native (never silently hiding user's Windows conversations).
+law wsl_non_windows_always_native:
+  for choice: Wsl.RuntimeChoice
+  for ran: Bool
+  for retries: Bool
+  for nd: Bool
+  {Wsl.wsl_server_runtime(False{}, choice, ran, retries, nd) == Wsl.RunNative{} : Wsl.ResolvedRuntime}
+
+law wsl_explicit_choice_overrides_native_data:
+  for ran: Bool
+  for retries: Bool
+  for nd: Bool
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceWsl{}, ran, retries, nd) == Wsl.RunWsl{} : Wsl.ResolvedRuntime}
+
+law wsl_existing_native_without_choice_stays_native:
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceNone{}, False{}, False{}, True{}) == Wsl.RunNative{} : Wsl.ResolvedRuntime}
+
+law wsl_fresh_windows_install_defaults_to_wsl:
+  for retries: Bool
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceNone{}, False{}, retries, False{}) == Wsl.RunWsl{} : Wsl.ResolvedRuntime}
+
+# Reboot failure handling invariants:
+# - Without a pending reboot, errors are never suppressed into a reboot prompt.
+# - Once Windows has actually rebooted, any non-reboot failure (including firmware virtualization
+#   disabled or missing WSL) ALWAYS clears the pending reboot flag and reports the real error.
+# - Before the reboot happens, missing WSL / VMP / unstarted hypervisor stay pending while unrelated
+#   problems (outdated WSL, WSL1) report immediately.
+law wsl_no_pending_reboot_always_reports:
+  for has_reb: Bool
+  for exp_reb: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(False{}, has_reb, exp_reb, prob) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_after_reboot_never_hides_non_reboot_failure:
+  for reb_pend: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(reb_pend, True{}, False{}, prob) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_after_reboot_virtualization_always_reports:
+  {Wsl.wsl_reboot_failure_outcome(True{}, True{}, False{}, Wsl.ProbVirtualization{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_hypervisor_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbVirtualization{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_not_installed_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbNotInstalled{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_not_enabled_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbNotEnabled{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_old_wsl_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbOld{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_wsl1_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbWsl1{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_failed_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbFailed{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_explicit_reboot_text_stays_pending:
+  for has_reb: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(True{}, has_reb, True{}, prob) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+# --- 16. Custom ACP Harnesses: Automated Probe, Admission & Safety ----------
+
+# Any failing required ACP check ALWAYS yields VerdictBlocked, regardless of design/safety checks.
+law custom_acp_missing_binary_blocked:
+  for j: Bool
+  for i: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(False{}, j, i, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_bad_jsonrpc_blocked:
+  for b: Bool
+  for i: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, False{}, i, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_failed_initialize_blocked:
+  for b: Bool
+  for j: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, False{}, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_failed_session_new_blocked:
+  for b: Bool
+  for j: Bool
+  for i: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, i, False{}, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_host_callback_crash_blocked:
+  for b: Bool
+  for j: Bool
+  for i: Bool
+  for s: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, i, s, False{}, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_all_blockers_with_design_gaps_warns:
+  {CustomAcp.evaluate_custom_acp_verdict(True{}, True{}, True{}, True{}, True{}, False{}) == CustomAcp.VerdictWarnings{} : CustomAcp.AcpVerdict}
+
+law custom_acp_all_checks_pass:
+  {CustomAcp.evaluate_custom_acp_verdict(True{}, True{}, True{}, True{}, True{}, True{}) == CustomAcp.VerdictPass{} : CustomAcp.AcpVerdict}
+
+# Admission gate: never admits unverified payloads or blocked harnesses; warnings require explicit acknowledgement.
+law custom_acp_unverified_never_admitted:
+  for v: CustomAcp.AcpVerdict
+  for ack: Bool
+  {CustomAcp.is_admitted(CustomAcp.custom_acp_admission(v, ack, False{})) == False{} : Bool}
+
+law custom_acp_blocked_never_admitted:
+  for ack: Bool
+  for verified: Bool
+  {CustomAcp.is_admitted(CustomAcp.custom_acp_admission(CustomAcp.VerdictBlocked{}, ack, verified)) == False{} : Bool}
+
+law custom_acp_warnings_require_ack:
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictWarnings{}, False{}, True{}) == CustomAcp.BlockedUnacknowledgedWarnings{} : CustomAcp.AdmissionOutcome}
+
+law custom_acp_warnings_admitted_when_acked:
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictWarnings{}, True{}, True{}) == CustomAcp.Admitted{} : CustomAcp.AdmissionOutcome}
+
+law custom_acp_pass_admitted_when_verified:
+  for ack: Bool
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictPass{}, ack, True{}) == CustomAcp.Admitted{} : CustomAcp.AdmissionOutcome}
+
+# Runtime safety: OS sandbox is ALWAYS required below Full access regardless of probe_sandbox_ok.
+law custom_acp_sandbox_required_readonly:
+  for ok: Bool
+  {CustomAcp.custom_acp_sandbox_required(CustomAcp.PermReadOnly{}, ok) == True{} : Bool}
+
+law custom_acp_sandbox_required_edit:
+  for ok: Bool
+  {CustomAcp.custom_acp_sandbox_required(CustomAcp.PermEdit{}, ok) == True{} : Bool}
+
+# Host fs/* and terminal/* callbacks are ALWAYS refused.
+law custom_acp_refuses_host_fs_read:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqFsRead{}) == False{} : Bool}
+
+law custom_acp_refuses_host_fs_write:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqFsWrite{}) == False{} : Bool}
+
+law custom_acp_refuses_host_terminal:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqTerminal{}) == False{} : Bool}
+
+# Persistent *_always permission options are NEVER selected.
+law custom_acp_never_selects_allow_always:
+  {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptAllowAlways{}) == False{} : Bool}
+
+law custom_acp_never_selects_reject_always:
+  {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptRejectAlways{}) == False{} : Bool}
+
+# --- Delimited (CSV / TSV) file preview & Project-board HTML/App preview ----
+
+# Editing ALWAYS takes precedence over CSV/TSV table or source view, and hides the Preview/Source toggle.
+law delimited_editing_always_wins:
+  for d: Bool
+  for tx: Bool
+  for em: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_view_mode(True{}, d, tx, em, p, s) == Feat.ViewEditor{} : Feat.DelimitedView}
+
+law delimited_editing_hides_toggle:
+  for d: Bool
+  for tx: Bool
+  for em: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(True{}, d, tx, em, p, s) == False{} : Bool}
+
+# Empty or non-delimited or non-text files NEVER render as a table or show the CSV/TSV toggle.
+law delimited_empty_never_shows_table:
+  for d: Bool
+  for tx: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_view_mode(False{}, d, tx, True{}, p, s) == Feat.ViewOther{} : Feat.DelimitedView}
+
+law delimited_empty_hides_toggle:
+  for d: Bool
+  for tx: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, d, tx, True{}, p, s) == False{} : Bool}
+
+# Unreadable CSV/TSV always falls back to unreadable source and hides the toggle.
+law delimited_unreadable_falls_back:
+  for s: Bool
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, False{}, s) == Feat.ViewUnreadable{} : Feat.DelimitedView}
+
+law delimited_unreadable_hides_toggle:
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, True{}, True{}, False{}, False{}, s) == False{} : Bool}
+
+# Valid parsed CSV/TSV defaults to table view and toggles to source, showing the toggle in both.
+law delimited_valid_defaults_to_table:
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, True{}, False{}) == Feat.ViewTable{} : Feat.DelimitedView}
+
+law delimited_valid_switches_to_source:
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, True{}, True{}) == Feat.ViewSource{} : Feat.DelimitedView}
+
+law delimited_valid_shows_toggle:
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, True{}, True{}, False{}, True{}, s) == True{} : Bool}
+
+# A truncated preview (> 512 KB) NEVER emits an unterminated trailing row, and NEVER offers Copy contents.
+law delimited_truncated_drops_unterminated_row:
+  {Feat.delimited_record_emitted(False{}, True{}) == False{} : Bool}
+
+law delimited_terminated_row_always_emitted:
+  for tr: Bool
+  {Feat.delimited_record_emitted(True{}, tr) == True{} : Bool}
+
+law delimited_copy_refused_when_truncated:
+  for ed: Bool
+  for f: Bool
+  for tx: Bool
+  for em: Bool
+  for w: Bool
+  {Feat.delimited_copy_allowed(ed, f, tx, em, True{}, w) == False{} : Bool}
+
+law delimited_copy_allowed_when_whole_text:
+  {Feat.delimited_copy_allowed(False{}, False{}, True{}, False{}, False{}, True{}) == True{} : Bool}
+
+# Project-board preview requires a project folder, refuses chat messageId, and allows only root='cwd'.
+law project_preview_requires_root:
+  for m: Bool
+  for c: Bool
+  {Sec.project_preview_allowed(False{}, m, c) == False{} : Bool}
+
+law project_preview_refuses_message_id:
+  for r: Bool
+  for c: Bool
+  {Sec.project_preview_allowed(r, True{}, c) == False{} : Bool}
+
+law project_preview_refuses_non_cwd_root:
+  for r: Bool
+  for m: Bool
+  {Sec.project_preview_allowed(r, m, False{}) == False{} : Bool}
+
+law project_preview_allows_project_cwd:
+  {Sec.project_preview_allowed(True{}, False{}, True{}) == True{} : Bool}
+
+# Without a chat (project board), AppPreview NEVER accepts region-selection postMessages and NEVER
+# renders an empty problems bar when there are no console problems.
+law preview_select_refused_without_chat:
+  for a: Bool
+  {Sec.preview_accepts_select_message(False{}, a) == False{} : Bool}
+
+law preview_select_refused_when_not_annotating:
+  for c: Bool
+  {Sec.preview_accepts_select_message(c, False{}) == False{} : Bool}
+
+law preview_problems_bar_hidden_without_chat_and_problems:
+  for i: Bool
+  {Sec.preview_shows_problems_bar(False{}, False{}, i) == False{} : Bool}
+
+law preview_edit_tab_hidden_without_chat:
+  for f: Bool
+  {Sec.preview_shows_edit_tab(False{}, f) == False{} : Bool}
+
+law preview_edit_tab_requires_folder:
+  for c: Bool
+  {Sec.preview_shows_edit_tab(c, False{}) == False{} : Bool}
+
+# --- 17. Native Agent-Generated Media (Image/Audio/Video): Gate & Tool Filter -
+
+law generated_media_over_count_cap_refused:
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(False{}, sz, mag, mime, km, src, p) == False{} : Bool}
+
+law generated_media_over_size_cap_refused:
+  for cnt: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, False{}, mag, mime, km, src, p) == False{} : Bool}
+
+law generated_media_invalid_magic_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, False{}, mime, km, src, p) == False{} : Bool}
+
+law generated_media_disallowed_mime_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, False{}, km, src, p) == False{} : Bool}
+
+law generated_media_kind_mismatch_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, False{}, src, p) == False{} : Bool}
+
+law generated_media_file_outside_root_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, False{}) == False{} : Bool}
+
+law generated_media_file_in_dot_git_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for nul: Bool
+  for inside: Bool
+  for withheld: Bool
+  for reg: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, Sec.path_allowed_in_root(nul, inside, True{}, withheld, reg)) == False{} : Bool}
+
+law generated_media_file_withheld_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for nul: Bool
+  for inside: Bool
+  for git: Bool
+  for reg: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, Sec.path_allowed_in_root(nul, inside, git, True{}, reg)) == False{} : Bool}
+
+law generated_media_valid_inline_allowed:
+  for p: Bool
+  {Sec.generated_media_allowed(True{}, True{}, True{}, True{}, True{}, Sec.MediaInline{}, p) == True{} : Bool}
+
+law generated_media_valid_file_allowed:
+  {Sec.generated_media_allowed(True{}, True{}, True{}, True{}, True{}, Sec.MediaFile{}, True{}) == True{} : Bool}
+
+law tool_media_read_only_never_emitted:
+  for gw: Bool
+  {Sec.tool_media_emit_allowed(True{}, gw) == False{} : Bool}
+
+law tool_media_gateway_never_emitted:
+  for ro: Bool
+  {Sec.tool_media_emit_allowed(ro, True{}) == False{} : Bool}
+

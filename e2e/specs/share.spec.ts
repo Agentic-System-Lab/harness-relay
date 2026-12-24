@@ -9,6 +9,7 @@ import {
   acceptNextDialog,
   composer,
   confirmTeam,
+  expectLinkAffordance,
   finishedReply,
   openTeamChat,
   replies,
@@ -510,7 +511,9 @@ test.describe('sharing as a secret gist', () => {
     await dialog.getByRole('link', { name: 'Manage in Settings' }).click();
     const card = page.locator('section', { has: page.getByRole('heading', { name: 'Shared conversations' }) });
     const row = card.getByRole('listitem').filter({ hasText: 'Pelican facts' });
-    await expect(row.getByRole('link', { name: 'Pelican facts' })).toHaveAttribute('href', url);
+    const titleLink = row.getByRole('link', { name: 'Pelican facts' });
+    await expect(titleLink).toHaveAttribute('href', url);
+    await expectLinkAffordance(titleLink, '.share-row-title-text');
     await expect(row).toContainText('Whole conversation');
     await expect(row.getByRole('link', { name: 'Open the gist on GitHub' })).toHaveAttribute(
       'href',

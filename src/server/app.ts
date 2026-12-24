@@ -12,11 +12,40 @@ import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
 import { CODE_TTL_MS, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
 import { AppPreviews, isPreviewHost } from './appPreviews';
-import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
+import {
+  appProblems,
+  changedPreviewTarget,
+  detectPreviewTarget,
+  previewAddress,
+  previewParent,
+  previewTarget,
+  projectPreviewOwner,
+  projectPreviewRequestAllowed,
+} from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
-import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, STOP_HELD, nativeItemsFor, nativeOffFor } from '../shared/types';
-import { dropPin } from './fixedCommands';
+import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
+import {
+  CUSTOM_ACP_LIMITS,
+  HANDOFF_LIMITS,
+  LEAD_SKILL_AGENT_ID,
+  SKILL_MENU_LIMITS,
+  STOP_HELD,
+  applyConvPermissionToAgents,
+  customAcpSlug,
+  isBuiltinProvider,
+  isCustomAcpProvider,
+  nativeItemsFor,
+  nativeOffFor,
+  providerLabel,
+  type BuiltinProvider,
+  type CustomAcpProbeReport,
+} from '../shared/types';
+import { probeCustomAcpHarness } from './customAcpProbe';
+import { commandFiles, dropPin, takePin } from './fixedCommands';
+import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
+import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
+import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById } from '../shared/recommendedTools';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -43,6 +72,7 @@ import {
   type FileUploadRequest,
   keyOnlyAccount,
   GROUP_LIMITS,
+  PROJECT_BRIEF_LIMITS,
   PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
   LANGS,
@@ -105,12 +135,14 @@ import {
   type PlannedThread,
   REVISE_REQUEST_MAX,
 } from '../shared/types';
-import { ADJUSTMENT_LIMIT } from './projectAdjustments';
+import { ADJUSTMENT_LIMIT, CHAT_TITLE_CHARS } from './projectAdjustments';
+import { applyDiscoveryLeadEdit } from './projectDiscovery';
 import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import { testDecisionEndpoint } from './decisionModel';
 import { DecisionModelManager, detectDecisionHardware, managedDecisionPreset } from './decisionSetup';
+import { OllamaManager } from './ollama';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
 import { dependsGraph, dependsProblem } from '../shared/taskDepends';
@@ -146,7 +178,7 @@ import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
 import { NativeSetupService, listedFile, nativeForClient } from './native';
 import type { Hub } from './hub';
-import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia } from './media';
+import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia, resolveSideFollowUpMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
 import { HttpError, forClient, scheduleForClient, type Orchestrator, type ScheduledSend } from './orchestrator';
 import { KeyOnlyAccountError, type ProviderService } from './providers';
@@ -168,6 +200,7 @@ import {
 } from './share';
 import { parseScreenshots, uploadScreenshots } from './screenshots';
 import { Updates } from './updates';
+import { DesktopWsl } from './desktopWsl';
 import { listEndpointModels, verifyEndpointModels } from './endpointModels';
 import type { Store, TaskRequest } from './store';
 import {
@@ -189,6 +222,9 @@ import {
   validVoiceModel,
   validateAccountUpdate,
   validateAgents,
+  validateCustomAcpCreate,
+  validateCustomAcpProbe,
+  validateCustomAcpUpdate,
   validateLead,
   validateNativeItems,
   validateNativeOff,
@@ -203,6 +239,13 @@ import {
   serverTimeZone,
   validateChecks,
   validateSettings,
+  validateConfirmPlanBody,
+  validateRecommendationApply,
+  validateRecommendationDisable,
+  validateRecommendationId,
+  validateRecommendationRemove,
+  validateSkillContentUpdate,
+  validateSkillReset,
   validateToolLibraryUpdate,
   validateMemoryNoteCreate,
   validateMemoryNoteUpdate,
@@ -221,7 +264,7 @@ import {
   validSkillPath,
   validSkillRequests,
 } from './validate';
-import { buildMeetingSummaryPrompt, meetingSummaryTemplate } from '../shared/meeting';
+import { buildMeetingSummaryPrompt, meetingSummaryInstructions, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
@@ -252,10 +295,16 @@ export interface AppDeps {
   voice?: VoiceService;
   /** Managed System 1 decision model daemon (`ollaya`); created on demand when not given. */
   decisionManager?: DecisionModelManager;
+  /** Local Ollama one-click installer/uninstaller and quick-connect model manager; created on demand when not given. */
+  ollama?: OllamaManager;
+  /** Automated compatibility & design/safety probe for user-connected custom ACP harnesses (swappable in tests). */
+  probeCustomAcp?: typeof probeCustomAcpHarness;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
   clis?: CliInstaller;
+  /** Isolated one-click installer/remover for recommended official CLIs; created when not given. */
+  recommendedCli?: RecommendedCliManager;
   /** What the agents' sandboxes need that is missing here, and installing it; created when not given. */
   sandboxSetup?: SandboxSetup;
   gitInstall?: GitInstall;
@@ -288,6 +337,8 @@ export interface AppDeps {
   };
   /** The desktop app's updates (`updates.ts`); none when it is not given. */
   updates?: Updates;
+  /** The Windows desktop app's WSL2 status and guided setup (`desktopWsl.ts`); none when not given. */
+  desktopWsl?: DesktopWsl;
   /**
    * Tells the desktop app that started the server the language the chat in its window shows (its tray
    * menu, menu bar and dialogs follow it); none for `npm start` and `npm run dev`.
@@ -418,6 +469,22 @@ function proposalEdits(value: unknown): Partial<CommandProposal> {
   };
 }
 
+/**
+ * Whether an incoming webhook call (`POST /api/hooks/:id`) came directly from a local loopback peer
+ * without proxy forwarding headers. Mirrors `hook_peer_allowed` in `bend/security.bend`.
+ * - When the HTTP runtime provides `incoming.socket` (`hasIncoming === true`), `peer` MUST be a
+ *   loopback address (`127.0.0.1`, `::1`, or `::ffff:127.0.0.1`); missing/unknown peer fails closed.
+ * - Any forwarding header (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`)
+ *   is ALWAYS rejected so a reverse proxy or tailnet forwarder cannot reach local-only webhooks.
+ */
+export function isLoopbackWebhookRequest(peer: string | undefined, hasIncoming: boolean, hasForwardedHeaders: boolean): boolean {
+  if (hasForwardedHeaders) return false;
+  if (!hasIncoming) return true;
+  return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+}
+
+const FORWARDED_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'] as const;
+
 export function createApp({
   auth,
   store,
@@ -427,8 +494,11 @@ export function createApp({
   providers,
   voice = new VoiceService(settings),
   decisionManager = new DecisionModelManager(),
+  ollama = new OllamaManager(DATA_DIR),
+  probeCustomAcp = probeCustomAcpHarness,
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
+  recommendedCli = createRecommendedCliManager(),
   sandboxSetup = new SandboxSetup({ changed: () => providers.invalidate() }),
   gitInstall = new GitInstall(sandboxSetup.linux, {}, clis),
   appDependencies = commonAppDependencies(sandboxSetup.linux, () => Boolean(settings.tools.browserStatus().using), clis),
@@ -447,6 +517,7 @@ export function createApp({
   ghLogin = new GhLogin(),
   teams = new TeamsGraph(),
   updates = new Updates(undefined, version),
+  desktopWsl = new DesktopWsl(undefined),
   desktopLang,
   limits,
   envLimits,
@@ -589,7 +660,7 @@ export function createApp({
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
   const BROWSER_LOADS =
-    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
+    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
 
   // --- Signing in ---------------------------------------------------------------------
 
@@ -699,10 +770,19 @@ export function createApp({
     return conv;
   }
 
-  function provider(c: Context): Provider {
-    const p = c.req.param('provider') as Provider;
-    if (!PROVIDERS.includes(p)) throw new HttpError(404, t().unknownProvider(p));
+  function provider(c: Context): BuiltinProvider {
+    const p = c.req.param('provider') as string;
+    if (!isBuiltinProvider(p)) throw new HttpError(404, t().unknownProvider(p));
     return p;
+  }
+
+  /** Ensures every custom ACP provider referenced by a team or lead exists in `settings.customAcp`. */
+  function assertKnownProviders(list: readonly Provider[]): void {
+    for (const p of list) {
+      if (isCustomAcpProvider(p) && !settings.customAcp.has(customAcpSlug(p))) {
+        throw new HttpError(400, t().customAcp.notFound(customAcpSlug(p)));
+      }
+    }
   }
 
   /**
@@ -712,7 +792,7 @@ export function createApp({
   function account(c: Context, p: Provider): string {
     const raw = c.req.param('account') ?? c.req.query('account') ?? '';
     const id = raw === DEFAULT_ACCOUNT ? '' : raw;
-    if (!settings.hasAccount(p, id)) throw new HttpError(404, t().unknownAccount(PROVIDER_LABEL[p], raw));
+    if (!settings.hasAccount(p, id)) throw new HttpError(404, t().unknownAccount(providerLabel(p), raw));
     return id;
   }
 
@@ -758,6 +838,7 @@ export function createApp({
     if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
+    if (lead) assertKnownProviders([lead.provider]);
     // The team checks new chats start with: `null`, or a list without rules, for none.
     let checksDefault: CheckList | null | undefined;
     if (b.checksDefault === null) checksDefault = null;
@@ -889,7 +970,7 @@ export function createApp({
     return c.json(await testDecisionEndpoint(withKey));
   });
 
-  // --- Background jobs: Settings → Advanced → Tool library → Background jobs (jobs.ts) --------------------
+  // --- Background jobs: Settings → Tools → Tool library → Background jobs (jobs.ts) --------------------
 
   /** The switch, where it comes from, and why jobs cannot run on this computer (native Windows), if they cannot. */
   const jobsView = (): JobsSettingsView => ({
@@ -904,7 +985,7 @@ export function createApp({
     return c.json(jobsView());
   });
 
-  // --- Interactive replies (Generative UI): Settings → Advanced → Tool library ---------------------------
+  // --- Interactive replies (Generative UI): Settings → Tools → Tool library ---------------------------
   const generativeUiView = (): GenerativeUiSettingsView => settings.generativeUi();
   app.get('/api/generative-ui/settings', (c) => c.json(generativeUiView()));
   app.put('/api/generative-ui/settings', async (c) => {
@@ -964,6 +1045,171 @@ export function createApp({
   app.delete('/api/backends/deleted-endpoints/:id', (c) => {
     settings.backends.forgetDeletedEndpoint(validEndpointId(c.req.param('id')));
     return c.json(settings.backends.view());
+  });
+
+  // --- Local Ollama: one-click install/uninstall and quick-connect models ---------------------
+
+  app.get('/api/backends/ollama', async (c) => c.json(await ollama.status(settings)));
+
+  app.post('/api/backends/ollama/install', async (c) => c.json(await ollama.startInstall(settings, true)));
+
+  app.delete('/api/backends/ollama/install', async (c) => {
+    const status = await ollama.uninstall(settings, () => providers.backendsChanged());
+    return c.json({ ollama: status, backends: settings.backends.view() });
+  });
+
+  app.post('/api/backends/ollama/models', async (c) => {
+    const raw = await body<{ model?: unknown }>(c);
+    const model = typeof raw?.model === 'string' ? raw.model : '';
+    const status = await ollama.prepareModel(model, settings, () => providers.backendsChanged());
+    return c.json(status);
+  });
+
+  app.delete('/api/backends/ollama/models', async (c) => {
+    const raw = await body<{ model?: unknown }>(c);
+    const model = typeof raw?.model === 'string' ? raw.model : '';
+    const status = await ollama.disconnectModel(model, settings, () => providers.backendsChanged());
+    return c.json({ ollama: status, backends: settings.backends.view() });
+  });
+
+  app.post('/api/backends/ollama/cancel', async (c) => c.json(await ollama.cancel(settings)));
+
+  // --- Custom ACP harnesses: user-connected ACP-compatible CLIs with automated compatibility checks ---
+
+  app.get('/api/custom-acp', (c) => c.json({ harnesses: settings.customAcp.list() }));
+
+  app.post('/api/custom-acp/probe', async (c) => {
+    const input = validateCustomAcpProbe(await body<unknown>(c));
+    const report = await probeCustomAcp({ bin: input.bin, args: input.args, authMode: input.authMode });
+    const probeId = settings.customAcp.recordProbe(input.bin, input.args, input.authMode, report);
+    return c.json({ probeId, report });
+  });
+
+  app.post('/api/custom-acp', async (c) => {
+    const input = validateCustomAcpCreate(await body<unknown>(c));
+    if (settings.customAcp.count() >= CUSTOM_ACP_LIMITS.maxHarnesses) {
+      throw new HttpError(409, t().customAcp.tooMany(CUSTOM_ACP_LIMITS.maxHarnesses));
+    }
+    const id = settings.customAcp.allocateId(input.id, input.name);
+    if (!id) throw new HttpError(400, t().customAcp.invalidId);
+    if (settings.customAcp.has(id)) throw new HttpError(409, t().customAcp.duplicateId(id));
+
+    // Server-side enforcement: reuse only a fresh server-verified probe matching the exact (bin, args, authMode),
+    // otherwise run the automated compatibility probe right here. Client-supplied verdicts are never trusted.
+    let probeId = input.probeId;
+    let report: CustomAcpProbeReport | undefined = settings.customAcp.takeVerifiedProbe(
+      input.probeId,
+      input.bin,
+      input.args,
+      input.authMode,
+    );
+    if (!report) {
+      report = await probeCustomAcp({ bin: input.bin, args: input.args, authMode: input.authMode });
+      probeId = settings.customAcp.recordProbe(input.bin, input.args, input.authMode, report);
+    }
+
+    const admission = canAdmitCustomAcp(report.verdict, Boolean(input.acknowledgeWarnings), true);
+    if (admission === 'blocked_incompatible') {
+      return c.json({ error: t().customAcp.blockedSave, probeId, report }, 422);
+    }
+    if (admission === 'blocked_unacknowledged_warnings') {
+      return c.json({ error: t().customAcp.warningsNeedAck, probeId, report }, 409);
+    }
+
+    const now = Date.now();
+    const harness = settings.customAcp.save({
+      id,
+      name: input.name,
+      bin: input.bin,
+      args: input.args,
+      authMode: input.authMode,
+      ...(input.defaultModel ? { defaultModel: input.defaultModel } : {}),
+      ...(input.defaultEffort ? { defaultEffort: input.defaultEffort } : {}),
+      probe: report,
+      warningsAcknowledged: report.verdict === 'warnings' && Boolean(input.acknowledgeWarnings),
+      createdAt: now,
+      updatedAt: now,
+    });
+    providers.invalidate();
+    return c.json({ harness, harnesses: settings.customAcp.list() }, 201);
+  });
+
+  app.put('/api/custom-acp/:id', async (c) => {
+    const id = c.req.param('id').trim().toLowerCase();
+    const existing = settings.customAcp.get(id);
+    if (!existing) throw new HttpError(404, t().customAcp.notFound(id));
+    const patch = validateCustomAcpUpdate(await body<unknown>(c));
+    const nextName = patch.name ?? existing.name;
+    const nextBin = patch.bin ?? existing.bin;
+    const nextArgs = patch.args ?? existing.args;
+    const nextAuth = patch.authMode ?? existing.authMode;
+    const commandChanged =
+      customAcpFingerprint(nextBin, nextArgs, nextAuth) !== customAcpFingerprint(existing.bin, existing.args, existing.authMode);
+
+    let report = existing.probe;
+    let probeId = patch.probeId;
+    let warningsAck = existing.warningsAcknowledged;
+
+    if (commandChanged || patch.probeId) {
+      if (commandChanged && orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
+      const cached = settings.customAcp.takeVerifiedProbe(patch.probeId, nextBin, nextArgs, nextAuth);
+      if (cached) {
+        report = cached;
+      } else {
+        report = await probeCustomAcp({ bin: nextBin, args: nextArgs, authMode: nextAuth });
+        probeId = settings.customAcp.recordProbe(nextBin, nextArgs, nextAuth, report);
+      }
+      const admission = canAdmitCustomAcp(report.verdict, Boolean(patch.acknowledgeWarnings), true);
+      if (admission === 'blocked_incompatible') {
+        return c.json({ error: t().customAcp.blockedSave, probeId, report }, 422);
+      }
+      if (admission === 'blocked_unacknowledged_warnings') {
+        return c.json({ error: t().customAcp.warningsNeedAck, probeId, report }, 409);
+      }
+      warningsAck = report.verdict === 'warnings' && Boolean(patch.acknowledgeWarnings);
+    }
+
+    const harness = settings.customAcp.save({
+      id,
+      name: nextName,
+      bin: nextBin,
+      args: nextArgs,
+      authMode: nextAuth,
+      ...(patch.defaultModel !== undefined
+        ? patch.defaultModel
+          ? { defaultModel: patch.defaultModel }
+          : {}
+        : existing.defaultModel
+          ? { defaultModel: existing.defaultModel }
+          : {}),
+      ...(patch.defaultEffort !== undefined
+        ? patch.defaultEffort
+          ? { defaultEffort: patch.defaultEffort }
+          : {}
+        : existing.defaultEffort
+          ? { defaultEffort: existing.defaultEffort }
+          : {}),
+      probe: report,
+      warningsAcknowledged: warningsAck,
+      createdAt: existing.createdAt,
+      updatedAt: Date.now(),
+    });
+    providers.invalidate();
+    return c.json({ harness, harnesses: settings.customAcp.list() });
+  });
+
+  app.delete('/api/custom-acp/:id', async (c) => {
+    const id = c.req.param('id').trim().toLowerCase();
+    const existing = settings.customAcp.get(id);
+    if (!existing) throw new HttpError(404, t().customAcp.notFound(id));
+    if (orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
+    settings.customAcp.remove(id);
+    settings.resetLeadIfProvider(existing.provider);
+    for (const dir of settings.openAgentHomes(existing.provider)) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    providers.invalidate();
+    return c.json({ harnesses: settings.customAcp.list() });
   });
 
   // --- Tool library: MCP servers, skills and memory for the agents --------------
@@ -1139,6 +1385,151 @@ export function createApp({
   app.get('/api/tools', (c) => c.json(settings.tools.view()));
 
   app.put('/api/tools', async (c) => c.json(settings.tools.update(validateToolLibraryUpdate(await body<unknown>(c)))));
+
+  const recommendationReadiness = async () => {
+    const [gh, tm] = await Promise.all([
+      githubStatus().catch(() => ({ status: 'missing' as const })),
+      teams.status().catch(() => ({ status: 'signed-out' as const })),
+    ]);
+    return settings.relayConnectionReady({
+      github: gh.status === 'connected',
+      ...(tm.status === 'connected' ? { teams: true } : {}),
+    });
+  };
+
+  const cliProbe = (slug: string, binary: string) => recommendedCli.probe(slug, binary);
+
+  app.get('/api/tools/recommendations', async (c) =>
+    c.json(settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe)),
+  );
+
+  app.get('/api/tools/recommendations/preview', (c) => {
+    const itemId = c.req.query('itemId') ?? '';
+    return c.json(settings.tools.previewRecommendedSkill(itemId));
+  });
+
+  app.get('/api/tools/skills/preview', (c) => {
+    const skillPath = c.req.query('path') ?? '';
+    return c.json(settings.tools.previewLibrarySkill(skillPath));
+  });
+
+  app.put(
+    '/api/tools/skills/content',
+    bodyLimit({ maxSize: 512 * 1024, onError: (c) => c.json({ error: t().filesEdit.tooLarge }, 413) }),
+    async (c) => {
+      const req = validateSkillContentUpdate(await body<unknown>(c));
+      return c.json(settings.tools.updateLibrarySkillContent(req.path, req.content));
+    },
+  );
+
+  app.post('/api/tools/skills/reset', async (c) => {
+    const req = validateSkillReset(await body<unknown>(c));
+    return c.json(settings.tools.resetLibrarySkillContent(req.path));
+  });
+
+  app.post('/api/tools/recommendations/apply', async (c) => {
+    const req = validateRecommendationApply(await body<unknown>(c));
+    return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness(), cliProbe));
+  });
+
+  app.post('/api/tools/recommendations/disable', async (c) => {
+    const req = validateRecommendationDisable(await body<unknown>(c));
+    const library = settings.tools.setRecommendationDisabled(req.itemId, req.disabled);
+    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe) });
+  });
+
+  app.post('/api/tools/recommendations/remove', async (c) => {
+    const itemIds = validateRecommendationRemove(await body<unknown>(c));
+    const library = settings.tools.removeRecommendations(itemIds);
+    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe) });
+  });
+
+  // One-click isolated install / remove for verified recommended official CLIs (never auto-installed).
+  app.post('/api/tools/recommendations/cli/install', async (c) => {
+    const raw = await body<{ itemId?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const spec = recommendedToolById(itemId);
+    const disabled = settings.tools.disabledRecommendations().includes(itemId);
+    const allowed = canInstallRecommendedCli(
+      Boolean(spec),
+      spec?.kind === 'cli',
+      Boolean(spec && spec.kind === 'cli' && isManagedCliSlug(spec.slug)),
+      true,
+      disabled,
+    );
+    if (!allowed || !spec || spec.kind !== 'cli') {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    try {
+      const installed = await recommendedCli.install(spec.slug);
+      return c.json({
+        installed,
+        recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe),
+      });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+
+  app.post('/api/tools/recommendations/cli/remove', async (c) => {
+    const raw = await body<{ itemId?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const spec = recommendedToolById(itemId);
+    const probe = spec && spec.kind === 'cli' ? recommendedCli.probe(spec.slug, spec.binary) : undefined;
+    const allowed = canRemoveRecommendedCli(Boolean(spec), spec?.kind === 'cli', Boolean(probe?.managed), true);
+    if (!allowed || !spec || spec.kind !== 'cli') {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    try {
+      const removed = await recommendedCli.remove(spec.slug);
+      return c.json({
+        removed,
+        recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe),
+      });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+
+  // Scheme A: Explicitly materialize a bundled offline skill script and pin it as a sandboxed Fixed Command.
+  app.post('/api/tools/recommendations/command', async (c) => {
+    const raw = await body<{ itemId?: unknown; folder?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const folder = typeof raw.folder === 'string' ? raw.folder.trim() : '';
+    const spec = recommendedToolById(itemId);
+    if (!spec || spec.kind !== 'skill' || !spec.commandTemplate) {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    if (!folder) throw new HttpError(400, t().invalidField('folder'));
+    const expandedFolder = expandPath(folder);
+    refuseRelayFolder({ permission: 'edit', cwd: expandedFolder });
+    const tpl = spec.commandTemplate;
+    if (tpl.hosts.length > 0 || tpl.secrets.length > 0) {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    const scriptEntry = RECOMMENDED_SCRIPT_CONTENTS[tpl.fileName];
+    if (!scriptEntry) throw new HttpError(404, t().skillMissing);
+    let materialized: { folder: string; scriptPath: string; created: boolean };
+    try {
+      materialized = materializeRecommendedScript(tpl.fileName, expandedFolder);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+    const proposal = {
+      name: tpl.name,
+      run: tpl.command,
+      secrets: [] as string[],
+      hosts: [] as string[],
+    };
+    const id = settings.handoffs.commandId(materialized.folder, proposal.name);
+    const old = settings.handoffs.pin(id);
+    const pin = await takePin(materialized.folder, id, commandFiles(proposal, materialized.folder));
+    const command = settings.handoffs.saveCommand(materialized.folder, id, proposal, pin);
+    await dropPin(id, old, pin);
+    return c.json({ command, scriptPath: materialized.scriptPath, created: materialized.created });
+  });
 
   // Long-term memory (src/server/memory.ts): every change answers with the whole view, as Settings shows it.
   const memory = orchestrator.memory;
@@ -1406,6 +1797,9 @@ export function createApp({
     const b = await body<Record<string, unknown>>(c);
     const res = settings.setLimits(b, baseLimits, envLimitSet);
     if ('error' in res) throw new HttpError(400, res.error);
+    if ('autonomousBudgetUsd' in b || 'autonomousBudgetTokens' in b) {
+      orchestrator.clearAutonomousBudgetHandBacks();
+    }
     return c.json(res);
   });
 
@@ -1598,15 +1992,34 @@ export function createApp({
 
   // --- What the sandboxes need ---------------------------------------------------------
 
+  const withDesktopWsl = <T extends object>(view: T) => {
+    const wsl = desktopWsl.status();
+    return wsl ? { ...view, wsl } : view;
+  };
+
   // What the agents' OS sandboxes need that is missing here, how each is installed, and the install
   // under way or the last one (`sandboxSetup.ts`); Settings and New chat's dialog poll it while one runs.
-  app.get('/api/sandbox-setup', (c) => c.json(sandboxSetup.view()));
+  app.get('/api/sandbox-setup', (c) => c.json(withDesktopWsl(sandboxSetup.view())));
 
   // Install everything missing that can be installed here, in the background (one password prompt at most).
-  app.post('/api/sandbox-setup/install', (c) => c.json(sandboxSetup.install()));
+  app.post('/api/sandbox-setup/install', (c) => c.json(withDesktopWsl(sandboxSetup.install())));
 
   // Stop the install under way.
-  app.delete('/api/sandbox-setup/install', (c) => c.json(sandboxSetup.cancel()));
+  app.delete('/api/sandbox-setup/install', (c) => c.json(withDesktopWsl(sandboxSetup.cancel())));
+
+  // Windows desktop app: trigger guided WSL2 install/update/switch (and optional first-time data copy).
+  app.post('/api/sandbox-setup/wsl', async (c) => {
+    const raw = await body<{ migrateData?: unknown }>(c);
+    if (raw.migrateData !== undefined && typeof raw.migrateData !== 'boolean') {
+      throw new HttpError(400, t().invalidField('migrateData'));
+    }
+    const outcome = desktopWsl.setup(Boolean(raw.migrateData));
+    if (outcome === 'unavailable') throw new HttpError(409, t().wslSetupUnavailable);
+    if (outcome === 'already-wsl') throw new HttpError(409, t().wslSetupAlreadyWsl);
+    if (outcome === 'busy') throw new HttpError(409, t().wslSetupBusy);
+    if (outcome === 'no-action') throw new HttpError(409, t().wslSetupNoAction);
+    return c.json(withDesktopWsl(sandboxSetup.view()));
+  });
 
   for (const name of ['github', 'browser', 'cua'] as const) {
     const path = '/api/apps/' + name + '/install';
@@ -1775,7 +2188,7 @@ export function createApp({
   app.post('/api/conversations/:id/meeting/summarize', async (c) => {
     const id = c.req.param('id');
     const conv = getConv(id);
-    const b = await body<{ runner?: unknown; template?: unknown; elapsedMs?: unknown }>(c);
+    const b = await body<{ runner?: unknown; template?: unknown; instructions?: unknown; elapsedMs?: unknown }>(c);
     const current = meetings.get(id);
     if (!current) throw new HttpError(404, t().meetingNotFound);
     // The user's act, as their request reached the server: refused before the recording is touched when a Stop of
@@ -1786,6 +2199,7 @@ export function createApp({
     const meeting = await meetings.refineSpeakers(id);
     const runner = b.runner === 'lead' ? 'lead' : 'team';
     const template = meetingSummaryTemplate(b.template);
+    const instructions = meetingSummaryInstructions(b.instructions);
     let only: Conversation['agents'] | undefined;
     if (runner === 'lead' && conv.agents.length > 0) {
       const lead = settings.lead;
@@ -1801,7 +2215,12 @@ export function createApp({
     // cursor is moved: nothing is awaited from here until `send()` takes the act.
     orchestrator.userAct(id);
     meetings.resetPromptCursor(id);
-    const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
+    const promptText = buildMeetingSummaryPrompt(meeting, {
+      runner,
+      template,
+      ...(instructions ? { instructions } : {}),
+      lang: currentLang(),
+    });
     // The chat is named after the summary once the team answered it (`Orchestrator.nameMeetingChat()`).
     await orchestrator.send(id, promptText, undefined, false, undefined, {
       ...(only ? { only } : {}),
@@ -1836,7 +2255,11 @@ export function createApp({
         String(b.description ?? '')
           .trim()
           .slice(0, 2000) || undefined,
-      agents: validateAgents(b.agents, getLimits().maxTeamAgents),
+      agents: (() => {
+        const list = validateAgents(b.agents, getLimits().maxTeamAgents);
+        assertKnownProviders(list.map((a) => a.provider));
+        return list;
+      })(),
       // A template's own list: never marked as Settings' default (`fromDefault`), which it would replace.
       settings: { mode: s.mode, rounds: s.rounds, maxHops: s.maxHops, permission: s.permission, ...ownChecks(s.checks) },
     };
@@ -2042,6 +2465,7 @@ export function createApp({
             }),
         );
       }
+      await previews.stop(projectPreviewOwner(id));
       store.deleteGroup(id);
     });
     // The chats it kept: a review they waited for is settled.
@@ -2065,15 +2489,42 @@ export function createApp({
       root?: unknown;
       createRoot?: unknown;
       permission?: unknown;
+      leadReview?: unknown;
       review?: unknown;
       start?: unknown;
       budget?: unknown;
       attachments?: unknown;
+      brief?: unknown;
+      skipAdjustmentReview?: unknown;
     }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
-    if (!b.task && (b.review !== undefined || b.start !== undefined || b.budget !== undefined))
-      throw new HttpError(400, t().invalidField(b.review !== undefined ? 'review' : b.start !== undefined ? 'start' : 'budget'));
+    if (
+      !b.task &&
+      (b.review !== undefined ||
+        b.start !== undefined ||
+        b.budget !== undefined ||
+        b.brief !== undefined ||
+        b.skipAdjustmentReview !== undefined)
+    )
+      throw new HttpError(
+        400,
+        t().invalidField(
+          b.review !== undefined
+            ? 'review'
+            : b.start !== undefined
+              ? 'start'
+              : b.brief !== undefined
+                ? 'brief'
+                : b.skipAdjustmentReview !== undefined
+                  ? 'skipAdjustmentReview'
+                  : 'budget',
+        ),
+      );
+    if (b.skipAdjustmentReview !== undefined && typeof b.skipAdjustmentReview !== 'boolean') {
+      throw new HttpError(400, t().invalidField('skipAdjustmentReview'));
+    }
+    const brief = b.brief === undefined ? undefined : taskText(b.brief, 'brief', PROJECT_BRIEF_LIMITS.briefChars);
     const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
     const review = b.review === undefined ? undefined : TASK_REVIEWS.find((r) => r === b.review);
     if (b.review !== undefined && !review) throw new HttpError(400, t().invalidField('review'));
@@ -2085,6 +2536,15 @@ export function createApp({
     if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
     if (!b.task && b.attachments !== undefined) throw new HttpError(400, t().invalidField('attachments'));
     if (!b.task && b.permission !== undefined) throw new HttpError(400, t().invalidField('permission'));
+    if (!b.task && b.leadReview !== undefined) throw new HttpError(400, t().invalidField('leadReview'));
+    const leadReview =
+      b.leadReview === undefined
+        ? undefined
+        : typeof b.leadReview === 'boolean'
+          ? b.leadReview
+          : (() => {
+              throw new HttpError(400, t().invalidField('leadReview'));
+            })();
     const permission: PermissionLevel | undefined =
       b.permission === undefined
         ? undefined
@@ -2134,10 +2594,13 @@ export function createApp({
       !store.setTaskGroup(group.id, b.task, goal, Date.now(), {
         root,
         permission,
+        leadReview,
         review,
         start,
         ...(b.budget !== undefined ? { budget: budget ?? null } : {}),
         attachments,
+        ...(brief !== undefined ? { brief } : {}),
+        ...(b.skipAdjustmentReview === true ? { skipAdjustmentReview: true } : {}),
       })
     )
       throw new HttpError(404, t().groupNotFound);
@@ -2145,14 +2608,18 @@ export function createApp({
       for (const th of store.taskThreads(group.id)) {
         const ch = store.get(th.id);
         if (ch) {
-          orchestrator.clearBudgetHandBack(ch);
+          if (ch.schedule) orchestrator.clearScheduleBudgetHandBacks(ch, ch.schedule.id);
+          else orchestrator.clearBudgetHandBack(ch);
           orchestrator.emitConversation(ch);
         }
       }
     }
-    // A plain group again: a review its chats waited for is settled.
-    if (!b.task) orchestrator.leftProject(group.id, threads);
-    if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
+    // A plain group again: a review its chats waited for is settled, and any board preview stops.
+    if (!b.task) {
+      await previews.stop(projectPreviewOwner(group.id));
+      orchestrator.leftProject(group.id, threads);
+    }
+    if (b.task && goal !== undefined && b.skipAdjustmentReview !== true) orchestrator.adjustments.changedGoal(group.id);
     // Its tasks no longer wait for the user's review: what waited goes on.
     if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
     return c.json(store.getGroup(group.id));
@@ -2273,6 +2740,31 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  // Reads the saved lossless requirements brief (`project-brief.md`) for a project, when present.
+  app.get('/api/groups/:id/task/brief', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json({ brief: store.projectBriefText(group.id) ?? '' });
+  });
+
+  // Starts a read-only 1-on-1 requirements-clarification chat with the lead member inside the project.
+  app.post('/api/groups/:id/task/clarify', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ fromPlan?: unknown }>(c);
+    if (b.fromPlan !== undefined && typeof b.fromPlan !== 'boolean') throw new HttpError(400, t().invalidField('fromPlan'));
+    const chat = await orchestrator.startProjectClarification(group.id, { fromPlan: b.fromPlan === true });
+    return c.json({ conversationId: chat.id }, 201);
+  });
+
+  // Synthesizes a clarification chat into a read-only draft of the refined project goal and lossless brief.
+  // Never writes project state; only the user's explicit save (`PUT /api/groups/:id/task`) writes them.
+  app.post('/api/groups/:id/task/clarify/synthesize', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ conversationId?: unknown }>(c);
+    if (typeof b.conversationId !== 'string' || !b.conversationId.trim()) throw new HttpError(400, t().invalidField('conversationId'));
+    const draft = await orchestrator.synthesizeProjectBrief(group.id, b.conversationId.trim(), c.req.raw.signal);
+    return c.json(draft);
+  });
+
   app.post('/api/groups/:id/task/adjustments', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
     const b = await body<{ request?: unknown; version?: unknown; initial?: unknown }>(c);
@@ -2280,6 +2772,62 @@ export function createApp({
     if (b.initial !== undefined && typeof b.initial !== 'boolean') throw new HttpError(400, t().invalidField('initial'));
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
     orchestrator.adjustments.request(group.id, request, b.version, b.initial === true);
+    return c.json(orchestrator.taskBoard(group.id));
+  });
+
+  app.put('/api/groups/:id/task/adjustments/:itemId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const itemId = c.req.param('itemId');
+    if (!itemId) throw new HttpError(400, t().invalidField('itemId'));
+    const b = await body<{
+      version?: unknown;
+      title?: unknown;
+      purpose?: unknown;
+      message?: unknown;
+      goal?: unknown;
+      brief?: unknown;
+      dependsOn?: unknown;
+      renameMentions?: unknown;
+    }>(c);
+    if (typeof b.version !== 'string' || !b.version) throw new HttpError(400, t().invalidField('version'));
+    if (b.renameMentions !== undefined && typeof b.renameMentions !== 'boolean') {
+      throw new HttpError(400, t().invalidField('renameMentions'));
+    }
+    let dependsOn: string[] | undefined;
+    if (b.dependsOn !== undefined) {
+      if (
+        !Array.isArray(b.dependsOn) ||
+        b.dependsOn.length > TASK_LIMITS.dependsOn ||
+        !b.dependsOn.every((title) => typeof title === 'string' && [...title].length <= CHAT_TITLE_CHARS)
+      ) {
+        throw new HttpError(400, t().invalidField('dependsOn'));
+      }
+      dependsOn = b.dependsOn as string[];
+    }
+    const title = b.title === undefined ? undefined : taskText(b.title, 'title', Infinity);
+    const purpose = b.purpose === undefined ? undefined : taskText(b.purpose, 'purpose', Infinity);
+    const message = b.message === undefined ? undefined : taskText(b.message, 'message', Infinity);
+    const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
+    const brief = b.brief === undefined ? undefined : taskText(b.brief, 'brief', PROJECT_BRIEF_LIMITS.briefChars);
+    if (title !== undefined && [...title].length > PROJECT_PLAN_LIMITS.title) {
+      throw new HttpError(400, t().taskTooLong(PROJECT_PLAN_LIMITS.title));
+    }
+    if (purpose !== undefined && [...purpose].length > TASK_LIMITS.purposeChars) {
+      throw new HttpError(400, t().taskTooLong(TASK_LIMITS.purposeChars));
+    }
+    const maxMessage = Math.max(PROJECT_PLAN_LIMITS.message, TASK_LIMITS.messageChars);
+    if (message !== undefined && [...message].length > maxMessage) {
+      throw new HttpError(400, t().taskTooLong(maxMessage));
+    }
+    orchestrator.adjustments.edit(group.id, b.version, itemId, {
+      ...(title !== undefined ? { title } : {}),
+      ...(purpose !== undefined ? { purpose } : {}),
+      ...(message !== undefined ? { message } : {}),
+      ...(goal !== undefined ? { goal } : {}),
+      ...(brief !== undefined ? { brief } : {}),
+      ...(dependsOn !== undefined ? { dependsOn } : {}),
+      ...(b.renameMentions !== undefined ? { renameMentions: b.renameMentions } : {}),
+    });
     return c.json(orchestrator.taskBoard(group.id));
   });
 
@@ -2592,7 +3140,9 @@ export function createApp({
     resume = false,
     groupId?: string,
     dependsOn?: readonly string[],
+    waitForDepends = false,
   ): Promise<void> {
+    let deferredOpening = false;
     if (!resume) {
       store.create(conv, request);
       // Started in a group or a project (its board's New chat): in it before its first turn, which then knows
@@ -2600,8 +3150,14 @@ export function createApp({
       // with a folder, it works in the project's folder, its team in its own worktree of it.
       if (groupId) {
         store.moveToGroup(conv.id, groupId);
-        // Those still in the project now that it is (one may have left while this one was made).
-        const still = dependsOn?.filter((on) => store.groupOf(on) === groupId);
+        // Those still execution tasks in the project now that it is (one may have left while this one was made).
+        const discoveryIds = new Set(
+          store
+            .taskThreads(groupId)
+            .filter((th) => th.role === 'discovery')
+            .map((th) => th.id),
+        );
+        const still = dependsOn?.filter((on) => store.groupOf(on) === groupId && !discoveryIds.has(on));
         if (still?.length) store.setTaskDepends(conv.id, groupId, still);
         const root = store.getGroup(groupId)?.task?.root;
         if (root) {
@@ -2613,8 +3169,31 @@ export function createApp({
           }
           conv.settings = store.get(conv.id)!.settings;
         }
+        // When the user explicitly opted to wait for unfinished dependencies, hold the text-only opening message in
+        // `task_openings` (attachments/skills cannot be deferred losslessly) so it starts automatically once they finish.
+        if (
+          waitForDepends &&
+          first &&
+          !first.attachments?.length &&
+          !first.skills?.length &&
+          still?.length &&
+          orchestrator.hasUnfinishedDepends(groupId, conv.id)
+        ) {
+          // Derive an initial title from the opening message so the deferred task doesn't stay "New conversation" while held.
+          if (conv.title === t().defaultTitle) {
+            const derived = titleFrom(first.text);
+            if (derived) {
+              conv.title = derived;
+              store.saveMeta(conv);
+            }
+          }
+          store.holdTaskOpening(groupId, conv.id, first.text, false, currentLang());
+          if (request) store.recordTask(request, conv.id, false);
+          deferredOpening = true;
+        }
       }
     }
+    if (deferredOpening) return;
     // Agents that may write need a git repository; set it up now so problems surface immediately.
     try {
       // Sending the first question prepares the same workspace as opening an empty chat.
@@ -2633,7 +3212,12 @@ export function createApp({
   const clientConv = (conv: Conversation): Conversation => {
     const view = forClient(conv);
     const statuses = orchestrator.budgetStatusesFor(conv);
-    return statuses.length ? { ...view, budgetStatuses: statuses } : view;
+    const heldOpening = orchestrator.heldOpeningInfo(conv.id);
+    return {
+      ...view,
+      ...(statuses.length ? { budgetStatuses: statuses } : {}),
+      ...(heldOpening ? { heldOpening } : {}),
+    };
   };
 
   app.post('/api/conversations', async (c) => {
@@ -2645,6 +3229,7 @@ export function createApp({
         attachments?: AttachmentUpload[];
         groupId?: unknown;
         dependsOn?: unknown;
+        waitForDepends?: unknown;
         skills?: unknown;
       }
     >(c);
@@ -2675,6 +3260,7 @@ export function createApp({
       // Auto team: the lead agent designs the team for each question, starting with the first.
       // The agents first: creating a missing working directory is a side effect.
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
+      assertKnownProviders(agents.map((a) => a.provider));
       // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
       const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
@@ -2693,7 +3279,7 @@ export function createApp({
         worktrees: {},
         ...(budget ? { budget } : {}),
       };
-      await newConversation(conv, first, request, false, groupId, dependsOn);
+      await newConversation(conv, first, request, false, groupId, dependsOn, b.waitForDepends === true);
       return conv;
     });
     return c.json(clientConv(created));
@@ -2839,7 +3425,10 @@ export function createApp({
       }
       conv.updatedAt = Date.now();
       store.saveMeta(conv);
-      if (hasBudget) orchestrator.clearBudgetHandBack(conv);
+      if (hasBudget) {
+        if (conv.schedule) orchestrator.clearScheduleBudgetHandBacks(conv, conv.schedule.id);
+        else orchestrator.clearBudgetHandBack(conv);
+      }
       orchestrator.emitConversation(conv);
       // AgentsView shows the title as the thread's name (not for a conversation being deleted).
       if (b.title !== undefined) orchestrator.trace(conv);
@@ -2856,7 +3445,8 @@ export function createApp({
       conv.id,
       t().busySettings,
       async () => {
-        const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
+        const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
+        assertKnownProviders(agents.map((a) => a.provider));
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
@@ -2878,9 +3468,11 @@ export function createApp({
           if (conv.settings.steer) next.steer = true;
           else delete next.steer;
         }
-        conv.agents = agents;
+        const prevPermission = conv.settings.permission;
+        const nextAgents = b.agents ? agents : applyConvPermissionToAgents(prevPermission, next.permission, agents);
+        conv.agents = nextAgents;
         conv.settings = next;
-        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
+        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents), prevPermission);
         return save();
       },
       {
@@ -2916,7 +3508,8 @@ export function createApp({
       for (const th of store.taskThreads(left)) {
         const ch = store.get(th.id);
         if (ch) {
-          orchestrator.clearBudgetHandBack(ch);
+          if (ch.schedule) orchestrator.clearScheduleBudgetHandBacks(ch, ch.schedule.id);
+          else orchestrator.clearBudgetHandBack(ch);
           orchestrator.emitConversation(ch);
         }
       }
@@ -2964,7 +3557,8 @@ export function createApp({
     if (!dependsOn.length) return [];
     if (!groupId || !store.getGroup(groupId)?.task) throw new HttpError(400, t().taskDepends.notInProject);
     const threads = store.taskThreads(groupId);
-    const problem = dependsProblem(new Set(threads.map((thread) => thread.id)), dependsGraph(threads), id, dependsOn);
+    const discovery = new Set(threads.filter((th) => th.role === 'discovery').map((th) => th.id));
+    const problem = dependsProblem(new Set(threads.map((thread) => thread.id)), dependsGraph(threads), id, dependsOn, discovery);
     if (problem) throw new HttpError(400, t().taskDepends[problem]);
     return dependsOn;
   }
@@ -2979,6 +3573,8 @@ export function createApp({
     store.setTaskDepends(conv.id, group.id, taskDependsOn(b.dependsOn, group.id, conv.id));
     // A task that waited to start may wait no longer (or for others: then it keeps waiting).
     orchestrator.releaseOpenings(group.id);
+    // Refresh an open ChatView's `.held-opening-bar` `waitsFor` list if this task remains held.
+    if (store.taskOpening(conv.id)) orchestrator.emitConversation(conv);
     return c.json({ ok: true });
   });
 
@@ -2995,6 +3591,13 @@ export function createApp({
     const conv = getConv(c.req.param('id'));
     await body<unknown>(c);
     await orchestrator.openTaskNow(conv.id);
+    return c.json({ ok: true });
+  });
+
+  // The user discards a task's held opening message without sending it.
+  app.delete('/api/conversations/:id/task-opening', (c) => {
+    const conv = getConv(c.req.param('id'));
+    orchestrator.discardTaskOpening(conv.id);
     return c.json({ ok: true });
   });
 
@@ -3108,6 +3711,7 @@ export function createApp({
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
     orchestrator.clearScheduleBudgetHandBacks(conv, schedule.id ?? prev?.id, prev?.lastChatId);
+    if (update.enabled) orchestrator.clearScheduleOperationalHandBacks(conv);
     orchestrator.emitConversation(conv);
     // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries
     // again. One the user's Stop called off (pressed while this was on its way) is no failure to tell, as a start's is not.
@@ -3178,9 +3782,17 @@ export function createApp({
   });
 
   // A program on this computer calls the schedule's webhook: the schedule's message goes now, with the JSON
-  // body it posted in an <event> block. Its token stands in for a browser's sign-in; a wrong one, or none,
-  // is the same 404 as a conversation that does not exist.
+  // body it posted in an <event> block. Loopback peers only (no remote peer, no proxy forwarding headers),
+  // checked BEFORE token lookup so remote callers can neither trigger nor probe webhooks. Its token stands in
+  // for a browser's sign-in; a wrong one, or none, is the same 404 as a conversation that does not exist.
   app.post('/api/hooks/:id', async (c) => {
+    const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
+    const peer = incoming?.socket?.remoteAddress;
+    const hasForwarded = FORWARDED_HEADERS.some((header) => c.req.header(header) !== undefined);
+    const localHost = LOCAL_HOST.test(c.req.header('host') ?? '');
+    if (!localHost || !isLoopbackWebhookRequest(peer, Boolean(incoming), hasForwarded)) {
+      return c.json({ error: 'Webhooks accept loopback requests only' }, 403);
+    }
     const id = c.req.param('id');
     const given = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1];
     const stored = store.hookHash(id);
@@ -3517,6 +4129,19 @@ export function createApp({
     return c.json({ ok: true, stopped });
   });
 
+  // Edit a user question in a private side follow-up thread and ask again from there.
+  app.put('/api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId', async (c) => {
+    const b = await body<{ text?: unknown }>(c);
+    if (b.text !== undefined && typeof b.text !== 'string') throw new HttpError(400, t().sideFollowUpEmpty);
+    const res = await orchestrator.resendSideFollowUp(
+      c.req.param('id'),
+      c.req.param('threadId'),
+      c.req.param('sideMessageId'),
+      typeof b.text === 'string' ? b.text : '',
+    );
+    return c.json({ ok: true, ...res }, 202);
+  });
+
   // The message box's `/` menu: the skills of the agents a message can be for (`Orchestrator.skillMenu()`).
   app.get('/api/conversations/:id/skills', async (c) => c.json(await orchestrator.skillMenu(getConv(c.req.param('id')).id)));
 
@@ -3639,6 +4264,18 @@ export function createApp({
     return sendFile(c, file);
   });
 
+  // An image, video or audio file a private side follow-up agent reply embeds or plays: strictly
+  // scoped to the conversation's working directories and THIS side thread's isolated folder
+  // (never main-chat attachments and never another side thread's folder).
+  app.get('/api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId/media', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const thread = conv.sideFollowUps?.find((th) => th.id === c.req.param('threadId'));
+    const sideMsg = thread?.messages.find((m) => m.id === c.req.param('sideMessageId'));
+    const file = resolveSideFollowUpMedia(conv, thread, sideMsg, c.req.query('path') ?? '');
+    if (!file) throw new HttpError(404, t().mediaNotFound);
+    return sendFile(c, file);
+  });
+
   // Local HTML file embedded as a sandboxed interactive widget (`![Title](out/sim.html)`): read safely
   // through the same containment rules as downloads, capped at UI_LIMITS.htmlFileBytes, returned as JSON
   // so it is never served directly as an executable document on the app origin.
@@ -3688,11 +4325,50 @@ export function createApp({
     return sendFile(c, file, true);
   });
 
-  // App previews use the same working directories and reply worktrees as Files and media.
-  app.post('/api/conversations/:id/preview/target', async (c) => {
+  // App previews use the same working directories and reply worktrees as Files and media;
+  // on a project's board (`/api/groups/:id/preview*`) they use the project's folder alone.
+  const previewScope = (c: Context, input?: Partial<AppPreviewRequest>) => {
+    const id = c.req.param('id') ?? '';
+    if (c.req.path.startsWith('/api/groups/')) {
+      const group = getTaskGroup(id);
+      const root = group.task?.root;
+      if (!root) throw new HttpError(404, t().fileRootNotFound);
+      if (input && !projectPreviewRequestAllowed(true, input)) throw new HttpError(400, t().previewTarget);
+      const ownerId = projectPreviewOwner(group.id);
+      const conv: Conversation = {
+        id: ownerId,
+        title: group.name,
+        createdAt: 0,
+        updatedAt: 0,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      return { ownerId, conv, alive: () => Boolean(store.getGroup(group.id)?.task?.root) };
+    }
+    const conv = getConv(id);
+    return { ownerId: conv.id, conv, alive: () => Boolean(store.get(conv.id)) };
+  };
+  const previewPost = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.post(`/api/conversations/:id${suffix}`, handler);
+    app.post(`/api/groups/:id${suffix}`, handler);
+  };
+  const previewGet = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.get(`/api/conversations/:id${suffix}`, handler);
+    app.get(`/api/groups/:id${suffix}`, handler);
+  };
+  const previewDelete = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.delete(`/api/conversations/:id${suffix}`, handler);
+    app.delete(`/api/groups/:id${suffix}`, handler);
+  };
+
+  previewPost('/preview/target', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
     const input = await body<Partial<AppPreviewRequest>>(c);
-    return c.json(detectPreviewTarget(getConv(c.req.param('id')), input, (id) => store.get(id), settings));
+    const { conv } = previewScope(c, input);
+    return c.json(detectPreviewTarget(conv, input, (id) => store.get(id), settings));
   });
   // The app a finished turn made, from the files it added or changed (the card, the header's button and the panel opening by itself).
   app.post('/api/conversations/:id/preview/changed', async (c) => {
@@ -3710,11 +4386,11 @@ export function createApp({
       throw error;
     }
   });
-  app.post('/api/conversations/:id/preview', async (c) => {
+  previewPost('/preview', async (c) => {
     const parent = previewParent(c.req.header('host') ?? '', c.req.header('origin'));
     const address = previewAddress(parent, servingPort(), CONFIG.previewDomain);
     const input = await body<Partial<AppPreviewRequest>>(c);
-    const conv = getConv(c.req.param('id'));
+    const { ownerId, conv, alive } = previewScope(c, input);
     const target = previewTarget(conv, input, (id) => store.get(id), settings);
     if (
       input.expectedFolder !== undefined &&
@@ -3727,18 +4403,16 @@ export function createApp({
     const browser = sessions.get(c.req.raw);
     const live = browser && auth ? () => auth.hasSession(browser) : undefined;
     c.header('cache-control', 'no-store');
-    return c.json(
-      await previews.start(conv.id, target, address, parent.origin, c.req.raw.signal, live, () => Boolean(store.get(conv.id)), browser),
-    );
+    return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
   });
   // A container preview's terminal: what it shows, as SSE, for the browser that started it.
   const PREVIEW_STREAM_QUEUE = 2 * 1024 * 1024;
-  app.get('/api/conversations/:id/preview/:previewId/terminal', (c) => {
+  previewGet('/preview/:previewId/terminal', (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
-    const previewId = c.req.param('previewId');
+    const { ownerId } = previewScope(c);
+    const previewId = c.req.param('previewId') ?? '';
     const browser = sessions.get(c.req.raw);
-    const terminal = previews.terminal(conv.id, previewId, browser);
+    const terminal = previews.terminal(ownerId, previewId, browser);
     c.header('cache-control', 'no-store');
     return streamSSE(c, async (stream) => {
       let closed = false;
@@ -3781,7 +4455,7 @@ export function createApp({
           ping = Date.now();
           // Still this browser's, still running: that also keeps it from expiring as idle.
           try {
-            previews.terminal(conv.id, previewId, browser);
+            previews.terminal(ownerId, previewId, browser);
           } catch {
             break;
           }
@@ -3791,11 +4465,11 @@ export function createApp({
       unsubscribe();
     });
   });
-  app.post('/api/conversations/:id/preview/:previewId/terminal', async (c) => {
+  previewPost('/preview/:previewId/terminal', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ input?: unknown; cols?: unknown; rows?: unknown }>(c);
-    const terminal = previews.terminal(conv.id, c.req.param('previewId'), sessions.get(c.req.raw));
+    const terminal = previews.terminal(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw));
     if (b.input !== undefined) {
       if (typeof b.input !== 'string' || b.input.length > 65536) throw new HttpError(400, t().invalidField('input'));
       if (!terminal.input(b.input)) throw new HttpError(409, t().previewDocker.notRunning);
@@ -3810,38 +4484,39 @@ export function createApp({
     return c.json({ ok: true });
   });
   // A single-use address that opens the preview's page in a tab of its own, for the browser that started it.
-  app.post('/api/conversations/:id/preview/:previewId/tab', (c) => {
+  previewPost('/preview/:previewId/tab', (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
-    return c.json({ url: previews.tab(conv.id, c.req.param('previewId'), sessions.get(c.req.raw)) });
+    const { ownerId } = previewScope(c);
+    return c.json({ url: previews.tab(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw)) });
   });
   // Runs the main service again: with its own command, or with the command line given.
-  app.post('/api/conversations/:id/preview/:previewId/run', async (c) => {
+  previewPost('/preview/:previewId/run', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ command?: unknown }>(c);
     if (
       b.command !== undefined &&
       (typeof b.command !== 'string' || !b.command.trim() || b.command.length > 4096 || /[\0\r\n]/.test(b.command))
     )
       throw new HttpError(400, t().invalidField('command'));
-    const terminal = previews.terminal(conv.id, c.req.param('previewId'), sessions.get(c.req.raw));
+    const terminal = previews.terminal(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw));
     await terminal.run(b.command as string | undefined);
     return c.json({ ok: true });
   });
   // Browser-captured console/runtime errors from the preview iframe, stored for read-only agent observation.
-  app.post('/api/conversations/:id/preview/:previewId/console', async (c) => {
+  previewPost('/preview/:previewId/console', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ message?: unknown }>(c);
     if (typeof b.message !== 'string' || !b.message.trim() || b.message.length > 4096)
       throw new HttpError(400, t().invalidField('message'));
-    previews.recordConsoleError(conv.id, c.req.param('previewId'), b.message, sessions.get(c.req.raw));
+    previews.recordConsoleError(ownerId, c.req.param('previewId') ?? '', b.message, sessions.get(c.req.raw));
     return c.json({ ok: true });
   });
-  app.delete('/api/conversations/:id/preview/:previewId', async (c) => {
+  previewDelete('/preview/:previewId', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    await previews.stop(getConv(c.req.param('id')).id, c.req.param('previewId'));
+    const { ownerId } = previewScope(c);
+    await previews.stop(ownerId, c.req.param('previewId'));
     return c.json({ ok: true });
   });
 
@@ -4614,7 +5289,40 @@ export function createApp({
 
   // Accept the team the lead agent designed for a question (auto team); that team then answers it.
   app.post('/api/conversations/:id/messages/:messageId/confirm-plan', async (c) => {
-    orchestrator.confirmPlan(c.req.param('id'), c.req.param('messageId'));
+    const rawText = await c.req.text();
+    let parsed: unknown;
+    if (rawText.trim()) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new HttpError(400, 'Invalid JSON body');
+      }
+    }
+    const { applyRecommendations } = validateConfirmPlanBody(parsed);
+    const ready = applyRecommendations?.length ? await recommendationReadiness() : undefined;
+    orchestrator.confirmPlan(c.req.param('id'), c.req.param('messageId'), applyRecommendations, ready);
+    return c.json({ ok: true });
+  });
+
+  // Apply recommended tools from an already-confirmed (or auto-confirmed) team plan for subsequent turns.
+  app.post('/api/conversations/:id/messages/:messageId/recommendations/apply', async (c) => {
+    const b = await body<{ itemIds?: unknown }>(c);
+    const { itemIds } = validateRecommendationApply({ itemIds: b.itemIds, mode: 'on-demand' });
+    const res = orchestrator.applyPlanRecommendations(
+      c.req.param('id'),
+      c.req.param('messageId'),
+      itemIds,
+      await recommendationReadiness(),
+    );
+    return c.json(res);
+  });
+
+  // Dismiss a recommended tool on a plan card (optionally disabling it globally from future Auto Team proposals).
+  app.post('/api/conversations/:id/messages/:messageId/recommendations/dismiss', async (c) => {
+    const b = await body<{ itemId?: unknown; disable?: unknown }>(c);
+    const itemId = validateRecommendationId({ itemId: b.itemId });
+    if (b.disable !== undefined && typeof b.disable !== 'boolean') throw new HttpError(400, t().invalidField('disable'));
+    orchestrator.dismissPlanRecommendation(c.req.param('id'), c.req.param('messageId'), itemId, Boolean(b.disable));
     return c.json({ ok: true });
   });
 

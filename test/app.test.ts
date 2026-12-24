@@ -1225,6 +1225,72 @@ describe('app preview control and content', () => {
     expect((await app.request('/api/conversations/' + conv.id, json('DELETE', {}))).status).toBe(200);
     expect((await fetchAt('/', { cookie })).status).toBe(404);
   });
+
+  it('previews static HTML from a project board folder, enforces board-only scope, and stops on project removal or deletion', async () => {
+    const groupRes = await app.request('/api/groups', json('POST', { name: 'Board Preview' }));
+    expect(groupRes.status).toBe(200);
+    const group = (await groupRes.json()) as { id: string };
+    const route = `/api/groups/${group.id}/preview`;
+    const input = { mode: 'static', folder: '', entry: 'index.html' };
+    // A plain (non-project) group is refused with 409.
+    expect((await app.request(`${route}/target`, json('POST', input))).status).toBe(409);
+    expect((await app.request(route, json('POST', input))).status).toBe(409);
+    // Make it a project without a root first: preview routes must fail with 404.
+    const noRoot = await app.request(`/api/groups/${group.id}/task`, json('PUT', { task: true, goal: 'Build a landing page' }));
+    expect(noRoot.status).toBe(200);
+    expect((await app.request(`${route}/target`, json('POST', input))).status).toBe(404);
+    expect((await app.request(route, json('POST', input))).status).toBe(404);
+
+    // Attach the project folder and write a static HTML page.
+    writeFileSync(join(project, 'index.html'), '<h1>project board preview</h1>');
+    const withRoot = await app.request(
+      `/api/groups/${group.id}/task`,
+      json('PUT', { task: true, goal: 'Build a landing page', root: project }),
+    );
+    expect(withRoot.status).toBe(200);
+
+    // Board preview rejects chat-only messageId, non-cwd root, and parent traversal.
+    expect((await app.request(`${route}/target`, json('POST', { ...input, messageId: 'm1' }))).status).toBe(400);
+    expect((await app.request(`${route}/target`, json('POST', { ...input, root: 'agent-1' }))).status).toBe(400);
+    expect((await app.request(route, json('POST', { ...input, messageId: 'm1' }))).status).toBe(400);
+    expect((await app.request(route, json('POST', { ...input, root: 'agent-1' }))).status).toBe(400);
+    expect((await app.request(route, json('POST', { ...input, folder: '../' }))).status).toBe(400);
+
+    // Target resolution and preview start succeed from the project folder.
+    const targetRes = await app.request(`${route}/target`, json('POST', input));
+    expect(targetRes.status).toBe(200);
+    expect(await targetRes.json()).toEqual({ folder: realpathSync(project), entry: 'index.html', mode: 'static' });
+
+    const startRes = await app.request(route, json('POST', input));
+    expect(startRes.status).toBe(200);
+    const preview = (await startRes.json()) as { url: string; origin: string; id: string };
+    const ticket = new URL(preview.url);
+    const fetchAt = (path: string, headers = {}) => app.request(ticket.origin + path, { headers: { host: ticket.host, ...headers } });
+    const signed = await fetchAt(ticket.pathname + ticket.search);
+    const cookie = signed.headers.get('set-cookie')!.split(';')[0]!;
+    expect(await (await fetchAt('/', { cookie })).text()).toContain('project board preview');
+
+    // Single-use tab endpoint works for the project preview too.
+    const tabRes = await app.request(`${route}/${preview.id}/tab`, json('POST', {}));
+    expect(tabRes.status).toBe(200);
+    const tab = new URL(((await tabRes.json()) as { url: string }).url);
+    expect(tab.host).toBe(ticket.host);
+
+    // Turning the project back into a plain group revokes its board preview.
+    expect((await app.request(`/api/groups/${group.id}/task`, json('PUT', { task: false }))).status).toBe(200);
+    expect((await fetchAt('/', { cookie })).status).toBe(404);
+
+    // Re-enabling and starting again, then deleting the group revokes the preview too.
+    expect(
+      (await app.request(`/api/groups/${group.id}/task`, json('PUT', { task: true, goal: 'Build again', root: project }))).status,
+    ).toBe(200);
+    const preview2 = (await (await app.request(route, json('POST', input))).json()) as { url: string; id: string };
+    const ticket2 = new URL(preview2.url);
+    const signed2 = await app.request(ticket2.origin + ticket2.pathname + ticket2.search, { headers: { host: ticket2.host } });
+    const cookie2 = signed2.headers.get('set-cookie')!.split(';')[0]!;
+    expect((await app.request(`/api/groups/${group.id}`, json('DELETE', {}))).status).toBe(200);
+    expect((await app.request(ticket2.origin + '/', { headers: { host: ticket2.host, cookie: cookie2 } })).status).toBe(404);
+  });
 });
 
 describe('request checks', () => {
@@ -2301,7 +2367,6 @@ describe('accounts', () => {
     settings.update('codex', { bin: join(root, 'no-such-codex') });
     settings.update('grok', { bin: join(root, 'no-such-grok') });
     for (const p of OPEN_PROVIDERS) settings.update(p, { bin: join(root, `no-such-${p}`) });
-    settings.update('cursor', { bin: join(root, 'no-such-cursor') });
     const id = ((await (await call('POST', '/api/settings/providers/claude/accounts', { label: 'Work' })).json()) as { id: string }).id;
     await call('PUT', `/api/settings/providers/claude/accounts/${id}`, { defaultModel: 'sonnet' });
     await call('PUT', '/api/settings/providers/claude/accounts/default', { defaultModel: 'opus' });
@@ -2311,7 +2376,6 @@ describe('accounts', () => {
       ['claude', id, 'sonnet'],
       ['codex', '', undefined],
       ['grok', '', undefined],
-      ['cursor', '', undefined],
       ['antigravity', '', undefined],
       ['copilot', '', undefined],
       ['muse', '', undefined],
@@ -2385,13 +2449,14 @@ describe('accounts', () => {
     expect(readFileSync(`${bin}.starts`, 'utf8').trim().split('\n')).toEqual(['--version']);
   });
 
-  it('refuses a browser sign-in for a Cursor account besides the default one, which signs in with its key', async () => {
+  it('refuses a Google sign-in for an Antigravity account besides the default one, which signs in with its key', async () => {
     const { call, read } = accountsApp();
-    const id = ((await (await call('POST', '/api/settings/providers/cursor/accounts', { label: 'Team' })).json()) as { id: string }).id;
-    const res = await call('POST', `/api/providers/cursor/login?account=${id}`, { method: 'browser' });
+    const id = ((await (await call('POST', '/api/settings/providers/antigravity/accounts', { label: 'Team' })).json()) as { id: string })
+      .id;
+    const res = await call('POST', `/api/providers/antigravity/login?account=${id}`, { method: 'google' });
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/one sign-in per computer user/);
-    expect((await (await read('/api/providers/cursor/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['browser']);
+    expect((await res.json()).error).toMatch(/Gemini API key/);
+    expect((await (await read('/api/providers/antigravity/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['google']);
   });
 
   it('refuses a Meta sign-in for a Muse Code account besides the default one, which signs in with its key', async () => {
@@ -4177,7 +4242,6 @@ describe('tool library', () => {
       claude: 'Use pnpm.',
       codex: '',
       grok: '',
-      cursor: '',
       antigravity: '',
       copilot: '',
       muse: '',

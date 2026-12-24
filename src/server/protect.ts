@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, st
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROVIDERS, type Provider } from '../shared/types';
+import { isBuiltinProvider, PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
 import { onWindowsDrive, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
@@ -383,7 +383,7 @@ function walkPath(
  * one of those folders is kept from agents (`protectedReads()`), and a CLI's run gets its own account's back
  * (`runProtectedPaths()` in agents/index.ts). Unset (tests), none.
  */
-export const signInFolders: { homes?: () => readonly string[]; homeVar?: (p: Provider) => string } = {};
+export const signInFolders: { homes?: () => readonly string[]; homeVar?: (p: Provider) => string | undefined } = {};
 
 /**
  * Keeps the account folders `settings` names from every agent from now on, but from each account's own runs
@@ -392,7 +392,7 @@ export const signInFolders: { homes?: () => readonly string[]; homeVar?: (p: Pro
  */
 export function protectSignInFolders(settings: { signInHomes(): string[]; makeSignInHomes(): void }): void {
   signInFolders.homes = () => settings.signInHomes();
-  signInFolders.homeVar = (p) => AGENT_HOME_ENV[p];
+  signInFolders.homeVar = (p) => (isBuiltinProvider(p) ? AGENT_HOME_ENV[p] : undefined);
   settings.makeSignInHomes();
 }
 
@@ -551,6 +551,15 @@ export function voiceFolder(dataDir = DATA_DIR): string {
 }
 
 /**
+ * Where Harness Relay installs its managed local Ollama runtime and models (`ollama.ts`): `ollama`
+ * in the data folder. It holds the unsandboxed `ollama` binary, so it is one of the folders that
+ * agents below full access cannot edit (`agentFolders`).
+ */
+export function ollamaFolder(dataDir = DATA_DIR): string {
+  return join(dataDir, 'ollama');
+}
+
+/**
  * Where the CLIs Harness Relay installs from Settings go (`cliInstall.ts`), each in a folder of its
  * own: `clis/<provider>` in the data folder. It holds their programs, so it is one of the folders that
  * decide how the agents run (`agentFolders`).
@@ -667,6 +676,7 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     ...(o.agentHome ? [o.agentHome] : []),
     ...(o.accountsDir && o.accountsDir !== o.agentHome ? [o.accountsDir] : []),
     o.clis ?? cliFolder(),
+    ollamaFolder(),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
     // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
     ...windowsProtectedDirs(env),

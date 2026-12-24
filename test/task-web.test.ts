@@ -186,7 +186,7 @@ describe('moves that warn', () => {
     expect(zhTW.taskGroup.waitingLater(5)).not.toContain('等它讀');
   });
 
-  it('offers to process pending project messages directly in a chat only on an idle, connected task-wakes or task-permission hand-back', () => {
+  it('offers to process pending project messages directly in a chat only on an idle, connected task-wakes, task-permission, or task-reply-cycle hand-back', () => {
     const ready: Parameters<typeof offersChatReadNow>[0] = {
       inProject: true,
       connected: true,
@@ -203,6 +203,7 @@ describe('moves that warn', () => {
     };
     expect(offersChatReadNow(ready)).toBe(true);
     expect(offersChatReadNow({ ...ready, reason: 'task-permission' })).toBe(true);
+    expect(offersChatReadNow({ ...ready, reason: 'task-reply-cycle' })).toBe(true);
     for (const reason of [undefined, 'relay', 'job-wakes', 'checks', 'task-review'] as const) {
       expect(offersChatReadNow({ ...ready, reason })).toBe(false);
     }
@@ -360,12 +361,49 @@ describe('a project’s task review', () => {
     }
   });
 
-  it('says what a waiting task waits for: the user’s review of the tasks that wait for it, else every task it depends on', () => {
+  it('says what a waiting task waits for: failed start, user review, stalled upstream, unfinished deps, or ready', () => {
     const tasks = [conv('c1', { title: 'Rules' }), reviewing('c2', { title: 'Data' }), conv('c3', { title: 'Copy' })];
     expect(heldBy(undefined, tasks)).toBeUndefined();
     expect(heldBy({ dependsOn: ['c1'] }, tasks)).toBeUndefined();
-    expect(heldBy({ held: true, dependsOn: ['c1', 'c2', 'gone'] }, tasks)).toEqual({ review: true, titles: ['Data'] });
-    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'] }, tasks)).toEqual({ review: false, titles: ['Rules', 'Copy'] });
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c2', 'gone'] }, tasks)).toEqual({
+      kind: 'review',
+      review: true,
+      titles: ['Data'],
+    });
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'] }, tasks)).toEqual({
+      kind: 'waiting',
+      review: false,
+      titles: ['Rules', 'Copy'],
+    });
+    expect(heldBy({ held: true, dependsOn: ['c1'], waitsFor: [], openingError: 'CLI offline' }, tasks)).toEqual({
+      kind: 'failed',
+      review: false,
+      titles: [],
+      error: 'CLI offline',
+    });
+    expect(heldBy({ held: true, dependsOn: ['c1'], waitsFor: ['c1'] }, tasks, [{ id: 'c1', stalled: 'error' }])).toEqual({
+      kind: 'stalled',
+      review: false,
+      titles: ['Rules'],
+    });
+    expect(
+      heldBy({ held: true, dependsOn: ['c4'], waitsFor: ['c4'] }, [
+        ...tasks,
+        conv('c4', { title: 'Schema', handedBack: true, handBackReason: 'task-unshared' }),
+      ]),
+    ).toEqual({
+      kind: 'unshared',
+      review: false,
+      titles: ['Schema'],
+    });
+    expect(en.taskGroup.heldUnshared(['Schema'])).toBe('Starts once “Schema” shares its changes');
+    expect(zhTW.taskGroup.heldUnshared(['Schema'])).toBe('等「Schema」分享變更後開始');
+    // All upstream tasks finished with no opening error: never produces an empty title sentence.
+    expect(heldBy({ held: true, dependsOn: ['c1'], waitsFor: [] }, tasks)).toEqual({
+      kind: 'ready',
+      review: false,
+      titles: [],
+    });
     // A failed New project try: what it does with the group made before, and when it forgets it.
     expect(projectGroupStep(undefined, 'Launch')).toBe('create');
     expect(projectGroupStep({ id: 'g', name: 'Launch' }, 'Launch')).toBe('keep');
@@ -375,7 +413,11 @@ describe('a project’s task review', () => {
     expect(forgetsMadeGroup({ status: 400 })).toBe(false);
     expect(forgetsMadeGroup(new Error('offline'))).toBe(false);
     // Those finished already are not named, when the server says which are not (`waitsFor`).
-    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'], waitsFor: ['c3'] }, tasks)).toEqual({ review: false, titles: ['Copy'] });
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'], waitsFor: ['c3'] }, tasks)).toEqual({
+      kind: 'waiting',
+      review: false,
+      titles: ['Copy'],
+    });
     expect(en.taskGroup.held(['Rules'])).toBe('Starts once “Rules” is done');
     expect(en.taskGroup.held(['Rules', 'Copy', 'Data'])).toBe('Starts once “Rules”, “Copy” and “Data” are done');
     expect(en.taskGroup.heldReview(['Data'])).toBe('Starts once you approve “Data”');
@@ -547,20 +589,25 @@ describe('project overview automations & goal copy', () => {
     expect(en.taskGroup.start.review.hint.toLowerCase()).toContain('edit');
   });
 
-  it('autoTeam honors an explicit project permission level', () => {
+  it('autoTeam honors an explicit project permission level and leadReview default', () => {
     expect(autoTeam(['/tmp/p'], true, undefined, false).settings).toMatchObject({ permission: 'edit', approvals: 'auto' });
+    expect(autoTeam(['/tmp/p'], true, undefined, false).settings.leadReview).toBeUndefined();
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'read-only').settings).toMatchObject({ permission: 'read-only' });
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'edit').settings.approvals).toBeUndefined();
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'full').settings).toMatchObject({ permission: 'full' });
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'auto', true).settings.leadReview).toBe(true);
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'read-only', false).settings.leadReview).toBeUndefined();
   });
 
   it('restricts group-to-project start choices to review or manual when the group already has conversations', () => {
-    expect(projectStartOptions(false)).toEqual(['review', 'auto', 'manual']);
+    expect(projectStartOptions(false)).toEqual(['clarify', 'review', 'auto', 'manual']);
     expect(projectStartOptions(true)).toEqual(['review', 'manual']);
     expect(normalizeProjectStart('review', false)).toBe('review');
+    expect(normalizeProjectStart('clarify', false)).toBe('clarify');
     expect(normalizeProjectStart('auto', false)).toBe('auto');
     expect(normalizeProjectStart('manual', false)).toBe('manual');
     expect(normalizeProjectStart('review', true)).toBe('review');
+    expect(normalizeProjectStart('clarify', true)).toBe('review');
     expect(normalizeProjectStart('auto', true)).toBe('review');
     expect(normalizeProjectStart('manual', true)).toBe('manual');
   });

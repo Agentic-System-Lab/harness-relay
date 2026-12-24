@@ -40,6 +40,8 @@ export type TaskOp =
       to?: string;
       /** Optional structured handoff fields parsed from `<task-message>` attributes (never includes server-only verification flags). */
       handoff?: Omit<TaskMessageHandoff, 'artifactVerified' | 'changedFiles'>;
+      /** True when the sender wrote `expect-reply="yes"` (or `"true"` / `"1"`) on `<task-message>`. */
+      expectReply?: true;
     }
   | { kind: 'card'; id?: string; title: string; status?: TaskCardStatus; thread?: string; notes?: string }
   | { kind: 'purpose'; text: string }
@@ -104,7 +106,22 @@ const LINE_TASK_TAG = /(?:^|\n)[ \t]{0,3}<task-(?:message|card|purpose|share)(?=
  */
 function attr(
   attrs: string,
-  name: 'to' | 'id' | 'status' | 'thread' | 'notes' | 'owner' | 'criteria' | 'scope' | 'open_questions' | 'risks' | 'artifact' | 'version',
+  name:
+    | 'to'
+    | 'id'
+    | 'status'
+    | 'thread'
+    | 'notes'
+    | 'owner'
+    | 'criteria'
+    | 'scope'
+    | 'open_questions'
+    | 'risks'
+    | 'artifact'
+    | 'version'
+    | 'expect-reply'
+    | 'expect_reply'
+    | 'expectreply',
 ): string | undefined {
   // A name starts a word only (no name tried from inside a long one), so that reading a tag is linear in its text.
   for (const m of attrs.matchAll(/(?<![\w-])([A-Za-z][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/g)) {
@@ -133,6 +150,12 @@ function messageHandoff(attrs: string): Omit<TaskMessageHandoff, 'artifactVerifi
     ...(risks ? { risks } : {}),
     ...(artifact ? { artifact } : {}),
   };
+}
+
+/** Whether a `<task-message>` opening tag sets `expect-reply="yes"` (or `"true"` / `"1"`). */
+function expectsReply(attrs: string): boolean {
+  const raw = (attr(attrs, 'expect-reply') ?? attr(attrs, 'expect_reply') ?? attr(attrs, 'expectreply'))?.toLowerCase();
+  return raw === 'yes' || raw === 'true' || raw === '1';
 }
 
 /** A card's column as an agent may write it. */
@@ -207,6 +230,7 @@ function blockAt(text: string, pos: number, closes: Closes): { op: TaskOp; end: 
   if (TASK_TAG.test(body) && outsideCode(body, new RegExp(TASK_TAG.source, 'gi'))) return undefined;
   const value = body.trim();
   const handoff = tag === 'task-message' ? messageHandoff(attrs) : undefined;
+  const expectReply = tag === 'task-message' && expectsReply(attrs);
   const op: TaskOp =
     tag === 'task-message'
       ? {
@@ -214,6 +238,7 @@ function blockAt(text: string, pos: number, closes: Closes): { op: TaskOp; end: 
           text: value,
           ...(attr(attrs, 'to') ? { to: attr(attrs, 'to') } : {}),
           ...(handoff ? { handoff } : {}),
+          ...(expectReply ? { expectReply: true as const } : {}),
         }
       : tag === 'task-card'
         ? card(value)

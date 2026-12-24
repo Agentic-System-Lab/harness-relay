@@ -1,5 +1,5 @@
 /*
- * Background jobs over the HTTP API: their switch, Settings → Advanced → Tool library → Background jobs
+ * Background jobs over the HTTP API: their switch, Settings → Tools → Tool library → Background jobs
  * (`GET`/`PUT /api/jobs/settings`, `SettingsStore.jobs()`), on by default, off by the environment until saved,
  * and no longer part of Labs; and Stop on a job's card (`POST /api/conversations/:id/jobs/:jobId/stop`), which
  * finds the job in that chat only, and stops only one that runs.
@@ -46,7 +46,7 @@ function relay() {
   return { settings, store, app };
 }
 
-describe('Settings → Advanced → Tool library → Background jobs', () => {
+describe('Settings → Tools → Tool library → Background jobs', () => {
   it('has them on by default, off where the environment says off, and a choice saved there over both', () => {
     const { settings } = relay();
     // On by default (RELAY_BACKGROUND_JOBS unset); off where it says off (the tests' setup), until saved.

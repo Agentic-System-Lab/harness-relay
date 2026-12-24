@@ -217,9 +217,14 @@ export const zhTW = {
     tagline: '把任務交給一支 AI 團隊',
     start: '開始新對話',
     addMember: '加入第一位成員',
+    pickKits: '挑選情境工具包',
     tryQuestion: '試問一題',
     tour: '看導覽',
     waiting: (title: string) => `確認「${title}」的團隊`,
+    setupStepsLabel: '開始使用步驟',
+    stepMember: '加入成員',
+    stepKits: '挑選情境工具包',
+    stepAsk: '試問一題',
   },
 
   sidebar: {
@@ -311,11 +316,11 @@ export const zhTW = {
     searchPlaceholder: '搜尋對話內容',
     clearSearch: '清除搜尋',
     searchSections: {
+      running: '正在進行中',
       needsReply: '需要你回覆',
       unread: '新回覆',
-      running: '正在進行中',
     } as Record<SearchThreadSectionKey, string>,
-    searchQuickEmpty: '目前沒有需要你回覆、有新回覆或正在進行中的對話。輸入關鍵字就能搜尋所有對話。',
+    searchQuickEmpty: '目前沒有正在進行中、需要你回覆或有新回覆的對話。輸入關鍵字就能搜尋所有對話。',
     searching: '搜尋中…',
     searchCount: (n: number) => `${n} 個對話符合`,
     noResults: (query: string) => `找不到符合「${query}」的對話`,
@@ -363,7 +368,6 @@ export const zhTW = {
     waitForMe: '等我確認團隊',
     returnToDraft: '返回新對話草稿',
     openCreated: '開啟已建立的對話',
-    templates: '管理團隊範本',
     templatesHint: '首席成員從這些範本挑選或調整。點範本可以檢視、修改，也可以新增你自己設計的範本。',
     builtin: '內建',
     newTemplate: '新增範本',
@@ -616,7 +620,7 @@ export const zhTW = {
         `${cli} 在 Harness Relay 裡用的是 Harness Relay 自己的設定資料夾，而不是你家目錄裡它自己的那個，所以你在那裡的設定（例如 MCP 伺服器）不會被讀取；它還會自己載入的（例如專案的 AGENTS.md）列在「設定 → 成員 → ${cli}」，以預設資料夾為準。`,
     },
     /** `setup`: `toolsOwnSetup`'s sentence for the member's CLI. */
-    toolsHint: (setup: string) => `勾選這位成員可以用的工具庫項目（在「設定 → 進階 → 工具庫」管理），它們加在 CLI 自己的設定之外。${setup}`,
+    toolsHint: (setup: string) => `勾選這位成員可以用的工具庫項目（在「設定 → 工具 → 工具庫」管理），它們加在 CLI 自己的設定之外。${setup}`,
     toolMemory: '共享記憶',
     toolProviderMemory: (p: string) => `${p} 專屬記憶`,
     toolOffByDefault: '預設不給這個 CLI',
@@ -628,7 +632,7 @@ export const zhTW = {
     /** The library holds only other CLIs' memory notes. `setup`: `toolsOwnSetup`'s sentence for the member's CLI. */
     toolsNoneForCli: (setup: string) =>
       `工具庫裡還沒有給這個 CLI 的項目，只有給其他 CLI 的記憶。${setup}工具庫可以加入 MCP 伺服器、skill 和記憶，給所有 CLI 共用，或只給某幾種 CLI。`,
-    goToolLibrary: '前往設定 → 進階 → 工具庫',
+    goToolLibrary: '前往設定 → 工具 → 工具庫',
     toolProblem: '目前無法使用',
     /**
      * A member's own limit (`AGENT_LIMITS`, `src/web/memberLimits.ts`), only for the CLIs that have one:
@@ -710,7 +714,6 @@ export const zhTW = {
       cliTooOld: (cli: string) => `${cli} 版本太舊，所以沒有向它查詢用量：請先更新。`,
     },
     notReported: {
-      cursor: 'Cursor 的 CLI 只在它自己的終端畫面（/usage）顯示用量，沒有其他程式能查詢的方式：請到 Cursor 網站的 Dashboard 查看。',
       other: '這個 CLI 不回報方案用量。',
     },
   },
@@ -745,6 +748,8 @@ export const zhTW = {
     effort: '推理強度',
     latest: '最新',
     endpointModels: '你自己的端點（設定 → 成員 → 模型連線）',
+    endpointContextIgnored: (name: string) =>
+      `${name} 不會套用這個端點的上下文長度（它在 ACP 下無法壓縮對話）。上下文較短的模型請改用其他成員。`,
   },
 
   chat: {
@@ -1007,6 +1012,10 @@ export const zhTW = {
         label: '首席成員規劃任務，我先看過',
         hint: '它提出方向和各項任務，你可以先看過、勾選，或直接編輯調整任務規劃後再開始。',
       },
+      clarify: {
+        label: '先與首席成員對話釐清需求，再規劃任務',
+        hint: '先開一個唯讀對話與首席成員釐清範圍、限制與驗收標準；定案後一鍵更新目標與規格並規劃任務。',
+      },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
       manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
       convertReview: {
@@ -1020,7 +1029,7 @@ export const zhTW = {
       /** In place of the choice once the goal picks skills with `/`: the project starts with one task that uses them. */
       skills:
         '選了技能，專案就從一個任務開始：用這些技能送出目標（一個技能直接交給它的成員，多個由首席成員組隊）。目標存下時不含技能名稱；之後的任務可在專案頁用「新任務」開始。',
-    } as Record<'review' | 'auto' | 'manual' | 'convertReview' | 'convertManual', { label: string; hint: string }> & {
+    } as Record<'review' | 'clarify' | 'auto' | 'manual' | 'convertReview' | 'convertManual', { label: string; hint: string }> & {
       legend: string;
       skills: string;
     },
@@ -1040,18 +1049,21 @@ export const zhTW = {
     settings: {
       open: '專案設定',
       intro: (name: string) =>
-        `「${name}」的名稱、目標、檔案權限、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
+        `「${name}」的名稱、目標、檔案權限、首席成員審閱、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
       nameHelp: '改名不會打斷進行中的任務：各任務的成員從下一回合起看到新名稱。',
       goalHelp:
         '儲存新目標後，首席成員會檢視一次目前的任務分工，提出調整建議等你決定；進行中的任務不會被打斷，成員從下一回合起看到新目標。',
       goalHelpNoTasks: '還沒有任務：首席成員之後規劃任務時照新目標。',
       permissionHelp: '只套用到之後開始的任務；已經開始的任務維持各自的權限。',
+      leadReviewHelp: '只套用到之後開始的任務；已經開始的任務維持各自的審閱設定。',
       startHelp: '改了怎麼開始並儲存後，首席成員會依目前的目標規劃任務；已有任務時，改為提出調整建議等你決定。',
       reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，專案立刻往下進行。',
       reviewToManual: '改成先通知你審核後，從下一個完成的任務起才等你審核；已經完成的任務不受影響。',
       reviewHelp: '只影響之後完成的任務；改成自動往下進行時，正在等你審核的任務都會當作已確認。',
       /** The page's line of what the project's settings are, beside its dates. */
       permissionTerm: '檔案權限',
+      leadReviewTerm: '首席成員審閱',
+      leadReviewValue: { on: '開啟', off: '關閉' } as Record<'on' | 'off', string>,
       reviewTerm: '任務人工審核',
       reviewValue: { manual: '完成後先等你審核', auto: '完成就自動往下進行' } as Record<'manual' | 'auto', string>,
       saveFailed: (reason: string) => `沒能儲存：${reason}`,
@@ -1060,13 +1072,44 @@ export const zhTW = {
     approve: '確認，往下進行',
     /** Beside Approve: what the task's replies did not send or apply, which approving goes on without (its review note says why). */
     reviewUndone: (n: number) => `有 ${n} 項專案內容沒有送出或套用，確認後會在沒有它們的情況下往下進行`,
+    reviewUnshared: '這個任務的 worktree 還有尚未分享到專案資料夾的修改，若直接確認，後續任務將看不到這些檔案',
     heldMessage: '等你審核後送出',
+    expectReplyMessage: '等待對方回覆',
+    replyCycleMessage: '循環等待（已交還）',
     held: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}完成後開始`,
     heldReview: (titles: string[]) => `等你審核${titles.map((x) => `「${x}」`).join('、')}後開始`,
+    heldUnshared: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}分享變更後開始`,
+    heldStalled: (titles: string[]) => `上游${titles.map((x) => `「${x}」`).join('、')}目前已卡住，暫時無法自動開始`,
+    heldReady: '上游任務皆已完成，準備啟動中…',
+    heldFailed: (reason: string) => `自動啟動失敗：${reason}`,
     startNow: '現在開始',
+    retryStart: '重試啟動',
     /** The same, short, on the task's box in the map. */
     heldShort: '等待開始',
     heldShortTitle: '等它依賴的任務完成後才開始',
+    heldFailedShort: '啟動失敗',
+    stalledShort: '卡住上游',
+    stalledReason: {
+      error: (n: number) => `上一回合執行失敗，正卡住 ${n} 個等待它的後續任務。`,
+      stopped: (n: number) => `這個任務已停止，正卡住 ${n} 個等待它的後續任務。`,
+      'not-started': (n: number) => `這個任務尚未開始，正卡住 ${n} 個等待它的後續任務。`,
+      'awaiting-reply': (n: number) => `這個任務目前已閒置，尚未回覆正在等待它的 ${n} 個任務。`,
+    },
+    resolveBlocker: '前往處理',
+    waitForDepends: '等所選依賴任務完成後再自動送出第一則訊息',
+    waitForDependsDisabled: '附帶檔案或斜線技能時會立刻送出，無法延後啟動。',
+    heldOpening: {
+      barLabel: '等待開始的任務規劃',
+      title: '這個任務正在等依賴的任務完成',
+      titleReady: '上游任務已完成，這個任務尚未啟動',
+      titleFailed: '這個任務的自動啟動失敗了',
+      waitsFor: (titles: string[]) => `等待：${titles.map((x) => `「${x}」`).join('、')}`,
+      preview: '查看預定的第一則訊息',
+      startNow: '現在依原規劃開始',
+      retryStart: '重試啟動',
+      discard: '捨棄原規劃',
+      confirmOverwrite: '這個任務還有預定的第一則訊息尚未送出。送出你自己的訊息會捨棄原本的規劃指令，確定繼續嗎？',
+    },
     plan: {
       title: '首席成員的規劃',
       planning: '首席成員正在規劃這個專案需要哪些任務…',
@@ -1079,6 +1122,10 @@ export const zhTW = {
       again: '重新規劃',
       adjust: '想怎麼調整？（選填）',
       dismiss: '不用了',
+      assumptions: '這次規劃的假設',
+      openQuestions: '建議先釐清的問題',
+      clarify: '改與首席成員對話釐清',
+      clarifyHint: '帶著目前目標與待釐清問題開一個唯讀對話，討論定案後再重新規劃。',
       keep: (title: string) => `開始「${title}」`,
       edit: (title: string) => `編輯「${title}」`,
       titleLabel: '標題',
@@ -1092,6 +1139,59 @@ export const zhTW = {
       saveAgain: '規劃剛剛更新了，這個任務沒有變。請再按一次儲存。',
       editLost: '你編輯時，規劃換成了新的、已經開始或被放下了，還沒儲存的修改沒有留下來。',
     },
+    discovery: {
+      tag: '需求釐清',
+      barLabel: '專案需求釐清',
+      barTitle: '需求釐清（唯讀）',
+      barHint: '和首席成員對齊範圍與細節後，整理成專案目標與規格，再規劃任務。',
+      barHintWithTasks: '隨時可補充或調整需求，更新專案目標與規格，並請首席成員檢視現有任務。',
+      finalize: '整理目標並規劃任務',
+      finalizeWithTasks: '更新目標並檢視任務',
+      dialogTitle: (name: string) => `整理「${name}」的目標與規格`,
+      synthesizing: '首席成員正在整理這段討論，產出更新後的專案目標與完整規格…',
+      synthesizeFailed: (reason: string) => `沒能自動整理：${reason}`,
+      retrySynthesize: '重新整理',
+      editManually: '改由我自己填寫',
+      summaryLabel: '整理摘要',
+      goalLabel: '更新後的專案目標',
+      goalHelp: '會取代目前的專案目標，每個任務在對話裡都會直接看到這段目標。',
+      briefLabel: '完整需求規格（選填）',
+      briefHelp: '會隨專案目標一起保存，讓任務規劃與後續所有任務都能讀到完整細節。',
+      briefChip: '需求規格',
+      briefViewAction: '檢視需求規格',
+      briefViewerTitle: (name: string) => `「${name}」的需求規格`,
+      briefDownload: '下載檔案',
+      briefViewMode: '需求規格顯示方式',
+      briefPreview: '預覽',
+      briefEdit: '編輯',
+      briefRemove: '移除規格',
+      briefUndoRemove: '復原',
+      briefWrite: '自行撰寫規格',
+      briefEmpty: '目前不附加需求規格（僅儲存上方的專案目標）。',
+      briefEditHint: '直接用一般文字修改或補充即可，不需要懂特殊排版語法；改完可切回「預覽」確認畫面。',
+      briefFormatLabel: '文字排版工具',
+      briefFormat: {
+        heading: '小標題',
+        bold: '粗體',
+        bullet: '項目符號',
+        numbered: '編號清單',
+        headingPlaceholder: '區段標題',
+        boldPlaceholder: '重點文字',
+        bulletPlaceholder: '項目內容',
+        numberedPlaceholder: '步驟內容',
+      },
+      planAfter: '儲存後立刻請首席成員規劃任務',
+      reviewAfter: '儲存後請首席成員檢視並調整現有任務',
+      saveAndPlan: '儲存並規劃任務',
+      saveAndReview: '儲存並檢視調整',
+      saveOnly: '儲存目標與規格',
+      saving: '儲存中…',
+      saveFailed: (reason: string) => `沒能儲存：${reason}`,
+      planFailed: (reason: string) => `目標與規格已儲存，但沒能開始規劃任務：${reason}`,
+      reviewFailed: (reason: string) => `目標與規格已儲存，但沒能啟動專案調整檢視：${reason}`,
+      goalTooLong: (max: number) => `專案目標請控制在 ${max.toLocaleString()} 字以內。`,
+      briefTooLong: (max: number) => `完整需求規格請控制在 ${max.toLocaleString()} 字以內。`,
+    },
     adjustments: {
       toggle: '調整任務',
       count: (n: number) => `${n} 項調整建議`,
@@ -1099,7 +1199,7 @@ export const zhTW = {
       needsRetry: '第一則訊息待重送',
       state: { planning: '調整任務中…', applying: '套用變更中…', failed: '調整失敗' },
       title: '專案調整建議',
-      help: '任務回報進度時，首席成員可能會建議新增任務、調整分工，或重開已完成的卡片。你可以逐項決定要不要套用。',
+      help: '任務回報進度或全體閒置仍有未完成卡片時，首席成員可能會建議新增任務、調整分工、重開已完成的卡片、傳訊請某個任務繼續推進，或同步調整專案目標與需求規格，避免與任務內容矛盾。你可以逐項決定要不要套用。',
       ask: '請首席成員調整任務',
       again: '重新調整任務',
       context: '有什麼改變，或哪裡卡住了？（選填）',
@@ -1107,10 +1207,24 @@ export const zhTW = {
       applying: '正在套用你選的變更…',
       none: '首席成員這次沒有提出調整建議。',
       choose: '選擇你想採用的建議，再按「套用」確認。其餘建議會略過。',
-      action: { add: '開啟新任務', purpose: '調整任務分工', reopen: '將卡片移回進行中' },
+      selectAll: '全選',
+      deselectAll: '取消全選',
+      action: {
+        add: '開啟新任務',
+        purpose: '調整任務分工',
+        reopen: '將卡片移回進行中',
+        message: '傳訊推進任務',
+        goal: '調整專案目標',
+        brief: '調整需求規格',
+      },
       reason: '建議原因',
       previous: '目前分工',
       purpose: '建議分工',
+      previousGoal: '目前目標',
+      goal: '建議目標',
+      previousBrief: '目前需求規格',
+      brief: '建議需求規格',
+      message: '建議傳送的訊息',
       apply: (count: number) => `套用 ${count} 項變更`,
       applied: (count: number) => `已套用 ${count} 項變更。`,
       discard: '略過建議',
@@ -1121,6 +1235,22 @@ export const zhTW = {
       review: '檢視建議',
       pendingSummary: (count: number) => `首席成員提出 ${count} 項調整建議，等你決定是否套用。`,
       pendingItem: (action: string, title: string) => `${action}「${title}」`,
+      edit: (title: string) => `編輯「${title}」`,
+      editGoal: '編輯建議的專案目標',
+      editBrief: '編輯建議的需求規格',
+      titleLabel: '標題',
+      purposeLabel: '建議分工',
+      messageLabel: '建議傳送的訊息',
+      goalLabel: '建議的專案目標',
+      briefLabel: '建議的需求規格',
+      titleInPlan: (title: string) => `這次調整建議裡已經有另一個新任務叫「${title}」。請換一個標題。`,
+      titleInProject: (title: string) => `專案中已經有「${title}」。請換一個標題。`,
+      renameMentions: (count: number, oldTitle: string) => `其他 ${count} 項建議的內容提到「${oldTitle}」，一併改成新標題`,
+      mentionTooLong: (title: string) => `把新標題寫進「${title}」會讓它的內容超過長度上限。請取消上面的勾選，或先縮短「${title}」的內容。`,
+      finishEditing: '儲存或取消正在編輯的建議後，才能套用。',
+      updatedWhileEditing: '這項建議在你編輯時有了新的內容：你沒改的欄位已換成新的，你改過的保留你寫的。',
+      saveAgain: '調整建議剛剛更新了，這項建議沒有變。請再按一次儲存。',
+      editLost: '你編輯時，調整建議換成了新的、已經套用或被略過了，還沒儲存的修改沒有留下來。',
     },
     goalPlaceholder: '例如：整理資料夾裡的會議紀錄，每週五 17:00 產出一頁決議摘要並寄給團隊',
     makeFailed: (message: string) => `無法轉成專案：${message}`,
@@ -1174,7 +1304,7 @@ export const zhTW = {
       help: '線是任務之間的往來與依賴。點選任務，看它的詳情。',
       noLinks: '任務之間還沒有往來或依賴。任務指名傳訊息給另一個任務、替它新增卡片、從它分支出來，或設定了依賴的任務後，關聯會畫在這裡。',
       unlinked: '還沒有往來的任務',
-      pick: '點選一個任務，在這裡看它的詳情和可以做的事。',
+      detailsTitle: '任務詳情',
       dependsOn: '它依賴',
       neededBy: '依賴它的',
       sends: '它傳給',
@@ -1216,11 +1346,15 @@ export const zhTW = {
     handBackReason: {
       'task-wakes': '交還給你：其他任務已連續自動觸發多次，為避免無限循環先暫停。',
       'task-permission': '交還給你：權限較低的任務傳來訊息，需你確認後才處理。',
+      'task-reply-cycle': '交還給你：要求回覆的訊息會與等待中的任務形成循環等待，先暫停等你介入。',
       relay: '交還給你：接力已達交棒上限，先暫停等你確認。',
       'job-wakes': '交還給你：背景工作連續自動觸發多次，先暫停等你確認。',
       checks: '交還給你：團隊檢查自動修正多次仍未通過，等你決定修正或略過。',
       'task-review': '完成了，等你審核：看過結果沒問題，就確認往下進行。',
+      'task-unshared': '交還給你：有尚未分享到專案資料夾的修改，已先暫停啟動依賴它的後續任務，請先分享到專案。',
       budget: '交還給你：已達軟預算上限，請到設定調高或移除上限後再繼續。',
+      health: '交還給你：自動任務連續失敗已暫停，請檢查錯誤後重新開啟排程。',
+      idle: '交還給你：自動任務久未互動已自動休眠，重新開啟排程即可恢復。',
     } as Record<HandBackReason, string>,
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
@@ -1612,7 +1746,7 @@ export const zhTW = {
       } as Record<ScheduleTrigger['source'], string>,
       account: '郵件帳號',
       noAccounts:
-        '還沒有郵件帳號：請先到「設定 → App 連線 → 郵件」新增一個（用應用程式專用密碼，或在瀏覽器裡登入 Microsoft 365、Outlook.com 或 Gmail）。',
+        '還沒有郵件帳號：請先到「設定 → 工具 → 郵件」新增一個（用應用程式專用密碼，或在瀏覽器裡登入 Microsoft 365、Outlook.com 或 Gmail）。',
       openSettings: '前往設定',
       folder: '資料夾',
       from: '寄件者包含（選填）',
@@ -1640,7 +1774,7 @@ export const zhTW = {
         job: '背景工作的結果',
       } as Record<Exclude<EventSource, 'webhook'>, string>,
       calendarAccount: '行事曆',
-      noCalendars: '還沒有行事曆：請先到「設定 → App 連線 → 行事曆」新增一個。',
+      noCalendars: '還沒有行事曆：請先到「設定 → 工具 → 行事曆」新增一個。',
       minutes: '開始前幾分鐘',
       title: '標題包含（選填）',
       titlePlaceholder: '例如：站會',
@@ -2020,7 +2154,7 @@ export const zhTW = {
     enabled: '從我的對話整理出可能感興趣的主題，主動提議探索',
     autoExplore: '不先問我，直接探索，完成後通知我',
     autoExploreHint:
-      '每則新提議會立刻開一個對話，由首席成員組隊回答，權限是「替我核准」：它可能修改檔案，但修改先留在自己的 worktree，你套用了才會進到資料夾；超出權限的動作先由首席成員審查，只有可能不安全的才問你。',
+      '每則新提議會立刻以無人值守模式開一個對話，由首席成員組隊回答：若資料夾允許修改，修改只會留在自己的 worktree，你套用了才會進到資料夾；超出權限的動作會自動拒絕，不會啟用「替我核准」。',
     outside: '也讀取我在 Harness Relay 以外，自己直接使用這些程式的對話',
     outsideHint:
       '只讀你在 Claude Code、Codex 等成員的程式裡自己打的字，不讀它們的回覆、執行的指令或檔案；看起來像金鑰、權杖或密碼的字會先遮掉。Harness Relay 自己執行的對話不讀，分不出是不是它執行的舊對話也不讀。讀這些地方：',
@@ -2533,6 +2667,19 @@ export const zhTW = {
     planningSchedule: (lead: string) => `首席成員（${lead}）正在為這個自動任務組隊…`,
     confirmHintSchedule: '確認後，自動任務每次執行時，這個團隊都會收到訊息；現在不會執行。',
     abortedSchedule: '團隊設計已中斷；在自動任務視窗按「請首席成員組隊」可以重新組隊。',
+    attachedTools: '按需自動掛載',
+    recommendedTitle: '建議搭配這個情境的工具',
+    recommendedHint: '勾選要套用的項目，確認團隊時會以「按需自動掛載」加入工具庫並給對應成員使用；不會自動升版，之後也能在設定修改或移除。',
+    recommendedHintAfter: '首席成員發現這些尚未套用的精選工具很適合這個任務，可以一鍵套用到工具庫供後續回合使用。',
+    recommendedHintApplied: '已將這些精選工具以按需模式加入工具庫並掛給對應成員；之後可在設定調整或移除。',
+    recommendedFor: (members: string) => `給 ${members}`,
+    recommendedNeedsSignIn: '套用後需在設定登入 OAuth',
+    recommendedNeedsConnection: '需先在設定 → 工具連線',
+    recommendedApplied: '已套用（按需）',
+    recommendedApplyNow: '套用（按需）',
+    recommendedApplying: '套用中…',
+    recommendedDismiss: '略過',
+    recommendedNeverSuggest: '不再推薦',
   },
 
   // Focus reading (重點閱讀): the chat read for its results, set in Settings → Members → Lead member (src/web/focus.ts).
@@ -2659,7 +2806,7 @@ export const zhTW = {
     protectedPaths: '受保護路徑',
     protectedPathsHint: '一行一條，寫法同 .gitignore，例如 .env、*.pem、secrets/、config/prod.yml。被 git 忽略的檔案也會檢查。',
     protectedPathsBefore:
-      'Claude Code、Codex、Cursor、Copilot、Antigravity 和開源成員也會在寫入前就拒絕，各自擋得到的範圍不同（見使用說明）；Grok 和 Muse Code 則在團隊回答後才會找到。',
+      'Claude Code、Codex、Copilot、Antigravity 和開源成員也會在寫入前就拒絕，各自擋得到的範圍不同（見使用說明）；Grok 和 Muse Code 則在團隊回答後才會找到。',
     commitPattern: 'commit 格式（正規表示式）',
     commitPatternHint: '團隊每個 commit 的標題都要符合。只在圓桌和接力模式檢查。',
     conventional: '填入 Conventional Commits',
@@ -2912,7 +3059,7 @@ export const zhTW = {
     tools: {
       title: '成員怎麼使用 Harness Relay 的工具',
       summary: 'CodeAct 寫程式呼叫工具與 RLM 分段閱讀長文字',
-      hint: '一次只能開一種。它們只改變成員使用 Harness Relay 自己工具（瀏覽器、郵件、行事曆、文件⋯⋯）的方式：成員要先在「設定 → App 連線」拿到這些工具才用得到。改了以後，從成員的下一個回合開始生效。',
+      hint: '一次只能開一種。它們只改變成員使用 Harness Relay 自己工具（瀏覽器、郵件、行事曆、文件⋯⋯）的方式：成員要先在「設定 → 工具」拿到這些工具才用得到。改了以後，從成員的下一個回合開始生效。',
       docsLabel: '閱讀實驗室工具說明文件',
       docsUrl: 'https://harnessrelay.app/zh-TW/docs/tools/#labs-tools',
     },
@@ -3050,8 +3197,9 @@ export const zhTW = {
 
     dialogTitle: '使用語音輸入',
     intro: '說話會在這台電腦上由 whisper.cpp 轉成文字，錄音不會上傳到網路。第一次使用要先下載：',
-    engineHomebrew: '語音辨識引擎 whisper.cpp：用 Homebrew 安裝（brew install whisper-cpp），支援 Metal GPU 加速',
+    engineHomebrew: '語音辨識引擎 whisper.cpp：用 Homebrew 安裝（brew install whisper-cpp）',
     engineDownload: (size: string) => `語音辨識引擎 whisper.cpp：從 GitHub 下載官方版本（${size}，用 CPU 執行）`,
+    engineDownloadMetal: (size: string) => `語音辨識引擎 whisper.cpp：從 GitHub 下載 macOS 預編譯版本（${size}，支援 Metal GPU 加速）`,
     engineReady: (path: string) => `語音辨識引擎：已安裝（${path}）`,
     modelLabel: '辨識模型（之後可以在設定更換）',
     storage: (dir: string) => `存放位置：${dir}`,
@@ -3104,6 +3252,8 @@ export const zhTW = {
     accel: { metal: 'Metal GPU 加速', cpu: 'CPU', unknown: '' } as Record<VoiceEngineInfo['accel'], string>,
     engineMissingHomebrew: '尚未安裝；安裝時會執行 brew install whisper-cpp。',
     engineMissingDownload: (size: string) => `尚未安裝；安裝時會從 GitHub 下載 whisper.cpp 官方版本（${size}）。`,
+    engineMissingDownloadMetal: (size: string) =>
+      `尚未安裝；安裝時會從 GitHub 下載 macOS 預編譯版 whisper.cpp（${size}，支援 Metal GPU 加速）。`,
     server: { stopped: '未執行（第一次使用時啟動，閒置 10 分鐘後停止）', starting: '啟動中、載入模型…', running: '執行中' },
     models: '模型',
     modelsHint: '模型越大越準，但越慢、越佔空間。沒有 GPU 的電腦建議用 Small。',
@@ -3274,7 +3424,17 @@ export const zhTW = {
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
       handback: (_agent?: string, reason?: HandBackReason): string =>
-        reason === 'task-review' ? '任務完成了，等你審核' : reason === 'budget' ? '已達預算上限，交還給你' : '團隊到了上限，交還給你',
+        reason === 'task-review'
+          ? '任務完成了，等你審核'
+          : reason === 'task-unshared'
+            ? '任務有尚未分享的修改，已先暫停啟動後續任務'
+            : reason === 'budget'
+              ? '已達預算上限，交還給你'
+              : reason === 'health'
+                ? '自動任務連續失敗已暫停，交還給你'
+                : reason === 'idle'
+                  ? '自動任務久未互動已休眠，交還給你'
+                  : '團隊到了上限，交還給你',
       adjustments: (_agent?: string) => '首席成員建議調整任務',
       auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     },
@@ -3302,7 +3462,7 @@ export const zhTW = {
   homeScreen: {
     title: '在其他裝置打開',
     installHeading: '加入主畫面',
-    platform: '選擇手機系統',
+    platform: '選擇裝置系統',
     ios: {
       menu: '在 Safari 點「分享」',
       menuHint: '用 Safari 打開已配對的 Harness Relay，點方框向上箭頭。若網址列旁只有選單，先點選單，再選「分享」。',
@@ -3313,40 +3473,40 @@ export const zhTW = {
       launch: '從主畫面開啟',
       launchHint: '回到主畫面，點三個彩色圓點的 Harness Relay 圖示。若出現登入畫面，從電腦取得新的登入碼。',
       notify:
-        '要收鎖屏通知，請用 iOS 16.4 以上，從主畫面圖示打開 Harness Relay。在「設定 → 通知」開啟「顯示系統通知」，點「允許」，再按「傳送測試通知」。',
+        '要收鎖屏通知，請用 iOS / iPadOS 16.4 以上，從主畫面圖示打開 Harness Relay。在「設定 → 通知」開啟「顯示系統通知」，點「允許」，再按「傳送測試通知」。',
     },
     android: {
       menu: '打開 Chrome 選單',
       menuHint: '用 Chrome 打開已配對的 Harness Relay，點網址列右側的直排三點。',
       action: '安裝並建立捷徑',
-      install: '安裝到手機',
+      install: '安裝到裝置',
       installHint: '選「安裝並建立捷徑」，再點「安裝」。部分版本的選項叫「加到主畫面」或「安裝應用程式」。',
       confirm: '安裝',
       launch: '從圖示開啟',
       launchHint: '回到主畫面或應用程式清單，點三個彩色圓點的 Harness Relay 圖示。',
       notify:
-        '要收通知，在手機的 Harness Relay「設定 → 通知」開啟「顯示系統通知」，允許 Chrome 或網頁 App 傳送通知，再按「傳送測試通知」。',
+        '要收通知，在該裝置的 Harness Relay「設定 → 通知」開啟「顯示系統通知」，允許 Chrome 或網頁 App 傳送通知，再按「傳送測試通知」。',
     },
-    notifications: '手機通知',
-    openNotifications: '開啟這台手機的通知設定',
+    notifications: '裝置通知',
+    openNotifications: '開啟這台裝置的通知設定',
   },
   browsers: {
-    phoneTitle: { unpaired: '在其他裝置打開', paired: '手機已配對', online: '手機已連線', unknown: '手機連線' },
+    phoneTitle: { unpaired: '在其他裝置打開', paired: '裝置已配對', online: '裝置已連線', unknown: '裝置連線' },
     phoneDetail: {
-      unpaired: '掃碼就能用手機連回這台電腦，繼續對話。',
-      paired: '在手機上開啟 Harness Relay 即可重新連線。',
-      online: '手機正在開啟 Harness Relay。',
-      unknown: '開啟手機配對設定。',
+      unpaired: '掃碼或輸入代碼就能從其他裝置連回這台電腦，繼續對話。',
+      paired: '在其他裝置上開啟 Harness Relay 即可重新連線。',
+      online: '其他裝置正在開啟 Harness Relay。',
+      unknown: '開啟其他裝置配對設定。',
     },
     localLink: '在這台電腦上使用的連結',
     expired: '登入碼已過期，請按「讓另一個裝置登入」取得新碼。',
-    install: '手機還沒安裝 Tailscale？',
-    setup: '用手機相機掃描下載碼，或在這台電腦開啟下載頁。兩端安裝後登入同一個 Tailscale 帳號，並在手機允許 VPN 連線。',
+    install: '其他裝置還沒安裝 Tailscale？',
+    setup: '用相機掃描下載碼，或在這台電腦開啟下載頁。兩端安裝後登入同一個 Tailscale 帳號，並在該裝置允許 VPN 連線。',
     download: '開啟 Tailscale 官方下載頁',
-    ready: '手機連上 Tailscale 後，按下方按鈕產生一次性登入碼。',
+    ready: '另一台裝置連上 Tailscale 後，按下方按鈕產生一次性登入碼。',
     scan: '掃描此碼登入 Harness Relay',
     local:
-      '要顯示手機登入 QR code，請在桌面 App 選「分享到手機」，使用 npm start 時，請確認已啟用 Tailscale Serve，並將分享名稱加入 RELAY_ALLOWED_HOSTS。也可以在手機上的登入頁手動輸入下方代碼。',
+      '要顯示登入 QR code，請在桌面 App 選「分享到手機（Tailscale）…」，使用 npm start 時，請確認已啟用 Tailscale Serve，並將分享名稱加入 RELAY_ALLOWED_HOSTS。也可以在其他裝置的登入頁手動輸入下方代碼。',
     title: '已登入的瀏覽器',
     hint: '能操作 Harness Relay 的瀏覽器，最近使用的在前。不再使用的請登出。',
     current: '這個瀏覽器',
@@ -3355,7 +3515,7 @@ export const zhTW = {
     confirmCurrent: '要登出這個瀏覽器嗎？之後需要新的代碼才能再登入。',
     confirm: (label: string) => `要登出「${label}」嗎？`,
     add: '讓另一個裝置登入',
-    codeHint: (until: string) => `用手機掃描登入碼，或在手機登入頁輸入下方代碼。代碼可用一次，有效至 ${until}。`,
+    codeHint: (until: string) => `掃描登入碼，或在其他裝置的登入頁輸入下方代碼。代碼可用一次，有效至 ${until}。`,
     link: '連結：',
   },
 
@@ -3495,7 +3655,7 @@ export const zhTW = {
     },
     /** Text on the shared page itself. */
     page: {
-      tagline: '讓真正的 Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
+      tagline: '讓真正的 Claude Code、Codex、Grok、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
       note: (date: string) => `分享於 ${date}`,
       /** The bar at the top of a shared page: the day it was shared, and that it is a copy. */
       sharedOn: (date: string) => `分享於 ${date}`,
@@ -3768,6 +3928,7 @@ export const zhTW = {
     disconnectVault: (path: string) => `解除連結 ${path}`,
     vaultHint: '請選擇你在 Obsidian 使用的資料夾。Relay 會逐一檢查裡面是否有 .obsidian 資料夾。',
     details: {
+      recommended: '依工作情境一鍵套用精選離線技能、官方 HTTPS MCP 與內建工具，預設按需掛載且不自動升版。',
       mail: '連結 Gmail、Outlook 或其他信箱。',
       calendar: '連結 Apple 行事曆（iCloud）、Google Calendar、Outlook 或其他 CalDAV 行事曆。',
       browser: '在聊天中開啟網頁、閱讀內容或擷取畫面。',
@@ -3842,7 +4003,834 @@ export const zhTW = {
     givenTo: '預設提供給',
     allMembers: '所有成員',
     offByDefault: '預設不提供（只給在團隊設定裡勾選的成員）',
+    onDemand: '按情境自動掛載（省 token，由首席成員按需提供）',
+    onDemandLabel: '按情境自動掛載（預設不開啟，由首席成員於適合的任務掛給對應成員）',
     onlyFor: (names: string) => `只給 ${names}`,
+    recommendedShortcut: '想依情境快速套用精選技能與官方 MCP？',
+    recommendedShortcutLink: '前往「推薦情境工具包」',
+    skillPreview: {
+      viewMode: '技能預覽模式',
+      formatted: '排版檢視',
+      raw: '原始 SKILL.md',
+      edit: '編輯',
+      editorLabel: 'SKILL.md 內容',
+      customized: '本機已自訂',
+      applyToEdit: '套用此技能後即可直接在此編輯。',
+      unsaved: '有未儲存的修改',
+      saved: '已儲存',
+      saving: '儲存中…',
+      discard: '放棄修改',
+      resetDefault: '還原為預設',
+      resetConfirmPrompt: '確定以內建離線預設內容取代目前的修改？',
+      resetConfirmAction: '確認還原',
+      resetting: '還原中…',
+      resetDone: '已還原為內建預設',
+      scriptTab: '沙盒驗證腳本',
+      scriptGuard: '零外部相依 Node.js 24 離線腳本・無網路存取・僅在雜湊鎖定（SHA-256）有效且由你主動點擊時，於 Harness Relay 沙盒中執行。',
+      scriptDocsLabel: '什麼是固定指令？',
+      scriptDocsUrl: 'https://harnessrelay.app/zh-TW/docs/permissions/#secrets',
+      scriptFolderLabel: '目標工作資料夾',
+      scriptFolderPlaceholder: '/path/to/your/workspace',
+      scriptAddedBadge: '已加入固定指令',
+      scriptNotAddedBadge: '尚未加入',
+      saveFixedCommand: '加入固定指令',
+      savingFixedCommand: '儲存中…',
+      removeFixedCommand: '移除固定指令',
+      removingFixedCommand: '移除中…',
+      savedFixedCommand: (name: string) =>
+        `已將「${name}」加入此資料夾的固定指令並鎖定程式碼指紋（日後檔案若有異動會暫停執行，直到你核對差異並重新核准；可在「設定 → 進階 → 密鑰與指令」管理）。`,
+      removedFixedCommand: (name: string) => `已從此資料夾移除固定指令「${name}」。`,
+      formatProblems: {
+        empty: 'SKILL.md 內容不能為空。',
+        frontmatter: 'SKILL.md 開頭必須包含以 --- 包住的 YAML frontmatter 區塊。',
+        name: 'Frontmatter 必須包含非空的 name: 欄位。',
+        nameFormat: 'Frontmatter 的 name: 只能包含英數字、點、連字號與底線（最多 100 字元）。',
+        description: 'Frontmatter 必須包含非空的 description: 欄位，讓成員知道何時應觸發此技能。',
+        body: 'Frontmatter 結尾的 --- 下方必須包含技能操作說明內容。',
+      },
+    },
+    recommendations: {
+      title: '推薦情境工具包',
+      hint: '依照不同工作情境挑選精選技能、官方 HTTPS MCP 與內建應用程式，一鍵套用進工具庫；預設採「按需自動掛載」省下無關對話的 token。所有技能皆隨 App 離線打包且不自動升版，你也能隨時停用、編輯或像平常一樣手動客製化自己的工具。',
+      safetyNote:
+        '安全原則：只收錄純 Markdown 離線技能（可選無網路 SHA-256 鎖定腳本）、官方第一方 HTTPS MCP、官方本機 CLI（絕不自動安裝；一鍵安裝隔離於專用資料夾且不改動系統 PATH）與內建沙盒工具；套用後不自動升版、不覆蓋你編輯過的技能檔案。',
+      appliedCount: (applied: number, total: number, clisInstalled = 0, clisTotal = 0) =>
+        clisTotal > 0 ? `${applied}/${total} 已套用 · ${clisInstalled}/${clisTotal} CLI 已安裝` : `${applied}/${total} 已套用`,
+      kitPickerLabel: '選擇工作情境',
+      summaryMeta: (kits: number, applied: number) => (applied ? `${kits} 組情境・已套用 ${applied} 項` : `${kits} 組情境`),
+      applyKitOnDemand: '一鍵套用此情境（按需）',
+      switchKitOnDemand: '全部設為按需',
+      applyKitAlways: '全部設為常駐',
+      removeKitAll: '一鍵取消套用',
+      applying: '套用中…',
+      removing: '取消中…',
+      removedSummary: (count: number) => `已取消套用 ${count} 項`,
+      kitAllReady: '此情境可直接套用的項目皆已啟用',
+      suggestPrompt: '找不到你要的工具或工作情境？',
+      suggestButton: '建議工具或情境',
+      creationPrompt: {
+        text: '開始前可先套用對應工作情境的精選技能與官方工具包，讓團隊更上手。',
+        action: '挑選情境工具包',
+        dismiss: '隱藏情境工具包提示',
+      },
+      onboarding: {
+        memberNextHint: '成員已就緒。下一步可先依你的工作情境套用工具包，再開始第一個問題。',
+        memberNextAction: '下一步：挑選情境工具包',
+        memberSkipAsk: '先直接試問一題',
+        kitsHint: '依你的工作情境挑一組工具包（預設按需載入，不影響無關對話），套用後即可開始第一個問題。',
+        kitsAppliedHint: (count: number) => `已套用 ${count} 項工具！現在就能帶著這套工具開始提問。`,
+        startAsking: '開始提問',
+        skipAsking: '略過，直接提問',
+      },
+      kind: {
+        skill: '技能',
+        mcp: 'MCP',
+        relay: '內建工具',
+        cli: '官方 CLI',
+      },
+      scriptBadge: '附沙盒腳本',
+      cliManagedBadge: '由 Harness Relay 安裝',
+      cliInstalledNotice: (name: string, version: string) => `已將 ${name} ${version} 安裝至 Harness Relay 專用資料夾（不改動系統 PATH）。`,
+      cliRemovedNotice: (name: string) => `已移除 Harness Relay 專用資料夾中的 ${name}。`,
+      trust: {
+        offlineSkill: '離線技能・Harness Relay 原創・不自動升版',
+        offlineSkillAdapted: (repo: string, license: string) => `離線技能・改編自 ${repo} (${license})・不自動升版`,
+        readOnlyHttps: (by: string) => `${by} 官方唯讀 HTTPS`,
+        oauthHttps: (by: string) => `${by} 官方 OAuth HTTPS`,
+        localTool: '本機內建沙盒工具',
+        officialCliSandboxOk: (by: string) => `${by} 官方 CLI・可於沙盒離線執行・絕不自動安裝`,
+        officialCliDevice: (by: string) => `${by} 官方 CLI・需透過固定指令或完全存取（存取本機裝置／Daemon）・絕不自動安裝`,
+      },
+      status: {
+        'not-applied': '尚未套用',
+        'on-demand': '按需自動掛載',
+        always: '常駐啟用',
+        'needs-signin': '需完成登入',
+        'needs-connection': '需先連線',
+        installed: '已安裝',
+        'not-installed': '尚未安裝',
+        disabled: '已停用推薦',
+      },
+      actions: {
+        preview: '預覽',
+        applyOnDemand: '套用（按需）',
+        applyAlways: '設為常駐',
+        switchToAlways: '改為常駐',
+        switchToOnDemand: '改為按需',
+        remove: '移出工具庫',
+        disable: '停用推薦',
+        reEnable: '恢復推薦',
+        connectInApps: '前往連線',
+        signIn: '立即登入',
+        officialDocs: '官方安裝指南',
+        installCommand: '參考安裝指令：',
+        installCli: '一鍵安裝',
+        installingCli: '安裝中…',
+        removeCli: '移除',
+        removingCli: '移除中…',
+      },
+      resultSummary: (applied: number, needsSignIn: number, needsConnection: number) => {
+        const parts: string[] = [];
+        if (applied) parts.push(`已套用 ${applied} 項`);
+        if (needsSignIn) parts.push(`${needsSignIn} 項待登入 OAuth`);
+        if (needsConnection) parts.push(`${needsConnection} 項需先於下方連線`);
+        return parts.join('；');
+      },
+      kits: {
+        engineering: {
+          name: '軟體開發與發佈',
+          summary: '根因除錯、程式碼審查、完成前驗證、任務拆解、告警排查與多語本地化，搭配最新套件文件與錯誤追蹤。',
+        },
+        'product-design': {
+          name: '產品規格與原型設計',
+          summary: '從客戶訪談整理 PRD、UX 設計評論、無障礙審計、簡報故事線與即時互動原型，搭配規格與文件工具。',
+        },
+        'marketing-research': {
+          name: '行銷、文案與影音內容',
+          summary: '直接讀競品定價頁與定位、撰寫並精修轉換文案，同時規劃短影音／發佈片分鏡腳本與剪輯切點清單。',
+        },
+        'deep-research': {
+          name: '深度研究與學習',
+          summary: '多來源文獻交叉比對、決策與簡報大綱、費曼學習法拆解與測驗，並串連筆記庫與研究卡片。',
+        },
+        'data-analytics': {
+          name: '資料工程、分析與 AI 建模',
+          summary:
+            '設計冪等 ELT／dbt 資料管線、探索資料品質、撰寫與稽核唯讀 SQL、拆解指標波動與 A/B 實驗，並規劃無洩漏 ML 建模與 LLM 評測基準。',
+        },
+        'finance-legal': {
+          name: '財務對帳與法務審閱',
+          summary: '逐筆核對帳務差異、依 playbook 標註合約紅線與風險等級，離線即可運作。',
+        },
+        'investing-research': {
+          name: '投資與市場研究',
+          summary: '拆解財報／法說會與三表現金流品質，撰寫含反方空頭論點與推翻條件的投資備忘錄（僅供研究，非投資建議）。',
+        },
+        'client-ops': {
+          name: '客戶溝通與營運',
+          summary: '會前簡報、會後跟進、客服工單分流、每日／每週工作晨報與帳款追蹤，外發訊息一律經 Outbox 確認。',
+        },
+        'hr-recruiting': {
+          name: '招募與人資',
+          summary: '撰寫職缺說明與結構化面試評分表、規劃 30-60-90 天新人報到計畫，以及以事證為本的績效回顧。',
+        },
+        'game-dev': {
+          name: '遊戲開發與 3D 建模',
+          summary:
+            '撰寫與程式碼同步的 GDD、排查幀率與繪製效能瓶頸、跨引擎 Shader 開發、3D 拓撲／UV／PBR 烘焙與 glTF／FBX 匯出驗收，並串接官方 3D 建模工具。',
+        },
+        'hardware-design': {
+          name: '硬體設計與嵌入式系統',
+          summary:
+            '審查 KiCad 電路圖與 PCB 佈局、檢核 BOM／Gerber 投板檔案、規劃 ESP32／STM32／nRF 韌體帶板，以及驗證 Verilog／FPGA 數位電路。',
+        },
+        cybersecurity: {
+          name: '資安防護與應用安全',
+          summary:
+            '執行 STRIDE 威脅建模、OWASP／ASVS 程式碼安全稽核、LLM 與 AI 代理安全審查、供應鏈與機密憑證健檢、滲透測試與 SARIF 弱點分類修補、NIST 資安事件應變、雲端／容器強化與 SOC 2／ISO 27001 稽核整備——嚴格限於防禦與已授權範圍。',
+        },
+      },
+      items: {
+        'skill:root-cause-debug': {
+          name: '系統化根因除錯（root-cause-debug）',
+          description: '四階段除錯鐵律：先重現並追蹤根因再動手修補，以先失敗後通過的測試驗證。',
+        },
+        'skill:code-review': {
+          name: '結構化程式碼審查（code-review）',
+          description: '依嚴重度審查 PR 與 diff 的正確性、資安與可維護性，附確切檔案位置與具體修改建議。',
+        },
+        'skill:verification-before-completion': {
+          name: '完成前實測驗證（verification-before-completion）',
+          description: '宣稱修正完成或測試通過前，強制在最後一次修改後重新執行驗證指令並附實測輸出。',
+        },
+        'skill:task-breakdown': {
+          name: '任務拆解與實作計畫（task-breakdown）',
+          description: '將複雜需求、重構或遷移拆成有明確檔案路徑、介面交接與驗收條件的子任務。',
+        },
+        'skill:incident-triage': {
+          name: '告警事件排查與事後檢討（incident-triage）',
+          description: 'SEV1–SEV4 分級、按證據排序的根因假設、狀態更新與無指責 5-Whys 事後檢討。',
+        },
+        'skill:i18n-back-translate': {
+          name: '多語本地化與盲測回譯（i18n-back-translate）',
+          description: '保留佔位符、ICU 複數與 RTL／語氣規範，並以完全隔離的盲測回譯驗證語意。',
+        },
+        'skill:interview-to-prd': {
+          name: '用戶研究綜述與 PRD（interview-to-prd）',
+          description: '從訪談提煉原話引述與痛點，產出 MoSCoW 分級 PRD、驗收條件與反方假設挑戰。',
+        },
+        'skill:design-critique': {
+          name: 'UX 與視覺設計評論（design-critique）',
+          description: '針對截圖、原型與操作流程檢視視覺層次、易用性與邊界狀態，提出依優先級排序的改進建議。',
+        },
+        'skill:frontend-prototype': {
+          name: '前端視覺設計與互動原型（frontend-prototype）',
+          description: '建立明確視覺方向、排版層次與響應式 HTML 原型，擺脫制式 AI 樣板感。',
+        },
+        'skill:accessibility-review': {
+          name: 'WCAG 2.1 AA 無障礙審查（accessibility-review）',
+          description: '依 POUR 原則全面檢查對比度、鍵盤導覽、焦點樣式、觸控尺寸與螢幕閱讀器語意。',
+        },
+        'skill:competitor-teardown': {
+          name: '競品定位簡報與拆解（competitor-teardown）',
+          description: '整理附來源日期的定價、功能與訊息比較矩陣，嚴格區分觀察事實與策略推論。',
+        },
+        'skill:copywriting': {
+          name: '發佈與轉換文案撰寫（copywriting）',
+          description: '套用三問門檻、競品替換測試與反 AI 腔規範，寫出有證據支撐的標語與發佈文案。',
+        },
+        'skill:copy-editing': {
+          name: '七輪精修潤稿（copy-editing）',
+          description: '依清晰度、語氣、讀者利益、證據、具體性、張力與零風險 CTA 七步驟精修並適配各管道文案。',
+        },
+        'skill:evidence-synthesis': {
+          name: '多源主題文獻綜述（evidence-synthesis）',
+          description: '跨文獻依主題整理共識與分歧、標記一手／二手來源與證據強度，論點強制附出處。',
+        },
+        'skill:citation-method-audit': {
+          name: '引文與研究方法稽核（citation-method-audit）',
+          description: '唯讀反方審查：核對 DOI／引文／數據真偽，檢視樣本數、偏差與推論邊界條件。',
+        },
+        'skill:decision-brief': {
+          name: '一頁決策簡報（decision-brief）',
+          description: '將研究結論濃縮為方案比較矩陣、明確建議、風險防線與可逆的下一步行動。',
+        },
+        'skill:ledger-reconciliation': {
+          name: '雙邊帳務與月結對帳（ledger-reconciliation）',
+          description: '銀行與總帳雙邊調節至差額歸零，區分時間差／需調整／待查項並提供借貸分錄。',
+        },
+        'skill:variance-analysis': {
+          name: '財務差異與波動分析（variance-analysis）',
+          description: '預算與實際／跨期波動分析，拆解量價組合與人力驅動因素並產出瀑布橋接表。',
+        },
+        'skill:contract-redline': {
+          name: '合約條款手冊審閱與紅線（contract-redline）',
+          description: '依審查手冊逐條標出紅／黃／綠燈風險、三級談判優先順序與可直接替換的修訂條文。',
+        },
+        'skill:nda-triage': {
+          name: 'NDA 十點快速分流（nda-triage）',
+          description: '檢查例外條款、保密年限與隱藏競業／挖角／殘留／AI 訓練條款，快速分類紅／黃／綠燈。',
+        },
+        'skill:client-call-brief': {
+          name: '客戶會前簡報（client-call-brief）',
+          description: '彙整帳號現況、與會者背景、會議議程、預期反對意見與報價政策防線。',
+        },
+        'skill:meeting-followup': {
+          name: '會議紀要與會後跟進（meeting-followup）',
+          description: '將會議筆記或逐字稿整理為決議、負責人與到期日清單，並透過 Outbox 草擬客戶跟進信。',
+        },
+        'skill:payment-followup': {
+          name: '應收帳款追蹤（payment-followup）',
+          description: '先核對近期來信與付款變動避免誤催，依帳齡分級經 Outbox 草擬提醒，結清即停。',
+        },
+        'skill:ticket-triage-reply': {
+          name: '客服工單分流與回覆（ticket-triage-reply）',
+          description: '依 P1–P4 分級並查重與分派升級、透過 Outbox 草擬回覆，結案後沉澱為知識庫 FAQ 條目。',
+        },
+        'skill:daily-weekly-briefing': {
+          name: '每日／每週工作晨報（daily-weekly-briefing）',
+          description: '彙整郵件、行事曆與待辦產出一頁重點簡報、會議準備、阻塞風險與優先順序，適合搭配自動任務。',
+        },
+        'skill:video-script-storyboard': {
+          name: '影片腳本與分鏡表（video-script-storyboard）',
+          description: '設計前 3 秒吸睛 Hook 與帶時間碼的畫面／旁白／字幕分鏡表，對應 9:16 短影音與 16:9 發佈片。',
+        },
+        'skill:video-cut-review': {
+          name: '剪輯切點與字幕規格檢核（video-cut-review）',
+          description: '產出帶時間碼的粗剪清單（EDL）、靜默刪減、B-roll 提示，並檢查 16:9／9:16 字幕安全區與輸出規格。',
+        },
+        'skill:deck-outline': {
+          name: '簡報大綱與故事線（deck-outline）',
+          description: '以 SCQA／金字塔原理把研究或提案轉成逐頁結論標題、視覺版型建議、證據標註與講者備忘錄。',
+        },
+        'skill:study-feynman-coach': {
+          name: '費曼學習與知識消化（study-feynman-coach）',
+          description: '以白話類比與技術細節雙層拆解論文／書籍／程式碼，附主動回憶測驗與可存進筆記庫的原子卡片。',
+        },
+        'skill:data-exploration': {
+          name: '資料集探索與品質健檢（data-exploration）',
+          description: '分析前先檢查欄位結構、空值率、主鍵重複、時間覆蓋缺口與異常值，輸出清理優先順序報告。',
+        },
+        'skill:sql-query-audit': {
+          name: 'SQL 撰寫與安全審查（sql-query-audit）',
+          description: '以模組化 CTE 撰寫並審查唯讀 SQL，攔截 JOIN 膨脹重複計算、NULL／時區陷阱與分區篩選問題。',
+        },
+        'skill:metric-diagnosis': {
+          name: '指標異常診斷與統計檢定（metric-diagnosis）',
+          description: '先排除埋點與口徑變動，再拆維度歸因並檢驗 A/B 實驗樣本數、辛普森悖論與實務影響力。',
+        },
+        'skill:earnings-filing-breakdown': {
+          name: '財報與法說會拆解（earnings-filing-breakdown）',
+          description: '串聯三表與自由現金流品質、區分 GAAP 與一次性調整、追蹤指引與紅旗訊號（僅供研究參考）。',
+        },
+        'skill:investment-memo': {
+          name: '多空投資研究備忘錄（investment-memo）',
+          description: '整理核心論點、三情境估值敏感度、獨立反方空頭論點、關鍵催化劑與推翻假設條件（僅供研究參考）。',
+        },
+        'skill:interview-rubric': {
+          name: '職缺說明與結構化面試評分表（interview-rubric）',
+          description: '撰寫清晰 JD、對應核心能力的行為面試題、1–4 分行為評分規準與反偏差面試覆盤表。',
+        },
+        'skill:employee-onboarding': {
+          name: '30-60-90 天新人報到計畫（employee-onboarding）',
+          description: '規劃報到前準備、首日／首週任務與 30/60/90 天里程碑，附關鍵聯絡人與工具權限清單。',
+        },
+        'skill:performance-review': {
+          name: '事證導向績效回顧（performance-review）',
+          description: '支援自評、主管評核與校準簡報三模式，依 SBI 具體行為與成果撰寫並避開近因與暈輪偏差。',
+        },
+        'skill:game-design-doc': {
+          name: '遊戲設計文件（game-design-doc）',
+          description: '撰寫並維護與程式碼同步的一頁式 GDD、玩法規格、數值平衡參數表與設計決策紀錄。',
+        },
+        'skill:game-perf-profiling': {
+          name: '遊戲幀率與效能分析（game-perf-profiling）',
+          description: '以毫秒幀預算量測 Unity、Unreal、Godot 與 WebGL 的 CPU/GPU 瓶頸、Draw Call 與 GC 卡頓。',
+        },
+        'skill:shader-programming': {
+          name: '跨引擎 Shader 開發與審查（shader-programming）',
+          description: '撰寫與移植 GLSL／HLSL／WGSL 著色器，檢查座標空間、無分支數學、通道打包與行動端精度。',
+        },
+        'skill:3d-retopology-uv': {
+          name: '3D 拓撲重建與 UV 展開（3d-retopology-uv）',
+          description: '規劃四邊面佈線與關節變形迴圈、UV 接縫與排版、紋素密度（px/m）與 PBR 法線烘焙前檢查。',
+        },
+        'skill:3d-asset-export-qa': {
+          name: '3D 模型匯出與引擎驗收（3d-asset-export-qa）',
+          description: '驗證 Unity、Unreal、Godot、Roblox 與 WebGL 的 glTF/GLB、FBX 與 USD 匯出（軸向、比例、骨架、形變與回導檢查）。',
+        },
+        'skill:data-pipeline-modeling': {
+          name: '資料管線與倉儲建模（data-pipeline-modeling）',
+          description: '設計冪等 ELT/ETL 與 Bronze/Silver/Gold 倉儲模型（dbt/SQL），納入 Schema 契約、分區策略、回補安全與資料新鮮度檢核。',
+        },
+        'skill:ml-experiment-design': {
+          name: 'ML 與 AI 建模實驗設計（ml-experiment-design）',
+          description: '規劃無資料洩漏的訓練／驗證／測試切分、先做基線模型、特徵衛生、校準與切片誤差分析，以及可重現實驗追蹤。',
+        },
+        'skill:llm-eval-benchmark': {
+          name: 'LLM 與 Agent 評測基準（llm-eval-benchmark）',
+          description: '建立版本化黃金評測集、結合確定性檢查與分項評分規準、繪製品質／延遲／成本 Pareto 比較表與回歸門檻。',
+        },
+        'skill:pcb-schematic-layout-review': {
+          name: '電路圖與 PCB 佈局審查（pcb-schematic-layout-review）',
+          description: '審查 KiCad／EDA 電路圖與 PCB 電源迴路、去耦電容、RF 與機構禁區、高速差分走線及投板 DFM 規範。',
+        },
+        'skill:bom-gerber-fab-check': {
+          name: 'BOM 與 Gerber 投板前檢核（bom-gerber-fab-check）',
+          description: '投板前全面稽核 CSV BOM（料號 MPN、封裝、數量、重複位號、DNP）與 Gerber／Excellon 鑽孔製板檔案。',
+        },
+        'skill:embedded-firmware-bringup': {
+          name: '嵌入式韌體帶板與安全（embedded-firmware-bringup）',
+          description: '引導 ESP32／STM32／nRF／RP2040 帶板流程、I2C／SPI／UART／DMA 驅動、RTOS 與中斷安全、OTA 回退與硬體迴路驗證。',
+        },
+        'skill:rtl-fpga-verification': {
+          name: 'RTL 與 FPGA 數位驗證（rtl-fpga-verification）',
+          description: '審查可合成 Verilog／SystemVerilog 狀態機、跨時鐘域（CDC）同步、重置設計、時序約束與自動比對測試平台。',
+        },
+        'skill:threat-modeling': {
+          name: '威脅建模與攻擊面盤點（threat-modeling）',
+          description: '繪製信任邊界與資料流，盤點 STRIDE 與 AI 代理濫用情境，在動工前產出風險排序的防禦設計與驗證條件。',
+        },
+        'skill:appsec-audit': {
+          name: '應用程式安全與 OWASP 稽核（appsec-audit）',
+          description:
+            '白箱 OWASP／ASVS 資安審查，涵蓋存取控制、注入、SSRF、路徑／符號連結穿越、認證／OAuth 與加解密，附檔案行號與修補建議。',
+        },
+        'skill:supply-chain-secret-audit': {
+          name: '供應鏈、SBOM 與機密憑證稽核（supply-chain-secret-audit）',
+          description: '稽核鎖定檔、CVE 可達性、SBOM、CI 雜湊鎖定與憑證外洩（僅遮罩回報，並附可選離線資安健檢腳本）。',
+        },
+        'skill:security-incident-response': {
+          name: '資安事件應變與圍堵（security-incident-response）',
+          description: '依 NIST PICERL 流程保全證據、串聯 UTC IoC 時間軸、界定影響範圍、輪替憑證，外發通告一律經 Outbox 審核。',
+        },
+        'skill:cloud-iac-hardening': {
+          name: '雲端、容器與 IaC 安全強化（cloud-iac-hardening）',
+          description: '審查 Terraform／OpenTofu、Kubernetes、Dockerfile 與 IAM 權限，落實最小權限、非 root 容器、TLS 與機密隔離。',
+        },
+        'skill:llm-agent-security': {
+          name: 'LLM 與 AI 代理安全稽核（llm-agent-security）',
+          description: '依據 OWASP LLM／Agentic 風險稽核提示詞注入邊界、MCP 與工具最小權限、混淆代理人防護、RAG／記憶隔離與紅隊評測關卡。',
+        },
+        'skill:vuln-triage-remediation': {
+          name: '弱點、滲透測試與 SARIF 分類修補（vuln-triage-remediation）',
+          description: '去重 SARIF、滲透測試與漏洞回報，驗證可達性並依 CVSS 與影響範圍排序，產出最小修補與回歸測試並草擬安全公告。',
+        },
+        'skill:security-compliance-evidence': {
+          name: '資安合規、稽核整備與安全問卷（security-compliance-evidence）',
+          description: '依據實際程式碼與 IaC 證據對應 SOC 2、ISO 27001 與 NIST CSF 2.0 控制項，回覆客戶資安問卷並整理稽核缺口計畫。',
+        },
+        'mcp:context7': {
+          name: 'Context7 套件文件',
+          description: 'Upstash 官方唯讀 HTTPS MCP，免金鑰查詢最新函式庫與框架文件。',
+        },
+        'mcp:deepwiki': {
+          name: 'DeepWiki 專案文件',
+          description: 'Cognition 官方唯讀 HTTPS MCP，免金鑰查詢公開 GitHub 專案架構與文件。',
+        },
+        'mcp:huggingface': {
+          name: 'Hugging Face Hub（唯讀）',
+          description: 'Hugging Face 官方唯讀 HTTPS MCP，免金鑰查詢 AI 論文、模型、資料集與文件。',
+        },
+        'mcp:microsoft-learn': {
+          name: 'Microsoft Learn 官方文件（唯讀）',
+          description: 'Microsoft 官方唯讀 HTTPS MCP，免金鑰查詢 Azure、TypeScript、.NET 與開發文件。',
+        },
+        'mcp:coingecko': {
+          name: 'CoinGecko 市場行情（唯讀）',
+          description: 'CoinGecko 官方公開唯讀 HTTPS MCP，免金鑰查詢加密貨幣即時價格、市值與歷史行情（僅供研究參考）。',
+        },
+        'mcp:microchip': {
+          name: 'Microchip 晶片規格書（唯讀）',
+          description: 'Microchip 官方公開唯讀 HTTPS MCP，免金鑰查詢 MCU／MPU／類比晶片規格書、選型與應用筆記。',
+        },
+        'mcp:autodesk': {
+          name: 'Autodesk CAD 技術知識庫（唯讀）',
+          description: 'Autodesk 官方公開唯讀 HTTPS MCP，免金鑰查詢 Fusion、AutoCAD、Inventor 與機構 CAD 官方技術文件。',
+        },
+        'mcp:openalex': {
+          name: 'OpenAlex 學術文獻庫',
+          description: 'OpenAlex 官方 OAuth HTTPS MCP，檢索跨學科 2.5 億篇學術論文、DOI 與引用關係。',
+        },
+        'mcp:sentry': {
+          name: 'Sentry',
+          description: '官方 OAuth HTTPS MCP，檢視線上錯誤與堆疊追蹤（採 Sentry OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:linear': {
+          name: 'Linear',
+          description: '官方 OAuth HTTPS MCP，檢視與管理 Issue、專案與迭代（採 Linear OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:notion': {
+          name: 'Notion',
+          description: '官方 OAuth HTTPS MCP，存取工作區文件、規格與手冊（採 Notion OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:heptabase': {
+          name: 'Heptabase',
+          description: '官方 OAuth HTTPS MCP，搜尋與引用白板與研究卡片（需付費方案，採服務端 OAuth 權限）。',
+        },
+        'mcp:figma': {
+          name: 'Figma',
+          description: '官方 OAuth HTTPS MCP，檢視設計稿、元件規格、設計 Token 與 Dev Mode 標註（採 Figma OAuth 權限）。',
+        },
+        'mcp:vercel': {
+          name: 'Vercel',
+          description: '官方 OAuth HTTPS MCP，查看專案狀態、部署紀錄與建置 Log（採 Vercel OAuth 權限）。',
+        },
+        'mcp:datadog': {
+          name: 'Datadog',
+          description: '官方 OAuth HTTPS MCP，查詢線上日誌、監控指標、告警與事故排查（採 Datadog OAuth 權限）。',
+        },
+        'mcp:atlassian': {
+          name: 'Atlassian（Jira / Confluence）',
+          description: '官方 OAuth HTTPS MCP，查詢與管理 Jira 工單、Confluence 文件與 Bitbucket（權限範圍較廣且不經 Outbox）。',
+        },
+        'mcp:gitlab': {
+          name: 'GitLab',
+          description: '官方 OAuth HTTPS MCP，檢視 Merge Request、Issue 與 CI Pipeline 狀態（採 GitLab OAuth 權限）。',
+        },
+        'mcp:cloudflare': {
+          name: 'Cloudflare',
+          description: '官方 OAuth HTTPS MCP，檢視 Cloudflare 帳號資源、Workers 與官方文件（採 Cloudflare OAuth 權限）。',
+        },
+        'mcp:miro': {
+          name: 'Miro',
+          description: '官方 OAuth HTTPS MCP，讀取與整理產品探索白板、流程圖與便利貼（採 Miro OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:canva': {
+          name: 'Canva',
+          description: '官方 OAuth HTTPS MCP，檢索品牌範本、行銷視覺與簡報設計素材（採 Canva OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:webflow': {
+          name: 'Webflow',
+          description: '官方 OAuth HTTPS MCP，檢視與編輯網站頁面與 CMS 內容集合（採 Webflow OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:semrush': {
+          name: 'Semrush',
+          description: '官方 OAuth HTTPS MCP，查詢 SEO 關鍵字、網域流量與競品分析數據（需 Semrush 方案）。',
+        },
+        'mcp:posthog': {
+          name: 'PostHog',
+          description: '官方 OAuth HTTPS MCP，查詢產品分析、HogQL、轉換漏斗、功能開關與 A/B 實驗（免費方案即可使用）。',
+        },
+        'mcp:mixpanel': {
+          name: 'Mixpanel',
+          description: '官方 OAuth HTTPS MCP，查詢事件漏斗、留存率、分群與指標趨勢（分析查詢權限）。',
+        },
+        'mcp:amplitude': {
+          name: 'Amplitude',
+          description: '官方 OAuth HTTPS MCP，查詢產品分析圖表、漏斗、用戶分群與實驗指標（採 Amplitude OAuth 權限）。',
+        },
+        'mcp:motherduck': {
+          name: 'MotherDuck',
+          description: '官方 OAuth HTTPS MCP，查詢雲端 DuckDB 資料庫結構與分析資料表（採 MotherDuck OAuth 權限）。',
+        },
+        'mcp:hex': {
+          name: 'Hex',
+          description: '官方 OAuth HTTPS MCP，探索 BI 筆記本、已發佈的數據應用與工作區分析（採 Hex OAuth 權限）。',
+        },
+        'mcp:stripe': {
+          name: 'Stripe',
+          description: '官方 OAuth HTTPS MCP，查詢客戶、訂閱、發票與帳務調節（不經 Outbox；登入授權時建議僅勾選唯讀或最小必要權限）。',
+        },
+        'mcp:quartr': {
+          name: 'Quartr',
+          description: '官方 OAuth HTTPS MCP，查詢上市企業法說會逐字稿、投資人簡報與財報公告（僅供研究參考）。',
+        },
+        'mcp:morningstar': {
+          name: 'Morningstar',
+          description: '官方 OAuth HTTPS MCP，查詢個股、ETF、基金持股與分析師研究報告（需 Morningstar 授權帳號）。',
+        },
+        'mcp:factset': {
+          name: 'FactSet',
+          description: '官方 OAuth HTTPS MCP，查詢機構級財務基本面、市場共識預估與行情數據（需 FactSet 授權帳號）。',
+        },
+        'mcp:pitchbook': {
+          name: 'PitchBook',
+          description: '官方 OAuth HTTPS MCP，查詢未上市融資、創投／私募估值與企業資料（需 PitchBook 授權帳號）。',
+        },
+        'mcp:granola': {
+          name: 'Granola',
+          description: '官方 OAuth HTTPS MCP，搜尋與讀取會議筆記、面試紀錄與通話逐字稿（採 Granola OAuth 權限）。',
+        },
+        'mcp:fireflies': {
+          name: 'Fireflies.ai',
+          description: '官方 OAuth HTTPS MCP，搜尋錄音會議逐字稿與重點摘要（採 Fireflies OAuth 權限）。',
+        },
+        'mcp:intercom': {
+          name: 'Intercom',
+          description: '官方 OAuth HTTPS MCP，檢視客服對話、工單與客戶背景（不經 Outbox；外發客服回覆前請務必確認）。',
+        },
+        'mcp:calendly': {
+          name: 'Calendly',
+          description: '官方 OAuth HTTPS MCP，查詢已預約的客戶會議、面試時段與行事曆空檔（採 Calendly OAuth 權限）。',
+        },
+        'mcp:airtable': {
+          name: 'Airtable',
+          description: '官方 OAuth HTTPS MCP，讀取與更新結構化資料庫、專案追蹤表與營運清單（採 Airtable OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:monday': {
+          name: 'monday.com',
+          description: '官方 OAuth HTTPS MCP，查詢與更新專案看板、任務項目與進度狀態（採 monday.com OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:clickup': {
+          name: 'ClickUp',
+          description: '官方 OAuth HTTPS MCP，搜尋任務清單、文件與工作區進度追蹤（採 ClickUp OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:meshy': {
+          name: 'Meshy 3D',
+          description: '官方 OAuth HTTPS MCP，文生／圖生 3D 模型、自動拓撲與 PBR 貼圖生成（會消耗帳號額度；執行生成前請先確認）。',
+        },
+        'mcp:tripo3d': {
+          name: 'Tripo3D',
+          description: '官方 OAuth HTTPS MCP，生成、編輯、綁骨與下載 3D 遊戲模型（消耗帳號額度且含刪除權限；執行前請先確認）。',
+        },
+        'mcp:spline': {
+          name: 'Spline 3D',
+          description: '官方 OAuth HTTPS MCP，檢視與編輯互動式 3D 場景、物件與材質（採 Spline OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:scenario': {
+          name: 'Scenario',
+          description: '官方 OAuth HTTPS MCP，生成風格一致的遊戲美術、貼圖、精靈圖、天空盒與 3D 資產（會消耗帳號額度；執行前請先確認）。',
+        },
+        'mcp:expo': {
+          name: 'Expo（EAS 行動端建置與發佈）',
+          description:
+            '官方 OAuth HTTPS MCP，支援 iOS／Android 雲端建置、TestFlight 與 Play Store 發佈與除錯（不經 Outbox；觸發建置或上架前請確認）。',
+        },
+        'mcp:browserstack': {
+          name: 'BrowserStack（實機除錯）',
+          description: '官方 OAuth HTTPS MCP，檢視真實 iOS／Android 實機測試、截圖與裝置日誌（採 BrowserStack OAuth 權限）。',
+        },
+        'mcp:revenuecat': {
+          name: 'RevenueCat（App 內購與訂閱）',
+          description:
+            '官方 OAuth HTTPS MCP，查詢與除錯 App Store／Google Play 內購、訂閱方案與收據狀態（採 RevenueCat OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:launchdarkly': {
+          name: 'LaunchDarkly（功能開關與灰度發佈）',
+          description: '官方 OAuth HTTPS MCP，管理行動端與網頁 Feature Flag 與漸進式發佈（不經 Outbox；切換線上開關前請確認）。',
+        },
+        'mcp:espressif': {
+          name: 'Espressif ESP-IDF 官方文件',
+          description: '官方 OAuth HTTPS MCP，查詢 ESP32 系列晶片規格、ESP-IDF 週邊 API 與嵌入式參考文件（採 Espressif OAuth 權限）。',
+        },
+        'mcp:nordic': {
+          name: 'Nordic Semiconductor（nRF）',
+          description: '官方 OAuth HTTPS MCP，查詢 nRF52／nRF53／nRF54／nRF91 藍牙 BLE、Matter、Thread 與 nRF Connect SDK 文件。',
+        },
+        'mcp:neon': {
+          name: 'Neon Postgres',
+          description: '官方 OAuth HTTPS MCP，檢視 Neon Postgres 資料庫結構、分支與 SQL 查詢（不經 Outbox；執行 DDL 變更前請確認）。',
+        },
+        'mcp:supabase': {
+          name: 'Supabase',
+          description:
+            '官方 OAuth HTTPS MCP，檢視 Supabase Postgres 資料表結構、Migration、日誌與 Edge Functions（不經 Outbox；寫入前請確認）。',
+        },
+        'mcp:prisma': {
+          name: 'Prisma Postgres',
+          description: '官方 OAuth HTTPS MCP，檢視 Prisma Postgres 資料庫結構與 Migration 狀態（不經 Outbox；執行變更前請確認）。',
+        },
+        'mcp:dagster': {
+          name: 'Dagster+',
+          description:
+            '官方 OAuth HTTPS MCP，檢視資料管線資產（Assets）、血緣圖譜、物化狀態與執行日誌（採 Dagster OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:greenhouse': {
+          name: 'Greenhouse（招募 ATS）',
+          description: '官方 OAuth HTTPS MCP，檢視招募職缺、候選人階段與面試評分表（不經 Outbox；操作候選人個資與聯絡前請務必確認）。',
+        },
+        'mcp:ramp': {
+          name: 'Ramp',
+          description: '官方 OAuth HTTPS MCP，查詢企業費用、供應商帳單、收據與支出對帳（不經 Outbox；登入授權建議優先選擇唯讀權限）。',
+        },
+        'mcp:mercury': {
+          name: 'Mercury',
+          description: '官方 OAuth HTTPS MCP，檢視企業銀行帳戶餘額、對帳單與交易調節（不經 Outbox；登入授權建議優先選擇唯讀權限）。',
+        },
+        'mcp:paypal': {
+          name: 'PayPal',
+          description: '官方 OAuth HTTPS MCP，查詢發票、訂單、交易紀錄與收付款調節（不經 Outbox；涉及金流動作前請務必確認）。',
+        },
+        'mcp:square': {
+          name: 'Square',
+          description: '官方 OAuth HTTPS MCP，檢視客戶資料、訂單、發票與商戶收款營運紀錄（不經 Outbox；變更或請款前請確認）。',
+        },
+        'mcp:klaviyo': {
+          name: 'Klaviyo',
+          description: '官方 OAuth HTTPS MCP，檢視 EDM／簡訊活動成效、自動化流程、客群分眾與範本（不經 Outbox；外發活動前請務必確認）。',
+        },
+        'mcp:mux': {
+          name: 'Mux',
+          description: '官方 OAuth HTTPS MCP，管理影音資產、播放 ID、字幕軌與串流觀看成效分析（採 Mux OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:sanity': {
+          name: 'Sanity CMS',
+          description: '官方 OAuth HTTPS MCP，查詢與編輯 Headless CMS 結構化內容、Schema 與發佈排程（採 Sanity OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:framer': {
+          name: 'Framer',
+          description: '官方 OAuth HTTPS MCP，檢視與編輯互動網站原型、元件與 CMS 內容集合（採 Framer OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:honeycomb': {
+          name: 'Honeycomb',
+          description: '官方 OAuth HTTPS MCP，查詢高基數分散式追蹤、SLO 與錯誤／延遲異常歸因（採 Honeycomb OAuth 權限）。',
+        },
+        'mcp:netlify': {
+          name: 'Netlify',
+          description: '官方 OAuth HTTPS MCP，檢視站台狀態、Deploy Preview、建置日誌與環境設定（採 Netlify OAuth 權限）。',
+        },
+        'mcp:socket': {
+          name: 'Socket 供應鏈安全',
+          description: 'Socket 官方 OAuth HTTPS MCP，查詢開源套件供應鏈風險評分、惡意套件／混淆命名告警與相依威脅情資。',
+        },
+        'mcp:cloudflare-radar': {
+          name: 'Cloudflare Radar',
+          description: 'Cloudflare 官方 OAuth HTTPS MCP，查詢網際網路威脅情資、BGP／DNS 異常、DDoS 趨勢與網域／ASN 安全資訊。',
+        },
+        'mcp:cloudflare-auditlogs': {
+          name: 'Cloudflare 稽核日誌',
+          description: 'Cloudflare 官方 OAuth HTTPS MCP，追蹤帳號設定異動、存取事件與安全稽核軌跡。',
+        },
+        'mcp:chainguard': {
+          name: 'Chainguard 套件與 SBOM',
+          description: 'Chainguard 官方 OAuth HTTPS MCP，查詢強化版 Wolfi／Chainguard 容器套件、資安通告與加密簽章 SBOM 中繼資料。',
+        },
+        'relay:github': {
+          name: 'GitHub（內建）',
+          description: '透過本機 gh 列出專案近期的 Pull Request 清單。',
+        },
+        'relay:browser': {
+          name: '內建瀏覽器',
+          description: '在獨立代理與沙盒中開啟並閱讀網頁、研究報告、定價頁與公開文件。',
+        },
+        'relay:drive': {
+          name: 'Google Drive 與 Docs（內建）',
+          description: '搜尋雲端檔案、閱讀文件，修改內容須經 Outbox 確認後才套用。',
+        },
+        'relay:obsidian': {
+          name: 'Obsidian 筆記庫（內建）',
+          description: '閱讀本機筆記庫，新增或編輯筆記前一律透過 Outbox 預覽確認。',
+        },
+        'relay:mail': {
+          name: '電子郵件（內建）',
+          description: '搜尋與閱讀信件，寄出前一律在 Outbox 等你明確點擊發送。',
+        },
+        'relay:calendar': {
+          name: '行事曆（內建）',
+          description: '讀取即將到來的會議與行程，作為會前準備的背景資料。',
+        },
+        'relay:slack': {
+          name: 'Slack（內建）',
+          description: '發送頻道訊息（僅發文）；一律在 Outbox 經你確認後才會送出。',
+        },
+        'relay:teams': {
+          name: 'Microsoft Teams（內建）',
+          description: '讀取頻道與聊天內容，外發訊息皆須在 Outbox 明確確認。',
+        },
+        'cli:gh': {
+          name: 'GitHub CLI（gh）',
+          description: 'GitHub 官方命令列工具，管理 PR、Issue、發佈版本與 GitHub Actions 日誌。',
+        },
+        'cli:eas': {
+          name: 'Expo EAS CLI（eas）',
+          description: 'Expo 官方 CLI，支援 iOS／Android 雲端建置、OTA 更新與雙平台上架流程。',
+        },
+        'cli:xcrun': {
+          name: 'Apple Xcode CLI（xcrun / simctl）',
+          description: 'Apple 官方 macOS 開發指令工具，支援 iOS／macOS 建置、測試與模擬器除錯。',
+        },
+        'cli:adb': {
+          name: 'Android Debug Bridge（adb）',
+          description: 'Google Android 官方除錯橋接工具，支援實機／模擬器 logcat、APK 安裝與原生除錯。',
+        },
+        'cli:firebase': {
+          name: 'Firebase CLI（firebase）',
+          description: 'Google Firebase 官方 CLI，支援本機模擬器、App Distribution、Crashlytics 與部署。',
+        },
+        'cli:docker': {
+          name: 'Docker CLI（docker）',
+          description: 'Docker 官方命令列工具，建置容器映像、啟動本機服務與即時應用程式預覽。',
+        },
+        'cli:duckdb': {
+          name: 'DuckDB CLI（duckdb）',
+          description: 'DuckDB 官方離線 SQL 分析引擎，不需上傳雲端即可高速查詢本機 CSV、Parquet 與 JSON。',
+        },
+        'cli:ffmpeg': {
+          name: 'FFmpeg CLI（ffmpeg）',
+          description: 'FFmpeg 官方影音處理工具，支援離線剪輯、轉檔、音量正規化與影格擷取。',
+        },
+        'cli:blender': {
+          name: 'Blender CLI（blender）',
+          description: 'Blender 官方無頭模式命令列，支援批次 3D 模型檢查、貼圖烘焙與 glTF／FBX／USD 匯出。',
+        },
+        'cli:godot': {
+          name: 'Godot CLI（godot）',
+          description: 'Godot 官方命令列工具，支援無頭場景檢查、腳本測試與自動化遊戲打包。',
+        },
+        'cli:pandoc': {
+          name: 'Pandoc CLI（pandoc）',
+          description: 'Pandoc 官方離線文件轉換工具，支援 Markdown、DOCX、PDF、LaTeX 與簡報互轉。',
+        },
+        'cli:uv': {
+          name: 'Astral uv CLI（uv）',
+          description: 'Astral 官方高速 Python 套件與虛擬環境管理工具，適合資料工程、dbt、資料科學與 AI／ML 建模工作流。',
+        },
+        'cli:dbt': {
+          name: 'dbt CLI（dbt）',
+          description: 'dbt Labs 官方命令列工具，執行 SQL 資料倉儲轉換建模、資料品質測試、血緣文件與本機 DuckDB／Postgres 建置。',
+        },
+        'cli:metabase': {
+          name: 'Metabase CLI（mb）',
+          description:
+            'Metabase 官方命令列工具，查詢已儲存問題、管理儀表板／集合與自動化 BI 實例（若使用自家 Metabase MCP，也可於下方工具庫貼上 /api/metabase-mcp 網址）。',
+        },
+        'cli:kicad': {
+          name: 'KiCad CLI（kicad-cli）',
+          description: 'KiCad 官方無頭命令列工具，支援 ERC／DRC 檢查、匯出 Gerber／Excellon／BOM、STEP 3D 模型與電路圖渲染。',
+        },
+        'cli:openscad': {
+          name: 'OpenSCAD CLI（openscad）',
+          description: 'OpenSCAD 官方程式化 3D CAD 引擎，離線將參數化外殼與機構零件編譯為 STL、3MF 與 DXF。',
+        },
+        'cli:pio': {
+          name: 'PlatformIO CLI（pio）',
+          description: 'PlatformIO 官方嵌入式建置、單元測試與序列埠除錯工具，支援 ESP32、STM32、nRF、Arduino 與 RP2040。',
+        },
+        'cli:verilator': {
+          name: 'Verilator CLI（verilator）',
+          description: 'Verilator 官方開源 Verilog／SystemVerilog 靜態檢查與 RTL 模擬器，支援離線 FPGA／ASIC 驗證。',
+        },
+        'cli:semgrep': {
+          name: 'Semgrep CLI（semgrep）',
+          description: 'Semgrep 官方靜態應用程式安全測試（SAST）工具，在本機程式碼庫執行安全規則與自訂稽核。',
+        },
+        'cli:trivy': {
+          name: 'Trivy CLI（trivy）',
+          description: 'Aqua Security 官方漏洞與設定掃描器，離線檢查專案相依套件、容器映像、Terraform／Kubernetes IaC、SBOM 與機密憑證。',
+        },
+        'cli:gitleaks': {
+          name: 'Gitleaks CLI（gitleaks）',
+          description: 'Gitleaks 官方高速離線機密掃描工具，偵測工作目錄與 git 歷史紀錄中意外提交的 API 金鑰與私鑰。',
+        },
+        'cli:osv-scanner': {
+          name: 'OSV-Scanner CLI（osv-scanner）',
+          description: 'Google 官方開源漏洞掃描工具，比對相依鎖定檔、SBOM 與原始碼樹與 OSV 漏洞資料庫。',
+        },
+        'cli:syft': {
+          name: 'Syft CLI（syft）',
+          description: 'Anchore 官方 SBOM 產生器，離線從原始碼資料夾與容器映像產出 CycloneDX 與 SPDX 軟體物料清單。',
+        },
+        'cli:promptfoo': {
+          name: 'Promptfoo CLI（promptfoo）',
+          description: 'Promptfoo 官方開源 CLI，對自有模型與 AI 應用執行自動化 LLM／代理紅隊測試、提示詞注入評測與 CI 安全關卡。',
+        },
+        'cli:garak': {
+          name: 'NVIDIA garak CLI（garak）',
+          description: 'NVIDIA 官方 LLM 漏洞掃描工具，針對已授權的模型與端點檢測提示詞注入、資料外洩與安全防護缺口。',
+        },
+      },
+    },
     edit: '編輯',
     confirmRemove: (name: string) => `要刪除 MCP 伺服器「${name}」嗎？`,
     secretsIn: (where: string) => `變數和標頭的值存放於${where}，畫面上只顯示遮蔽後的值。`,
@@ -3946,18 +4934,18 @@ export const zhTW = {
     sendEditTitle: '把你的修改交給成員接著處理',
     editNotePlaceholder: '補充說明想請成員接著做什麼（選填）…',
     editHandoffHeading: '我手動調整了這個互動畫面的內容，請在此基礎上繼續處理：',
-    selectRegion: '圈選請成員調整',
-    annotateHintHtml: '點選畫面裡的元件或拖曳框選區域，再標記成員處理。按 Esc 取消。',
-    annotateHintDiagram: '在圖表上點選或拖曳框選區域，再標記成員處理。按 Esc 取消。',
-    annotatePanelLabel: '圈選畫面中的區域並請成員調整',
+    selectRegion: '圈選提問',
+    annotateHintHtml: '點選畫面裡的元件或拖曳框選區域，向成員提問或請成員調整。按 Esc 取消。',
+    annotateHintDiagram: '在圖表上點選或拖曳框選區域，向成員提問或請成員調整。按 Esc 取消。',
+    annotatePanelLabel: '圈選畫面中的區域，向成員提問或請成員調整',
     selectedTarget: '已選取：',
     reselect: '重選',
     regionCoords: (x1: number, x2: number, y1: number, y2: number) => `區域 X ${x1}%–${x2}% · Y ${y1}%–${y2}%`,
     tagMembers: '選擇要標記的成員',
     tagMembersLabel: '標記成員：',
     wholeTeamHint: '未指定時由團隊處理',
-    annotatePlaceholder: '說明這個區域要修正或調整什麼…',
-    annotateDefaultPrompt: '請幫我檢查並調整我框選的這個區域：',
+    annotatePlaceholder: '輸入問題，或說明要調整什麼…',
+    annotateDefaultPrompt: '請幫我看一下我框選的這個區域：',
     sendToMember: '送出給成員',
     reload: '重新載入',
     download: '下載',
@@ -4148,20 +5136,6 @@ export const zhTW = {
         subagents:
           'GROK_SUBAGENTS=0；完全存取以外一律關閉：它們在背景執行，完成後會喚醒 Grok，而那一輪是否會送到 Harness Relay 還需要實際確認',
       },
-      cursor: {
-        skills:
-          'Cursor 沒有能單次略過 skill 的設定（它從資料夾與家目錄的 .cursor、.claude、.codex、.grok、.agents 底下的 skills 資料夾載入）',
-        mcp: 'Cursor 沒有能單次略過 MCP 伺服器的設定：~/.cursor/mcp.json 的照常載入；專案 .cursor/mcp.json 的要先在 Cursor 裡核准，Harness Relay 的執行不會詢問，所以不會載入',
-        tools: 'Cursor 不回報它的內建工具',
-        instructions:
-          'Cursor 沒有能單次略過指示檔的設定（資料夾與它上層每個資料夾的 AGENTS.md、CLAUDE.md、CLAUDE.local.md 與 .cursor/rules）',
-        memory: 'Cursor 沒有自己的記憶檔',
-        hooks:
-          'Cursor 沒有能單次略過 hook 的設定：~/.cursor/hooks.json、組織的 hook，以及 ~/.claude/settings.json 裡 Claude Code 的 hook（Cursor 也會載入，不論你讓 Claude Code 的執行不載入哪些）也會在 Harness Relay 的執行中執行',
-        agents: 'Cursor 沒有能單次略過 subagent 的設定',
-        plugins: 'Cursor 在 ACP 模式下不載入 plugin',
-        subagents: 'Cursor 在 ACP 下沒有關閉 subagent 的開關：它們保持開啟',
-      },
       antigravity: {
         skills:
           'Antigravity 沒有能單次略過 skill 的設定（它載入內建的、~/.gemini/config/skills 的，以及資料夾到 repository 根目錄之間 .agents/skills 的）',
@@ -4348,13 +5322,13 @@ export const zhTW = {
     saveAndApply: '儲存並更新預覽',
     saveAndRebuild: '儲存並重建預覽',
     savedApplied: '已儲存並更新預覽',
-    readOnlyNotice: '這個資料夾目前無法直接編輯，可點「圈選請成員調整」標記畫面交給成員修改。',
+    readOnlyNotice: '這個資料夾目前無法直接編輯，可點「圈選提問」標記畫面，向成員提問或請成員調整。',
     cannotEditFile: '這個檔案無法以純文字編輯。',
     noEditableFiles: '這個資料夾裡沒有可檢視的檔案。',
     editLoading: '載入檔案中…',
     editOutsideRoots: '這個資料夾不在對話的工作目錄中，無法直接編輯。',
     editHandoffHeading: '我手動調整了應用程式預覽的檔案，請以此為準繼續處理：',
-    annotateDefaultPrompt: '請協助調整應用程式預覽中標記的這個區域：',
+    annotateDefaultPrompt: '請幫我看一下應用程式預覽中標記的這個區域：',
     filesUpdated: '成員已更新這個資料夾的檔案，按「重建預覽」即可載入最新內容。',
   },
   publish: {
@@ -4511,6 +5485,11 @@ export const zhTW = {
     notebookUnreadable: '無法預覽這份筆記本，以下顯示原始內容。',
     notebookImage: '儲存格輸出的圖片',
     unsupportedOutput: '這個輸出格式無法預覽，可切換到「原始內容」查看。',
+    tableShape: (rows: number, cols: number, truncated = false) =>
+      `${rows.toLocaleString('zh-TW')}${truncated ? '+' : ''} 列 · ${cols.toLocaleString('zh-TW')} 欄`,
+    moreRows: (n: number) => `再顯示 ${n} 列`,
+    tableColumn: (n: number) => `第 ${n} 欄`,
+    tableUnreadable: '無法預覽這份表格，以下顯示原始內容。',
     truncatedText: (size: string) => `檔案較大，只顯示開頭 ${size}。`,
     rendered: '預覽',
     source: '原始內容',
@@ -4621,6 +5600,7 @@ export const zhTW = {
       installing: '安裝中…',
       updating: '更新中…',
       unknown: '確認連線狀態',
+      customAcp: '連接任何支援 ACP 的自訂 CLI',
     },
     version: {
       title: '版本',
@@ -4687,18 +5667,21 @@ export const zhTW = {
     categoriesLabel: '設定分類',
     categories: {
       members: '成員',
-      apps: 'App 連線',
+      teams: '團隊',
+      apps: '工具',
       notifications: '通知',
       appearance: '外觀',
       advanced: '進階',
     },
     categoryLead: {
       members: '這裡列出可以開始工作的成員。',
-      apps: '把郵件、行事曆和檔案接到對話旁。',
+      teams: '管理首席成員挑選與調整的團隊範本。',
+      apps: '推薦情境工具包、常用 App 與自訂工具庫都在這裡。',
       notifications: '團隊做完，或需要你決定時告訴你。',
       appearance: '選語言與深淺色主題。',
       advanced: '語音輸入、沙箱、實驗室，以及其他不常改的項目。',
     },
+    templates: '團隊範本',
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
       label: '搜尋設定',
@@ -4728,8 +5711,12 @@ export const zhTW = {
         openAgent: '開源, 模型連線, 端點, 安裝, 更新, 模型, 步數, open source, endpoint, model',
         memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
-          '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
+          '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, 本機 Ollama, 一鍵安裝, 移除, 預熱, 記憶體檢查, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
+        customAcp: '自訂 ACP, ACP harness, 自行接入, 外部成員, Agent Client Protocol, stdio, 相容性檢查, 安全性警告, custom ACP',
+        templates: '團隊範本, 管理團隊範本, 團隊, 範本, 預設團隊, 新增範本, 內建範本, team, teams, template, templates, preset, presets',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
+        recommended:
+          '推薦, 情境, 工具包, 技能, skill, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, code-review, design-critique, decision-brief, meeting-followup, 數據, 分析, SQL, BI, 投資, 財報, 備忘錄, 影片, 剪輯, 分鏡, 招募, 人資, 面試, 報到, 績效, 客服, 工單, 晨報, 學習, 費曼, 簡報, wcag, nda, 遊戲, 3D, 建模, 拓撲, 著色器, shader, unity, unreal, godot, blender, gltf, fbx, pbr, 按需, on-demand, kit',
         mail: '郵件, 信箱, 電子郵件, 寄信, 收信, 密碼, email, Gmail, Outlook, IMAP, SMTP',
         calendar: '行事曆, 日曆, 行程, 會議, 活動, iCloud, Google Calendar, Outlook, CalDAV',
         teams: '微軟, 頻道, 訊息, 聊天, Microsoft, PowerShell, Graph',
@@ -4761,7 +5748,7 @@ export const zhTW = {
         sandboxes: '沙箱, 沙盒, 隔離, 安全, 權限, sandbox, bubblewrap, AppArmor',
         env: '環境變數, 變數, 金鑰, env, PATH',
         limits:
-          '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, 重試, 自動重試, 切換模型, 備用模型, 重新啟動, 接續, 繼續, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
+          '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, 重試, 自動重試, 切換模型, 備用模型, 重新啟動, 接續, 繼續, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES, 自主預算, 軟預算, 安全上限',
         handoffs: '密鑰, 密碼, 秘密, 固定指令, 指令, secret, token, password',
         sessions: '工作紀錄, 紀錄, 歷史, CLI 資料夾, 家目錄, session, AgentsView, home',
         publish: '發布, 部署, 上線, 雲端, 資料庫, Render, Neon, PostgreSQL, deploy',
@@ -4770,7 +5757,6 @@ export const zhTW = {
         labs: '實驗室, 實驗, 試驗, 測試版, CodeAct, RLM, run_code, labs, 決策模型, decision model, Laya, SystemOne, 分流',
       },
     },
-    tourLine: '第一次用？看 1 分鐘導覽',
     /** The links at the top of the page: short, so they stay on one line. */
     handoffsTitle: '密鑰與固定指令',
     tour: '使用導覽',
@@ -4782,16 +5768,16 @@ export const zhTW = {
     cwdCreated: (dirs: string) => `已建立 ${dirs} 並設為預設資料夾`,
     sessions: '成員的工作紀錄',
     sessionsHint:
-      'Harness Relay 啟動 claude、codex、grok、cursor-agent、agy、copilot、muse 時，它們把登入、設定與 session 紀錄放在哪裡，以及是否在 AgentsView 中檢視每個對話。',
+      'Harness Relay 啟動 claude、codex、grok、agy、copilot、muse 時，它們把登入、設定與 session 紀錄放在哪裡，以及是否在 AgentsView 中檢視每個對話。',
     agentHome: '各 CLI 自己的資料夾',
     agentHomeHint:
-      '設定後，Harness Relay 讓 claude、codex、grok、cursor-agent、agy、copilot、muse 分別用這個資料夾下的 claude、codex、grok、cursor、antigravity、copilot、muse 子資料夾當家目錄：登入、設定和 session 紀錄都放在那裡，和你平常直接使用 CLI 時分開。之後要在上方的各 CLI 重新登入一次（或設定 API key）；它們放在平常家目錄裡的內容不再載入，但有些仍會自己讀你家目錄的部分內容：其他 CLI 的 skill（Codex、Grok、Muse Code 與 Cursor；例如 ~/.agents/skills 的）、MCP 與 hook（Grok 讀 Claude Code 的 plugin，以及 ~/.claude.json 與 ~/.cursor/mcp.json 的伺服器；Cursor 讀 ~/.cursor 裡它自己的，以及 Claude Code 的 hook；專案在家目錄底下時，Claude Code 讀 ~/.mcp.json 的），以及指示檔（Grok 讀 ~/.claude/CLAUDE.md，Muse Code 沒有自己的規則時也讀；專案在家目錄底下時，Claude Code 與 Cursor 讀家目錄裡的）。Cursor 的登入仍留在 Cursor 為你的使用者保存的地方，只有它的設定與 session 紀錄會放到那裡。各 CLI 會讀什麼見使用者說明；上方各 CLI 的卡片列出它會載入的 skill、MCP 與 hook。Harness Relay 工具庫裡的照常提供。Antigravity 的 .gemini 資料夾（設定、skill、MCP、hook 與對話紀錄）會放到那裡，它的 Google 登入則留在系統的 keyring。Muse Code 的設定與資料資料夾（設定、登入與 session）也會放到那裡。留空則使用各 CLI 平常的家目錄。',
+      '設定後，Harness Relay 讓 claude、codex、grok、agy、copilot、muse 分別用這個資料夾下的 claude、codex、grok、antigravity、copilot、muse 子資料夾當家目錄：登入、設定和 session 紀錄都放在那裡，和你平常直接使用 CLI 時分開。之後要在上方的各 CLI 重新登入一次（或設定 API key）；它們放在平常家目錄裡的內容不再載入，但有些仍會自己讀你家目錄的部分內容：其他 CLI 的 skill（Codex、Grok 與 Muse Code；例如 ~/.agents/skills 的）、MCP 與 hook（Grok 讀 Claude Code 的 plugin，以及 ~/.claude.json 與 ~/.cursor/mcp.json 的伺服器；專案在家目錄底下時，Claude Code 讀 ~/.mcp.json 的），以及指示檔（Grok 讀 ~/.claude/CLAUDE.md，Muse Code 沒有自己的規則時也讀；專案在家目錄底下時，Claude Code 讀家目錄裡的）。各 CLI 會讀什麼見使用者說明；上方各 CLI 的卡片列出它會載入的 skill、MCP 與 hook。Harness Relay 工具庫裡的照常提供。Antigravity 的 .gemini 資料夾（設定、skill、MCP、hook 與對話紀錄）會放到那裡，它的 Google 登入則留在系統的 keyring。Muse Code 的設定與資料資料夾（設定、登入與 session）也會放到那裡。留空則使用各 CLI 平常的家目錄。',
     agentHomeUse: (dir: string) => `使用 ${dir}`,
     agentHomeSaved: (dir: string) => `各 CLI 現在使用 ${dir} 下的資料夾，請在上方重新登入`,
     agentHomeOff: '各 CLI 已改回使用平常的家目錄',
     agentsView: 'AgentsView',
     agentsViewHint:
-      'AgentsView 是在這台電腦上檢視成員 session 的工具。填入它的網址後，每個回合結束時，Harness Relay 會把對話送過去：一個對話在 AgentsView 中是一個 thread，底下是各成員自己的 session，包含工具呼叫、token 與成本。Cursor 與開源成員自己的 session AgentsView 讀不到，Harness Relay 改送它記下的 session。只接受這台電腦上的網址。',
+      'AgentsView 是在這台電腦上檢視成員 session 的工具。填入它的網址後，每個回合結束時，Harness Relay 會把對話送過去：一個對話在 AgentsView 中是一個 thread，底下是各成員自己的 session，包含工具呼叫、token 與成本。開源成員自己的 session AgentsView 讀不到，Harness Relay 改送它記下的 session。只接受這台電腦上的網址。',
     agentsViewOpen: '開啟 AgentsView ↗',
     agentsViewLink: '開啟用的網址（選用）',
     agentsViewLinkHint:
@@ -4835,11 +5821,114 @@ export const zhTW = {
         goose:
           '用 goose acp 執行。「唯讀」與「允許修改檔案」時，Goose 每個工具呼叫都會先問 Harness Relay；Goose 用 shell 讀檔，唯讀模式下單純讀取的指令（cat、ls、rg…）不會詢問。完全存取用它的 auto 模式。',
         cline:
-          'Cline 透過 ACP（cline --acp）執行，每個工具呼叫都會先問 Harness Relay：讀取與搜尋依權限直接執行，其他的照權限決定或問你。你拒絕時，Cline 的模型只看到它自己固定的「使用者拒絕」訊息，你的說明只顯示在對話裡。它會載入專案的 AGENTS.md、.clinerules、.cline/rules、skill、hook 與 plugin（hook 與 plugin 的程式會執行），以及你家目錄 ~/.agents 裡的 skill。用量由 Cline 的 session 紀錄讀出。',
+          'Cline 透過 ACP（cline --acp）執行，每個工具呼叫都會先問 Harness Relay：讀取與搜尋依權限直接執行，其他的照權限決定或問你。你拒絕時，Cline 的模型只看到它自己固定的「使用者拒絕」訊息，你的說明只顯示在對話裡。它會載入專案的 AGENTS.md、.clinerules、.cline/rules、skill、hook 與 plugin（hook 與 plugin 的程式會執行），以及你家目錄 ~/.agents 裡的 skill。用量由 Cline 的 session 紀錄讀出。它在 ACP 下無法壓縮對話，也不會套用自訂端點的上下文長度。',
         openhands:
           'OpenHands 每次執行都用 Harness Relay 寫的一份設定（模型、推理強度、角色說明），不讀你的 ~/.openhands；它從 GitHub 抓公開 skill 與 LiteLLM 價格表的動作都關掉。完全存取以外，它每個動作都會先問，也不提供會不經詢問執行指令的 subagent（task 工具）。專案裡的 AGENTS.md、.agents/skills 與 .openhands/hooks.json 一定會載入，無法關閉。',
         pi: 'Pi 自己不會詢問權限：完全存取以外，Harness Relay 的 gate 擴充功能會在它的每個工具呼叫（包括 MCP 工具）執行前詢問，拒絕的原因與你的留言會交給模型。唯讀時它只有讀取的工具（再加上工具庫的 MCP 工具）。它會載入資料夾往上每一層的 AGENTS.md / CLAUDE.md；它自己的 skill、擴充功能與專案的 .pi 資料夾都不會載入。',
       } as Record<OpenProvider, string>,
+    },
+    /** 設定 → 成員 → 自訂 ACP 成員。 */
+    customAcp: {
+      title: '自訂 ACP 成員',
+      hint: '把任何支援 Agent Client Protocol（ACP）stdio 的程式接進團隊。新增前會自動檢查協定相容性與安全設計。',
+      empty: '還沒有接上自訂 ACP 程式。填好程式與參數，Harness Relay 會自動幫你驗證是否相容。',
+      addButton: '新增 ACP 成員',
+      addFirstButton: '接上自訂 ACP 成員',
+      connectedList: '已接上的自訂 ACP 成員',
+      addTitle: '接上自訂 ACP 成員',
+      editTitle: (name: string) => `編輯 ${name}`,
+      nameLabel: '顯示名稱',
+      namePlaceholder: '例如：My ACP Agent',
+      binLabel: '執行檔名稱或路徑',
+      binPlaceholder: '例如：my-agent 或 /usr/local/bin/my-agent',
+      argsLabel: '啟動參數（進入 ACP stdio 模式）',
+      argsPlaceholder: '例如：acp 或 --acp',
+      authLabel: '憑證與模型來源',
+      authModes: {
+        own: {
+          label: '使用程式自己的登入與模型',
+          hint: '由該程式沿用自己的環境與登入；若它透過 ACP 回報模型清單，團隊設定會直接列出。',
+        },
+        backend: {
+          label: '使用模型連線',
+          hint: '使用下方「模型連線」的 API 金鑰或自訂端點，每次執行只帶該端點金鑰並隔離家目錄。',
+        },
+      },
+      authBadge: {
+        own: '自有憑證',
+        backend: '模型連線',
+      },
+      capBadge: {
+        sandbox: 'OS 沙箱通過',
+        resume: '工作階段延續',
+        models: 'ACP 選模型',
+        mcpHttp: 'HTTP MCP',
+        images: '支援圖片',
+      },
+      statusReady: '已就緒',
+      statusWarnings: (n: number) => `${n} 項警告`,
+      viewWarnings: (n: number) => `查看 ${n} 項安全與設計警告`,
+      recheck: '重新檢查',
+      editButton: '編輯',
+      testButton: '執行自動檢查',
+      retestButton: '重新執行檢查',
+      staleProbeHint: '執行檔、參數或憑證來源已修改，儲存前請先重新執行自動檢查。',
+      checkFirst: '請先執行自動相容性檢查再新增。',
+      ackRequired: '請先勾選確認安全與設計警告再新增。',
+      blockedSummary: '這個程式未通過 Harness Relay 所需的 ACP 檢查，無法新增。',
+      verdictBlockedTitle: '不符合 ACP 必要條件，暫時無法新增',
+      verdictBlockedBody: '以下必要項目未通過檢查，請先依修改建議調整後再重新檢查，或直接一鍵寄信將診斷報告通知我們。',
+      verdictWarningsTitle: (n: number) => `符合 ACP，但有 ${n} 項安全或設計提醒`,
+      verdictWarningsBody: '這個程式通過所有必要的 ACP 協定檢查，可以新增進團隊，但在以下安全或設計細節上與 Harness Relay 目前的規範不同。',
+      verdictPassTitle: '所有 ACP 相容性與設計檢查皆已通過',
+      verdictPassBody: '這個程式完整支援 Harness Relay 需要的 ACP 能力，也符合沙箱與設計規範。',
+      blockersHeading: (n: number) => `未通過的必要 ACP 檢查（${n}）`,
+      warningsHeading: (n: number) => `安全與設計警告（${n}）`,
+      passedSummary: (n: number) => `已通過 ${n} 項檢查`,
+      reasonLabel: '原因：',
+      whyDesignDiffersLabel: '與現有設計不同的地方與原因：',
+      suggestionLabel: '修改建議：',
+      acknowledgeLabel: '我已了解這些安全與設計差異，仍要新增這個成員。',
+      confirmAddButton: '新增成員',
+      addWithWarningsButton: '了解警告並新增',
+      emailBlockedPrompt: '希望我們協助排錯或評估支援這個程式嗎？按一下即可開啟填好的診斷信件（不含金鑰或你的檔案）。',
+      emailWarningsPrompt: '想把這些相容性與設計差異回報給我們嗎？按一下即可開啟填好的信件。',
+      emailButton: '一鍵寄信通知我們',
+      added: (name: string) => `已新增自訂 ACP 成員「${name}」。`,
+      updated: (name: string) => `已更新「${name}」。`,
+      removed: (name: string) => `已移除「${name}」。`,
+      rechecked: (name: string) => `已重新檢查「${name}」。`,
+      recheckBlocked: (name: string) => `「${name}」重新檢查未通過必要 ACP 條件，請查看下方詳情。`,
+      removeLabel: (name: string) => `移除「${name}」`,
+      removeTitle: (name: string) => `要移除 ${name} 嗎？`,
+      removeBody: (name: string) => `會移除「${name}」與它在 Harness Relay 內的隔離工作資料夾，不會刪掉你電腦上的程式檔。`,
+      removeConfirm: '移除',
+      teamWarningHint: (name: string, n: number) => `${name} 在新增時有 ${n} 項安全或設計警告。`,
+      validation: {
+        needName: '請輸入顯示名稱。',
+        nameTooLong: (max: number) => `名稱最多 ${max} 字。`,
+        needBin: '請輸入執行檔名稱或完整路徑。',
+        binTooLong: (max: number) => `執行檔路徑最多 ${max} 字。`,
+        binInvalid: '執行檔路徑不能包含換行或無效字元。',
+        tooManyArgs: (max: number) => `參數最多 ${max} 個。`,
+        argInvalid: '參數格式不正確或過長。',
+      },
+      email: {
+        subject: (name: string, verdict: string) => `[Harness Relay] 自訂 ACP 成員檢查回報：${name}（${verdict}）`,
+        intro: '以下是 Harness Relay 自動執行的 ACP 相容性檢查報告：',
+        harnessName: '成員名稱',
+        command: '指令',
+        authMode: '憑證模式',
+        verdict: '檢查結果',
+        agentInfo: '程式回報資訊',
+        blockersHeading: '阻擋新增的 ACP 問題',
+        warningsHeading: '安全與設計警告',
+        passedHeading: '已通過項目',
+        reason: '原因',
+        suggestion: '修改建議',
+        detail: '細節',
+        stderr: 'stderr 結尾',
+      },
     },
     /** Settings → Members → Model connections. */
     backends: {
@@ -4886,7 +5975,7 @@ export const zhTW = {
       forgotten: (id: string) => `已忘掉「${id}」`,
       limitsTitle: '上下文長度與輸出上限',
       limitsHint:
-        '每個模型一次能容納多少 token（上下文長度，回答也算在內），以及一次回答最多幾個 token。儲存時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。開源成員會依它及早壓縮對話，RLM 子模型的提問也不會超過它。',
+        '每個模型一次能容納多少 token（上下文長度，回答也算在內），以及一次回答最多幾個 token。儲存時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Claude Code、Codex、Grok 與 GitHub Copilot 會套用它，RLM 子模型的提問也不會超過它；Cline 在 ACP 下無法壓縮對話，不會套用這項設定。',
       contextWindow: '上下文長度（token）',
       outputLimit: '輸出上限（token）',
       fromServer: (n: string) => `${n}（伺服器回報）`,
@@ -4905,6 +5994,58 @@ export const zhTW = {
         models: (n: number, chars: number) => `模型名稱最多 ${n} 個，每個最多 ${chars} 個字元。`,
         limits: (min: string, max: string) => `上下文長度要是 ${min} 到 ${max} 之間的整數，輸出上限要小於同一個模型的上下文長度。`,
       },
+      ollama: {
+        title: 'Ollama（本機）',
+        access: '一鍵安裝本機 Ollama 並快速連線模型，供開源成員與 Claude Code、Codex、Grok、GitHub Copilot 使用。',
+        hint: '可同時連線多個本機模型。連線前會自動檢查可用記憶體，下載並通過預熱測試後才會加入成員選單；一次只能進行一個模型的準備。',
+        notInstalled: '尚未安裝 Ollama',
+        managedRunning: (version?: string) => `Ollama${version ? ` v${version}` : ''}（由 Harness Relay 管理）· 執行中`,
+        managedStopped: (version?: string) => `Ollama${version ? ` v${version}` : ''}（由 Harness Relay 管理）· 已安裝`,
+        systemRunning: (version?: string) => `系統 Ollama${version ? ` v${version}` : ''} · 執行中`,
+        systemStopped: (version?: string) => `系統 Ollama${version ? ` v${version}` : ''} · 已安裝`,
+        installButton: '一鍵安裝 Ollama',
+        installing: '正在安裝 Ollama…',
+        installHint: '安裝到 Harness Relay 專用資料夾並驗證檢查碼，隨時可在這裡移除。',
+        installUnsupported: '這個作業系統或架構不支援一鍵安裝，請先自行安裝並啟動 Ollama。',
+        removeButton: '移除 Ollama',
+        removing: '正在移除 Ollama…',
+        confirmRemove: '確定要移除 Harness Relay 安裝的 Ollama 與其下載的模型嗎？已連線的本機 Ollama 模型會一併中斷。',
+        systemManagedNote: '目前偵測到系統已安裝的 Ollama；這裡不會移除你的系統安裝。',
+        memorySummary: (label: string, available: string) => `${label} · 可用模型記憶體約 ${available}`,
+        singleFlightHint: '一次只能準備一個模型，請等待目前任務完成或先取消。',
+        cancel: '取消',
+        stage: {
+          'checking-memory': '檢查記憶體',
+          pulling: '下載模型',
+          verifying: '核對記憶體',
+          'warming-up': '預熱模型',
+        },
+        connectedTitle: (n: number) => `已連線的 Ollama 模型（${n}）`,
+        noConnected: '還沒有連線任何 Ollama 模型。',
+        contextTokens: (n: string) => `上下文 ${n} tokens`,
+        warmedUp: (ms: number) => `已預熱 ${ms} ms`,
+        disconnect: '中斷連線',
+        confirmDisconnect: (model: string) => `中斷模型「${model}」的連線？使用它的成員需要改選其他模型。`,
+        localModelsTitle: '本機已下載的模型',
+        presetsTitle: '快速連線推薦模型',
+        customTitle: '連線其他 Ollama 模型',
+        customPlaceholder: '例如：deepseek-r1:8b 或 mistral:7b',
+        connect: '連線',
+        connected: '已連線',
+        preparing: '準備中…',
+        downloaded: '已下載',
+        needMemory: (mem: string) => `約需 ${mem}`,
+        diskSize: (size: string) => `磁碟 ${size}`,
+        fit: {
+          fits: '記憶體足夠',
+          tight: '記憶體接近上限',
+          insufficient: '記憶體不足',
+          unknown: '下載時檢查記憶體',
+        },
+        customMemoryWarn: (required: string, available: string) => `估計需要約 ${required} 記憶體，超過目前可用的 ${available}。`,
+        customInvalid: '模型名稱格式不正確（不可含空白或 ..）。',
+        refresh: '重新整理',
+      },
     },
     ownEndpoint: {
       claude:
@@ -4919,8 +6060,6 @@ export const zhTW = {
       claude: '儲存後，Harness Relay 啟動 Claude Code 時會帶入 ANTHROPIC_API_KEY（改用 API 計費，優先於訂閱登入）。',
       codex: '會執行 codex login --with-api-key，金鑰由 Codex 自己保存（取代目前的 ChatGPT 登入）。',
       grok: '儲存後，Harness Relay 啟動 Grok 時會帶入 XAI_API_KEY。',
-      cursor:
-        '儲存後，Harness Relay 啟動 Cursor 時會帶入 CURSOR_API_KEY，並讓 Cursor 只在那次執行中使用它，不會存進 Cursor 的登入（也就不會取代你自己的 Cursor 登入）。',
       antigravity:
         '儲存後，Harness Relay 啟動 Antigravity 時會帶入 GEMINI_API_KEY，並在那次執行自己的設定中加上 modelProvider: "gemini"，讓它改用 Gemini API（依用量計費）而不是 Google 登入；你自己的設定檔不會被改動。',
       copilot:
@@ -4983,8 +6122,6 @@ export const zhTW = {
     confirmCodexRelogin: '開始新的 Codex 登入會先登出目前的帳號，確定要繼續？',
     confirmLogout: (p: string) => `登出 ${p}？這會影響這台電腦上所有使用此 CLI 的地方。`,
     loggedOut: '已登出',
-    keyOnlyAccount:
-      'Cursor 在每個電腦使用者只保留一個登入（macOS 上存在鑰匙圈裡，不論它的資料夾在哪），所以這個額外帳號只能用 API key：請在下方設定。Cursor 自己的登入只屬於預設帳號。',
     keyOnlyAntigravity:
       'Antigravity 把 Google 登入存在系統的 keyring 裡，Harness Relay 無法確定另一個帳號的登入不會取代預設帳號的，所以這個額外帳號只能用 Gemini API key：請在下方設定。Google 登入只屬於預設帳號。',
     keyOnlyMuse:
@@ -5123,10 +6260,52 @@ export const zhTW = {
     dialog: {
       title: '強烈建議安裝沙箱需要的元件',
       body: '這台電腦上，成員的沙箱還缺少下面這些東西。少了它們，有些成員在完全存取以外無法執行任何指令（Harness Relay 不會讓指令在沙箱外執行），所以強烈建議現在就安裝。',
+      wslTitle: '建議在 WSL2 中執行以啟用完整沙箱',
+      wslBody:
+        '在原生 Windows 上只有 Codex 與 Copilot 有沙箱，其他成員在完全存取以外無法在沙箱內執行指令。讓 Harness Relay 在 WSL2 中執行，就能享有和 Linux 相同的沙箱保護。',
       later: '先不要',
       install: '安裝（強烈建議）',
       close: '關閉',
       laterHint: '之後隨時可以到「設定 → 進階 → 沙箱」安裝。',
+    },
+    wsl: {
+      runningInWsl: '目前已在 WSL2 中執行：完全存取以外的成員指令都會在 Linux 沙箱裡執行。',
+      nativeHint: '目前在原生 Windows 上執行，只有 Codex 與 Copilot 有沙箱。啟用 WSL2 後，Harness Relay 會自動建立專用的 Linux 沙箱環境。',
+      problem: {
+        'not-installed':
+          '這台電腦尚未安裝 WSL。按下按鈕後，Harness Relay 會自動請求系統管理員核准並安裝 WSL，重新開機後便會自動套用 WSL2。',
+        'not-enabled':
+          '尚未開啟 Windows 的「虛擬機器平台」功能。按下按鈕後，Harness Relay 會請求系統管理員核准並啟用 WSL，重新開機後便會自動套用 WSL2。',
+        old: '這台電腦的 WSL 版本過舊（需要 2.4.4 以上）。按下按鈕後，Harness Relay 會請求系統管理員核准更新 WSL，完成後立即自動套用 WSL2。',
+        wsl1: 'Harness Relay 的 WSL 發行版目前以 WSL1 執行。按下按鈕即可升級為 WSL2 並重新啟動伺服器。',
+        virtualization:
+          '這台電腦無法啟動 WSL2 的虛擬機：韌體裡的虛擬化沒有打開，或這是沒有巢狀虛擬化的虛擬機。成員照常可用，但原生 Windows 上只有 Codex 與 Copilot 有沙箱。',
+        failed: '上次準備 WSL2 沒有成功。你可以再試一次，或查看錯誤細節。',
+      },
+      adminHint: '按下後 Windows 會跳出系統管理員權限（UAC）確認視窗。',
+      rebootHint: '安裝完成後需要重新啟動電腦；重開機後再次打開 Harness Relay，就會自動準備並切換到 WSL2。',
+      migrateLabel: '一併複製目前在 Windows 上的對話、設定與金鑰到 WSL2',
+      migrateHint:
+        '你的資料夾路徑會自動轉成 /mnt/…，Windows 上原本的資料會原封不動保留；成員的程式與登入仍需在切換後到設定頁重新安裝與登入。',
+      worktreeWarn: (count: number) =>
+        `注意：目前在 Windows 上有 ${count} 個未合併的平行或專案工作樹不會被複製；如有未套用或未分享的變更，請先在 Windows 上處理。`,
+      action: {
+        install: '安裝 WSL 並套用 WSL2',
+        update: '更新 WSL 並套用 WSL2',
+        'upgrade-version': '升級為 WSL2',
+        switch: '在 WSL2 中執行',
+      },
+      phase: {
+        elevating: '正在等待 Windows 系統管理員核准並安裝／更新 WSL…',
+        preparing: '正在為 Harness Relay 準備 WSL2（第一次會下載 Ubuntu 與 Node.js，需要幾分鐘）…',
+        migrating: '正在複製 Windows 上的對話、設定與金鑰到 WSL2…',
+        rebootRequired: 'WSL 已安裝完成，請重新啟動電腦。重開機後打開 Harness Relay，就會自動套用 WSL2。',
+        rebootWithMigrate: '已排定在重開機後同時複製你原本在 Windows 上的對話、設定與金鑰。',
+      },
+      failed: 'WSL2 設定失敗',
+      retryAfterReboot: '已重新開機？立即檢查並套用 WSL2',
+      manualCommand: '如果要自己動手，請用系統管理員身分在終端機執行：',
+      manualCommandPlain: '如果要自己動手，請在終端機執行：',
     },
   },
   agentEnv: {
@@ -5279,6 +6458,18 @@ export const zhTW = {
           '自動化在它自己的對話裡等你回答時，過了這麼久會提醒你一次：在那個對話裡、用推播通知，也放進收件匣。在等你回答的期間，它的下一次都會略過。每次開新對話的自動化不會提醒：它的下一次照樣在新對話裡執行。設為 0 就不提醒。',
         unit: '小時',
       },
+      autonomousBudgetUsd: {
+        label: '自主執行的預設美金安全上限',
+        description:
+          '當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計 USD 軟上限（排程觸發時跨該排程所有執行累計；其他自主喚醒則以該對話所有成員累計）。無法關閉為無上限；調高此值或設定明確預算後，達上限交還的對話會自動解除。',
+        unit: 'USD',
+      },
+      autonomousBudgetTokens: {
+        label: '自主執行的預設 Token 安全上限',
+        description:
+          '當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計 Token（輸入＋輸出）軟上限（排程觸發時跨該排程所有執行累計；其他自主喚醒則以該對話所有成員累計）。無法關閉為無上限。',
+        unit: 'tokens',
+      },
     },
     rangeDefault: (min: number, max: number, def: number) => `範圍 ${min}–${max} · 預設 ${def}`,
     rangeWithEnv: (min: number, max: number, envVal: number, def: number) => `範圍 ${min}–${max} · 啟動環境變數 ${envVal}（預設 ${def}）`,
@@ -5347,8 +6538,13 @@ export const zhTW = {
       },
       {
         title: '準備一位成員',
-        body: '在「設定」加入任一位成員就能開始；開源成員到「模型連線」填金鑰或端點。首席成員保存長期記憶、主動提議探索，也能只替自己自訂代理設定（MCP、skill、hook、工具、指示與記憶）。要找設定，在上方「搜尋設定」輸入名稱即可。',
+        body: '在「設定」加入成員，或接上自訂 ACP 程式（自動檢查相容性與安全）；開源成員可用金鑰、端點或一鍵本機 Ollama。首席成員保存長期記憶、主動提議探索，也能自訂代理設定；上方「搜尋設定」可快速找到。',
         action: '開啟設定',
+      },
+      {
+        title: '推薦工具包與常用 App',
+        body: '依工作情境一鍵套用離線技能、官方 HTTPS MCP 與常用 App，預設按需掛載省 token、不自動升版；自動組隊也能依問題推薦工具。仍可隨時手動客製化工具庫。',
+        action: '開啟工具',
       },
       {
         title: '開始新對話',
@@ -5357,7 +6553,7 @@ export const zhTW = {
       },
       {
         title: '團隊工作時',
-        body: '回覆即時顯示，你可以插話或停止；點「搜尋」可快速切到需要你回覆、有新回覆或正在進行中的對話。「⋯ → 檔案」可瀏覽、下載，資料夾可寫入且閒置時也可編輯或刪除。耗時的指令會交給背景工作，跑完再叫醒成員。',
+        body: '回覆即時顯示，你可以插話或停止；點「搜尋」可快速切到正在進行中、需要你回覆或有新回覆的對話。「⋯ → 檔案」可瀏覽、下載，資料夾可寫入且閒置時也可編輯或刪除。耗時的指令會交給背景工作，跑完再叫醒成員。',
         action: '開啟背景工作設定',
       },
       {
@@ -5366,16 +6562,7 @@ export const zhTW = {
       },
       {
         title: '互動畫面與應用程式預覽',
-        body: '在對話旁即時檢視互動畫面、向量圖、圖表與應用程式預覽。可切換版本、直接編輯並套用，或框選畫面區域標記成員修改；成員完成調整後，開著的預覽會自動更新。',
-      },
-      {
-        title: '專案',
-        body: '在「新對話」選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。在專案裡追蹤已驗證卡片、設定專案預算，並在「待我處理」查看成員請求。',
-      },
-      {
-        title: '在其他裝置打開',
-        body: '在手機上交辦任務、核准請求，成員照樣在這台電腦上執行。',
-        action: '在其他裝置打開',
+        body: '在對話旁即時檢視互動畫面、向量圖、圖表與應用程式預覽。可切換版本、直接編輯並套用，或用「圈選提問」標記成員提問或調整；成員完成調整後，開著的預覽會自動更新。',
       },
       {
         title: '自動任務',
@@ -5383,9 +6570,13 @@ export const zhTW = {
         action: '新自動任務',
       },
       {
-        title: '常用 App',
-        body: '連接 Gmail、行事曆、Slack 等服務，成員就能幫你查閱，寄信或發訊息前一定先等你確認。也可以在「進階」的工具庫加入 MCP 伺服器、skill 和記憶。',
-        action: '開啟 App 連線',
+        title: '專案',
+        body: '在「新對話」選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。方向還模糊時可先和首席成員在唯讀對話裡釐清需求、整理成完整規格，再審核規劃假設與疑問、追蹤已驗證卡片與預算。',
+      },
+      {
+        title: '其他裝置直連',
+        body: '從其他裝置交辦任務、核准請求，成員照樣在這台電腦上執行。',
+        action: '其他裝置直連',
       },
       {
         title: '電腦',
@@ -5393,14 +6584,14 @@ export const zhTW = {
         action: '安裝 Cua',
       },
       {
+        title: '客製化設定',
+        body: '在「設定 → 團隊」管理團隊範本；在「設定 → 工具」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查）；在「進階」即時調整團隊人數、逾時與自動修正上限。',
+        action: ['開啟工具庫', '開啟執行上限與環境參數'],
+      },
+      {
         title: '實驗室',
         body: '可以試用 CodeAct 讓成員寫程式呼叫工具、RLM 分段閱讀長文，或透過 ollaya 一鍵啟用開源 System 1 決策模型（Laya / Winnow）加速路由與審核，不影響回答品質。所有實驗功能預設關閉。',
         action: '開啟實驗室',
-      },
-      {
-        title: '客製化設定',
-        body: '在「設定 → 進階」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查），並即時調整團隊人數、自動組隊、回合逾時、自動修正與背景工作上限，不必重啟伺服器。',
-        action: ['開啟工具庫', '開啟執行上限與環境參數'],
       },
     ] as { title: string; body: string; action?: string | readonly string[] }[],
   },
@@ -5539,6 +6730,8 @@ export const zhTW = {
       decisions: '決定、理由、風險與未決事項',
       client: '可直接寄給客戶的摘要、確認事項與下一步',
     },
+    summaryInstructionsLabel: '其他整理需求（選填）',
+    summaryInstructionsPlaceholder: '例如：最後用簡報呈現、列出每位負責人的截止日…',
     endOnly: '先結束，稍後整理',
     startSummarize: '開始整理',
     importModalTitle: '匯入逐字稿或文字',
@@ -5571,10 +6764,16 @@ export const zhTW = {
     stop: '停止',
     stopped: '已停止。',
     thinking: '思考中…',
+    resendNote: '重新傳送後，這段追問裡這則之後的內容會被刪除，並從這裡重新回答。',
+    busyNote: '正在回覆中，請先停止再重送。',
     readOnlyNote: '唯讀側邊追問',
     memberUnavailable: '這位成員已不在團隊中，僅可查看過往追問紀錄。',
     shareBadge: '私下追問',
     shareClose: '關閉私下追問',
+    stepsIncluded: (thoughts: number, actions: number) => {
+      const parts = [thoughts > 0 ? `${thoughts} 段思考` : '', actions > 0 ? `${actions} 個步驟` : ''].filter(Boolean);
+      return `已帶入這則回覆的思考過程（${parts.join(' · ')}）`;
+    },
   },
 };
 

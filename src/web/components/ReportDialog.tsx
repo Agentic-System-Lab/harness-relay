@@ -34,6 +34,7 @@ import {
   ShotUploads,
   type MailLink,
   type ReportDraft,
+  type ReportKind,
   type Sent,
 } from '../report';
 import { ghProblem } from '../share';
@@ -77,6 +78,8 @@ function forget() {
 interface Props {
   /** Each CLI's status, as the sidebar has it: their versions go along with the report. */
   providers: ProviderStatus[];
+  /** Optional starting tab when opened from a specific context (e.g. 'idea' from scenario tool kits). */
+  initialKind?: ReportKind;
   onClose: () => void;
 }
 
@@ -86,11 +89,11 @@ interface Props {
  * the user uploads them, and the mail links to it. Rendered on the page's body, as the sidebar it is
  * opened from is moved on a phone (a transform), which would carry a fixed dialog with it.
  */
-export function ReportDialog({ providers, onClose }: Props) {
+export function ReportDialog({ providers, initialKind, onClose }: Props) {
   const { t, lang } = useI18n();
   const r = t.report;
   const picker = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(kept);
+  const [draft, setDraft] = useState<ReportDraft>(() => (initialKind ? { ...kept, kind: initialKind } : kept));
   const [shots, setShots] = useState(keptShots);
   // The upload, and what goes on (uploading, removing), as `uploads` has them.
   const [, uploadsChanged] = useReducer((n: number) => n + 1, 0);

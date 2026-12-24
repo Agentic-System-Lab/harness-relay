@@ -408,7 +408,34 @@ export function parsePrefs(value: string): AlertPrefs {
   } catch {
     /* defaults */
   }
-  return { done: raw.done !== false, needs: raw.needs !== false, sound: raw.sound !== false };
+  let quietHours: AlertPrefs['quietHours'];
+  if (raw.quietHours && typeof raw.quietHours === 'object' && !Array.isArray(raw.quietHours)) {
+    const q = raw.quietHours as Record<string, unknown>;
+    if (
+      typeof q.enabled === 'boolean' &&
+      typeof q.startHour === 'number' &&
+      Number.isInteger(q.startHour) &&
+      q.startHour >= 0 &&
+      q.startHour <= 23 &&
+      typeof q.endHour === 'number' &&
+      Number.isInteger(q.endHour) &&
+      q.endHour >= 0 &&
+      q.endHour <= 23
+    ) {
+      quietHours = {
+        enabled: q.enabled,
+        startHour: q.startHour,
+        endHour: q.endHour,
+        ...(typeof q.timeZone === 'string' && q.timeZone ? { timeZone: q.timeZone } : {}),
+      };
+    }
+  }
+  return {
+    done: raw.done !== false,
+    needs: raw.needs !== false,
+    sound: raw.sound !== false,
+    ...(quietHours ? { quietHours } : {}),
+  };
 }
 
 /** The payload as JSON, its text shortened until it fits in one push message. */

@@ -289,8 +289,8 @@ export function groupStatus(conversations: ConversationSummary[], seen: Record<s
   return best === undefined ? undefined : URGENCY[best];
 }
 
-/** The three quick-switch sections shown in the search dialog before a query is typed, in priority order. */
-export type SearchThreadSectionKey = 'needsReply' | 'unread' | 'running';
+/** The three quick-switch sections shown in the search dialog before a query is typed, in display order. */
+export type SearchThreadSectionKey = 'running' | 'needsReply' | 'unread';
 
 export interface SearchThreadItem {
   conv: ConversationSummary;
@@ -302,13 +302,13 @@ export interface SearchThreadSection {
   items: SearchThreadItem[];
 }
 
-const SEARCH_SECTION_ORDER: readonly SearchThreadSectionKey[] = ['needsReply', 'unread', 'running'];
+export const SEARCH_SECTION_ORDER: readonly SearchThreadSectionKey[] = ['running', 'needsReply', 'unread'];
 
 /**
  * Which quick-switch section of the search dialog a conversation belongs to before typing a query:
+ * - `running`: agents are currently replying (`running`)
  * - `needsReply`: needs the user (`waiting`, `confirm`, `answer`, `blocked`, `handback`)
  * - `unread`: finished with a new reply or error not yet opened (`unread`, `error`)
- * - `running`: agents are currently replying (`running`)
  * Idle, already-seen conversations return undefined. Each conversation belongs to at most one section,
  * following `convStatus()` priority.
  */
@@ -324,16 +324,16 @@ export function searchThreadBucket(
 }
 
 /**
- * Active and unread conversations grouped into quick-switch sections for the search dialog, in priority
- * order (`needsReply`, `unread`, `running`). Empty sections are omitted. Within `needsReply`, more urgent
- * states come first (as `URGENCY`), then newest updated; within `unread` and `running`, newest updated
+ * Active and unread conversations grouped into quick-switch sections for the search dialog, in display
+ * order (`running`, `needsReply`, `unread`). Empty sections are omitted. Within `needsReply`, more urgent
+ * states come first (as `URGENCY`), then newest updated; within `running` and `unread`, newest updated
  * comes first (id breaks ties).
  */
 export function searchThreadSections(conversations: ConversationSummary[], seen: Record<string, number>): SearchThreadSection[] {
   const buckets: Record<SearchThreadSectionKey, SearchThreadItem[]> = {
+    running: [],
     needsReply: [],
     unread: [],
-    running: [],
   };
   for (const conv of conversations) {
     const match = searchThreadBucket(conv, seen[conv.id]);

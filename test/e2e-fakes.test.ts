@@ -126,8 +126,8 @@ describe('the fake CLIs', () => {
     expect(installed(notInstalledBut(['codex', 'grok']))).toEqual(
       PROVIDERS.filter((p) => ['claude', 'codex', 'grok'].includes(p) && !NOT_YET_FAKED.includes(p)),
     );
-    expect(installed(notInstalledBut(['cursor', 'pi']))).toEqual(
-      PROVIDERS.filter((p) => ['claude', 'cursor', 'pi'].includes(p) && !NOT_YET_FAKED.includes(p)),
+    expect(installed(notInstalledBut(['antigravity', 'pi']))).toEqual(
+      PROVIDERS.filter((p) => ['claude', 'antigravity', 'pi'].includes(p) && !NOT_YET_FAKED.includes(p)),
     );
     // A CLI whose fake is not written is never installed, named or not.
     for (const p of NOT_YET_FAKED) expect(notInstalledBut([p])).toContain(p);
@@ -187,7 +187,7 @@ describe('the fake CLIs', () => {
   it('refuses to run under a name that is no CLI', () => {
     const r = run('nobody', ['--version']);
     expect(r.status).toBe(2);
-    expect(r.stderr).toMatch(/run me as claude, codex, grok, cursor-agent, agy, .* \(not nobody\)/);
+    expect(r.stderr).toMatch(/run me as claude, codex, grok, agy, .* \(not nobody\)/);
   });
 
   it("logs each start by the CLI's provider id, with its home", () => {
@@ -216,7 +216,7 @@ describe('the fake CLIs', () => {
   });
 
   it("names the lead agent's members of every CLI as the tests do", async () => {
-    const question = 'Who answers? e2e:team=claude,cursor,opencode,openhands,nobody';
+    const question = 'Who answers? e2e:team=claude,antigravity,opencode,openhands,nobody';
     const prompt = `Reply with only one of these JSON objects.\n<question>\n${question}\n</question>`;
     const r = await runAsync(
       'claude',
@@ -233,7 +233,7 @@ describe('the fake CLIs', () => {
     const team = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(result!.result!)![1]!) as { agents: { name: string; provider: string }[] };
     expect(team.agents.map((a) => [a.name, a.provider])).toEqual([
       ['Claude', 'claude'],
-      ['Cursor', 'cursor'],
+      ['Antigravity', 'antigravity'],
       ['OpenCode', 'opencode'],
       ['OpenHands', 'openhands'],
     ]);
@@ -325,18 +325,6 @@ describe('the fakes as launchers start them on Windows (e2e/specs/windows.spec.t
     if (FACTS[p].implemented) expect(r.stdout).toMatch(fakeModule(p).versionRe);
     else expect(r.stderr).toContain(`fake ${p}: not implemented yet`);
   }
-
-  it("starts Cursor's launcher as its Node and its script, which runs as Cursor", () => {
-    expect(win(bins.cursor)).toBe(`${WIN}\\cursor\\cursor-agent.cmd`);
-    const launch = windowsLaunch('cursor-agent', ['--version'], env('cursor'), fs, null);
-    const version = `${WIN}\\cursor\\versions\\2026.11.11-e2e0001`;
-    expect(launch).toEqual({
-      file: `${version}\\node.exe`,
-      args: [`${version}\\index.js`, '--version'],
-      env: { CURSOR_INVOKED_AS: 'cursor-agent.cmd' },
-    });
-    says('cursor', launch.args, launch.env);
-  });
 
   it("starts Muse Code's launcher as the binary its .muse-version names, which runs as Muse Code", () => {
     expect(win(bins.muse)).toBe(`${WIN}\\muse\\muse.cmd`);

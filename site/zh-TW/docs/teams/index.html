@@ -6,7 +6,7 @@
     <title>團隊與對話模式 · Harness Relay 文件</title>
     <meta
       name="description"
-      content="Harness Relay 文件：首席成員怎麼為新問題挑團隊，它能替你撰寫的範本與團隊檢查，以及團隊成員與三種對話模式。"
+      content="Harness Relay 文件：為你要打造的作品設計客製化 AI 團隊——自動組隊、範本、角色、三種對話模式與團隊檢查。"
     />
     <link rel="canonical" href="https://harnessrelay.app/zh-TW/docs/teams/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/teams/" />
@@ -19,10 +19,10 @@
     <meta property="og:title" content="團隊與對話模式 · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="Harness Relay 的團隊怎麼運作：首席成員為新問題從你的範本挑選或設計團隊，你要求時也會替你撰寫範本或團隊檢查；每位成員都有角色、使用的程式與模型，團隊以圓桌、平行或接力模式輪流，Harness Relay 再依你的團隊檢查驗收成果。"
+      content="AI-native user 怎麼在 Harness Relay 設計與指揮團隊：首席成員依需求從範本挑選或設計團隊，也能依一句話撰寫範本與團隊檢查；每位成員有各自的角色、程式與模型，依圓桌、平行或接力模式輪流協作，再由 Harness Relay 依規則驗收成果。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/teams/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="zh_TW" />
@@ -55,7 +55,7 @@
         "@id": "https://harnessrelay.app/zh-TW/docs/teams/#webpage",
         "url": "https://harnessrelay.app/zh-TW/docs/teams/",
         "name": "團隊與對話模式 · Harness Relay 文件",
-        "description": "Harness Relay 文件：首席成員怎麼為新問題挑團隊，它能替你撰寫的範本與團隊檢查，以及團隊成員與三種對話模式。",
+        "description": "Harness Relay 文件：為你要打造的作品設計客製化 AI 團隊——自動組隊、範本、角色、三種對話模式與團隊檢查。",
         "inLanguage": "zh-TW",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -141,16 +141,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="頁面段落">
-          <a href="../../use-cases/">使用情境</a>
-          <a href="../../#agents">成員</a>
-          <a href="../../#teams">團隊</a>
-          <a href="../../#more">功能</a>
-          <a href="../../#safety">安全</a>
-          <a href="../../#faq">常見問題</a>
-          <a href="../../#start">快速開始</a>
-          <a href="../" aria-current="true">文件</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>探索</summary>
@@ -162,7 +152,8 @@
               <a href="../../#safety">安全</a>
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
-              <a href="../" aria-current="true">文件</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
           <nav class="lang" aria-label="語言">
@@ -285,7 +276,7 @@
             每個新問題，首席成員都會讀過問題、目前為止的對話、目前的團隊，以及你所有的範本。接著它會沿用目前的團隊、直接套用某個範本、調整一個範本（增減成員、改寫角色、換對話模式），或設計新的團隊，並在<b>團隊設計</b>卡片上說明理由。
           </p>
           <p>
-            它依每位成員的程式能做什麼來安排：它們的模型，以及各自有哪些工具。要上網查資料的成員，會放在查得到的程式上；需要深入推理的，會給更強的模型或推理強度。它寫的每個角色，也會照該成員所用模型最能理解的方式來寫；你範本裡的角色則維持你寫的樣子。
+            它依每位成員的程式在這個對話的權限下能做什麼來安排：它們的模型、支援的推理強度，以及各自有哪些工具。在完全存取以外（以及無人值守的自動任務中），在這台電腦上只能以完全存取執行的程式（例如 Linux 上的 OpenCode）會被自動排除，確保設計出的團隊能順利執行。要上網查資料的成員，會放在查得到的程式上；需要深入推理的，會給更強的模型或推理強度。它寫的每個角色，也會照該成員所用模型最能理解的方式來寫；你範本裡的角色則維持你寫的樣子。
           </p>
           <figure class="doc-figure">
             <img
@@ -296,7 +287,7 @@
               loading="lazy"
             />
             <figcaption>
-              依內建範本調整的團隊，取自使用情境「<a href="../../use-cases/#fix-a-bug">一個 bug 三種修法，留下最好的</a>」。
+              依內建範本在平行模式下調整的團隊。更多團隊實錄請見<a href="../../use-cases/">使用情境</a>。
             </figcaption>
           </figure>
           <ul>
@@ -352,7 +343,7 @@
             </tbody>
           </table>
           <p>
-            在<b>新對話</b>頁展開<b>管理團隊範本</b>。點一個範本打開它，或按<b>新增範本</b>從空白團隊開始。範本有名稱、<b>說明</b>（首席成員
+            打開 <b>設定 → 團隊</b> 來管理<b>團隊範本</b>。點一個範本打開它，或按<b>新增範本</b>從空白團隊開始。範本有名稱、<b>說明</b>（首席成員
             挑範本時會讀它，所以寫清楚這個團隊適合什麼）、成員，以及輪流的方式。
           </p>
           <ul>
@@ -393,7 +384,7 @@
             </dd>
             <dt>成員檔案權限</dt>
             <dd>
-              預設為<b>跟隨對話權限</b>。你（或在設計與調整團隊時由首席成員）可為個別成員設定更低的上限（例如在<b>允許修改檔案</b>、<b>替我審核</b>或<b>完全存取</b>的對話中，讓審查者或評測者保持<b>唯讀</b>）。成員的實際權限絕不會高於對話權限，受限成員會在團隊設計卡片與對話標頭顯示權限標章、不會繼承對話的「本對話都允許」規則，且唯讀評測者仍可檢視隊友的差異並透過 <code>preview_observe</code> 唯讀觀察執行中的應用程式預覽，而不具寫入權限。<a href="../permissions/#levels">各級權限</a>
+              預設為<b>跟隨對話權限</b>。你（或在<b>允許修改檔案</b>／<b>替我核准</b>對話中設計團隊，以及調整團隊時明確要求由首席成員設定）可為個別成員設定更低的上限（例如讓審查者或評測者保持<b>唯讀</b>）。將對話切換為<b>完全存取</b>時會自動清除既有的成員上限，且<b>完全存取</b>下的自動組隊預設讓所有成員都以完全存取執行，但事後你仍可手動替單一成員設回更低權限。成員的實際權限絕不會高於對話權限，受限成員會在團隊設計卡片與對話標頭顯示權限標章、不會繼承對話的「本對話都允許」規則，且唯讀評測者仍可檢視隊友的差異並透過 <code>preview_observe</code> 唯讀觀察執行中的應用程式預覽，而不具寫入權限。<a href="../permissions/#levels">各級權限</a>
             </dd>
             <dt>工具</dt>
             <dd>這位成員可以用工具庫裡的哪些項目。<a href="../tools/">工具</a></dd>
@@ -560,7 +551,7 @@
               在<a href="../projects/">專案</a>中，Harness Relay 也會在把任務成果分享進專案資料夾之前，先在獨立的候選複本執行同樣的團隊檢查，絕不先把未驗證的修改寫入專案資料夾。若檢查未通過，分享會被拒絕並請團隊修正；只有你能在分享卡片或專案看板明確選擇<b>仍要分享</b>。若修改動到了檢查指令會讀取的設定檔，檢視後可選<b>確認後執行指令，通過就分享</b>。
             </p>
             <p>
-              <b>設定 → 進階 → 工具庫</b>的 <b>Hooks</b> 與<b>團隊檢查預設</b>決定每個新對話和新自動任務一開始帶著的規則。自動任務在沒人看著時執行，未通過就是那一次的結果，不會等你。
+              <b>設定 → 工具 → 工具庫</b>的 <b>Hooks</b> 與<b>團隊檢查預設</b>決定每個新對話和新自動任務一開始帶著的規則。自動任務在沒人看著時執行，未通過就是那一次的結果，不會等你。
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>
@@ -574,20 +565,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="技術細節">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>首席成員讀了什麼、成員的每個欄位、各對話模式的規則，以及團隊檢查的每種情況，都在 GitHub 上的使用者說明裡：</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#自動組隊">自動組隊</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#範本">範本</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#團隊成員">團隊成員</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#對話規則">對話規則</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#團隊檢查">團隊檢查</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#對話中修改團隊">對話中修改團隊</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="頁面">
           <a href="../first-chat/" rel="prev"><span>上一頁</span><b>第一次對話</b></a>

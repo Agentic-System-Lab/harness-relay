@@ -22,7 +22,7 @@
       content="Quick fixes for what Harness Relay's users meet most: members not signed in or not found, replies that stop or wait, folders that are busy or refused, the desktop app, voice input and the phone; where your data is, and how to report a problem."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/troubleshooting/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="en_US" />
@@ -144,16 +144,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../#agents">Members</a>
-          <a href="../../#teams">Teams</a>
-          <a href="../../#more">Features</a>
-          <a href="../../#safety">Safety</a>
-          <a href="../../#faq">FAQ</a>
-          <a href="../../#start">Quick start</a>
-          <a href="../" aria-current="true">Docs</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>Explore</summary>
@@ -166,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
           <nav class="lang" aria-label="Language">
@@ -377,8 +368,8 @@
                 <td>When a member cannot pick up where it was, Harness Relay starts it afresh, reading the chat as a new member does: in a long chat, the older part as a summary, so say a detail again if it matters. That is expected after you change the folder or the member’s program, or raise the permission. <a href="../conversations/#interrupted">When the work is interrupted</a></td>
               </tr>
               <tr>
-                <th scope="row">Cursor or Antigravity asks about every command, even tests</th>
-                <td>Expected: neither has a sandbox in Harness Relay, so below full access their commands ask you. <b>Always allow</b> covers the next ones like it.</td>
+                <th scope="row">Antigravity asks about every command, even tests</th>
+                <td>Expected when Antigravity's terminal sandbox cannot run (native Windows, <code>agy</code> older than 1.6.2, or Linux with unprivileged user namespaces restricted), so below full access its commands ask you. Update to <code>agy</code> 1.6.2+ on macOS/Linux, or use <b>Always allow</b> for similar commands.</td>
               </tr>
               <tr>
                 <th scope="row">Antigravity or Copilot stops as soon as you decline something</th>
@@ -453,10 +444,6 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row">macOS says Apple could not verify Harness Relay</th>
-                <td>Open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b>. The installers are not signed yet, so this happens the first time.</td>
-              </tr>
-              <tr>
                 <th scope="row">Windows says it protected your PC</th>
                 <td>Click <b>More info</b>, then <b>Run anyway</b>.</td>
               </tr>
@@ -508,7 +495,7 @@
               </tr>
               <tr>
                 <th scope="row">Voice input does not install</th>
-                <td>Open <b>Settings → Advanced → Voice input</b> and read the error and the install log. On macOS, install <a href="https://brew.sh">Homebrew</a> first.</td>
+                <td>Open <b>Settings → Advanced → Voice input</b> and read the error and the install log. On Intel Macs, install <a href="https://brew.sh">Homebrew</a> or point <b>whisper-server path</b> to a local binary.</td>
               </tr>
               <tr>
                 <th scope="row">Speech turns into text slowly</th>
@@ -593,7 +580,9 @@
             <li>
               <b>API keys and passwords</b> are not in that folder: they are in your system's credential store (Keychain on
               macOS, Credential Manager on Windows, your keyring on Linux). With the server in WSL2, which has no credential
-              store, they are in its <code>data</code> folder's database, encrypted.
+              store, they are in its <code>data</code> folder's database, encrypted. When switching a Windows desktop install to
+              WSL2 for the first time, Harness Relay can copy your existing Windows conversations, settings and keys over without
+              removing the original Windows data.
             </li>
             <li>
               <b>Each member you sign in to</b> keeps its own work history where it always does, as when you run it
@@ -665,17 +654,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="Technical details">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>Every member's own messages, and the problems of running from source or on a server, are in the docs on GitHub:</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#7-troubleshooting">Troubleshooting, in full</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#6-where-data-is-stored">Where data is stored</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#troubleshooting">Phone troubleshooting</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../phone/" rel="prev"><span>Previous</span><b>Use it from your phone</b></a>

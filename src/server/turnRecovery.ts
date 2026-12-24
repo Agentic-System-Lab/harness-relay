@@ -160,7 +160,7 @@ export function modelMaker(id: string | undefined): string | undefined {
  * The CLIs whose catalog holds several makers' models: a model that does not say its maker is never moved from there
  * (`fallbackChoices()`), as any other might be another maker's, billed otherwise (Cursor's `auto`, a model of its own).
  */
-export const MULTI_MAKER_CLIS: readonly string[] = ['copilot', 'cursor'];
+export const MULTI_MAKER_CLIS: readonly string[] = ['copilot'];
 
 /**
  * The model that ran, named: a member left on the default ran its account's default model (`models().defaultModel`),
@@ -290,7 +290,6 @@ export function freshSessionRetry(
  */
 export const BILLED_BY_USE_ENV: Partial<Record<Provider, readonly string[]>> = {
   codex: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
-  cursor: ['CURSOR_API_KEY'],
 };
 
 /**

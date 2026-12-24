@@ -81,10 +81,9 @@ function extractElement(html, tag, className) {
 
 /**
  * One page's searchable pieces: the lead (no id), then each section (those in the page's Advanced fold
- * too), up to its first `h3` and then each `h3` with what follows it (`sub`, its id the h3's), then the
- * closing technical-details block (`.doc-more`), which is copied as Markdown and is not a section of its
- * own. `text` is the piece's words, headings included; `heading` is its section's `h2`, `subheadings` its
- * `h3`, which ranks above the body and below the `h2`.
+ * too), up to its first `h3` and then each `h3` with what follows it (`sub`, its id the h3's). `text` is
+ * the piece's words, headings included; `heading` is its section's `h2`, `subheadings` its `h3`, which
+ * ranks above the body and below the `h2`.
  */
 export function indexPage(html) {
   const title = plainText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? '');
@@ -104,12 +103,6 @@ export function indexPage(html) {
       const subheading = plainText(sub?.[2] ?? '');
       sections.push({ id: subId || id, heading, subheadings: subheading ? [subheading] : [], text: plainText(part), sub: true });
     }
-  }
-  const more = extractElement(body, 'aside', 'doc-more');
-  if (more) {
-    const label = plainText(/\baria-label="([^"]*)"/i.exec(more)?.[1] ?? '');
-    const text = plainText(more);
-    if (text) sections.push({ id: '', heading: label, subheadings: [], text });
   }
   return { title, sections };
 }
@@ -567,11 +560,6 @@ function renderBlock(node, ctx) {
   // The previous and next links, and the breadcrumbs above the title, are the page's chrome.
   if (node.tag === 'nav' && (hasClass(node, 'doc-pager') || hasClass(node, 'doc-crumbs'))) return '';
   if (hasClass(node, 'doc-note')) return quote(renderBlocks(node.children, ctx));
-  if (node.tag === 'aside' && hasClass(node, 'doc-more')) {
-    const label = node.attrs['aria-label'] || 'Details';
-    const body = renderBlocks(node.children, ctx);
-    return body ? `## ${label}\n\n${body}` : '';
-  }
   if (node.tag === 'figure') return renderFigure(node, ctx);
   if (node.tag === 'ul') return renderList(node, ctx, false);
   if (node.tag === 'ol') return renderList(node, ctx, true);

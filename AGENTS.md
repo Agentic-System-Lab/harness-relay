@@ -6,7 +6,7 @@ This file keeps what every change needs: the commands, the rules and the gotchas
 
 ## What this is
 
-Harness Relay is a local web app, a task assistant: in one chat, the real `claude`, `codex`, `grok`, `cursor-agent` (Cursor), `agy` (Antigravity), `copilot` (GitHub Copilot CLI) and `muse` (Muse Code) CLIs, and five open-source coding-agent CLIs (OpenCode, Goose, Cline, OpenHands, Pi: the "open agents"), work with the user and with each other. The open agents have no sign-in in Harness Relay: they run on the model backends the user sets up, and below full access inside Harness Relay's own OS sandbox.
+Harness Relay is a local web app, a task assistant: in one chat, the real `claude`, `codex`, `grok`, `agy` (Antigravity), `copilot` (GitHub Copilot CLI) and `muse` (Muse Code) CLIs, and five open-source coding-agent CLIs (OpenCode, Goose, Cline, OpenHands, Pi: the "open agents"), work with the user and with each other. The open agents have no sign-in in Harness Relay: they run on the model backends the user sets up, and below full access inside Harness Relay's own OS sandbox.
 
 - **Server**: Node.js ≥ 24.11, TypeScript, [Hono](https://hono.dev), run with `tsx` (no build step). It owns conversations, decides who speaks next, spawns the agent CLIs and stores everything in SQLite (`node:sqlite`). The CLIs do the inference, but for RLM mode's sub-model (`src/server/llmQuery.ts`), which the server asks itself.
 - **Client**: React 19 + Vite, live updates over Server-Sent Events.

@@ -190,3 +190,145 @@ def preview_observe_allowed(same_conversation: Bool, tier: GatewayTier, session_
       True{}
     case _ _ _:
       False{}
+
+# npm CLI installer script policy (`src/server/cliInstall.ts`: `npmInstallArgs()` and `installerEnv()`).
+# Only recipes with an explicit `allowScripts` list run install scripts, and only for their listed package(s);
+# recipes without `allowScripts` always pass `--ignore-scripts`. Inherited npm script/prefix overrides are stripped.
+type NpmScriptPolicy is Data:
+  NpmIgnoreAll{}
+  NpmAllowListed{}
+  NpmAllowAll{}
+
+def npm_install_script_policy(has_allow_scripts: Bool) -> NpmScriptPolicy:
+  match has_allow_scripts:
+    case True{}:
+      NpmAllowListed{}
+    case False{}:
+      NpmIgnoreAll{}
+
+def npm_script_runs_for(policy: NpmScriptPolicy, is_allowlisted: Bool) -> Bool:
+  match policy is_allowlisted:
+    case NpmIgnoreAll{} _:
+      False{}
+    case NpmAllowListed{} True{}:
+      True{}
+    case NpmAllowListed{} False{}:
+      False{}
+    case NpmAllowAll{} _:
+      True{}
+
+type InstallerEnvVar is Data:
+  InstallerNesting{}
+  InstallerNpmLifecycle{}
+  InstallerNpmScriptOrPrefixOverride{}
+  InstallerPlainVar{}
+
+def installer_env_keeps(v: InstallerEnvVar) -> Bool:
+  match v:
+    case InstallerPlainVar{}:
+      True{}
+    case _:
+      False{}
+
+# Copilot BYOK provider variable isolation on endpoint turns (`copilotEnv()`, `src/server/agents/copilot.ts`).
+type CopilotByokVar is Data:
+  CopilotByokSetByRun{}
+  CopilotByokOther{}
+  CopilotNonByok{}
+
+def copilot_endpoint_keeps_inherited(v: CopilotByokVar) -> Bool:
+  match v:
+    case CopilotNonByok{}:
+      True{}
+    case _:
+      False{}
+
+# Model picker warning when a CLI runs on a custom endpoint whose context window it ignores
+# (`showsEndpointContextWarning()`, `src/web/backends.ts`, `ENDPOINT_CONTEXT_IGNORED`, `src/shared/types.ts`).
+def endpoint_context_warning_shown(cli_ignores_context: Bool, model_is_endpoint: Bool) -> Bool:
+  Bool.and(cli_ignores_context, model_is_endpoint)
+
+# Local-only webhook peer gate (`isLoopbackWebhookRequest()` in src/server/app.ts):
+# `POST /api/hooks/:id` rejects any request from a non-loopback peer OR carrying proxy forwarding headers.
+def hook_peer_allowed(is_loopback: Bool, has_forwarded: Bool) -> Bool:
+  Bool.and(is_loopback, Bool.not(has_forwarded))
+
+# Cline 3.0.77 workspace-trust boundary (`CLINE_TRUST_WORKSPACE` in `src/server/agents/cline.ts`):
+# cleared (`''` via `CLINE_EMPTY_ENV`) on agent runs (`prepareCline`) and catalog probes (`clineProbeEnv`),
+# and set (`'1'`) only for the read-only native config listing probe (`clineNative`).
+type ClineExecKind is Data:
+  ClineAgentRun{}
+  ClineCatalogProbe{}
+  ClineNativeConfigProbe{}
+
+def cline_trust_workspace_allowed(k: ClineExecKind) -> Bool:
+  match k:
+    case ClineNativeConfigProbe{}:
+      True{}
+    case _:
+      False{}
+
+# Project-board app preview gate (`projectPreviewRequestAllowed()` in src/server/previewTarget.ts):
+# `/api/groups/:id/preview*` serves ONLY from the project's own root folder (`root` absent or `'cwd'`),
+# never a chat reply (`messageId`) or an agent worktree, and only when the project has a folder.
+def project_preview_allowed(has_root: Bool, has_message_id: Bool, root_is_cwd: Bool) -> Bool:
+  match has_root:
+    case False{}:
+      False{}
+    case True{}:
+      match has_message_id:
+        case True{}:
+          False{}
+        case False{}:
+          root_is_cwd
+
+# Whether `AppPreview` accepts `relay-preview-select` postMessages (`previewAcceptsSelectMessage()`):
+# never without a chat (`has_chat == False` on a project board) and never unless annotation mode is active.
+def preview_accepts_select_message(has_chat: Bool, annotating: Bool) -> Bool:
+  Bool.and(has_chat, annotating)
+
+# Whether `AppPreview` mounts `.app-preview-problems` (`previewShowsProblemsBar()`):
+# on a project board (`has_chat == False`), only when there are concrete runtime errors (`has_problems`),
+# never an empty container for start failure/notice with no feedback button.
+def preview_shows_problems_bar(has_chat: Bool, has_problems: Bool, has_issues: Bool) -> Bool:
+  match has_problems:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.and(has_chat, has_issues)
+
+# Whether `AppPreview` offers the Edit tab (`previewShowsEditTab()`):
+# never on a read-only project board (`has_chat == False`) and never without a resolved folder.
+def preview_shows_edit_tab(has_chat: Bool, has_folder: Bool) -> Bool:
+  Bool.and(has_chat, has_folder)
+
+# Agent-generated media admission gate (`generatedMediaAllowed()` in `src/server/generatedMedia.ts`),
+# covering raster images, audio, and video.
+# Inline media requires count cap, per-kind size cap, valid magic bytes, allowed MIME (never SVG/HTML/
+# HEIC/remote URLs), and declared-vs-sniffed kind match. File-backed media (`savedPath`) additionally
+# requires `path_allowed_in_root` within an explicitly allowlisted root for that turn.
+type GeneratedMediaSource is Data:
+  MediaInline{}
+  MediaFile{}
+
+def generated_media_allowed(
+  within_count_cap: Bool,
+  within_size_cap: Bool,
+  valid_media_magic: Bool,
+  declared_mime_allowed: Bool,
+  kind_matches_declared: Bool,
+  src: GeneratedMediaSource,
+  path_allowed_in_root: Bool
+) -> Bool:
+  match within_count_cap within_size_cap valid_media_magic declared_mime_allowed kind_matches_declared src path_allowed_in_root:
+    case True{} True{} True{} True{} True{} MediaInline{} _:
+      True{}
+    case True{} True{} True{} True{} True{} MediaFile{} True{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Tool-returned media emission filter (`shouldEmitToolMedia()` in `src/server/agents/media.ts`):
+# Never auto-embed media returned by read-only inspection tools or Harness Relay's own gateway tools.
+def tool_media_emit_allowed(is_read_only_tool: Bool, is_gateway_tool: Bool) -> Bool:
+  Bool.and(Bool.not(is_read_only_tool), Bool.not(is_gateway_tool))

@@ -74,18 +74,18 @@ test.describe('approvals', () => {
   });
 
   test.describe(() => {
-    withClis('cursor');
-    test('a command is said in plain words above it, also for a CLI that describes none (Cursor)', async ({ page, relay }) => {
-      needsBelowFull('cursor');
-      const cursor = CLIS.find((c) => c.provider === 'cursor')!;
-      await openTeamChat(page, relay, [member(cursor)], { permission: 'read-only' });
+    withClis('antigravity');
+    test('a command is said in plain words above it, also for a CLI that describes none (Antigravity)', async ({ page, relay }) => {
+      needsBelowFull('antigravity');
+      const agy = CLIS.find((c) => c.provider === 'antigravity')!;
+      await openTeamChat(page, relay, [member(agy)], { permission: 'read-only' });
       await send(page, 'Publish the package e2e:approve=publish');
-      const card = page.getByRole('region', { name: '@Cursor wants to run a command' });
+      const card = page.getByRole('region', { name: '@Antigravity wants to run a command' });
       const explain = card.locator('.approval-explain');
       await expect(explain).toHaveText('This command will publish a package for other people to download.');
       await expectAbove(explain, card.locator('.approval-detail'));
       await card.getByRole('button', { name: 'Decline' }).click();
-      await expect((await finishedReply(page, 'Cursor')).locator('.approval-done')).toContainText('Declined');
+      await expect((await finishedReply(page, 'Antigravity')).locator('.approval-done')).toContainText('Declined');
     });
   });
 

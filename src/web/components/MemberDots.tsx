@@ -1,5 +1,5 @@
 import type { AgentConfig } from '../../shared/types';
-import { PROVIDER_COLOR } from '../util';
+import { providerColor } from '../util';
 
 /** One dot per member in its CLI's colour; large teams show the first few and "+N". */
 export function MemberDots({
@@ -16,7 +16,7 @@ export function MemberDots({
   return (
     <span className={className} title={agents.map((a) => `@${a.name}`).join(', ')}>
       {shown.map((a, i) => (
-        <i key={i} style={{ background: PROVIDER_COLOR[a.provider] }} />
+        <i key={i} style={{ background: providerColor(a.provider) }} />
       ))}
       {more > 0 && <span className="dots-more">+{more}</span>}
     </span>

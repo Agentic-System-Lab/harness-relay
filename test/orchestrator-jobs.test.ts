@@ -1,6 +1,6 @@
 /*
  * Background jobs in a conversation (`src/server/jobs.ts`, the orchestrator's part): the job tools given
- * to a turn only while Settings → Advanced → Tool library has them on (as it has by default) and the chat may edit files; a job's card in
+ * to a turn only while Settings → Tools → Tool library has them on (as it has by default) and the chat may edit files; a job's card in
  * the reply of the turn that started it; the member woken with its end (at once, or from the queue once
  * the team is free), not when it asked not to be, past the limit of wakes in a row, or when someone
  * stopped it; Stop on its card; each turn told which still run; and its jobs stopped and their folders
@@ -1183,5 +1183,40 @@ describe('background jobs in a conversation', () => {
       await vi.waitFor(() => expect(card!.woke).toBe('limit'));
       expect(textOf(conv.messages.at(-1)!)).toContain('background jobs woke it 3 times in a row');
       expect(calls).toHaveLength(1);
+    }));
+
+  it('releases dependent project tasks when a real JobManager silent (wake: false) job ends', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      store.createGroup({ id: 'g-job', name: 'Job Project' });
+      store.setTaskGroup('g-job', true, 'Ship', undefined, { review: 'auto' });
+      const upstream = solo();
+      const downstream = solo();
+      store.moveToGroup(upstream.id, 'g-job');
+      store.moveToGroup(downstream.id, 'g-job');
+      store.setTaskDepends(downstream.id, 'g-job', [upstream.id]);
+      store.holdTaskOpening('g-job', downstream.id, 'Run downstream after silent job', false);
+
+      fake.inTurn = async () => {
+        await grants.at(-1)!.ctx.jobs!.start({ name: 'silent-build', command: 'echo ok', timeoutMin: 5, wake: false });
+      };
+      await orchestrator.send(upstream.id, 'kick off build');
+      await finish(upstream.id);
+      fake.inTurn = undefined;
+      // Downstream stays held while the silent job is still running.
+      expect(downstream.messages.filter((m) => m.author.kind === 'user')).toHaveLength(0);
+      expect(store.taskOpening(downstream.id)).toBeDefined();
+
+      // Ending the real JobManager job triggers `tell('end', job)` BEFORE `.finally(() => jobs.delete(id))`;
+      // `JobManager.running()` must exclude the already-ended job so `taskRunEnded()` fires and releases downstream.
+      runs.at(-1)!.end({ code: 0 });
+      await vi.waitFor(() =>
+        expect(downstream.messages.filter((m) => m.author.kind === 'user').map((m) => textOf(m))).toEqual([
+          'Run downstream after silent job',
+        ]),
+      );
+      await finish(downstream.id);
     }));
 });

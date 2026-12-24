@@ -10,6 +10,7 @@ import {
   isDefaultMeetingTitle,
   isMeetingSummaryRequest,
   MEETING_SUMMARY_TEMPLATES,
+  meetingSummaryInstructions,
   meetingSummaryTemplate,
   meetingSummaryTitleFrom,
   parseImportedTranscript,
@@ -181,6 +182,59 @@ Bob: Agreed, can you confirm the deadline?`;
     expect(enLead).not.toContain('If another member already chose a format');
     // A format the user picked never carries the note about keeping to another member's format.
     expect(buildMeetingSummaryPrompt(meeting, { lang: 'en', template: 'decisions' })).not.toContain('If another member');
+  });
+
+  it('normalizes optional summary instructions, appends them to the prompt, and preserves first-line request detection', () => {
+    for (const empty of [undefined, null, '', '   \n\t  ', 123, {}, []]) {
+      expect(meetingSummaryInstructions(empty)).toBeUndefined();
+    }
+    expect(meetingSummaryInstructions('  最後用簡報呈現  ')).toBe('最後用簡報呈現');
+    expect(meetingSummaryInstructions('Line 1\r\nLine 2\rLine 3')).toBe('Line 1\nLine 2\nLine 3');
+    const oversized = 'a'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars + 250);
+    expect(meetingSummaryInstructions(oversized)).toHaveLength(MEETING_LIMITS.maxSummaryInstructionsChars);
+    // Truncating across an emoji surrogate pair drops the lone trailing high surrogate cleanly.
+    const splitEmoji = 'a'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars - 1) + '😀';
+    expect(meetingSummaryInstructions(splitEmoji)).toBe('a'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars - 1));
+    const exactEmoji = 'a'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars - 2) + '😀';
+    expect(meetingSummaryInstructions(exactEmoji)).toBe(exactEmoji);
+
+    const meeting = { title: 'Q4 Sync', context: {}, notes: '', elapsedMs: 90_000, segments: [] };
+    // Empty/whitespace instructions leave the prompt identical to omitting them.
+    for (const lang of ['zh-TW', 'en'] as const) {
+      expect(buildMeetingSummaryPrompt(meeting, { lang, instructions: '   ' })).toBe(buildMeetingSummaryPrompt(meeting, { lang }));
+    }
+
+    const zhPrompt = buildMeetingSummaryPrompt(meeting, { lang: 'zh-TW', template: 'auto', instructions: '最後用簡報呈現' });
+    expect(zhPrompt).toContain('其他整理需求：最後用簡報呈現');
+    expect(zhPrompt.indexOf('其他整理需求：')).toBeLessThan(zhPrompt.indexOf('規則：'));
+    expect(isMeetingSummaryRequest(zhPrompt)).toBe(true);
+
+    const zhMultiline = buildMeetingSummaryPrompt(meeting, {
+      lang: 'zh-TW',
+      template: 'onepage',
+      instructions: '最後用簡報呈現\n補上風險清單',
+    });
+    expect(zhMultiline).toContain('其他整理需求：\n最後用簡報呈現\n補上風險清單');
+    expect(zhMultiline.indexOf('其他整理需求：')).toBeLessThan(zhMultiline.indexOf('規則：'));
+    expect(isMeetingSummaryRequest(zhMultiline)).toBe(true);
+
+    const enSingle = buildMeetingSummaryPrompt(meeting, {
+      lang: 'en',
+      template: 'auto',
+      instructions: 'Present as slides at the end',
+    });
+    expect(enSingle).toContain('Additional instructions: Present as slides at the end');
+    expect(enSingle.indexOf('Additional instructions:')).toBeLessThan(enSingle.indexOf('Rules:'));
+    expect(isMeetingSummaryRequest(enSingle)).toBe(true);
+
+    const enPrompt = buildMeetingSummaryPrompt(meeting, {
+      lang: 'en',
+      template: 'decisions',
+      instructions: 'Present as slides at the end\nInclude a timeline slide',
+    });
+    expect(enPrompt).toContain('Additional instructions:\nPresent as slides at the end\nInclude a timeline slide');
+    expect(enPrompt.indexOf('Additional instructions:')).toBeLessThan(enPrompt.indexOf('Rules:'));
+    expect(isMeetingSummaryRequest(enPrompt)).toBe(true);
   });
 
   it("knows End & summarize's request by its first line, in either language, whatever the meeting is called", () => {
@@ -797,6 +851,42 @@ describe('MeetingService & HTTP routes', () => {
     );
     expect(sumTeam.status).toBe(200);
     expect(sendSpy).toHaveBeenLastCalledWith('conv-http', expect.any(String), undefined, false, undefined, {});
+
+    // Optional instructions are normalized and injected into the summary prompt; blank or non-string values are ignored.
+    const sumCustom = await app.request(
+      '/api/conversations/conv-http/meeting/summarize',
+      jsonReq('POST', { runner: 'team', template: 'auto', instructions: '  最後用簡報呈現  ' }),
+    );
+    expect(sumCustom.status).toBe(200);
+    expect(sendSpy.mock.lastCall?.[1]).toContain('其他整理需求：最後用簡報呈現');
+    expect(isMeetingSummaryRequest(String(sendSpy.mock.lastCall?.[1]))).toBe(true);
+
+    const sumBlank = await app.request(
+      '/api/conversations/conv-http/meeting/summarize',
+      jsonReq('POST', { runner: 'team', template: 'auto', instructions: '   ' }),
+    );
+    expect(sumBlank.status).toBe(200);
+    expect(sendSpy.mock.lastCall?.[1]).not.toContain('其他整理需求：');
+
+    const sumNonString = await app.request(
+      '/api/conversations/conv-http/meeting/summarize',
+      jsonReq('POST', { runner: 'team', template: 'auto', instructions: { bad: true } }),
+    );
+    expect(sumNonString.status).toBe(200);
+    expect(sendSpy.mock.lastCall?.[1]).not.toContain('其他整理需求：');
+
+    const sumLong = await app.request(
+      '/api/conversations/conv-http/meeting/summarize',
+      jsonReq('POST', {
+        runner: 'lead',
+        template: 'onepage',
+        instructions: 'x'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars + 500),
+      }),
+    );
+    expect(sumLong.status).toBe(200);
+    const longPrompt = String(sendSpy.mock.lastCall?.[1]);
+    expect(longPrompt).toContain(`其他整理需求：${'x'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars)}`);
+    expect(longPrompt).not.toContain('x'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars + 1));
 
     // The format is the one asked for; none, or one the server does not know, is Auto-detect (the members decide)
     for (const [template, note] of [

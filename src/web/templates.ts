@@ -1,7 +1,7 @@
 import {
   PROVIDERS,
-  PROVIDER_LABEL,
   accountUsable,
+  providerLabel,
   type AgentConfig,
   type ConversationSettings,
   type GalleryEntry,
@@ -121,12 +121,7 @@ export function filterGallery(entries: GalleryEntry[], query: string): GalleryEn
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return entries;
   return entries.filter((e) => {
-    const text = [
-      e.name,
-      e.description ?? '',
-      e.author,
-      ...e.agents.flatMap((a) => [a.name, `@${a.name}`, PROVIDER_LABEL[a.provider] ?? a.provider]),
-    ]
+    const text = [e.name, e.description ?? '', e.author, ...e.agents.flatMap((a) => [a.name, `@${a.name}`, providerLabel(a.provider)])]
       .join('\n')
       .toLowerCase();
     return words.every((w) => text.includes(w));

@@ -1,6 +1,6 @@
 {
   "provider": "goose",
-  "version": "1.61.1",
+  "version": "1.64.0",
   "shapes": {
     "reply": {
       "kinds": {

@@ -3,7 +3,7 @@
 import {
   MEMORY_SCOPES,
   PROVIDERS,
-  PROVIDER_LABEL,
+  providerLabel,
   agentHasTool,
   isOpenProvider,
   toolKey,
@@ -42,11 +42,11 @@ export function toolItems(lib: ToolLibraryView): ToolItem[] {
       name: scope,
       providers: scope === 'all' ? [...PROVIDERS] : [scope],
     })),
-    // Harness Relay's own tools, while this server can give them, once a group is given to some CLI: one
-    // given to none is not in the library yet (an empty library still says so).
+    // Harness Relay's own tools, while this server can give them, once a group is given to some CLI
+    // or enabled on-demand: one given to none and not on-demand is not in the library yet.
     ...(lib.gateway.available
       ? lib.relayTools
-          .filter((g) => g.providers.length)
+          .filter((g) => g.providers.length || g.onDemand)
           .map<ToolItem>((g) => ({ key: toolKey('relay', g.group), kind: 'relay', name: g.group, providers: g.providers }))
       : []),
   ];
@@ -59,7 +59,7 @@ export function toolItems(lib: ToolLibraryView): ToolItem[] {
  * "Agent homes"); what else it loads (a project's skills, Cline's ~/.agents) Settings lists.
  */
 export function ownSetupText(t: Messages, provider: Provider): string {
-  const cli = PROVIDER_LABEL[provider];
+  const cli = providerLabel(provider);
   return isOpenProvider(provider) ? t.team.toolsOwnSetup.open(cli) : t.team.toolsOwnSetup.own(cli);
 }
 

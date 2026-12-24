@@ -6,7 +6,7 @@
     <title>Automations · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: message your team at set times or when a mail, an event, a pull request or a file arrives, track a goal, and let the lead member fill it in."
+      content="Harness Relay docs: run recurring AI workflows on schedules, mail, events, pull requests, files or webhooks, with goal tracking."
     />
     <link rel="canonical" href="https://harnessrelay.app/docs/automations/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/automations/" />
@@ -22,7 +22,7 @@
       content="How to have Harness Relay send your team a message at set times, when a new mail, an event, a pull request, a failed CI run or a file comes in, or when a program calls its webhook, and follow a goal across runs until it is reached; have the lead member fill in the form from a sentence, or create one a member proposes in a chat."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/automations/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="en_US" />
@@ -58,7 +58,7 @@
         "@id": "https://harnessrelay.app/docs/automations/#webpage",
         "url": "https://harnessrelay.app/docs/automations/",
         "name": "Automations · Harness Relay docs",
-        "description": "Harness Relay docs: message your team at set times or when a mail, an event, a pull request or a file arrives, track a goal, and let the lead member fill it in.",
+        "description": "Harness Relay docs: run recurring AI workflows on schedules, mail, events, pull requests, files or webhooks, with goal tracking.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -144,16 +144,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../#agents">Members</a>
-          <a href="../../#teams">Teams</a>
-          <a href="../../#more">Features</a>
-          <a href="../../#safety">Safety</a>
-          <a href="../../#faq">FAQ</a>
-          <a href="../../#start">Quick start</a>
-          <a href="../" aria-current="true">Docs</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>Explore</summary>
@@ -166,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
           <nav class="lang" aria-label="Language">
@@ -332,7 +323,7 @@
             <li>Check the summary; <b>Change</b> goes back to a step. Open <b>More settings</b> to change the folders or file permission (the message names the chat), and under <b>How it runs</b> to start a new chat for each run.</li>
             <li>In the same <b>More settings</b>, choose <b>Wait for my confirmation</b> or <b>Accept the team automatically</b>, then choose whether the lead member should review replies, and click <b>Create</b>. Its chat opens for team design. The task runs when triggered.</li>
           </ol>
-          <p>Use <b>Manage team templates</b> above the confirmation options to edit the same templates available in New chat.</p>
+          <p>To inspect or edit the team templates shared across chats and automations, open <b>Settings → Teams</b>.</p>
           <p>Type <code>/</code> at the start of the message to pick skills it is sent with each time, as in a chat: one goes straight to its member, several to the team the lead member designs. Several always go through the lead member's team design: a new automation's when it is made, and in a chat's own <b>Automation</b> window, whose list is the chat's members, when you save it with several skills, one of them new to it, also in a chat whose team you set (there you confirm the team, or keep yours, each skill with the member you picked it from). Saving it again with the same skills, or one taken out, designs nothing again; <b>Design the team again</b> in the window asks the lead member afresh. A new skill can't be saved while the team replies, a design waits for you, a member waits for your answer or messages wait. Each run keeps the chat's team, each skill used by its member. <a href="../first-chat/#pick-skill">Pick skills with /</a></p>
           <p>
             Or have the lead member fill in the form: click <b>Fill it in for me</b> at the top of the form (here, and in a
@@ -425,7 +416,7 @@
             </li>
           </ul>
           <p>
-            The mail accounts and calendars come from <b>Settings → Apps → Mail</b> and <b>Settings → Apps → Calendar</b> (see
+            The mail accounts and calendars come from <b>Settings → Tools → Mail</b> and <b>Settings → Tools → Calendar</b> (see
             <a href="../tools/">Tools</a>). The first check only notes what is already there: what comes after it starts
             the automation, with a list of what is new for the members to read. <b>Add another</b> waits for one more
             thing, up to five, and any of them starts it. <b>Check now</b> checks at once and says what it found. When a
@@ -447,12 +438,16 @@
           <dl class="doc-terms">
             <dt>Actions outside the permission</dt>
             <dd>
-              <b>Refuse automatically</b>, at first: whatever a member wants to do beyond the chat's permission is refused,
-              except what you already allowed always in this chat; the member is told and works around it, and the chat
-              shows what was refused. Choose <b>Ask me</b> to be asked in the chat as usual; the member then waits for you,
-              up to a day per turn. With the <b>Approve for me</b> permission, what the lead member approves goes ahead in
-              these runs too, and this choice decides only the rest. While a member waits for your answer, the automation
-              skips its times. Once, 4 hours later, a note in the chat says so and you are notified of the question again
+              <b>Refuse automatically</b>, at first: whatever a member wants to do beyond the chat's permission is refused;
+              the member is told and works around it, and the chat shows what was refused. Choose <b>Ask me</b> to be asked
+              in the chat as usual; the member then waits for you, up to a day per turn. Neither <b>Approve for me</b> nor
+              existing <b>always-allow</b> rules auto-approve during unattended/autonomous runs: with
+              <b>Refuse automatically</b> it refuses without calling the decision model or lead member, and with
+              <b>Ask me</b> it waits for your click. Whenever the chat is stopped, waiting for your answer, or handed back
+              to you, automatic runs (including <b>Start a new chat each time</b> and <b>Only run the fixed command</b>)
+              pause until you continue. Repeated failures (5 in a row) trip the health gate and pause the automation, and
+              extended unattended runs without human interaction (14+ runs and 7+ idle days) automatically hibernate it until
+              you re-enable the schedule. Once, 4 hours later, a note in the chat says so and you are notified of the question again
               (change the hours, or 0 to turn the reminder off, in <a href="../tools/#runtime-limits"><b>Settings → Advanced → Runtime limits</b></a>).
             </dd>
             <dt>Missed times</dt>
@@ -477,8 +472,9 @@
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
-                With full access, an automation's members can run any command without asking, with nobody there to see it.
-                Team settings warns you when a chat with an automation has full access. See
+                Even when a chat uses full access, unattended automation runs are capped below full access (sandboxed) and
+                route acting tool calls through approvals instead of executing them silently without you. Team settings still
+                warns you when a chat with an automation has full access. See
                 <a href="../permissions/">Permissions and approvals</a>.
               </p>
             </div>
@@ -491,9 +487,9 @@
             and what the command finds, or how it fails, is noted in the chat with what it printed. A member can propose such an automation for you, naming the command.
           </p>
           <p>
-            To bound cumulative spend on recurring work, set optional <b>Max spend (USD)</b> and/or <b>Max tokens</b> soft budget limits under <b>More settings</b> right above <b>Manage team templates</b> when creating an automation (its value also appears in the summary line under <b>More settings</b>), or later in the automation's drawer:
-            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked), and once reached, further runs pause cleanly
-            and hand the chat back to you until you raise or clear the cap. If a member's sign-in expires during an unattended run and no backup account can take over,
+            To bound cumulative spend on recurring work, set optional <b>Max spend (USD)</b> and/or <b>Max tokens</b> soft budget limits under <b>More settings</b> right above <b>Advanced settings</b> when creating an automation (its value also appears in the summary line under <b>More settings</b>), or later in the automation's drawer:
+            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked, which also counts toward the source conversation's and project's budgets). In addition to any explicit cap, every autonomous run enforces a rolling 24-hour safety net ($20 USD / 20M tokens / 40 unmetered replies across autonomous turns only, adjustable in <b>Settings → Advanced → Runtime limits</b> or via <code>RELAY_AUTONOMOUS_BUDGET_USD</code> / <code>RELAY_AUTONOMOUS_BUDGET_TOKENS</code>) that larger explicit caps never displace. Once reached, further runs pause cleanly
+            and hand the chat back to you until you raise or configure a higher cap. Fixed-command-only outcomes (news, changed scripts, failures) also surface in your notification inbox, push subscriptions support quiet hours and automatic batching for non-urgent alerts, and if a member's sign-in expires during an unattended run and no backup account can take over,
             Harness Relay sends one deduplicated alert linking to <b>Settings → Members</b> instead of spamming retries every schedule tick.
           </p>
         </section>
@@ -573,16 +569,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="Technical details">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>How each kind of event is checked, how runs queue and retry, and how to call a webhook are in the user guide:</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#automations">Automations</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#harness-relays-tools-browser-mail-and-calendar">Mail and calendar accounts</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../projects/" rel="prev"><span>Previous</span><b>Projects</b></a>

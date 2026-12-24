@@ -11,7 +11,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Provider } from '../../src/shared/types';
+import type { BuiltinProvider as Provider } from '../../src/shared/types';
 import { type DemoLang } from './common';
 import {
   DryStop,
@@ -49,7 +49,7 @@ export const SCENARIOS: Record<DemoLang, Scenario> = {
     groupName: 'Design reviews',
     template: 'Three-way debate',
     question:
-      'Is relay mode a good design? Have Cursor, Codex and Grok review how agents hand off to each other in this repository, and tell me what to change first.',
+      'Is relay mode a good design? Have Claude Code, Codex and Grok review how agents hand off to each other in this repository, and tell me what to change first.',
     followup: 'Thanks. Now write a short note for the README that explains relay mode to new users.',
     files: /^Files$/,
     search: /^Search$/,
@@ -60,7 +60,7 @@ export const SCENARIOS: Record<DemoLang, Scenario> = {
     newGroup: /新群組/,
     groupName: '設計評審',
     template: '三方辯論',
-    question: '接力模式的設計好嗎？請 Cursor、Codex 和 Grok 一起看這個 repository 裡 agent 之間怎麼交棒，告訴我最先該改哪裡。',
+    question: '接力模式的設計好嗎？請 Claude Code、Codex 和 Grok 一起看這個 repository 裡 agent 之間怎麼交棒，告訴我最先該改哪裡。',
     followup: '謝謝。接著幫我寫一段放在 README 的簡短說明，向新使用者介紹接力模式。',
     files: /^檔案$/,
     search: /^搜尋$/,
@@ -83,7 +83,7 @@ export interface RecordOptions {
 }
 
 /** The CLIs the demo's first question asks for, one member each. */
-export const DEMO_PROVIDERS: readonly Provider[] = ['cursor', 'codex', 'grok'];
+export const DEMO_PROVIDERS: readonly Provider[] = ['claude', 'codex', 'grok'];
 
 /** Those CLIs installed and signed in, and Grok trusting the chat's folder, `cwd` (it asks otherwise, and the demo would stop there). */
 export function checkProviders(base: string, log: Log, cwd: string): Promise<void> {
@@ -117,10 +117,16 @@ export async function record(opts: RecordOptions, base: string, log: Log): Promi
       await sleep(1200);
       mark('group-made', { group: L.groupName });
 
-      // Templates are where teams are designed: open one, under New chat's More settings. A built-in one
+      // Templates are where teams are designed: open one under Settings → Teams. A built-in one
       // opens at its summary (what the team does, who goes first); its members are a step back.
-      await moveClick('.new-chat-page details.chat-options > summary', { after: 500 });
-      await moveClick('.template-library > summary', { after: 500 });
+      await moveClick(page.locator('.sidebar').getByRole('link', { name: T.settings.title, exact: true }), { after: 500 });
+      await moveClick(
+        page
+          .getByRole('navigation', { name: T.settings.categoriesLabel })
+          .getByRole('link', { name: T.settings.categories.teams, exact: true }),
+        { after: 500 },
+      );
+      await page.locator('#settings-templates .preset-row').waitFor();
       await moveClick(page.locator('.preset-card', { hasText: L.template }).locator('.preset-main'), { after: 600 });
       const editor = page.locator('.modal.template-editor');
       await editor.waitFor();
@@ -131,10 +137,9 @@ export async function record(opts: RecordOptions, base: string, log: Log): Promi
       await sleep(1500);
       await dryShot('template-members');
       mark('template-shown', { template: L.template });
-      // Closed without a change: nothing is kept as a draft.
+      // Closed without a change: nothing is kept as a draft; return to New chat's draft.
       await moveClick(editor.getByRole('button', { name: T.common.close, exact: true }), { after: 700 });
-      await moveClick('.template-library > summary', { after: 300 });
-      await moveClick('.new-chat-page details.chat-options > summary', { after: 400 });
+      await moveClick(page.getByRole('link', { name: T.newChat.returnToDraft }), { after: 500 });
 
       // Send the first question from New chat. The dry run stops before submitting it. The team waits to
       // be confirmed (the recorder's browser keeps that choice), without lead review (off in every new chat).

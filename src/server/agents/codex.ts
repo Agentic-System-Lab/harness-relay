@@ -21,6 +21,7 @@ import { patternPath, agentProtectedReads } from '../protect';
 import { codexErrorKind } from '../turnRecovery';
 import { JsonRpcConnection, RpcError } from './acp';
 import { codexBindTeamHooks, codexListTeamHooks, codexTeamHooks, codexVerifyTeamHooks } from './codexHooks';
+import { extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -435,10 +436,15 @@ export function codexEndpointConfig(run: EndpointModel): Record<string, unknown>
   };
 }
 
-/** The config that makes one of the user's own endpoints the model provider: for the app-server and the thread. */
+/**
+ * The config that makes one of the user's own endpoints the model provider: for the app-server and
+ * the thread. Turns off Codex's native Responses `web_search` tool (`web_search: 'disabled'`),
+ * which OpenAI-compatible servers such as vLLM do not recognise (they accept `function` /
+ * `namespace` tools only and reject `web_search` with 400).
+ */
 export function codexEndpointProviderConfig(run: EndpointModel): Record<string, unknown> {
   const provider = codexEndpointProvider(run.endpoint.id);
-  return { model_provider: provider, model_providers: { [provider]: codexEndpointConfig(run) } };
+  return { model_provider: provider, model_providers: { [provider]: codexEndpointConfig(run) }, web_search: 'disabled' };
 }
 
 /**
@@ -597,6 +603,8 @@ export function describeCodexItem(item: Record<string, any>): { name: string; de
     case 'webSearch':
       // The query and action only come with item/completed; item/started has an empty query.
       return { name: 'WebSearch', detail: clip(String(item.query ?? '')) || webSearchDetail(item.action) };
+    case 'imageGeneration':
+      return { name: 'ImageGeneration', detail: clip(String(item.revisedPrompt ?? item.prompt ?? '')) || undefined };
     default:
       return null;
   }
@@ -623,6 +631,14 @@ function itemOutcome(item: Record<string, any>): { ok: boolean; output?: string;
         .join('\n')
         .trim();
       return { ok: item.status !== 'failed', output: text ? tailText(text) : undefined };
+    }
+    case 'imageGeneration': {
+      if (item.status === 'declined') return { ok: false, error: t().approvalDeclined };
+      const ok = item.status === 'completed' || item.status === undefined;
+      const error = !ok && item.error ? clip(String(item.error.message ?? item.error), 240) : undefined;
+      // Never put raw base64 `item.result` in tool output; show only the saved path when present.
+      const output = ok && typeof item.savedPath === 'string' && item.savedPath ? clipPath(item.savedPath) : undefined;
+      return { ok, ...(output ? { output } : {}), ...(error ? { error } : {}) };
     }
     default:
       return { ok: item.status !== 'failed' };
@@ -889,6 +905,41 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
           ...(error ? { error } : {}),
           ...(detail ? { detail } : {}),
         });
+        if (ok && item.type === 'imageGeneration') {
+          const data = typeof item.result === 'string' && item.result.trim() ? item.result.trim() : undefined;
+          const path = typeof item.savedPath === 'string' && item.savedPath.trim() ? item.savedPath.trim() : undefined;
+          const mimeType =
+            typeof item.mimeType === 'string' ? item.mimeType : typeof item.mime_type === 'string' ? item.mime_type : undefined;
+          const alt =
+            typeof item.revisedPrompt === 'string' && item.revisedPrompt.trim()
+              ? clip(item.revisedPrompt.trim(), 120)
+              : typeof item.prompt === 'string' && item.prompt.trim()
+                ? clip(item.prompt.trim(), 120)
+                : undefined;
+          if (data || path) {
+            emit({
+              type: 'media',
+              kind: 'image',
+              ...(data ? { data } : {}),
+              ...(path ? { path } : {}),
+              ...(mimeType ? { mimeType } : {}),
+              ...(alt ? { alt } : {}),
+              ...(item.id ? { toolId: String(item.id) } : {}),
+            });
+          }
+        } else if (ok && item.type === 'mcpToolCall') {
+          for (const media of extractToolMedia({ name: d.name, content: item.result?.content, rawOutput: item.result })) {
+            emit({ type: 'media', ...media, ...(item.id ? { toolId: String(item.id) } : {}) });
+          }
+        } else if (ok && item.type === 'dynamicToolCall') {
+          for (const media of extractToolMedia({
+            name: d.name,
+            content: item.contentItems ?? item.result?.content,
+            rawOutput: item.result ?? item.output,
+          })) {
+            emit({ type: 'media', ...media, ...(item.id ? { toolId: String(item.id) } : {}) });
+          }
+        }
         break;
       }
       case 'turn/plan/updated': {
