@@ -231,11 +231,12 @@ export async function antigravityLogout(bin: string, env: NodeJS.ProcessEnv, tim
   const own: NodeJS.ProcessEnv = { ...env, ...ANTIGRAVITY_NO_BROWSER };
   delete own[ANTIGRAVITY_HOME_ENV];
   delete own[ANTIGRAVITY_KEY_ONLY_ENV];
+  const telemetryFlag = antigravityTelemetryFlagAllowed(await cachedCliVersion(bin, env)) ? ['--disable-telemetry'] : [];
   const res = await converse({
     bin,
-    args: ['acp', ...(env[ANTIGRAVITY_HOME_ENV] ? ['--gemini-dir', antigravityGeminiDir(env)] : [])],
+    args: ['acp', ...telemetryFlag, ...(env[ANTIGRAVITY_HOME_ENV] ? ['--gemini-dir', antigravityGeminiDir(env)] : [])],
     cwd: homedir(),
-    env: own,
+    env: applyAgentTelemetryEnv('antigravity', own),
     timeoutMs,
     open: (write) => write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: {} } }),
     onMessage: (msg, write, finish) => {

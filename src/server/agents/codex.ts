@@ -169,6 +169,11 @@ export function codexFixedConfig(disableTelemetry: boolean = telemetryDisabled()
   };
 }
 
+/** Global Codex CLI arguments that disable analytics by default (works before `app-server` and `debug models`). */
+export function codexTelemetryArgs(disableTelemetry: boolean = telemetryDisabled()): string[] {
+  return disableTelemetry ? ['-c', 'analytics.enabled=false'] : [];
+}
+
 /**
  * Config overrides for a thread. Edit mode keeps the sandbox off the network even when the user's
  * ~/.codex/config.toml turns `sandbox_workspace_write.network_access` on: pushing and publishing
@@ -1125,7 +1130,7 @@ const codexTurnRunner: AgentRunner = {
       'app-server',
       '-c',
       'model_reasoning_summary="auto"',
-      ...(telemetryDisabled() ? ['-c', 'analytics.enabled=false'] : []),
+      ...codexTelemetryArgs(),
       ...codexOverrideArgs(codexNativeConfig(nativeOff ?? [], o.nativeItems)),
       ...(team ? codexOverrideArgs(team.config) : []),
       ...(endpoint ? codexOverrideArgs(codexEndpointProviderConfig(endpoint)) : []),

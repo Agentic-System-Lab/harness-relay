@@ -19,7 +19,7 @@ import { OLLAYA_PINNED_TAG } from '../shared/toolVersions';
 import { testDecisionEndpoint } from './decisionModel';
 import { relayPorts } from './relaySandbox';
 import { DATA_DIR, type SettingsStore } from './settings';
-import { applyToolTelemetryEnv } from './telemetry';
+import { applyToolTelemetryEnv, POWERSHELL_TELEMETRY_ENV } from './telemetry';
 
 const execFileAsync = promisify(execFile);
 
@@ -463,7 +463,11 @@ async function extractArchive(
           '-Command',
           `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
         ],
-        { timeout: 60_000, signal },
+        {
+          timeout: 60_000,
+          signal,
+          env: applyToolTelemetryEnv({ ...process.env }, POWERSHELL_TELEMETRY_ENV, undefined, 'win32'),
+        },
       );
     } else {
       await execFileAsync('unzip', ['-o', archivePath, '-d', destDir], { timeout: 60_000, signal });
@@ -1115,7 +1119,7 @@ export class DecisionModelManager {
     startPct: number,
   ): Promise<void> {
     const root = join(this.dataDir, 'decision-model');
-    const env = { ...process.env, OLLAYA_HOST: running.host, OLLAYA_MODELS: running.modelsDir };
+    const env = applyToolTelemetryEnv({ ...process.env, OLLAYA_HOST: running.host, OLLAYA_MODELS: running.modelsDir });
     this.state = {
       status: 'starting',
       presetId: preset.id,

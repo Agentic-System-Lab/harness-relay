@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROVIDERS } from '../src/shared/types';
 import { readConfig } from '../src/server/config';
+import { cachedCliVersion, cliVersion, forgetVersions } from '../src/server/cliVersion';
 import { openDatabase, type Database } from '../src/server/db';
 import { SettingsStore } from '../src/server/settings';
 import {
@@ -26,9 +27,9 @@ import {
 } from '../src/server/telemetry';
 import { antigravityArgs, antigravityProbeEnv, antigravityRunSettings } from '../src/server/agents/antigravity';
 import { clineGlobalSettings, clineHome, CLINE_QUIET_HOSTS } from '../src/server/agents/cline';
-import { codexConfig, codexFixedConfig } from '../src/server/agents/codex';
+import { codexConfig, codexFixedConfig, codexTelemetryArgs } from '../src/server/agents/codex';
 import { copilotArgs, copilotEnv, copilotProbeEnv, copilotRunConfig, copilotRunSettings } from '../src/server/agents/copilot';
-import { GOOSE_CONFIG_YAML, GOOSE_QUIET_HOSTS, gooseHome } from '../src/server/agents/goose';
+import { cleanGooseEnv, GOOSE_CONFIG_YAML, GOOSE_QUIET_HOSTS, gooseHome } from '../src/server/agents/goose';
 import { grokEnv } from '../src/server/agents/grok';
 import { museEnv, museProbeEnv, museRunSettings } from '../src/server/agents/muse';
 import { OPENCODE_EMPTY_ENV, OPENCODE_STATIC_CONFIG, opencodeHome, opencodeRunConfig } from '../src/server/agents/opencode';
@@ -38,8 +39,11 @@ import { launchArgs } from '../src/server/browser/session';
 import { checkEnv } from '../src/server/checkCommands';
 import { installerEnv } from '../src/server/cliInstall';
 import { cuaEnv } from '../src/server/computer/cua';
+import { pickerCommand } from '../src/server/folderPicker';
 import { portableInstallEnv } from '../src/server/portableInstall';
 import { ghEnv } from '../src/server/share';
+import { powershellTelemetryEnv } from '../desktop/src/env';
+import { elevatedWslLaunch } from '../desktop/src/wsl';
 
 let dir: string;
 let db: Database;
@@ -257,4 +261,77 @@ describe('third-party tools and libraries disable telemetry by default', () => {
     });
     expect(applyToolTelemetryEnv({ DO_NOT_TRACK: '0' }, HOMEBREW_TELEMETRY_ENV, false)).toEqual({ DO_NOT_TRACK: '0' });
   });
+
+  it('Codex global probe args disable analytics by default and honor opt-in', () => {
+    expect(codexTelemetryArgs()).toEqual(['-c', 'analytics.enabled=false']);
+    expect(codexTelemetryArgs(true)).toEqual(['-c', 'analytics.enabled=false']);
+    expect(codexTelemetryArgs(false)).toEqual([]);
+  });
+
+  it('Goose cleanGooseEnv keeps OTEL_SDK_DISABLED=true while stripping tracing exporters', () => {
+    const env: NodeJS.ProcessEnv = {
+      OTEL_SDK_DISABLED: 'true',
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'https://trace.example',
+      OTEL_SERVICE_NAME: 'x',
+      LANGFUSE_PUBLIC_KEY: 'pk',
+      DO_NOT_TRACK: '1',
+    };
+    cleanGooseEnv(env, gooseHome('/r', '/s').env);
+    expect(env).toEqual({ OTEL_SDK_DISABLED: 'true', DO_NOT_TRACK: '1' });
+  });
+
+  it('desktop PowerShell helpers and Windows folder picker disable telemetry case-insensitively and honor RELAY_TELEMETRY=on', () => {
+    const ps = powershellTelemetryEnv({
+      SystemRoot: 'C:\\Windows',
+      do_not_track: '0',
+      PowerShell_Telemetry_OptOut: '0',
+      DOTNET_CLI_TELEMETRY_OPTOUT: '0',
+    });
+    expect(ps).toEqual({
+      SystemRoot: 'C:\\Windows',
+      DO_NOT_TRACK: '1',
+      POWERSHELL_TELEMETRY_OPTOUT: '1',
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+    });
+    expect(powershellTelemetryEnv({ relay_telemetry: 'ON', do_not_track: '0' })).toEqual({
+      relay_telemetry: 'ON',
+      do_not_track: '0',
+    });
+
+    const wsl = elevatedWslLaunch({ SystemRoot: 'C:\\Windows', do_not_track: '0' }, ['--status']);
+    expect(wsl.env).toMatchObject({
+      DO_NOT_TRACK: '1',
+      POWERSHELL_TELEMETRY_OPTOUT: '1',
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+    });
+    expect(wsl.env.do_not_track).toBeUndefined();
+    expect(elevatedWslLaunch({ RELAY_TELEMETRY: 'on', SystemRoot: 'C:\\Windows' }, ['--status']).env.DO_NOT_TRACK).toBeUndefined();
+
+    const picker = pickerCommand('powershell', 'powershell.exe', 'Choose', 'C:\\work', { Path: 'C:\\Windows', do_not_track: '0' });
+    expect(picker.env).toMatchObject({
+      DO_NOT_TRACK: '1',
+      OTEL_SDK_DISABLED: 'true',
+      POWERSHELL_TELEMETRY_OPTOUT: '1',
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+    });
+    expect(picker.env.do_not_track).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'cachedCliVersion returns cached CLI version without spawning when populated and undefined on miss',
+    async () => {
+      forgetVersions();
+      const binDir = join(dir, 'bin');
+      const bin = join(binDir, 'fake-cli');
+      writeFileSync(join(dir, 'run.sh'), '#!/bin/sh\necho "1.6.4"\n');
+      chmodSync(join(dir, 'run.sh'), 0o755);
+      const script = join(dir, 'run.sh');
+      expect(await cachedCliVersion(script, { PATH: binDir })).toBeUndefined();
+      expect(await cliVersion(script, { PATH: binDir })).toBe('1.6.4');
+      expect(await cachedCliVersion(script, { PATH: binDir })).toBe('1.6.4');
+      forgetVersions();
+      expect(await cachedCliVersion(script, { PATH: binDir })).toBeUndefined();
+      expect(await cachedCliVersion(bin, { PATH: binDir })).toBeUndefined();
+    },
+  );
 });

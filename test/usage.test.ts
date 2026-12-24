@@ -718,7 +718,7 @@ describe.skipIf(process.platform === 'win32')('asking each CLI (stand-ins)', () 
       payer: 'credits',
       credits: { balance: 52831.177348 },
     });
-    expect(started()[0]!.args).toEqual(['app-server']);
+    expect(started()[0]!.args).toEqual(['-c', 'analytics.enabled=false', 'app-server']);
     expect(methods()).toEqual(['initialize', 'initialized', 'account/read', 'account/rateLimits/read']);
   });
 
@@ -782,7 +782,7 @@ describe.skipIf(process.platform === 'win32')('asking each CLI (stand-ins)', () 
     };
     expect(await askUsage('copilot', bin('copilot'), env({ COPILOT_HOME: account }))).toEqual(expected);
     const [start] = started();
-    expect(start!.args).toEqual(['--headless', '--stdio', '--no-auto-update']);
+    expect(start!.args).toEqual(['--headless', '--stdio', '--no-auto-update', '--disable-client-telemetry']);
     expect(start!.home).not.toBe(account);
     expect(start!.cache?.startsWith(start!.home!)).toBe(true);
     expect(methods()).toEqual(['connect', 'account.getQuota', 'account.getCurrentAuth']);

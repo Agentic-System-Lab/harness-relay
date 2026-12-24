@@ -2160,9 +2160,10 @@ export async function copilotLogout(bin: string, env: NodeJS.ProcessEnv, timeout
   let error: string | undefined;
   let done = false;
   const failed = (msg: Record<string, any>) => String(msg.error?.data?.message ?? msg.error?.message ?? 'error');
+  const telemetryFlag = copilotTelemetryFlagAllowed(await cachedCliVersion(bin, env)) ? ['--disable-client-telemetry'] : [];
   const res = await converse({
     bin,
-    args: ['--acp'],
+    args: ['--acp', ...telemetryFlag],
     cwd: homedir(),
     env: copilotProbeEnv(env),
     timeoutMs,
@@ -2224,9 +2225,10 @@ export async function askCopilotModels(
     let error: string | undefined;
     const failed = (msg: Record<string, any>) => String(msg.error?.data?.message ?? msg.error?.message ?? 'error');
     const cwd = probe.cwd!;
+    const telemetryFlag = copilotTelemetryFlagAllowed(await cachedCliVersion(bin, env)) ? ['--disable-client-telemetry'] : [];
     const res = await converse({
       bin,
-      args: ['--acp'],
+      args: ['--acp', ...telemetryFlag],
       cwd,
       env: copilotProbeEnv(env, probe.dir),
       timeoutMs,

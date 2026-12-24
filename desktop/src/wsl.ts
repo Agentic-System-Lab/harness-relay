@@ -31,6 +31,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { posix, win32 } from 'node:path';
 import { PARENT_LINE } from '../../src/server/parent';
 import type { DesktopToServer, WslProblem, WslSetupAction } from '../../src/shared/types';
+import { powershellTelemetryEnv } from './env';
 import type { ServerChild } from './supervisor';
 
 export type { WslProblem, WslSetupAction };
@@ -792,13 +793,13 @@ export function elevatedWslLaunch(
   if (wslArgs.length === 0 || wslArgs.length > 3) {
     throw new Error(`Unexpected elevated WSL argument count: ${wslArgs.length}`);
   }
-  const env: NodeJS.ProcessEnv = {
+  const env: NodeJS.ProcessEnv = powershellTelemetryEnv({
     ...baseEnv,
     RELAY_WSL_EXE: wslExe(baseEnv),
     RELAY_WSL_ARG0: wslArgs[0] ?? '',
     RELAY_WSL_ARG1: wslArgs[1] ?? '',
     RELAY_WSL_ARG2: wslArgs[2] ?? '',
-  };
+  });
   return {
     file: powershellExe(baseEnv),
     args: ['-NoProfile', '-NonInteractive', '-Command', ELEVATE_WSL_SCRIPT],
