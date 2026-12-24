@@ -607,7 +607,9 @@ export function SidebarGroups({
         <span className="group-none">{project ? t.taskGroup.noTasksYet : t.sidebar.noChatsYet}</span>
       ) : project ? (
         progress ? (
-          <span className="group-count">{`${progress.done}/${progress.total}`}</span>
+          <span className="group-count" title={t.taskGroup.progressTasks(progress.done, progress.total)}>
+            {`${progress.done}/${progress.total}`}
+          </span>
         ) : null
       ) : (
         <span className="group-count">{count}</span>

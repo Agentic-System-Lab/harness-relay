@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import { taskProgressDone } from '../shared/projectProgress';
 import {
   canApplyPlanRecommendation,
   canAutoProceedPlan,
@@ -41,6 +42,7 @@ import type {
   ChatMessage,
   Conversation,
   ConversationBranch,
+  ConversationGroup,
   ConversationSchedule,
   EventSource,
   FileChange,
@@ -59,6 +61,7 @@ import type {
   PlannedThread,
   TaskBoard,
   TaskPartAction,
+  TaskThread,
   ProgressStatus,
   Provider,
   ScheduleProposal,
@@ -10807,15 +10810,13 @@ export class Orchestrator {
   }
 
   /**
-   * The project's board as the browser reads it (`Store.taskBoard()`): a task that waits to start says which of the
-   * tasks it depends on are not finished yet (`TaskThread.waitsFor`), so that its row names only those; idle upstream
-   * tasks blocking waiting dependents in a stalled state (`error`, `stopped`, `not-started`) are marked with `stalled`
-   * and `blockingCount` so the board and For me to handle surface them.
+   * Populates live runtime fields on a project's `TaskThread[]` (held openings, `waitsFor`, `replyExpectedBy`,
+   * `stalled`, `blockingCount`, and `finished` for execution tasks) so `taskBoard()` and `projectTaskProgress()`
+   * share one authoritative calculation.
    */
-  taskBoard(groupId: string): TaskBoard | undefined {
-    const board = this.store.taskBoard(groupId);
+  private enrichTaskThreads(groupId: string, threads: TaskThread[]): void {
     const dependentCounts = new Map<string, number>();
-    for (const thread of board?.threads ?? []) {
+    for (const thread of threads) {
       if (!thread.held) continue;
       // Started by the user writing in it: it waits for nothing (`releaseOpenings()` forgets its first message).
       if (this.userWroteIn(thread.id)) {
@@ -10830,12 +10831,15 @@ export class Orchestrator {
       for (const on of thread.waitsFor) dependentCounts.set(on, (dependentCounts.get(on) ?? 0) + 1);
     }
     const awaitingReplies = this.store.openReplyExpectationsFor(groupId);
-    for (const thread of board?.threads ?? []) {
+    for (const thread of threads) {
+      const conv = this.store.get(thread.id);
+      if (conv && thread.role !== 'discovery') {
+        thread.finished = this.taskFinished(conv);
+      }
       const blockingCount = dependentCounts.get(thread.id) ?? 0;
       const waitingSenders = awaitingReplies.get(thread.id) ?? [];
       if (waitingSenders.length) thread.replyExpectedBy = waitingSenders;
       if (!blockingCount && !waitingSenders.length) continue;
-      const conv = this.store.get(thread.id);
       if (!conv) continue;
       const last = conv.messages.findLast((m) => m.author.kind !== 'system');
       const hasAnyAgentReply = conv.messages.some((m) => m.author.kind === 'agent');
@@ -10866,6 +10870,72 @@ export class Orchestrator {
           stalled === 'awaiting-reply' ? waitingSenders.length : blockingCount > 0 ? blockingCount : waitingSenders.length;
       }
     }
+  }
+
+  /**
+   * Execution-task progress (`done / total`, excluding discovery chats) for a project group, used by
+   * `GET /api/groups` for the sidebar badge. Undefined when the project has no execution tasks yet.
+   */
+  projectTaskProgress(groupId: string): { done: number; total: number } | undefined {
+    const threads = this.store.taskThreads(groupId);
+    const exec = threads.filter((th) => th.role !== 'discovery');
+    if (!exec.length) return undefined;
+    this.enrichTaskThreads(groupId, threads);
+    const unfinishedThreads = new Set<string>();
+    for (const card of this.store.taskCards(groupId)) {
+      if (card.threadId && card.status !== 'done') unfinishedThreads.add(card.threadId);
+    }
+    let done = 0;
+    for (const th of exec) {
+      if (
+        taskProgressDone({
+          isDiscovery: false,
+          held: Boolean(th.held),
+          stalled: Boolean(th.stalled),
+          finished: Boolean(th.finished),
+          hasUnfinishedCards: unfinishedThreads.has(th.id),
+        })
+      ) {
+        done++;
+      }
+    }
+    return { done, total: exec.length };
+  }
+
+  /** Attaches live execution-task progress to a project group (`ConversationGroup.task.progress`). */
+  groupWithProgress(group: ConversationGroup): ConversationGroup {
+    if (!group.task) return group;
+    const progress = this.projectTaskProgress(group.id);
+    const { progress: _, ...restTask } = group.task;
+    return {
+      ...group,
+      task: {
+        ...restTask,
+        ...(progress ? { progress } : {}),
+      },
+    };
+  }
+
+  /** All sidebar groups, with live execution-task progress attached to every project group. */
+  listGroups(): ConversationGroup[] {
+    return this.store.listGroups().map((g) => this.groupWithProgress(g));
+  }
+
+  /** One sidebar group by id, with live execution-task progress attached when it is a project. */
+  getGroup(id: string): ConversationGroup | undefined {
+    const group = this.store.getGroup(id);
+    return group && this.groupWithProgress(group);
+  }
+
+  /**
+   * The project's board as the browser reads it (`Store.taskBoard()`): a task that waits to start says which of the
+   * tasks it depends on are not finished yet (`TaskThread.waitsFor`), so that its row names only those; idle upstream
+   * tasks blocking waiting dependents in a stalled state (`error`, `stopped`, `not-started`) are marked with `stalled`
+   * and `blockingCount` so the board and For me to handle surface them; each execution task reports `finished`.
+   */
+  taskBoard(groupId: string): TaskBoard | undefined {
+    const board = this.store.taskBoard(groupId);
+    if (board) this.enrichTaskThreads(groupId, board.threads);
     return board;
   }
 

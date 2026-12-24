@@ -5824,3 +5824,82 @@ law existing_brief_synthesis_never_autostarts_duplicate:
 
 law manual_finalize_without_existing_starts_synthesis:
   {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}) == True{} : Bool}
+
+# --- Project hierarchical progress invariants ---
+
+law project_progress_discovery_never_done:
+  for h: Bool
+  for st: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(True{}, h, st, f, u) == False{} : Bool}
+
+law project_progress_held_never_done:
+  for d: Bool
+  for st: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, True{}, st, f, u) == False{} : Bool}
+
+law project_progress_stalled_never_done:
+  for d: Bool
+  for h: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, h, True{}, f, u) == False{} : Bool}
+
+law project_progress_unfinished_cards_never_done:
+  for d: Bool
+  for h: Bool
+  for st: Bool
+  for f: Bool
+  {Proj.task_progress_done(d, h, st, f, True{}) == False{} : Bool}
+
+law project_progress_handed_back_never_done:
+  for d: Bool
+  for h: Bool
+  for st: Bool
+  for s: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, h, st, Proj.task_finished(s, True{}), u) == False{} : Bool}
+
+law project_progress_clean_exec_task_is_done:
+  {Proj.task_progress_done(False{}, False{}, False{}, Proj.task_finished(True{}, False{}), False{}) == True{} : Bool}
+
+law project_progress_undone_bucket_never_done:
+  for att: Bool
+  for act: Bool
+  {Proj.is_task_bucket_done(Proj.classify_task_progress(False{}, att, act)) == False{} : Bool}
+
+law project_progress_no_exec_never_complete:
+  for all_done: Bool
+  for unass: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(False{}, all_done, unass, plan) == False{} : Bool}
+
+law project_progress_incomplete_task_never_complete:
+  for has_exec: Bool
+  for unass: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(has_exec, False{}, unass, plan) == False{} : Bool}
+
+law project_progress_unassigned_card_blocks_complete:
+  for has_exec: Bool
+  for all_done: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(has_exec, all_done, True{}, plan) == False{} : Bool}
+
+law project_progress_pending_plan_blocks_complete:
+  for has_exec: Bool
+  for all_done: Bool
+  for unass: Bool
+  {Proj.project_progress_allows_complete(has_exec, all_done, unass, True{}) == False{} : Bool}
+
+law project_progress_all_satisfied_allows_complete:
+  {Proj.project_progress_allows_complete(True{}, True{}, False{}, False{}) == True{} : Bool}
+
+law project_progress_no_exec_never_active_phase:
+  for pw: Bool
+  for pp: Bool
+  for disc: Bool
+  {Proj.is_progress_phase_active(Proj.project_progress_phase(False{}, pw, pp, disc)) == False{} : Bool}

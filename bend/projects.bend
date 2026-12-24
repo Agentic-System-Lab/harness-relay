@@ -1313,3 +1313,115 @@ def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: B
       True{}
     case _ _:
       False{}
+
+# Hierarchical project progress model (`src/shared/projectProgress.ts`, `Orchestrator.taskBoard()`,
+# `Orchestrator.projectTaskProgress()`, `ProjectProgress` in `TaskBoard.tsx`, `SidebarGroups.tsx`).
+#
+# Execution tasks (excluding discovery chats) are the primary unit of project progress. Cards created
+# dynamically during execution contribute bounded sub-progress for unfinished tasks, and 100% completion
+# is permitted ONLY when at least one execution task exists, every execution task is complete, no
+# unassigned card remains unfinished, and no project plan or adjustment apply is pending.
+
+# Mirrors `taskProgressDone()` in `src/shared/projectProgress.ts`:
+# An execution task counts as complete for project progress ONLY when it is not a discovery chat,
+# not held waiting on dependencies/opening, not stalled, finished (`task_finished` on the server),
+# and has no unfinished assigned cards (`todo` / `doing` / `blocked`).
+def task_progress_done(
+  is_discovery: Bool,
+  held: Bool,
+  stalled: Bool,
+  finished: Bool,
+  has_unfinished_cards: Bool
+) -> Bool:
+  match is_discovery held stalled finished has_unfinished_cards:
+    case False{} False{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+type TaskProgressBucket is Data:
+  TaskBucketDone{}
+  TaskBucketAttention{}
+  TaskBucketActive{}
+  TaskBucketPending{}
+
+# Mirrors `classifyTaskProgress()` in `src/shared/projectProgress.ts`:
+# Partitions every execution task into mutually-exclusive display buckets:
+# done > attention (decision/review/stalled/error/blocked card) > active (running/started/doing or done card) > pending.
+def classify_task_progress(is_done: Bool, needs_attention: Bool, is_active: Bool) -> TaskProgressBucket:
+  match is_done needs_attention is_active:
+    case True{} _ _:
+      TaskBucketDone{}
+    case False{} True{} _:
+      TaskBucketAttention{}
+    case False{} False{} True{}:
+      TaskBucketActive{}
+    case False{} False{} False{}:
+      TaskBucketPending{}
+
+def is_task_bucket_done(b: TaskProgressBucket) -> Bool:
+  match b:
+    case TaskBucketDone{}:
+      True{}
+    case TaskBucketAttention{}:
+      False{}
+    case TaskBucketActive{}:
+      False{}
+    case TaskBucketPending{}:
+      False{}
+
+# Mirrors `projectAllowsComplete()` in `src/shared/projectProgress.ts`:
+# A project may report 100% completion ONLY when it has execution tasks, every execution task is done,
+# no unassigned card is unfinished, and no plan (`planning`/`proposed`/`starting`) or adjustment apply is pending.
+def project_progress_allows_complete(
+  has_exec_tasks: Bool,
+  all_exec_done: Bool,
+  has_incomplete_unassigned: Bool,
+  plan_pending: Bool
+) -> Bool:
+  match has_exec_tasks all_exec_done has_incomplete_unassigned plan_pending:
+    case True{} True{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+type ProjectProgressPhase is Data:
+  PhaseActive{}
+  PhasePlanning{}
+  PhasePlanReview{}
+  PhaseClarifying{}
+  PhaseNoTasks{}
+
+# Mirrors `projectProgressPhase()` in `src/shared/projectProgress.ts`:
+# Determines whether the progress bar shows active execution progress (`PhaseActive`) or a pre-execution
+# phase label without a percentage (`PhasePlanning`, `PhasePlanReview`, `PhaseClarifying`, `PhaseNoTasks`).
+def project_progress_phase(
+  has_exec_tasks: Bool,
+  plan_working: Bool,
+  plan_proposed: Bool,
+  has_discovery: Bool
+) -> ProjectProgressPhase:
+  match has_exec_tasks plan_working plan_proposed has_discovery:
+    case True{} _ _ _:
+      PhaseActive{}
+    case False{} True{} _ _:
+      PhasePlanning{}
+    case False{} False{} True{} _:
+      PhasePlanReview{}
+    case False{} False{} False{} True{}:
+      PhaseClarifying{}
+    case False{} False{} False{} False{}:
+      PhaseNoTasks{}
+
+def is_progress_phase_active(p: ProjectProgressPhase) -> Bool:
+  match p:
+    case PhaseActive{}:
+      True{}
+    case PhasePlanning{}:
+      False{}
+    case PhasePlanReview{}:
+      False{}
+    case PhaseClarifying{}:
+      False{}
+    case PhaseNoTasks{}:
+      False{}

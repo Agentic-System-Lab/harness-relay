@@ -5305,7 +5305,7 @@ export interface TaskGroupInfo {
   goal: string;
   /** When the user made it a task group. */
   since: number;
-  /** Its board's cards, done and in all, when it has any (the sidebar's "1/5"). */
+  /** Its execution tasks (excluding discovery chats), done and in all, when it has any (the sidebar's "1/4"). */
   progress?: { done: number; total: number };
   /**
    * The project's folder (its root: docs/architecture.md, "Project folders"): each of its chats works in it, its team in
@@ -5374,6 +5374,59 @@ export interface TaskThread {
   blockingCount?: number;
   /** Project thread ids currently awaiting a reply to an `expect-reply` message sent to this thread. */
   replyExpectedBy?: string[];
+  /**
+   * Authoritative completion state for execution tasks (`Orchestrator.taskFinished(conv)`): settled and not handed
+   * back (e.g. approved when manual review is enabled). Absent on discovery chats.
+   */
+  finished?: boolean;
+}
+
+/** Mutually-exclusive display buckets for execution tasks in project progress. */
+export const TASK_PROGRESS_BUCKETS = ['done', 'active', 'attention', 'pending'] as const;
+export type TaskProgressBucket = (typeof TASK_PROGRESS_BUCKETS)[number];
+
+/** High-level execution phase of a project's progress display. */
+export type ProjectProgressPhase = 'active' | 'planning' | 'plan-review' | 'clarifying' | 'no-tasks';
+
+/** Normalized per-thread input to `computeProjectProgress()` in `src/shared/projectProgress.ts`. */
+export interface ProjectProgressThreadInput {
+  id: string;
+  isDiscovery: boolean;
+  held: boolean;
+  openingError: boolean;
+  stalled: boolean;
+  /** Server-verified `TaskThread.finished`, when available from `GET /api/groups/:id/task`. */
+  finished?: boolean;
+  running: boolean;
+  hasQueuedMessages: boolean;
+  hasDecision: boolean;
+  lastStatus?: MessageStatus;
+}
+
+/** Hierarchical project progress computed from execution tasks and board cards (`src/shared/projectProgress.ts`). */
+export interface ProjectProgressSummary {
+  phase: ProjectProgressPhase;
+  /** Integer 0..100 when execution tasks exist (`phase === 'active'`), otherwise undefined (never a false 100%). */
+  percent?: number;
+  tasks: {
+    done: number;
+    active: number;
+    attention: number;
+    pending: number;
+    total: number;
+  };
+  cards: {
+    counts: Record<TaskCardStatus, number>;
+    total: number;
+    unassigned: number;
+    unassignedIncomplete: number;
+  };
+  /** Visual segment proportions (0..100, summing to 100 when `phase === 'active'`). */
+  segments: Record<TaskProgressBucket, number>;
+  /** Unfinished execution tasks that have not created any assigned cards yet. */
+  tasksWithoutCards: number;
+  /** True when a project plan (`planning`/`proposed`/`starting`) or adjustment apply is pending. */
+  planPending: boolean;
 }
 
 /** A task board card's column, in the board's order. */
