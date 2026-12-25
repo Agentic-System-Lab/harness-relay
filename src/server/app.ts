@@ -1,7 +1,7 @@
 import type { HttpBindings } from '@hono/node-server';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { constants, existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { lstat, open, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
@@ -10,7 +10,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
-import { CODE_TTL_MS, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
+import { CODE_TTL_MS, HOST_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import {
   appProblems,
@@ -173,7 +173,19 @@ import {
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
-import { fileInRoot, fileRoots, listFolder, mediaInRoot, previewFile, readPreview, zipPlan, type ZipPlan } from './files';
+import {
+  fileInRoot,
+  fileRoots,
+  isProtectedRootLink,
+  isSafeConfiguredRoot,
+  listFolder,
+  mediaInRoot,
+  previewFile,
+  readPreview,
+  zipPlan,
+  type ZipPlan,
+} from './files';
+import { fileKey, withheldFileKeys } from './db';
 import { createFolder, deletePath, rootReadOnly, saveText, uploadFile } from './fileEdit';
 import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
@@ -375,6 +387,8 @@ export interface AppDeps {
    * request's language, or undefined when they can (a fake in tests: the real one starts a sandbox).
    */
   labsUnavailable?: () => Promise<string | undefined>;
+  /** Returns true once the server has entered shutdown draining (rejects new requests with 503 while agents stop). */
+  isShuttingDown?: () => boolean;
 }
 
 /** A recording of the longest allowed length (16 kHz, 16-bit mono WAV) in base64, with room to spare. */
@@ -541,6 +555,7 @@ export function createApp({
     const sandbox = await sandboxAvailable();
     return sandbox.ok ? undefined : sandbox.reason;
   },
+  isShuttingDown,
 }: AppDeps): Hono {
   const app = new Hono();
   const baseLimits = limits ?? limitsOf(CONFIG);
@@ -578,8 +593,45 @@ export function createApp({
   const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
   const hostAllowed = (h: string) => LOCAL_HOST.test(h) || extraHosts.includes(h.replace(/:\d+$/, ''));
 
+  // Immediately tear down previews and open SSE streams whenever a browser session is revoked.
+  auth?.onRevoke((id) => void previews.revokeBrowser(id));
+
+  /** Whether this request arrived over HTTPS (remote Tailscale/proxy HTTPS uses `__Host-` + `Secure` cookies). */
+  function isHttpsRequest(c: Context): boolean {
+    if (c.req.url.startsWith('https://')) return true;
+    const origin = c.req.header('origin');
+    if (origin?.startsWith('https://')) return true;
+    const xfProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+    const host = (c.req.header('host') ?? '').replace(/:\d+$/, '').toLowerCase();
+    return xfProto === 'https' && extraHosts.some((h) => h.toLowerCase() === host);
+  }
+
+  /**
+   * Reads the session cookie:
+   * - On HTTPS requests, strictly requires the host-locked `__Host-` cookie (blocks sibling-domain
+   *   `relay_session` cookie tossing).
+   * - On plain-HTTP requests (including behind reverse proxies that strip `X-Forwarded-Proto` on `GET`
+   *   after setting `__Host-relay_session` on `POST /api/auth/login`), checks `__Host-relay_session`
+   *   first (browsers only store/send `__Host-` over HTTPS per RFC 6265bis) before falling back to
+   *   `relay_session`.
+   */
+  function sessionCookieOf(c: Context): string | undefined {
+    if (isHttpsRequest(c)) return getCookie(c, HOST_SESSION_COOKIE);
+    return getCookie(c, HOST_SESSION_COOKIE) ?? getCookie(c, SESSION_COOKIE);
+  }
+
+  /** Subscribes `onRevoked` to fire if the current request's session is revoked while an SSE stream is open. */
+  function watchSessionRevoke(c: Context, onRevoked: () => void): () => void {
+    const sid = sessions.get(c.req.raw);
+    if (!auth || !sid) return () => {};
+    return auth.onRevoke((revokedId) => {
+      if (revokedId === sid) onRevoked();
+    });
+  }
+
   // Preview hostnames serve only the selected app, even when its paths start with /api.
   app.use('*', async (c, next) => {
+    if (isShuttingDown?.()) return c.json({ error: 'Server is shutting down' }, 503);
     const host = (c.req.header('host') ?? '').toLowerCase();
     if (isPreviewHost(host, CONFIG.previewDomain)) {
       const peer = (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket.remoteAddress;
@@ -614,7 +666,7 @@ export function createApp({
     return withLang(parseLang(c.req.header('x-relay-lang'), c.req.header('accept-language')), async () => {
       // A schedule's webhook takes its own token instead (checked by its route), for programs, not browsers.
       if (auth && !OPEN.has(`${c.req.method} ${c.req.path}`) && !(c.req.method === 'POST' && HOOK_PATH.test(c.req.path))) {
-        const session = auth.check(getCookie(c, SESSION_COOKIE), requestKey(c));
+        const session = auth.check(sessionCookieOf(c), requestKey(c));
         if (!session) return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
         sessions.set(c.req.raw, session);
       }
@@ -663,7 +715,7 @@ export function createApp({
 
   const deviceLabel = (c: Context) => browserLabel(c.req.header('user-agent'), c.req.header('X-Relay-iPad') === '1');
   app.get('/api/auth', (c) => {
-    const session = auth?.check(getCookie(c, SESSION_COOKIE), c.req.header(AUTH_KEY_HEADER));
+    const session = auth?.check(sessionCookieOf(c), c.req.header(AUTH_KEY_HEADER));
     if (session && c.req.header('X-Relay-iPad') === '1') {
       const label = deviceLabel(c);
       if (mobileBrowserLabel(label)) auth?.noteIpad(session, label);
@@ -678,12 +730,23 @@ export function createApp({
     // that hold their bodies back cannot all get past the limit together.
     if (auth.tooManyFailures()) throw new HttpError(429, t().signInTooMany);
     // A browser signed in already (a sign-in link opened in it again): its new session replaces that one.
-    const previous = auth.check(getCookie(c, SESSION_COOKIE), null);
+    const previous = auth.check(sessionCookieOf(c), null);
     const signedIn = typeof code === 'string' ? auth.redeem(code, deviceLabel(c)) : undefined;
     if (!signedIn) throw new HttpError(400, t().signInWrongCode);
     if (previous) auth.revoke(previous);
     // HttpOnly: no page script reads it. Strict: no other site's request carries it.
-    setCookie(c, SESSION_COOKIE, signedIn.cookie, { path: '/api', httpOnly: true, sameSite: 'Strict', maxAge: SESSION_MAX_AGE_S });
+    // On HTTPS, lock to this exact host with `__Host-` + `Secure` + `Path=/` (blocks sibling cookie tossing).
+    if (isHttpsRequest(c)) {
+      setCookie(c, HOST_SESSION_COOKIE, signedIn.cookie, {
+        path: '/',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Strict',
+        maxAge: SESSION_MAX_AGE_S,
+      });
+    } else {
+      setCookie(c, SESSION_COOKIE, signedIn.cookie, { path: '/api', httpOnly: true, sameSite: 'Strict', maxAge: SESSION_MAX_AGE_S });
+    }
     return c.json({ key: signedIn.key });
   });
 
@@ -709,7 +772,12 @@ export function createApp({
     if (!auth) throw new HttpError(404, 'Signing in is off');
     const id = c.req.param('id');
     if (!auth.revoke(id)) throw new HttpError(404, t().signInNoSession);
-    if (id === sessions.get(c.req.raw)) deleteCookie(c, SESSION_COOKIE, { path: '/api' });
+    if (id === sessions.get(c.req.raw)) {
+      deleteCookie(c, SESSION_COOKIE, { path: '/api' });
+      if (isHttpsRequest(c) || getCookie(c, HOST_SESSION_COOKIE) !== undefined) {
+        deleteCookie(c, HOST_SESSION_COOKIE, { path: '/', secure: true });
+      }
+    }
     return c.json({ ok: true });
   });
 
@@ -4155,11 +4223,22 @@ export function createApp({
     }
     if (!part) throw new HttpError(404, t().attachmentNotFound);
     const rootDir = sideThreadId ? sideAttachmentsDir(conv.id, sideThreadId) : attachmentsDir(conv.id);
+    const partDir = join(rootDir, part.id);
     const filePath = sideThreadId ? sideAttachmentPath(conv.id, sideThreadId, part) : attachmentPath(conv.id, part);
+    const isRealDir = (dir: string) => {
+      try {
+        const s = lstatSync(dir);
+        return !s.isSymbolicLink() && s.isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    if (!isRealDir(rootDir) || !isRealDir(partDir)) throw new HttpError(404, t().attachmentNotFound);
     if (isFolderAttachment(part)) {
+      if (!isRealDir(filePath)) throw new HttpError(404, t().attachmentNotFound);
       let plan: ZipPlan | null;
       try {
-        plan = await zipPlan(join(rootDir, part.id), safeFileName(part.name));
+        plan = await zipPlan(partDir, safeFileName(part.name));
       } catch {
         throw new HttpError(404, t().attachmentNotFound);
       }
@@ -4175,12 +4254,16 @@ export function createApp({
         },
       });
     }
-    let data: Buffer;
-    try {
-      data = await readFile(filePath);
-    } catch {
-      throw new HttpError(404, t().attachmentNotFound);
-    }
+    const data = await openRegularNoFollow(filePath)
+      .then(async (fh) => {
+        try {
+          return await fh.readFile();
+        } finally {
+          await fh.close().catch(() => {});
+        }
+      })
+      .catch(() => undefined);
+    if (!data) throw new HttpError(404, t().attachmentNotFound);
     const inline = isInlineImage(part.mimeType);
     return c.body(new Uint8Array(data), 200, {
       'Content-Type': inline ? part.mimeType : 'application/octet-stream',
@@ -4235,22 +4318,20 @@ export function createApp({
       );
     // Re-check extension after symlink resolution so a symlink like `preview.html -> .env` is refused.
     if (!file || !/\.html?$/i.test(file)) throw new HttpError(404, t().generativeUi.widgetNotFound);
-    let st;
+    let fh: Awaited<ReturnType<typeof open>>;
     try {
-      st = await stat(file);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, t().generativeUi.widgetNotFound);
-      throw err;
+      fh = await openRegularNoFollow(file);
+    } catch {
+      throw new HttpError(404, t().generativeUi.widgetNotFound);
     }
-    if (st.size > UI_LIMITS.htmlFileBytes) throw new HttpError(413, t().generativeUi.widgetTooLarge);
-    let html: string;
     try {
-      html = await readFile(file, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, t().generativeUi.widgetNotFound);
-      throw err;
+      const st = await fh.stat();
+      if (st.size > UI_LIMITS.htmlFileBytes) throw new HttpError(413, t().generativeUi.widgetTooLarge);
+      const html = await fh.readFile('utf8');
+      return c.json({ html });
+    } finally {
+      await fh.close().catch(() => {});
     }
-    return c.json({ html });
   });
 
   // A file a reply links to, e.g. [Slides](out/deck.pptx): any file inside the same folders as its
@@ -4374,38 +4455,49 @@ export function createApp({
         }
         wake?.();
       });
+      let revoked = false;
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        revoked = true;
+        closed = true;
+        wake?.();
+      });
       stream.onAbort(() => {
         closed = true;
         wake?.();
       });
       let ping = Date.now();
-      while (!stream.aborted) {
-        while (queue.length) {
-          const event = queue.shift()!;
-          if (event.type === 'output') queued -= event.data.length;
-          await stream.writeSSE({ data: JSON.stringify(event) });
-        }
-        if (closed) break;
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 15_000);
-          wake = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-        wake = undefined;
-        if (Date.now() - ping >= 15_000) {
-          ping = Date.now();
-          // Still this browser's, still running: that also keeps it from expiring as idle.
-          try {
-            previews.terminal(ownerId, previewId, browser);
-          } catch {
-            break;
+      try {
+        while (!stream.aborted && !revoked) {
+          while (queue.length && !revoked) {
+            const event = queue.shift()!;
+            if (event.type === 'output') queued -= event.data.length;
+            await stream.writeSSE({ data: JSON.stringify(event) });
           }
-          await stream.writeSSE({ event: 'ping', data: '' });
+          if (closed || revoked) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (revoked || stream.aborted) break;
+          if (Date.now() - ping >= 15_000) {
+            ping = Date.now();
+            // Still this browser's, still running: that also keeps it from expiring as idle.
+            try {
+              previews.terminal(ownerId, previewId, browser);
+            } catch {
+              break;
+            }
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
         }
+      } finally {
+        unsubRevoke();
+        unsubscribe();
       }
-      unsubscribe();
     });
   });
   previewPost('/preview/:previewId/terminal', async (c) => {
@@ -4522,7 +4614,7 @@ export function createApp({
     const id = c.req.param('id') ?? '';
     if (c.req.path.startsWith('/api/groups/')) {
       const root = getTaskGroup(id).task?.root;
-      if (!root) throw new HttpError(404, t().fileRootNotFound);
+      if (!root || !isSafeConfiguredRoot(root, [root])) throw new HttpError(404, t().fileRootNotFound);
       return [{ id: 'cwd', path: root }];
     }
     const conv = getConv(id);
@@ -4552,6 +4644,7 @@ export function createApp({
     } catch {
       throw new HttpError(404, t().fileRootNotFound);
     }
+    if (isProtectedRootLink(selected.path, canonicalRoot)) throw new HttpError(404, t().fileRootNotFound);
     const isGroup = c.req.path.startsWith('/api/groups/');
     // A project's folder on its board is only read: files change from one of its chats.
     const readOnly = isGroup ? t().projectFilesReadOnly : rootReadOnly(selected, agentFolderOptions(settings));
@@ -4683,39 +4776,93 @@ export function createApp({
   });
 
   /**
+   * Opens a single regular file without following symlinks and without blocking on a FIFO, verifies
+   * `fstat` is a regular file and not withheld (`withheldFileKeys`), and on Windows re-verifies
+   * `lstat` matches the opened inode. Caller owns closing the returned `FileHandle`.
+   */
+  async function openRegularNoFollow(file: string): Promise<Awaited<ReturnType<typeof open>>> {
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    const fh = await open(file, flags);
+    try {
+      const st = await fh.stat({ bigint: true });
+      if (!st.isFile() || withheldFileKeys().has(fileKey(st))) {
+        throw Object.assign(new Error('Refused non-regular or withheld file'), { code: 'ELOOP' });
+      }
+      if (!constants.O_NOFOLLOW) {
+        const ls = await lstat(file, { bigint: true });
+        if (ls.isSymbolicLink() || !ls.isFile() || ls.dev !== st.dev || ls.ino !== st.ino) {
+          throw Object.assign(new Error('Refused symbolic link'), { code: 'ELOOP' });
+        }
+      }
+      return fh;
+    } catch (err) {
+      await fh.close().catch(() => {});
+      throw err;
+    }
+  }
+
+  /**
    * An image, video or audio file to show, or (`download`) any file to save, so that it can never run in this
-   * origin: a download has no type the browser could render, and both are sandboxed.
+   * origin: a download has no type the browser could render, and both are sandboxed. Uses one opened file
+   * descriptor for stat and streaming so a concurrent swap to a symlink or FIFO cannot race between checks.
    */
   async function sendFile(c: Context, file: string, download = false): Promise<Response> {
-    const { size, mtimeMs } = await stat(file);
-    const etag = `W/"${size}-${Math.floor(mtimeMs)}"`;
-    const lastModified = new Date(mtimeMs).toUTCString();
-    const headers: Record<string, string> = {
-      'Content-Type': download ? 'application/octet-stream' : mediaType(file)!,
-      'Content-Disposition': contentDisposition(download ? 'attachment' : 'inline', basename(file)),
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      // Agents may write the file again: check before reusing a cached copy.
-      'Cache-Control': 'private, no-cache',
-      ETag: etag,
-      'Last-Modified': lastModified,
-      'Accept-Ranges': 'bytes',
-    };
-    if (c.req.header('if-none-match') === etag) return new Response(null, { status: 304, headers });
-    // Videos are fetched in ranges (Safari plays nothing otherwise, and seeking needs them), and a
-    // download can go on where it stopped. A download's range of a file that changed since (If-Range,
-    // which may not name a weak ETag) is the whole file again; video seeking stays as it was.
-    const ifRange = download ? c.req.header('if-range') : undefined;
-    const range = !ifRange || ifRange === lastModified ? byteRange(c.req.header('range'), size) : null;
-    if (range === 'invalid') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
-    const { start, end } = range ?? { start: 0, end: size - 1 };
-    if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
-    headers['Content-Length'] = String(size ? end - start + 1 : 0);
-    const status = range ? 206 : 200;
-    // HEAD (asked to check that a file is there) gets the headers only: no file is opened.
-    if (c.req.method === 'HEAD') return new Response(null, { status, headers });
-    const body = size ? (Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream) : null;
-    return new Response(body, { status, headers });
+    let fh: Awaited<ReturnType<typeof open>>;
+    try {
+      fh = await openRegularNoFollow(file);
+    } catch {
+      throw new HttpError(404, t().fileNotFound);
+    }
+    let handedOff = false;
+    try {
+      const { size, mtimeMs } = await fh.stat();
+      const etag = `W/"${size}-${Math.floor(mtimeMs)}"`;
+      const lastModified = new Date(mtimeMs).toUTCString();
+      const headers: Record<string, string> = {
+        'Content-Type': download ? 'application/octet-stream' : mediaType(file)!,
+        'Content-Disposition': contentDisposition(download ? 'attachment' : 'inline', basename(file)),
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        // Agents may write the file again: check before reusing a cached copy.
+        'Cache-Control': 'private, no-cache',
+        ETag: etag,
+        'Last-Modified': lastModified,
+        'Accept-Ranges': 'bytes',
+      };
+      if (c.req.header('if-none-match') === etag) return new Response(null, { status: 304, headers });
+      // Videos are fetched in ranges (Safari plays nothing otherwise, and seeking needs them), and a
+      // download can go on where it stopped. A download's range of a file that changed since (If-Range,
+      // which may not name a weak ETag) is the whole file again; video seeking stays as it was.
+      const ifRange = download ? c.req.header('if-range') : undefined;
+      const range = !ifRange || ifRange === lastModified ? byteRange(c.req.header('range'), size) : null;
+      if (range === 'invalid') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+      const { start, end } = range ?? { start: 0, end: size - 1 };
+      if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+      headers['Content-Length'] = String(size ? end - start + 1 : 0);
+      const status = range ? 206 : 200;
+      // HEAD (asked to check that a file is there) gets the headers only.
+      if (c.req.method === 'HEAD' || !size) return new Response(null, { status, headers });
+      const length = end - start + 1;
+      // Read small files/slices directly so the FileHandle is closed immediately rather than waiting on Response consumption.
+      if (length <= 256 * 1024) {
+        const buf = Buffer.allocUnsafe(length);
+        let filled = 0;
+        while (filled < length) {
+          const { bytesRead } = await fh.read(buf, filled, length - filled, start + filled);
+          if (bytesRead === 0) break;
+          filled += bytesRead;
+        }
+        headers['Content-Length'] = String(filled);
+        return new Response(new Uint8Array(buf.buffer, buf.byteOffset, filled), { status, headers });
+      }
+      const stream = fh.createReadStream({ start, end, autoClose: true });
+      const body = Readable.toWeb(stream) as ReadableStream;
+      handedOff = true;
+      c.req.raw.signal?.addEventListener('abort', () => stream.destroy(), { once: true });
+      return new Response(body, { status, headers });
+    } finally {
+      if (!handedOff) await fh.close().catch(() => {});
+    }
   }
 
   // Edit one of the user's messages: everything after it is dropped and the team answers again.
@@ -4955,28 +5102,38 @@ export function createApp({
     const unwatch = watching as () => void;
     c.header('cache-control', 'no-store');
     return streamSSE(c, async (stream) => {
+      let revoked = false;
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        revoked = true;
+        unwatch();
+        wake?.();
+      });
       stream.onAbort(() => {
         unwatch();
         wake?.();
       });
-      while (!stream.aborted) {
-        while (!stream.aborted && (queue.length || (frame && !ended))) {
-          const next = queue.length ? queue.shift()! : frame!;
-          if (next === frame) frame = undefined;
-          await stream.writeSSE({ data: JSON.stringify(next) });
+      try {
+        while (!stream.aborted && !revoked) {
+          while (!stream.aborted && !revoked && (queue.length || (frame && !ended))) {
+            const next = queue.length ? queue.shift()! : frame!;
+            if (next === frame) frame = undefined;
+            await stream.writeSSE({ data: JSON.stringify(next) });
+          }
+          if (ended || revoked) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (!stream.aborted && !revoked && !queue.length && !frame && !ended) await stream.writeSSE({ event: 'ping', data: '' });
         }
-        if (ended) break;
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 15_000);
-          wake = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-        wake = undefined;
-        if (!stream.aborted && !queue.length && !frame && !ended) await stream.writeSSE({ event: 'ping', data: '' });
+      } finally {
+        unsubRevoke();
+        unwatch();
       }
-      unwatch();
     });
   });
 
@@ -5073,28 +5230,39 @@ export function createApp({
     });
     c.header('cache-control', 'no-store');
     return streamSSE(c, async (stream) => {
+      let revoked = false;
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        revoked = true;
+        unwatch();
+        wake?.();
+      });
       stream.onAbort(() => {
         unwatch();
         wake?.();
       });
-      while (!stream.aborted) {
-        while (!stream.aborted && (state || frame)) {
-          const next = state ?? frame!;
-          if (next === state) state = undefined;
-          else frame = undefined;
-          await stream.writeSSE({ data: JSON.stringify(next) });
+      try {
+        while (!stream.aborted && !revoked) {
+          while (!stream.aborted && !revoked && (state || frame)) {
+            const next = state ?? frame!;
+            if (next === state) state = undefined;
+            else frame = undefined;
+            await stream.writeSSE({ data: JSON.stringify(next) });
+          }
+          if (revoked) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (!stream.aborted && !revoked && !state && !frame) await stream.writeSSE({ event: 'ping', data: '' });
         }
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 15_000);
-          wake = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-        wake = undefined;
-        if (!stream.aborted && !state && !frame) await stream.writeSSE({ event: 'ping', data: '' });
+      } finally {
+        unsubRevoke();
+        unwatch();
       }
-      unwatch();
     });
   });
 
@@ -5346,32 +5514,60 @@ export function createApp({
   app.get('/api/conversations/:id/events', (c) => {
     const conv = getConv(c.req.param('id'));
     return streamSSE(c, async (stream) => {
-      const send = (e: ServerEvent) => stream.writeSSE({ data: JSON.stringify(e) });
+      let revoked = false;
+      let wake: (() => void) | undefined;
+      const send = (e: ServerEvent) => {
+        if (revoked || stream.aborted) return Promise.resolve();
+        return stream.writeSSE({ data: JSON.stringify(e) });
+      };
       // The snapshot is serialized synchronously right after subscribing, so every event the listener
       // receives happened after it — deltas included. Events that arrive while the snapshot is still
       // being written wait in the queue, so they reach the client in order.
       const queue: ServerEvent[] = [];
       let ready = false;
-      const unsubscribe = hub.subscribe(conv.id, (e) => (ready ? void send(e) : queue.push(e)));
-      stream.onAbort(unsubscribe);
-      await send({
-        type: 'snapshot',
-        conversation: clientConv(conv),
-        running: orchestrator.isRunning(conv.id),
-        activeAgentIds: orchestrator.activeAgentIds(conv.id),
-        commandRunning: orchestrator.commandRunning(conv.id),
-        folderHeld: orchestrator.folderHeld(conv.id),
-        preparing: orchestrator.isPreparing(conv.id),
+      const unsubscribe = hub.subscribe(conv.id, (e) => {
+        if (revoked) return;
+        if (ready) void send(e);
+        else queue.push(e);
       });
-      while (queue.length) await send(queue.shift()!);
-      ready = true;
-      // Opened: its folders' change tracking prepared ahead of the first turn (once each).
-      orchestrator.warmTracking(conv);
-      while (!stream.aborted) {
-        await stream.sleep(15_000);
-        if (!stream.aborted) await stream.writeSSE({ event: 'ping', data: '' });
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        revoked = true;
+        unsubscribe();
+        wake?.();
+      });
+      stream.onAbort(() => {
+        unsubscribe();
+        wake?.();
+      });
+      try {
+        await send({
+          type: 'snapshot',
+          conversation: clientConv(conv),
+          running: orchestrator.isRunning(conv.id),
+          activeAgentIds: orchestrator.activeAgentIds(conv.id),
+          commandRunning: orchestrator.commandRunning(conv.id),
+          folderHeld: orchestrator.folderHeld(conv.id),
+          preparing: orchestrator.isPreparing(conv.id),
+        });
+        while (queue.length && !revoked && !stream.aborted) await send(queue.shift()!);
+        ready = true;
+        // Opened: its folders' change tracking prepared ahead of the first turn (once each).
+        if (!revoked && !stream.aborted) orchestrator.warmTracking(conv);
+        while (!stream.aborted && !revoked) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (!stream.aborted && !revoked) await stream.writeSSE({ event: 'ping', data: '' });
+        }
+      } finally {
+        unsubRevoke();
+        unsubscribe();
       }
-      unsubscribe();
     });
   });
 

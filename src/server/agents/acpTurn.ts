@@ -374,6 +374,15 @@ export function acpPermissionDecision(
       label: t().openRefusedReadOnly(cli),
     };
   }
+  if (permission === 'edit' && (info.anonymous || (info.kind === 'execute' && !info.command))) {
+    return {
+      allow: false,
+      reason:
+        `Not run: "${what}" did not declare enough detail to verify whether it publishes outside this machine. ` +
+        'Include the tool kind and command in the request or leave it for the user to approve.',
+      label: t().grokRefusedPublish,
+    };
+  }
   if (info.command && isPublishCommand(info.command)) {
     return {
       allow: false,

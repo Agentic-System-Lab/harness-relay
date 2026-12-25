@@ -82,6 +82,9 @@ export function strongSecret(value: string): boolean {
 /** A variable's name that says its value is a secret. */
 const SECRET_NAME = /KEY|TOKEN|SECRET|PASS(?:WORD|WD)?|PWD|CREDENTIAL|AUTH|PRIVATE|SALT|SIGNATURE|DSN|COOKIE/i;
 
+/** Exact POSIX shell working-directory variables that match `PWD` by substring but are never secrets. */
+const NON_SECRET_NAME = /^(?:OLD)?PWD$/i;
+
 /** The password a URL holds (`scheme://user:password@host`), if any. */
 function urlPassword(value: string): string | undefined {
   return /\/\/[^/\s:@]+:([^@\s/]+)@/.exec(value)?.[1];
@@ -90,7 +93,7 @@ function urlPassword(value: string): string | undefined {
 /** The secrets of a variable: its value when its name says it is one, and a password its URL holds. */
 function secretsOf(name: string, value: string): string[] {
   const out: string[] = [];
-  if (SECRET_NAME.test(name) && strongSecret(value)) out.push(value.trim());
+  if (!NON_SECRET_NAME.test(name) && SECRET_NAME.test(name) && strongSecret(value)) out.push(value.trim());
   const password = urlPassword(value);
   if (password && strongSecret(password)) out.push(password);
   return out;

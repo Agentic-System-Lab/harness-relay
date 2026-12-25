@@ -750,7 +750,7 @@ export class SettingsStore {
    * not given (`withheldEnv()`): for Codex, those its account's `config.toml` names are its own.
    */
   withheldEnv(p: Provider, account?: string): string[] {
-    if (isOpenProvider(p)) return [];
+    if (!isCustomAcpProvider(p) && isOpenProvider(p)) return [];
     const codexKeys = p === 'codex' ? codexHomeKeys(codexHomeFor(this.accountHome(p, account))) : [];
     return withheldEnv(p, process.env, { pass: this.passEnv(p), codexKeys });
   }
@@ -1859,6 +1859,9 @@ export class SettingsStore {
         const inherited = new Set<string>(INHERITED_BACKEND_VARS);
         dropVars(env, (k) => inherited.has(k));
         Object.assign(env, backendEnv(this.backends.forRun()));
+      } else {
+        const withheld = new Set(this.withheldEnv(p));
+        dropVars(env, (k) => withheld.has(k));
       }
       Object.assign(env, {
         [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),

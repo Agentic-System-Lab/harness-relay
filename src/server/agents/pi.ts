@@ -1,6 +1,20 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
@@ -407,10 +421,12 @@ function samePath(a: string, b: string): boolean {
 /** The longest session header read (Pi reads any length; a longer one is not resumed). */
 export const PI_HEADER_MAX = 16 * 1024 * 1024;
 
-/** A file's first line, however long (up to `max` bytes; undefined beyond, or for an empty file). */
+/** A file's first line, however long (up to `max` bytes; undefined beyond, or for an empty/special/symlinked file). */
 function firstLine(file: string, max = PI_HEADER_MAX): string | undefined {
-  const fd = openSync(file, 'r');
+  if (process.platform === 'win32' && lstatSync(file).isSymbolicLink()) return undefined;
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
+    if (!fstatSync(fd).isFile()) return undefined;
     const decoder = new StringDecoder('utf8');
     const buf = Buffer.alloc(65536);
     const parts: string[] = [];

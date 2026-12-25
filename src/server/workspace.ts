@@ -18,7 +18,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { truncatedNote } from '../shared/diff';
 import type { FileChange } from '../shared/types';
@@ -26,6 +26,7 @@ import { HttpError } from './errors';
 import { tail } from './process';
 import { captureGit, gitCommand } from './gitProcess';
 import { t } from './i18n';
+import { isOutsideRel, relayTmpDir, RUN_TMP_PREFIXES } from './protect';
 import { DATA_DIR } from './settings';
 
 /**
@@ -1766,7 +1767,12 @@ async function checkout(
   const store = await storeOf(root);
   rmSync(path, { recursive: true, force: true });
   mkdirSync(path, { recursive: true });
-  const tmp = o.index ? undefined : mkdtempSync(join(tmpdir(), 'relay-index-'));
+  let tmp: string | undefined;
+  if (!o.index) {
+    const tmpRoot = relayTmpDir();
+    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+    tmp = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.index));
+  }
   const index = o.index ?? join(tmp!, 'index');
   try {
     mkdirSync(dirname(index), { recursive: true });
@@ -1985,8 +1991,40 @@ export async function applyOnto(
 
 /** The same sub-directory of the worktree as the conversation's cwd is of the repository. */
 export function worktreeDir(root: string, cwd: string, worktreePath: string): string {
-  const rel = relative(root, realpathSync(cwd));
-  return rel && !rel.startsWith('..') ? join(worktreePath, rel) : worktreePath;
+  const realRoot = existsSync(root) ? realpathSync(root) : root;
+  const rel = relative(realRoot, realpathSync(cwd));
+  return rel && !isOutsideRel(rel) ? join(worktreePath, rel) : worktreePath;
+}
+
+/**
+ * Like `worktreeDir`, but walks every path component from `worktreePath` down to the resulting
+ * sub-directory and refuses any symbolic link or non-directory (and verifies the canonical path
+ * stays inside `worktreePath`). Used by read-only browse/media endpoints (`fileRoots`, `mediaRoots`)
+ * so an agent cannot replace a worktree subfolder with a link to a protected folder.
+ */
+export function safeWorktreeDir(root: string, cwd: string, worktreePath: string): string | undefined {
+  let dir: string;
+  let realWt: string;
+  try {
+    dir = worktreeDir(root, cwd, worktreePath);
+    realWt = realpathSync(worktreePath);
+    if (!statSync(realWt).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  let at = realWt;
+  for (const part of relative(worktreePath, dir).split(sep).filter(Boolean)) {
+    at = join(at, part);
+    if (!existsSync(at) || isLink(at) || !statSync(at).isDirectory()) return undefined;
+  }
+  try {
+    const realDir = realpathSync(at);
+    const rel = relative(realWt, realDir);
+    if (rel && isOutsideRel(rel)) return undefined;
+  } catch {
+    return undefined;
+  }
+  return dir;
 }
 
 /**

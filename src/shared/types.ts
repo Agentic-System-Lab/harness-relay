@@ -4427,6 +4427,8 @@ export interface ChatMessage {
   tracked?: TrackedRun;
   /** Structured values submitted from an agent's interactive `ui` card (`POST .../ui-answer`). */
   uiReply?: UiReplyRef;
+  /** Posted from a handoff/command card (secret, fixed command, interactive command): excluded from "Approve for me" user words. */
+  cardAnswer?: true;
 }
 
 /**
@@ -4968,6 +4970,8 @@ export interface DurableTimerRecord {
   dedupeKey?: string;
   wakeAt: number;
   status: DurableTimerStatus;
+  /** Monotonic claim/reschedule generation for ABA-safe claim firing (`durable_timers.generation`). */
+  generation?: number;
   payload: Record<string, unknown>;
   createdAt: number;
   updatedAt: number;

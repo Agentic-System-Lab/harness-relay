@@ -234,6 +234,8 @@ export function HtmlWidgetCard({
           className="ui-widget-frame"
           style={{ height }}
           sandbox="allow-scripts"
+          allow="camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'; usb 'none'; payment 'none'"
+          referrerPolicy="no-referrer"
           title={title}
           srcDoc={srcdoc}
           onLoad={() =>
@@ -1094,6 +1096,8 @@ export function HtmlWidgetPanel({
                   className="ui-widget-frame"
                   style={viewportWidth ? { width: `min(100%, ${viewportWidth}px)` } : undefined}
                   sandbox="allow-scripts"
+                  allow="camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'; usb 'none'; payment 'none'"
+                  referrerPolicy="no-referrer"
                   title={active.title}
                   srcDoc={srcdoc}
                   onLoad={() => {

@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { writeGrokSetting } from './agents/grok';
+import { readPlainFileSync } from './agents/open';
 import { t } from './i18n';
 
 /*
@@ -73,7 +74,15 @@ export function trustGrokFolder(folder: string, env: NodeJS.ProcessEnv, now = Da
     // Grok turns running now check its settings when they end: this change is Harness Relay's own,
     // made to the store as they found it, not as their commands may have changed it.
     writeGrokSetting(grokHome(env), 'trusted_folders.toml', () => {
-      existing = existsSync(file) ? readFileSync(file, 'utf8') : null;
+      const st = lstatSync(file, { throwIfNoEntry: false });
+      if (st) {
+        if (st.isSymbolicLink() || !st.isFile()) throw new Error('trusted_folders.toml is not a regular file');
+        const raw = readPlainFileSync(file, 4 * 1024 * 1024);
+        if (!raw) throw new Error('trusted_folders.toml could not be read safely');
+        existing = raw.toString('utf8');
+      } else {
+        existing = null;
+      }
       const text = withTrustedFolder(existing ?? '', folder, Math.floor(now / 1000));
       writeStore(file, text);
       return text;
@@ -133,8 +142,9 @@ export function restoreGrokTrustAll(writes: GrokTrustWrite[]): void {
  */
 export function copyGrokTrust(from: NodeJS.ProcessEnv, to: NodeJS.ProcessEnv): void {
   const source = storeFile(from);
-  if (!existsSync(source) || !lstatSync(source).isFile()) return;
-  const text = readFileSync(source, 'utf8');
+  const raw = readPlainFileSync(source, 4 * 1024 * 1024);
+  if (!raw) return;
+  const text = raw.toString('utf8');
   writeGrokSetting(grokHome(to), 'trusted_folders.toml', () => {
     writeStore(storeFile(to), text);
     return text;

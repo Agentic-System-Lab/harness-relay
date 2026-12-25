@@ -15,4 +15,6 @@ updates:
       timezone: Asia/Taipei
     allow:
       - dependency-name: electron
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3

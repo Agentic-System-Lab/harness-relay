@@ -198,8 +198,9 @@ function rolesTooLong(copies: Element[], css: string, lang: string): Map<Element
     const inner = doc.createElement('div');
     inner.className = 'messages-inner';
     for (const el of withRoles) {
-      const copy = doc.importNode(el, true);
-      copy.querySelectorAll('img, video, audio, iframe').forEach((m) => m.remove());
+      const detached = el.cloneNode(true) as Element;
+      detached.querySelectorAll('img, video, audio, iframe, script, object, embed').forEach((m) => m.remove());
+      const copy = doc.importNode(detached, true);
       inner.append(copy);
     }
     const scroller = doc.createElement('div');
@@ -306,6 +307,7 @@ function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[
     card.replaceWith(slot);
     return { slot, html };
   });
+  root.querySelectorAll('script, iframe, object, embed, base, meta').forEach((el) => el.remove());
   root.querySelectorAll(SHARE_DROP.join(',')).forEach((el) => el.remove());
   // Roles are whole, and one too long for any screen keeps its "Show more" as a toggle that needs no script.
   const roles = Array.from(root.querySelectorAll(`.${SHARE_FOLD.box}`)).map((box) => ({ box, long: long.get(box) }));
@@ -706,12 +708,14 @@ export function linkedFiles(o: { chat: HTMLElement; messages: ChatMessage[]; upT
 /** An image of the app (an attachment, a reply's image of this computer), read so it can be drawn smaller. */
 async function load(src: string): Promise<HTMLImageElement | undefined> {
   try {
+    const parsed = new URL(src, window.location.href);
+    if (parsed.origin !== window.location.origin) return undefined;
     const img = new Image();
-    img.src = src;
+    img.src = parsed.href;
     await img.decode();
     return img.naturalWidth > 0 && img.naturalHeight > 0 ? img : undefined;
   } catch {
-    return undefined; // gone, or not an image the browser can draw
+    return undefined; // gone, cross-origin, or not an image the browser can draw
   }
 }
 
@@ -722,11 +726,13 @@ async function load(src: string): Promise<HTMLImageElement | undefined> {
  */
 async function loadAvatarDataUrl(src: string): Promise<string | undefined> {
   try {
-    const res = await fetch(src, { credentials: 'same-origin' });
+    const parsed = new URL(src, window.location.href);
+    if (parsed.origin !== window.location.origin) return undefined;
+    const res = await fetch(parsed.href, { credentials: 'same-origin' });
     if (!res.ok) return undefined;
     const blob = await res.blob();
     if (!blob.size || (blob.type && !blob.type.startsWith('image/'))) return undefined;
-    const mime = blob.type || (src.endsWith('.webp') ? 'image/webp' : 'image/png');
+    const mime = blob.type || (parsed.pathname.endsWith('.webp') ? 'image/webp' : 'image/png');
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let bin = '';
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -737,21 +743,25 @@ async function loadAvatarDataUrl(src: string): Promise<string | undefined> {
 }
 
 /** The image as a data URL no larger than `step` allows: WebP, or PNG (when preserving alpha) / JPEG otherwise. */
-function encode(img: HTMLImageElement, step: { max: number; quality: number }, preserveAlpha = false): string {
-  const scale = Math.min(1, step.max / Math.max(img.naturalWidth, img.naturalHeight));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-  const ctx = canvas.getContext('2d')!;
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const webp = canvas.toDataURL('image/webp', step.quality);
-  if (webp.startsWith('data:image/webp')) return webp;
-  if (preserveAlpha) return canvas.toDataURL('image/png');
-  // JPEG has no transparency: what was transparent becomes white, not black.
-  ctx.globalCompositeOperation = 'destination-over';
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', step.quality);
+function encode(img: HTMLImageElement, step: { max: number; quality: number }, preserveAlpha = false): string | undefined {
+  try {
+    const scale = Math.min(1, step.max / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const webp = canvas.toDataURL('image/webp', step.quality);
+    if (webp.startsWith('data:image/webp')) return webp;
+    if (preserveAlpha) return canvas.toDataURL('image/png');
+    // JPEG has no transparency: what was transparent becomes white, not black.
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', step.quality);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

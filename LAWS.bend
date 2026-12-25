@@ -6275,3 +6275,70 @@ law project_goal_folded_always_has_toggle:
   for ex: Bool
   for op: Bool
   {Bool.or(Bool.not(Proj.project_goal_folds(g, ex, op)), Proj.project_goal_shows_toggle(g, ex)) == True{} : Bool}
+
+# --- Security & Concurrency Audit Invariants ---------------------------------
+
+law card_answer_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginCardAnswer{}) == False{} : Bool}
+
+law ui_reply_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginUiReply{}) == False{} : Bool}
+
+law scheduled_never_resets_wakes_in_a_row:
+  for rest: List<&2, Proj.WakeMsg>
+  {Proj.wakes_in_a_row(Con{Proj.MsgScheduled{}, rest}) == Proj.wakes_in_a_row(rest) : Nat}
+
+law suggested_never_resets_wakes_in_a_row:
+  for rest: List<&2, Proj.WakeMsg>
+  {Proj.wakes_in_a_row(Con{Proj.MsgSuggested{}, rest}) == Proj.wakes_in_a_row(rest) : Nat}
+
+law deleted_sender_held_never_delivers:
+  for same_group: Bool
+  for still_sending: Bool
+  {Proj.send_out_delivers(True{}, same_group, still_sending) == False{} : Bool}
+
+law departed_sender_held_never_delivers:
+  for deleted: Bool
+  for still_sending: Bool
+  {Proj.send_out_delivers(deleted, False{}, still_sending) == False{} : Bool}
+
+law sending_sender_held_never_delivers:
+  for deleted: Bool
+  for same_group: Bool
+  {Proj.send_out_delivers(deleted, same_group, True{}) == False{} : Bool}
+
+law review_release_to_sending_checks_cycle:
+  {Proj.send_out_checks_cycle(True{}, False{}, Proj.HoldSending{}) == True{} : Bool}
+
+law review_release_to_none_checks_cycle:
+  {Proj.send_out_checks_cycle(True{}, False{}, Proj.HoldNone{}) == True{} : Bool}
+
+law cancelled_make_up_timer_never_starts:
+  for gen_matches: Bool
+  {Dur.make_up_timer_still_claimed(Dur.TimerCancelled{}, gen_matches) == False{} : Bool}
+
+law pending_make_up_timer_never_starts:
+  for gen_matches: Bool
+  {Dur.make_up_timer_still_claimed(Dur.TimerPending{}, gen_matches) == False{} : Bool}
+
+law fired_make_up_timer_never_starts:
+  for gen_matches: Bool
+  {Dur.make_up_timer_still_claimed(Dur.TimerFired{}, gen_matches) == False{} : Bool}
+
+law stale_generation_never_fires_claim:
+  for status: Dur.TimerStatus
+  {Dur.make_up_timer_still_claimed(status, False{}) == False{} : Bool}
+
+law matching_claimed_timer_may_start:
+  {Dur.make_up_timer_still_claimed(Dur.TimerClaimed{}, True{}) == True{} : Bool}
+
+law edit_empty_execute_never_auto_allows:
+  for is_publish: Bool
+  {CustomAcp.custom_acp_edit_execute_allowed(False{}, is_publish) == False{} : Bool}
+
+law edit_publish_never_auto_allows:
+  for has_command: Bool
+  {CustomAcp.custom_acp_edit_execute_allowed(has_command, True{}) == False{} : Bool}
+
+law edit_ordinary_execute_auto_allows:
+  {CustomAcp.custom_acp_edit_execute_allowed(True{}, False{}) == True{} : Bool}

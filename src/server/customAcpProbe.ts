@@ -7,6 +7,7 @@ import type { CustomAcpAuthMode, CustomAcpCapabilitiesSummary, CustomAcpCheck, C
 import { JsonRpcConnection, RpcError } from './agents/acp';
 import type { AcpInitialize, AcpSessionState } from './agents/acpTurn';
 import { RUN_TMP_DIR } from './agents/open';
+import { MODEL_KEY_VARS } from './agentEnv';
 import { API_BACKEND_ENV, INHERITED_BACKEND_VARS } from './backends';
 import { findOnPath } from './executable';
 import { removeTree } from './fsRemove';
@@ -187,6 +188,11 @@ function probeEnvFor(authMode: CustomAcpAuthMode, baseEnv: NodeJS.ProcessEnv, pr
     env.XDG_CACHE_HOME = join(probeTmp, 'cache');
     for (const dir of [env.XDG_CONFIG_HOME, env.XDG_DATA_HOME, env.XDG_STATE_HOME, env.XDG_CACHE_HOME]) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+  } else {
+    const drop = new Set<string>(MODEL_KEY_VARS);
+    for (const key of Object.keys(env)) {
+      if (drop.has(process.platform === 'win32' ? key.toUpperCase() : key)) delete env[key];
     }
   }
   env.TMPDIR = probeTmp;

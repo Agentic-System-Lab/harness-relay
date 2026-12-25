@@ -10,7 +10,7 @@ import {
   statfsSync,
   writeFileSync,
 } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -22,7 +22,7 @@ import { fileExists } from './executable';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { runProcess, tail, type SpawnOptions, type SpawnResult } from './process';
-import { voiceFolder } from './protect';
+import { relayTmpDir, RUN_TMP_PREFIXES, voiceFolder } from './protect';
 import type { SettingsStore } from './settings';
 
 /*
@@ -768,10 +768,12 @@ export class DiarizationService {
     const abort = new AbortController();
     this.warmAbort = abort;
     this.warming = (async () => {
-      const tmpWav = join(tmpdir(), `relay-diarize-warmup-${randomUUID()}.wav`);
+      const tmpRoot = relayTmpDir();
+      mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+      const tmpWav = join(tmpRoot, `${RUN_TMP_PREFIXES.diarize}warmup-${randomUUID()}.wav`);
       try {
         const silent = buildPcm16Wav(silencePcm16(0.25, 16_000, 1), 16_000, 1);
-        writeFileSync(tmpWav, silent, { mode: 0o600 });
+        writeFileSync(tmpWav, silent, { flag: 'wx', mode: 0o600 });
         const threads = String(Math.max(1, Math.min(4, availableParallelism())));
         await this.host.run({
           bin,
@@ -835,7 +837,9 @@ export class DiarizationService {
     }
     try {
       if (!state.pcmPath) {
-        state.pcmPath = join(tmpdir(), `relay-diarize-full-${randomUUID()}.pcm`);
+        const tmpRoot = relayTmpDir();
+        mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+        state.pcmPath = join(tmpRoot, `${RUN_TMP_PREFIXES.diarize}full-${randomUUID()}.pcm`);
         state.sampleRate = parsed.sampleRate;
         state.channels = parsed.channels;
       }
@@ -890,8 +894,10 @@ export class DiarizationService {
     parts.push(parsed.pcm);
     const combinedWav = buildPcm16Wav(Buffer.concat(parts), parsed.sampleRate, parsed.channels);
 
-    const tmpFile = join(tmpdir(), `relay-diarize-${randomUUID()}.wav`);
-    writeFileSync(tmpFile, combinedWav, { mode: 0o600 });
+    const tmpRoot = relayTmpDir();
+    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+    const tmpFile = join(tmpRoot, `${RUN_TMP_PREFIXES.diarize}${randomUUID()}.wav`);
+    writeFileSync(tmpFile, combinedWav, { flag: 'wx', mode: 0o600 });
     try {
       const threads = String(Math.max(1, Math.min(4, availableParallelism())));
       const env = this.execEnv();
@@ -936,8 +942,10 @@ export class DiarizationService {
       const pcm = readFileSync(pcmPath);
       if (!pcm.length) return [];
       const fullWav = buildPcm16Wav(pcm, state.sampleRate, state.channels);
-      const tmpWav = join(tmpdir(), `relay-diarize-full-${randomUUID()}.wav`);
-      writeFileSync(tmpWav, fullWav, { mode: 0o600 });
+      const tmpRoot = relayTmpDir();
+      mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+      const tmpWav = join(tmpRoot, `${RUN_TMP_PREFIXES.diarize}full-${randomUUID()}.wav`);
+      writeFileSync(tmpWav, fullWav, { flag: 'wx', mode: 0o600 });
       try {
         const threads = String(Math.max(1, Math.min(4, availableParallelism())));
         const env = this.execEnv();
