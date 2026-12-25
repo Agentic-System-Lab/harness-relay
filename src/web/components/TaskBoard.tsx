@@ -526,19 +526,23 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setError(k.plan.editLost);
   }, [planKey, k]);
 
-  /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
-  const act = async (change: () => Promise<unknown>): Promise<boolean> => {
+  /** Runs a change, shows its error, and loads the board again; resolves with `{ ok, error }`. */
+  const actResult = async (change: () => Promise<unknown>): Promise<{ ok: true } | { ok: false; error?: string }> => {
     setError('');
-    let done = true;
+    let result: { ok: true } | { ok: false; error?: string } = { ok: true };
     try {
       await change();
     } catch (e) {
-      setError(k.failed((e as Error).message));
-      done = false;
+      const msg = (e as Error).message;
+      setError(k.failed(msg));
+      result = { ok: false, error: msg };
     }
-    await Promise.all([load(), done ? onChanged?.() : undefined]);
-    return done;
+    await Promise.all([load(), result.ok ? onChanged?.() : undefined]);
+    return result;
   };
+
+  /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
+  const act = async (change: () => Promise<unknown>): Promise<boolean> => (await actResult(change)).ok;
 
   if (board === undefined) return <Loading page />;
   if (board === null) {
@@ -995,7 +999,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 return next;
               })
             }
-            onRoute={(task) => act(() => api.sendTaskMessage(id, task.followUp, task.threadId))}
+            onRoute={(task) => actResult(() => api.sendTaskMessage(id, task.followUp, task.threadId))}
             requestedAdjustmentKeys={requestedAdjustmentKeys}
             onMarkAdjustmentRequested={(key) =>
               setRequestedAdjustmentKeys((prev) => {
@@ -1005,9 +1009,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               })
             }
             onRequestAdjustment={async (request) => {
-              const ok = await act(() => api.reviewProject(id, board.adjustmentPlan?.version ?? null, request));
-              if (ok) openAdjustments();
-              return ok;
+              const res = await actResult(() => api.reviewProject(id, board.adjustmentPlan?.version ?? null, request));
+              if (res.ok) openAdjustments();
+              return res;
             }}
             onJumpMessage={(messageId) => setJumpMessage((was) => ({ id: messageId, seq: (was?.seq ?? 0) + 1 }))}
             onUpdated={load}

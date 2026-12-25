@@ -39,10 +39,10 @@ interface Props {
   adjustmentPlan?: ProjectAdjustmentPlan;
   routedKeys: ReadonlySet<string>;
   onMarkRouted: (key: string) => void;
-  onRoute: (task: ProjectAskSuggestedTask) => Promise<boolean>;
+  onRoute: (task: ProjectAskSuggestedTask) => Promise<{ ok: true } | { ok: false; error?: string }>;
   requestedAdjustmentKeys: ReadonlySet<string>;
   onMarkAdjustmentRequested: (key: string) => void;
-  onRequestAdjustment: (request: string) => Promise<boolean>;
+  onRequestAdjustment: (request: string) => Promise<{ ok: true } | { ok: false; error?: string }>;
   onJumpMessage: (messageId: string) => void;
   onUpdated: () => void;
   onResize?: (width: number | undefined, final: boolean) => void;
@@ -277,14 +277,15 @@ export function ProjectAskPanel({
   const sendRoute = async (key: string, task: ProjectAskSuggestedTask) => {
     const live = liveById.get(task.threadId);
     if (sendingRouteKey || routedKeys.has(key) || !askRouteWakesTask(true, Boolean(live), live?.role === 'discovery')) return;
+    const gen = reqGenRef.current;
     setSendingRouteKey(key);
     setError('');
     try {
-      const ok = await onRoute(task);
-      if (ok) onMarkRouted(key);
-      else setError(t.taskGroup.failed(k.routeTo(task.title)));
+      const res = await onRoute(task);
+      if (res.ok) onMarkRouted(key);
+      else if (reqGenRef.current === gen) setError(res.error || t.taskGroup.failed(k.routeTo(task.title)));
     } finally {
-      setSendingRouteKey(null);
+      if (reqGenRef.current === gen) setSendingRouteKey(null);
     }
   };
 
@@ -296,18 +297,19 @@ export function ProjectAskPanel({
     ) {
       return;
     }
+    const gen = reqGenRef.current;
     setSendingAdjustKey(key);
     setError('');
     try {
-      const ok = await onRequestAdjustment(adjustment.request);
-      if (ok) {
+      const res = await onRequestAdjustment(adjustment.request);
+      if (res.ok) {
         onMarkAdjustmentRequested(key);
-        if (narrow) onClose();
-      } else {
-        setError(t.taskGroup.failed(k.requestAdjustment));
+        if (reqGenRef.current === gen && narrowRef.current) onClose();
+      } else if (reqGenRef.current === gen) {
+        setError(res.error || t.taskGroup.failed(k.requestAdjustment));
       }
     } finally {
-      setSendingAdjustKey(null);
+      if (reqGenRef.current === gen) setSendingAdjustKey(null);
     }
   };
 
@@ -337,7 +339,7 @@ export function ProjectAskPanel({
             <div className="side-follow-up-titles">
               <div className="side-follow-up-title-row">
                 <MemberIdentity target={profileTarget} at={false} showAvatar={false} className="ellipsis side-followup-identity" />
-                <span className="provider-tag">{providerTag}</span>
+                {thread && <span className="provider-tag">{providerTag}</span>}
                 <span className="task-tag">{k.readOnlyBadge}</span>
               </div>
               <span className="side-follow-up-privacy">{k.sideSubtitle(projectName)}</span>

@@ -648,5 +648,30 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     const parsedHistory = JSON.parse(prevMatch![1]!) as { question: string; answer: string }[];
     expect(parsedHistory).toHaveLength(PROJECT_ASK_LIMITS.maxHistory);
     expect(parsedHistory[0]!.answer.length).toBeLessThanOrEqual(PROJECT_ASK_LIMITS.historyAnswerChars);
+    // Per-question runs use ephemeral state (no persistent stateKey) so open-agent/custom-ACP leads never leak disk dirs.
+    expect(calls[callsBefore]!.stateKey).toBeUndefined();
+  });
+
+  it('cleans up cleanly without TDZ error if startProjectAsk exits synchronously before its first await', async () => {
+    setupCompletedProject();
+    // `startProjectAsk()` calls `taskBoard()` once before creating the thread, and a second time inside
+    // `withLang(lang, async () => ...)` before the first `await`. Force a synchronous throw on the second
+    // call to verify `.finally()` cleanup avoids any TDZ ReferenceError and records the error cleanly.
+    const origTaskBoard = orchestrator.taskBoard.bind(orchestrator);
+    let callCount = 0;
+    orchestrator.taskBoard = ((id: string) => {
+      callCount++;
+      if (callCount === 2) throw new Error('sync board failure');
+      return origTaskBoard(id);
+    }) as typeof orchestrator.taskBoard;
+    try {
+      const started = orchestrator.startProjectAsk('p1', 'Trigger synchronous path');
+      await orchestrator.projectAsksSettled();
+      const loaded = store.projectAskThread('p1', started.thread.id);
+      expect(loaded?.messages[1]?.status).toBe('error');
+      expect(loaded?.messages[1]?.error).toContain('sync board failure');
+    } finally {
+      orchestrator.taskBoard = origTaskBoard;
+    }
   });
 });

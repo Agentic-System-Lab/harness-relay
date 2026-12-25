@@ -386,7 +386,7 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     const selectBox = await composer.getByRole('combobox').boundingBox();
     expect(selectBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
-    await composer.getByRole('textbox').fill('Summarize auth work');
+    await composer.getByRole('textbox').fill('Summarize auth work and add an audit task e2e:askadjust');
     const submitBtn = composer.getByRole('button', { name: 'Ask', exact: true });
     const submitBox = await submitBtn.boundingBox();
     expect(submitBox?.height ?? 0).toBeGreaterThanOrEqual(44);
@@ -409,6 +409,13 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     expect(btnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
     const linkBox = await routeLink.boundingBox();
     expect(linkBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+    const adjustBtn = panel.locator('.project-ask-adjustment').getByRole('button', {
+      name: 'Ask lead to suggest adjustments',
+    });
+    await expect(adjustBtn).toBeVisible();
+    const adjustBox = await adjustBtn.boundingBox();
+    expect(adjustBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);

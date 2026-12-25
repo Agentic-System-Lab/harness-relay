@@ -11367,10 +11367,10 @@ export class Orchestrator {
           status: 'error',
           error: detail,
         });
-      } finally {
-        this.projectAskJobs.delete(job);
-        if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
       }
+    }).finally(() => {
+      this.projectAskJobs.delete(job);
+      if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
     });
     this.projectAskJobs.add(job);
     return { thread, ...(message ? { message } : {}) };

@@ -118,6 +118,8 @@ interface DraftRun {
   filesSystemPrompt?: string;
   /** A board review keeps native CLI setups off (and runs toolless when there are no project files to read). */
   dataOnly?: boolean;
+  /** Omit `stateKey` so per-question runs use a temporary unkeyed state dir cleaned on disposal (no disk leak). */
+  ephemeralState?: boolean;
   signal?: AbortSignal;
 }
 
@@ -379,6 +381,7 @@ export class LeadDrafts {
       projectGroup: board.groupId,
       filesSystemPrompt: PROJECT_FILES_ASK_BRIEFING,
       dataOnly: true,
+      ephemeralState: true,
       prompt: buildProjectAskPrompt(
         projectAskContext(snapshot, excerpts, brief, knownSecretValues, opts.excludeMessageId),
         question,
@@ -492,7 +495,7 @@ export class LeadDrafts {
         ...(d.dataOnly && !hasFiles && isSubModelCli(lead.provider) ? { toolless: true } : { outputSchema: d.outputSchema }),
         cwd: d.cwds?.[0] ?? projectRootDir ?? inputs?.cwd ?? own!.cwd,
         ...(d.cwds && d.cwds.length > 1 ? { addDirs: d.cwds.slice(1) } : {}),
-        stateKey: stateKeys.draft(d.key),
+        ...(d.ephemeralState ? {} : { stateKey: stateKeys.draft(d.key) }),
         // Nothing of an earlier draft is read again: each one starts from the editor as it is.
         freshState: true,
         permission: 'read-only',
