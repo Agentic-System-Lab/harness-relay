@@ -25,6 +25,7 @@ import {
   containsLikelySecret,
   detectTextLang,
   normalizeForKokoro,
+  normalizeZhTwTermsForSpeech,
   scrubSecretsForSpeech,
   ttsBriefingRoute,
   ttsCloudMaySend,
@@ -200,15 +201,15 @@ export function parseNvidiaPrimaryGpuMemory(stdout: string): { totalBytes: numbe
 
 const GIB = 1024 ** 3;
 
-/** Estimated runtime unified memory needed for Qwen3-TTS 0.6B 8-bit on Apple Silicon Metal (~2.8 GiB). */
-export const TTS_MLX_REQUIRED_MEMORY_BYTES = Math.round(2.8 * GIB);
+/** Estimated runtime unified memory needed for Qwen3-TTS-12Hz-0.6B-CustomVoice (bf16) on Apple Silicon Metal (~3.2 GiB). */
+export const TTS_MLX_REQUIRED_MEMORY_BYTES = Math.round(3.2 * GIB);
 
-/** Estimated runtime GPU VRAM needed for Qwen3-TTS 0.6B bf16/fp16 on NVIDIA CUDA (~3.5 GiB). */
+/** Estimated runtime GPU VRAM needed for Qwen3-TTS-12Hz-0.6B-CustomVoice (bf16/fp16) on NVIDIA CUDA (~3.5 GiB). */
 export const TTS_CUDA_REQUIRED_MEMORY_BYTES = Math.round(3.5 * GIB);
 
-/** Estimated disk footprint for Apple Silicon MLX Metal venv (~540 MB) + Qwen3-TTS 0.6B 8-bit weights (~1.88 GB). */
+/** Estimated disk footprint for Apple Silicon MLX Metal venv (~540 MB) + Qwen3-TTS-12Hz-0.6B-CustomVoice weights (~2.38 GB). */
 const TTS_MLX_VENV_BYTES = 540 * 1024 * 1024;
-const TTS_MLX_WEIGHTS_BYTES = 1_975_000_000;
+const TTS_MLX_WEIGHTS_BYTES = 2_500_000_000;
 export const TTS_MLX_ESTIMATED_BYTES = TTS_MLX_VENV_BYTES + TTS_MLX_WEIGHTS_BYTES;
 const MLX_AUDIO_PACKAGES = ['mlx-audio==0.6.13', 'pip'] as const;
 const MLX_READY_MARKER = `${MLX_QWEN_MODEL_ID}@${MLX_QWEN_MODEL_REVISION}`;
@@ -1303,6 +1304,7 @@ export class TtsService {
       throw new HttpError(400, t().ttsSecretRefused);
     }
     const cleanText = scrubSecretsForSpeech(rawText, lang);
+    const spokenText = detectTextLang(cleanText, lang) === 'zh-TW' ? normalizeZhTwTermsForSpeech(cleanText) : cleanText;
     const rate = clampRate(input.rate ?? s.rate);
     const speakerKey = input.speakerKey?.trim() || '__default__';
     const roster = input.roster ?? [];
@@ -1311,9 +1313,9 @@ export class TtsService {
       throw new HttpError(400, t().ttsNotReady);
     }
     if (s.mode === 'cloud') {
-      return this.speakCloud(cleanText, speakerKey, roster, rate, Boolean(input.fromSecretCard), signal);
+      return this.speakCloud(spokenText, speakerKey, roster, rate, Boolean(input.fromSecretCard), signal);
     }
-    return this.speakLocal(cleanText, speakerKey, roster, rate, lang, signal);
+    return this.speakLocal(spokenText, speakerKey, roster, rate, lang, signal);
   }
 
   private cacheKey(parts: readonly string[]): string {
@@ -1744,7 +1746,7 @@ export class TtsService {
       const target = llmTarget(rb, status.resolvedModel!);
       const system =
         lang === 'zh-TW'
-          ? '你是 Harness Relay 的口語簡報助理。請根據以下團隊最新一輪的討論紀錄，用自然、流暢的繁體中文口語，寫一段約 120 到 260 字的口頭重點回報，讓使用者閉著眼睛用聽的就能理解：1) 哪些成員做了什麼、最終結論是什麼；2) 有沒有需要使用者決定的事或風險。不要使用 Markdown 符號、項目符號、程式碼、URL 或括號編號，直接輸出自然口語段落。'
+          ? '你是 Harness Relay 的口語簡報助理。請根據以下團隊最新一輪的討論紀錄，用自然、流暢的台灣繁體中文口語與慣用語（例如「檔案、專案、程式碼、記憶體、設定、伺服器、資料、支援、預設、使用者」，避免中國大陸用語），寫一段約 120 到 260 字的口頭重點回報，讓使用者閉著眼睛用聽的就能理解：1) 哪些成員做了什麼、最終結論是什麼；2) 有沒有需要使用者決定的事或風險。不要使用 Markdown 符號、項目符號、程式碼、URL 或括號編號，直接輸出自然口語段落。'
           : 'You are Harness Relay’s spoken briefing assistant. Based on the latest team round below, write a concise, natural spoken briefing in English (about 60 to 130 words) so the user can understand the outcome purely by listening: 1) who worked on what and the main conclusion; 2) anything waiting for the user’s decision or any flagged risks. Do not use Markdown, bullets, code syntax, URLs, or numbered lists — write plain natural spoken prose only.';
       const ans = await this.host.askBriefing(target, { system, prompt: ctx.promptContext, maxTokens: 450 }, signal);
       const cleaned = scrubSecretsForSpeech(ans.text.trim(), lang);

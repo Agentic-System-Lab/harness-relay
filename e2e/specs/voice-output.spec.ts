@@ -294,7 +294,7 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await card.getByRole('radio', { name: 'Local neural voice' }).click();
     await expect(card).toContainText('Inference backend');
     await expect(card).toContainText('Detected hardware:');
-    await expect(card).toContainText(/Qwen3-TTS 0\.6B|Kokoro/);
+    await expect(card).toContainText(/Qwen3-TTS-12Hz-0\.6B-CustomVoice|Kokoro/);
     await expect(card.locator('.ollama-fit').first()).toBeVisible();
 
     // Verify Local neural voice backend selector & cards never overflow horizontally across 320px..1280px

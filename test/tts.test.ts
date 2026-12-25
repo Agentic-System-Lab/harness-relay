@@ -833,7 +833,7 @@ describe('TtsService & /api/tts routes', () => {
     const mlxRoot = join(root, 'tts-mlx');
     const mlxPython = join(mlxRoot, 'mlx', 'venv', 'bin', 'python');
     const mlxSpawns: string[] = [];
-    const mlxSpeakReqs: Array<{ language: string; voice: string }> = [];
+    const mlxSpeakReqs: Array<{ language: string; voice: string; text: string }> = [];
     let mlxInitModel: unknown;
     let mlxQuits = 0;
     let failMlxSpeak = false;
@@ -894,6 +894,7 @@ describe('TtsService & /api/tts routes', () => {
                     mlxSpeakReqs.push({
                       language: String(req.language),
                       voice: String(req.voice),
+                      text: String(req.text ?? ''),
                     });
                     if (req.out) writeFileSync(String(req.out), Buffer.from('RIFF....WAVEfmt '));
                     opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 2400, sampleRate: 24000 }));
@@ -937,9 +938,18 @@ describe('TtsService & /api/tts routes', () => {
     // Qwen3-TTS synthesizes at 1.0x so the browser applies exact playbackRate (1.25x) and caches across rates.
     expect(zhOut.synthesizedRate).toBe(1);
     expect(mlxSpeakReqs.at(-1)?.language).toBe('Chinese');
-    expect(['Vivian', 'Serena', 'Uncle_Fu', 'Dylan', 'Eric']).toContain(mlxSpeakReqs.at(-1)?.voice);
+    expect(['Vivian', 'Serena', 'Uncle_Fu', 'Ryan', 'Aiden']).toContain(mlxSpeakReqs.at(-1)?.voice);
 
-    // Changing rate reuses the cached Qwen3-TTS audio instead of re-synthesizing.
+    // Verify zh-TW terminology normalization runs before GPU synthesis (e.g., 內存/默認/代碼 -> 記憶體/預設/程式碼).
+    const zhNormOut = await mlxTts.speak({
+      text: '默認使用本地內存加載代碼和配置文件。',
+      speakerKey: 'a1',
+      roster: ['a1'],
+      rate: 1,
+      lang: 'zh-TW',
+    });
+    expect(zhNormOut.audio.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(mlxSpeakReqs.at(-1)?.text).toBe('預設使用本地記憶體載入程式碼和設定檔。');
     const zhFastHit = await mlxTts.speak({ text: '測試蘋果晶片加速。', speakerKey: 'a1', roster: ['a1', 'a2'], rate: 1.5, lang: 'zh-TW' });
     expect(zhFastHit.cached).toBe(true);
     expect(zhFastHit.synthesizedRate).toBe(1);

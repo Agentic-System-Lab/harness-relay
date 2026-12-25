@@ -3392,7 +3392,7 @@ export const en: Messages = {
       cloud:
         'Synthesizes natural speech via OpenAI or any compatible /audio/speech endpoint in Model connections; keys stay on the server.',
       local:
-        'Runs neural speech offline on this computer — Qwen3-TTS 0.6B on Apple Silicon (MLX) or NVIDIA CUDA GPUs, or lightweight Kokoro v1.1 on universal CPU (sherpa-onnx).',
+        'Runs neural speech offline on this computer — Qwen3-TTS-12Hz-0.6B-CustomVoice on Apple Silicon (MLX) or NVIDIA CUDA GPUs, or lightweight Kokoro v1.1 on universal CPU (sherpa-onnx).',
     },
     depthLabel: 'Default reading depth',
     depths: {
@@ -3428,12 +3428,12 @@ export const en: Messages = {
     localNeedVram: (mem) => `~${mem} VRAM`,
     localMemoryInsufficient: (need, avail) =>
       `Not enough GPU memory for this model (needs ~${need}, ~${avail} available). Free memory or switch to CPU (sherpa-onnx).`,
-    localMlxModelTitle: 'Qwen3-TTS 0.6B (MLX Metal GPU)',
+    localMlxModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice (MLX Metal GPU)',
     localMlxModelDesc:
-      'High-naturalness bilingual Chinese & English multi-speaker speech (CustomVoice 8-bit safetensors) running natively on Apple Silicon GPU with telemetry disabled',
-    localCudaModelTitle: 'Qwen3-TTS 0.6B (NVIDIA CUDA GPU)',
+      'Official Qwen3-TTS bilingual Chinese & English multi-speaker model (bf16 safetensors) running natively on Apple Silicon GPU with telemetry disabled',
+    localCudaModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice (NVIDIA CUDA GPU)',
     localCudaModelDesc:
-      'High-naturalness bilingual Chinese & English multi-speaker speech (CustomVoice safetensors) running offline in an isolated PyTorch CUDA venv with telemetry disabled',
+      'Official Qwen3-TTS bilingual Chinese & English multi-speaker model (safetensors) running offline in an isolated PyTorch CUDA venv with telemetry disabled',
     localEngineMissing: (size) => `Not installed; installing downloads the official sherpa-onnx package from GitHub (${size}).`,
     localUnsupported: 'No prebuilt sherpa-onnx TTS package is available for this platform. Use System voice or Cloud model instead.',
     localModels: 'Local voice models',

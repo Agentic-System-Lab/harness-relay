@@ -3436,7 +3436,7 @@ export const zhTW = {
       browser: '直接使用瀏覽器與作業系統內建語音，零安裝、離線、免費。',
       cloud: '透過「設定 → 成員 → 模型連線」的 OpenAI 或相容端點（/audio/speech）合成高自然度語音，金鑰留在伺服器。',
       local:
-        '在本機離線合成神經語音（支援中英雙語與多聲線，資料不離開這台電腦）：Apple Silicon（MLX）與 NVIDIA CUDA GPU 採用 Qwen3-TTS 0.6B，通用 CPU 採用輕量 Kokoro v1.1（sherpa-onnx）。',
+        '在本機離線合成神經語音（支援中英雙語與多聲線，資料不離開這台電腦）：Apple Silicon（MLX）與 NVIDIA CUDA GPU 採用 Qwen3-TTS-12Hz-0.6B-CustomVoice，通用 CPU 採用輕量 Kokoro v1.1（sherpa-onnx）。',
     },
     depthLabel: '預設朗讀範圍',
     depths: {
@@ -3473,11 +3473,10 @@ export const zhTW = {
     localNeedVram: (mem: string) => `約需 ${mem} VRAM`,
     localMemoryInsufficient: (need: string, avail: string) =>
       `GPU 可用記憶體不足（此模型約需 ${need}，目前可用約 ${avail}）。請釋放記憶體或改用 CPU（sherpa-onnx）。`,
-    localMlxModelTitle: 'Qwen3-TTS 0.6B（MLX Metal GPU）',
-    localMlxModelDesc:
-      '中英雙語高自然度多聲線模型（CustomVoice 8-bit safetensors），於隔離本機虛擬環境以 Apple Silicon GPU 離線執行並關閉遙測',
-    localCudaModelTitle: 'Qwen3-TTS 0.6B（NVIDIA CUDA GPU）',
-    localCudaModelDesc: '中英雙語高自然度多聲線模型（CustomVoice safetensors），於隔離 PyTorch CUDA 虛擬環境離線執行並關閉遙測',
+    localMlxModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice（MLX Metal GPU）',
+    localMlxModelDesc: '官方中英雙語高自然度多聲線模型（bf16 safetensors），於隔離本機虛擬環境以 Apple Silicon GPU 離線執行並關閉遙測',
+    localCudaModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice（NVIDIA CUDA GPU）',
+    localCudaModelDesc: '官方中英雙語高自然度多聲線模型（safetensors），於隔離 PyTorch CUDA 虛擬環境離線執行並關閉遙測',
     localEngineMissing: (size: string) => `尚未安裝；安裝時會從 GitHub 下載 sherpa-onnx 官方版本（${size}）。`,
     localUnsupported: '目前系統架構沒有預先編譯的 sherpa-onnx 語音合成版本，請改用系統語音或雲端模型。',
     localModels: '本機語音模型',

@@ -992,10 +992,89 @@ export const KOKORO_ZH_SPEAKER_IDS = [45, 50, 56, 61, 48, 53, 64, 70] as const;
 /** Distinct English Kokoro v1.1 speaker IDs (`0=af_maple`, `1=af_sol`, `2=bf_vale`). */
 export const KOKORO_EN_SPEAKER_IDS = [0, 1, 2] as const;
 
-/** Built-in Chinese-primary CustomVoice speakers in `Qwen3-TTS-12Hz-0.6B-CustomVoice` (all support zh+en). */
-export const QWEN3_TTS_ZH_VOICES = ['Vivian', 'Serena', 'Uncle_Fu', 'Dylan', 'Eric'] as const;
+/**
+ * Unambiguous Mainland-to-Taiwan Traditional Chinese tech/assistant term map for spoken output.
+ * Longest keys first so compound terms (`配置文件`, `環境變量`, `正則表達式`, etc.) match before shorter ones.
+ * Avoids ambiguous single words like `文件` or `項目` that have valid distinct meanings in Taiwan.
+ */
+const ZH_TW_SPEECH_TERMS: readonly (readonly [string, string])[] = [
+  ['正則表達式', '正規表達式'],
+  ['環境變量', '環境變數'],
+  ['配置文件', '設定檔'],
+  ['文件夾', '資料夾'],
+  ['數據庫', '資料庫'],
+  ['服務器', '伺服器'],
+  ['客戶端', '用戶端'],
+  ['命令行', '指令列'],
+  ['源代碼', '原始碼'],
+  ['二進制', '二進位'],
+  ['字符串', '字串'],
+  ['返回值', '回傳值'],
+  ['默認值', '預設值'],
+  ['彈出窗口', '彈出視窗'],
+  ['硬盤', '硬碟'],
+  ['內存', '記憶體'],
+  ['默認', '預設'],
+  ['視頻', '影片'],
+  ['軟件', '軟體'],
+  ['硬件', '硬體'],
+  ['代碼', '程式碼'],
+  ['網絡', '網路'],
+  ['數據', '資料'],
+  ['緩存', '快取'],
+  ['鏈接', '連結'],
+  ['加載', '載入'],
+  ['構建', '建置'],
+  ['異步', '非同步'],
+  ['變量', '變數'],
+  ['常量', '常數'],
+  ['數組', '陣列'],
+  ['調試', '除錯'],
+  ['優化', '最佳化'],
+  ['兼容', '相容'],
+  ['交互', '互動'],
+  ['反饋', '回饋'],
+  ['信息', '資訊'],
+  ['插件', '外掛'],
+  ['線程', '執行緒'],
+  ['進程', '行程'],
+  ['鼠標', '滑鼠'],
+  ['屏幕', '螢幕'],
+  ['質量', '品質'],
+  ['卸載', '解除安裝'],
+  ['模塊', '模組'],
+  ['組件', '元件'],
+  ['調用', '呼叫'],
+  ['用戶', '使用者'],
+  ['支持', '支援'],
+  ['打印', '印出'],
+  ['彈窗', '彈出視窗'],
+  ['並發', '並行'],
+  ['遞歸', '遞迴'],
+  ['循環', '迴圈'],
+  ['函數', '函式'],
+  ['對象', '物件'],
+  ['接口', '介面'],
+  ['集群', '叢集'],
+  ['鏡像', '映像檔'],
+  ['報錯', '錯誤'],
+  ['激活', '啟用'],
+  ['刷新', '重新整理'],
+];
+const ZH_TW_SPEECH_MAP = new Map<string, string>(ZH_TW_SPEECH_TERMS);
+const ZH_TW_SPEECH_RE = new RegExp(ZH_TW_SPEECH_TERMS.map(([k]) => k).join('|'), 'g');
 
-/** Built-in English-primary CustomVoice speakers in `Qwen3-TTS-12Hz-0.6B-CustomVoice` (all support zh+en). */
+/** Normalizes unambiguous Mainland tech phrasing to Taiwan Traditional Chinese (`zh-TW`) for natural spoken output in O(N) time. */
+export function normalizeZhTwTermsForSpeech(text: string): string {
+  if (!text) return text;
+  ZH_TW_SPEECH_RE.lastIndex = 0;
+  return text.replace(ZH_TW_SPEECH_RE, (m) => ZH_TW_SPEECH_MAP.get(m) ?? m);
+}
+
+/** Built-in neutral multilingual speakers in `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (omits Beijing/Sichuan dialect presets). */
+export const QWEN3_TTS_ZH_VOICES = ['Vivian', 'Serena', 'Uncle_Fu', 'Ryan', 'Aiden'] as const;
+
+/** Built-in English-primary CustomVoice speakers in `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (all support zh+en). */
 export const QWEN3_TTS_EN_VOICES = ['Ryan', 'Aiden', 'Vivian', 'Serena', 'Uncle_Fu'] as const;
 
 /** Deterministically maps a speaker to a Qwen3-TTS 0.6B CustomVoice speaker name matching the detected language. */

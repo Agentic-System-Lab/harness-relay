@@ -3,6 +3,7 @@ import {
   assignCloudVoice,
   assignKokoroSpeakerId,
   assignQwenTtsVoice,
+  normalizeZhTwTermsForSpeech,
   buildOralBriefingContext,
   buildRoundDigestScript,
   containsLikelySecret,
@@ -179,9 +180,15 @@ describe('speechScript — chunking, language detection, and speaker mapping', (
 
     const m1 = assignQwenTtsVoice('a1', roster, 'zh-TW', true);
     const m2 = assignQwenTtsVoice('a2', roster, 'zh-TW', true);
-    expect(['Vivian', 'Serena', 'Uncle_Fu', 'Dylan', 'Eric']).toContain(m1);
+    expect(['Vivian', 'Serena', 'Uncle_Fu', 'Ryan', 'Aiden']).toContain(m1);
     expect(m1).not.toBe(m2);
     expect(['Ryan', 'Aiden', 'Vivian', 'Serena', 'Uncle_Fu']).toContain(assignQwenTtsVoice('a1', roster, 'en', true));
+
+    expect(normalizeZhTwTermsForSpeech('默認將數據存入數據庫，通過服務器接口加載配置文件與環境變量。')).toBe(
+      '預設將資料存入資料庫，通過伺服器介面載入設定檔與環境變數。',
+    );
+    // Preserves ambiguous words like 文件 / 項目 untouched.
+    expect(normalizeZhTwTermsForSpeech('請確認待決項目與說明文件。')).toBe('請確認待決項目與說明文件。');
   });
 });
 

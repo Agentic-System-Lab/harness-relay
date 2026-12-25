@@ -515,15 +515,15 @@ export class LocalTtsWorker {
   }
 }
 
-/** Pinned official `mlx-community` Qwen3-TTS 0.6B CustomVoice 8-bit model (pure `.safetensors`, zh+en multi-speaker). */
-export const MLX_QWEN_MODEL_ID = 'mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit';
-/** Pinned immutable Hugging Face commit SHA for `mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit` (offline reproducibility). */
-export const MLX_QWEN_MODEL_REVISION = '049ef77fe8816b536193c0c25f9a214d17921282';
-
-/** Pinned official Qwen3-TTS 0.6B CustomVoice model for NVIDIA CUDA GPU (pure `.safetensors`, zh+en multi-speaker). */
-export const CUDA_QWEN_MODEL_ID = 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice';
+/** Pinned official Qwen3-TTS 0.6B CustomVoice model (pure `.safetensors`, zh+en multi-speaker; shared by MLX & CUDA). */
+export const QWEN_TTS_MODEL_ID = 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice';
 /** Pinned immutable Hugging Face commit SHA for `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (offline reproducibility). */
-export const CUDA_QWEN_MODEL_REVISION = '85e237c12c027371202489a0ec509ded67b5e4b5';
+export const QWEN_TTS_MODEL_REVISION = '85e237c12c027371202489a0ec509ded67b5e4b5';
+
+export const MLX_QWEN_MODEL_ID = QWEN_TTS_MODEL_ID;
+export const MLX_QWEN_MODEL_REVISION = QWEN_TTS_MODEL_REVISION;
+export const CUDA_QWEN_MODEL_ID = QWEN_TTS_MODEL_ID;
+export const CUDA_QWEN_MODEL_REVISION = QWEN_TTS_MODEL_REVISION;
 
 /**
  * Fixed, static Python 3 stdio JSON-lines worker wrapping Apple Silicon Metal GPU `mlx-audio` Qwen3-TTS 0.6B.
@@ -556,7 +556,7 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '        if op == "quit":',
   '            break',
   '        if op == "init":',
-  '            model_id = req.get("model") or "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"',
+  '            model_id = req.get("model") or "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"',
   '            rev = req.get("revision") or None',
   '            model = load_model(model_id, revision=rev) if rev else load_model(model_id)',
   '            default_sr = int(getattr(model, "sample_rate", 24000))',

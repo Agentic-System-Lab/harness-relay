@@ -15,6 +15,7 @@ import {
   containsLikelySecret,
   markdownToSpoken,
   normalizeForKokoro,
+  normalizeZhTwTermsForSpeech,
   scrubSecretsForSpeech,
   splitIntoSpeechChunks,
 } from '../src/shared/speechScript';
@@ -91,6 +92,7 @@ const READERS: [name: string, read: Reader][] = [
   ['evidence', (t) => evidence(t, true)],
   ['markdownToSpoken', (t) => markdownToSpoken(t, 'en')],
   ['normalizeForKokoro', (t) => normalizeForKokoro(t, 'zh-TW')],
+  ['normalizeZhTwTermsForSpeech', (t) => normalizeZhTwTermsForSpeech(t)],
   ['scrubSecretsForSpeech', (t) => scrubSecretsForSpeech(t, 'en')],
   ['containsLikelySecret', (t) => containsLikelySecret(t)],
   ['splitIntoSpeechChunks', (t) => splitIntoSpeechChunks(t)],
