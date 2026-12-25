@@ -60,8 +60,9 @@ export interface PatchStoreStats {
 
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g;
-/** Matches line-numbered file views such as Claude Code Read (`   42→code`), `cat -n`, or `42: code`. */
-const LINE_NUM_PREFIX_RE = /^\s*\d+(?:→|\t)/;
+/** Matches line-numbered file views such as Claude Code Read (`   42→code`), `cat -n` (`42\tcode`), Cline (` 42 | code`), or OpenCode (`00042| code`). */
+const LINE_NUM_PREFIX_RE = /^\s*\d+(?:→|\t|\s*\|\s?)/;
+const JSON_WRAPPED_TEXT_FIELDS = ['result', 'content', 'output', 'stdout', 'text'] as const;
 const POINTER_LINE_RE = /^\[same \d+ lines as output #\d+/;
 
 function hashText(parts: readonly string[]): string {
@@ -392,10 +393,16 @@ export class BlockPatchStore {
       return { ...entry, text: originalText, cached: false, savedChars: 0 };
     }
 
-    const { text, passes, pointerHits, pointerLinesSaved, referencedCallIds } = this.runPasses(originalText, visible);
+    const res = this.runPasses(originalText, visible, o.label ?? '');
 
-    // Index the final visible text so later outputs can point to it (never indexing pointer lines).
-    this.indexOutput(toolCallId, text, o.label ?? '');
+    // Index the final visible text (plus any JSON-wrapped multiline tool text fields, e.g. Cline `read_files`)
+    // so later outputs can point to it (never indexing pointer lines).
+    if (res.indexedTexts?.length) {
+      for (const item of res.indexedTexts) this.indexOutput(toolCallId, item.text, item.label);
+    } else {
+      this.indexOutput(toolCallId, res.text, o.label ?? '');
+    }
+    const { text, passes, pointerHits, pointerLinesSaved, referencedCallIds } = res;
 
     const changed = text !== originalText;
     const compactedChars = text.length;
@@ -436,6 +443,115 @@ export class BlockPatchStore {
   }
 
   private runPasses(
+    originalText: string,
+    visibleCallIds?: ReadonlySet<string>,
+    label = '',
+  ): {
+    text: string;
+    passes: string[];
+    pointerHits: number;
+    pointerLinesSaved: number;
+    referencedCallIds: string[];
+    indexedTexts?: Array<{ text: string; label: string }>;
+  } {
+    const wrapped = this.tryCompactJsonWrapped(originalText, visibleCallIds, label);
+    if (wrapped) return wrapped;
+    return this.runTextPasses(originalText, visibleCallIds);
+  }
+
+  /**
+   * Compact multiline text fields nested inside compact JSON tool-result wrappers (such as Cline's
+   * `[{"query":"path","result":" 1 | ...\n 2 | ..."}]`), keeping valid JSON and skipping error items.
+   */
+  private tryCompactJsonWrapped(
+    originalText: string,
+    visibleCallIds?: ReadonlySet<string>,
+    label = '',
+  ):
+    | {
+        text: string;
+        passes: string[];
+        pointerHits: number;
+        pointerLinesSaved: number;
+        referencedCallIds: string[];
+        indexedTexts: Array<{ text: string; label: string }>;
+      }
+    | undefined {
+    const trimmed = originalText.trim();
+    if ((!trimmed.startsWith('[') && !trimmed.startsWith('{')) || trimmed.split('\n', 6).length >= 5) return undefined;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return undefined;
+    }
+
+    const passes = new Set<string>();
+    let pointerHits = 0;
+    let pointerLinesSaved = 0;
+    const referenced = new Set<string>();
+    const indexedTexts: Array<{ text: string; label: string }> = [];
+    let anyChanged = false;
+
+    const visitObj = (obj: Record<string, unknown>): Record<string, unknown> => {
+      const exitCode = obj.exitCode ?? obj.exit_code;
+      const itemIsError = Boolean(obj.error || obj.isError || obj.is_error || (typeof exitCode === 'number' && exitCode !== 0));
+      const itemHint =
+        (typeof obj.query === 'string' && obj.query) ||
+        (typeof obj.path === 'string' && obj.path) ||
+        (typeof obj.command === 'string' && obj.command) ||
+        label;
+      let objChanged = false;
+      const next: Record<string, unknown> = { ...obj };
+      for (const field of JSON_WRAPPED_TEXT_FIELDS) {
+        const val = obj[field];
+        if (typeof val !== 'string' || val.length < this.minChars) continue;
+        if (val.split('\n', this.minPointerLines + 1).length < this.minPointerLines) continue;
+        if (itemIsError || looksLikeErrorOutput(val)) continue;
+        const r = this.runTextPasses(val, visibleCallIds);
+        indexedTexts.push({ text: r.text, label: itemHint });
+        if (r.text !== val) {
+          next[field] = r.text;
+          objChanged = true;
+          anyChanged = true;
+          for (const p of r.passes) passes.add(p);
+          pointerHits += r.pointerHits;
+          pointerLinesSaved += r.pointerLinesSaved;
+          for (const id of r.referencedCallIds) referenced.add(id);
+        }
+      }
+      return objChanged ? next : obj;
+    };
+
+    let nextParsed: unknown = parsed;
+    if (Array.isArray(parsed)) {
+      nextParsed = parsed.map((item) =>
+        item && typeof item === 'object' && !Array.isArray(item) ? visitObj(item as Record<string, unknown>) : item,
+      );
+    } else if (parsed && typeof parsed === 'object') {
+      nextParsed = visitObj(parsed as Record<string, unknown>);
+    }
+
+    if (!indexedTexts.length) return undefined;
+    if (!anyChanged) {
+      // Preserve raw text while still indexing the unwrapped multiline content for subsequent turns.
+      return { text: originalText, passes: [], pointerHits: 0, pointerLinesSaved: 0, referencedCallIds: [], indexedTexts };
+    }
+    const serialized = JSON.stringify(nextParsed);
+    if (serialized.length >= originalText.length) {
+      return { text: originalText, passes: [], pointerHits: 0, pointerLinesSaved: 0, referencedCallIds: [], indexedTexts };
+    }
+    return {
+      text: serialized,
+      passes: [...passes],
+      pointerHits,
+      pointerLinesSaved,
+      referencedCallIds: [...referenced],
+      indexedTexts,
+    };
+  }
+
+  private runTextPasses(
     originalText: string,
     visibleCallIds?: ReadonlySet<string>,
   ): { text: string; passes: string[]; pointerHits: number; pointerLinesSaved: number; referencedCallIds: string[] } {

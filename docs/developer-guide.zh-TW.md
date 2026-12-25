@@ -603,7 +603,7 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_GENERATIVE_UI` | `on` | 在「設定 → 工具 → 工具庫 → 互動式回覆」改過之前，成員能不能回傳互動式回覆（`relay-ui` 原生卡片與 `relay-html` 沙盒畫布；`src/server/settings.ts` 的 `SettingsStore.generativeUiOn()`，使用者儲存的選擇都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動 |
 | `RELAY_COST_PROXY` | `medium` | 在「設定 → 工具 → 工具庫 → 省 Token 優化」改過之前，本機 LLM 工具輸出壓縮代理的預設強度（`src/server/llmCostProxy.ts`、`SettingsStore.costOptimization()`）。接受 `off`、`on`（等同 `medium`）、`light`、`medium`、`heavy`；其他值會讓伺服器無法啟動。單元測試（`test/setup.ts`）與端對端測試（`e2e/support/relay.ts`）預設設為 `off` |
 | `RELAY_WORKSPACE_INDEX` | `on` | 在「設定 → 工具 → 工具庫 → 省 Token 優化」改過之前，預設是否啟用唯讀 SQLite 索引工具 `workspace_index`（`src/server/workspaceIndex.ts`）。`off` 一開始關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）與端對端測試（`e2e/support/relay.ts`）預設設為 `off` |
-| `RELAY_WORKSPACE_INDEX_MIN_FILES` | `100` | 掛載 `workspace_index` 前工作區至少須包含的可索引檔案數（`0`–`100000`，`0` 表示總是掛載），避免小資料夾白付 MCP schema 成本，在設定頁儲存前以此為準 |
+| `RELAY_WORKSPACE_INDEX_MIN_FILES` | `10` | 掛載 `workspace_index` 前工作區至少須包含的可索引檔案數（`0`–`100000`，`0` 表示總是掛載），避免空或極小資料夾白付 MCP schema 成本，在設定頁儲存前以此為準 |
 | `RELAY_WORKSPACE_INDEX_MAX_FILE_KB` | `2048` | `workspace_index` 單一檔案大小上限（KB，`64`–`20480`，預設 2 MB；超過者略過），在設定頁儲存前以此為準 |
 | `RELAY_WORKSPACE_INDEX_MAX_FILES` | `10000` | 單一 `workspace_index` 資料庫最多索引的檔案數（`100`–`200000`），在設定頁儲存前以此為準 |
 | `RELAY_WORKSPACE_INDEX_MAX_ROWS` | `100` | 成員未指定 `max_rows` 時 `workspace_index` 查詢的預設回傳列數上限（`10`–`500`） |

@@ -11,6 +11,7 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   readSync,
   realpathSync,
@@ -757,6 +758,54 @@ export function withGrokProfile(existing: string, block: string, name = GROK_PRO
 /** Grok's home: the CLIs' own folder for it when Harness Relay gives it one, else ~/.grok. */
 export function grokHome(env: NodeJS.ProcessEnv): string {
   return env.GROK_HOME || join(homedir(), '.grok');
+}
+
+export const GROK_CLI_CHAT_PROXY_UPSTREAM = 'https://cli-chat-proxy.grok.com/v1';
+export const GROK_XAI_API_UPSTREAM = 'https://api.x.ai/v1';
+
+/**
+ * Which first-party Grok upstreams (`GROK_CLI_CHAT_PROXY_BASE_URL` for `grok login` OAuth sessions,
+ * `GROK_XAI_API_BASE_URL` for `XAI_API_KEY` sessions) are eligible to route through the loopback
+ * cost proxy without overriding any user-configured custom URL in env or `<GROK_HOME>/config.toml`.
+ */
+export function grokFirstPartyProxyTargets(env: NodeJS.ProcessEnv, homeDir?: string): { cliChatProxy: boolean; xaiApi: boolean } {
+  if (env.GROK_MODELS_BASE_URL?.trim()) return { cliChatProxy: false, xaiApi: false };
+  const envCli = env.GROK_CLI_CHAT_PROXY_BASE_URL?.trim();
+  const envXai = env.GROK_XAI_API_BASE_URL?.trim();
+  let cliChatProxy = !envCli || envCli.replace(/\/+$/, '') === GROK_CLI_CHAT_PROXY_UPSTREAM;
+  let xaiApi = !envXai || envXai.replace(/\/+$/, '') === GROK_XAI_API_UPSTREAM;
+
+  try {
+    const cfgPath = join(homeDir ?? grokHome(env), 'config.toml');
+    const st = statSync(cfgPath);
+    if (st.isFile() && st.size <= 262_144) {
+      const text = readFileSync(cfgPath, 'utf8');
+      let section = '';
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        const sec = /^\[([^\]]+)\]/.exec(line);
+        if (sec) {
+          section = sec[1]!.trim();
+          continue;
+        }
+        if (section !== 'endpoints') continue;
+        const kv = /^([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"/.exec(line);
+        if (!kv) continue;
+        const [, key, val] = kv;
+        if (key === 'cli_chat_proxy_base_url' && val && val.replace(/\/+$/, '') !== GROK_CLI_CHAT_PROXY_UPSTREAM) {
+          cliChatProxy = false;
+        }
+        if (key === 'xai_api_base_url' && val && val.replace(/\/+$/, '') !== GROK_XAI_API_UPSTREAM) {
+          xaiApi = false;
+        }
+      }
+    }
+  } catch {
+    // Missing or unreadable config.toml: defaults apply.
+  }
+
+  return { cliChatProxy, xaiApi };
 }
 
 /**

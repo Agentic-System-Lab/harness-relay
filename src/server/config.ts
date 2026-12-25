@@ -151,8 +151,8 @@ export interface ServerConfig extends ServerLimits {
    */
   workspaceIndex: boolean;
   /**
-   * Minimum indexable file count (`RELAY_WORKSPACE_INDEX_MIN_FILES`, default 100, 0 = always) required
-   * before `workspace_index` is attached to a turn, avoiding MCP schema overhead on small folders.
+   * Minimum indexable file count (`RELAY_WORKSPACE_INDEX_MIN_FILES`, default 10, 0 = always) required
+   * before `workspace_index` is attached to a turn, avoiding MCP schema overhead on tiny folders.
    */
   workspaceIndexMinFiles: number;
   /**

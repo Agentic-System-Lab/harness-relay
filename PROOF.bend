@@ -8666,7 +8666,7 @@ def Laws.proxy_never_admits_unknown_route(loopback, has_origin):
     case False{} _:
       {==}
 
-def Laws.proxy_route_never_eligible_when_not_ready(custom, claude):
+def Laws.proxy_route_never_eligible_when_not_ready(custom, first_party, open_api):
   {==}
 
 def Laws.workspace_index_skip_dir_never_indexed(sym, sens, size, prot):
@@ -8708,6 +8708,15 @@ def Laws.proxy_route_neither_target_never_eligible(ready):
     case True{}:
       {==}
     case False{}:
+      {==}
+
+def Laws.proxy_route_open_api_backend_eligible_when_ready(custom, first_party):
+  match custom first_party:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
       {==}
 
 # --- Ask the Project (read-only lead Q&A & task routing) --------------------

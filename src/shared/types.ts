@@ -7901,7 +7901,7 @@ export interface GenerativeUiSettingsView {
 export type CostProxyLevel = 'off' | 'light' | 'medium' | 'heavy';
 
 /** Default minimum indexable file count before `workspace_index` is attached to a turn. */
-export const DEFAULT_WORKSPACE_INDEX_MIN_FILES = 100;
+export const DEFAULT_WORKSPACE_INDEX_MIN_FILES = 10;
 /** Default maximum single file size in KB indexed by `workspace_index` (2048 KB = 2 MB). */
 export const DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB = 2048;
 /** Default maximum number of files tracked in a single `workspace_index` database. */
@@ -7916,10 +7916,11 @@ export const DEFAULT_COST_PROXY_MAX_BODY_MB = 32;
 /**
  * Settings → Tools → Tool library → Token cost optimization (`GET`/`PUT /api/cost-optimization/settings`):
  * - `costProxy`: loopback HTTP proxy applying zero-cache-invalidation tool-output compaction (cross-tool pointers,
- *   test log trimming, grep grouping, JSON compaction). On by default (`'medium'`), unless turned off there or by
- *   `RELAY_COST_PROXY=off`.
+ *   test log trimming, grep grouping, JSON compaction) across custom endpoints, open agents' API backends, and
+ *   supported first-party CLIs (Claude Code, Codex OpenAI API-key, Grok). On by default (`'medium'`), unless turned
+ *   off there or by `RELAY_COST_PROXY=off`.
  * - `workspaceIndex`: read-only SQLite `workspace_index` MCP gateway tool attached when the workspace has at least
- *   `workspaceIndexMinFiles` indexable files (default 100), indexing files up to `workspaceIndexMaxFileKb` KB
+ *   `workspaceIndexMinFiles` indexable files (default 10), indexing files up to `workspaceIndexMaxFileKb` KB
  *   (default 2048) and up to `workspaceIndexMaxFiles` files (default 10,000). On by default unless turned off there
  *   or by `RELAY_WORKSPACE_INDEX=off`.
  */

@@ -9023,10 +9023,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     for (const proxyReady of [false, true]) {
       for (const isCustomEndpoint of [false, true]) {
-        for (const isClaudeFirstParty of [false, true]) {
-          expect(proxyRouteEligible({ proxyReady, isCustomEndpoint, isClaudeFirstParty })).toBe(
-            co.proxy_route_eligible!(proxyReady, isCustomEndpoint, isClaudeFirstParty),
-          );
+        for (const isSupportedFirstParty of [false, true]) {
+          for (const isOpenApiBackend of [false, true]) {
+            expect(proxyRouteEligible({ proxyReady, isCustomEndpoint, isSupportedFirstParty, isOpenApiBackend })).toBe(
+              co.proxy_route_eligible!(proxyReady, isCustomEndpoint, isSupportedFirstParty, isOpenApiBackend),
+            );
+          }
         }
       }
     }

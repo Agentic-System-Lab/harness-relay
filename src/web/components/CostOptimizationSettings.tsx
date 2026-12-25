@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { CostOptimizationSettingsView, CostOptimizationUpdate, CostProxyLevel } from '../../shared/types';
+import {
+  DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB,
+  DEFAULT_WORKSPACE_INDEX_MAX_FILES,
+  DEFAULT_WORKSPACE_INDEX_MIN_FILES,
+  type CostOptimizationSettingsView,
+  type CostOptimizationUpdate,
+  type CostProxyLevel,
+} from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { LibraryCategory } from './ToolsSettings';
@@ -11,7 +18,7 @@ const LEVELS: readonly Exclude<CostProxyLevel, 'off'>[] = ['light', 'medium', 'h
  * - Loopback LLM tool-output compaction proxy (`costProxy`, default `'medium'`), applying
  *   zero-cache-invalidation cross-tool pointers, test-log trimming, and grep grouping.
  * - Read-only SQLite workspace metadata index (`workspace_index`, default on, attached when the
- *   workspace has at least `workspaceIndexMinFiles` indexable files, default 100).
+ *   workspace has at least `workspaceIndexMinFiles` indexable files, default 10).
  */
 export function CostOptimizationSection() {
   const t = useT();
@@ -20,9 +27,9 @@ export function CostOptimizationSection() {
   const [proxyOn, setProxyOn] = useState(true);
   const [level, setLevel] = useState<Exclude<CostProxyLevel, 'off'>>('medium');
   const [indexOn, setIndexOn] = useState(true);
-  const [minFiles, setMinFiles] = useState('100');
-  const [maxFileKb, setMaxFileKb] = useState('2048');
-  const [maxFiles, setMaxFiles] = useState('10000');
+  const [minFiles, setMinFiles] = useState(String(DEFAULT_WORKSPACE_INDEX_MIN_FILES));
+  const [maxFileKb, setMaxFileKb] = useState(String(DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB));
+  const [maxFiles, setMaxFiles] = useState(String(DEFAULT_WORKSPACE_INDEX_MAX_FILES));
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');

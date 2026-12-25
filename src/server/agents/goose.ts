@@ -23,6 +23,7 @@ import {
   API_BACKENDS,
   isApiBackend,
   parseBackendModel,
+  type ApiBackend,
   type ModelOption,
   type NativeHook,
   type NativeMcpServer,
@@ -185,9 +186,17 @@ export const GOOSE_QUIET_HOSTS = [
 /** The ports of the tool library's HTTP MCP servers on this computer (and the gateway's, over HTTP). */
 export const gooseLocalMcpPorts = localMcpPorts;
 
+/** The environment variable Goose reads an API backend's base host/URL override from. */
+export const GOOSE_API_HOST_ENV: Record<ApiBackend, string> = {
+  openai: 'OPENAI_HOST',
+  anthropic: 'ANTHROPIC_HOST',
+  xai: 'XAI_HOST',
+};
+
 /** Whether the run talks HTTPS: its backend, or one of the tool library's HTTP MCP servers. */
-export function gooseUsesHttps(run: Pick<BackendRun, 'kind' | 'endpoint'>, servers: readonly McpServerSpec[] = []): boolean {
-  if (run.kind !== 'endpoint' || /^https:/i.test(run.endpoint?.baseUrl ?? '')) return true;
+export function gooseUsesHttps(run: Pick<BackendRun, 'kind' | 'endpoint' | 'apiBaseUrl'>, servers: readonly McpServerSpec[] = []): boolean {
+  const url = run.kind === 'endpoint' ? run.endpoint?.baseUrl : run.apiBaseUrl;
+  if (url ? /^https:/i.test(url) : run.kind !== 'endpoint') return true;
   return servers.some((s) => s.transport === 'http' && /^https:/i.test(s.url));
 }
 
@@ -531,6 +540,7 @@ export function prepareGoose(ctx: OpenRunContext, deps: GoosePrepareDeps = { rea
   // The run's model's context window and output limit, and what a short window needs.
   Object.assign(env, gooseContextEnv(run.endpoint ? runLimits(run.endpoint, run.model) : undefined));
   if (run.endpoint?.apiKey) env[gooseEndpointKeyVar(run.endpoint.id)] = run.endpoint.apiKey;
+  if (run.kind !== 'endpoint' && run.apiBaseUrl) env[GOOSE_API_HOST_ENV[run.kind]] = run.apiBaseUrl;
 }
 
 /**
@@ -1408,7 +1418,10 @@ export function gooseError(err: unknown, o: Pick<RunOptions, 'model' | 'backends
 export function gooseBackendHost(o: Pick<RunOptions, 'model' | 'backends'>): string | undefined {
   const parsed = parseBackendModel(o.model ?? '');
   if (!parsed) return undefined;
-  if (isApiBackend(parsed.backend)) return API_BACKEND_HOST[parsed.backend];
+  if (isApiBackend(parsed.backend)) {
+    const override = o.backends?.apiBaseUrls?.[parsed.backend];
+    return override ? urlHost(override) : API_BACKEND_HOST[parsed.backend];
+  }
   const endpoint = o.backends?.endpoints.find((e) => e.id === parsed.backend);
   return endpoint ? urlHost(endpoint.baseUrl) : undefined;
 }

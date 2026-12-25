@@ -71,11 +71,13 @@ def proxy_request_admitted(
   Bool.and(loopback_host, Bool.and(Bool.not(has_origin), known_route))
 
 # `proxyRouteEligible()` in src/server/llmCostProxy.ts:
-# Routes traffic through the cost proxy ONLY when the proxy is listening and the target is either
-# a user-configured custom endpoint or Claude Code's default first-party Anthropic upstream.
+# Routes traffic through the cost proxy ONLY when the proxy is listening and the target is a
+# user-configured custom endpoint, a supported first-party CLI upstream (Claude Code Anthropic,
+# Codex OpenAI API-key, or Grok first-party), or an open agent's configured API backend.
 def proxy_route_eligible(
   proxy_ready: Bool,
   is_custom_endpoint: Bool,
-  is_claude_first_party: Bool
+  is_supported_first_party: Bool,
+  is_open_api_backend: Bool
 ) -> Bool:
-  Bool.and(proxy_ready, Bool.or(is_custom_endpoint, is_claude_first_party))
+  Bool.and(proxy_ready, Bool.or(is_custom_endpoint, Bool.or(is_supported_first_party, is_open_api_backend)))

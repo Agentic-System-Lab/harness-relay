@@ -269,9 +269,10 @@ export function openhandsSentEffort(effort: string | undefined, info: LitellmMod
 
 /** One LLM of the settings (the agent's, or the condenser's). No key: LiteLLM takes it from the environment. */
 function llmSettings(run: BackendRun, effort: string | null, usageId: 'agent' | 'condenser'): Record<string, unknown> {
+  const baseUrl = run.kind === 'endpoint' ? run.endpoint?.baseUrl : run.apiBaseUrl;
   return {
     model: openhandsModel(run),
-    ...(run.kind === 'endpoint' && run.endpoint ? { base_url: run.endpoint.baseUrl } : {}),
+    ...(baseUrl ? { base_url: baseUrl } : {}),
     usage_id: usageId,
     reasoning_effort: effort,
     extended_thinking_budget: (effort && THINKING_BUDGET[effort]) || null,

@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -435,6 +436,73 @@ export async function codexConfirmLeftOut(
   if (still.length) throw new AgentRunError(t().codexStillLoaded(still));
 }
 
+/**
+ * Whether a first-party Codex turn (not on a custom endpoint) is eligible to route through the
+ * loopback cost proxy via `openai_base_url`:
+ * - Authenticated via OpenAI API key (`CODEX_API_KEY` / `OPENAI_API_KEY` in env, or `auth.json`
+ *   with `auth_mode === 'apikey'` or a saved `OPENAI_API_KEY` and no ChatGPT OAuth token).
+ * - Neither `OPENAI_BASE_URL` nor `<CODEX_HOME>/config.toml` already points Codex at a custom
+ *   model provider or custom OpenAI base URL.
+ */
+export function codexFirstPartyOpenAiEligible(env: NodeJS.ProcessEnv, homeDir: string = homedir()): boolean {
+  const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
+  const envBase = env.OPENAI_BASE_URL?.trim();
+  if (envBase && envBase.replace(/\/+$/, '') !== DEFAULT_OPENAI_BASE) return false;
+
+  const codexHome = env.CODEX_HOME?.trim() || join(homeDir, '.codex');
+
+  // Inspect config.toml for a custom model_provider or openai_base_url / [model_providers.openai].base_url.
+  try {
+    const cfgPath = join(codexHome, 'config.toml');
+    const st = statSync(cfgPath);
+    if (st.isFile() && st.size <= 262_144) {
+      const text = readFileSync(cfgPath, 'utf8');
+      let section = '';
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        const sec = /^\[([^\]]+)\]/.exec(line);
+        if (sec) {
+          section = sec[1]!.trim();
+          continue;
+        }
+        const kv = /^([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"/.exec(line);
+        if (!kv) continue;
+        const [, key, val] = kv;
+        if (section === '' && key === 'model_provider' && val && val !== 'openai') return false;
+        if (section === '' && key === 'openai_base_url' && val && val.replace(/\/+$/, '') !== DEFAULT_OPENAI_BASE) return false;
+        if (section === 'model_providers.openai' && key === 'base_url' && val && val.replace(/\/+$/, '') !== DEFAULT_OPENAI_BASE) {
+          return false;
+        }
+      }
+    }
+  } catch {
+    // Missing or unreadable config.toml: defaults apply.
+  }
+
+  if (env.CODEX_API_KEY?.trim() || env.OPENAI_API_KEY?.trim()) return true;
+
+  try {
+    const authPath = join(codexHome, 'auth.json');
+    const st = statSync(authPath);
+    if (st.isFile() && st.size <= 262_144) {
+      const parsed = JSON.parse(readFileSync(authPath, 'utf8')) as {
+        auth_mode?: unknown;
+        OPENAI_API_KEY?: unknown;
+        tokens?: { access_token?: unknown } | null;
+      };
+      if (parsed.auth_mode === 'apikey') return true;
+      if (parsed.auth_mode === 'chatgpt') return false;
+      if (typeof parsed.OPENAI_API_KEY === 'string' && parsed.OPENAI_API_KEY.trim() && !parsed.tokens?.access_token) {
+        return true;
+      }
+    }
+  } catch {
+    // Missing or unreadable auth.json
+  }
+  return false;
+}
+
 /** The model provider Harness Relay names one of the user's own endpoints in a thread's config. */
 export const codexEndpointProvider = (endpointId: string): string => `harness-relay-${endpointId}`;
 
@@ -521,6 +589,7 @@ export function codexThreadRequest(
     | 'protectedPaths'
     | 'guard'
     | 'timeoutMs'
+    | 'codexOpenAiBaseUrl'
   >,
   user: CodexUserMcp = NO_USER_MCP,
   platform: NodeJS.Platform = process.platform,
@@ -545,6 +614,7 @@ export function codexThreadRequest(
   // The app-server is started with it too (`codexEndpointProviderConfig`): Codex refuses a thread whose
   // `modelProvider` is not the app-server's own (codex 0.167).
   if (endpoint) Object.assign(config, codexEndpointProviderConfig(endpoint), codexEndpointContextConfig(endpoint));
+  else if (o.codexOpenAiBaseUrl) config.openai_base_url = o.codexOpenAiBaseUrl;
   const model = endpoint ? endpoint.model : o.model;
   const params = {
     cwd: o.cwd,
@@ -1133,7 +1203,11 @@ const codexTurnRunner: AgentRunner = {
       ...codexTelemetryArgs(),
       ...codexOverrideArgs(codexNativeConfig(nativeOff ?? [], o.nativeItems)),
       ...(team ? codexOverrideArgs(team.config) : []),
-      ...(endpoint ? codexOverrideArgs(codexEndpointProviderConfig(endpoint)) : []),
+      ...(endpoint
+        ? codexOverrideArgs(codexEndpointProviderConfig(endpoint))
+        : o.codexOpenAiBaseUrl
+          ? codexOverrideArgs({ openai_base_url: o.codexOpenAiBaseUrl })
+          : []),
     ];
 
     let child: ChildProcess | undefined;

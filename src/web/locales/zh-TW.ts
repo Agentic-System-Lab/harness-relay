@@ -4927,7 +4927,7 @@ export const zhTW = {
     costOptimization: {
       title: '省 Token 優化',
       hint: '在不更換模型、不破壞 Prompt Cache 的前提下自動減少重複輸入 token。變更從下一回合生效。預設開啟。',
-      proxyLabel: '透過本機代理壓縮重複的工具輸出（跨工具指標、測試紀錄精簡、grep 依檔名分組）',
+      proxyLabel: '透過本機代理壓縮重複的工具輸出（Claude Code、Codex API 金鑰、Grok、使用 API 來源的開源 agent 與所有自訂端點）',
       proxyFromEnv: '目前受環境變數 RELAY_COST_PROXY 影響；在這裡儲存後即以這裡的設定為準。',
       levelLabel: '壓縮強度',
       levels: {
@@ -4935,10 +4935,10 @@ export const zhTW = {
         medium: '中度（推薦：+ 測試紀錄與 grep 分組）',
         heavy: '重度（+ 大型 JSON 陣列摘要）',
       },
-      indexLabel: '在較大的工作區提供唯讀 SQLite 索引工具 workspace_index',
+      indexLabel: '在工作區提供唯讀 SQLite 索引工具 workspace_index',
       indexFromEnv: '目前受環境變數 RELAY_WORKSPACE_INDEX 影響；在這裡儲存後即以這裡的設定為準。',
       minFilesLabel: '最少檔案數門檻',
-      minFilesHint: '工作區達此數量以上才掛載 workspace_index，避免小專案白付工具定義 token（0 代表總是掛載）。',
+      minFilesHint: '工作區達此數量以上才掛載 workspace_index，避免空或極小資料夾白付工具定義 token（預設 10；0 代表總是掛載）。',
       minFilesError: '最少檔案數必須是 0 到 100,000 之間的整數。',
       maxFileKbLabel: '單檔大小上限（KB）',
       maxFileKbHint: '超過此大小的單一檔案會略過不索引（預設 2048 KB，即 2 MB）。',

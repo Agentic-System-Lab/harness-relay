@@ -912,19 +912,21 @@
             </p>
             <ul>
               <li>
-                <b>Local tool-output compaction proxy</b> (default <b>Medium</b>): routes custom model endpoints and default
-                Claude Code turns through a loopback-only <code>127.0.0.1</code> proxy. Each new tool output is compacted once
-                and frozen by content hash—replacing repeated or line-shifted file re-reads with cross-tool pointers, trimming
-                verbose passing test logs while keeping failures and summaries, grouping repeated <code>grep</code> paths, and
-                (in <b>Heavy</b> mode) summarizing large homogeneous JSON arrays. Error outputs are never modified.
+                <b>Local tool-output compaction proxy</b> (default <b>Medium</b>): routes custom model endpoints, all five open
+                agents (OpenCode, Goose, Cline, OpenHands, Pi) on OpenAI/Anthropic/xAI API keys, default Claude Code turns, Codex
+                OpenAI API-key turns, and first-party Grok turns through a loopback-only <code>127.0.0.1</code> proxy. Each new
+                tool output is compacted once and frozen by content hash—replacing repeated or line-shifted file re-reads with
+                cross-tool pointers, trimming verbose passing test logs while keeping failures and summaries, grouping repeated
+                <code>grep</code> paths, and (in <b>Heavy</b> mode) summarizing large homogeneous JSON arrays. Error outputs are
+                never modified. (First-party Codex ChatGPT OAuth, GitHub Copilot, Antigravity, and Muse Code stay direct.)
               </li>
               <li>
-                <b>Read-only <code>workspace_index</code> SQLite tool</b> (default <b>On</b>, minimum 100 files, max 2048 KB per
+                <b>Read-only <code>workspace_index</code> SQLite tool</b> (default <b>On</b>, minimum 10 files, max 2048 KB per
                 file, max 10,000 files): builds an incremental in-memory SQLite index of workspace <code>files</code>,
                 <code>symbols</code> (TS/JS, Python, Go, Rust) and <code>headings</code> (Markdown/JSON/metadata) for fast
-                single-call cross-file lookups and counts on larger folders, while staying detached on small folders so they pay
-                zero extra schema tokens. Enforces read-only <code>SELECT</code> queries and skips symlinks, <code>.env</code>/key
-                files and protected paths.
+                single-call cross-file lookups and counts on workspaces above the file threshold, while staying detached on tiny
+                folders so they pay zero extra schema tokens. Enforces read-only <code>SELECT</code> queries and skips symlinks,
+                <code>.env</code>/key files and protected paths.
               </li>
             </ul>
           </section>

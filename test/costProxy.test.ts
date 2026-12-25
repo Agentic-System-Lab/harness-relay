@@ -1,10 +1,20 @@
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { createConnection } from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_WORKSPACE_INDEX_MIN_FILES } from '../src/shared/types';
 import { createApp } from '../src/server/app';
+import { API_BACKEND_UPSTREAM, backendRun } from '../src/server/backends';
+import { clineProviderSettings } from '../src/server/agents/cline';
+import { codexFirstPartyOpenAiEligible, codexThreadRequest } from '../src/server/agents/codex';
+import { GOOSE_API_HOST_ENV, gooseBackendHost, gooseHome, gooseUsesHttps, prepareGoose } from '../src/server/agents/goose';
+import { grokFirstPartyProxyTargets } from '../src/server/agents/grok';
+import { opencodeRunConfig } from '../src/server/agents/opencode';
+import { openhandsAgentSettings } from '../src/server/agents/openhands';
+import { piModelsJson } from '../src/server/agents/pi';
 import { openDatabase } from '../src/server/db';
 import { Hub } from '../src/server/hub';
 import { Orchestrator } from '../src/server/orchestrator';
@@ -17,6 +27,7 @@ import {
   detectDialect,
   extractUsageFromResponse,
   LlmCostProxy,
+  proxyRouteEligible,
   resolveProxyTargetUrl,
   rewriteRequestPayload,
 } from '../src/server/llmCostProxy';
@@ -306,7 +317,7 @@ describe('LlmCostProxy (Phase 2)', () => {
       settings.costOptimization({
         costProxy: 'medium',
         workspaceIndex: true,
-        workspaceIndexMinFiles: 100,
+        workspaceIndexMinFiles: DEFAULT_WORKSPACE_INDEX_MIN_FILES,
         workspaceIndexMaxFileKb: 2048,
         workspaceIndexMaxFiles: 10_000,
       }),
@@ -315,7 +326,7 @@ describe('LlmCostProxy (Phase 2)', () => {
       costProxySource: 'default',
       workspaceIndex: true,
       workspaceIndexSource: 'default',
-      workspaceIndexMinFiles: 100,
+      workspaceIndexMinFiles: 10,
       workspaceIndexMaxFileKb: 2048,
       workspaceIndexMaxFiles: 10_000,
     });
@@ -380,9 +391,15 @@ describe('LlmCostProxy (Phase 2)', () => {
 
   it('deduplicates /v1 on custom endpoints, rejects path traversal, and keeps count_tokens passthrough', async () => {
     expect(detectDialect('/v1/messages')).toBe('anthropic');
+    expect(detectDialect('/messages')).toBe('anthropic');
     expect(detectDialect('/v1/messages/count_tokens')).toBe('passthrough');
     expect(detectDialect('/v1/chat/completions')).toBe('openai-chat');
+    expect(detectDialect('/chat/completions')).toBe('openai-chat');
     expect(detectDialect('/v1/responses')).toBe('openai-responses');
+    expect(detectDialect('/responses')).toBe('openai-responses');
+
+    expect(resolveProxyTargetUrl(API_BACKEND_UPSTREAM.anthropic, '/messages')).toBe('https://api.anthropic.com/v1/messages');
+    expect(resolveProxyTargetUrl(API_BACKEND_UPSTREAM.anthropic, '/v1/messages')).toBe('https://api.anthropic.com/v1/messages');
 
     expect(resolveProxyTargetUrl('http://localhost:11434/v1', '/v1/messages')).toBe('http://localhost:11434/v1/messages');
     expect(resolveProxyTargetUrl('http://localhost:11434', '/v1/messages')).toBe('http://localhost:11434/v1/messages');
@@ -546,5 +563,230 @@ describe('LlmCostProxy (Phase 2)', () => {
     const oaRes = rewriteRequestPayload('openai-chat', oaErr1, oaStore);
     expect(oaRes.compactedThisTurn).toBe(0);
     expect(JSON.stringify(oaRes.payload)).not.toContain('[same ');
+  });
+
+  it('rejects WebSocket upgrades with 426 on admitted routes (and 403 on bad host/Origin) so Codex falls back to HTTP SSE', async () => {
+    const proxy = new LlmCostProxy();
+    const port = await proxy.start();
+    cleanup.push(() => proxy.stop());
+    const route = proxy.createRoute('https://api.openai.com/v1', { level: 'medium' });
+    const routePath = new URL(route.baseUrl).pathname;
+
+    const sendUpgrade = (rawReq: string) =>
+      new Promise<string>((resolve, reject) => {
+        const sock = createConnection({ host: '127.0.0.1', port }, () => sock.write(rawReq));
+        let out = '';
+        sock.on('data', (d) => (out += d.toString('utf8')));
+        sock.on('end', () => resolve(out));
+        sock.on('error', reject);
+      });
+
+    const validResp = await sendUpgrade(
+      `GET ${routePath}/responses HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    );
+    expect(validResp.startsWith('HTTP/1.1 426 ')).toBe(true);
+
+    const badOriginResp = await sendUpgrade(
+      `GET ${routePath}/responses HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: https://evil.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    );
+    expect(badOriginResp.startsWith('HTTP/1.1 403 ')).toBe(true);
+
+    const badRouteResp = await sendUpgrade(
+      `GET /r/unknown_route_123456789/responses HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    );
+    expect(badRouteResp.startsWith('HTTP/1.1 404 ')).toBe(true);
+  });
+
+  it('checks first-party eligibility for Codex (API key only, never ChatGPT OAuth) and Grok (respecting custom overrides)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-cli-proxy-'));
+    cleanup.push(async () => rmSync(dir, { recursive: true, force: true }));
+
+    // Codex: env API key eligible, custom OPENAI_BASE_URL excluded
+    const codexEmpty = join(dir, 'codex-empty');
+    mkdirSync(codexEmpty, { recursive: true });
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexEmpty, OPENAI_API_KEY: 'sk-1' })).toBe(true);
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexEmpty, CODEX_API_KEY: 'sk-2' })).toBe(true);
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexEmpty })).toBe(false);
+    expect(
+      codexFirstPartyOpenAiEligible({
+        CODEX_HOME: codexEmpty,
+        OPENAI_API_KEY: 'sk-1',
+        OPENAI_BASE_URL: 'https://proxy.corp.example/v1',
+      }),
+    ).toBe(false);
+
+    // Codex: ChatGPT OAuth in auth.json is NOT eligible; apikey mode IS eligible
+    const codexChatgpt = join(dir, 'codex-chatgpt');
+    mkdirSync(codexChatgpt, { recursive: true });
+    writeFileSync(join(codexChatgpt, 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: 'tok' } }));
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexChatgpt })).toBe(false);
+
+    const codexApiAuth = join(dir, 'codex-apiauth');
+    mkdirSync(codexApiAuth, { recursive: true });
+    writeFileSync(join(codexApiAuth, 'auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-saved' }));
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexApiAuth })).toBe(true);
+
+    // Codex: custom model_provider or openai_base_url in config.toml disables proxy
+    const codexCustomCfg = join(dir, 'codex-custom');
+    mkdirSync(codexCustomCfg, { recursive: true });
+    writeFileSync(join(codexCustomCfg, 'config.toml'), 'model_provider = "azure"\n');
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexCustomCfg, OPENAI_API_KEY: 'sk-1' })).toBe(false);
+
+    // Codex thread request carries openai_base_url when codexOpenAiBaseUrl is set
+    const req = codexThreadRequest({
+      cwd: dir,
+      permission: 'edit',
+      systemPrompt: 'sys',
+      codexOpenAiBaseUrl: 'http://127.0.0.1:45555/r/tok12345678901234',
+    });
+    expect((req.params.config as Record<string, unknown>).openai_base_url).toBe('http://127.0.0.1:45555/r/tok12345678901234');
+
+    // Grok: defaults eligible; custom GROK_MODELS_BASE_URL or [endpoints] overrides respected
+    const grokDefault = join(dir, 'grok-default');
+    mkdirSync(grokDefault, { recursive: true });
+    expect(grokFirstPartyProxyTargets({ GROK_HOME: grokDefault })).toEqual({ cliChatProxy: true, xaiApi: true });
+    expect(grokFirstPartyProxyTargets({ GROK_HOME: grokDefault, GROK_MODELS_BASE_URL: 'https://vllm.local/v1' })).toEqual({
+      cliChatProxy: false,
+      xaiApi: false,
+    });
+    expect(grokFirstPartyProxyTargets({ GROK_HOME: grokDefault, GROK_XAI_API_BASE_URL: 'https://custom-xai.example/v1' })).toEqual({
+      cliChatProxy: true,
+      xaiApi: false,
+    });
+
+    const grokCustomCfg = join(dir, 'grok-custom');
+    mkdirSync(grokCustomCfg, { recursive: true });
+    writeFileSync(join(grokCustomCfg, 'config.toml'), '[endpoints]\ncli_chat_proxy_base_url = "https://grok-corp.example/v1"\n');
+    expect(grokFirstPartyProxyTargets({ GROK_HOME: grokCustomCfg })).toEqual({ cliChatProxy: false, xaiApi: true });
+  });
+
+  it('routes all five open agents (OpenCode, Goose, Cline, OpenHands, Pi) on API backends through apiBaseUrls', () => {
+    const proxyUrl = 'http://127.0.0.1:45678/r/openroute1234567890';
+    const backends = {
+      apis: { openai: 'sk-o', anthropic: 'sk-a', xai: 'sk-x' },
+      apiBaseUrls: { openai: proxyUrl, anthropic: proxyUrl, xai: proxyUrl },
+      endpoints: [],
+    };
+
+    const runOpenai = backendRun(backends, 'openai/gpt-5.4', 'OpenCode');
+    const runAnthropic = backendRun(backends, 'anthropic/claude-sonnet-4-5', 'Pi');
+    const runXai = backendRun(backends, 'xai/grok-4', 'Cline');
+    expect(runOpenai.apiBaseUrl).toBe(proxyUrl);
+    expect(runOpenai.hosts).toEqual(['127.0.0.1:45678']);
+    expect(runAnthropic.apiBaseUrl).toBe(proxyUrl);
+    expect(runXai.apiBaseUrl).toBe(proxyUrl);
+
+    // 1. OpenCode
+    const ocCfg = opencodeRunConfig({ permission: 'edit' }, runAnthropic, []);
+    expect((ocCfg.provider as Record<string, { options: { baseURL: string } }>).anthropic.options.baseURL).toBe(proxyUrl);
+
+    // 2. Goose
+    const tmpDir = mkdtempSync(join(tmpdir(), 'relay-goose-proxy-'));
+    cleanup.push(async () => rmSync(tmpDir, { recursive: true, force: true }));
+    const gEnv: NodeJS.ProcessEnv = { ...runOpenai.env };
+    const gState = join(tmpDir, 'state');
+    mkdirSync(gState, { recursive: true });
+    prepareGoose({
+      o: {
+        bin: 'goose',
+        env: gEnv,
+        prompt: 'hi',
+        systemPrompt: '',
+        cwd: tmpDir,
+        permission: 'full',
+        signal: new AbortController().signal,
+        onEvent: () => {},
+      },
+      run: runOpenai,
+      home: { root: tmpDir, state: gState, ...gooseHome(tmpDir, gState) },
+      env: gEnv,
+      sandboxed: false,
+      tmpDir,
+      state: {},
+    });
+    expect(gEnv[GOOSE_API_HOST_ENV.openai]).toBe(proxyUrl);
+    expect(gooseUsesHttps(runOpenai)).toBe(false);
+    expect(gooseBackendHost({ model: 'openai/gpt-5.4', backends })).toBe('127.0.0.1:45678');
+
+    // 3. Cline
+    const clineProv = clineProviderSettings(runXai) as { providers: { xai: { settings: { baseUrl?: string } } } };
+    expect(clineProv.providers.xai.settings.baseUrl).toBe(proxyUrl);
+
+    // 4. OpenHands
+    const ohCfg = openhandsAgentSettings(runAnthropic, null, 'full') as { llm: { base_url?: string } };
+    expect(ohCfg.llm.base_url).toBe(proxyUrl);
+
+    // 5. Pi (known and unknown model)
+    const piKnown = piModelsJson(runOpenai, undefined, true) as { providers: { openai: { baseUrl?: string } } };
+    expect(piKnown.providers.openai.baseUrl).toBe(proxyUrl);
+    const piUnknown = piModelsJson(runAnthropic, 'medium', false) as {
+      providers: { anthropic: { baseUrl?: string; models: Array<{ baseUrl?: string }> } };
+    };
+    expect(piUnknown.providers.anthropic.baseUrl).toBe(proxyUrl);
+    expect(piUnknown.providers.anthropic.models[0]!.baseUrl).toBe(proxyUrl);
+
+    // Eligibility gate
+    expect(proxyRouteEligible({ proxyReady: true, isCustomEndpoint: false, isSupportedFirstParty: false, isOpenApiBackend: true })).toBe(
+      true,
+    );
+    expect(proxyRouteEligible({ proxyReady: false, isCustomEndpoint: false, isSupportedFirstParty: false, isOpenApiBackend: true })).toBe(
+      false,
+    );
+
+    // Array-shaped tool outputs in openai-chat and openai-responses are compacted safely too
+    const repeated = Array.from({ length: 30 }, (_, i) => `export const arr_line_${i} = ${i * 100}; // pad`).join('\n');
+    const chatArrStore = new BlockPatchStore({ level: 'medium' });
+    const chatArr = rewriteRequestPayload(
+      'openai-chat',
+      {
+        model: 'grok-4',
+        messages: [
+          { role: 'assistant', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{"path":"a.ts"}' } }] },
+          { role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: repeated }] },
+          { role: 'assistant', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'read', arguments: '{"path":"a.ts"}' } }] },
+          { role: 'tool', tool_call_id: 'c2', content: [{ type: 'text', text: repeated }] },
+        ],
+      },
+      chatArrStore,
+    );
+    expect(chatArr.compactedThisTurn).toBe(1);
+    expect(JSON.stringify(chatArr.payload)).toContain('[same 30 lines as output #1');
+
+    const respArrStore = new BlockPatchStore({ level: 'medium' });
+    const respArr = rewriteRequestPayload(
+      'openai-responses',
+      {
+        model: 'gpt-5.4',
+        input: [
+          { type: 'function_call', call_id: 'r1', name: 'read', arguments: '{"path":"a.ts"}' },
+          { type: 'function_call_output', call_id: 'r1', output: [{ type: 'input_text', text: repeated }] },
+          { type: 'function_call', call_id: 'r2', name: 'read', arguments: '{"path":"a.ts"}' },
+          { type: 'function_call_output', call_id: 'r2', output: [{ type: 'input_text', text: repeated }] },
+        ],
+      },
+      respArrStore,
+    );
+    expect(respArr.compactedThisTurn).toBe(1);
+    expect(JSON.stringify(respArr.payload)).toContain('[same 30 lines as output #1');
+
+    // JSON-wrapped multiline tool outputs (e.g. Cline read_files with ` 1 | code` prefixes) compact & fold cleanly
+    const clineFile = Array.from({ length: 40 }, (_, i) => ` ${i + 1} | export const cline_line_${i} = ${i * 10};`).join('\n');
+    const clineFileShifted = Array.from({ length: 40 }, (_, i) => ` ${i + 3} | export const cline_line_${i} = ${i * 10};`).join('\n');
+    const clineStore = new BlockPatchStore({ level: 'medium' });
+    const w1 = JSON.stringify([{ query: 'mod.ts', result: clineFile }]);
+    const w2 = JSON.stringify([{ query: 'mod.ts', result: clineFileShifted }]);
+    const wErr = JSON.stringify([{ query: 'mod.ts', error: 'ENOENT', result: clineFileShifted }]);
+    const cr1 = clineStore.compactBlock('cl1', w1, { label: 'read_files' });
+    expect(cr1.changed).toBe(false);
+    const cr2 = clineStore.compactBlock('cl2', w2, { label: 'read_files', visibleCallIds: new Set(['cl1']) });
+    expect(cr2.changed).toBe(true);
+    expect(cr2.pointerHits).toBe(1);
+    expect(cr2.pointerLinesSaved).toBe(40);
+    const parsedCr2 = JSON.parse(cr2.text) as Array<{ query: string; result: string }>;
+    expect(parsedCr2[0]!.result).toContain('[same 40 lines as output #1');
+    // Error-flagged JSON item is never modified
+    const crErr = clineStore.compactBlock('cl3', wErr, { label: 'read_files', visibleCallIds: new Set(['cl1', 'cl2']) });
+    expect(crErr.changed).toBe(false);
+    expect(crErr.text).toBe(wErr);
   });
 });

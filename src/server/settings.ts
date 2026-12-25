@@ -1497,7 +1497,7 @@ export class SettingsStore {
   /**
    * Settings → Tools → Tool library → Token cost optimization:
    * loopback tool-output compaction proxy (`costProxy`, default `'medium'`) and read-only SQLite
-   * `workspace_index` gateway tool (`workspaceIndex`, default `true`, min files default `100`).
+   * `workspace_index` gateway tool (`workspaceIndex`, default `true`, min files default `10`).
    * Saved choices in `app_settings` win over startup environment variables (`CONFIG`), which win over defaults.
    */
   costOptimization(

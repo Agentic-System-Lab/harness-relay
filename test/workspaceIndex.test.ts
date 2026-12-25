@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   assertReadOnlySql,
+  DEFAULT_WORKSPACE_INDEX_MIN_FILES,
   extractHeadings,
   extractSymbols,
   isSensitiveFile,
@@ -272,5 +273,14 @@ describe('workspaceIndex (Phase 1)', () => {
     } finally {
       reg.closeAll();
     }
+  });
+
+  it('defaults workspaceIndexMinFiles to 10 and respects the 9 vs 10 file boundary', () => {
+    expect(DEFAULT_WORKSPACE_INDEX_MIN_FILES).toBe(10);
+    const root = makeTmpDir();
+    for (let i = 0; i < 9; i++) writeFileSync(join(root, `f${i}.ts`), `export const x${i} = ${i};\n`);
+    expect(workspaceHasMinFiles(root, DEFAULT_WORKSPACE_INDEX_MIN_FILES)).toBe(false);
+    writeFileSync(join(root, 'f9.ts'), 'export const x9 = 9;\n');
+    expect(workspaceHasMinFiles(root, DEFAULT_WORKSPACE_INDEX_MIN_FILES)).toBe(true);
   });
 });

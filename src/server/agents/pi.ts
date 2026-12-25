@@ -300,8 +300,26 @@ export function piModelsJson(run: BackendRun, effort?: string, known = true): { 
   const reasoning = Boolean(effort && effort !== 'off');
   if (run.kind !== 'endpoint' || !run.endpoint) {
     const where = PI_API_MODEL[run.kind];
-    if (known || !where) return { providers: {} };
-    return { providers: { [run.kind]: { models: [{ id: run.model, name: run.model, ...where, reasoning, input: ['text', 'image'] }] } } };
+    if (!where) return { providers: {} };
+    const baseUrl = run.apiBaseUrl;
+    if (known) return baseUrl ? { providers: { [run.kind]: { baseUrl } } } : { providers: {} };
+    return {
+      providers: {
+        [run.kind]: {
+          ...(baseUrl ? { baseUrl } : {}),
+          models: [
+            {
+              id: run.model,
+              name: run.model,
+              ...where,
+              ...(baseUrl ? { baseUrl } : {}),
+              reasoning,
+              input: ['text', 'image'],
+            },
+          ],
+        },
+      },
+    };
   }
   const ids = [...new Set([...run.endpoint.models, run.model])];
   return {

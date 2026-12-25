@@ -5005,7 +5005,8 @@ export const en: Messages = {
     costOptimization: {
       title: 'Token cost optimization',
       hint: 'Reduce repeated input tokens automatically without changing your models or breaking prompt caches. Takes effect from the next turn. On by default.',
-      proxyLabel: 'Compact repeated tool outputs through Harness Relay’s local proxy (cross-tool pointers, test logs, grep grouping)',
+      proxyLabel:
+        'Compact repeated tool outputs through Harness Relay’s local proxy (Claude Code, Codex API-key, Grok, open agents on API backends, and custom endpoints)',
       proxyFromEnv: 'Currently overridden by the environment variable RELAY_COST_PROXY; save here to take over.',
       levelLabel: 'Compaction level',
       levels: {
@@ -5013,10 +5014,10 @@ export const en: Messages = {
         medium: 'Medium (recommended: + test logs & grep grouping)',
         heavy: 'Heavy (+ large JSON array summaries)',
       },
-      indexLabel: 'Provide the read-only workspace_index SQLite lookup tool on larger workspaces',
+      indexLabel: 'Provide the read-only workspace_index SQLite lookup tool on workspaces',
       indexFromEnv: 'Currently overridden by the environment variable RELAY_WORKSPACE_INDEX; save here to take over.',
       minFilesLabel: 'Minimum files',
-      minFilesHint: 'Only attach workspace_index when a folder has at least this many indexable files (0 = always).',
+      minFilesHint: 'Only attach workspace_index when a folder has at least this many indexable files (default 10; 0 = always).',
       minFilesError: 'Minimum files must be a whole number between 0 and 100,000.',
       maxFileKbLabel: 'Max file size (KB)',
       maxFileKbHint: 'Skip files larger than this size when indexing (default 2048 KB = 2 MB).',
