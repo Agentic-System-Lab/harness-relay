@@ -6088,6 +6088,39 @@ law custom_unmatched_role_uses_fallback_outfit:
 law custom_acp_uses_acp_species:
   {Avatars.species_for_provider(False{}) == Avatars.SpeciesCustomAcp{} : Avatars.SpeciesClass}
 
+law disabled_avatars_never_link_shared_profile:
+  for has_profile: Bool
+  for inside_link: Bool
+  {Avatars.shared_member_profile_linked(False{}, has_profile, inside_link) == False{} : Bool}
+
+law missing_profile_never_links_shared_profile:
+  for enabled: Bool
+  for inside_link: Bool
+  {Avatars.shared_member_profile_linked(enabled, False{}, inside_link) == False{} : Bool}
+
+law nested_link_never_wraps_shared_profile:
+  for enabled: Bool
+  for has_profile: Bool
+  {Avatars.shared_member_profile_linked(enabled, has_profile, True{}) == False{} : Bool}
+
+law enabled_resolved_shared_profile_links:
+  {Avatars.shared_member_profile_linked(True{}, True{}, False{}) == True{} : Bool}
+
+law profile_role_body_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionRoleBody{}) == True{} : Bool}
+
+law profile_header_never_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionHeader{}) == False{} : Bool}
+
+law profile_stage_never_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionStage{}) == False{} : Bool}
+
+law profile_meta_never_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionMeta{}) == False{} : Bool}
+
+law profile_role_heading_never_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionRoleHeading{}) == False{} : Bool}
+
 # --- Pausing an added member (bend/member_pause.bend) -----------------------
 
 law paused_member_never_joins_new_team:

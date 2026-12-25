@@ -294,9 +294,10 @@ Harness Relay 讓執行撐過兩種中斷：成員發言時模型失敗，以及
 每個內建 CLI 成員都有專屬的原創日系賽璐珞原畫風卡通角色，主色完全延用原本的品牌色（`src/web/public/avatars/<species>/<outfit>.webp`），自訂 ACP 成員共用 `'acp'` 角色（`src/shared/avatar.ts`）。每種角色內建基礎立繪（`default`）與 8 套合身職業造型（含頭飾、服裝、道具與專屬姿勢：`architect`、`builder`、`reviewer`、`security`、`designer`、`researcher`、`writer`、`lead`），以靜態 WebP 按需載入，執行期零 token 消耗。
 
 - **動態角色配對（`resolveAvatarOutfit`）**：純函式、確定性、支援繁中／簡中／英文加權評分，綜合比對成員當下的角色名稱（3 倍權重）與身份說明（1 倍權重）；首席成員一律穿著 `lead` 造型，未指定角色的純品牌名成員維持 `default`，未命中關鍵字的自訂角色則以穩定雜湊對應到任一套職業裝，避免同隊撞衫。
-- **可點擊角色資訊對話框（`src/web/components/MemberAvatar.tsx` 的 `MemberProfileModal`、`MemberIdentity`）**：對話中的成員頭像與角色名稱（回覆標頭、團隊狀態列、標題列成員膠囊、團隊介紹卡、團隊設計卡與側邊追問面板）皆可點擊，跳出標準 `DialogShell` 對話框，顯示帶有 CSS 微動畫（尊重 `prefers-reduced-motion`）的放大角色、角色名稱、CLI 與著裝標籤，以及完整角色與身份說明。
+- **可點擊角色資訊對話框（`src/web/components/MemberAvatar.tsx` 的 `MemberProfileModal`、`MemberIdentity`、`MemberAvatarButton`，與 `src/web/avatars.ts` 的檢視模型）**：對話中的成員頭像與角色名稱（回覆標頭、團隊狀態列、標題列成員膠囊、團隊介紹卡、團隊設計卡與側邊追問面板）皆可點擊，跳出標準 `DialogShell` 對話框，顯示帶有 CSS 微動畫（尊重 `prefers-reduced-motion`）的放大角色、角色名稱、CLI 與著裝標籤，以及完整角色與身份說明。對話框僅下方角色定位內容區（`.member-profile-role-body`）允許垂直捲動（`overflow-y: auto`），標題列、角色立繪舞台、標籤列與角色定位標題皆維持固定。
+- **分享對話的角色名片（`src/web/share.ts` 的 `shareMemberProfileModal`、`src/web/sharePage.tsx` 的 `attachMemberProfiles`）**：開啟成員卡通角色時，分享頁會將可點擊的成員頭像與角色名稱（回覆、標題列成員膠囊、團隊設計卡與側邊追問面板）轉成零腳本 `#member-profile-<hash>` 錨點連結，並為每個不重複的成員快照附上一份 `:target` 角色對話框（立繪內嵌為符合嚴格 `SHARE_CSP` 的 `data:` URL，與 App 顯示相同標籤與固定頂部／僅角色定位內容垂直捲動的版面，關閉與遮罩指向 `#share-profile-close` 以免捲動跳回頁首）。關閉此開關時，分享頁不產出連結與對話框。
 - **角色名稱與外觀語言一致**：內建範本（`src/server/presets.ts`）依 `zh-TW`／`en` 提供在地化角色名稱並同步更新隊內 `@提及`；自動組隊與首席成員代填 prompt（`src/server/planner.ts`）依目前介面語言（`currentLang()`）指示產出對應語言的角色名稱。
-- **設定開關與 Bend 驗證**：預設開啟（`SettingsView.memberAvatars`、`SettingsStore.memberAvatars`、`app_settings` 鍵 `member_avatars`、環境變數 `RELAY_MEMBER_AVATARS`、瀏覽器快取 `src/web/avatars.ts` 的 `relay:memberAvatars`），可在**設定 → 成員 → 可用的成員**最上方關閉；關閉後恢復為彩色字母圓圈並停用點擊開啟角色對話框。不變量在 `bend/avatars.bend` 建模證明並於 `test/bend-verify.test.ts` 交叉檢查。
+- **設定開關與 Bend 驗證**：預設開啟（`SettingsView.memberAvatars`、`SettingsStore.memberAvatars`、`app_settings` 鍵 `member_avatars`、環境變數 `RELAY_MEMBER_AVATARS`、瀏覽器快取 `src/web/avatars.ts` 的 `relay:memberAvatars`），可在**設定 → 成員 → 可用的成員**最上方關閉；關閉後恢復為彩色字母圓圈並停用點擊開啟角色對話框。不變量（包含分享頁名片連結規則與對話框捲動區域規則）在 `bend/avatars.bend` 建模證明並於 `test/bend-verify.test.ts` 交叉檢查。
 
 ## 團隊檢查
 

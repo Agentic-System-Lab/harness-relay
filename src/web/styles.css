@@ -17215,8 +17215,12 @@ mark.side-follow-up-mark:focus-visible {
   }
 }
 
-/* Character profile modal dialog */
+/* Character profile modal dialog: title, character stage, badges and role heading stay fixed;
+   only the role/identity content below scrolls on the y-axis. */
 .member-profile {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -17225,6 +17229,7 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .member-profile-stage {
+  flex: none;
   position: relative;
   display: grid;
   place-items: center;
@@ -17233,8 +17238,8 @@ mark.side-follow-up-mark:focus-visible {
 
 .member-profile-aura {
   position: absolute;
-  width: 166px;
-  height: 166px;
+  width: clamp(112px, 27dvh, 166px);
+  height: clamp(112px, 27dvh, 166px);
   border-radius: 50%;
   background: radial-gradient(
     circle,
@@ -17249,10 +17254,13 @@ mark.side-follow-up-mark:focus-visible {
 .member-profile-stage .avatar.xl {
   position: relative;
   z-index: 1;
+  width: clamp(96px, 24dvh, 148px);
+  height: clamp(96px, 24dvh, 148px);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--accent, #000) 20%, transparent);
 }
 
 .member-profile-meta {
+  flex: none;
   width: 100%;
   display: flex;
   justify-content: center;
@@ -17278,7 +17286,12 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .member-profile-role {
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -17286,18 +17299,68 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .member-profile-role h3 {
+  flex: none;
   margin: 0 0 6px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--muted);
 }
 
+.member-profile-role-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.member-profile-role-body p,
 .member-profile-role p {
   margin: 0;
   font-size: 14px;
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Shared page: zero-JS :target member character profile modal and clickable member triggers. */
+.share-page a.share-member-profile-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.modal-scrim.share-member-profile {
+  display: none;
+}
+
+.modal-scrim.share-member-profile:target {
+  display: grid;
+}
+
+.share-member-profile-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  text-decoration: none;
+}
+
+.share-member-profile > .modal.relay-dialog {
+  position: relative;
+  z-index: 1;
+}
+
+.share-member-profile-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.share-member-profile-close:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
 }
 
 /* Idle character micro-animations in the profile modal */

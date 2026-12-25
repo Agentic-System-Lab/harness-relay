@@ -9,19 +9,24 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   isBuiltinProvider,
+  LEAD_SKILL_AGENT_ID,
   providerLabel,
   SHARE_MAX_BYTES,
   isFolderAttachment,
   isInlineImage,
+  type AgentConfig,
   type ChatMessage,
+  type ProviderStatus,
   type ReviewKind,
   type ShareFileRef,
   type SideFollowUpMessage,
   type SideFollowUpThread,
 } from '../shared/types';
+import { sharedMemberProfileLinked } from '../shared/avatar';
 import { api } from './api';
+import { resolveMemberProfileView, type MemberProfileTarget, type MemberProfileView } from './avatars';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from './sideFollowUp';
-import { formatBytes } from './util';
+import { formatBytes, modelSummary } from './util';
 import { fileName, isAudio, isVideo } from '../shared/media';
 import { remarkMath } from '../shared/math';
 import { sideFollowUpElementId, sideFollowUpShareThreads } from '../shared/sideFollowUp';
@@ -55,6 +60,7 @@ import {
   shareDocument,
   shareFooter,
   shareInfoBar,
+  shareMemberProfileModal,
   shareQuotes,
   shareReviewLinks,
   shareRoleFolds,
@@ -110,8 +116,10 @@ function toSpan(el: Element): void {
   if (cls) span.className = cls;
   const sideThread = el.getAttribute('data-side-follow-up-thread');
   if (sideThread) span.setAttribute('data-side-follow-up-thread', sideThread);
+  const memberProfile = el.getAttribute('data-member-profile');
+  if (memberProfile) span.setAttribute('data-member-profile', memberProfile);
   const ariaLabel = el.getAttribute('aria-label');
-  if (sideThread && ariaLabel) span.setAttribute('aria-label', ariaLabel);
+  if ((sideThread || memberProfile) && ariaLabel) span.setAttribute('aria-label', ariaLabel);
   span.append(...Array.from(el.childNodes));
   el.replaceWith(span);
 }
@@ -518,8 +526,21 @@ function renderStaticSideAttachments(
 /**
  * Turns kept message-level follow-up pills and colored selection-follow-up `<mark>` spans into
  * zero-JS `#side-follow-up-<id>` links and appends their `:target` side-drawer panels to `page`.
+ * When `memberProfiles` is provided (avatars enabled), also wires clickable character avatars and
+ * names in each panel header and registers their resolved `MemberProfileView` for modal emission.
  */
-function attachSideFollowUps(page: HTMLElement, convId: string | undefined, threads: readonly SideFollowUpThread[], t: Messages): void {
+function attachSideFollowUps(
+  page: HTMLElement,
+  convId: string | undefined,
+  threads: readonly SideFollowUpThread[],
+  t: Messages,
+  o?: {
+    agents?: readonly AgentConfig[];
+    providers?: readonly ProviderStatus[];
+    avatarsEnabled?: boolean;
+    memberProfiles?: Map<string, MemberProfileView>;
+  },
+): void {
   const byId = new Map(threads.map((th) => [th.id, th]));
 
   // Message-level follow-up history buttons (preserved as <span class="msg-action follow-up-has-history"> by strip()).
@@ -576,6 +597,32 @@ function attachSideFollowUps(page: HTMLElement, convId: string | undefined, thre
       status: m.status,
       error: m.error,
     }));
+    let memberProfile:
+      (Pick<MemberProfileView, 'id' | 'species' | 'outfit' | 'avatarSrc' | 'cliName'> & { inspectLabel: string }) | undefined;
+    if (o?.avatarsEnabled && o.memberProfiles) {
+      const isLead = thread.agentId === LEAD_SKILL_AGENT_ID;
+      const matchedAgent = o.agents?.find((a) => a.id === thread.agentId);
+      const view = resolveMemberProfileView(
+        {
+          provider: thread.provider,
+          name: thread.agentName,
+          role: matchedAgent?.role ?? '',
+          isLead,
+          modelSummary: matchedAgent ? modelSummary(matchedAgent, t) || undefined : undefined,
+          providers: o.providers,
+        },
+        t,
+      );
+      o.memberProfiles.set(view.id, view);
+      memberProfile = {
+        id: view.id,
+        species: view.species,
+        outfit: view.outfit,
+        avatarSrc: view.avatarSrc,
+        cliName: view.cliName,
+        inspectLabel: t.avatars.inspectMember(view.displayName),
+      };
+    }
     page.insertAdjacentHTML(
       'beforeend',
       shareSideFollowUpPanel({
@@ -586,8 +633,54 @@ function attachSideFollowUps(page: HTMLElement, convId: string | undefined, thre
         closeLabel: t.sideFollowUp.shareClose,
         copyNote: t.share.page.copy,
         stoppedNote: t.sideFollowUp.stopped,
+        memberProfile,
       }),
     );
+  }
+}
+
+/**
+ * Turns kept clickable member avatars and role names (`.msg-avatar-btn`, `.member-identity-btn`)
+ * into zero-JS `#member-profile-<id>` links and appends one deduplicated `:target` profile modal
+ * per unique member profile to `page`. Must run after `strip()` and before image inlining so the
+ * modal portrait sprites are encoded into `data:` URLs alongside the conversation's own images.
+ */
+function attachMemberProfiles(
+  page: HTMLElement,
+  o: {
+    avatarsEnabled: boolean;
+    lookupProfile?: (id: string) => MemberProfileTarget | undefined;
+    providers?: readonly ProviderStatus[];
+    extraProfiles?: Map<string, MemberProfileView>;
+    t: Messages;
+  },
+): void {
+  const profiles = new Map<string, MemberProfileView>(o.extraProfiles);
+  page.querySelectorAll('[data-member-profile]').forEach((el) => {
+    const profileId = el.getAttribute('data-member-profile') ?? '';
+    el.removeAttribute('data-member-profile');
+    const rawTarget = profileId ? o.lookupProfile?.(profileId) : undefined;
+    const insideLink = Boolean(el.closest('a'));
+    if (!sharedMemberProfileLinked(o.avatarsEnabled, Boolean(rawTarget), insideLink) || !rawTarget) {
+      el.removeAttribute('aria-label');
+      return;
+    }
+    const target = rawTarget.providers ? rawTarget : o.providers ? { ...rawTarget, providers: o.providers } : rawTarget;
+    const view = resolveMemberProfileView(target, o.t);
+    profiles.set(view.id, view);
+    const a = document.createElement('a');
+    const cls = el.getAttribute('class') ?? '';
+    a.className = `${cls} share-member-profile-link`.trim();
+    a.setAttribute('href', `#${view.id}`);
+    const ariaLabel = el.getAttribute('aria-label') || o.t.avatars.inspectMember(view.displayName);
+    a.setAttribute('aria-label', ariaLabel);
+    a.append(...Array.from(el.childNodes));
+    el.replaceWith(a);
+  });
+
+  if (!o.avatarsEnabled) return;
+  for (const view of profiles.values()) {
+    page.insertAdjacentHTML('beforeend', shareMemberProfileModal(view, { closeLabel: o.t.common.close }));
   }
 }
 
@@ -648,6 +741,10 @@ function encode(img: HTMLImageElement, step: { max: number; quality: number }): 
 export async function sharePage(o: {
   chat: HTMLElement;
   messages: ChatMessage[];
+  agents?: readonly AgentConfig[];
+  providers?: readonly ProviderStatus[];
+  avatarsEnabled?: boolean;
+  lookupProfile?: (id: string) => MemberProfileTarget | undefined;
   sideFollowUps?: readonly SideFollowUpThread[];
   title: string;
   upTo?: string;
@@ -696,10 +793,24 @@ export async function sharePage(o: {
   const room = strip(page, t, o.convId, o.files, rolesTooLong(copies, css, o.lang));
   // After strip(), which leaves links into the page as text.
   linkReviewPoints(page, range, marked);
+  const avatarsEnabled = o.avatarsEnabled ?? true;
+  const sideProfiles = new Map<string, MemberProfileView>();
   const includedSideFollowUps = sideFollowUpShareThreads(o.sideFollowUps, new Set(range.map((m) => m.id)));
   if (includedSideFollowUps.length || page.querySelector('.follow-up-has-history, mark.side-follow-up-mark')) {
-    attachSideFollowUps(page, o.convId, includedSideFollowUps, t);
+    attachSideFollowUps(page, o.convId, includedSideFollowUps, t, {
+      agents: o.agents,
+      providers: o.providers,
+      avatarsEnabled,
+      memberProfiles: sideProfiles,
+    });
   }
+  attachMemberProfiles(page, {
+    avatarsEnabled,
+    lookupProfile: o.lookupProfile,
+    providers: o.providers,
+    extraProfiles: sideProfiles,
+    t,
+  });
   const limit = SHARE_MAX_BYTES - room;
 
   const now = new Date();

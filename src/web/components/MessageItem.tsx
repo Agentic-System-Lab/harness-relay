@@ -95,7 +95,7 @@ import {
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
 import { useI18n, useT } from '../i18n';
 import { providerColor, formatBytes, formatDuration, formatTokens, leadLabel, modelSummary } from '../util';
-import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
@@ -2622,8 +2622,6 @@ function AgentMessage({
   const matchedAgent = agents.find((a) => a.id === agentId);
   const targetName = matchedAgent?.name ?? name;
   const agentRole = matchedAgent?.role ?? '';
-  const avatarsEnabled = useMemberAvatars();
-  const openMemberProfile = useOpenMemberProfile();
   const profileTarget = useMemo(
     () => ({
       provider,
@@ -2857,23 +2855,7 @@ function AgentMessage({
       id={replyElementId(msg.id)}
       style={{ ['--accent' as string]: providerColor(provider) }}
     >
-      {avatarsEnabled ? (
-        <button
-          type="button"
-          className="msg-avatar-btn"
-          aria-haspopup="dialog"
-          aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-          title={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-          onClick={(e) => {
-            e.stopPropagation();
-            openMemberProfile(profileTarget);
-          }}
-        >
-          <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
-        </button>
-      ) : (
-        <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
-      )}
+      <MemberAvatarButton target={profileTarget} size="md" />
       <div className="msg-body" ref={body}>
         <div className="msg-head">
           <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="msg-name-identity" />

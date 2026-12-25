@@ -113,7 +113,7 @@ import {
   type ScheduleDraft,
 } from '../schedule';
 import { providerColor, leadLabel, modelSummary } from '../util';
-import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { DiffView } from './ChangesCard';
 import { Composer } from './Composer';
 import { Deferred, lazyPart } from './Deferred';
@@ -2986,8 +2986,6 @@ function BranchFrom({
 
 function TeamIntro({ conv }: { conv: Conversation }) {
   const t = useT();
-  const avatarsEnabled = useMemberAvatars();
-  const openMemberProfile = useOpenMemberProfile();
   return (
     <div className="team-intro">
       <h2>{t.chat.teamReady}</h2>
@@ -3003,23 +3001,7 @@ function TeamIntro({ conv }: { conv: Conversation }) {
           return (
             <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
               <div className="intro-head">
-                {avatarsEnabled ? (
-                  <button
-                    type="button"
-                    className="msg-avatar-btn"
-                    aria-haspopup="dialog"
-                    aria-label={t.avatars.inspectMember(`@${a.name}`)}
-                    title={t.avatars.inspectMember(`@${a.name}`)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openMemberProfile(target);
-                    }}
-                  >
-                    <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
-                  </button>
-                ) : (
-                  <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
-                )}
+                <MemberAvatarButton target={target} size="md" />
                 <div className="intro-head-text">
                   <MemberIdentity target={target} showAvatar={false} className="intro-name-identity" />
                   <div className="muted small">

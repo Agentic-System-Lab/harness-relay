@@ -261,6 +261,16 @@
   gap: 12px;
 }
 
+/* The member profile dialog: fixed title, character portrait, badges, and role heading over
+   a y-axis scrollable role/identity content box (both in-app and on shared pages). */
+.modal-scrim > .modal.relay-dialog.member-profile-dialog {
+  max-height: min(640px, 100%);
+}
+
+.member-profile-dialog .relay-dialog-body {
+  overflow: hidden;
+}
+
 .search-dialog-field {
   flex: none;
   display: flex;
@@ -419,11 +429,13 @@
     padding: 12px 16px 16px;
   }
 
-  .modal-scrim > .modal.relay-dialog.search-dialog {
+  .modal-scrim > .modal.relay-dialog.search-dialog,
+  .modal-scrim > .modal.relay-dialog.member-profile-dialog {
     max-height: 90%;
   }
 
-  .search-dialog .relay-dialog-body {
+  .search-dialog .relay-dialog-body,
+  .member-profile-dialog .relay-dialog-body {
     padding-bottom: calc(16px + env(safe-area-inset-bottom));
   }
 
