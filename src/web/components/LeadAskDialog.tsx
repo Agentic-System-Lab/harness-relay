@@ -37,8 +37,9 @@ function RouteIcon({ route }: { route: WorkspaceAskRoute }) {
  */
 export function LeadAskDialog({
   entries,
-  draft,
-  onDraft,
+  initialDraft,
+  restoreDraft,
+  onDraftChange,
   asking,
   pendingQuestion,
   error,
@@ -53,8 +54,9 @@ export function LeadAskDialog({
   onClose,
 }: {
   entries: readonly WorkspaceAskEntry[];
-  draft: string;
-  onDraft: (next: string) => void;
+  initialDraft: string;
+  restoreDraft?: { seq: number; text: string };
+  onDraftChange: (next: string) => void;
   asking: boolean;
   pendingQuestion?: string;
   error?: string;
@@ -70,12 +72,25 @@ export function LeadAskDialog({
 }) {
   const t = useT();
   const s = t.sidebar;
+  const [draft, setDraft] = useState(initialDraft);
   const [voiceError, setVoiceError] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef(true);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const lastRestoreSeq = useRef(restoreDraft?.seq ?? 0);
+
+  const updateDraft = (next: string) => {
+    setDraft(next);
+    onDraftChange(next);
+  };
+
+  useEffect(() => {
+    if (!restoreDraft || restoreDraft.seq === lastRestoreSeq.current) return;
+    lastRestoreSeq.current = restoreDraft.seq;
+    setDraft(restoreDraft.text);
+  }, [restoreDraft]);
 
   // Auto-grow the composer textarea smoothly as the user types or dictates.
   useLayoutEffect(() => {
@@ -103,6 +118,7 @@ export function LeadAskDialog({
     const clean = question.trim();
     if (!clean || asking) return;
     setVoiceError('');
+    if (question === draft) updateDraft('');
     onAsk(clean);
   };
 
@@ -122,7 +138,7 @@ export function LeadAskDialog({
     const end = el?.selectionEnd ?? current.length;
     const { text, caret } = insertTranscript(current, start, end, spoken);
     const bounded = text.slice(0, WORKSPACE_ASK_LIMITS.questionChars);
-    onDraft(bounded);
+    updateDraft(bounded);
     requestAnimationFrame(() => {
       if (!box.current) return;
       box.current.focus({ preventScroll: true });
@@ -305,18 +321,28 @@ export function LeadAskDialog({
           rows={1}
           value={draft}
           maxLength={WORKSPACE_ASK_LIMITS.questionChars}
-          placeholder={s.askLeadPlaceholder}
-          aria-label={s.askLeadPlaceholder}
+          placeholder={entries.length > 0 ? s.askLeadFollowUpPlaceholder : s.askLeadPlaceholder}
+          aria-label={entries.length > 0 ? s.askLeadFollowUpPlaceholder : s.askLeadPlaceholder}
           readOnly={asking}
           aria-busy={asking}
           onChange={(e) => {
             setVoiceError('');
-            onDraft(e.target.value);
+            updateDraft(e.target.value);
           }}
           onKeyDown={onKeyDown}
         />
         <div className="lead-ask-composer-actions">
-          {!asking && <VoiceButton onText={onVoiceText} onError={setVoiceError} />}
+          {!asking && (
+            <VoiceButton
+              onText={onVoiceText}
+              onError={setVoiceError}
+              onOpenSettings={() => {
+                restoreFocus.current = false;
+                onNavigated();
+                onClose();
+              }}
+            />
+          )}
           {asking ? (
             <button type="button" className="ghost small-button lead-ask-submit" onClick={onStop}>
               {s.askLeadStop}

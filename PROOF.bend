@@ -9011,6 +9011,9 @@ def Laws.project_ask_valid_followup_can_send():
 def Laws.workspace_ask_chat_route_requires_existing(is_proj, has_sched, valid_set, valid_act):
   {==}
 
+def Laws.workspace_ask_chat_route_allows_existing(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
 def Laws.workspace_ask_automation_route_requires_existing_and_schedule(target_exists, is_proj, valid_set, valid_act):
   match target_exists:
     case True{}:
@@ -9019,6 +9022,9 @@ def Laws.workspace_ask_automation_route_requires_existing_and_schedule(target_ex
       {==}
 
 def Laws.workspace_ask_automation_route_refuses_missing_chat(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_automation_route_allows_scheduled_existing(is_proj, valid_set, valid_act):
   {==}
 
 def Laws.workspace_ask_project_route_requires_project_group(target_exists, has_sched, valid_set, valid_act):
@@ -9031,17 +9037,86 @@ def Laws.workspace_ask_project_route_requires_project_group(target_exists, has_s
 def Laws.workspace_ask_project_route_refuses_missing_group(is_proj, has_sched, valid_set, valid_act):
   {==}
 
+def Laws.workspace_ask_project_route_allows_project_group(has_sched, valid_set, valid_act):
+  {==}
+
 def Laws.workspace_ask_settings_route_requires_allowlisted_target(target_exists, is_proj, has_sched, valid_act):
+  {==}
+
+def Laws.workspace_ask_settings_route_allows_allowlisted_target(target_exists, is_proj, has_sched, valid_act):
   {==}
 
 def Laws.workspace_ask_action_route_requires_allowlisted_target(target_exists, is_proj, has_sched, valid_set):
   {==}
 
-def Laws.workspace_ask_never_wakes_any_target(kind, clicked):
+def Laws.workspace_ask_action_route_allows_allowlisted_target(target_exists, is_proj, has_sched, valid_set):
   {==}
 
-def Laws.workspace_ask_never_uses_host_files():
+def Laws.workspace_ask_scheduled_chat_normalizes_to_automation():
   {==}
 
-def Laws.workspace_ask_always_read_only():
+def Laws.workspace_ask_unscheduled_chat_stays_chat():
   {==}
+
+def Laws.workspace_ask_disallowed_route_is_gone(kind, is_modal):
+  match kind:
+    case Feat.WRouteChat{}:
+      {==}
+    case Feat.WRouteAutomation{}:
+      {==}
+    case Feat.WRouteProject{}:
+      {==}
+    case Feat.WRouteSettings{}:
+      {==}
+    case Feat.WRouteAction{}:
+      {==}
+
+def Laws.workspace_ask_modal_action_opens_modal():
+  {==}
+
+def Laws.workspace_ask_navigation_action_navigates():
+  {==}
+
+def Laws.workspace_ask_no_route_effect_wakes(kind, allowed, is_modal):
+  match kind allowed is_modal:
+    case Feat.WRouteChat{} False{} _:
+      {==}
+    case Feat.WRouteChat{} True{} _:
+      {==}
+    case Feat.WRouteAutomation{} False{} _:
+      {==}
+    case Feat.WRouteAutomation{} True{} _:
+      {==}
+    case Feat.WRouteProject{} False{} _:
+      {==}
+    case Feat.WRouteProject{} True{} _:
+      {==}
+    case Feat.WRouteSettings{} False{} _:
+      {==}
+    case Feat.WRouteSettings{} True{} _:
+      {==}
+    case Feat.WRouteAction{} False{} _:
+      {==}
+    case Feat.WRouteAction{} True{} True{}:
+      {==}
+    case Feat.WRouteAction{} True{} False{}:
+      {==}
+
+def Laws.workspace_ask_run_never_attaches_host_files(has_cwds, has_proj, is_sub):
+  {==}
+
+def Laws.workspace_ask_run_always_read_only(has_cwds, has_proj, is_sub):
+  {==}
+
+def Laws.workspace_ask_run_always_fresh_and_data_only(has_cwds, has_proj, is_sub):
+  {==}
+
+def Laws.workspace_ask_run_toolless_on_sub_model_cli(has_cwds, has_proj):
+  {==}
+
+def Laws.non_workspace_draft_may_attach_project_files(has_cwds, is_sub):
+  match has_cwds:
+    case True{}:
+      {==}
+    case False{}:
+      {==}

@@ -11505,8 +11505,10 @@ export class Orchestrator {
     const groups = this.listGroups();
     const notifications = this.store.notifications();
 
-    // Fast bounded search: try full question first, then up to 2 distinctive tokens so natural-language
-    // questions still discover relevant older conversations in huge sidebars.
+    // Extract distinctive search tokens once (skip raw stop-word-heavy natural-language full-table LIKE scans).
+    const tokens = extractQueryTokens(question);
+    const lastTurn = history.at(-1);
+    const historyTokens = lastTurn ? extractQueryTokens(`${lastTurn.question} ${lastTurn.answer.slice(0, 400)}`) : [];
     const seenHits = new Set<string>();
     const searchHits: ReturnType<Store['search']> = [];
     const addHits = (hits: ReturnType<Store['search']>) => {
@@ -11516,21 +11518,17 @@ export class Orchestrator {
         searchHits.push(h);
       }
     };
-    addHits(this.store.search(question, 10));
+    if (tokens.length >= 2) addHits(this.store.search(`${tokens[0]} ${tokens[1]}`, 10));
     if (searchHits.length < 10) {
-      for (const tok of extractQueryTokens(question).slice(0, 2)) {
+      for (const tok of tokens.slice(0, 2)) {
         addHits(this.store.search(tok, 8));
         if (searchHits.length >= 15) break;
       }
     }
 
-    // Read recent excerpts for at most 12 high-signal conversations (matched, active/waiting, recent).
-    const highlightIds = selectHighlightConversationIds(conversations, searchHits, question, 12);
-    const excerpts = highlightIds.length ? this.store.threadExcerpts(highlightIds) : {};
-
-    // Lightweight card-status summaries for top question-matching / active / recent projects (capped at 10).
-    const projectBoards: Record<string, WorkspaceProjectBoardStats> = {};
-    const tokens = extractQueryTokens(question);
+    // Lightweight batched card-status summaries for top question-matching / active / recent projects (capped at 10),
+    // plus focused drill-down details (brief, cards, pending/recent messages) for up to 2 matched projects so
+    // follow-up questions like "Tell me details about Project X" get rich context without full board hydration.
     const convsByGroup = new Map<string, typeof conversations>();
     for (const c of conversations) {
       if (!c.groupId) continue;
@@ -11538,47 +11536,80 @@ export class Orchestrator {
       if (list) list.push(c);
       else convsByGroup.set(c.groupId, [c]);
     }
-    const projectGroups = groups
+    const scoredProjects = groups
       .filter((g) => Boolean(g.task))
       .map((g) => {
         const threads = convsByGroup.get(g.id) ?? [];
         const hay = `${g.name} ${g.task?.goal ?? ''}`.toLowerCase();
-        const matched = tokens.some((tok) => hay.includes(tok)) || threads.some((th) => seenHits.has(th.id));
+        const directMatch = tokens.some((tok) => hay.includes(tok)) || threads.some((th) => seenHits.has(th.id));
+        const followUpMatch = !directMatch && historyTokens.some((tok) => hay.includes(tok));
         const active = threads.some((th) => th.running || th.waiting || th.confirmTeam || th.asking || th.blocked || th.handedBack);
         const updated = threads.reduce((m, th) => Math.max(m, th.updatedAt), g.task?.since ?? 0);
-        return { g, matched, active, updated };
+        return { g, directMatch, followUpMatch, matched: directMatch || followUpMatch, active, updated };
       })
       .sort((a, b) => {
-        if (a.matched !== b.matched) return a.matched ? -1 : 1;
+        if (a.directMatch !== b.directMatch) return a.directMatch ? -1 : 1;
+        if (a.followUpMatch !== b.followUpMatch) return a.followUpMatch ? -1 : 1;
         if (a.active !== b.active) return a.active ? -1 : 1;
         return b.updated - a.updated;
-      })
-      .slice(0, 10)
-      .map((x) => x.g);
-    for (const g of projectGroups) {
-      const board = this.store.taskBoard(g.id);
-      if (!board) continue;
-      let todo = 0;
-      let doing = 0;
-      let blocked = 0;
-      let done = 0;
-      for (const card of board.cards) {
-        if (card.status === 'todo') todo++;
-        else if (card.status === 'doing') doing++;
-        else if (card.status === 'blocked') blocked++;
-        else if (card.status === 'done') done++;
-      }
-      const pendingUserMessages = board.pendingForUser.length;
-      const hasAdjustmentProposal = board.adjustmentPlan?.state === 'proposed';
-      projectBoards[g.id] = {
-        todo,
-        doing,
-        blocked,
-        done,
-        ...(pendingUserMessages ? { pendingUserMessages } : {}),
-        ...(hasAdjustmentProposal ? { hasAdjustmentProposal: true } : {}),
-      };
+      });
+    const projectGroups = scoredProjects.slice(0, 10).map((x) => x.g);
+    const focusedProjectIds = scoredProjects
+      .filter((x) => x.directMatch)
+      .slice(0, 2)
+      .map((x) => x.g.id);
+    if (!focusedProjectIds.length) {
+      focusedProjectIds.push(
+        ...scoredProjects
+          .filter((x) => x.followUpMatch)
+          .slice(0, 2)
+          .map((x) => x.g.id),
+      );
     }
+    const projectBoards: Record<string, WorkspaceProjectBoardStats> = this.store.workspaceProjectStats(projectGroups.map((g) => g.id));
+    const projectDetails = focusedProjectIds.length ? this.store.workspaceProjectDetails(focusedProjectIds) : undefined;
+
+    // Read recent excerpts for at most 12 high-signal conversations (boosting focused project threads)
+    // without hydrating cold chats into Store.cache.
+    const highlightIds = selectHighlightConversationIds(
+      conversations,
+      searchHits,
+      question,
+      12,
+      tokens,
+      focusedProjectIds.length ? new Set(focusedProjectIds) : undefined,
+    );
+    const excerpts = highlightIds.length ? this.store.workspaceExcerpts(highlightIds) : {};
+
+    // Collect saved handoff secrets and project folder `.env` secrets so exact secret values are
+    // scrubbed from the workspace snapshot, question, follow-up history, and lead model reply.
+    const savedSecrets: string[] = [];
+    for (const entry of this.settings.handoffs.folders()) {
+      if (!entry.secrets.length) continue;
+      try {
+        for (const val of Object.values(this.settings.handoffs.values(entry.folder))) {
+          if (val) savedSecrets.push(val);
+        }
+      } catch {
+        // Keyring locked or unavailable: continue with pattern-based and remaining folder redaction.
+      }
+    }
+    const highlightIdSet = new Set(highlightIds);
+    const groupById = new Map(groups.map((g) => [g.id, g]));
+    const secretFolders = new Set<string>();
+    for (const g of projectGroups) {
+      if (g.task?.root) secretFolders.add(g.task.root);
+    }
+    for (const c of conversations) {
+      if (!highlightIdSet.has(c.id) || !c.groupId) continue;
+      const root = groupById.get(c.groupId)?.task?.root;
+      if (root) secretFolders.add(root);
+    }
+    const known =
+      secretFolders.size || savedSecrets.length ? await knownSecrets({ folders: [...secretFolders], env: {}, saved: savedSecrets }) : [];
+    const cleanedHistory = known.length
+      ? history.map((h) => ({ question: redactValues(h.question, known).text, answer: redactValues(h.answer, known).text }))
+      : history;
 
     const customList = this.settings.customAcp.list();
     const lead = this.settings.lead;
@@ -11595,7 +11626,10 @@ export class Orchestrator {
       connectedApps: Object.entries(readyApps)
         .filter(([, ready]) => Boolean(ready))
         .map(([name]) => name),
-      pausedProviders: PROVIDERS.filter((p) => this.settings.isProviderPaused(p)).map((p) => providerLabel(p, customList)),
+      pausedProviders: [
+        ...PROVIDERS.filter((p) => this.settings.isProviderPaused(p)),
+        ...customList.map((h) => h.provider).filter((p) => this.settings.isProviderPaused(p)),
+      ].map((p) => providerLabel(p, customList)),
       customAcpCount: customList.length,
     };
 
@@ -11607,10 +11641,13 @@ export class Orchestrator {
         searchHits,
         excerpts,
         projectBoards,
+        ...(projectDetails ? { projectDetails } : {}),
         setup,
         question,
+        queryTokens: tokens,
+        knownSecretValues: known,
       },
-      history,
+      cleanedHistory,
       signal,
     );
   }

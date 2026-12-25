@@ -232,54 +232,71 @@ function RelayApp() {
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
   // Global read-only Ask the Lead Member dialog state (kept across route jumps until cleared).
+  // Live draft text lives inside `LeadAskDialog` and mirrors to `leadAskDraftRef` so typing never
+  // re-renders `RelayApp`; `leadAskRestore` pushes a draft back only on failed submit or manual Stop.
   const [leadAskOpen, setLeadAskOpen] = useState(false);
-  const [leadAskDraft, setLeadAskDraft] = useState('');
+  const leadAskDraftRef = useRef('');
+  const [leadAskRestore, setLeadAskRestore] = useState<{ seq: number; text: string } | undefined>(undefined);
   const [leadAskEntries, setLeadAskEntries] = useState<WorkspaceAskEntry[]>([]);
   const [leadAsking, setLeadAsking] = useState(false);
   const [leadAskPending, setLeadAskPending] = useState<string | undefined>(undefined);
+  const leadAskPendingRef = useRef<string | undefined>(undefined);
+  leadAskPendingRef.current = leadAskPending;
   const [leadAskError, setLeadAskError] = useState<string | undefined>(undefined);
   const leadAskAbort = useRef<AbortController | null>(null);
   const leadAskEntriesRef = useRef(leadAskEntries);
   leadAskEntriesRef.current = leadAskEntries;
   useEffect(() => () => leadAskAbort.current?.abort(), []);
+  const restoreLeadAskDraft = useCallback((text: string) => {
+    leadAskDraftRef.current = text;
+    setLeadAskRestore((prev) => ({ seq: (prev?.seq ?? 0) + 1, text }));
+  }, []);
+  const setLeadAskDraftRef = useCallback((next: string) => {
+    leadAskDraftRef.current = next;
+  }, []);
   const stopLeadAsk = useCallback(() => {
+    const pending = leadAskPendingRef.current;
     leadAskAbort.current?.abort();
     leadAskAbort.current = null;
     setLeadAsking(false);
     setLeadAskPending(undefined);
-  }, []);
-  const submitLeadAsk = useCallback(async (question: string) => {
-    const clean = question.trim();
-    if (!clean) return;
-    leadAskAbort.current?.abort();
-    const ctrl = new AbortController();
-    leadAskAbort.current = ctrl;
-    setLeadAskDraft('');
-    setLeadAskError(undefined);
-    setLeadAskPending(clean);
-    setLeadAsking(true);
-    try {
-      const history = toWorkspaceAskHistory(leadAskEntriesRef.current);
-      const reply = await api.askWorkspace(clean, history, ctrl.signal);
-      if (ctrl.signal.aborted) return;
-      const entry: WorkspaceAskEntry = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        ...reply,
-      };
-      setLeadAskEntries((prev) => [...prev, entry]);
-    } catch (e) {
-      if (!ctrl.signal.aborted) {
-        setLeadAskError((e as Error).message);
-        setLeadAskDraft(clean);
+    if (pending && !leadAskDraftRef.current.trim()) restoreLeadAskDraft(pending);
+  }, [restoreLeadAskDraft]);
+  const submitLeadAsk = useCallback(
+    async (question: string) => {
+      const clean = question.trim();
+      if (!clean) return;
+      leadAskAbort.current?.abort();
+      const ctrl = new AbortController();
+      leadAskAbort.current = ctrl;
+      leadAskDraftRef.current = '';
+      setLeadAskError(undefined);
+      setLeadAskPending(clean);
+      setLeadAsking(true);
+      try {
+        const history = toWorkspaceAskHistory(leadAskEntriesRef.current);
+        const reply = await api.askWorkspace(clean, history, ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        const entry: WorkspaceAskEntry = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          ...reply,
+        };
+        setLeadAskEntries((prev) => [...prev, entry]);
+      } catch (e) {
+        if (!ctrl.signal.aborted) {
+          setLeadAskError((e as Error).message);
+          restoreLeadAskDraft(clean);
+        }
+      } finally {
+        if (leadAskAbort.current === ctrl) {
+          leadAskAbort.current = null;
+          setLeadAsking(false);
+          setLeadAskPending(undefined);
+        }
       }
-    } finally {
-      if (leadAskAbort.current === ctrl) {
-        leadAskAbort.current = null;
-        setLeadAsking(false);
-        setLeadAskPending(undefined);
-      }
-    }
-  }, []);
+    },
+    [restoreLeadAskDraft],
+  );
   const clearLeadAsk = useCallback(() => {
     if (leadAsking) return;
     setLeadAskEntries([]);
@@ -1102,8 +1119,9 @@ function RelayApp() {
           <Deferred onClose={() => setLeadAskOpen(false)}>
             <LeadAskDialog
               entries={leadAskEntries}
-              draft={leadAskDraft}
-              onDraft={setLeadAskDraft}
+              initialDraft={leadAskDraftRef.current}
+              restoreDraft={leadAskRestore}
+              onDraftChange={setLeadAskDraftRef}
               asking={leadAsking}
               pendingQuestion={leadAskPending}
               error={leadAskError}

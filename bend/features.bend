@@ -1218,6 +1218,20 @@ type WorkspaceRouteKind is Data:
   WRouteSettings{}
   WRouteAction{}
 
+type WorkspaceRouteEffect is Data:
+  WEffectGone{}
+  WEffectNavigate{}
+  WEffectOpenModal{}
+
+type WorkspaceAskRunPolicy is Data:
+  WAskRunPolicy{
+    perm: P.Permission,
+    attaches_host_files: Bool,
+    fresh_state: Bool,
+    data_only: Bool,
+    toolless: Bool
+  }
+
 # Mirrors `canRouteWorkspaceAsk()` in `src/shared/workspaceAsk.ts`:
 # every suggested route MUST pass live server existence / allowlist checks; hallucinated IDs,
 # unscheduled chats tagged as automations, non-project groups tagged as projects, and unknown
@@ -1242,21 +1256,119 @@ def workspace_ask_route_allowed(
     case WRouteAction{}:
       valid_action
 
-# Mirrors `workspaceAskWakesAny()` in `src/shared/workspaceAsk.ts`:
-# neither asking the lead member across the workspace nor clicking a suggested navigation route
-# ever wakes or starts any conversation, automation, or project task.
-def workspace_ask_wakes_any(kind: WorkspaceRouteKind, user_clicked: Bool) -> Bool:
-  False{}
+# Mirrors `normalizeWorkspaceRouteKind()` in `src/shared/workspaceAsk.ts`:
+# scheduled conversations returned as `chat` are promoted to `automation` so UI classification stays accurate.
+def normalize_workspace_route_kind(kind: WorkspaceRouteKind, has_schedule: Bool) -> WorkspaceRouteKind:
+  match kind:
+    case WRouteChat{}:
+      match has_schedule:
+        case True{}:
+          WRouteAutomation{}
+        case False{}:
+          WRouteChat{}
+    case WRouteAutomation{}:
+      WRouteAutomation{}
+    case WRouteProject{}:
+      WRouteProject{}
+    case WRouteSettings{}:
+      WRouteSettings{}
+    case WRouteAction{}:
+      WRouteAction{}
 
-# Mirrors `workspaceAskUsesHostFiles()` in `src/shared/workspaceAsk.ts`:
-# workspace Q&A never attaches host working directories or file-read tools.
-def workspace_ask_uses_host_files() -> Bool:
-  False{}
+# Mirrors `workspaceAskRouteEffect()` in `src/shared/workspaceAsk.ts`:
+# resolves a route kind, live availability/allowlist check, and modal-action flag into the UI effect.
+def workspace_ask_route_effect(
+  kind: WorkspaceRouteKind,
+  allowed: Bool,
+  is_modal_action: Bool
+) -> WorkspaceRouteEffect:
+  match kind:
+    case WRouteAction{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          match is_modal_action:
+            case True{}:
+              WEffectOpenModal{}
+            case False{}:
+              WEffectNavigate{}
+    case WRouteChat{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteAutomation{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteProject{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteSettings{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
 
-# Mirrors `workspaceAskPermission()` in `src/shared/workspaceAsk.ts`:
-# workspace Q&A always runs at read-only permission.
-def workspace_ask_permission() -> P.Permission:
-  P.ReadOnly{}
+# Mirrors `workspaceRouteEffectWakes()` in `src/shared/workspaceAsk.ts`:
+# every UI effect of a workspace route is strictly read-only navigation or modal display and never wakes any chat/task.
+def workspace_route_effect_wakes(effect: WorkspaceRouteEffect) -> Bool:
+  match effect:
+    case WEffectGone{}:
+      False{}
+    case WEffectNavigate{}:
+      False{}
+    case WEffectOpenModal{}:
+      False{}
+
+# Mirrors `workspaceAskRunPolicy()` in `src/shared/workspaceAsk.ts`:
+# models the draft-runner isolation policy executed by `LeadDrafts.workspaceAsk()`.
+# For workspace Q&A (`is_workspace_ask == True`), host cwds and project groups are always stripped,
+# permission is always read-only, fresh_state and data_only are always true, and toolless follows is_sub_model_cli.
+def workspace_ask_run_policy(
+  is_workspace_ask: Bool,
+  has_cwds: Bool,
+  has_project: Bool,
+  is_sub_model_cli: Bool
+) -> WorkspaceAskRunPolicy:
+  match is_workspace_ask:
+    case True{}:
+      WAskRunPolicy{P.ReadOnly{}, False{}, True{}, True{}, is_sub_model_cli}
+    case False{}:
+      WAskRunPolicy{P.ReadOnly{}, Bool.or(has_cwds, has_project), True{}, False{}, False{}}
+
+def workspace_ask_policy_perm(p: WorkspaceAskRunPolicy) -> P.Permission:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      perm
+
+def workspace_ask_policy_attaches_files(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      attaches_host_files
+
+def workspace_ask_policy_fresh(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      fresh_state
+
+def workspace_ask_policy_data_only(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      data_only
+
+def workspace_ask_policy_toolless(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      toolless
 
 
 

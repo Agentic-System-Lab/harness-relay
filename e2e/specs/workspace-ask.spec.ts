@@ -131,12 +131,27 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
     await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible();
     await page.getByRole('dialog', { name: 'Notifications' }).getByRole('button', { name: 'Close' }).click();
 
-    // Collapse sidebar -> Ask lead icon button remains reachable in .sidebar-tools.
+    // Delete one of the routed chats -> reopening Ask Lead marks its route card as `.gone` ("No longer available").
+    await relay.api(`/api/conversations/${plainChat.id}`, { method: 'DELETE', body: {} });
+    await page.goto(`${relay.base}#/c/${projectChat.id}`);
+    await expect(page.locator('.chat-head')).toBeVisible();
+
+    // Collapse sidebar on an open chat -> `.sidebar-tools` (3 buttons) stays clear of `.chat-head` title once settled.
     await page.locator('.collapse-sidebar').click();
+    await expect
+      .poll(async () => {
+        const toolsBox = await page.locator('.sidebar-tools').boundingBox();
+        const titleBox = await page.locator('.chat-head h1, .chat-head .chat-title').first().boundingBox();
+        if (!toolsBox || !titleBox) return false;
+        return toolsBox.x <= 20 && toolsBox.x + toolsBox.width <= titleBox.x + 1;
+      })
+      .toBe(true);
+
     const collapsedBtn = page.locator('.sidebar-tools button[aria-label="Ask the lead member"]');
     await expect(collapsedBtn).toBeVisible();
     await collapsedBtn.click();
     await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.lead-ask-route-item.gone')).toContainText('No longer available');
 
     // Clear resets the Q&A session cleanly.
     await dialog.locator('.lead-ask-clear').click();
@@ -156,9 +171,16 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
     const dialog = page.locator('.lead-ask-dialog');
     await expect(dialog).toBeVisible();
 
-    // Click mic -> record briefly -> click stop -> transcript populates the textarea.
+    // Pressing Escape while recording cancels recording without closing LeadAskDialog.
     await dialog.locator('.mic-button').click();
     const stopRec = dialog.locator('.voice-stop');
+    await expect(stopRec).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(stopRec).toBeHidden();
+    await expect(dialog).toBeVisible();
+
+    // Click mic -> record briefly -> click stop -> transcript populates the textarea.
+    await dialog.locator('.mic-button').click();
     await expect(stopRec).toBeVisible();
     await page.waitForTimeout(450);
     await stopRec.click();
@@ -171,12 +193,13 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
     await expect(dialog.locator('.lead-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
     await expect(dialog.locator('.lead-ask-entry').first()).toContainText('Summarize my Q3 Launch progress');
 
-    // Stop cancels an in-flight slow request cleanly.
+    // Stop cancels an in-flight slow request cleanly and restores the pending draft.
     await input.fill('Hold on e2e:slowask=10');
     await dialog.locator('.lead-ask-submit').click();
     await expect(dialog.locator('.lead-ask-working')).toBeVisible();
     await dialog.locator('.lead-ask-working').getByRole('button', { name: 'Stop' }).click();
     await expect(dialog.locator('.lead-ask-working')).toBeHidden();
+    await expect(input).toHaveValue('Hold on e2e:slowask=10');
 
     // Error shows alert cleanly and restores the draft.
     await input.fill('Break this e2e:askfail');

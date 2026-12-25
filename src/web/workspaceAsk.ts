@@ -10,7 +10,7 @@ import {
   isValidWorkspaceActionTarget,
   isValidWorkspaceProjectSection,
   isValidWorkspaceSettingsTarget,
-  workspaceAskWakesAny,
+  workspaceAskRouteEffect,
 } from '../shared/workspaceAsk';
 import { hashFor, itemHref, settingsHref, type SettingsItem, type SettingsSection } from './route';
 
@@ -37,7 +37,8 @@ export function toWorkspaceAskHistory(entries: readonly WorkspaceAskEntry[]): Wo
 /**
  * Resolves a server-verified `WorkspaceAskRoute` into an in-app navigation href or modal action,
  * checking live client conversations/groups so deleted items never produce broken links.
- * Strictly navigation-only (`workspaceAskWakesAny` is always false).
+ * Driven by the Bend-verified `workspaceAskRouteEffect()` state function (strictly read-only UI
+ * navigation or modal display; never wakes any chat, automation, or project task).
  */
 export function resolveWorkspaceRoute(
   route: WorkspaceAskRoute,
@@ -46,23 +47,23 @@ export function resolveWorkspaceRoute(
     groups: readonly Pick<ConversationGroup, 'id' | 'task'>[];
   },
 ): ResolvedWorkspaceRoute {
-  void workspaceAskWakesAny(route.kind, true);
   if (route.kind === 'chat' || route.kind === 'automation') {
     const exists = live.conversations.some((c) => c.id === route.target);
-    if (!exists) return { gone: true };
+    if (workspaceAskRouteEffect(route.kind, exists, false) === 'gone') return { gone: true };
     return { href: hashFor({ page: 'chat', id: route.target }), gone: false };
   }
   if (route.kind === 'project') {
     const group = live.groups.find((g) => g.id === route.target && Boolean(g.task));
-    if (!group) return { gone: true };
+    if (workspaceAskRouteEffect(route.kind, Boolean(group), false) === 'gone') return { gone: true };
     if (route.section === 'adjustments') {
-      return { href: hashFor({ page: 'task', id: group.id, adjustments: true }), gone: false };
+      return { href: hashFor({ page: 'task', id: group!.id, adjustments: true }), gone: false };
     }
     const section = route.section && isValidWorkspaceProjectSection(route.section) ? route.section : undefined;
-    return { href: hashFor({ page: 'task', id: group.id, ...(section ? { section } : {}) }), gone: false };
+    return { href: hashFor({ page: 'task', id: group!.id, ...(section ? { section } : {}) }), gone: false };
   }
   if (route.kind === 'settings') {
-    if (!isValidWorkspaceSettingsTarget(route.target)) return { gone: true };
+    const valid = isValidWorkspaceSettingsTarget(route.target);
+    if (workspaceAskRouteEffect(route.kind, valid, false) === 'gone') return { gone: true };
     const slash = route.target.indexOf('/');
     if (slash > 0) {
       const item = route.target.slice(slash + 1) as SettingsItem;
@@ -72,12 +73,16 @@ export function resolveWorkspaceRoute(
     return { href: settingsHref(section), settingsSection: section, gone: false };
   }
   if (route.kind === 'action') {
-    if (!isValidWorkspaceActionTarget(route.target)) return { gone: true };
+    const valid = isValidWorkspaceActionTarget(route.target);
+    const isModal = route.target === 'inbox' || route.target === 'tour';
+    const effect = workspaceAskRouteEffect(route.kind, valid, isModal);
+    if (effect === 'gone') return { gone: true };
+    if (effect === 'open-modal') {
+      return { action: route.target as 'inbox' | 'tour', gone: false };
+    }
     if (route.target === 'new') return { href: hashFor({ page: 'new' }), gone: false };
     if (route.target === 'schedule') return { href: hashFor({ page: 'schedule' }), gone: false };
     if (route.target === 'new-project') return { href: hashFor({ page: 'newProject' }), gone: false };
-    if (route.target === 'inbox') return { action: 'inbox', gone: false };
-    if (route.target === 'tour') return { action: 'tour', gone: false };
   }
   return { gone: true };
 }

@@ -254,6 +254,7 @@ export const en: Messages = {
       'Ask how to use Harness Relay or check progress across your chats, automations, and projects. Read-only: never edits files or wakes tasks.',
     askLeadReadOnly: 'Read-only',
     askLeadPlaceholder: 'Ask the lead member…',
+    askLeadFollowUpPlaceholder: 'Ask a follow-up (e.g. details of a project, chat, or automation)…',
     askLeadSend: 'Ask',
     askLeadStop: 'Stop',
     askLeadClear: 'Clear',

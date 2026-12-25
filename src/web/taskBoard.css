@@ -1845,8 +1845,8 @@ a.task-badge span {
   padding: 12px 4px 8px;
 }
 
-/* Stay clear of the floating sidebar expand + bell buttons when collapsed on mid-width desktops. */
-@media (min-width: 821px) and (max-width: 1140px) {
+/* Stay clear of the floating sidebar expand + bell + ask-lead buttons when collapsed on mid-width desktops. */
+@media (min-width: 821px) and (max-width: 1220px) {
   .sidebar-collapsed .task-plan-sticky {
     top: 52px;
   }

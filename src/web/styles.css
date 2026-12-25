@@ -624,12 +624,6 @@ p {
   text-overflow: ellipsis;
 }
 
-@media (pointer: coarse) {
-  .sidebar-action {
-    height: 44px;
-  }
-}
-
 .sidebar-action:hover,
 .sidebar-action[aria-pressed='true'] {
   background: var(--surface);
@@ -1273,14 +1267,25 @@ p {
   height: 34px;
 }
 
-/* Clear of the corner's two buttons (expand and the bell: 74px wide, 10px from the edge). */
+/* Clear of the corner's three buttons (expand, bell, and ask lead: 110px wide, 10px from the edge). */
 .sidebar-collapsed .chat-head {
-  padding-left: 96px;
+  padding-left: 132px;
+}
+
+@media (pointer: coarse) {
+  .sidebar-tools .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .sidebar-collapsed .chat-head {
+    padding-left: 160px;
+  }
 }
 
 /* A page's heading starts below the corner's buttons (48px down) while the page reaches under them:
-   up to a window of about 1140px, past which the centred page starts right of them. */
-@media (min-width: 821px) and (max-width: 1140px) {
+   up to a window of about 1220px, past which the centred page starts right of them. */
+@media (min-width: 821px) and (max-width: 1220px) {
   .sidebar-collapsed .page-inner {
     padding-top: 60px;
   }
@@ -11731,7 +11736,7 @@ a.settings-member-row:hover {
 }
 
 /* With the sidebar collapsed its buttons sit in the corner: the names start below them. */
-@media (min-width: 821px) and (max-width: 1140px) {
+@media (min-width: 821px) and (max-width: 1220px) {
   .sidebar-collapsed .settings-side {
     top: 60px;
   }

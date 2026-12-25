@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   WORKSPACE_ASK_ACTION_TARGETS,
@@ -9,9 +11,10 @@ import {
   isValidWorkspaceActionTarget,
   isValidWorkspaceProjectSection,
   isValidWorkspaceSettingsTarget,
-  workspaceAskPermission,
-  workspaceAskUsesHostFiles,
-  workspaceAskWakesAny,
+  normalizeWorkspaceRouteKind,
+  workspaceAskRouteEffect,
+  workspaceAskRunPolicy,
+  workspaceRouteEffectWakes,
 } from '../src/shared/workspaceAsk';
 import { WORKSPACE_ASK_LIMITS, type ConversationGroup, type ConversationSummary, type WorkspaceAskReply } from '../src/shared/types';
 import { APPS_ITEMS, LIBRARY_ITEMS, SETTINGS_SECTIONS } from '../src/web/route';
@@ -27,8 +30,10 @@ import {
   type WorkspaceSetupSnapshot,
 } from '../src/server/workspaceAsk';
 import { createApp } from '../src/server/app';
+import { HandoffStore } from '../src/server/handoffs';
 import { ProviderService } from '../src/server/providers';
-import { Hub, calls, fake, orchestrator, project, settings, store } from './orchestrator-harness';
+import type { SecretStore } from '../src/server/secrets';
+import { Hub, calls, db, fake, orchestrator, project, settings, store } from './orchestrator-harness';
 
 const BASE_SETUP: WorkspaceSetupSnapshot = {
   lead: 'Claude Code',
@@ -62,12 +67,29 @@ describe('Ask the Lead Member — pure invariants, route sync & client resolutio
     expect([...WORKSPACE_ASK_LIBRARY_ITEMS]).toEqual([...LIBRARY_ITEMS]);
   });
 
-  it('enforces read-only, no-wake, no-host-files, and allowlist invariants', () => {
-    expect(workspaceAskPermission()).toBe('read-only');
-    expect(workspaceAskUsesHostFiles()).toBe(false);
+  it('enforces read-only, no-wake, no-host-files, normalization, and allowlist invariants', () => {
+    for (const hasCwds of [false, true]) {
+      for (const hasProject of [false, true]) {
+        for (const isSubModelCli of [false, true]) {
+          const policy = workspaceAskRunPolicy({ isWorkspaceAsk: true, hasCwds, hasProject, isSubModelCli });
+          expect(policy.permission).toBe('read-only');
+          expect(policy.attachesHostFiles).toBe(false);
+          expect(policy.freshState).toBe(true);
+          expect(policy.dataOnly).toBe(true);
+          expect(policy.toolless).toBe(isSubModelCli);
+        }
+      }
+    }
+    expect(normalizeWorkspaceRouteKind('chat', true)).toBe('automation');
+    expect(normalizeWorkspaceRouteKind('chat', false)).toBe('chat');
     for (const kind of ['chat', 'automation', 'project', 'settings', 'action'] as const) {
-      expect(workspaceAskWakesAny(kind, false)).toBe(false);
-      expect(workspaceAskWakesAny(kind, true)).toBe(false);
+      for (const allowed of [false, true]) {
+        for (const isModal of [false, true]) {
+          const effect = workspaceAskRouteEffect(kind, allowed, isModal);
+          expect(workspaceRouteEffectWakes(effect)).toBe(false);
+          if (!allowed) expect(effect).toBe('gone');
+        }
+      }
     }
 
     expect(isValidWorkspaceSettingsTarget('lead')).toBe(true);
@@ -220,9 +242,10 @@ describe('Ask the Lead Member — pure invariants, route sync & client resolutio
 });
 
 describe('Ask the Lead Member — context builder, secret redaction, performance & validation', () => {
-  it('extracts distinctive English and Traditional Chinese query tokens', () => {
+  it('extracts distinctive English and Traditional Chinese query tokens (including alphanumeric milestone codes)', () => {
     expect(extractQueryTokens('What is the status of billing invoice automation?')).toEqual(['automation', 'billing', 'invoice']);
     expect(extractQueryTokens('請問目前帳單重構的進度如何？')).toContain('帳單重構');
+    expect(extractQueryTokens('告訴我Q3產品發布專案詳細資訊')).toEqual(['產品發布', 'q3']);
     expect(extractQueryTokens('   ')).toEqual([]);
   });
 
@@ -437,9 +460,15 @@ describe('POST /api/workspace/ask — HTTP API & Orchestrator integration', () =
     expect(body.answer).toContain('Q3 Launch');
     expect(body.routes.map((r) => `${r.kind}:${r.target}`)).toEqual(['project:p-launch', 'chat:chat-launch', 'settings:voice']);
 
-    // Verify lead ran strictly read-only, with zero host project folder attached.
+    // Verify lead ran strictly read-only, freshState, dataOnly/toolless, with zero host project folder attached.
     expect(calls).toHaveLength(1);
     expect(calls[0]!.permission).toBe('read-only');
+    expect(calls[0]!.freshState).toBe(true);
+    expect(calls[0]!.toolless).toBe(true);
+    expect(calls[0]!.nativeOff).toEqual(expect.arrayContaining(['skills', 'mcp', 'tools', 'instructions', 'memory', 'hooks', 'subagents']));
+    expect(calls[0]!.nativeOn?.length ?? 0).toBe(0);
+    expect(calls[0]!.stateKey).toBe('draft.workspace-ask');
+    expect(calls[0]!.addDirs).toBeUndefined();
     expect(calls[0]!.systemPrompt).toBe(WORKSPACE_ASK_BRIEFING);
     expect(calls[0]!.cwd).not.toBe(project);
     expect(calls[0]!.readDirs).toBeUndefined();
@@ -450,10 +479,122 @@ describe('POST /api/workspace/ask — HTTP API & Orchestrator integration', () =
     expect(store.get('chat-launch')!.messages.length).toBe(beforeMessages);
     expect(orchestrator.isRunning('chat-launch')).toBe(false);
 
+    // Invalid JSON or empty answer from lead returns 503 cleanly.
+    fake.draftReply = 'not-json-at-all';
+    expect((await post({ question: 'Invalid json?' })).status).toBe(503);
+    fake.draftReply = JSON.stringify({ answer: '   ', routes: [] });
+    expect((await post({ question: 'Empty answer?' })).status).toBe(503);
+
     // Paused lead member returns 409 cleanly.
     settings.update('claude', { paused: true });
     const pausedRes = await post({ question: 'Still there?' });
     expect(pausedRes.status).toBe(409);
+  });
+
+  it('drills down into matched project brief, cards, and messages (including follow-ups) without hydrating cold chats into Store.cache', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'p-q3', name: 'Q3 產品發布專案' });
+    store.setTaskGroup('p-q3', true, '完成 Q3 訂閱帳單與新版導覽發布', Date.now(), {
+      root: project,
+      brief: '核心需求：支援多幣別帳單與自動化對帳報表。',
+    });
+    store.addTaskCard('p-q3', {
+      title: 'Stripe webhook 重試機制',
+      status: 'blocked',
+      notes: '等待測試金鑰驗證',
+      author: { kind: 'user' },
+    });
+    store.addTaskCard('p-q3', { title: '帳單匯出 CSV', status: 'doing', author: { kind: 'user' } });
+    store.addTaskMessage('p-q3', {
+      from: { threadId: 'cold-chat-1', title: 'Cold Billing Thread', name: 'Claude' },
+      toUser: true,
+      text: '請確認是否要支援日圓無小數點格式',
+    });
+
+    // Seed a cold conversation and evict it from Store.cache to verify askWorkspace never hydrates cold chats.
+    store.create({
+      id: 'cold-chat-1',
+      title: 'Cold Billing Thread',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Helper' }],
+      messages: [
+        {
+          id: 'm-cold-1',
+          author: { kind: 'user' },
+          parts: [{ type: 'text', text: 'Billing cold excerpt check' }],
+          status: 'done',
+          createdAt: 1,
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: project },
+    });
+    store.moveToGroup('cold-chat-1', 'p-q3');
+    // Drop from Store's private cache to simulate a cold chat in a huge workspace.
+    (store as unknown as { cache: Map<string, unknown> }).cache.delete('cold-chat-1');
+    expect((store as unknown as { cache: Map<string, unknown> }).cache.has('cold-chat-1')).toBe(false);
+
+    // Plant both a saved handoff secret and a project `.env` secret to verify full redaction.
+    const keys = new Map<string, string>();
+    const keyring: SecretStore = {
+      storage: 'keychain',
+      get: (k) => keys.get(k) ?? null,
+      set: (k, v) => void keys.set(k, v),
+      delete: (k) => void keys.delete(k),
+    };
+    Object.assign(settings, { handoffs: new HandoffStore(db, keyring) });
+    const envSecret = 'EnvOnlySecretValue_987654!';
+    const handoffSecret = 'SavedHandoffSecretValue_554433!';
+    writeFileSync(join(project, '.env'), `BILLING_SECRET=${envSecret}\n`);
+    settings.handoffs.setSecrets(project, { BILLING_KEY: handoffSecret });
+
+    fake.draftReply = JSON.stringify({
+      answer: `Q3 產品發布專案目前有一張卡受阻（${envSecret} / ${handoffSecret}）。`,
+      routes: [{ kind: 'project', target: 'p-q3', section: 'board', label: 'Q3 產品發布專案', reason: '查看看板卡片' }],
+    });
+
+    const app = makeApp();
+    const res = await app.request('/api/workspace/ask', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'zh-TW' },
+      body: JSON.stringify({
+        question: `告訴我Q3產品發布專案詳細資訊 ${envSecret}`,
+        history: [{ question: `前一個問題 ${handoffSecret}`, answer: '工作區有 Q3 產品發布專案。' }],
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const body = (await res.json()) as WorkspaceAskReply;
+
+    // Cold chat excerpt was included in the prompt WITHOUT hydrating it back into Store.cache.
+    expect((store as unknown as { cache: Map<string, unknown> }).cache.has('cold-chat-1')).toBe(false);
+    expect(calls[0]!.prompt).toContain('Billing cold excerpt check');
+
+    // Focused project drill-down detail (brief, cards, pending user message) was included in the prompt.
+    expect(calls[0]!.prompt).toContain('多幣別帳單');
+    expect(calls[0]!.prompt).toContain('Stripe webhook 重試機制');
+    expect(calls[0]!.prompt).toContain('日圓無小數點格式');
+
+    // Neither `.env` secret nor saved handoff secret appears in prompt or response JSON.
+    expect(calls[0]!.prompt).not.toContain(envSecret);
+    expect(calls[0]!.prompt).not.toContain(handoffSecret);
+    const responseText = JSON.stringify(body);
+    expect(responseText).not.toContain(envSecret);
+    expect(responseText).not.toContain(handoffSecret);
+
+    // Follow-up pronoun question without repeating project name still focuses on Q3 產品發布專案 via history.
+    calls.length = 0;
+    const followUp = await app.request('/api/workspace/ask', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'zh-TW' },
+      body: JSON.stringify({
+        question: '那裡面卡關的是哪一張卡片？',
+        history: [{ question: '告訴我Q3產品發布專案詳細資訊', answer: 'Q3 產品發布專案有一張卡受阻。' }],
+      }),
+    });
+    expect(followUp.status).toBe(200);
+    expect(calls[0]!.prompt).toContain('Stripe webhook 重試機制');
   });
 
   it('supersedes an earlier in-flight workspace-ask request cleanly without leaking state', async () => {

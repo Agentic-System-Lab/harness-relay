@@ -317,6 +317,7 @@ export const zhTW = {
     askLeadIntro: '問怎麼使用 Harness Relay、目前所有對話、自動任務或專案的進度；不會修改檔案，也不會喚醒任何任務。',
     askLeadReadOnly: '唯讀',
     askLeadPlaceholder: '問首席成員（支援語音）…',
+    askLeadFollowUpPlaceholder: '繼續追問（例如某個專案、對話或自動任務的詳細資訊）…',
     askLeadSend: '送出',
     askLeadStop: '停止',
     askLeadClear: '清除紀錄',

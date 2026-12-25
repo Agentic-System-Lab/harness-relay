@@ -2,7 +2,7 @@ import {
   OPEN_PROVIDERS,
   PROVIDERS,
   isOpenProvider,
-  type PermissionLevel,
+  type Permission,
   type WorkspaceAskActionTarget,
   type WorkspaceAskProjectSection,
   type WorkspaceAskRouteKind,
@@ -10,8 +10,9 @@ import {
 
 /*
  * Pure invariants and verified internal-route allowlists for global Ask the Lead Member
- * (`POST /api/workspace/ask`). Mirrors `workspace_ask_route_allowed`, `workspace_ask_wakes_any`,
- * `workspace_ask_uses_host_files`, and `workspace_ask_permission` in `bend/features.bend`.
+ * (`POST /api/workspace/ask`). Mirrors `workspace_ask_route_allowed`, `normalize_workspace_route_kind`,
+ * `workspace_ask_route_effect`, `workspace_route_effect_wakes`, and `workspace_ask_run_policy`
+ * in `bend/features.bend`.
  */
 
 export const WORKSPACE_ASK_PROJECT_SECTIONS: readonly WorkspaceAskProjectSection[] = [
@@ -133,24 +134,72 @@ export function canRouteWorkspaceAsk(
 }
 
 /**
- * Pure side-effect invariant (`workspace_ask_wakes_any` in `bend/features.bend`):
- * asking the lead member across the workspace or clicking a suggested navigation route NEVER wakes
- * or starts any conversation, automation, or project task.
+ * Normalizes a scheduled conversation tagged as `'chat'` into `'automation'` so the UI badge and
+ * destination classification remain accurate (`normalize_workspace_route_kind` in `bend/features.bend`).
  */
-export function workspaceAskWakesAny(_kind: WorkspaceAskRouteKind, _userClickedRoute: boolean): boolean {
-  return false;
+export function normalizeWorkspaceRouteKind(kind: WorkspaceAskRouteKind, hasSchedule: boolean): WorkspaceAskRouteKind {
+  return kind === 'chat' && hasSchedule ? 'automation' : kind;
+}
+
+export type WorkspaceRouteEffect = 'gone' | 'navigate' | 'open-modal';
+
+/**
+ * Pure client route-resolution decision (`workspace_ask_route_effect` in `bend/features.bend`):
+ * maps a validated route kind + live target availability + modal-action flag to the exact UI effect.
+ */
+export function workspaceAskRouteEffect(kind: WorkspaceAskRouteKind, allowed: boolean, isModalAction: boolean): WorkspaceRouteEffect {
+  if (!allowed) return 'gone';
+  if (kind === 'action' && isModalAction) return 'open-modal';
+  return 'navigate';
 }
 
 /**
- * Pure file-isolation invariant (`workspace_ask_uses_host_files` in `bend/features.bend`):
- * workspace-wide Ask-the-Lead runs strictly on the server-assembled, secret-redacted metadata snapshot
- * with zero host working directories or file-read tools attached.
+ * Pure wake-safety projection (`workspace_route_effect_wakes` in `bend/features.bend`):
+ * every possible route effect is strictly read-only UI navigation/modal display and never wakes any chat/task.
  */
-export function workspaceAskUsesHostFiles(): boolean {
-  return false;
+export function workspaceRouteEffectWakes(effect: WorkspaceRouteEffect): boolean {
+  switch (effect) {
+    case 'gone':
+    case 'navigate':
+    case 'open-modal':
+      return false;
+  }
 }
 
-/** Pure permission invariant (`workspace_ask_permission` in `bend/features.bend`): always read-only. */
-export function workspaceAskPermission(): PermissionLevel {
-  return 'read-only';
+export interface WorkspaceAskRunPolicy {
+  permission: Permission;
+  attachesHostFiles: boolean;
+  freshState: boolean;
+  dataOnly: boolean;
+  toolless: boolean;
+}
+
+/**
+ * Pure draft-runner isolation policy (`workspace_ask_run_policy` in `bend/features.bend`):
+ * for global workspace Q&A (`isWorkspaceAsk: true`), host folders and project groups are always
+ * stripped regardless of caller inputs, permission is always `read-only`, `freshState` and `dataOnly`
+ * are always `true`, and `toolless` is enabled whenever the lead CLI supports toolless sub-model runs.
+ */
+export function workspaceAskRunPolicy(req: {
+  isWorkspaceAsk: boolean;
+  hasCwds: boolean;
+  hasProject: boolean;
+  isSubModelCli: boolean;
+}): WorkspaceAskRunPolicy {
+  if (req.isWorkspaceAsk) {
+    return {
+      permission: 'read-only',
+      attachesHostFiles: false,
+      freshState: true,
+      dataOnly: true,
+      toolless: req.isSubModelCli,
+    };
+  }
+  return {
+    permission: 'read-only',
+    attachesHostFiles: req.hasCwds || req.hasProject,
+    freshState: true,
+    dataOnly: false,
+    toolless: false,
+  };
 }
