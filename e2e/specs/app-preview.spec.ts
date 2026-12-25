@@ -995,16 +995,51 @@ test.describe('container previews', () => {
     await expect(panel.getByText('Reconnecting')).toHaveCount(0);
   });
 
-  test('a folder with no way to run it offers to ask the agent for a Dockerfile', async ({ page, relay }) => {
+  test('Preview this folder appears only for eligible folders, and an unrunnable package.json still offers to ask for a Dockerfile', async ({
+    page,
+    relay,
+  }) => {
+    // Folders without index.html, package.json, Dockerfile, or compose file hide "Preview this folder".
+    mkdirSync(join(relay.workDir, 'go-only'));
+    writeFileSync(join(relay.workDir, 'go-only', 'main.go'), 'package main\nfunc main() {}\n');
+    mkdirSync(join(relay.workDir, 'other-html'));
+    writeFileSync(join(relay.workDir, 'other-html', 'about.html'), '<!doctype html><title>About</title><h1>About page</h1>');
+    mkdirSync(join(relay.workDir, 'dir-named', 'Dockerfile'), { recursive: true });
+    // A folder with a bare package.json (no start/build script) shows the button and still offers Ask for a Dockerfile.
     mkdirSync(join(relay.workDir, 'tool'));
     writeFileSync(join(relay.workDir, 'tool', 'main.go'), 'package main\nfunc main() {}\n');
+    writeFileSync(join(relay.workDir, 'tool', 'package.json'), JSON.stringify({ name: 'tool' }));
+
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Files');
     const files = page.getByRole('dialog', { name: 'Files' });
+    const previewFolderBtn = files.getByRole('button', { name: 'Preview this folder' });
+    // Root folder has only subdirectories and README.md: no Preview this folder button.
+    await expect(previewFolderBtn).toHaveCount(0);
+
+    for (const ineligible of ['go-only', 'dir-named']) {
+      await files.getByRole('button', { name: ineligible, exact: true }).click();
+      await expect(files.locator('.file-crumbs')).toContainText(ineligible);
+      await expect(previewFolderBtn).toHaveCount(0);
+      await files.getByRole('button', { name: 'Up one level' }).click();
+    }
+
+    // A folder with only a non-index HTML file hides "Preview this folder", while the HTML file itself still offers Preview app.
+    await files.getByRole('button', { name: 'other-html', exact: true }).click();
+    await expect(previewFolderBtn).toHaveCount(0);
+    await files.getByRole('button', { name: 'about.html', exact: true }).click();
+    await expect(files.getByRole('button', { name: 'Preview app', exact: true })).toBeVisible();
+    await files.getByRole('button', { name: 'Up one level' }).click();
+
+    // Entering `tool` (which has package.json) shows "Preview this folder" even when the filter hides package.json, and still triggers the Dockerfile helper when unrunnable.
     await files.getByRole('button', { name: 'tool', exact: true }).click();
-    await files.getByRole('button', { name: 'Preview this folder' }).click();
+    await expect(previewFolderBtn).toBeVisible();
+    await files.getByRole('searchbox', { name: 'Filter this folder' }).fill('zzznomatch');
+    await expect(previewFolderBtn).toBeVisible();
+    await files.getByRole('searchbox', { name: 'Filter this folder' }).fill('');
+    await previewFolderBtn.click();
     const panel = page.getByLabel('App preview', { exact: true });
-    await expect(panel.getByRole('alert')).toContainText('Dockerfile');
+    await expect(panel.getByRole('alert')).toContainText('package.json');
     await panel.getByRole('button', { name: 'Ask the member for a Dockerfile' }).click();
     await expect(composer(page)).toHaveValue(/^Please add a Dockerfile to .*tool \(and a compose\.yaml/);
     // Once it has a way to run (here a page of its own), Retry in the same panel starts it.
@@ -1335,9 +1370,10 @@ test('App Preview toolbar keeps all four buttons on one aligned row across deskt
 
 test('project board Files previews static HTML directly in App preview without chat-only controls', async ({ page, relay }) => {
   const projectDir = join(relay.workDir, 'board-site');
-  mkdirSync(projectDir, { recursive: true });
+  mkdirSync(join(projectDir, 'notes'), { recursive: true });
   writeFileSync(join(projectDir, 'index.html'), '<!doctype html><title>Board Demo</title><h1>Hello from Project Board</h1>');
   writeFileSync(join(projectDir, 'metrics.csv'), 'metric,value\nlatency_ms,42\n');
+  writeFileSync(join(projectDir, 'notes', 'readme.txt'), 'Just plain notes.\n');
 
   const group = await relay.api<{ id: string }>('/api/groups', { method: 'POST', body: { name: 'Board Site' } });
   await relay.api(`/api/groups/${group.id}/task`, {
@@ -1351,6 +1387,13 @@ test('project board Files previews static HTML directly in App preview without c
   // Open Files on the project board and verify CSV table preview and HTML direct preview.
   await page.getByRole('button', { name: 'Files of “Board Site”' }).click();
   const files = page.getByRole('dialog', { name: 'Files' });
+  await expect(files.getByRole('button', { name: 'Preview this folder' })).toBeVisible();
+  // Subfolder without index.html/package.json/Dockerfile/compose hides "Preview this folder" and leaves no empty actions row.
+  await files.getByRole('button', { name: 'notes', exact: true }).click();
+  await expect(files.locator('.file-crumbs')).toContainText('notes');
+  await expect(files.getByRole('button', { name: 'Preview this folder' })).toHaveCount(0);
+  await expect(files.locator('.file-actions')).toHaveCount(0);
+  await files.getByRole('button', { name: 'Up one level' }).click();
   await expect(files.getByRole('button', { name: 'Preview this folder' })).toBeVisible();
   await files.locator('.file-list').getByTitle('metrics.csv', { exact: true }).click();
   await expect(files.locator('.table-preview tbody')).toContainText('latency_ms');

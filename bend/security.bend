@@ -302,6 +302,43 @@ def preview_shows_problems_bar(has_chat: Bool, has_problems: Bool, has_issues: B
 def preview_shows_edit_tab(has_chat: Bool, has_folder: Bool) -> Bool:
   Bool.and(has_chat, has_folder)
 
+# Eligible folder-preview entry kinds (`FOLDER_PREVIEW_ENTRIES` in `src/shared/types.ts`,
+# `hasPreviewableFolderEntry()` in `src/server/previewTarget.ts`, `hasFolderPreviewEntry()` in `src/web/appPreview.ts`).
+type FolderPreviewEntry is Data:
+  EntryCompose{}
+  EntryDockerfile{}
+  EntryPackageJson{}
+  EntryIndexHtml{}
+  EntryOtherHtml{}
+  EntryOther{}
+
+# Whether a directory entry qualifies the folder for "Preview this folder":
+# ONLY a safe, non-symlink regular file matching `index.html`, `package.json`, `Dockerfile`, or a compose file.
+# Other HTML files (e.g. `about.html`) are previewed per-file, never as a folder; directories, symlinks,
+# and unsafe/private paths never qualify.
+def folder_entry_qualifies(
+  entry: FolderPreviewEntry,
+  is_file: Bool,
+  is_symlink: Bool,
+  path_safe: Bool
+) -> Bool:
+  match entry is_file is_symlink path_safe:
+    case EntryCompose{} True{} False{} True{}:
+      True{}
+    case EntryDockerfile{} True{} False{} True{}:
+      True{}
+    case EntryPackageJson{} True{} False{} True{}:
+      True{}
+    case EntryIndexHtml{} True{} False{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Whether Files shows the "Preview this folder" button (`previewShowsFolderButton()` in `src/web/appPreview.ts`):
+# ONLY when preview is available AND the folder holds an eligible preview entry.
+def preview_shows_folder_button(has_preview: Bool, folder_previewable: Bool) -> Bool:
+  Bool.and(has_preview, folder_previewable)
+
 # Agent-generated media admission gate (`generatedMediaAllowed()` in `src/server/generatedMedia.ts`),
 # covering raster images, audio, and video.
 # Inline media requires count cap, per-kind size cap, valid magic bytes, allowed MIME (never SVG/HTML/

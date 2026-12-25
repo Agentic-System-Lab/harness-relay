@@ -9,7 +9,7 @@ import {
   type FileListing,
   type FilePreview,
 } from '../../shared/types';
-import { filePreviewTarget, type PreviewSelection } from '../appPreview';
+import { filePreviewTarget, hasFolderPreviewEntry, previewShowsFolderButton, type PreviewSelection } from '../appPreview';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { SHOW_LOADING_MS, STILL_WORKING_MS } from '../dialogs';
@@ -238,6 +238,8 @@ export function FileBrowser({
       }),
   });
   const writable = !loading && Boolean(listing.writable);
+  const folderPreviewable = !loading && !listError && (listing.previewable ?? hasFolderPreviewEntry(listing.entries));
+  const showFolderPreview = previewShowsFolderButton(Boolean(onPreview), folderPreviewable);
   // Who of the team changed each file here last, from the replies' own record of their turns.
   const shownRoot = roots.find((r) => r.id === root);
   const touches = useMemo(
@@ -394,9 +396,9 @@ export function FileBrowser({
                 <DownloadIcon size={15} />
               </button>
             </div>
-            {!loading && !listError && (
+            {!loading && !listError && (showFolderPreview || writable) && (
               <div className="file-actions">
-                {onPreview && (
+                {showFolderPreview && (
                   <button
                     className="ghost small-button folder-preview-button"
                     title={t.appPreview.openFolder}
