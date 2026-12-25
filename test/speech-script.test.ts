@@ -113,21 +113,25 @@ describe('speechScript — chunking, language detection, and speaker mapping', (
     expect(chunks.join('')).toContain('最後一句。');
   });
 
-  it('supports progressive chunk sizing and language-aware limits for local vs browser modes', () => {
+  it('supports progressive chunk ramp sizing and language-aware limits for local vs browser modes', () => {
     const zhLong =
-      '第一句是簡短開場白。第二句說明今天進度與測試結果，第三句補充風險評估與下一步計畫，第四句整理團隊待決事項與發佈時間表。第五句結尾。';
+      '這是由 Claude Code 扮演的角色，架構師。\n\n第一句說明今天進度與測試結果，第二句補充風險評估與下一步計畫，第三句整理團隊待決事項與發佈時間表，第四句補充效能指標與後續追蹤重點。第五句結尾。';
     const localLimits = ttsChunkLimits('local', zhLong, 'zh-TW');
-    expect(localLimits).toEqual({ maxChars: 120, firstMaxChars: 36 });
-    const chunks = splitIntoSpeechChunks(zhLong, localLimits.maxChars, localLimits.firstMaxChars);
-    expect(chunks.length).toBeGreaterThanOrEqual(2);
-    expect(chunks[0]!.length).toBeLessThanOrEqual(36);
-    for (let i = 1; i < chunks.length; i++) {
-      expect(chunks[i]!.length).toBeLessThanOrEqual(120);
+    expect(localLimits).toEqual({ maxChars: 72, firstMaxChars: 42, ramp: [42, 26, 36, 50, 72] });
+    const chunks = splitIntoSpeechChunks(zhLong, localLimits.maxChars, localLimits.firstMaxChars, localLimits.ramp);
+    expect(chunks.length).toBeGreaterThanOrEqual(4);
+    expect(chunks[0]!.length).toBeLessThanOrEqual(42);
+    // Chunk 1 stays compact (<=26 chars) so it finishes synthesizing before the short speaker intro finishes playing.
+    expect(chunks[1]!.length).toBeLessThanOrEqual(26);
+    expect(chunks[2]!.length).toBeLessThanOrEqual(36);
+    for (let i = 3; i < chunks.length; i++) {
+      expect(chunks[i]!.length).toBeLessThanOrEqual(72);
     }
-    expect(ttsChunkLimits('browser', zhLong, 'zh-TW')).toEqual({ maxChars: 240, firstMaxChars: 240 });
+    expect(ttsChunkLimits('browser', zhLong, 'zh-TW')).toEqual({ maxChars: 240, firstMaxChars: 240, ramp: [240] });
     expect(ttsChunkLimits('local', 'This is an English paragraph for local synthesis.', 'en')).toEqual({
-      maxChars: 220,
-      firstMaxChars: 80,
+      maxChars: 180,
+      firstMaxChars: 96,
+      ramp: [96, 68, 96, 136, 180],
     });
   });
 

@@ -257,8 +257,8 @@ export class TtsPlayer {
   }
 
   private chunkForCurrentMode(text: string, lang: Lang): string[] {
-    const { maxChars, firstMaxChars } = ttsChunkLimits(this.prefs.mode, text, lang);
-    return splitIntoSpeechChunks(text, maxChars, firstMaxChars);
+    const { maxChars, firstMaxChars, ramp } = ttsChunkLimits(this.prefs.mode, text, lang);
+    return splitIntoSpeechChunks(text, maxChars, firstMaxChars, ramp);
   }
 
   /** Plays a single chat message (clicking again while active stops it unless `forceRestart` is set). */
@@ -731,31 +731,39 @@ export class TtsPlayer {
     const existing = this.prefetch.get(fetchKey);
     this.prefetch.delete(fetchKey);
 
-    const scheduleNextPrefetch = () => {
-      const nextChunk = item.chunks[this.chunkIndex + 1];
-      if (!nextChunk || this.runToken !== token || controller.signal.aborted) return;
-      const nextKey = `${item.id}:${this.chunkIndex + 1}:${voiceSig}:${requestedRate}`;
-      if (this.prefetch.has(nextKey)) return;
+    const prefetchOne = (targetItem: TtsQueueItem, idx: number) => {
+      const chunkText = targetItem.chunks[idx];
+      if (!chunkText || this.runToken !== token || controller.signal.aborted) return;
+      const key = `${targetItem.id}:${idx}:${voiceSig}:${requestedRate}`;
+      if (this.prefetch.has(key)) return;
       if (!this.prefetchAbort || this.prefetchAbort.signal.aborted) {
         this.prefetchAbort = new AbortController();
       }
       const nextPromise = api
         .speakTts(
           {
-            text: nextChunk,
-            speakerKey: item.speakerKey,
-            roster,
+            text: chunkText,
+            speakerKey: targetItem.speakerKey,
+            roster: targetItem.roster.slice(0, 32),
             rate: requestedRate,
-            lang: detectTextLang(nextChunk, item.lang),
+            lang: detectTextLang(chunkText, targetItem.lang),
           },
           this.prefetchAbort.signal,
         )
         .catch((err) => {
-          this.prefetch.delete(nextKey);
+          this.prefetch.delete(key);
           throw err;
         });
       nextPromise.catch(() => undefined);
-      this.prefetch.set(nextKey, nextPromise);
+      this.prefetch.set(key, nextPromise);
+    };
+
+    const scheduleNextPrefetch = () => {
+      if (item.chunks[this.chunkIndex + 1]) {
+        prefetchOne(item, this.chunkIndex + 1);
+      } else if (this.queue[0] && this.queue[0].hasSpeakerIntro) {
+        prefetchOne(this.queue[0], 0);
+      }
     };
 
     const curPromise = existing

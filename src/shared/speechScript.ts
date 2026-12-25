@@ -893,17 +893,25 @@ export function normalizeForKokoro(text: string, lang: Lang): string {
     .join('\n');
 }
 
+export interface TtsChunkBudget {
+  maxChars: number;
+  firstMaxChars: number;
+  /** Progressive per-chunk character ceilings `[chunk0, chunk1, chunk2, ...]` before settling at `maxChars`. */
+  ramp: readonly number[];
+}
+
 /**
- * Computes universal progressive chunk character budgets by engine mode and text script.
- * Server-backed modes (`local` / `cloud`) start with an ultra-short first chunk (~6-8s CJK / ~5-8s English)
- * so audio begins quickly while the next chunk prefetches, and keep subsequent CJK chunks bounded (~24-28s)
- * because each CJK character carries ~2.5x more spoken duration than a Latin character.
+ * Computes progressive chunk character budgets by engine mode and text script.
+ * Server-backed neural modes (`local` / `cloud`) use a smooth ramp (`[42, 26, 36, 50, 72]` CJK,
+ * `[96, 68, 96, 136, 180]` Latin) calibrated for autoregressive GPU TTS (RTF ~0.6–0.75 on Qwen3-TTS 0.6B):
+ * even when chunk 0 is just a ~26-char speaker intro (~4.5s audio), chunk 1 (≤26 chars, ~3.1s synth) finishes
+ * before the intro ends, and each subsequent chunk builds a larger playback buffer cushion for zero inter-chunk gaps.
  */
-export function ttsChunkLimits(mode: TtsEngineMode, text: string, lang: Lang): { maxChars: number; firstMaxChars: number } {
-  if (mode === 'browser') return { maxChars: 240, firstMaxChars: 240 };
+export function ttsChunkLimits(mode: TtsEngineMode, text: string, lang: Lang): TtsChunkBudget {
+  if (mode === 'browser') return { maxChars: 240, firstMaxChars: 240, ramp: [240] };
   const effective = detectTextLang(text, lang);
-  if (effective === 'zh-TW') return { maxChars: 120, firstMaxChars: 36 };
-  return { maxChars: 220, firstMaxChars: 80 };
+  if (effective === 'zh-TW') return { maxChars: 72, firstMaxChars: 42, ramp: [42, 26, 36, 50, 72] };
+  return { maxChars: 180, firstMaxChars: 96, ramp: [96, 68, 96, 136, 180] };
 }
 
 function splitLongSegment(segment: string, cap: number): string[] {
@@ -929,9 +937,10 @@ function splitLongSegment(segment: string, cap: number): string[] {
 
 /**
  * Splits prose into natural chunks up to `maxChars` (with an optional tighter `firstMaxChars` budget
- * for chunk 0 so speech begins immediately while chunk 1 prefetches).
+ * or a progressive `ramp` array `[chunk0, chunk1, ...]` so speech begins quickly and never stalls
+ * after a short speaker intro).
  */
-export function splitIntoSpeechChunks(text: string, maxChars = 120, firstMaxChars = maxChars): string[] {
+export function splitIntoSpeechChunks(text: string, maxChars = 120, firstMaxChars = maxChars, ramp?: readonly number[]): string[] {
   const limit = Math.max(24, Math.min(maxChars, TTS_MAX_CHARS));
   const firstLimit = Math.max(24, Math.min(firstMaxChars, limit));
   const clean = text.trim();
@@ -951,33 +960,46 @@ export function splitIntoSpeechChunks(text: string, maxChars = 120, firstMaxChar
   }
   const chunks: string[] = [];
   let buf = '';
-  const activeLimit = () => (chunks.length === 0 ? firstLimit : limit);
+  const activeLimit = (): number => {
+    if (ramp && ramp.length > 0) {
+      const raw = ramp[Math.min(chunks.length, ramp.length - 1)]!;
+      return Math.max(24, Math.min(raw, TTS_MAX_CHARS));
+    }
+    return chunks.length === 0 ? firstLimit : limit;
+  };
+  const appendPiece = (piece: string): void => {
+    const curLimit = activeLimit();
+    if (!buf) {
+      if (piece.length <= curLimit) {
+        buf = piece;
+      } else {
+        for (const sub of splitLongSegment(piece, curLimit)) {
+          appendPiece(sub);
+        }
+      }
+      return;
+    }
+    if (buf.length + piece.length + 1 <= curLimit) {
+      buf = `${buf} ${piece}`;
+      return;
+    }
+    chunks.push(buf);
+    buf = '';
+    const nextLimit = activeLimit();
+    if (piece.length <= nextLimit) {
+      buf = piece;
+    } else {
+      for (const sub of splitLongSegment(piece, nextLimit)) {
+        appendPiece(sub);
+      }
+    }
+  };
 
   for (const raw of rawSentences) {
     const cap = activeLimit();
     const pieces = raw.length <= cap ? [raw] : splitLongSegment(raw, cap);
     for (const s of pieces) {
-      const curLimit = activeLimit();
-      if (!buf) {
-        if (s.length <= curLimit) {
-          buf = s;
-        } else {
-          const sub = splitLongSegment(s, curLimit);
-          for (const part of sub) {
-            if (!buf) buf = part;
-            else if (buf.length + part.length + 1 <= activeLimit()) buf = `${buf} ${part}`;
-            else {
-              chunks.push(buf);
-              buf = part;
-            }
-          }
-        }
-      } else if (buf.length + s.length + 1 <= curLimit) {
-        buf = `${buf} ${s}`;
-      } else {
-        chunks.push(buf);
-        buf = s;
-      }
+      appendPiece(s);
     }
   }
   if (buf) chunks.push(buf);

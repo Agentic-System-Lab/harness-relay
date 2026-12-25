@@ -327,9 +327,10 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     await vi.waitFor(() => expect(speakCalls.length).toBe(2));
     audios[0]!.onended?.();
 
-    // Chunk 2 must transparently fall back to a fresh /api/tts/speak request and revoke chunk 1's URL.
+    // Chunk 2 must transparently fall back to a fresh /api/tts/speak request (and prefetch chunk 3 if present) and revoke chunk 1's URL.
     await vi.waitFor(() => expect(audios.length).toBe(2));
-    expect(speakCalls.length).toBe(3);
+    expect(speakCalls.length).toBeGreaterThanOrEqual(3);
+    expect(speakCalls[2]!.text).toBe(speakCalls[1]!.text);
     expect(revokedUrls).toContain(createdUrls[0]);
     expect(player.getSnapshot().state).toBe('playing');
 
