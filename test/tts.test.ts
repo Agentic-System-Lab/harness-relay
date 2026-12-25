@@ -14,7 +14,7 @@ import type { SpawnOptions, SpawnResult } from '../src/server/process';
 import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
-import { TTS_LOCAL_MODEL_SPECS, TTS_SHERPA_BUILDS, TTS_SHERPA_CUDA_BUILDS, TtsService } from '../src/server/tts';
+import { hasLinuxCudaRuntimeLibs, TTS_LOCAL_MODEL_SPECS, TTS_SHERPA_BUILDS, TTS_SHERPA_CUDA_BUILDS, TtsService } from '../src/server/tts';
 import type { ChatMessage } from '../src/shared/types';
 
 function makeTempDir(prefix: string): string {
@@ -1223,5 +1223,47 @@ describe('TtsService & /api/tts routes', () => {
     // CPU fallback omits --provider=cuda (sherpa-onnx defaults to CPU).
     expect(cliProviders).toContain('');
     cudaCliTts.shutdown();
+
+    // 5. Linux/WSL2 CUDA runtime library detection: driver-only hosts (e.g., fresh WSL2 without CUDA Toolkit/cuDNN)
+    // stay on CPU with a clear localized problem message and refuse downloading the 396 MB CUDA build.
+    const ldOk12 = [
+      '\tlibcudart.so.12 (libc6,x86-64) => /usr/local/cuda/lib64/libcudart.so.12',
+      '\tlibcublas.so.12 (libc6,x86-64) => /usr/local/cuda/lib64/libcublas.so.12',
+      '\tlibcudnn.so.9 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libcudnn.so.9',
+    ].join('\n');
+    expect(hasLinuxCudaRuntimeLibs(12, { ldconfigOutput: ldOk12 })).toBe(true);
+    expect(hasLinuxCudaRuntimeLibs(13, { ldconfigOutput: ldOk12 })).toBe(false);
+    expect(hasLinuxCudaRuntimeLibs(12, { ldconfigOutput: '\tlibcudart.so.12 (libc6,x86-64) => /x\n' })).toBe(false);
+    expect(
+      hasLinuxCudaRuntimeLibs(12, {
+        ldconfigOutput: '',
+        extraDirs: ['/opt/cuda/lib64'],
+        checkFile: (p) =>
+          p === '/opt/cuda/lib64/libcudart.so.12' || p === '/opt/cuda/lib64/libcublas.so.12' || p === '/opt/cuda/lib64/libcudnn.so.9',
+      }),
+    ).toBe(true);
+
+    const wslNoLibsTts = new TtsService(settings, {
+      dir: join(root, 'tts-wsl-no-cuda-libs'),
+      platform: 'linux',
+      arch: 'x64',
+      hardware: {
+        platform: 'linux-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        recommendedBackend: 'sherpa-cpu',
+      },
+      hasCudaLibs: () => false,
+    });
+    wslNoLibsTts.update({ mode: 'local', localBackend: 'auto' });
+    const wslStatus = wslNoLibsTts.status();
+    expect(wslStatus.local.activeBackend).toBe('sherpa-cpu');
+    const cudaInfo = wslStatus.local.backends.find((b) => b.id === 'sherpa-cuda');
+    expect(cudaInfo?.supported).toBe(false);
+    expect(cudaInfo?.recommended).toBe(false);
+    expect(cudaInfo?.problem).toMatch(/CUDA 12\.x.*cuDNN 9/i);
+    expect(() => wslNoLibsTts.install('kokoro-v1.1', 'sherpa-cuda')).toThrow(/CUDA 12\.x.*cuDNN 9/i);
+    wslNoLibsTts.shutdown();
   });
 });

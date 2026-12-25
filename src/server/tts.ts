@@ -155,6 +155,29 @@ export const TTS_SHERPA_BUILDS: Record<string, TtsSherpaBuild> = {
   },
 };
 
+/**
+ * Checks whether Linux/WSL2 user-space CUDA Runtime + cuBLAS + cuDNN 9 shared libraries required by
+ * `sherpa-onnx` v2.0.3 GPU builds are present via `ldconfig -p` output or library directories.
+ */
+export function hasLinuxCudaRuntimeLibs(
+  cudaMajor: 12 | 13,
+  opts: {
+    ldconfigOutput?: string;
+    extraDirs?: readonly string[];
+    checkFile?: (path: string) => boolean;
+  },
+): boolean {
+  const required = [`libcudart.so.${cudaMajor}`, `libcublas.so.${cudaMajor}`, 'libcudnn.so.9'];
+  const ld = opts.ldconfigOutput ?? '';
+  const dirs = opts.extraDirs ?? [];
+  const hasFile = opts.checkFile ?? fileExists;
+  return required.every((lib) => {
+    // Match exact library token in `ldconfig -p` output (e.g. "\tlibcudart.so.12 (libc6,x86-64) => ...")
+    if (ld.includes(`\t${lib} `) || ld.includes(` ${lib} `) || ld.startsWith(`${lib} `)) return true;
+    return dirs.some((dir) => hasFile(join(dir, lib)));
+  });
+}
+
 /** Pinned official `sherpa-onnx` v2.0.3 Linux x64 NVIDIA CUDA GPU shared archives. */
 export const TTS_SHERPA_CUDA_BUILDS: Record<12 | 13, TtsSherpaBuild> = {
   12: {
@@ -265,6 +288,8 @@ export interface TtsHost {
   uvBin?: string | null;
   /** Override detected platform/GPU hardware info (primarily for deterministic offline tests). */
   hardware?: TtsHardwareInfo;
+  /** Override Linux/WSL2 user-space CUDA/cuDNN library probe (primarily for deterministic offline tests). */
+  hasCudaLibs?: (cudaMajor: 12 | 13) => boolean;
   /** Override resident worker idle timeout in milliseconds (primarily for tests). */
   workerIdleMs?: number;
   /** Override per-chunk synthesis timeout in milliseconds (primarily for tests). */
@@ -414,6 +439,7 @@ export class TtsService {
   private readonly brokenWorkers = new Set<string>();
   private localQueue: Promise<void> = Promise.resolve();
   private cachedHardware?: TtsHardwareInfo;
+  private cachedCudaLibs = new Map<12 | 13, boolean>();
 
   constructor(
     private readonly settings: SettingsStore,
@@ -505,12 +531,13 @@ export class TtsService {
         }
       }
       if (hasNvidia && cudaMajor) {
+        const libsReady = this.hasLinuxCudaLibs(cudaMajor);
         info = {
           platform: key,
           gpu: 'cuda',
           gpuLabel: `NVIDIA CUDA (${cudaMajor}.x)`,
           cudaMajor,
-          recommendedBackend: 'sherpa-cuda',
+          recommendedBackend: libsReady ? 'sherpa-cuda' : 'sherpa-cpu',
         };
       } else if (existsSync('/dev/kfd')) {
         info = { platform: key, gpu: 'rocm', gpuLabel: 'AMD ROCm (CPU TTS)', recommendedBackend: 'sherpa-cpu' };
@@ -573,6 +600,31 @@ export class TtsService {
     };
   }
 
+  private hasLinuxCudaLibs(cudaMajor: 12 | 13): boolean {
+    if (this.host.hasCudaLibs) return this.host.hasCudaLibs(cudaMajor);
+    const cached = this.cachedCudaLibs.get(cudaMajor);
+    if (cached !== undefined) return cached;
+    if (this.host.platform !== 'linux' || this.host.platform !== process.platform || this.host.arch !== 'x64') {
+      this.cachedCudaLibs.set(cudaMajor, false);
+      return false;
+    }
+    let ldconfigOutput = '';
+    const ldconfigBin = findOnPath('ldconfig', this.host.env, 'linux', ['/sbin', '/usr/sbin']);
+    if (ldconfigBin) {
+      try {
+        const r = runSync(ldconfigBin, ['-p'], { timeoutMs: 2000, env: this.host.env });
+        if (r.status === 0 && r.stdout) ldconfigOutput = r.stdout;
+      } catch {
+        /* ldconfig unavailable */
+      }
+    }
+    const envDirs = (this.host.env.LD_LIBRARY_PATH ?? '').split(':').filter(Boolean);
+    const extraDirs = [...envDirs, '/usr/local/cuda/lib64', `/usr/local/cuda-${cudaMajor}/lib64`, '/usr/lib/x86_64-linux-gnu'];
+    const ok = hasLinuxCudaRuntimeLibs(cudaMajor, { ldconfigOutput, extraDirs });
+    this.cachedCudaLibs.set(cudaMajor, ok);
+    return ok;
+  }
+
   private cudaBuildForHost(): TtsSherpaBuild | undefined {
     const hw = this.hardwareInfo();
     if (this.host.platform !== 'linux' || this.host.arch !== 'x64' || hw.gpu !== 'cuda') return undefined;
@@ -580,9 +632,17 @@ export class TtsService {
   }
 
   private localCudaEngine(): TtsLocalEngineInfo {
+    const hw = this.hardwareInfo();
     const build = this.cudaBuildForHost();
     if (!build) return { installed: false, supported: false };
-    const base: TtsLocalEngineInfo = { installed: false, supported: true, downloadSize: build.size };
+    const major: 12 | 13 = hw.cudaMajor === 13 ? 13 : 12;
+    const hasLibs = this.hasLinuxCudaLibs(major);
+    const base: TtsLocalEngineInfo = {
+      installed: false,
+      supported: hasLibs,
+      downloadSize: build.size,
+      ...(!hasLibs ? { problem: t().ttsCudaLibsMissing(major) } : {}),
+    };
     for (const candidate of [build, TTS_SHERPA_CUDA_BUILDS[12], TTS_SHERPA_CUDA_BUILDS[13]]) {
       const relayBin = join(this.cudaEngineDir, candidate.bin);
       if (fileExists(relayBin)) {
@@ -643,7 +703,8 @@ export class TtsService {
     return ttsSelectLocalBackend({
       pref: this.settings.tts.localBackend,
       isAppleSilicon: this.host.platform === 'darwin' && this.host.arch === 'arm64',
-      hasLinuxCuda: hw.gpu === 'cuda' && this.host.platform === 'linux' && this.host.arch === 'x64',
+      hasLinuxCuda:
+        hw.gpu === 'cuda' && this.host.platform === 'linux' && this.host.arch === 'x64' && (cudaEngine.installed || cudaEngine.supported),
       mlxInstalled: this.hasMlxInstalled(),
       cudaInstalled: cudaEngine.installed && hasModel,
       cpuInstalled: cpuEngine.installed && hasModel,
@@ -677,9 +738,10 @@ export class TtsService {
       out.push({
         id: 'sherpa-cuda',
         installed: cudaEngine.installed,
-        supported: cudaEngine.supported,
-        recommended: hw.recommendedBackend === 'sherpa-cuda',
+        supported: cudaEngine.installed || cudaEngine.supported,
+        recommended: hw.recommendedBackend === 'sherpa-cuda' && (cudaEngine.installed || cudaEngine.supported),
         ...(cudaEngine.downloadSize ? { downloadSize: cudaEngine.downloadSize } : {}),
+        ...(cudaEngine.problem && !cudaEngine.installed ? { problem: cudaEngine.problem } : {}),
       });
     }
     out.push({
@@ -1538,10 +1600,10 @@ export class TtsService {
     });
     if (gate === 'refuse-provided') throw new HttpError(409, t().ttsProvided);
     if (gate === 'refuse-busy') throw new HttpError(409, t().ttsBusy);
+    if (!isMlx && !engine.installed && engine.problem) throw new HttpError(400, engine.problem);
     if (gate === 'refuse-unsupported') {
       throw new HttpError(400, t().ttsUnsupportedPlatform(`${this.host.platform}-${this.host.arch}`));
     }
-    if (!isMlx && !engine.installed && engine.problem) throw new HttpError(400, engine.problem);
 
     const build = isMlx ? undefined : isCuda ? this.cudaBuildForHost() : TTS_SHERPA_BUILDS[`${this.host.platform}-${this.host.arch}`];
     const spec = TTS_LOCAL_MODEL_SPECS[model];
