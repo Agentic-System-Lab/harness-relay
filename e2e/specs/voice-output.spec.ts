@@ -116,10 +116,12 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await strip.getByRole('button', { name: 'Close' }).click();
     await expect(strip).toBeHidden();
 
-    // Toggle hands-free auto-read from the chat overflow menu (⋯)
+    // Toggle hands-free auto-read and live streaming speech from the chat overflow menu (⋯)
     await chooseChatAction(page, 'Auto-read new replies');
-    const ttsAfter = await relay.api<{ autoRead: boolean }>('/api/tts');
+    await chooseChatAction(page, 'Live streaming speech');
+    const ttsAfter = await relay.api<{ autoRead: boolean; streamRead: boolean }>('/api/tts');
     expect(ttsAfter.autoRead).toBe(true);
+    expect(ttsAfter.streamRead).toBe(true);
   });
 
   test('plays FocusDigest round summary and Phase 3 spoken briefing', async ({ page, relay }) => {
@@ -322,6 +324,14 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await expect(rate1).toHaveCSS('background-color', bgUnselected);
     await page.reload();
     await expect(page.locator('#settings-tts').getByRole('radio', { name: '1.5×' })).toHaveAttribute('aria-checked', 'true');
+
+    // Settings exposes Live streaming speech toggle and persists it cleanly
+    const streamCheck = card.getByRole('checkbox', { name: /while streaming/i });
+    await expect(streamCheck).toBeVisible();
+    await streamCheck.click();
+    await expect(streamCheck).toBeChecked();
+    await page.reload();
+    await expect(page.locator('#settings-tts').getByRole('checkbox', { name: /while streaming/i })).toBeChecked();
 
     // Settings search finds Voice output
     await page.locator('.settings-search input').fill('voice output');

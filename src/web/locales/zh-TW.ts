@@ -3404,6 +3404,8 @@ export const zhTW = {
     autoReadMenu: '自動朗讀新回覆',
     autoReadOn: '已開啟自動朗讀新回覆',
     autoReadOff: '自動朗讀新回覆',
+    streamReadOn: '已開啟串流即時朗讀',
+    streamReadOff: '串流即時朗讀',
     strip: {
       label: '語音朗讀播放器',
       loading: '合成語音中…',
@@ -3446,6 +3448,8 @@ export const zhTW = {
     rateLabel: '預設語速',
     autoReadLabel: '免看螢幕模式',
     autoReadCheck: '成員回覆完成時自動朗讀（錄音或會議筆記進行時自動暫停）',
+    streamReadLabel: '串流即時朗讀',
+    streamReadCheck: '成員正在串流回覆時即逐句朗讀，不等全部完成（同時支援重點優先與完整回覆；錄音或會議筆記進行時自動暫停）',
     distinctVoicesLabel: '多成員聲線',
     distinctVoicesCheck: '為不同成員自動指派不同音色，方便聽出是誰在說話',
     speakerCueLabel: '換成員提示音',

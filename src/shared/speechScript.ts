@@ -81,6 +81,11 @@ export function ttsMayAutoPlay(o: {
   return o.autoRead && o.fromAgent && o.finished && o.notPassOnly && o.hasText && !o.captureActive;
 }
 
+/** Companion gate for live streaming speech while an agent message is still streaming. */
+export function ttsMayStreamPlay(o: { streamRead: boolean; fromAgent: boolean; hasText: boolean; captureActive: boolean }): boolean {
+  return o.streamRead && o.fromAgent && o.hasText && !o.captureActive;
+}
+
 export type PlaybackOnCapture = 'pause' | 'noop';
 
 /** Mirrors `tts_playback_on_capture` in `bend/voice_output.bend`. */
@@ -1404,6 +1409,234 @@ export function extractMessageSpeech(
   }
 
   return utterances;
+}
+
+/** Incremental cursor tracking how much of a streaming message has already been emitted to TTS. */
+export interface StreamSpeechCursor {
+  textOffsets: Record<number, number>;
+  emittedParts: Set<number>;
+  flushed: boolean;
+}
+
+export function createStreamSpeechCursor(): StreamSpeechCursor {
+  return { textOffsets: {}, emittedParts: new Set(), flushed: false };
+}
+
+const STREAM_CLOSERS = new Set(['」', '』', '”', '’', '）', ')', '》', '】', '"', "'"]);
+const STREAM_CJK_ENDS = new Set(['。', '！', '？', '；']);
+const STREAM_CJK_SOFT = new Set(['，', '、', '：']);
+
+function fencePrefix(trimmed: string): { ch: '`' | '~'; len: number } | undefined {
+  const first = trimmed[0];
+  if (first !== '`' && first !== '~') return undefined;
+  let len = 0;
+  while (len < trimmed.length && trimmed[len] === first) len++;
+  return len >= 3 ? { ch: first, len } : undefined;
+}
+
+function isTableLikeLine(trimmed: string): boolean {
+  return trimmed.startsWith('|') || (trimmed.endsWith('|') && trimmed.includes('|'));
+}
+
+function isListPrefix(line: string, dotOffsetInLine: number): boolean {
+  const before = line.slice(0, dotOffsetInLine).trimStart();
+  return /^\d+$/.test(before);
+}
+
+/**
+ * Extracts newly completed, speakable sentence(s) from a streaming Markdown text buffer without
+ * splitting inside unclosed fenced code blocks, Markdown tables, decimals, or partial `[PASS]` tokens.
+ * Linear-time scan from `prevOffset` (invariant: `prevOffset` is always outside any fenced block).
+ */
+export function extractStreamingTextDelta(
+  rawText: string,
+  prevOffset: number,
+  opts: { lang: Lang; flush?: boolean },
+): { text: string; nextOffset: number } {
+  const start = Math.max(0, Math.min(prevOffset, rawText.length));
+  if (start >= rawText.length) return { text: '', nextOffset: start };
+
+  if (opts.flush) {
+    if (start === 0 && isPassOnlyText(rawText)) return { text: '', nextOffset: rawText.length };
+    const spoken = markdownToSpoken(rawText.slice(start), opts.lang);
+    return { text: spoken, nextOffset: rawText.length };
+  }
+
+  // Hold back while the start of the message could still turn out to be `[PASS]`.
+  if (start === 0) {
+    const lead = rawText.trimStart();
+    if (lead.length > 0 && lead.length <= 6 && '[PASS]'.startsWith(lead.toUpperCase())) {
+      return { text: '', nextOffset: 0 };
+    }
+  }
+
+  const slice = rawText.slice(start);
+  const effectiveLang = detectTextLang(slice, opts.lang);
+  const minChars = effectiveLang === 'zh-TW' ? 8 : 20;
+  const softMax = effectiveLang === 'zh-TW' ? 52 : 120;
+
+  let fenceChar: '`' | '~' | '' = '';
+  let fenceLen = 0;
+  let inTable = false;
+  let lastSafeBoundary = 0;
+
+  let pos = 0;
+  while (pos < slice.length) {
+    const nl = slice.indexOf('\n', pos);
+    const hasNewline = nl !== -1;
+    const lineEnd = hasNewline ? nl : slice.length;
+    const afterLine = hasNewline ? nl + 1 : slice.length;
+    const line = slice.slice(pos, lineEnd);
+    const trimmed = line.trim();
+
+    if (fenceChar) {
+      if (hasNewline) {
+        const fp = fencePrefix(trimmed);
+        if (fp && fp.ch === fenceChar && fp.len >= fenceLen && trimmed.length === fp.len) {
+          fenceChar = '';
+          fenceLen = 0;
+          lastSafeBoundary = afterLine;
+        }
+      }
+      pos = afterLine;
+      continue;
+    }
+
+    const openFence = fencePrefix(line.trimStart());
+    if (openFence) {
+      if (inTable) {
+        inTable = false;
+        if (pos > lastSafeBoundary) lastSafeBoundary = pos;
+      }
+      fenceChar = openFence.ch;
+      fenceLen = openFence.len;
+      pos = afterLine;
+      continue;
+    }
+
+    if (isTableLikeLine(trimmed)) {
+      inTable = true;
+      pos = afterLine;
+      continue;
+    }
+    if (inTable) {
+      inTable = false;
+      if (pos > lastSafeBoundary) lastSafeBoundary = pos;
+    }
+
+    if (trimmed === '') {
+      if (hasNewline && pos > 0) lastSafeBoundary = afterLine;
+      pos = afterLine;
+      continue;
+    }
+
+    if (hasNewline && trimmed.startsWith('#')) {
+      lastSafeBoundary = afterLine;
+      pos = afterLine;
+      continue;
+    }
+
+    // Scan prose characters for safe sentence/clause endings.
+    for (let j = pos; j < lineEnd; j++) {
+      const ch = slice[j]!;
+      let isEnd = false;
+      if (STREAM_CJK_ENDS.has(ch)) {
+        isEnd = true;
+      } else if ((ch === '.' || ch === '!' || ch === '?') && j + 1 < slice.length && /\s/.test(slice[j + 1]!)) {
+        const prevCh = j > pos ? slice[j - 1]! : '';
+        const isDecimalOrList = ch === '.' && ((prevCh >= '0' && prevCh <= '9') || isListPrefix(line, j - pos));
+        if (!isDecimalOrList) isEnd = true;
+      } else if (j - lastSafeBoundary >= softMax) {
+        if (STREAM_CJK_SOFT.has(ch) || ((ch === ',' || ch === ';') && j + 1 < slice.length && slice[j + 1] === ' ')) {
+          isEnd = true;
+        }
+      }
+      if (isEnd) {
+        let endIdx = j + 1;
+        while (endIdx < lineEnd && STREAM_CLOSERS.has(slice[endIdx]!)) endIdx++;
+        if (endIdx - lastSafeBoundary >= minChars || STREAM_CJK_ENDS.has(ch)) {
+          const nonWs = slice.slice(lastSafeBoundary, endIdx).replace(/\s+/g, '').length;
+          if (nonWs >= (STREAM_CJK_ENDS.has(ch) ? 4 : minChars)) {
+            lastSafeBoundary = endIdx;
+          }
+        }
+        j = endIdx - 1;
+      }
+    }
+
+    pos = afterLine;
+  }
+
+  if (lastSafeBoundary <= 0) return { text: '', nextOffset: start };
+  const spoken = markdownToSpoken(slice.slice(0, lastSafeBoundary), opts.lang);
+  return { text: spoken, nextOffset: start + lastSafeBoundary };
+}
+
+/**
+ * Extracts newly ready spoken segments from a live streaming (or just-finished) agent message,
+ * respecting `focus` vs `full` speech depth via `ttsSegmentSpoken()` and never speaking secret cards
+ * or raw thinking traces. Mutates `cursor` in place so each sentence/part is emitted at most once.
+ */
+export function extractStreamingMessageDelta(
+  msg: SpeakableMessage,
+  cursor: StreamSpeechCursor,
+  opts: { lang: Lang; depth: TtsSpeechDepth; speakerName?: string; leadLabel?: string; finished?: boolean },
+): string[] {
+  const { lang, depth } = opts;
+  const finished = Boolean(opts.finished || msg.status === 'done' || msg.status === 'error');
+  const speakerName =
+    opts.speakerName ??
+    (msg.author.kind === 'agent'
+      ? msg.agentName || msg.author.agentId
+      : msg.author.kind === 'system'
+        ? opts.leadLabel || (lang === 'zh-TW' ? '首席成員' : 'Lead member')
+        : lang === 'zh-TW'
+          ? '你'
+          : 'You');
+  const out: string[] = [];
+
+  for (let i = 0; i < msg.parts.length; i++) {
+    const p = msg.parts[i]!;
+    if (p.type === 'text') {
+      const isActiveTail = i === msg.parts.length - 1 && !finished;
+      const prev = cursor.textOffsets[i] ?? 0;
+      const delta = extractStreamingTextDelta(p.text, prev, { lang, flush: !isActiveTail });
+      cursor.textOffsets[i] = delta.nextOffset;
+      if (delta.text) out.push(delta.text);
+    } else {
+      if (cursor.emittedParts.has(i)) continue;
+      // Wait for tool parts to complete before summarizing them in `full` mode.
+      if (p.type === 'tool' && p.status === 'running' && !finished) continue;
+      cursor.emittedParts.add(i);
+      const summary = summarizePartForSpeech(p, speakerName, lang);
+      if (!summary || !summary.text.trim()) continue;
+      if (!ttsSegmentSpoken(summary.layer, depth)) continue;
+      out.push(summary.text.trim());
+    }
+  }
+
+  if (finished && !cursor.flushed) {
+    cursor.flushed = true;
+    if (msg.review?.summary && ttsSegmentSpoken('know', depth)) {
+      const spoken = markdownToSpoken(msg.review.summary, lang);
+      if (spoken) out.push(spoken);
+    }
+    const changedFiles = msg.changes?.reduce((sum, c) => sum + c.files.length, 0) ?? 0;
+    if (changedFiles > 0 && ttsSegmentSpoken('know', depth)) {
+      out.push(
+        lang === 'zh-TW' ? `另外修改了 ${changedFiles} 個檔案。` : `Also modified ${changedFiles} file${changedFiles === 1 ? '' : 's'}.`,
+      );
+    }
+    if (msg.status === 'error' && msg.error) {
+      out.push(
+        lang === 'zh-TW'
+          ? `${speakerName} 回覆時發生錯誤：${scrubSecretsForSpeech(msg.error, lang)}`
+          : `${speakerName} encountered an error: ${scrubSecretsForSpeech(msg.error, lang)}`,
+      );
+    }
+  }
+
+  return out;
 }
 
 /** Whether a message is eligible for hands-free auto-read (checked against `ttsMayAutoPlay`). */

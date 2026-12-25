@@ -576,6 +576,10 @@ export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
     if (typeof u.autoRead !== 'boolean') bad(t().invalidField('autoRead'));
     out.autoRead = u.autoRead;
   }
+  if (u.streamRead !== undefined) {
+    if (typeof u.streamRead !== 'boolean') bad(t().invalidField('streamRead'));
+    out.streamRead = u.streamRead;
+  }
   if (u.rate !== undefined) {
     if (typeof u.rate !== 'number' || !Number.isFinite(u.rate) || u.rate < 0.5 || u.rate > 2) bad(t().invalidField('rate'));
     out.rate = Math.round(u.rate * 100) / 100;

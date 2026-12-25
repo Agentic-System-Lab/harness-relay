@@ -7,8 +7,11 @@ import {
   buildOralBriefingContext,
   buildRoundDigestScript,
   containsLikelySecret,
+  createStreamSpeechCursor,
   detectTextLang,
   extractMessageSpeech,
+  extractStreamingMessageDelta,
+  extractStreamingTextDelta,
   markdownToSpoken,
   messageHasSpeakableReply,
   scrubSecretsForSpeech,
@@ -24,6 +27,7 @@ import {
   ttsLocalExecRoute,
   ttsLocalFailureKind,
   ttsMayAutoPlay,
+  ttsMayStreamPlay,
   ttsPlaybackOnCapture,
   ttsSegmentSpoken,
   ttsSelectLocalBackend,
@@ -411,5 +415,85 @@ describe('speechScript — message layering & oral briefing context', () => {
 
     // Official kokoro-multi-lang-v1_1 English speakers are 0..2 (af_maple, af_sol, bf_vale).
     expect([...KOKORO_EN_SPEAKER_IDS]).toEqual([0, 1, 2]);
+  });
+
+  it('extracts incremental streaming sentences safely without splitting code fences, decimals, or [PASS] prefixes', () => {
+    expect(ttsMayStreamPlay({ streamRead: true, fromAgent: true, hasText: true, captureActive: false })).toBe(true);
+    expect(ttsMayStreamPlay({ streamRead: false, fromAgent: true, hasText: true, captureActive: false })).toBe(false);
+    expect(ttsMayStreamPlay({ streamRead: true, fromAgent: true, hasText: true, captureActive: true })).toBe(false);
+
+    // Holds back partial `[PASS]` prefix and stays empty on flush.
+    expect(extractStreamingTextDelta('[PA', 0, { lang: 'zh-TW' })).toEqual({ text: '', nextOffset: 0 });
+    expect(extractStreamingTextDelta('[PASS]', 0, { lang: 'zh-TW', flush: true })).toEqual({ text: '', nextOffset: 6 });
+
+    // Emits completed CJK sentence immediately while holding incomplete second sentence.
+    const d1 = extractStreamingTextDelta('我已經檢查完設定檔案。接著開始修改', 0, { lang: 'zh-TW' });
+    expect(d1.text).toBe('我已經檢查完設定檔案。');
+    expect(d1.nextOffset).toBe('我已經檢查完設定檔案。'.length);
+
+    // Holds back unclosed fenced code block until closing fence line arrives.
+    const withOpenFence = '我已經檢查完設定檔案。接著開始修改。\n```ts\nconst x = 1;\n';
+    const d2 = extractStreamingTextDelta(withOpenFence, d1.nextOffset, { lang: 'zh-TW' });
+    expect(d2.text).toBe('接著開始修改。');
+    expect(withOpenFence.slice(d2.nextOffset)).toContain('```ts');
+
+    const withClosedFence = `${withOpenFence}\`\`\`\n修改完成後測試全部通過。`;
+    const d3 = extractStreamingTextDelta(withClosedFence, d2.nextOffset, { lang: 'zh-TW' });
+    expect(d3.text).toContain('程式碼');
+    expect(d3.text).toContain('修改完成後測試全部通過。');
+    expect(d3.text).not.toContain('const x = 1');
+
+    // Does not split on English decimal numbers like v1.2 or 3.14.
+    const enPartial = 'Version 1.2 improved throughput by 3.14x in our test';
+    expect(extractStreamingTextDelta(enPartial, 0, { lang: 'en' })).toEqual({ text: '', nextOffset: 0 });
+    const enDone = `${enPartial} suite. Next sentence`;
+    const enDelta = extractStreamingTextDelta(enDone, 0, { lang: 'en' });
+    expect(enDelta.text).toBe('Version 1.2 improved throughput by 3.14x in our test suite.');
+
+    // Respects focus vs full depth during streaming message extraction (never speaks thinking or secret cards).
+    const focusCursor = createStreamSpeechCursor();
+    const fullCursor = createStreamSpeechCursor();
+    const streamingMsg: ChatMessage = {
+      id: 'm-stream',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Claude',
+      provider: 'claude',
+      createdAt: 1,
+      status: 'streaming',
+      parts: [
+        { type: 'thinking', text: 'Internal reasoning should never be spoken.' },
+        { type: 'text', text: '第一步已完成。正在檢查' },
+        { type: 'tool', id: 't1', name: 'read_file', status: 'done' },
+        {
+          type: 'handoff',
+          id: 'h1',
+          kind: 'secret',
+          name: 'API_KEY',
+          reason: 'Need key',
+          status: 'pending',
+        } as unknown as ChatMessage['parts'][number],
+      ],
+    };
+    const focusSegs = extractStreamingMessageDelta(streamingMsg, focusCursor, { lang: 'zh-TW', depth: 'focus' });
+    expect(focusSegs.join(' ')).toContain('第一步已完成。');
+    expect(focusSegs.join(' ')).not.toContain('Internal reasoning');
+    expect(focusSegs.join(' ')).not.toContain('API_KEY');
+    expect(focusSegs.join(' ')).not.toContain('read_file');
+
+    const fullSegs = extractStreamingMessageDelta(streamingMsg, fullCursor, { lang: 'zh-TW', depth: 'full' });
+    expect(fullSegs.join(' ')).toContain('第一步已完成。');
+    expect(fullSegs.join(' ')).toContain('read_file');
+    expect(fullSegs.join(' ')).not.toContain('Internal reasoning');
+    expect(fullSegs.join(' ')).not.toContain('API_KEY');
+
+    // Flushing when status becomes 'done' emits remaining tail once and never duplicates.
+    const doneMsg: ChatMessage = {
+      ...streamingMsg,
+      status: 'done',
+      parts: [...streamingMsg.parts, { type: 'text', text: '全部修好了，測試也通過。' }],
+    };
+    const tailFocus = extractStreamingMessageDelta(doneMsg, focusCursor, { lang: 'zh-TW', depth: 'focus', finished: true });
+    expect(tailFocus.join(' ')).toContain('全部修好了');
+    expect(extractStreamingMessageDelta(doneMsg, focusCursor, { lang: 'zh-TW', depth: 'focus', finished: true })).toEqual([]);
   });
 });

@@ -476,6 +476,7 @@ export class SettingsStore {
     mode: 'browser',
     speechDepth: 'focus',
     autoRead: false,
+    streamRead: false,
     rate: 1,
     distinctVoices: true,
     speakerCue: true,
@@ -671,6 +672,7 @@ export class SettingsStore {
           mode: TTS_MODES.includes(tv.mode as TtsEngineMode) ? tv.mode! : 'browser',
           speechDepth: TTS_SPEECH_DEPTHS.includes(tv.speechDepth as TtsSpeechDepth) ? tv.speechDepth! : 'focus',
           autoRead: Boolean(tv.autoRead),
+          streamRead: Boolean(tv.streamRead),
           rate: typeof tv.rate === 'number' && Number.isFinite(tv.rate) && tv.rate >= 0.5 && tv.rate <= 2 ? tv.rate : 1,
           distinctVoices: tv.distinctVoices === undefined ? true : Boolean(tv.distinctVoices),
           speakerCue: tv.speakerCue === undefined ? true : Boolean(tv.speakerCue),
@@ -1737,6 +1739,7 @@ export class SettingsStore {
     if (update.mode !== undefined) next.mode = update.mode;
     if (update.speechDepth !== undefined) next.speechDepth = update.speechDepth;
     if (update.autoRead !== undefined) next.autoRead = Boolean(update.autoRead);
+    if (update.streamRead !== undefined) next.streamRead = Boolean(update.streamRead);
     if (update.rate !== undefined && Number.isFinite(update.rate)) next.rate = Math.max(0.5, Math.min(2, update.rate));
     if (update.distinctVoices !== undefined) next.distinctVoices = Boolean(update.distinctVoices);
     if (update.speakerCue !== undefined) next.speakerCue = Boolean(update.speakerCue);

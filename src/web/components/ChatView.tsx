@@ -51,6 +51,7 @@ import { handBackNote, handBackOf } from '../../shared/handBack';
 import { replyBlocksGoal } from '../../shared/tracking';
 import { askingReplies } from '../../shared/ask';
 import { stepsOfMessage } from '../../shared/steps';
+import { createStreamSpeechCursor, extractStreamingMessageDelta, type StreamSpeechCursor } from '../../shared/speechScript';
 import {
   afterStreamError,
   BOTTOM_SLACK,
@@ -956,7 +957,11 @@ export function ChatView({
   }, [state.active]);
 
   const ttsSnap = useTtsSnapshot();
-  const autoReadSeenRef = useRef<{ convId: string; ids: Set<string> }>({ convId: '', ids: new Set() });
+  const autoReadSeenRef = useRef<{ convId: string; ids: Set<string>; cursors: Map<string, StreamSpeechCursor> }>({
+    convId: '',
+    ids: new Set(),
+    cursors: new Map(),
+  });
   useEffect(() => {
     const c = state.conv;
     if (!c) return;
@@ -965,26 +970,67 @@ export function ChatView({
       autoReadSeenRef.current = {
         convId: c.id,
         ids: new Set(c.messages.filter((m) => m.status === 'done' || m.status === 'error').map((m) => m.id)),
+        cursors: new Map(),
       };
       return;
     }
     const roster = c.agents.map((a) => a.id);
     for (const m of c.messages) {
-      if (m.status !== 'done' && m.status !== 'error') continue;
-      if (autoReadSeenRef.current.ids.has(m.id)) continue;
-      autoReadSeenRef.current.ids.add(m.id);
       if (m.author.kind !== 'agent') continue;
+      if (autoReadSeenRef.current.ids.has(m.id)) continue;
+      const finished = m.status === 'done' || m.status === 'error';
       const agent = c.agents.find((a) => a.id === (m.author.kind === 'agent' ? m.author.agentId : ''));
+      const speakerName = agent?.name ?? m.agentName ?? m.author.agentId;
+      const existingCursor = autoReadSeenRef.current.cursors.get(m.id);
+
+      if (ttsSnap.streamRead || existingCursor) {
+        let cursor = existingCursor;
+        if (!cursor) {
+          cursor = createStreamSpeechCursor();
+          autoReadSeenRef.current.cursors.set(m.id, cursor);
+        }
+        const segments = extractStreamingMessageDelta(m, cursor, {
+          lang,
+          depth: ttsSnap.depth,
+          speakerName,
+          leadLabel: t.tts.strip.leadSpeaker,
+          finished,
+        });
+        if (segments.length > 0 || finished) {
+          ttsPlayer.streamPush({
+            sourceId: m.id,
+            conversationId: c.id,
+            conversationTitle: c.title,
+            messageId: m.id,
+            speakerKey: m.author.agentId,
+            speakerName,
+            provider: m.provider,
+            lang,
+            roster,
+            segments,
+            done: finished,
+            sourceMessage: finished ? m : undefined,
+          });
+        }
+        if (finished) {
+          autoReadSeenRef.current.ids.add(m.id);
+          autoReadSeenRef.current.cursors.delete(m.id);
+        }
+        continue;
+      }
+
+      if (!finished) continue;
+      autoReadSeenRef.current.ids.add(m.id);
       ttsPlayer.enqueueAutoRead(m, {
         conversationId: c.id,
         conversationTitle: c.title,
         lang,
         roster,
-        speakerName: agent?.name ?? m.agentName,
+        speakerName,
         leadLabel: t.tts.strip.leadSpeaker,
       });
     }
-  }, [state.conv, lang, t.tts.strip.leadSpeaker]);
+  }, [state.conv, lang, t.tts.strip.leadSpeaker, ttsSnap.streamRead, ttsSnap.depth]);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
@@ -2134,6 +2180,16 @@ export function ChatView({
             >
               <SpeakerIcon size={16} />
               <span className="button-label">{ttsSnap.autoRead ? t.tts.autoReadOn : t.tts.autoReadOff}</span>
+            </button>
+            <button
+              type="button"
+              className={`ghost small-button head-button ${ttsSnap.streamRead ? 'on' : ''}`}
+              aria-pressed={ttsSnap.streamRead}
+              title={ttsSnap.streamRead ? t.tts.streamReadOn : t.tts.streamReadOff}
+              onClick={openFromHead(() => ttsPlayer.setStreamRead(!ttsSnap.streamRead))}
+            >
+              <SpeakerIcon size={16} />
+              <span className="button-label">{ttsSnap.streamRead ? t.tts.streamReadOn : t.tts.streamReadOff}</span>
             </button>
             <button
               className="ghost small-button head-button"

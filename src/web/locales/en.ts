@@ -3359,6 +3359,8 @@ export const en: Messages = {
     autoReadMenu: 'Auto-read new replies',
     autoReadOn: 'Auto-read new replies (On)',
     autoReadOff: 'Auto-read new replies',
+    streamReadOn: 'Live streaming speech (On)',
+    streamReadOff: 'Live streaming speech',
     strip: {
       label: 'Voice output player',
       loading: 'Synthesizing…',
@@ -3402,6 +3404,9 @@ export const en: Messages = {
     rateLabel: 'Default speed',
     autoReadLabel: 'Hands-free mode',
     autoReadCheck: 'Automatically read new member replies aloud (pauses while recording)',
+    streamReadLabel: 'Live streaming speech',
+    streamReadCheck:
+      'Speak member replies sentence by sentence while streaming without waiting for completion (works with both key-points and full depth; pauses while recording)',
     distinctVoicesLabel: 'Distinct member voices',
     distinctVoicesCheck: 'Assign different voices to different team members so you can hear who is speaking',
     speakerCueLabel: 'Speaker change chime',

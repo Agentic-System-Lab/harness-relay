@@ -7,6 +7,7 @@ import {
   splitIntoSpeechChunks,
   ttsChunkLimits,
   ttsMayAutoPlay,
+  ttsMayStreamPlay,
   ttsPlaybackOnCapture,
   type SpeakableMessage,
 } from '../shared/speechScript';
@@ -43,6 +44,8 @@ export interface TtsQueueItem {
   sourceMessage?: SpeakableMessage;
   /** True when the utterance already begins with `formatSpeakerIntro()`. */
   hasSpeakerIntro?: boolean;
+  /** True while the underlying agent reply is still streaming more sentences into `chunks`. */
+  streaming?: boolean;
 }
 
 export type TtsPlaybackState = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
@@ -53,6 +56,7 @@ export interface TtsPlayerSnapshot {
   depth: TtsSpeechDepth;
   rate: number;
   autoRead: boolean;
+  streamRead: boolean;
   distinctVoices: boolean;
   speakerCue: boolean;
   current?: {
@@ -69,6 +73,7 @@ export interface TtsPlayerSnapshot {
     chunkCount: number;
     previewText: string;
     hasSourceMessage: boolean;
+    streaming?: boolean;
   };
   queueLength: number;
   historyLength: number;
@@ -82,6 +87,7 @@ interface StoredTtsPrefs {
   depth: TtsSpeechDepth;
   rate: number;
   autoRead: boolean;
+  streamRead: boolean;
   distinctVoices: boolean;
   speakerCue: boolean;
 }
@@ -91,6 +97,7 @@ const DEFAULT_PREFS: StoredTtsPrefs = {
   depth: 'focus',
   rate: 1,
   autoRead: false,
+  streamRead: false,
   distinctVoices: true,
   speakerCue: true,
 };
@@ -106,6 +113,7 @@ function readStoredPrefs(): StoredTtsPrefs {
       depth: p.depth === 'focus' || p.depth === 'full' ? p.depth : DEFAULT_PREFS.depth,
       rate: typeof p.rate === 'number' && Number.isFinite(p.rate) && p.rate >= 0.5 && p.rate <= 2 ? p.rate : DEFAULT_PREFS.rate,
       autoRead: Boolean(p.autoRead),
+      streamRead: Boolean(p.streamRead),
       distinctVoices: p.distinctVoices === undefined ? true : Boolean(p.distinctVoices),
       speakerCue: p.speakerCue === undefined ? true : Boolean(p.speakerCue),
     };
@@ -200,6 +208,9 @@ export class TtsPlayer {
   private listeners = new Set<() => void>();
   private snapshot: TtsPlayerSnapshot;
   private keepAliveTimer?: ReturnType<typeof setInterval>;
+  private waitingForStream = false;
+  private streamWaitTimer?: ReturnType<typeof setTimeout>;
+  private dismissedStreamIds = new Set<string>();
 
   constructor() {
     this.snapshot = this.buildSnapshot();
@@ -230,6 +241,7 @@ export class TtsPlayer {
       depth: status.speechDepth,
       rate: status.rate,
       autoRead: status.autoRead,
+      streamRead: status.streamRead,
       distinctVoices: status.distinctVoices,
       speakerCue: status.speakerCue,
     };
@@ -463,6 +475,131 @@ export class TtsPlayer {
     return true;
   }
 
+  /**
+   * Streams newly completed spoken sentence(s) for an in-flight agent reply directly into playback
+   * without waiting for the full response to finish. Respects `streamRead`, capture exclusion,
+   * user dismissal (`stop`/`next`), FIFO multi-member queuing, and eager next-chunk prefetching.
+   */
+  streamPush(opts: {
+    sourceId: string;
+    conversationId?: string;
+    conversationTitle?: string;
+    messageId?: string;
+    speakerKey: string;
+    speakerName: string;
+    provider?: string;
+    lang: Lang;
+    roster?: readonly string[];
+    segments: readonly string[];
+    done?: boolean;
+    sourceMessage?: SpeakableMessage;
+  }): boolean {
+    if (this.dismissedStreamIds.has(opts.sourceId)) return false;
+    const existing =
+      this.currentItem?.sourceId === opts.sourceId && this.currentItem.streaming
+        ? this.currentItem
+        : this.queue.find((q) => q.sourceId === opts.sourceId && q.streaming);
+
+    const newChunks: string[] = [];
+    for (const seg of opts.segments) {
+      const clean = seg.trim();
+      if (!clean) continue;
+      const { maxChars } = ttsChunkLimits(this.prefs.mode, clean, opts.lang);
+      newChunks.push(...splitIntoSpeechChunks(clean, maxChars));
+    }
+
+    if (existing) {
+      if (newChunks.length > 0) {
+        existing.chunks.push(...newChunks);
+        existing.text = existing.text ? `${existing.text}\n${newChunks.join('\n')}` : newChunks.join('\n');
+      }
+      if (opts.sourceMessage) existing.sourceMessage = opts.sourceMessage;
+      if (opts.done) existing.streaming = false;
+
+      if (existing === this.currentItem) {
+        if (this.waitingForStream) {
+          if (existing.chunks[this.chunkIndex]) {
+            this.clearStreamWait();
+            this.playCurrentChunk();
+          } else if (!existing.streaming) {
+            this.clearStreamWait();
+            this.advanceAfterItem();
+          }
+          return true;
+        }
+        if (this.state === 'playing' && this.prefs.mode !== 'browser' && newChunks.length > 0) {
+          this.prefetchTarget(existing, this.chunkIndex + 1);
+        }
+      }
+      this.emit();
+      return true;
+    }
+
+    const allowed = ttsMayStreamPlay({
+      streamRead: this.prefs.streamRead,
+      fromAgent: true,
+      hasText: newChunks.length > 0,
+      captureActive: this.captureActive,
+    });
+    if (!allowed) return false;
+
+    const intro = formatSpeakerIntro({ speakerName: opts.speakerName, provider: opts.provider, lang: opts.lang });
+    const chunks = intro ? [intro, ...newChunks] : newChunks;
+    const item: TtsQueueItem = {
+      id: `${opts.sourceId}:stream:${Date.now()}`,
+      sourceId: opts.sourceId,
+      conversationId: opts.conversationId,
+      conversationTitle: opts.conversationTitle,
+      messageId: opts.messageId,
+      speakerKey: opts.speakerKey,
+      speakerName: opts.speakerName,
+      provider: opts.provider,
+      kind: 'answer',
+      text: chunks.join('\n'),
+      chunks,
+      lang: opts.lang,
+      roster: opts.roster ?? [opts.speakerKey],
+      sourceMessage: opts.sourceMessage,
+      hasSpeakerIntro: Boolean(intro),
+      streaming: !opts.done,
+    };
+
+    if (this.state === 'idle' || this.state === 'error') {
+      this.startQueue([item]);
+    } else {
+      this.queue.push(item);
+      if (
+        this.state === 'playing' &&
+        this.prefs.mode !== 'browser' &&
+        this.currentItem &&
+        !this.currentItem.streaming &&
+        !this.currentItem.chunks[this.chunkIndex + 1] &&
+        this.queue.length === 1 &&
+        item.hasSpeakerIntro
+      ) {
+        this.prefetchTarget(item, 0);
+      }
+      this.emit();
+    }
+    return true;
+  }
+
+  private dismissStream(sourceId: string): void {
+    this.dismissedStreamIds.add(sourceId);
+    if (this.dismissedStreamIds.size > 64) {
+      const oldest = this.dismissedStreamIds.values().next().value;
+      if (oldest !== undefined) this.dismissedStreamIds.delete(oldest);
+    }
+  }
+
+  private clearStreamWait(): void {
+    this.waitingForStream = false;
+    if (this.streamWaitTimer) {
+      clearTimeout(this.streamWaitTimer);
+      this.streamWaitTimer = undefined;
+    }
+  }
+
   private startQueue(items: TtsQueueItem[]): void {
     this.teardownActive(true);
     this.history = [];
@@ -521,6 +658,10 @@ export class TtsPlayer {
 
   next(): void {
     if (!this.currentItem) return;
+    if (this.currentItem.streaming) {
+      this.dismissStream(this.currentItem.sourceId);
+      this.currentItem.streaming = false;
+    }
     if (this.queue.length === 0) {
       this.stop();
       return;
@@ -553,6 +694,10 @@ export class TtsPlayer {
   }
 
   stop(): void {
+    if (this.currentItem?.streaming) this.dismissStream(this.currentItem.sourceId);
+    for (const q of this.queue) {
+      if (q.streaming) this.dismissStream(q.sourceId);
+    }
     this.teardownActive(true);
     this.currentItem = undefined;
     this.queue = [];
@@ -613,6 +758,19 @@ export class TtsPlayer {
     void api.updateTts({ autoRead }).catch(() => undefined);
   }
 
+  setStreamRead(streamRead: boolean): void {
+    this.prefs = { ...this.prefs, streamRead };
+    writeStoredPrefs(this.prefs);
+    if (!streamRead && this.waitingForStream && this.currentItem) {
+      this.currentItem.streaming = false;
+      this.clearStreamWait();
+      this.advanceAfterItem();
+    } else {
+      this.emit();
+    }
+    void api.updateTts({ streamRead }).catch(() => undefined);
+  }
+
   /** Clears active playback if its conversation was deleted. */
   onConversationDeleted(convId: string): void {
     if (this.currentItem?.conversationId === convId) {
@@ -631,6 +789,21 @@ export class TtsPlayer {
     }
     const chunk = item.chunks[this.chunkIndex];
     if (!chunk) {
+      if (item.streaming) {
+        this.waitingForStream = true;
+        this.state = 'loading';
+        this.error = undefined;
+        if (this.streamWaitTimer) clearTimeout(this.streamWaitTimer);
+        this.streamWaitTimer = setTimeout(() => {
+          if (this.currentItem === item && this.waitingForStream) {
+            item.streaming = false;
+            this.clearStreamWait();
+            this.advanceAfterItem();
+          }
+        }, 45_000);
+        this.emit();
+        return;
+      }
       this.advanceAfterItem();
       return;
     }
@@ -715,6 +888,35 @@ export class TtsPlayer {
     }, 12_000);
   }
 
+  private prefetchTarget(targetItem: TtsQueueItem, idx: number): void {
+    const chunkText = targetItem.chunks[idx];
+    if (!chunkText) return;
+    const requestedRate = this.prefs.rate;
+    const voiceSig = this.serverVoiceKey || `${this.prefs.mode}:${this.prefs.distinctVoices ? 1 : 0}`;
+    const key = `${targetItem.id}:${idx}:${voiceSig}:${requestedRate}`;
+    if (this.prefetch.has(key)) return;
+    if (!this.prefetchAbort || this.prefetchAbort.signal.aborted) {
+      this.prefetchAbort = new AbortController();
+    }
+    const nextPromise = api
+      .speakTts(
+        {
+          text: chunkText,
+          speakerKey: targetItem.speakerKey,
+          roster: targetItem.roster.slice(0, 32),
+          rate: requestedRate,
+          lang: detectTextLang(chunkText, targetItem.lang),
+        },
+        this.prefetchAbort.signal,
+      )
+      .catch((err) => {
+        this.prefetch.delete(key);
+        throw err;
+      });
+    nextPromise.catch(() => undefined);
+    this.prefetch.set(key, nextPromise);
+  }
+
   private async playServerChunk(item: TtsQueueItem, text: string, token: number): Promise<void> {
     this.state = 'loading';
     this.error = undefined;
@@ -731,38 +933,12 @@ export class TtsPlayer {
     const existing = this.prefetch.get(fetchKey);
     this.prefetch.delete(fetchKey);
 
-    const prefetchOne = (targetItem: TtsQueueItem, idx: number) => {
-      const chunkText = targetItem.chunks[idx];
-      if (!chunkText || this.runToken !== token || controller.signal.aborted) return;
-      const key = `${targetItem.id}:${idx}:${voiceSig}:${requestedRate}`;
-      if (this.prefetch.has(key)) return;
-      if (!this.prefetchAbort || this.prefetchAbort.signal.aborted) {
-        this.prefetchAbort = new AbortController();
-      }
-      const nextPromise = api
-        .speakTts(
-          {
-            text: chunkText,
-            speakerKey: targetItem.speakerKey,
-            roster: targetItem.roster.slice(0, 32),
-            rate: requestedRate,
-            lang: detectTextLang(chunkText, targetItem.lang),
-          },
-          this.prefetchAbort.signal,
-        )
-        .catch((err) => {
-          this.prefetch.delete(key);
-          throw err;
-        });
-      nextPromise.catch(() => undefined);
-      this.prefetch.set(key, nextPromise);
-    };
-
     const scheduleNextPrefetch = () => {
+      if (this.runToken !== token || controller.signal.aborted) return;
       if (item.chunks[this.chunkIndex + 1]) {
-        prefetchOne(item, this.chunkIndex + 1);
-      } else if (this.queue[0] && this.queue[0].hasSpeakerIntro) {
-        prefetchOne(this.queue[0], 0);
+        this.prefetchTarget(item, this.chunkIndex + 1);
+      } else if (!item.streaming && this.queue[0] && this.queue[0].hasSpeakerIntro) {
+        this.prefetchTarget(this.queue[0], 0);
       }
     };
 
@@ -868,6 +1044,7 @@ export class TtsPlayer {
   private teardownActive(clearPrefetch: boolean): void {
     this.runToken++;
     this.clearKeepAlive();
+    this.clearStreamWait();
     this.abort?.abort();
     this.abort = undefined;
     if (clearPrefetch) {
@@ -940,6 +1117,7 @@ export class TtsPlayer {
       depth: this.prefs.depth,
       rate: this.prefs.rate,
       autoRead: this.prefs.autoRead,
+      streamRead: this.prefs.streamRead,
       distinctVoices: this.prefs.distinctVoices,
       speakerCue: this.prefs.speakerCue,
       ...(item
@@ -958,6 +1136,7 @@ export class TtsPlayer {
               chunkCount: item.chunks.length,
               previewText: item.chunks[this.chunkIndex] ?? item.chunks[item.chunks.length - 1] ?? '',
               hasSourceMessage: Boolean(item.sourceMessage),
+              ...(item.streaming ? { streaming: true } : {}),
             },
           }
         : {}),

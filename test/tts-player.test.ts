@@ -280,6 +280,7 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       mode: 'cloud',
       speechDepth: 'focus',
       autoRead: false,
+      streamRead: false,
       rate: 1.5,
       distinctVoices: true,
       speakerCue: false,
@@ -396,6 +397,7 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       mode: 'local',
       speechDepth: 'focus',
       autoRead: true,
+      streamRead: false,
       rate: 1,
       distinctVoices: true,
       speakerCue: false,
@@ -503,6 +505,7 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       mode: 'local',
       speechDepth: 'focus',
       autoRead: true,
+      streamRead: false,
       rate: 1,
       distinctVoices: true,
       speakerCue: false,
@@ -547,5 +550,133 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     expect(aborts[1]).toBe(true);
     await vi.waitFor(() => expect(player.getSnapshot().state).toBe('error'));
     player.stop();
+  });
+
+  it('streams live sentences incrementally via streamPush, waits for arriving chunks, and honors stop dismissal', async () => {
+    const fetchCalls: string[] = [];
+    const audioInstances: FakeAudio[] = [];
+    class FakeAudio {
+      src: string;
+      playbackRate = 1;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(src: string) {
+        this.src = src;
+        audioInstances.push(this);
+      }
+      pause = vi.fn();
+      play = vi.fn().mockResolvedValue(undefined);
+    }
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn((b: Blob) => `blob:stream:${b.size}:${audioInstances.length}`),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { text?: string };
+        fetchCalls.push(body.text ?? '');
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'content-type': 'audio/wav', 'x-tts-synthesized-rate': '1' },
+        });
+      }),
+    );
+
+    const player = new TtsPlayer();
+    player.syncStatus({
+      ready: true,
+      mode: 'local',
+      speechDepth: 'focus',
+      autoRead: false,
+      streamRead: true,
+      rate: 1,
+      distinctVoices: true,
+      speakerCue: false,
+      cloud: { ready: false, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
+      local: {
+        ready: true,
+        backend: 'auto',
+        activeBackend: 'mlx-metal',
+        hardware: { platform: 'darwin-arm64', gpu: 'metal', gpuLabel: 'Apple Silicon (Metal / MLX)', recommendedBackend: 'mlx-metal' },
+        backends: [{ id: 'mlx-metal', installed: true, supported: true, recommended: true }],
+        engine: { installed: false, supported: true },
+        models: [],
+        model: 'kokoro-v1.1',
+        gpuModels: [],
+        gpuModel: 'qwen3-base-0.6b',
+        refVoice: { source: 'builtin-tw', text: '', hasCustomAudio: false },
+        bin: '',
+        dir: '',
+        warmup: { state: 'ready', ms: 500 },
+      },
+      briefing: { model: '', available: [], ready: false },
+      platform: 'darwin-arm64',
+    });
+
+    // Sentence 1 arrives while message is still streaming -> starts intro (chunk 0) + prefetches sentence 1 (chunk 1).
+    const started = player.streamPush({
+      sourceId: 'stream-m1',
+      speakerKey: 'a1',
+      speakerName: '建築師',
+      provider: 'claude',
+      lang: 'zh-TW',
+      segments: ['第一步已經完成。'],
+      done: false,
+    });
+    expect(started).toBe(true);
+    await vi.waitFor(() => expect(fetchCalls.length).toBe(2));
+    expect(fetchCalls[0]).toContain('建築師');
+    expect(fetchCalls[1]).toBe('第一步已經完成。');
+    expect(player.getSnapshot().current?.streaming).toBe(true);
+
+    // Finish playing intro (chunk 0) and sentence 1 (chunk 1) before sentence 2 arrives -> waits cleanly in loading state.
+    await vi.waitFor(() => expect(audioInstances.length).toBe(1));
+    audioInstances[0]!.onended?.();
+    await vi.waitFor(() => expect(audioInstances.length).toBe(2));
+    audioInstances[1]!.onended?.();
+    expect(player.getSnapshot().state).toBe('loading');
+    expect(player.getSnapshot().current?.sourceId).toBe('stream-m1');
+
+    // Sentence 2 arrives + stream finishes -> immediately plays sentence 2 and then returns to idle.
+    player.streamPush({
+      sourceId: 'stream-m1',
+      speakerKey: 'a1',
+      speakerName: '建築師',
+      provider: 'claude',
+      lang: 'zh-TW',
+      segments: ['全部測試已經通過。'],
+      done: true,
+    });
+    await vi.waitFor(() => expect(audioInstances.length).toBe(3));
+    expect(fetchCalls[2]).toBe('全部測試已經通過。');
+    audioInstances[2]!.onended?.();
+    expect(player.getSnapshot().state).toBe('idle');
+
+    // Stopping a streaming reply dismisses its sourceId so subsequent deltas do not revive playback.
+    player.streamPush({
+      sourceId: 'stream-m2',
+      speakerKey: 'a1',
+      speakerName: '建築師',
+      provider: 'claude',
+      lang: 'zh-TW',
+      segments: ['這是一段會被手動停止的串流回覆。'],
+      done: false,
+    });
+    await vi.waitFor(() => expect(player.getSnapshot().current?.sourceId).toBe('stream-m2'));
+    player.stop();
+    expect(
+      player.streamPush({
+        sourceId: 'stream-m2',
+        speakerKey: 'a1',
+        speakerName: '建築師',
+        provider: 'claude',
+        lang: 'zh-TW',
+        segments: ['後續文字不應再自動啟動。'],
+        done: true,
+      }),
+    ).toBe(false);
+    expect(player.getSnapshot().state).toBe('idle');
   });
 });

@@ -1426,6 +1426,7 @@ export class TtsService {
       mode: s.mode,
       speechDepth: s.speechDepth,
       autoRead: s.autoRead,
+      streamRead: s.streamRead,
       rate: s.rate,
       distinctVoices: s.distinctVoices,
       speakerCue: s.speakerCue,

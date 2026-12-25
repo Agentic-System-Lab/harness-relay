@@ -1042,7 +1042,7 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
         </div>
       </div>
 
-      {/* Checkboxes: Auto-read, distinct voices, speaker cue */}
+      {/* Checkboxes: Auto-read, stream-read, distinct voices, speaker cue */}
       <div className="voice-row">
         <span className="voice-label">{tt.autoReadLabel}</span>
         <div className="voice-value">
@@ -1054,6 +1054,21 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
               onChange={(e) => void act(() => api.updateTts({ autoRead: e.target.checked }), tt.saved)}
             />
             <span>{tt.autoReadCheck}</span>
+          </label>
+        </div>
+      </div>
+
+      <div className="voice-row">
+        <span className="voice-label">{tt.streamReadLabel}</span>
+        <div className="voice-value">
+          <label className="tts-check">
+            <input
+              type="checkbox"
+              checked={status.streamRead}
+              disabled={busy}
+              onChange={(e) => void act(() => api.updateTts({ streamRead: e.target.checked }), tt.saved)}
+            />
+            <span>{tt.streamReadCheck}</span>
           </label>
         </div>
       </div>

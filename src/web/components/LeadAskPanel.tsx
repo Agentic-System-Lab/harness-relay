@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { extractStreamingTextDelta } from '../../shared/speechScript';
 import {
   WORKSPACE_ASK_LIMITS,
   providerLabel,
@@ -266,8 +267,9 @@ export function LeadAskPanel({
   const leadProvider = thread?.leadProvider ?? 'claude';
   const providerTag = thread?.leadName || providerLabel(leadProvider);
 
-  // Auto-read newly completed Ask-the-Lead answers when Hands-free auto-read is enabled, and
+  // Auto-read (or live stream-read) newly arriving Ask-the-Lead answers, and
   // stop TTS / prune seen IDs whenever an edit, clear, or cross-tab SSE update removes a message.
+  const streamOffsetsRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     if (!thread) return;
     const liveIds = new Set(thread.messages.map((m) => m.id));
@@ -282,9 +284,36 @@ export function LeadAskPanel({
     for (const id of [...seenAnswersRef.current]) {
       if (!liveIds.has(id)) seenAnswersRef.current.delete(id);
     }
+    for (const id of [...streamOffsetsRef.current.keys()]) {
+      if (!liveIds.has(id)) streamOffsetsRef.current.delete(id);
+    }
     for (const m of thread.messages) {
-      if (m.role !== 'agent' || m.status !== 'done' || !m.text.trim()) continue;
+      if (m.role !== 'agent') continue;
       if (seenAnswersRef.current.has(m.id)) continue;
+      const finished = m.status !== 'streaming';
+      const hasOffset = streamOffsetsRef.current.has(m.id);
+      if (ttsSnap.streamRead || hasOffset) {
+        const prev = streamOffsetsRef.current.get(m.id) ?? 0;
+        const delta = extractStreamingTextDelta(m.text, prev, { lang, flush: finished });
+        streamOffsetsRef.current.set(m.id, delta.nextOffset);
+        if (delta.text || finished) {
+          ttsPlayer.streamPush({
+            sourceId: `lead-ask:${m.id}`,
+            speakerKey: '__lead__',
+            speakerName: t.tts.strip.leadSpeaker,
+            provider: leadProvider,
+            lang,
+            segments: delta.text ? [delta.text] : [],
+            done: finished,
+          });
+        }
+        if (finished) {
+          seenAnswersRef.current.add(m.id);
+          streamOffsetsRef.current.delete(m.id);
+        }
+        continue;
+      }
+      if (m.status !== 'done' || !m.text.trim()) continue;
       seenAnswersRef.current.add(m.id);
       ttsPlayer.enqueueAutoReadText({
         sourceId: `lead-ask:${m.id}`,
@@ -295,7 +324,7 @@ export function LeadAskPanel({
         lang,
       });
     }
-  }, [thread, leadProvider, lang, t.tts.strip.leadSpeaker]);
+  }, [thread, leadProvider, lang, t.tts.strip.leadSpeaker, ttsSnap.streamRead]);
   const profileTarget = useMemo(
     () => ({
       provider: leadProvider,

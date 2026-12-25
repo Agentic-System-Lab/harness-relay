@@ -8367,6 +8367,8 @@ export interface TtsSettings {
   mode: TtsEngineMode;
   speechDepth: TtsSpeechDepth;
   autoRead: boolean;
+  /** Speak member replies sentence by sentence while streaming (works with both `focus` and `full` depths). */
+  streamRead: boolean;
   rate: number;
   distinctVoices: boolean;
   speakerCue: boolean;
@@ -8491,6 +8493,7 @@ export interface TtsStatus {
   mode: TtsEngineMode;
   speechDepth: TtsSpeechDepth;
   autoRead: boolean;
+  streamRead: boolean;
   rate: number;
   distinctVoices: boolean;
   speakerCue: boolean;
@@ -8521,6 +8524,7 @@ export interface TtsSettingsUpdate {
   mode?: TtsEngineMode;
   speechDepth?: TtsSpeechDepth;
   autoRead?: boolean;
+  streamRead?: boolean;
   rate?: number;
   distinctVoices?: boolean;
   speakerCue?: boolean;
