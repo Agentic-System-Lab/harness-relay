@@ -498,7 +498,7 @@ import {
 } from './projectFolders';
 import { redactKeyFormats, redactValues } from './redact';
 import { DATA_DIR, OPEN_HOMES_DIR, type SettingsStore } from './settings';
-import type { SendingHold, Store, StoredProjectPlan, TaskRequest } from './store';
+import type { SendingHold, Store, StoredProjectPlan, TaskRequest, ThreadRuntimeSummary } from './store';
 import {
   applyOnto,
   applyPatch,
@@ -1818,6 +1818,8 @@ const SHARED_FILES_LISTED = 50;
  */
 export class Orchestrator {
   private runs = new Map<string, Run>();
+  /** Conversations in the post-run cleanup window (`afterRunEnd` + `trace`) after `runs.delete`, kept pinned in `Store.cache`. */
+  private finishing = new Set<string>();
   /**
    * A member's turn moved to another account of its CLI (`moveTo`), by conversation and member: its next turns start
    * there while its own account's model is passed over, in the session they have there, rather than a fresh one each.
@@ -1921,10 +1923,11 @@ export class Orchestrator {
       if (side.provider === p) side.abort.abort();
     }
     for (const summary of this.store.list(() => false)) {
+      const usageTimers = this.store.durable.liveTimers(summary.id).filter((timer) => timer.kind === 'usage_reset');
+      if (!usageTimers.length) continue;
       const conv = this.store.get(summary.id);
       if (!conv) continue;
-      for (const timer of this.store.durable.liveTimers(conv.id)) {
-        if (timer.kind !== 'usage_reset') continue;
+      for (const timer of usageTimers) {
         const agentId = typeof timer.payload.agentId === 'string' ? timer.payload.agentId : undefined;
         const provider =
           (typeof timer.payload.provider === 'string' ? (timer.payload.provider as Provider) : undefined) ??
@@ -2159,6 +2162,44 @@ export class Orchestrator {
     for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
     this.syncDiscoveryLeads();
     this.unsubscribeLead = settings.onLeadChange?.(() => this.syncDiscoveryLeads());
+    this.store.setPinCheck((id) => this.isPinned(id));
+  }
+
+  /** Whether `convId` has any live in-memory orchestrator/SSE holder and must stay resident in `Store.cache`. */
+  isPinned(convId: string): boolean {
+    if (
+      this.runs.has(convId) ||
+      this.finishing.has(convId) ||
+      this.reserved.has(convId) ||
+      this.starting.has(convId) ||
+      this.claims.has(convId) ||
+      this.designing.has(convId) ||
+      this.reviewing.has(convId) ||
+      this.reviewOnly.has(convId) ||
+      this.deleting.has(convId) ||
+      this.checking.has(convId) ||
+      this.sendingFound.has(convId) ||
+      this.opening.has(convId) ||
+      this.folderHolds.has(convId) ||
+      this.preparingTracking.has(convId) ||
+      this.heldFolders.has(convId) ||
+      this.filesHolds.has(convId) ||
+      this.steering.has(convId) ||
+      this.revisions.has(convId) ||
+      this.branching.has(convId) ||
+      this.briefSyntheses.has(convId) ||
+      this.hub.hasSubscribers(convId)
+    ) {
+      return true;
+    }
+    for (const sh of this.sharing) if (sh.convId === convId) return true;
+    for (const a of this.approvals.values()) if (a.convId === convId) return true;
+    for (const c of this.handovers.values()) if (c === convId) return true;
+    for (const s of this.sideFollowUpRuns.values()) if (s.convId === convId) return true;
+    for (const r of this.commandRuns.values()) if (r.convId === convId) return true;
+    for (const i of this.interactive.values()) if (i.convId === convId) return true;
+    if (this.jobs?.running(convId).length) return true;
+    return false;
   }
 
   /** The background jobs' manager (one with stand-ins, in tests): its cards and ends come here. */
@@ -8687,47 +8728,52 @@ export class Orchestrator {
             console.error("[orchestrator] could not save a run's record at its end:", err);
           }
           if (activeRun.lockRoots) this.unlockDirs(activeRun.lockRoots, conv.id);
+          this.finishing.add(convId);
           this.runs.delete(convId);
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
-          if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
-          // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
-          for (const id of activeRun.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
-          if (activeRun.tracking) this.trackedRunEnded(conv, activeRun);
-          // The lead agent tidies the long-term memory now and then, once runs have saved enough notes.
-          if (!this.closing) this.memory.maybeTidy();
-          // And looks through the chats for topics to suggest, once a day at most, when enough is new.
-          if (!this.closing) this.suggestions.maybeLook();
-          // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
-          // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
-          // they sent as it wound down).
-          const next = run.abort.signal.aborted
-            ? this.startNext(conv, undefined)
-            : this.afterRunEnd(
-                conv,
-                {
-                  ...(run.answerNext
-                    ? {
-                        answerNext: {
-                          refuseApprovals: Boolean(run.refuseApprovals),
-                          ...(run.unattended ? { unattended: run.unattended } : {}),
-                          ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
-                          ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
-                          ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
-                          ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
-                        },
-                      }
-                    : {}),
-                  ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
-                },
-                this.unattendedProvenance(conv, run),
-              );
-          if (!next) {
-            // Nothing took over from it: its record ends as it ended.
-            if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
-            this.emitStatus(conv.id);
+          try {
+            if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
+            // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
+            for (const id of activeRun.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
+            if (activeRun.tracking) this.trackedRunEnded(conv, activeRun);
+            // The lead agent tidies the long-term memory now and then, once runs have saved enough notes.
+            if (!this.closing) this.memory.maybeTidy();
+            // And looks through the chats for topics to suggest, once a day at most, when enough is new.
+            if (!this.closing) this.suggestions.maybeLook();
+            // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
+            // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
+            // they sent as it wound down).
+            const next = run.abort.signal.aborted
+              ? this.startNext(conv, undefined)
+              : this.afterRunEnd(
+                  conv,
+                  {
+                    ...(run.answerNext
+                      ? {
+                          answerNext: {
+                            refuseApprovals: Boolean(run.refuseApprovals),
+                            ...(run.unattended ? { unattended: run.unattended } : {}),
+                            ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                            ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+                            ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+                            ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                          },
+                        }
+                      : {}),
+                    ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
+                  },
+                  this.unattendedProvenance(conv, run),
+                );
+            if (!next) {
+              // Nothing took over from it: its record ends as it ended.
+              if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
+              this.emitStatus(conv.id);
+            }
+            this.trace(conv);
+          } finally {
+            this.finishing.delete(convId);
           }
-          this.trace(conv);
         }
       });
   }
@@ -9253,8 +9299,8 @@ export class Orchestrator {
     this.jobs.stopAll(() => t().jobs.serverStopped);
   }
 
-  emitConversation(conv: Conversation): void {
-    const statuses = this.budgetStatusesFor(conv);
+  emitConversation(conv: Conversation, precomputedBudgetStatuses?: ReturnType<Orchestrator['budgetStatusesFor']>): void {
+    const statuses = precomputedBudgetStatuses ?? this.budgetStatusesFor(conv);
     const heldOpening = this.heldOpeningInfo(conv.id);
     const briefSynthesis = this.store.briefSynthesis(conv.id);
     this.hub.emit(conv.id, {
@@ -11129,59 +11175,80 @@ export class Orchestrator {
     return taskDone(this.taskSettled(conv), handedBack(conv.messages));
   }
 
+  private projectNeedsUserSummary(s: ThreadRuntimeSummary): boolean {
+    return Boolean(s.paused || s.pendingPlan || this.isWaiting(s.id) || s.lastReplyBlocked);
+  }
+
+  private taskSettledSummary(s: ThreadRuntimeSummary): boolean {
+    if (this.isRunning(s.id) || this.deleting.has(s.id) || s.queued) return false;
+    if (s.lastNonSystem?.authorKind !== 'agent' || s.lastNonSystem.status !== 'done') return false;
+    if (s.heldByStop || this.projectNeedsUserSummary(s)) return false;
+    return !this.jobs?.running(s.id).length;
+  }
+
+  private taskFinishedSummary(s: ThreadRuntimeSummary): boolean {
+    return taskDone(this.taskSettledSummary(s), s.handedBack);
+  }
+
   /**
    * Populates live runtime fields on a project's `TaskThread[]` (held openings, `waitsFor`, `replyExpectedBy`,
    * `stalled`, `blockingCount`, and `finished` for execution tasks) so `taskBoard()` and `projectTaskProgress()`
-   * share one authoritative calculation.
+   * share one authoritative calculation without hydrating every uncached project chat into `Store.cache`.
    */
   private enrichTaskThreads(groupId: string, threads: TaskThread[]): void {
+    const neededIds = new Set<string>();
+    for (const thread of threads) {
+      neededIds.add(thread.id);
+      if (thread.held && thread.dependsOn) for (const on of thread.dependsOn) neededIds.add(on);
+    }
+    const summaries = this.store.threadRuntimeSummaries([...neededIds]);
     const dependentCounts = new Map<string, number>();
     for (const thread of threads) {
       if (!thread.held) continue;
       // Started by the user writing in it: it waits for nothing (`releaseOpenings()` forgets its first message).
-      if (this.userWroteIn(thread.id)) {
+      if (summaries.get(thread.id)?.userWrote) {
         delete thread.held;
         delete thread.openingError;
         continue;
       }
       thread.waitsFor = (thread.dependsOn ?? []).filter((on) => {
-        const dep = this.store.get(on);
-        return dep !== undefined && !this.taskFinished(dep);
+        const dep = summaries.get(on);
+        return dep !== undefined && !this.taskFinishedSummary(dep);
       });
       for (const on of thread.waitsFor) dependentCounts.set(on, (dependentCounts.get(on) ?? 0) + 1);
     }
     const awaitingReplies = this.store.openReplyExpectationsFor(groupId);
     for (const thread of threads) {
-      const conv = this.store.get(thread.id);
-      if (conv && thread.role !== 'discovery') {
-        thread.finished = this.taskFinished(conv);
+      const summary = summaries.get(thread.id);
+      if (summary && thread.role !== 'discovery') {
+        thread.finished = this.taskFinishedSummary(summary);
       }
       const blockingCount = dependentCounts.get(thread.id) ?? 0;
       const waitingSenders = awaitingReplies.get(thread.id) ?? [];
       if (waitingSenders.length) thread.replyExpectedBy = waitingSenders;
       if (!blockingCount && !waitingSenders.length) continue;
-      if (!conv) continue;
-      const last = conv.messages.findLast((m) => m.author.kind !== 'system');
-      const hasAnyAgentReply = conv.messages.some((m) => m.author.kind === 'agent');
-      const designFailed = latestDesignSinceReply(conv.messages)?.status === 'failed';
+      if (!summary) continue;
+      const last = summary.lastNonSystem;
+      const hasAnyAgentReply = summary.hasAnyAgentReply;
       const lastReplyStatus =
-        last?.author.kind === 'agent'
+        last?.authorKind === 'agent'
           ? last.status
-          : last?.author.kind === 'user' && (designFailed || hasAnyAgentReply)
+          : last?.authorKind === 'user' && (summary.designFailedSinceReply || hasAnyAgentReply)
             ? 'error'
             : undefined;
+      const stopped = Boolean(last?.authorKind === 'agent' && last.status === 'aborted' && !last.interrupted);
       const stalled = taskStallReason({
         hasDependents: blockingCount > 0,
         hasAwaitingReplies: waitingSenders.length > 0,
         held: Boolean(thread.held),
-        running: this.isRunning(conv.id),
-        queued: Boolean(conv.queue?.length),
-        needsUser: this.projectNeedsUser(conv),
-        handedBack: handedBack(conv.messages),
-        runningJobs: this.jobs?.running(conv.id).length ?? 0,
+        running: this.isRunning(summary.id),
+        queued: summary.queued,
+        needsUser: this.projectNeedsUserSummary(summary),
+        handedBack: summary.handedBack,
+        runningJobs: this.jobs?.running(summary.id).length ?? 0,
         lastReplyStatus,
-        stoppedLast: stoppedLast(conv.messages),
-        heldByStop: conv.heldByStop !== undefined,
+        stoppedLast: stopped,
+        heldByStop: summary.heldByStop,
         hasAnyAgentReply,
       });
       if (stalled) {
@@ -11201,10 +11268,7 @@ export class Orchestrator {
     const exec = threads.filter((th) => th.role !== 'discovery');
     if (!exec.length) return undefined;
     this.enrichTaskThreads(groupId, threads);
-    const unfinishedThreads = new Set<string>();
-    for (const card of this.store.taskCards(groupId)) {
-      if (card.threadId && card.status !== 'done') unfinishedThreads.add(card.threadId);
-    }
+    const unfinishedThreads = this.store.unfinishedCardThreadIds(groupId, new Set(threads.map((th) => th.id)));
     let done = 0;
     for (const th of exec) {
       if (
@@ -11340,9 +11404,7 @@ export class Orchestrator {
 
   /** Whether the user wrote in a chat themselves: not Relay's wakes, nor a plan's first message, nor a suggestion. */
   private userWroteIn(convId: string): boolean {
-    return Boolean(
-      this.store.get(convId)?.messages.some((m) => m.author.kind === 'user' && !m.taskWake && !m.openingSource && !m.suggested),
-    );
+    return Boolean(this.store.threadRuntimeSummaries([convId]).get(convId)?.userWrote);
   }
 
   /** Whether a task of the project depends on one that is not finished (`taskFinished()`): it waits to start. */
@@ -15173,11 +15235,27 @@ export class Orchestrator {
               if (existing.sessionId === undefined && state.sessionId !== undefined) {
                 existing.sessionId = state.sessionId;
               }
-              if (existing.sessionId === state.sessionId) return existing.handle;
+              if (existing.sessionId === state.sessionId) {
+                // Refresh LRU position so active routes are not evicted.
+                this.costProxyRoutes.delete(key);
+                this.costProxyRoutes.set(key, existing);
+                return existing.handle;
+              }
             }
             if (existing) {
               existing.handle.close();
               this.costProxyRoutes.delete(key);
+            }
+            // Cap idle cost-proxy routes so BlockPatchStore memory stays bounded on long-lived servers.
+            const MAX_COST_PROXY_ROUTES = 32;
+            if (this.costProxyRoutes.size >= MAX_COST_PROXY_ROUTES) {
+              for (const [oldKey, oldRoute] of this.costProxyRoutes) {
+                if (this.costProxyRoutes.size < MAX_COST_PROXY_ROUTES) break;
+                const oldConvId = oldKey.slice(0, oldKey.indexOf('\0'));
+                if (oldConvId === conv.id || this.runs.has(oldConvId)) continue;
+                oldRoute.handle.close();
+                this.costProxyRoutes.delete(oldKey);
+              }
             }
             const handle = proxy.createRoute(upstream, { level });
             this.costProxyRoutes.set(key, { handle, sessionId: state.sessionId, level });
@@ -16499,7 +16577,8 @@ export class Orchestrator {
     if (dropGenerated.size) removeSideGeneratedMedia(conv.id, thread.id, dropGenerated);
 
     this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
-    if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
+    const preBudgets = this.budgetStatusesFor(conv);
+    if (preBudgets.length) this.emitConversation(conv, preBudgets);
 
     this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq: index + 1 });
     return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
@@ -16723,7 +16802,8 @@ export class Orchestrator {
       thread.updatedAt = this.clock();
       this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
       this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
-      if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
+      const doneBudgets = this.budgetStatusesFor(conv);
+      if (doneBudgets.length) this.emitConversation(conv, doneBudgets);
     } catch (err) {
       if (!threadAlive()) {
         cleanupGeneratedMedia();
@@ -16750,7 +16830,10 @@ export class Orchestrator {
       thread.updatedAt = this.clock();
       this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
       this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
-      if (hasUsage && this.budgetStatusesFor(conv).length) this.emitConversation(conv);
+      if (hasUsage) {
+        const errBudgets = this.budgetStatusesFor(conv);
+        if (errBudgets.length) this.emitConversation(conv, errBudgets);
+      }
     }
   }
 

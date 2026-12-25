@@ -2456,7 +2456,7 @@ export function createApp({
     const checked = checkReorganize(
       await body<unknown>(c),
       store.listGroups(),
-      (id) => Boolean(store.get(id)),
+      (id) => store.exists(id),
       () => randomUUID(),
       (id) => store.familyGroupOf(id),
     );
@@ -2670,7 +2670,11 @@ export function createApp({
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Cache-Control': 'no-store',
     };
-    if (!file.files) return c.body(new Uint8Array(file.bytes), 200, headers);
+    if (!file.files)
+      return new Response(new Uint8Array(file.bytes.buffer as ArrayBuffer, file.bytes.byteOffset, file.bytes.byteLength), {
+        status: 200,
+        headers,
+      });
     const entries = file.files.map((f) => ({
       name: `${file.name}/${f.path}`,
       mtime: group.task!.since,
@@ -3891,6 +3895,8 @@ export function createApp({
     if (Buffer.byteLength(event) > TRACKING_LIMITS.eventBytes)
       event = Buffer.from(event).subarray(0, TRACKING_LIMITS.eventBytes).toString('utf8') + '\n…';
     const now = Date.now();
+    // Prune stale rate-limit timestamps so deleted or one-off webhooks don't accumulate indefinitely.
+    for (const [k, ts] of hookCalls) if (now - ts >= TRACKING_LIMITS.hookIntervalMs) hookCalls.delete(k);
     const last = hookCalls.get(id);
     if (last !== undefined && now - last < TRACKING_LIMITS.hookIntervalMs)
       throw new HttpError(429, t().hookTooOften(TRACKING_LIMITS.hookIntervalMs / 1000));
@@ -4311,24 +4317,36 @@ export function createApp({
         },
       });
     }
-    const data = await openRegularNoFollow(filePath)
-      .then(async (fh) => {
-        try {
-          return await fh.readFile();
-        } finally {
-          await fh.close().catch(() => {});
-        }
-      })
-      .catch(() => undefined);
-    if (!data) throw new HttpError(404, t().attachmentNotFound);
-    const inline = isInlineImage(part.mimeType);
-    return c.body(new Uint8Array(data), 200, {
-      'Content-Type': inline ? part.mimeType : 'application/octet-stream',
-      'Content-Disposition': contentDisposition(inline ? 'inline' : 'attachment', part.name),
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      'Cache-Control': 'private, max-age=31536000, immutable',
-    });
+    let fh: Awaited<ReturnType<typeof open>>;
+    try {
+      fh = await openRegularNoFollow(filePath);
+    } catch {
+      throw new HttpError(404, t().attachmentNotFound);
+    }
+    let handedOff = false;
+    try {
+      const { size } = await fh.stat();
+      const inline = isInlineImage(part.mimeType);
+      const headers: Record<string, string> = {
+        'Content-Type': inline ? part.mimeType : 'application/octet-stream',
+        'Content-Disposition': contentDisposition(inline ? 'inline' : 'attachment', part.name),
+        'Content-Length': String(size),
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Cache-Control': 'private, max-age=31536000, immutable',
+      };
+      if (size <= 256 * 1024) {
+        const data = await fh.readFile();
+        return new Response(new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength), { status: 200, headers });
+      }
+      const stream = fh.createReadStream({ autoClose: true });
+      const body = Readable.toWeb(stream) as ReadableStream;
+      handedOff = true;
+      c.req.raw.signal?.addEventListener('abort', () => stream.destroy(), { once: true });
+      return new Response(body, { status: 200, headers });
+    } finally {
+      if (!handedOff) await fh.close().catch(() => {});
+    }
   });
 
   // An image, video or audio file a reply embeds, e.g. ![chart](out/chart.png), or plays from a link
@@ -4430,7 +4448,7 @@ export function createApp({
       return { ownerId, conv, alive: () => Boolean(store.getGroup(group.id)?.task?.root) };
     }
     const conv = getConv(id);
-    return { ownerId: conv.id, conv, alive: () => Boolean(store.get(conv.id)) };
+    return { ownerId: conv.id, conv, alive: () => store.exists(conv.id) };
   };
   const previewPost = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
     app.post(`/api/conversations/:id${suffix}`, handler);
@@ -4614,7 +4632,7 @@ export function createApp({
 
   // --- Publishing a previewed app (Render, Neon), only ever on the user's own request ----------------
 
-  const conversationGone = (id: string) => !store.get(id);
+  const conversationGone = (id: string) => !store.exists(id);
   app.get('/api/publish', (c) => c.json(publisher.view(conversationGone)));
   app.put('/api/publish/render', async (c) => {
     await publisher.setRenderKey((await body<{ apiKey?: unknown }>(c))?.apiKey);
@@ -5570,34 +5588,57 @@ export function createApp({
 
   app.get('/api/conversations/:id/events', (c) => {
     const conv = getConv(c.req.param('id'));
+    const SSE_MAX_QUEUE_BYTES = 4 * 1024 * 1024;
+    const SSE_MAX_QUEUE_EVENTS = 2_000;
     return streamSSE(c, async (stream) => {
-      let revoked = false;
+      let closed = false;
+      let overflowed = false;
       let wake: (() => void) | undefined;
-      const send = (e: ServerEvent) => {
-        if (revoked || stream.aborted) return Promise.resolve();
-        return stream.writeSSE({ data: JSON.stringify(e) });
+      // The snapshot is queued first after subscribing so every event the listener receives happened
+      // after it. All writes flow through one serial bounded queue so slow/stalled clients cannot
+      // accumulate unbounded in-flight write promises in server RAM.
+      const queue: string[] = [];
+      let queuedBytes = 0;
+      const notify = () => {
+        const w = wake;
+        wake = undefined;
+        w?.();
       };
-      // The snapshot is serialized synchronously right after subscribing, so every event the listener
-      // receives happened after it — deltas included. Events that arrive while the snapshot is still
-      // being written wait in the queue, so they reach the client in order.
-      const queue: ServerEvent[] = [];
-      let ready = false;
+      const enqueue = (payload: string) => {
+        if (closed || stream.aborted) return;
+        const bytes = Buffer.byteLength(payload);
+        // Allow a single event when the backlog is empty so legitimate large events never disconnect healthy clients;
+        // once a slow/stalled client builds a backlog past the cap, clear immediately and abort so RAM frees at once.
+        if (queue.length > 0 && (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES)) {
+          overflowed = true;
+          closed = true;
+          queue.length = 0;
+          queuedBytes = 0;
+          unsubscribe();
+          stream.abort();
+          notify();
+          return;
+        }
+        queue.push(payload);
+        queuedBytes += bytes;
+        notify();
+      };
       const unsubscribe = hub.subscribe(conv.id, (e) => {
-        if (revoked) return;
-        if (ready) void send(e);
-        else queue.push(e);
+        if (closed) return;
+        enqueue(JSON.stringify(e));
       });
       const unsubRevoke = watchSessionRevoke(c, () => {
-        revoked = true;
+        closed = true;
         unsubscribe();
-        wake?.();
+        notify();
       });
       stream.onAbort(() => {
+        closed = true;
         unsubscribe();
-        wake?.();
+        notify();
       });
       try {
-        await send({
+        const snapshot = JSON.stringify({
           type: 'snapshot',
           conversation: clientConv(conv),
           running: orchestrator.isRunning(conv.id),
@@ -5606,21 +5647,33 @@ export function createApp({
           folderHeld: orchestrator.folderHeld(conv.id),
           preparing: orchestrator.isPreparing(conv.id),
         });
-        while (queue.length && !revoked && !stream.aborted) await send(queue.shift()!);
-        ready = true;
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: snapshot });
         // Opened: its folders' change tracking prepared ahead of the first turn (once each).
-        if (!revoked && !stream.aborted) orchestrator.warmTracking(conv);
-        while (!stream.aborted && !revoked) {
+        if (!closed && !stream.aborted) orchestrator.warmTracking(conv);
+        while (!stream.aborted && !closed) {
+          if (queue.length) {
+            const next = queue.shift()!;
+            queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(next));
+            await stream.writeSSE({ data: next });
+            continue;
+          }
+          let timedOut = false;
           await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, 15_000);
+            const timer = setTimeout(() => {
+              timedOut = true;
+              resolve();
+            }, 15_000);
             wake = () => {
               clearTimeout(timer);
               resolve();
             };
           });
           wake = undefined;
-          if (!stream.aborted && !revoked) await stream.writeSSE({ event: 'ping', data: '' });
+          if (timedOut && !stream.aborted && !closed && !queue.length) {
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
         }
+        if (overflowed) queue.length = 0;
       } finally {
         unsubRevoke();
         unsubscribe();

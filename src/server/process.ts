@@ -118,11 +118,15 @@ class Capture {
 
   add(chunk: Buffer): void {
     this.total += chunk.length;
+    if (this.max <= 0) {
+      if (chunk.length > 0) this.truncated = true;
+      return;
+    }
     if (this.keepStart) {
       const room = this.max - this.size;
       if (chunk.length > room) this.truncated = true;
       if (room > 0) {
-        const kept = chunk.length > room ? chunk.subarray(0, room) : chunk;
+        const kept = chunk.length > room ? Buffer.from(chunk.subarray(0, room)) : chunk;
         this.chunks.push(kept);
         this.size += kept.length;
       }
@@ -138,7 +142,8 @@ class Capture {
         this.chunks.shift();
         this.size -= first.length;
       } else {
-        this.chunks[0] = first.subarray(excess);
+        // Copy the retained tail when trimming so a small slice does not pin a much larger parent Buffer slab.
+        this.chunks[0] = Buffer.from(first.subarray(excess));
         this.size -= excess;
       }
     }
@@ -669,22 +674,45 @@ function linkedAbort(outer?: AbortSignal): AbortController {
  * JSON object is dropped.
  */
 export class FrameDecoder {
-  private buf = Buffer.alloc(0);
+  private chunks: Buffer[] = [];
+  private bufferedBytes = 0;
+  private expectedTotal: number | undefined;
+  private headerEnd: number | undefined;
 
   push(chunk: Buffer): Record<string, any>[] {
-    this.buf = Buffer.concat([this.buf, chunk]);
+    if (!chunk.length) return [];
+    this.chunks.push(chunk);
+    this.bufferedBytes += chunk.length;
+    // Fast path: if we already parsed the header of an in-flight large frame, wait until enough bytes arrive
+    // instead of concatenating all accumulated chunks O(N²) on every incoming TCP/pipe chunk.
+    if (this.expectedTotal !== undefined && this.bufferedBytes < this.expectedTotal) return [];
+
+    let buf = this.chunks.length === 1 ? this.chunks[0]! : Buffer.concat(this.chunks, this.bufferedBytes);
     const out: Record<string, any>[] = [];
     for (;;) {
-      const end = this.buf.indexOf('\r\n\r\n');
-      if (end < 0) return out;
-      const length = Number(/content-length:\s*(\d+)/i.exec(this.buf.subarray(0, end).toString('latin1'))?.[1]);
+      const end = this.headerEnd !== undefined ? this.headerEnd : buf.indexOf('\r\n\r\n');
+      if (end < 0) {
+        this.headerEnd = undefined;
+        this.expectedTotal = undefined;
+        break;
+      }
+      const length = Number(/content-length:\s*(\d+)/i.exec(buf.subarray(0, end).toString('latin1'))?.[1]);
       if (!Number.isFinite(length)) {
-        this.buf = this.buf.subarray(end + 4);
+        buf = buf.subarray(end + 4);
+        this.headerEnd = undefined;
+        this.expectedTotal = undefined;
         continue;
       }
-      if (this.buf.length < end + 4 + length) return out;
-      const body = this.buf.subarray(end + 4, end + 4 + length).toString('utf8');
-      this.buf = this.buf.subarray(end + 4 + length);
+      const total = end + 4 + length;
+      if (buf.length < total) {
+        this.headerEnd = end;
+        this.expectedTotal = total;
+        break;
+      }
+      const body = buf.subarray(end + 4, total).toString('utf8');
+      buf = buf.subarray(total);
+      this.headerEnd = undefined;
+      this.expectedTotal = undefined;
       try {
         const msg: unknown = JSON.parse(body);
         if (msg && typeof msg === 'object' && !Array.isArray(msg)) out.push(msg as Record<string, any>);
@@ -692,6 +720,16 @@ export class FrameDecoder {
         // not JSON: dropped
       }
     }
+    if (!buf.length) {
+      this.chunks = [];
+      this.bufferedBytes = 0;
+    } else {
+      // Detach a small trailing remainder from a much larger frame buffer so the frame can be GC'd promptly.
+      const kept = buf.buffer.byteLength > buf.length * 4 && buf.length < 64 * 1024 ? Buffer.from(buf) : buf;
+      this.chunks = [kept];
+      this.bufferedBytes = kept.length;
+    }
+    return out;
   }
 }
 

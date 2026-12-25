@@ -16,35 +16,81 @@ const SETTLE_MS = 300;
 
 let seq = 0;
 
+/** Bounded LRU cache of rendered Mermaid SVGs so remounts and panel switches avoid re-parsing/re-rendering. */
+const MAX_MERMAID_CACHE = 32;
+const mermaidCache = new Map<string, { src: string; svg: string; width: number } | null>();
+let lastMermaidInitKey = '';
+let mermaidQueue: Promise<unknown> = Promise.resolve();
+
 /**
  * The diagram as an <img> of its SVG. Agent output is untrusted, and an SVG shown as an image runs
  * no scripts and loads nothing from the network, whatever the diagram source says.
  */
 export async function renderMermaidSvg(code: string, dark: boolean): Promise<{ src: string; svg: string; width: number } | undefined> {
-  const mermaid = await loadMermaid();
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: 'strict',
-    suppressErrorRendering: true,
-    theme: dark ? 'dark' : 'default',
-    fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || undefined,
-    // Forbid external-resource tags during Mermaid's live-DOM measurement pass so untrusted diagram
-    // source cannot trigger outbound image/media/script fetches even before SVG serialization.
-    dompurifyConfig: {
-      FORBID_TAGS: ['img', 'image', 'iframe', 'video', 'audio', 'object', 'embed', 'link', 'source', 'script'],
-    },
-  });
-  if (!(await mermaid.parse(code, { suppressErrors: true }))) return undefined;
-  const { svg } = await mermaid.render(`mermaid-${++seq}`, code);
-  // Mermaid serialises as HTML; an SVG image must be well-formed XML. Give it its own size, too.
-  const el = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
-  const box = el?.viewBox.baseVal;
-  if (!el || !box?.width || !box.height) return undefined;
-  el.setAttribute('width', String(Math.ceil(box.width)));
-  el.setAttribute('height', String(Math.ceil(box.height)));
-  el.style.removeProperty('max-width');
-  const xml = new XMLSerializer().serializeToString(el);
-  return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`, svg: xml, width: Math.ceil(box.width) };
+  const fontFamily = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || '';
+  const cacheKey = `${dark ? '1' : '0'}\u0000${fontFamily}\u0000${code}`;
+  const cached = mermaidCache.get(cacheKey);
+  if (cached !== undefined) {
+    mermaidCache.delete(cacheKey);
+    mermaidCache.set(cacheKey, cached);
+    return cached ?? undefined;
+  }
+  const run = async (): Promise<{ src: string; svg: string; width: number } | undefined> => {
+    const again = mermaidCache.get(cacheKey);
+    if (again !== undefined) return again ?? undefined;
+    const mermaid = await loadMermaid();
+    const initKey = `${dark ? '1' : '0'}\u0000${fontFamily}`;
+    if (lastMermaidInitKey !== initKey) {
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        suppressErrorRendering: true,
+        theme: dark ? 'dark' : 'default',
+        fontFamily: fontFamily || undefined,
+        // Forbid external-resource tags during Mermaid's live-DOM measurement pass so untrusted diagram
+        // source cannot trigger outbound image/media/script fetches even before SVG serialization.
+        dompurifyConfig: {
+          FORBID_TAGS: ['img', 'image', 'iframe', 'video', 'audio', 'object', 'embed', 'link', 'source', 'script'],
+        },
+      });
+      lastMermaidInitKey = initKey;
+    }
+    if (!(await mermaid.parse(code, { suppressErrors: true }))) {
+      keepMermaidCache(cacheKey, null);
+      return undefined;
+    }
+    const { svg } = await mermaid.render(`mermaid-${++seq}`, code);
+    // Mermaid serialises as HTML; an SVG image must be well-formed XML. Give it its own size, too.
+    const el = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
+    const box = el?.viewBox.baseVal;
+    if (!el || !box?.width || !box.height) {
+      keepMermaidCache(cacheKey, null);
+      return undefined;
+    }
+    el.setAttribute('width', String(Math.ceil(box.width)));
+    el.setAttribute('height', String(Math.ceil(box.height)));
+    el.style.removeProperty('max-width');
+    const xml = new XMLSerializer().serializeToString(el);
+    const result = { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`, svg: xml, width: Math.ceil(box.width) };
+    keepMermaidCache(cacheKey, result);
+    return result;
+  };
+  const task = mermaidQueue.then(run, run);
+  mermaidQueue = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  return task;
+}
+
+function keepMermaidCache(key: string, value: { src: string; svg: string; width: number } | null): void {
+  mermaidCache.delete(key);
+  mermaidCache.set(key, value);
+  while (mermaidCache.size > MAX_MERMAID_CACHE) {
+    const oldest = mermaidCache.keys().next().value;
+    if (oldest === undefined) break;
+    mermaidCache.delete(oldest);
+  }
 }
 
 type Drawn = { code: string; src: string; svg: string; width: number } | { code: string; failed: true };

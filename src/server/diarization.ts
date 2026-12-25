@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   chmodSync,
+  createReadStream,
   createWriteStream,
   mkdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   statfsSync,
   writeFileSync,
 } from 'node:fs';
@@ -170,13 +172,13 @@ export function parsePcm16Wav(wav: Buffer): Pcm16Wav | undefined {
   return { sampleRate, channels, pcm };
 }
 
-/** Builds a standard 44-byte header 16-bit PCM WAV buffer. */
-export function buildPcm16Wav(pcm: Buffer, sampleRate: number, channels = 1): Buffer {
+/** Builds a standard 44-byte 16-bit PCM WAV header for `pcmByteLength` bytes of raw PCM data. */
+export function buildPcm16WavHeader(pcmByteLength: number, sampleRate: number, channels = 1): Buffer {
   const header = Buffer.alloc(44);
   const blockAlign = channels * 2;
   const byteRate = sampleRate * blockAlign;
   header.write('RIFF', 0, 'ascii');
-  header.writeUInt32LE(36 + pcm.length, 4);
+  header.writeUInt32LE(36 + pcmByteLength, 4);
   header.write('WAVE', 8, 'ascii');
   header.write('fmt ', 12, 'ascii');
   header.writeUInt32LE(16, 16);
@@ -187,8 +189,13 @@ export function buildPcm16Wav(pcm: Buffer, sampleRate: number, channels = 1): Bu
   header.writeUInt16LE(blockAlign, 32);
   header.writeUInt16LE(16, 34);
   header.write('data', 36, 'ascii');
-  header.writeUInt32LE(pcm.length, 40);
-  return Buffer.concat([header, pcm]);
+  header.writeUInt32LE(pcmByteLength, 40);
+  return header;
+}
+
+/** Builds a standard 44-byte header 16-bit PCM WAV buffer. */
+export function buildPcm16Wav(pcm: Buffer, sampleRate: number, channels = 1): Buffer {
+  return Buffer.concat([buildPcm16WavHeader(pcm.length, sampleRate, channels), pcm]);
 }
 
 /** Slices a 16-bit PCM buffer between `[startSec, endSec]` aligned to whole frames. */
@@ -939,13 +946,26 @@ export class DiarizationService {
       }
       const bin = this.binPath();
       if (!bin || !fileExists(bin)) return [];
-      const pcm = readFileSync(pcmPath);
-      if (!pcm.length) return [];
-      const fullWav = buildPcm16Wav(pcm, state.sampleRate, state.channels);
+      const pcmSize = statSync(pcmPath).size;
+      if (!pcmSize) return [];
       const tmpRoot = relayTmpDir();
       mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
       const tmpWav = join(tmpRoot, `${RUN_TMP_PREFIXES.diarize}full-${randomUUID()}.wav`);
-      writeFileSync(tmpWav, fullWav, { flag: 'wx', mode: 0o600 });
+      // Stream the 44-byte WAV header + raw PCM file to disk instead of loading + duplicating hundreds of MB in RAM.
+      const header = buildPcm16WavHeader(pcmSize, state.sampleRate, state.channels);
+      const out = createWriteStream(tmpWav, { flags: 'wx', mode: 0o600 });
+      try {
+        await pipeline(
+          (async function* () {
+            yield header;
+            for await (const chunk of createReadStream(pcmPath)) yield chunk;
+          })(),
+          out,
+        );
+      } catch (err) {
+        rmSync(tmpWav, { force: true });
+        throw err;
+      }
       try {
         const threads = String(Math.max(1, Math.min(4, availableParallelism())));
         const env = this.execEnv();

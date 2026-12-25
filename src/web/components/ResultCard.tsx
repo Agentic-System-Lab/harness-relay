@@ -22,12 +22,21 @@ const PDF_LINES_MAX_BYTES = 10 * 1024 * 1024;
  */
 const rootsAsked = new Map<string, { at: number; worktrees: string; roots: Promise<FileRoot[]> }>();
 const ROOTS_FOR_MS = 10_000;
+const MAX_ROOTS_ASKED = 64;
 
 function rootsOf(convId: string, worktrees: string): Promise<FileRoot[]> {
+  const now = Date.now();
   const known = rootsAsked.get(convId);
-  if (known && known.worktrees === worktrees && Date.now() - known.at < ROOTS_FOR_MS) return known.roots;
+  if (known && known.worktrees === worktrees && now - known.at < ROOTS_FOR_MS) return known.roots;
+  for (const [k, v] of rootsAsked) if (now - v.at >= ROOTS_FOR_MS) rootsAsked.delete(k);
   const roots = api.listFiles(convId, 'cwd', '').then((l) => l.roots);
-  rootsAsked.set(convId, { at: Date.now(), worktrees, roots });
+  rootsAsked.delete(convId);
+  rootsAsked.set(convId, { at: now, worktrees, roots });
+  while (rootsAsked.size > MAX_ROOTS_ASKED) {
+    const oldest = rootsAsked.keys().next().value;
+    if (oldest === undefined) break;
+    rootsAsked.delete(oldest);
+  }
   roots.catch(() => rootsAsked.delete(convId));
   return roots;
 }
@@ -89,6 +98,7 @@ function ResultCard({
   const [preview, setPreview] = useState<Preview>({ state: 'loading' });
   useEffect(() => {
     let stop = false;
+    const ac = new AbortController();
     void (async () => {
       try {
         const place = await placeOf(convId, file, worktrees);
@@ -103,9 +113,9 @@ function ResultCard({
         // A PDF's first lines, read from its first page by pdf.js (loaded now), when it is not too large.
         if (file.ext === 'pdf' && p.size <= PDF_LINES_MAX_BYTES) {
           const pdf = await import('../pdf');
-          const lines = await pdf
-            .pdfFirstLines(await pdf.fileBytes(api.downloadFileUrl(convId, place.root, place.path), PDF_LINES_MAX_BYTES))
-            .catch(() => []);
+          const bytes = await pdf.fileBytes(api.downloadFileUrl(convId, place.root, place.path), PDF_LINES_MAX_BYTES, ac.signal);
+          if (stop) return;
+          const lines = await pdf.pdfFirstLines(bytes).catch(() => []);
           if (!stop && lines.length) setPreview({ ...ready, lines });
         }
       } catch (e) {
@@ -115,6 +125,7 @@ function ResultCard({
     })();
     return () => {
       stop = true;
+      ac.abort();
     };
   }, [convId, file.path, file.worktree, file.lines, file.ext, worktrees]);
 

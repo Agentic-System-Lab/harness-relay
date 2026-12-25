@@ -265,7 +265,7 @@ export class Suggestions {
   /** Explore: starts its chat (read-only, the lead agent designing the team), and returns it. */
   async explore(id: string): Promise<{ suggestion: Suggestion; conversationId: string }> {
     const s = this.find(id);
-    if (s.state === 'explored' && s.conversationId && this.store.get(s.conversationId)) {
+    if (s.state === 'explored' && s.conversationId && this.store.exists(s.conversationId)) {
       return { suggestion: s, conversationId: s.conversationId };
     }
     if (this.starting.has(id)) throw new HttpError(409, t().suggestions.starting);
