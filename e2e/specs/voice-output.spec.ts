@@ -165,54 +165,88 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await strip.getByRole('button', { name: 'Close' }).click();
   });
 
-  test('reads Ask the Lead Member answers aloud inside the dialog and continues on the global strip after closing', async ({
+  test('reads Ask the Lead Member answers aloud inside the side panel and continues on the global strip after closing', async ({
     page,
     relay,
   }) => {
     await mockSpeechSynthesis(page);
     await page.goto(relay.base);
 
-    // Intercept workspace/ask so the test runs fast and deterministically.
-    await page.route('**/api/workspace/ask', async (route) => {
+    const threadPayload = {
+      leadProvider: 'claude',
+      leadName: 'Claude',
+      messages: [
+        { id: 'q1', role: 'user', status: 'done', text: 'What needs my attention?', createdAt: 1000 },
+        {
+          id: 'a1',
+          role: 'agent',
+          status: 'done',
+          text: 'Everything is on track. You have zero pending approvals right now.',
+          routes: [],
+          createdAt: 1001,
+        },
+      ],
+    };
+    let answered = false;
+
+    // Intercept workspace/ask thread, SSE, and POST so the test runs fast and deterministically.
+    await page.route('**/api/workspace/ask/thread', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          answer: 'Everything is on track. You have zero pending approvals right now.',
-          routes: [],
-        }),
+        body: JSON.stringify(answered ? threadPayload : { leadProvider: 'claude', leadName: 'Claude', messages: [] }),
       });
+    });
+    await page.route('**/api/workspace/ask/events', async (route) => {
+      const payload = answered ? threadPayload : { leadProvider: 'claude', leadName: 'Claude', messages: [] };
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body: `data: ${JSON.stringify({ type: 'thread', thread: payload })}\n\n`,
+      });
+    });
+    await page.route('**/api/workspace/ask', async (route) => {
+      if (route.request().method() === 'POST') {
+        answered = true;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(threadPayload),
+        });
+        return;
+      }
+      await route.continue();
     });
 
     await page.locator('.sidebar-actions .sidebar-action-lead').click();
-    const dialog = page.locator('.lead-ask-dialog');
-    await expect(dialog).toBeVisible();
-    await dialog.locator('textarea').fill('What needs my attention?');
-    await dialog.locator('textarea').press('Enter');
+    const panel = page.locator('.lead-ask-panel');
+    await expect(panel).toBeVisible();
+    await panel.locator('textarea').fill('What needs my attention?');
+    await panel.locator('textarea').press('Enter');
 
-    const answer = dialog.locator('.lead-ask-entry').first();
+    const answer = panel.locator('.side-follow-up-msg.agent').first();
     await expect(answer).toContainText('Everything is on track.');
 
     const listenBtn = answer.locator('button[aria-label="Listen"]');
     await expect(listenBtn).toBeVisible();
     await listenBtn.click();
 
-    // Embedded playback strip is directly usable inside the dialog, and the duplicate top strip is suppressed.
-    const dialogStrip = dialog.locator('.tts-playback-strip.embedded');
-    await expect(dialogStrip).toBeVisible();
+    // Embedded playback strip is directly usable inside the panel, and the duplicate top strip is suppressed.
+    const panelStrip = panel.locator('.tts-playback-strip.embedded');
+    await expect(panelStrip).toBeVisible();
     await expect(page.locator('.tts-playback-strip')).toHaveCount(1);
-    await expect(dialogStrip).toContainText('Lead member');
+    await expect(panelStrip).toContainText('Lead member');
     await expect(answer).toHaveClass(/tts-speaking-highlight/);
 
-    // Pause & resume right inside LeadAskDialog
-    await dialogStrip.locator('button[aria-label="Pause"]').click();
-    await expect(dialogStrip.locator('button[aria-label="Resume"]')).toBeVisible();
-    await dialogStrip.locator('button[aria-label="Resume"]').click();
-    await expect(dialogStrip.locator('button[aria-label="Pause"]')).toBeVisible();
+    // Pause & resume right inside LeadAskPanel
+    await panelStrip.locator('button[aria-label="Pause"]').click();
+    await expect(panelStrip.locator('button[aria-label="Resume"]')).toBeVisible();
+    await panelStrip.locator('button[aria-label="Resume"]').click();
+    await expect(panelStrip.locator('button[aria-label="Pause"]')).toBeVisible();
 
-    // Close the dialog while audio continues playing on the global playback strip
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
+    // Close the side panel while audio continues playing on the global playback strip
+    await panel.locator('header').getByRole('button', { name: 'Close' }).click();
+    await expect(panel).toBeHidden();
     const globalStrip = page.locator('.tts-playback-strip:not(.embedded)');
     await expect(globalStrip).toBeVisible();
     await expect(globalStrip).toContainText('Lead member');

@@ -62,8 +62,7 @@ import type {
   ProjectAskStartResponse,
   ProjectAskThread,
   ProjectBriefSynthesis,
-  WorkspaceAskHistoryEntry,
-  WorkspaceAskReply,
+  WorkspaceAskThread,
   ProjectStart,
   TaskReview,
   Conversation,
@@ -760,8 +759,26 @@ export const api = {
     request<ProjectAskThread>('GET', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`, undefined, signal),
   stopProjectAsk: (id: string, askId: string) =>
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
-  askWorkspace: (question: string, history?: WorkspaceAskHistoryEntry[], signal?: AbortSignal) =>
-    request<WorkspaceAskReply>('POST', '/api/workspace/ask', { question, ...(history?.length ? { history } : {}) }, signal),
+  workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
+  /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
+  workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {
+    const key = readKey();
+    const res = await fetch('/api/workspace/ask/events', {
+      headers: headers(false, key),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (res.status === 401 && (await signedOut(err.code, key, { resent }))) {
+        return api.workspaceAskEvents(signal, true);
+      }
+      throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
+    }
+    return res;
+  },
+  askWorkspace: (question: string) => request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question }),
+  stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
+  clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
       handled: true,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { needsOf } from '../shared/notify';
+import { workspaceAskButtonStatus } from '../shared/workspaceAsk';
 import {
   cwdsOf,
   type ConversationGroup,
@@ -28,6 +29,7 @@ import { replyElementId, revealMessage } from './review';
 import { Home } from './components/Home';
 import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
+import { LogoSpinner } from './components/Logo';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
 import { NewProject, emptyProjectDraft } from './components/NewProject';
@@ -56,6 +58,7 @@ import { useI18n, useT } from './i18n';
 import {
   OPEN_BRIEF,
   OPEN_INBOX,
+  OPEN_LEAD_ASK,
   PUSH_RESYNC_MS,
   PageAlerts,
   SOUND_UNLOCK_EVENTS,
@@ -63,10 +66,12 @@ import {
   isIos,
   listenForClicks,
   opensInbox,
+  opensLeadAsk,
   syncPush,
   unlockSound,
   useAlertPrefs,
 } from './alerts';
+import { PREVIEW_WIDTH_KEY, storedPreviewWidth } from './appPreview';
 import { EMPTY_INBOX, readOnView, readViewKey, sameSummary } from './inbox';
 import { inboxCount } from './suggestions';
 import { refreshLimits } from './limits';
@@ -90,7 +95,6 @@ import { useDialogsHeld, useDialogsOpen } from './components/useDialog';
 import { useSidebarDrawer } from './components/useSidebarDrawer';
 import { type ReportKind } from './report';
 import { markKitsSetupDone, pendingTour, readGuide, readKitsSetupDone, shouldOfferKitSetup } from './tour';
-import { toWorkspaceAskHistory, type WorkspaceAskEntry } from './workspaceAsk';
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
@@ -101,7 +105,7 @@ const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialo
 const WithheldEnvDialog = lazyPart(() => import('./components/WithheldEnvDialog').then((m) => m.WithheldEnvDialog));
 const BranchDialog = lazyPart(() => import('./components/BranchDialog').then((m) => m.BranchDialog));
 const InboxDialog = lazyPart(() => import('./components/InboxDialog').then((m) => m.InboxDialog));
-const LeadAskDialog = lazyPart(() => import('./components/LeadAskDialog').then((m) => m.LeadAskDialog));
+const LeadAskPanel = lazyPart(() => import('./components/LeadAskPanel').then((m) => m.LeadAskPanel));
 
 type SeenMap = Record<string, number>;
 const SEEN_KEY = 'relay:seen';
@@ -234,77 +238,31 @@ function RelayApp() {
   }, []);
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
-  // Global read-only Ask the Lead Member dialog state (kept across route jumps until cleared).
-  // Live draft text lives inside `LeadAskDialog` and mirrors to `leadAskDraftRef` so typing never
-  // re-renders `RelayApp`; `leadAskRestore` pushes a draft back only on failed submit or manual Stop.
+  // Global read-only Ask the Lead Member right-hand side panel (runs in the background on the server).
   const [leadAskOpen, setLeadAskOpen] = useState(false);
-  const leadAskDraftRef = useRef('');
-  const [leadAskRestore, setLeadAskRestore] = useState<{ seq: number; text: string } | undefined>(undefined);
-  const [leadAskEntries, setLeadAskEntries] = useState<WorkspaceAskEntry[]>([]);
-  const [leadAsking, setLeadAsking] = useState(false);
-  const [leadAskPending, setLeadAskPending] = useState<string | undefined>(undefined);
-  const leadAskPendingRef = useRef<string | undefined>(undefined);
-  leadAskPendingRef.current = leadAskPending;
-  const [leadAskError, setLeadAskError] = useState<string | undefined>(undefined);
-  const leadAskAbort = useRef<AbortController | null>(null);
-  const leadAskEntriesRef = useRef(leadAskEntries);
-  leadAskEntriesRef.current = leadAskEntries;
-  useEffect(() => () => leadAskAbort.current?.abort(), []);
-  const restoreLeadAskDraft = useCallback((text: string) => {
-    leadAskDraftRef.current = text;
-    setLeadAskRestore((prev) => ({ seq: (prev?.seq ?? 0) + 1, text }));
+  const leadAskOpenRef = useRef(leadAskOpen);
+  leadAskOpenRef.current = leadAskOpen;
+  const [leadAskWidth, setLeadAskWidth] = useState<number | undefined>(() => {
+    try {
+      return storedPreviewWidth(localStorage.getItem(PREVIEW_WIDTH_KEY));
+    } catch {
+      return undefined;
+    }
+  });
+  const resizeLeadAsk = useCallback((width: number | undefined, final: boolean) => {
+    setLeadAskWidth(width);
+    if (!final) return;
+    try {
+      if (width === undefined) localStorage.removeItem(PREVIEW_WIDTH_KEY);
+      else localStorage.setItem(PREVIEW_WIDTH_KEY, String(width));
+    } catch {
+      /* storage unavailable */
+    }
   }, []);
-  const setLeadAskDraftRef = useCallback((next: string) => {
-    leadAskDraftRef.current = next;
+  const toggleLeadAsk = useCallback(() => {
+    setSidebarOpen(false);
+    setLeadAskOpen((open) => !open);
   }, []);
-  const stopLeadAsk = useCallback(() => {
-    const pending = leadAskPendingRef.current;
-    leadAskAbort.current?.abort();
-    leadAskAbort.current = null;
-    setLeadAsking(false);
-    setLeadAskPending(undefined);
-    if (pending && !leadAskDraftRef.current.trim()) restoreLeadAskDraft(pending);
-  }, [restoreLeadAskDraft]);
-  const submitLeadAsk = useCallback(
-    async (question: string) => {
-      const clean = question.trim();
-      if (!clean) return;
-      leadAskAbort.current?.abort();
-      const ctrl = new AbortController();
-      leadAskAbort.current = ctrl;
-      leadAskDraftRef.current = '';
-      setLeadAskError(undefined);
-      setLeadAskPending(clean);
-      setLeadAsking(true);
-      try {
-        const history = toWorkspaceAskHistory(leadAskEntriesRef.current);
-        const reply = await api.askWorkspace(clean, history, ctrl.signal);
-        if (ctrl.signal.aborted) return;
-        const entry: WorkspaceAskEntry = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          ...reply,
-        };
-        setLeadAskEntries((prev) => [...prev, entry]);
-      } catch (e) {
-        if (!ctrl.signal.aborted) {
-          setLeadAskError((e as Error).message);
-          restoreLeadAskDraft(clean);
-        }
-      } finally {
-        if (leadAskAbort.current === ctrl) {
-          leadAskAbort.current = null;
-          setLeadAsking(false);
-          setLeadAskPending(undefined);
-        }
-      }
-    },
-    [restoreLeadAskDraft],
-  );
-  const clearLeadAsk = useCallback(() => {
-    if (leadAsking) return;
-    setLeadAskEntries([]);
-    setLeadAskError(undefined);
-  }, [leadAsking]);
   const openTour = () => {
     setTourAsk(false);
     setTourOpen(true);
@@ -424,6 +382,7 @@ function RelayApp() {
         viewing: () => (routeNow.current.page === 'chat' ? routeNow.current.id : undefined),
         viewingProject: () => (routeNow.current.page === 'task' ? routeNow.current.id : undefined),
         viewingBrief: () => viewingBriefRef.current,
+        viewingLeadAsk: () => leadAskOpenRef.current,
         conversation: (id) => api.getConversation(id),
         messages: () => messagesNow.current.notifications,
         suggestionMessages: () => messagesNow.current.suggestions,
@@ -593,6 +552,46 @@ function RelayApp() {
   const newestSuggestion = inbox.suggestions?.newest;
   const adjustmentNoticeKey = inbox.projectAdjustments?.map((a) => a.id).join(',') ?? '';
   const briefNoticeKey = inbox.projectBriefs?.map((b) => b.id).join(',') ?? '';
+  const workspaceAskNoticeKey = inbox.workspaceAsks?.map((w) => w.id).join(',') ?? '';
+  const workspaceAskSyncSignal = `${inbox.workspaceAskRunning ? '1' : '0'}:${workspaceAskNoticeKey}`;
+  const leadAskStatus = workspaceAskButtonStatus(Boolean(inbox.workspaceAskRunning), inbox.workspaceAsks?.[0]?.kind);
+
+  // Mark global Ask-the-Lead notifications read automatically while the side panel is open and focused,
+  // including when returning window focus or tab visibility while the panel is already open.
+  const markingLeadAsk = useRef(false);
+  useEffect(() => {
+    if (!leadAskOpen || !inbox.workspaceAsks?.length) return;
+    const markIfFocused = () => {
+      if (markingLeadAsk.current) return;
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      markingLeadAsk.current = true;
+      api
+        .readNotifications({ workspaceAsk: true })
+        .catch(() => undefined)
+        .finally(() => {
+          markingLeadAsk.current = false;
+          refreshConversations();
+        });
+    };
+    markIfFocused();
+    window.addEventListener('focus', markIfFocused);
+    document.addEventListener('visibilitychange', markIfFocused);
+    return () => {
+      window.removeEventListener('focus', markIfFocused);
+      document.removeEventListener('visibilitychange', markIfFocused);
+    };
+  }, [leadAskOpen, workspaceAskNoticeKey, inbox.workspaceAsks?.length, refreshConversations]);
+
+  // Poll slightly faster while a global Ask-the-Lead run is working in the background so the
+  // sidebar indicator flips to "new reply" and notifications fire promptly.
+  useEffect(() => {
+    if (!inbox.workspaceAskRunning) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshConversations();
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [inbox.workspaceAskRunning, refreshConversations]);
+
   useEffect(() => {
     if (loaded) alerts.heardSuggestions(inboxNow.current.suggestions);
   }, [loaded, newestSuggestion, alerts]);
@@ -603,22 +602,35 @@ function RelayApp() {
     if (loaded) alerts.heardProjectBriefs(inboxNow.current.projectBriefs);
   }, [loaded, briefNoticeKey, alerts]);
   useEffect(() => {
+    if (loaded) alerts.heardWorkspaceAsks(inboxNow.current.workspaceAsks);
+  }, [loaded, workspaceAskNoticeKey, alerts]);
+  useEffect(() => {
     if (loaded) alerts.heard(conversations, listAskedAt.current);
   }, [loaded, conversations, alerts]);
   // A notification of suggestions opens the inbox over the page shown when it is clicked (`OPEN_INBOX`);
-  // the link itself (#/inbox: a new window opened with it, or one followed) opens it over the start page.
+  // a global Ask-the-Lead notification opens the right-hand side panel (`OPEN_LEAD_ASK` / `#/ask-lead`).
   useEffect(() => {
-    const open = () => setInboxOpen(true);
+    const openInbox = () => setInboxOpen(true);
+    const openLeadAsk = () => {
+      setSidebarOpen(false);
+      setLeadAskOpen(true);
+    };
     const onHash = () => {
-      if (!opensInbox(window.location.hash)) return;
-      open();
-      history.replaceState(null, '', hashFor({ page: 'home' }));
+      if (opensInbox(window.location.hash)) {
+        openInbox();
+        history.replaceState(null, '', hashFor({ page: 'home' }));
+      } else if (opensLeadAsk(window.location.hash)) {
+        openLeadAsk();
+        history.replaceState(null, '', hashFor({ page: 'home' }));
+      }
     };
     onHash();
-    window.addEventListener(OPEN_INBOX, open);
+    window.addEventListener(OPEN_INBOX, openInbox);
+    window.addEventListener(OPEN_LEAD_ASK, openLeadAsk);
     window.addEventListener('hashchange', onHash);
     return () => {
-      window.removeEventListener(OPEN_INBOX, open);
+      window.removeEventListener(OPEN_INBOX, openInbox);
+      window.removeEventListener(OPEN_LEAD_ASK, openLeadAsk);
       window.removeEventListener('hashchange', onHash);
     };
   }, []);
@@ -923,7 +935,9 @@ function RelayApp() {
           onOpenInbox={() => setInboxOpen(true)}
           onHome={() => setSidebarOpen(false)}
           onOpenReport={() => openReport()}
-          onOpenLeadAsk={() => setLeadAskOpen(true)}
+          onOpenLeadAsk={toggleLeadAsk}
+          leadAskOpen={leadAskOpen}
+          leadAskStatus={leadAskStatus}
           newGroupToken={newGroupToken}
           onNewMeeting={() => void startNewMeeting()}
           route={route}
@@ -975,7 +989,10 @@ function RelayApp() {
               }
             }}
           />
-          <main className="main">
+          <main
+            className={`main${leadAskOpen ? ' lead-ask-open' : ''}`}
+            style={leadAskOpen && leadAskWidth !== undefined ? { ['--preview-width' as string]: `${leadAskWidth}px` } : undefined}
+          >
             <SeasonalBackdrop intensity={route.page === 'home' ? 'hero' : 'subtle'} />
             <button
               className="menu-button"
@@ -1000,16 +1017,32 @@ function RelayApp() {
                   <PanelIcon />
                 </button>
                 <InboxButton unread={unreadInbox} onOpen={() => setInboxOpen(true)} />
-                <button
-                  type="button"
-                  className="icon-button"
-                  onClick={() => setLeadAskOpen(true)}
-                  aria-haspopup="dialog"
-                  aria-label={t.sidebar.askLeadTitle}
-                  title={t.sidebar.askLeadTitle}
-                >
-                  <SparkleIcon size={17} />
-                </button>
+                {(() => {
+                  const statusText =
+                    leadAskStatus === 'running'
+                      ? t.sidebar.askLeadStatusRunning
+                      : leadAskStatus === 'unread'
+                        ? t.sidebar.askLeadStatusUnread
+                        : leadAskStatus === 'error'
+                          ? t.sidebar.askLeadStatusError
+                          : '';
+                  const label = statusText ? `${t.sidebar.askLeadTitle} · ${statusText}` : t.sidebar.askLeadTitle;
+                  return (
+                    <button
+                      type="button"
+                      className={`icon-button lead-ask-tool-btn${leadAskStatus !== 'idle' ? ` is-${leadAskStatus}` : ''}`}
+                      onClick={toggleLeadAsk}
+                      aria-pressed={leadAskOpen}
+                      aria-label={label}
+                      title={label}
+                    >
+                      {leadAskStatus === 'running' ? <LogoSpinner size={15} /> : <SparkleIcon size={17} />}
+                      {(leadAskStatus === 'unread' || leadAskStatus === 'error') && (
+                        <span className={`lead-ask-corner-dot ${leadAskStatus}`} aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             )}
             {route.page === 'home' && (
@@ -1129,6 +1162,22 @@ function RelayApp() {
                 />
               </Deferred>
             )}
+            {leadAskOpen && (
+              <Deferred inPage onClose={() => setLeadAskOpen(false)}>
+                <LeadAskPanel
+                  hasReadyMember={providers.length ? providers.some((p) => providerState(p) === 'ok') : true}
+                  conversations={conversations}
+                  groups={groups}
+                  syncSignal={workspaceAskSyncSignal}
+                  onUpdated={refreshConversations}
+                  onOpenInbox={() => setInboxOpen(true)}
+                  onOpenTour={openTour}
+                  onNavigated={() => setSidebarOpen(false)}
+                  onResize={resizeLeadAsk}
+                  onClose={() => setLeadAskOpen(false)}
+                />
+              </Deferred>
+            )}
           </main>
         </div>
         {inboxOpen && (
@@ -1138,29 +1187,6 @@ function RelayApp() {
               onClose={() => setInboxOpen(false)}
               onChanged={refreshConversations}
               onOpened={() => setSidebarOpen(false)}
-            />
-          </Deferred>
-        )}
-        {leadAskOpen && (
-          <Deferred onClose={() => setLeadAskOpen(false)}>
-            <LeadAskDialog
-              entries={leadAskEntries}
-              initialDraft={leadAskDraftRef.current}
-              restoreDraft={leadAskRestore}
-              onDraftChange={setLeadAskDraftRef}
-              asking={leadAsking}
-              pendingQuestion={leadAskPending}
-              error={leadAskError}
-              hasReadyMember={providers.length ? providers.some((p) => providerState(p) === 'ok') : true}
-              conversations={conversations}
-              groups={groups}
-              onAsk={(q) => void submitLeadAsk(q)}
-              onStop={stopLeadAsk}
-              onClear={clearLeadAsk}
-              onOpenInbox={() => setInboxOpen(true)}
-              onOpenTour={openTour}
-              onNavigated={() => setSidebarOpen(false)}
-              onClose={() => setLeadAskOpen(false)}
             />
           </Deferred>
         )}

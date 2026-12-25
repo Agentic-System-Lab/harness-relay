@@ -21,6 +21,11 @@
   margin-bottom: 10px;
 }
 
+.lead-ask-panel .tts-playback-strip.embedded {
+  margin: 10px 14px 0;
+  flex-shrink: 0;
+}
+
 .tts-strip-main {
   display: flex;
   align-items: center;
@@ -188,7 +193,7 @@
   overflow-wrap: anywhere;
 }
 
-/* LeadAskDialog answer action row */
+/* LeadAsk answer action row */
 .lead-ask-answer-bar {
   display: flex;
   align-items: center;

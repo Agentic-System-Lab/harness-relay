@@ -204,3 +204,41 @@ export function workspaceAskRunPolicy(req: {
     toolless: false,
   };
 }
+
+/**
+ * Pure gate (`workspace_ask_can_send` in `bend/features.bend`):
+ * a new background global Ask-the-Lead turn may start ONLY when no answer is currently streaming,
+ * the lead member is not paused, and the server is not shutting down.
+ */
+export function workspaceAskCanSend(isStreaming: boolean, leadPaused: boolean, closing: boolean): boolean {
+  return !isStreaming && !leadPaused && !closing;
+}
+
+/**
+ * Pure commit gate (`workspace_ask_commit_allowed` in `bend/features.bend`):
+ * a background global Ask-the-Lead run may commit its answer/error and emit notifications ONLY when
+ * it is still the active run, the server is not shutting down, and the target agent message is still streaming.
+ */
+export function workspaceAskCommitAllowed(isCurrentRun: boolean, notClosing: boolean, msgStillStreaming: boolean): boolean {
+  return isCurrentRun && notClosing && msgStillStreaming;
+}
+
+/** Visual indicator status for the global "Ask lead" trigger button in the sidebar and collapsed toolbar. */
+export type WorkspaceAskButtonStatus = 'idle' | 'running' | 'unread' | 'error';
+
+/**
+ * Pure button status projection (`workspace_ask_button_status` in `bend/features.bend`):
+ * - `'running'` while the lead member is actively answering in the background;
+ * - `'error'` when the newest unread background outcome failed;
+ * - `'unread'` when the lead member finished answering while the panel was closed or unfocused;
+ * - `'idle'` otherwise.
+ */
+export function workspaceAskButtonStatus(
+  running: boolean,
+  latestUnreadKind?: 'workspaceAsk' | 'workspaceAskError',
+): WorkspaceAskButtonStatus {
+  if (running) return 'running';
+  if (latestUnreadKind === 'workspaceAskError') return 'error';
+  if (latestUnreadKind === 'workspaceAsk') return 'unread';
+  return 'idle';
+}

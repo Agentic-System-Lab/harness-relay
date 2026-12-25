@@ -1,0 +1,735 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import {
+  WORKSPACE_ASK_LIMITS,
+  providerLabel,
+  type ConversationGroup,
+  type ConversationSummary,
+  type WorkspaceAskRoute,
+  type WorkspaceAskStreamEvent,
+  type WorkspaceAskThread,
+} from '../../shared/types';
+import { ApiError, api } from '../api';
+import { sseMessages } from '../appPreview';
+import { enterSends, isImeComposing, isTouchScreen } from '../chat';
+import { useI18n } from '../i18n';
+import { revealItem, scrollToSection, settingsHref } from '../route';
+import { formatSideFollowUpMeta, hasSideFollowUpMeta } from '../sideFollowUp';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
+import { providerColor } from '../util';
+import { insertTranscript } from '../voice';
+import { mergeWorkspaceAskThread, resolveWorkspaceRoute } from '../workspaceAsk';
+import { CopyButton } from './CopyButton';
+import { DialogClose } from './DialogShell';
+import {
+  ArrowUpRightIcon,
+  BellIcon,
+  BoardIcon,
+  ClockIcon,
+  CopyIcon,
+  FollowUpIcon,
+  PlusIcon,
+  SettingsIcon,
+  SparkleIcon,
+  SpeakerIcon,
+  StopSquareIcon,
+} from './icons';
+import { Loading } from './Loading';
+import { LogoSpinner } from './Logo';
+import { Markdown } from './Markdown';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
+import { PanelDivider } from './PanelDivider';
+import { TtsPlaybackStrip } from './TtsPlaybackStrip';
+import { useDialog } from './useDialog';
+import { VoiceButton } from './VoiceInput';
+
+/** How often the side panel refreshes the global Ask-the-Lead thread while the lead member is still answering. */
+const ASK_POLL_MS = 900;
+
+const opensElsewhere = (e: MouseEvent<HTMLAnchorElement>) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
+
+function RouteIcon({ route }: { route: WorkspaceAskRoute }) {
+  if (route.kind === 'project') return <BoardIcon size={15} />;
+  if (route.kind === 'automation') return <ClockIcon size={15} />;
+  if (route.kind === 'settings') return <SettingsIcon size={15} />;
+  if (route.kind === 'action') {
+    if (route.target === 'inbox') return <BellIcon size={15} />;
+    if (route.target === 'tour') return <SparkleIcon size={15} />;
+    return <PlusIcon size={15} />;
+  }
+  return <FollowUpIcon size={15} />;
+}
+
+interface Props {
+  hasReadyMember?: boolean;
+  conversations: readonly ConversationSummary[];
+  groups: readonly ConversationGroup[];
+  /** Changes whenever background Ask-the-Lead status changes in InboxSummary (keeps panel synced across tabs). */
+  syncSignal: string;
+  onUpdated: () => void;
+  onOpenInbox: () => void;
+  onOpenTour: () => void;
+  onNavigated: () => void;
+  onResize?: (width: number | undefined, final: boolean) => void;
+  onClose: () => void;
+}
+
+/**
+ * Right-hand global Ask-the-Lead side panel reusing the `SideFollowUpPanel` / `ProjectAskPanel`
+ * layout & controls (with `PanelDivider` on wide screens > 1100px and full-screen modal dialog below
+ * 1100px). Runs in the background on the server so closing the panel, switching views, or reloading
+ * never interrupts the lead member; notifies the user when answered, and keeps the preset starter
+ * questions right inside the panel.
+ */
+export function LeadAskPanel({
+  hasReadyMember = true,
+  conversations,
+  groups,
+  syncSignal,
+  onUpdated,
+  onOpenInbox,
+  onOpenTour,
+  onNavigated,
+  onResize,
+  onClose,
+}: Props) {
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
+  const s = t.sidebar;
+  const f = t.sideFollowUp;
+  const seenAnswersRef = useRef<Set<string> | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1100px)').matches);
+  useEffect(() => {
+    const media = matchMedia('(max-width: 1100px)');
+    const changed = () => setNarrow(media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  useDialog(panelRef, onClose, narrow);
+
+  const [thread, setThread] = useState<WorkspaceAskThread | undefined>(undefined);
+  const [loadError, setLoadError] = useState('');
+  const [retrySeq, setRetrySeq] = useState(0);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [error, setError] = useState('');
+  const sendingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const hasThreadRef = useRef(false);
+  const syncGenRef = useRef(0);
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const narrowRef = useRef(narrow);
+  narrowRef.current = narrow;
+  const wasStreamingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const messages = thread?.messages ?? [];
+  const streaming = messages.some((m) => m.status === 'streaming');
+
+  // Focus composer on desktop when opened.
+  useEffect(() => {
+    if (!narrowRef.current && hasReadyMember) {
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }
+  }, [hasReadyMember]);
+
+  // Stream live updates (initial snapshot, incremental answer text deltas, and completion/error/stop/clear)
+  // over authenticated SSE while the panel is open, reconnecting with backoff on transient drops.
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
+
+    const applyEvent = (ev: WorkspaceAskStreamEvent) => {
+      if (ev.type === 'thread') {
+        hasThreadRef.current = true;
+        const stillStreaming = ev.thread.messages.some((m) => m.status === 'streaming');
+        const ended = wasStreamingRef.current && !stillStreaming;
+        wasStreamingRef.current = stillStreaming;
+        setThread(ev.thread);
+        setLoadError('');
+        if (ended) onUpdatedRef.current();
+      } else if (ev.type === 'delta') {
+        setThread((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: prev.messages.map((m) => (m.id === ev.messageId && m.status === 'streaming' ? { ...m, text: ev.text } : m)),
+          };
+        });
+      }
+    };
+
+    const connect = async () => {
+      try {
+        const res = await api.workspaceAskEvents(controller.signal);
+        retries = 0;
+        const reader = res.body?.getReader();
+        if (!reader) {
+          const loaded = await api.workspaceAskThread(controller.signal);
+          if (!alive || controller.signal.aborted) return;
+          applyEvent({ type: 'thread', thread: loaded });
+          return;
+        }
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (alive && !controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const { messages: chunks, rest } = sseMessages(buffer);
+          buffer = rest;
+          for (const raw of chunks) {
+            try {
+              const ev = JSON.parse(raw) as WorkspaceAskStreamEvent;
+              if (ev && (ev.type === 'thread' || ev.type === 'delta')) applyEvent(ev);
+            } catch {
+              /* ignore malformed event */
+            }
+          }
+        }
+      } catch (err) {
+        if (!alive || controller.signal.aborted) return;
+        if (!hasThreadRef.current) setLoadError(err instanceof Error ? err.message : String(err));
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+        retries += 1;
+      }
+      if (alive && !controller.signal.aborted) {
+        const delay = retries <= 1 ? ASK_POLL_MS : retries === 2 ? 2000 : 5000;
+        reconnectTimer = setTimeout(() => void connect(), delay);
+      }
+    };
+
+    void connect();
+    return () => {
+      alive = false;
+      clearTimeout(reconnectTimer);
+      controller.abort();
+    };
+  }, [retrySeq]);
+
+  // Refresh snapshot when external InboxSummary signals a state change (backup if SSE was reconnecting).
+  useEffect(() => {
+    if (!syncSignal) return;
+    const gen = ++syncGenRef.current;
+    const controller = new AbortController();
+    api
+      .workspaceAskThread(controller.signal)
+      .then((loaded) => {
+        if (controller.signal.aborted || syncGenRef.current !== gen) return;
+        hasThreadRef.current = true;
+        setThread((prev) => {
+          const merged = mergeWorkspaceAskThread(prev, loaded);
+          wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+          return merged;
+        });
+        setLoadError('');
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [syncSignal]);
+
+  // Auto-resize composer textarea cleanly (identical to SideFollowUpPanel & ProjectAskPanel).
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (draft) el.style.height = `${Math.min(144, el.scrollHeight)}px`;
+  }, [draft, hasReadyMember]);
+
+  // Keep latest message visible as questions and answers arrive.
+  const lastMsg = messages.at(-1);
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || !messages.length) return;
+    el.scrollTop = el.scrollHeight;
+  }, [messages.length, lastMsg?.text.length, lastMsg?.status]);
+
+  const leadProvider = thread?.leadProvider ?? 'claude';
+  const providerTag = thread?.leadName || providerLabel(leadProvider);
+
+  // Auto-read newly completed Ask-the-Lead answers when Hands-free auto-read is enabled.
+  // Historical messages present on initial snapshot load are marked seen so opening the panel stays quiet.
+  useEffect(() => {
+    if (!thread) return;
+    if (seenAnswersRef.current === null) {
+      seenAnswersRef.current = new Set(thread.messages.filter((m) => m.role === 'agent' && m.status !== 'streaming').map((m) => m.id));
+      return;
+    }
+    for (const m of thread.messages) {
+      if (m.role !== 'agent' || m.status !== 'done' || !m.text.trim()) continue;
+      if (seenAnswersRef.current.has(m.id)) continue;
+      seenAnswersRef.current.add(m.id);
+      ttsPlayer.enqueueAutoReadText({
+        sourceId: `lead-ask:${m.id}`,
+        text: m.text,
+        speakerKey: '__lead__',
+        speakerName: t.tts.strip.leadSpeaker,
+        provider: leadProvider,
+        lang,
+      });
+    }
+  }, [thread, leadProvider, lang, t.tts.strip.leadSpeaker]);
+  const profileTarget = useMemo(
+    () => ({
+      provider: leadProvider,
+      name: s.askLeadTitle,
+      role: s.askLeadIntro,
+      isLead: true,
+    }),
+    [leadProvider, s.askLeadTitle, s.askLeadIntro],
+  );
+
+  const busy = sending || stopping || clearing || streaming;
+  const noMembers = !hasReadyMember && messages.length === 0 && !busy;
+  const canClear = (messages.length > 0 || Boolean(error)) && !busy;
+  const canSubmit = Boolean(draft.trim()) && !busy && !noMembers;
+
+  const insertVoice = (spoken: string) => {
+    setError('');
+    const el = inputRef.current;
+    const current = draftRef.current;
+    const from = el?.selectionStart ?? current.length;
+    const to = el?.selectionEnd ?? from;
+    const next = insertTranscript(current, from, to, spoken);
+    const bounded = next.text.slice(0, WORKSPACE_ASK_LIMITS.questionChars);
+    setDraft(bounded);
+    requestAnimationFrame(() => {
+      el?.focus({ preventScroll: true });
+      const pos = Math.min(next.caret, bounded.length);
+      el?.setSelectionRange(pos, pos);
+    });
+  };
+
+  const submit = async (question = draft) => {
+    const text = question.trim();
+    if (!text || busy || sendingRef.current || noMembers) return;
+    sendingRef.current = true;
+    setError('');
+    setSending(true);
+    try {
+      const updated = await api.askWorkspace(text);
+      if (!mountedRef.current) return;
+      hasThreadRef.current = true;
+      setThread((prev) => {
+        const merged = mergeWorkspaceAskThread(prev, updated);
+        wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+        return merged;
+      });
+      setLoadError('');
+      setDraft('');
+      onUpdatedRef.current();
+    } catch (e) {
+      if (mountedRef.current) setError((e as Error).message);
+    } finally {
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
+    }
+  };
+
+  const stop = async () => {
+    if (stopping) return;
+    setStopping(true);
+    setError('');
+    try {
+      const updated = await api.stopWorkspaceAsk();
+      if (!mountedRef.current) return;
+      hasThreadRef.current = true;
+      setThread(updated);
+      wasStreamingRef.current = false;
+      onUpdatedRef.current();
+    } catch (e) {
+      if (mountedRef.current) setError((e as Error).message);
+    } finally {
+      if (mountedRef.current) setStopping(false);
+    }
+  };
+
+  const clear = async () => {
+    if (busy) return;
+    setClearing(true);
+    setError('');
+    try {
+      const updated = await api.clearWorkspaceAsk();
+      if (!mountedRef.current) return;
+      if (ttsSnap.current?.sourceId?.startsWith('lead-ask:')) ttsPlayer.stop();
+      seenAnswersRef.current?.clear();
+      hasThreadRef.current = true;
+      setThread(updated);
+      wasStreamingRef.current = false;
+      onUpdatedRef.current();
+    } catch (e) {
+      if (mountedRef.current) setError((e as Error).message);
+    } finally {
+      if (mountedRef.current) setClearing(false);
+    }
+  };
+
+  const handleLinkClick = (e: MouseEvent<HTMLAnchorElement>, resolved: ReturnType<typeof resolveWorkspaceRoute>) => {
+    if (opensElsewhere(e)) return;
+    onNavigated();
+    if (narrowRef.current) onClose();
+    if (resolved.settingsItem) {
+      const item = resolved.settingsItem;
+      requestAnimationFrame(() => revealItem(item));
+    } else if (resolved.settingsSection) {
+      const section = resolved.settingsSection;
+      requestAnimationFrame(() => scrollToSection(section, true));
+    }
+  };
+
+  const handleActionClick = (action: 'inbox' | 'tour') => {
+    onNavigated();
+    if (narrowRef.current) onClose();
+    if (action === 'inbox') onOpenInbox();
+    else onOpenTour();
+  };
+
+  return (
+    <>
+      {!narrow && onResize && (
+        <PanelDivider panel={panelRef} onResize={onResize} label={t.appPreview.resize} title={t.appPreview.resizeTitle} />
+      )}
+      <aside
+        ref={panelRef}
+        className="app-preview side-follow-up-panel lead-ask-panel"
+        role={narrow ? 'dialog' : 'region'}
+        aria-modal={narrow || undefined}
+        aria-label={s.askLeadTitle}
+        tabIndex={-1}
+        style={{ ['--accent' as string]: providerColor(leadProvider) }}
+      >
+        <header className="side-follow-up-head">
+          <div className="side-follow-up-identity">
+            <MemberAvatarButton target={profileTarget} className="side-follow-up-avatar-btn" avatarClassName="side-follow-up-avatar" />
+            <div className="side-follow-up-titles">
+              <div className="side-follow-up-title-row">
+                <MemberIdentity target={profileTarget} at={false} showAvatar={false} className="ellipsis side-followup-identity" />
+                {thread && <span className="provider-tag">{providerTag}</span>}
+                <span className="task-tag">{s.askLeadReadOnly}</span>
+              </div>
+              <span className="side-follow-up-privacy">{s.askLeadSubtitle}</span>
+            </div>
+          </div>
+          <div className="lead-ask-head-actions">
+            {canClear && (
+              <button type="button" className="ghost small-button lead-ask-clear" disabled={clearing} onClick={() => void clear()}>
+                {s.askLeadClear}
+              </button>
+            )}
+            <DialogClose onClick={onClose} />
+          </div>
+        </header>
+
+        {ttsSnap.state !== 'idle' && ttsSnap.current?.sourceId?.startsWith('lead-ask:') && <TtsPlaybackStrip embedded />}
+
+        <div className="side-follow-up-messages" ref={listRef}>
+          {thread === undefined && loadError ? (
+            <div className="task-history-error">
+              <span className="group-error" role="alert">
+                {loadError}
+              </span>
+              <button type="button" className="ghost small-button" onClick={() => setRetrySeq((n) => n + 1)}>
+                {t.dialogs.retry}
+              </button>
+            </div>
+          ) : thread === undefined ? (
+            <Loading />
+          ) : noMembers ? (
+            <div className="lead-ask-empty">
+              <div className="lead-ask-empty-head">
+                <SparkleIcon size={18} />
+                <h3>{s.askLeadNoMembersTitle}</h3>
+              </div>
+              <p className="muted small">{s.askLeadNoMembersBody}</p>
+              <div className="lead-ask-empty-actions">
+                <a
+                  className="primary lead-ask-empty-cta"
+                  href={settingsHref('overview')}
+                  onClick={(e) => handleLinkClick(e, { href: settingsHref('overview'), settingsSection: 'overview', gone: false })}
+                >
+                  {s.askLeadAddMember}
+                </a>
+                <button type="button" className="ghost" onClick={() => handleActionClick('tour')}>
+                  {s.askLeadOpenTour}
+                </button>
+              </div>
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="lead-ask-welcome">
+              <p className="muted small lead-ask-intro-text">{s.askLeadIntro}</p>
+              <div className="lead-ask-starters" role="group" aria-label={s.askLeadTitle}>
+                {s.askLeadStarters.map((prompt) => (
+                  <button key={prompt} type="button" className="ghost lead-ask-starter" disabled={busy} onClick={() => void submit(prompt)}>
+                    <SparkleIcon size={14} />
+                    <span>{prompt}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((m) =>
+              m.role === 'user' ? (
+                <div key={m.id} className="side-follow-up-msg user">
+                  <div className="side-follow-up-bubble">
+                    <Markdown text={m.text} breaks />
+                  </div>
+                  {m.text && (
+                    <div className="msg-actions side-follow-up-user-actions">
+                      <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                (() => {
+                  const sourceId = `lead-ask:${m.id}`;
+                  const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
+                  return (
+                    <div key={m.id} className={`side-follow-up-msg agent${speaking ? ' tts-speaking-highlight' : ''}`}>
+                      {m.text ? (
+                        <Markdown text={m.text} />
+                      ) : m.status === 'streaming' ? (
+                        <div className="typing project-ask-typing" role="status" aria-live="polite" aria-label={s.askLeadAsking}>
+                          <LogoSpinner size={16} />
+                          <span className="muted small">{s.askLeadAsking}</span>
+                        </div>
+                      ) : null}
+                      {m.status === 'streaming' && m.text && (
+                        <div className="typing" role="status" aria-live="polite" aria-label={s.askLeadAsking}>
+                          <LogoSpinner size={14} />
+                        </div>
+                      )}
+                      {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
+                      {m.status === 'aborted' && <p className="muted small">{f.stopped}</p>}
+                      {m.routes && m.routes.length > 0 && (
+                        <div className="lead-ask-routes">
+                          <p className="lead-ask-routes-title small muted">{s.askLeadRoutesTitle}</p>
+                          <ul className="lead-ask-route-list">
+                            {m.routes.map((route) => {
+                              const key = `${route.kind}:${route.target}:${route.section ?? ''}`;
+                              const resolved = resolveWorkspaceRoute(route, { conversations, groups });
+                              const kindLabel = s.askLeadRouteKinds[route.kind];
+                              if (resolved.gone) {
+                                return (
+                                  <li key={key} className="lead-ask-route-item gone">
+                                    <div className="lead-ask-route-card">
+                                      <span className="lead-ask-route-icon" aria-hidden="true">
+                                        <RouteIcon route={route} />
+                                      </span>
+                                      <span className="lead-ask-route-copy">
+                                        <span className="lead-ask-route-top">
+                                          <span className="lead-ask-route-label">{route.label}</span>
+                                          <span className="task-tag">{kindLabel}</span>
+                                        </span>
+                                        <span className="muted small">{s.askLeadRouteGone}</span>
+                                      </span>
+                                    </div>
+                                  </li>
+                                );
+                              }
+                              if (resolved.action) {
+                                const act = resolved.action;
+                                return (
+                                  <li key={key} className="lead-ask-route-item">
+                                    <button type="button" className="lead-ask-route-card" onClick={() => handleActionClick(act)}>
+                                      <span className="lead-ask-route-icon" aria-hidden="true">
+                                        <RouteIcon route={route} />
+                                      </span>
+                                      <span className="lead-ask-route-copy">
+                                        <span className="lead-ask-route-top">
+                                          <span className="lead-ask-route-label">{route.label}</span>
+                                          <span className="task-tag">{kindLabel}</span>
+                                        </span>
+                                        {route.reason && <span className="muted small lead-ask-route-reason">{route.reason}</span>}
+                                      </span>
+                                      <span className="lead-ask-route-arrow" aria-hidden="true">
+                                        <ArrowUpRightIcon size={15} />
+                                      </span>
+                                    </button>
+                                  </li>
+                                );
+                              }
+                              return (
+                                <li key={key} className="lead-ask-route-item">
+                                  <a className="lead-ask-route-card" href={resolved.href} onClick={(e) => handleLinkClick(e, resolved)}>
+                                    <span className="lead-ask-route-icon" aria-hidden="true">
+                                      <RouteIcon route={route} />
+                                    </span>
+                                    <span className="lead-ask-route-copy">
+                                      <span className="lead-ask-route-top">
+                                        <span className="lead-ask-route-label">{route.label}</span>
+                                        <span className="task-tag">{kindLabel}</span>
+                                      </span>
+                                      {route.reason && <span className="muted small lead-ask-route-reason">{route.reason}</span>}
+                                    </span>
+                                    <span className="lead-ask-route-arrow" aria-hidden="true">
+                                      <ArrowUpRightIcon size={15} />
+                                    </span>
+                                  </a>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+                      {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (
+                        <div className="side-follow-up-msg-foot">
+                          {m.text && (
+                            <>
+                              <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                              <button
+                                type="button"
+                                className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                                title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                                aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                                aria-pressed={speaking}
+                                onClick={() =>
+                                  ttsPlayer.playText({
+                                    sourceId,
+                                    text: m.text,
+                                    speakerKey: '__lead__',
+                                    speakerName: t.tts.strip.leadSpeaker,
+                                    provider: leadProvider,
+                                    lang,
+                                  })
+                                }
+                              >
+                                {speaking ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
+                              </button>
+                            </>
+                          )}
+                          {hasSideFollowUpMeta(m.meta) && <span className="msg-meta">{formatSideFollowUpMeta(m.meta, t.message)}</span>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
+              ),
+            )
+          )}
+        </div>
+
+        {!noMembers && (
+          <footer className="side-follow-up-composer">
+            {error && (
+              <div className="error-line" role="alert">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  className="icon-button side-follow-up-alert-close"
+                  onClick={() => setError('')}
+                  aria-label={t.common.close}
+                >
+                  <svg
+                    width={14}
+                    height={14}
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              </div>
+            )}
+            <div className="side-follow-up-input-box">
+              <div className="side-follow-up-input-row">
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  value={draft}
+                  maxLength={WORKSPACE_ASK_LIMITS.questionChars}
+                  readOnly={sending}
+                  placeholder={messages.length > 0 ? s.askLeadFollowUpPlaceholder : s.askLeadPlaceholder}
+                  aria-label={messages.length > 0 ? s.askLeadFollowUpPlaceholder : s.askLeadPlaceholder}
+                  onChange={(e) => {
+                    setError('');
+                    setDraft(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (enterSends(e, isTouchScreen())) {
+                      e.preventDefault();
+                      void submit();
+                    }
+                  }}
+                />
+                <div className="side-follow-up-actions">
+                  <VoiceButton
+                    onText={insertVoice}
+                    onError={setError}
+                    onOpenSettings={() => {
+                      onNavigated();
+                      if (narrowRef.current) onClose();
+                    }}
+                  />
+                  {streaming ? (
+                    <button
+                      type="button"
+                      className="danger side-follow-up-send"
+                      disabled={stopping}
+                      aria-label={s.askLeadStop}
+                      title={s.askLeadStop}
+                      onClick={() => void stop()}
+                    >
+                      <svg width={14} height={14} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <rect x="3" y="3" width="10" height="10" rx="2" />
+                      </svg>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary side-follow-up-send"
+                      disabled={!canSubmit}
+                      aria-label={s.askLeadSend}
+                      title={s.askLeadSend}
+                      onClick={() => void submit()}
+                    >
+                      {sending ? (
+                        <LogoSpinner size={14} />
+                      ) : (
+                        <svg
+                          width={16}
+                          height={16}
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 19V5" />
+                          <path d="M5 12l7-7 7 7" />
+                        </svg>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </footer>
+        )}
+      </aside>
+    </>
+  );
+}

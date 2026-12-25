@@ -12,7 +12,9 @@ import type {
   InboxProjectBrief,
   InboxReadRequest,
   InboxSummary,
+  InboxWorkspaceAsk,
 } from '../shared/types';
+import { LEAD_ASK_HASH } from './alerts';
 import type { Messages } from './i18n';
 import { hashFor, type Route } from './route';
 
@@ -90,18 +92,34 @@ const sameSynthesizing = (a: readonly ActiveBriefSynthesis[] | undefined, b: rea
   );
 };
 
+const sameWorkspaceAsks = (a: readonly InboxWorkspaceAsk[] | undefined, b: readonly InboxWorkspaceAsk[] | undefined) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return (
+    left.length === right.length &&
+    left.every((item, i) => {
+      const other = right[i];
+      return (
+        other !== undefined && item.id === other.id && item.kind === other.kind && item.agent === other.agent && item.text === other.text
+      );
+    })
+  );
+};
+
 /** Whether two summaries say the same (a poll that changed nothing keeps the page as it is). */
 export function sameSummary(a: InboxSummary, b: InboxSummary): boolean {
   return (
     a.unread === b.unread &&
     a.newest === b.newest &&
+    Boolean(a.workspaceAskRunning) === Boolean(b.workspaceAskRunning) &&
     a.suggestions?.unread === b.suggestions?.unread &&
     a.suggestions?.newest === b.suggestions?.newest &&
     sameStrings(a.unreadIn, b.unreadIn) &&
     sameStrings(a.unreadProjects, b.unreadProjects) &&
     sameAdjustments(a.projectAdjustments, b.projectAdjustments) &&
     sameBriefs(a.projectBriefs, b.projectBriefs) &&
-    sameSynthesizing(a.briefSynthesizing, b.briefSynthesizing)
+    sameSynthesizing(a.briefSynthesizing, b.briefSynthesizing) &&
+    sameWorkspaceAsks(a.workspaceAsks, b.workspaceAsks)
   );
 }
 
@@ -137,8 +155,9 @@ export function readOnView(
   return undefined;
 }
 
-/** Where clicking a notification in the inbox opens: Settings for auth expiry, its project's adjustments, its brief dialog, or its chat. */
+/** Where clicking a notification in the inbox opens: Ask Lead side panel, Settings for auth expiry, its project's adjustments, its brief dialog, or its chat. */
 export function inboxHref(item: Pick<InboxItem, 'conversationId' | 'groupId'> & { kind?: AlertKind }): string {
+  if (item.kind === 'workspaceAsk' || item.kind === 'workspaceAskError') return LEAD_ASK_HASH;
   if (item.kind === 'auth') return hashFor({ page: 'settings', section: 'members' });
   if ((item.kind === 'brief' || item.kind === 'briefError') && item.conversationId) {
     return hashFor({ page: 'chat', id: item.conversationId, brief: true });
@@ -149,6 +168,7 @@ export function inboxHref(item: Pick<InboxItem, 'conversationId' | 'groupId'> & 
 
 /** The `POST /api/notifications/read` payload for opening one inbox item. */
 export function readPayloadFor(item: Pick<InboxItem, 'id' | 'conversationId' | 'groupId'> & { kind?: AlertKind }): InboxReadRequest {
+  if (item.kind === 'workspaceAsk' || item.kind === 'workspaceAskError') return { workspaceAsk: true };
   if (item.kind === 'auth') return { ids: [item.id] };
   if (item.groupId) return { groupId: item.groupId };
   if (item.conversationId) return { conversationId: item.conversationId };
@@ -163,17 +183,18 @@ export function inboxLine(item: Pick<InboxItem, 'kind' | 'agent'>, m: Messages['
 /** How a notification is marked: the team needs the user, a reply/synthesis ended with an error, or a reply is done. */
 export function inboxTone(kind: AlertKind): 'needs' | 'error' | 'done' {
   if (NEEDS_KINDS.includes(kind)) return 'needs';
-  return kind === 'error' || kind === 'briefError' ? 'error' : 'done';
+  return kind === 'error' || kind === 'briefError' || kind === 'workspaceAskError' ? 'error' : 'done';
 }
 
 /** The list with these marked read, as the server will have it (shown before its answer). */
 export function markedRead(
   items: InboxItem[],
-  which: { ids?: string[]; conversationId?: string; groupId?: string; all?: boolean },
+  which: { ids?: string[]; conversationId?: string; groupId?: string; workspaceAsk?: true; all?: boolean },
 ): InboxItem[] {
   const hit = (i: InboxItem) =>
     which.all ||
     which.ids?.includes(i.id) ||
+    (which.workspaceAsk === true && (i.kind === 'workspaceAsk' || i.kind === 'workspaceAskError')) ||
     (which.conversationId !== undefined && i.conversationId === which.conversationId) ||
     (which.groupId !== undefined && i.groupId === which.groupId);
   return items.map((i) => (!i.read && hit(i) ? { ...i, read: true } : i));

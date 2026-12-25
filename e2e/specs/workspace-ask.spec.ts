@@ -1,4 +1,4 @@
-import { devices, type Page } from '@playwright/test';
+import { devices } from '@playwright/test';
 import type { Conversation, ConversationGroup, VoiceStatus } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { TURN_MS } from '../support/app';
@@ -57,12 +57,12 @@ async function seedRichWorkspace(relay: RelayServer) {
   return { projectGroup, projectChat, autoChat, plainChat };
 }
 
-test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input & routing)', () => {
+test.describe('Ask the Lead Member (side follow-up panel, background execution, notifications & routing)', () => {
   test.afterEach(async ({ page }) => {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
-  test('answers workspace & usage questions read-only, filters bad routes, persists history across navigation, and routes to targets', async ({
+  test('opens right-hand follow-up panel with preset starters, filters bad routes, persists across reloads, and routes to targets', async ({
     page,
     relay,
   }) => {
@@ -74,27 +74,27 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
     await expect(askBtn).toBeVisible();
     await askBtn.click();
 
-    const dialog = page.locator('.lead-ask-dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Read-only');
-    await expect(dialog.locator('.lead-ask-starter')).toHaveCount(4);
-    await expect(dialog.locator('.mic-button')).toBeVisible();
+    const panel = page.locator('.lead-ask-panel.side-follow-up-panel');
+    await expect(panel).toBeVisible();
+    await expect(page.locator('.main > .app-preview-resize')).toBeVisible();
+    await expect(panel).toContainText('Read-only');
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+    await expect(panel.locator('.mic-button')).toBeVisible();
 
     // Ask with e2e:askbadroute to verify server strips hallucinated / disallowed routes.
-    const input = dialog.locator('.lead-ask-composer textarea');
+    const input = panel.locator('.side-follow-up-composer textarea');
     await input.fill('What is the status across my projects and automations? e2e:askbadroute');
-    await dialog.locator('.lead-ask-submit').click();
+    await panel.locator('.side-follow-up-send').click();
 
-    const firstEntry = dialog.locator('.lead-ask-entry').first();
-    await expect(firstEntry).toBeVisible({ timeout: TURN_MS });
-    await expect(firstEntry).toContainText('Workspace Overview');
-    await expect(firstEntry).toContainText('Q3 Launch');
-    await expect(firstEntry).not.toContainText('Ghost Chat');
-    await expect(firstEntry).not.toContainText('Evil Link');
-    await expect(firstEntry).not.toContainText('Unscheduled');
+    const firstReply = panel.locator('.side-follow-up-msg.agent').first();
+    await expect(firstReply).toContainText('Workspace Overview', { timeout: TURN_MS });
+    await expect(firstReply).toContainText('Q3 Launch');
+    await expect(firstReply).not.toContainText('Ghost Chat');
+    await expect(firstReply).not.toContainText('Evil Link');
+    await expect(firstReply).not.toContainText('Unscheduled');
 
     // Verified routes include project, automation, chat, settings, and inbox action.
-    const routes = firstEntry.locator('.lead-ask-route-card');
+    const routes = firstReply.locator('.lead-ask-route-card');
     await expect(routes).toHaveCount(5);
 
     // Strictly read-only: zero conversations or tasks were woken.
@@ -103,35 +103,36 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
       expect(c.messages).toHaveLength(0);
     }
 
-    // Follow-up passes prior Q&A context.
+    // Follow-up passes persisted prior Q&A context automatically.
     await input.fill('Any extra tips? e2e:asknoroute');
     await input.press('Enter');
-    await expect(dialog.locator('.lead-ask-entry')).toHaveCount(2, { timeout: TURN_MS });
-    await expect(dialog.locator('.lead-ask-entry').nth(1)).toContainText('built on 1 prior Q&A turn(s)');
+    const secondReply = panel.locator('.side-follow-up-msg.agent').nth(1);
+    await expect(secondReply).toContainText('built on 1 prior Q&A turn(s)', { timeout: TURN_MS });
+    await expect(secondReply.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
 
-    // Click verified Project route -> closes dialog and navigates directly to the project board section.
-    await firstEntry.locator('.lead-ask-route-card').filter({ hasText: 'Q3 Launch' }).click();
-    await expect(dialog).toBeHidden();
+    // Click verified Project route on desktop -> navigates beside the open side panel.
+    await firstReply.locator('.lead-ask-route-card').filter({ hasText: 'Q3 Launch' }).click();
     await expect(page).toHaveURL(new RegExp(`#/task/${projectGroup.id}/board$`));
+    await expect(panel).toBeVisible();
 
-    // Reopen Ask Lead -> prior Q&A session is preserved so the user can jump to other destinations too.
+    // Reloading the page preserves persisted Q&A history on the server.
+    await page.reload();
     await askBtn.click();
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator('.lead-ask-entry')).toHaveCount(2);
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(2);
 
     // Click verified Settings route -> navigates to Settings → Apps → Mail.
-    await dialog.locator('.lead-ask-route-card').filter({ hasText: 'Mail settings' }).click();
-    await expect(dialog).toBeHidden();
+    await panel.locator('.lead-ask-route-card').filter({ hasText: 'Mail settings' }).click();
     await expect(page).toHaveURL(/#\/settings\/apps\/mail$/);
 
-    // Reopen and click Action route (Notification inbox) -> opens Inbox dialog.
-    await askBtn.click();
-    await dialog.locator('.lead-ask-route-card').filter({ hasText: 'Notification inbox' }).click();
-    await expect(dialog).toBeHidden();
+    // Click Action route (Notification inbox) -> opens Inbox dialog cleanly over the page.
+    await panel.locator('.lead-ask-route-card').filter({ hasText: 'Notification inbox' }).click();
     await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible();
     await page.getByRole('dialog', { name: 'Notifications' }).getByRole('button', { name: 'Close' }).click();
 
-    // Delete one of the routed chats -> reopening Ask Lead marks its route card as `.gone` ("No longer available").
+    // Close panel, delete one of the routed chats, collapse sidebar on an open chat.
+    await panel.locator('.side-follow-up-head .relay-dialog-close').click();
+    await expect(panel).toBeHidden();
     await relay.api(`/api/conversations/${plainChat.id}`, { method: 'DELETE', body: {} });
     await page.goto(`${relay.base}#/c/${projectChat.id}`);
     await expect(page.locator('.chat-head')).toBeVisible();
@@ -147,16 +148,69 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
       })
       .toBe(true);
 
-    const collapsedBtn = page.locator('.sidebar-tools button[aria-label="Ask the lead member"]');
+    const collapsedBtn = page.locator('.sidebar-tools .lead-ask-tool-btn');
     await expect(collapsedBtn).toBeVisible();
     await collapsedBtn.click();
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator('.lead-ask-route-item.gone')).toContainText('No longer available');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.lead-ask-route-item.gone')).toContainText('No longer available');
 
-    // Clear resets the Q&A session cleanly.
-    await dialog.locator('.lead-ask-clear').click();
-    await expect(dialog.locator('.lead-ask-entry')).toHaveCount(0);
-    await expect(dialog.locator('.lead-ask-starter')).toHaveCount(4);
+    // Clear resets the persisted Q&A session cleanly and restores the 4 starter prompts.
+    await panel.locator('.lead-ask-clear').click();
+    await expect(panel.locator('.side-follow-up-msg')).toHaveCount(0);
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+  });
+
+  test('runs in the background after closing the panel, shows running & new-reply indicators on buttons, and notifies in Inbox', async ({
+    page,
+    relay,
+  }) => {
+    await seedRichWorkspace(relay);
+    await page.goto(relay.base);
+
+    const askBtn = page.locator('.sidebar-actions .sidebar-action-lead');
+    await askBtn.click();
+    const panel = page.locator('.lead-ask-panel');
+    await expect(panel).toBeVisible();
+
+    // Start a slow background question and immediately close the panel.
+    const input = panel.locator('.side-follow-up-composer textarea');
+    await input.fill('Check background status e2e:slowask=2');
+    await panel.locator('.side-follow-up-send').click();
+    await expect(panel.locator('.project-ask-typing')).toBeVisible();
+
+    await panel.locator('.side-follow-up-head .relay-dialog-close').click();
+    await expect(panel).toBeHidden();
+
+    // Sidebar Ask Lead button shows "in progress" spinner while the lead answers in the background.
+    await expect(askBtn).toHaveClass(/is-running/);
+    await expect(askBtn.locator('.logo-spinner')).toBeVisible();
+
+    // Once the background run completes, the sidebar button switches to the green "new reply" dot
+    // and the Notification Inbox bell receives the unread completion notification.
+    await expect(askBtn).toHaveClass(/is-unread/, { timeout: TURN_MS });
+    await expect(askBtn.locator('.status-dot.unread')).toBeVisible();
+    const inboxBadge = page.locator('.brand .inbox-badge');
+    await expect(inboxBadge).toBeVisible();
+
+    // Collapsed toolbar button also reflects the unread indicator.
+    await page.locator('.collapse-sidebar').click();
+    const collapsedBtn = page.locator('.sidebar-tools .lead-ask-tool-btn');
+    await expect(collapsedBtn).toHaveClass(/is-unread/);
+    await expect(collapsedBtn.locator('.lead-ask-corner-dot.unread')).toBeVisible();
+    await page.locator('.sidebar-tools button').first().click();
+
+    // Open Notification Inbox -> lists the completed quick-ask notification; clicking it opens the panel and clears unread.
+    await page.locator('.brand .inbox-button').click();
+    const inboxDialog = page.getByRole('dialog', { name: 'Notifications' });
+    await expect(inboxDialog).toBeVisible();
+    const item = inboxDialog.locator('.inbox-item').filter({ hasText: 'Ask the lead member' }).first();
+    await expect(item).toBeVisible();
+    await item.click();
+
+    await expect(inboxDialog).toBeHidden();
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('Workspace Overview');
+    await expect(askBtn).not.toHaveClass(/is-unread/);
   });
 
   test('supports voice input dictation into Ask the Lead Member and stop/error handling', async ({ page, relay }) => {
@@ -168,44 +222,39 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
     await page.route('**/api/voice/transcribe', (route) => route.fulfill({ json: { text: 'Summarize my Q3 Launch progress' } }));
 
     await page.locator('.sidebar-actions .sidebar-action-lead').click();
-    const dialog = page.locator('.lead-ask-dialog');
-    await expect(dialog).toBeVisible();
-
-    // Pressing Escape while recording cancels recording without closing LeadAskDialog.
-    await dialog.locator('.mic-button').click();
-    const stopRec = dialog.locator('.voice-stop');
-    await expect(stopRec).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(stopRec).toBeHidden();
-    await expect(dialog).toBeVisible();
+    const panel = page.locator('.lead-ask-panel');
+    await expect(panel).toBeVisible();
 
     // Click mic -> record briefly -> click stop -> transcript populates the textarea.
-    await dialog.locator('.mic-button').click();
+    await panel.locator('.mic-button').click();
+    const stopRec = panel.locator('.voice-stop');
     await expect(stopRec).toBeVisible();
     await page.waitForTimeout(450);
     await stopRec.click();
 
-    const input = dialog.locator('.lead-ask-composer textarea');
+    const input = panel.locator('.side-follow-up-composer textarea');
     await expect(input).toHaveValue('Summarize my Q3 Launch progress', { timeout: 10_000 });
 
     // Submit dictated question.
-    await dialog.locator('.lead-ask-submit').click();
-    await expect(dialog.locator('.lead-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
-    await expect(dialog.locator('.lead-ask-entry').first()).toContainText('Summarize my Q3 Launch progress');
+    await panel.locator('.side-follow-up-send').click();
+    const firstAgent = panel.locator('.side-follow-up-msg.agent').first();
+    await expect(firstAgent).toContainText('Summarize my Q3 Launch progress', {
+      timeout: TURN_MS,
+    });
+    await expect(firstAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
 
-    // Stop cancels an in-flight slow request cleanly and restores the pending draft.
+    // Stop cancels an in-flight slow request cleanly and marks the reply stopped.
     await input.fill('Hold on e2e:slowask=10');
-    await dialog.locator('.lead-ask-submit').click();
-    await expect(dialog.locator('.lead-ask-working')).toBeVisible();
-    await dialog.locator('.lead-ask-working').getByRole('button', { name: 'Stop' }).click();
-    await expect(dialog.locator('.lead-ask-working')).toBeHidden();
-    await expect(input).toHaveValue('Hold on e2e:slowask=10');
+    await panel.locator('.side-follow-up-send').click();
+    await expect(panel.locator('.project-ask-typing')).toBeVisible();
+    await panel.locator('.side-follow-up-send.danger').click();
+    await expect(panel.locator('.project-ask-typing')).toBeHidden();
+    await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('Stopped');
 
-    // Error shows alert cleanly and restores the draft.
+    // Error shows inline error inside the agent message cleanly.
     await input.fill('Break this e2e:askfail');
-    await dialog.locator('.lead-ask-submit').click();
-    await expect(dialog.locator('.lead-ask-error')).toBeVisible({ timeout: TURN_MS });
-    await expect(input).toHaveValue('Break this e2e:askfail');
+    await panel.locator('.side-follow-up-send').click();
+    await expect(panel.locator('.side-follow-up-msg.agent .msg-error')).toBeVisible({ timeout: TURN_MS });
   });
 
   test('shows an onboarding empty state with Add your first member and Guided tour when no members are ready', async ({ page, relay }) => {
@@ -221,22 +270,19 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
     await page.goto(relay.base);
     await page.locator('.sidebar-actions .sidebar-action-lead').click();
 
-    const dialog = page.locator('.lead-ask-dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator('.lead-ask-empty')).toBeVisible();
-    await expect(dialog.locator('.lead-ask-starter')).toHaveCount(0);
-    await expect(dialog.locator('.lead-ask-composer')).toHaveCount(0);
+    const panel = page.locator('.lead-ask-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.lead-ask-empty')).toBeVisible();
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(0);
+    await expect(panel.locator('.side-follow-up-composer')).toHaveCount(0);
 
     // Take the guided tour works right away without a member.
-    await dialog.getByRole('button', { name: 'Take the guided tour' }).click();
-    await expect(dialog).toBeHidden();
+    await panel.getByRole('button', { name: 'Take the guided tour' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // Reopen and click Add your first member -> routes directly to Settings → Members.
-    await page.locator('.sidebar-actions .sidebar-action-lead').click();
-    await dialog.getByRole('link', { name: 'Add your first member' }).click();
-    await expect(dialog).toBeHidden();
+    // Click Add your first member -> routes directly to Settings → Members.
+    await panel.getByRole('link', { name: 'Add your first member' }).click();
     await expect(page).toHaveURL(/#\/settings\/overview$/);
   });
 
@@ -249,13 +295,13 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
     const checkNoOverflow = async (label: string) => {
       const overflow = await page.evaluate(() => ({
         doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        dialog: (() => {
-          const el = document.querySelector('.lead-ask-dialog');
+        panel: (() => {
+          const el = document.querySelector('.lead-ask-panel');
           return el ? el.scrollWidth - el.clientWidth : 0;
         })(),
       }));
       expect(overflow.doc, `${label} doc`).toBeLessThanOrEqual(1);
-      expect(overflow.dialog, `${label} dialog`).toBeLessThanOrEqual(1);
+      expect(overflow.panel, `${label} panel`).toBeLessThanOrEqual(1);
     };
 
     for (const [lang, theme] of [
@@ -274,13 +320,15 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
       await page.reload();
 
       await page.locator('.sidebar-actions .sidebar-action-lead').click();
-      const dialog = page.locator('.lead-ask-dialog');
-      await expect(dialog).toBeVisible();
-      await expect(dialog).toContainText(lang === 'zh-TW' ? '唯讀' : 'Read-only');
+      const panel = page.locator('.lead-ask-panel');
+      await expect(panel).toBeVisible();
+      await expect(panel).toContainText(lang === 'zh-TW' ? '唯讀' : 'Read-only');
 
-      // Click the first starter chip to populate an answer with verified route cards.
-      await dialog.locator('.lead-ask-starter').first().click();
-      await expect(dialog.locator('.lead-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
+      // Clear any previous iteration's history before clicking a starter chip.
+      const clearBtn = panel.locator('.lead-ask-clear');
+      if (await clearBtn.isVisible()) await clearBtn.click();
+      await panel.locator('.lead-ask-starter').first().click();
+      await expect(panel.locator('.lead-ask-route-card').first()).toBeVisible({ timeout: TURN_MS });
 
       for (const vp of [
         { width: 1280, height: 800 },
@@ -291,7 +339,7 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
         await page.setViewportSize(vp);
         await checkNoOverflow(`${lang}/${theme} ${vp.width}x${vp.height}`);
       }
-      await dialog.getByRole('button', { name: lang === 'zh-TW' ? '關閉' : 'Close', exact: true }).click();
+      await panel.locator('.side-follow-up-head .relay-dialog-close').click();
     }
   });
 });
@@ -300,8 +348,11 @@ test.describe('Ask the Lead Member — touch targets (mobile)', () => {
   const { defaultBrowserType: _unused, ...pixel7 } = devices['Pixel 7'];
   test.use(pixel7);
 
-  test('keeps sidebar trigger, starters, voice mic, submit, and route cards at >= 44px touch height', async ({ page, relay }) => {
-    await seedRichWorkspace(relay);
+  test('keeps sidebar trigger, starters, voice mic, submit, and route cards at >= 44px touch height and closes overlay on route tap', async ({
+    page,
+    relay,
+  }) => {
+    const { projectGroup } = await seedRichWorkspace(relay);
     await page.goto(relay.base);
 
     await page.locator('.menu-button').click();
@@ -310,20 +361,25 @@ test.describe('Ask the Lead Member — touch targets (mobile)', () => {
     expect((await askBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await askBtn.click();
 
-    const dialog = page.locator('.lead-ask-dialog');
-    await expect(dialog).toBeVisible();
+    const panel = page.locator('.lead-ask-panel');
+    await expect(panel).toBeVisible();
 
-    const starter = dialog.locator('.lead-ask-starter').first();
+    const starter = panel.locator('.lead-ask-starter').first();
     expect((await starter.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    expect((await dialog.locator('.mic-button').boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    expect((await dialog.locator('.lead-ask-submit').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await panel.locator('.mic-button').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await panel.locator('.side-follow-up-send').boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
     await starter.click();
-    await expect(dialog.locator('.lead-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
-    const routeCard = dialog.locator('.lead-ask-route-card').first();
+    const routeCard = panel.locator('.lead-ask-route-card').filter({ hasText: 'Q3 Launch' }).first();
+    await expect(routeCard).toBeVisible({ timeout: TURN_MS });
     expect((await routeCard.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+
+    // Tapping a route card on mobile closes the full-screen overlay and navigates to the destination.
+    await routeCard.click();
+    await expect(panel).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`#/task/${projectGroup.id}/board$`));
   });
 });

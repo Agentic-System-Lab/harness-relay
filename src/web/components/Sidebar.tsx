@@ -13,6 +13,7 @@ import {
   type InboxSummary,
   type ProviderStatus,
 } from '../../shared/types';
+import type { WorkspaceAskButtonStatus } from '../../shared/workspaceAsk';
 import { api } from '../api';
 import { navigate, type Route } from '../App';
 import { hashFor, settingsHref } from '../route';
@@ -24,7 +25,7 @@ import { inboxCount } from '../suggestions';
 import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, SparkleIcon, StarIcon } from './icons';
 import { MenuButton } from './MenuButton';
 import { createItems } from './createMenu';
-import { Logo } from './Logo';
+import { Logo, LogoSpinner } from './Logo';
 import { NewGroupBox, SidebarGroups } from './SidebarGroups';
 import { SearchDialog } from './SidebarSearch';
 
@@ -61,8 +62,12 @@ interface Props {
   onHome: () => void;
   /** Opens the problem/suggestion email report dialog. */
   onOpenReport: () => void;
-  /** Opens the global read-only Ask the Lead Member dialog. */
+  /** Opens or toggles the global read-only Ask the Lead Member side panel. */
   onOpenLeadAsk: () => void;
+  /** Whether the global Ask the Lead Member side panel is currently open. */
+  leadAskOpen?: boolean;
+  /** Live background status indicator for the Ask Lead button (`running`, `unread`, `error`, or `idle`). */
+  leadAskStatus?: WorkspaceAskButtonStatus;
 }
 
 export function providerState(p?: ProviderStatus): 'ok' | 'paused' | 'warn' | 'off' {
@@ -93,6 +98,8 @@ export function Sidebar({
   onNewMeeting,
   onOpenReport,
   onOpenLeadAsk,
+  leadAskOpen = false,
+  leadAskStatus = 'idle',
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
@@ -206,9 +213,39 @@ export function Sidebar({
           <button type="button" className="sidebar-action" aria-haspopup="dialog" onClick={openSearch}>
             <SearchIcon size={15} /> <span>{t.sidebar.search}</span>
           </button>
-          <button type="button" className="sidebar-action sidebar-action-lead" aria-haspopup="dialog" onClick={onOpenLeadAsk}>
-            <SparkleIcon size={15} /> <span>{t.sidebar.askLead}</span>
-          </button>
+          {(() => {
+            const statusText =
+              leadAskStatus === 'running'
+                ? t.sidebar.askLeadStatusRunning
+                : leadAskStatus === 'unread'
+                  ? t.sidebar.askLeadStatusUnread
+                  : leadAskStatus === 'error'
+                    ? t.sidebar.askLeadStatusError
+                    : '';
+            const label = statusText ? `${t.sidebar.askLead} · ${statusText}` : t.sidebar.askLeadTitle;
+            return (
+              <button
+                type="button"
+                className={`sidebar-action sidebar-action-lead${leadAskStatus !== 'idle' ? ` is-${leadAskStatus}` : ''}`}
+                aria-pressed={leadAskOpen}
+                aria-label={label}
+                title={label}
+                onClick={onOpenLeadAsk}
+              >
+                {leadAskStatus === 'running' ? (
+                  <span className="status-dot running" aria-hidden="true">
+                    <LogoSpinner size={12} />
+                  </span>
+                ) : (
+                  <SparkleIcon size={15} />
+                )}
+                <span>{t.sidebar.askLead}</span>
+                {(leadAskStatus === 'unread' || leadAskStatus === 'error') && (
+                  <span className={`status-dot ${leadAskStatus} lead-ask-btn-dot`} aria-hidden="true" />
+                )}
+              </button>
+            );
+          })()}
         </div>
       </div>
 

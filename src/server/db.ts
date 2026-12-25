@@ -1221,6 +1221,52 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS project_ask_messages_by_group ON project_ask_messages(group_id, thread_id, seq);`,
   // 94: per-turn loopback tool-output compaction proxy metrics (`ChatMessage.meta.compaction`, JSON).
   `ALTER TABLE messages ADD COLUMN compaction TEXT;`,
+  // 95: persisted global Ask-the-Lead background Q&A (`workspace_ask_state`, `workspace_ask_messages`)
+  //     and global workspace-ask notifications (`conversation_id IS NULL AND group_id IS NULL` for
+  //     `kind IN ('workspaceAsk', 'workspaceAskError')`) so Ask the Lead runs in the background, survives
+  //     closing the side panel or reloading, and notifies the user when the lead member finishes.
+  `CREATE TABLE IF NOT EXISTS workspace_ask_state (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS workspace_ask_messages (
+    id            TEXT PRIMARY KEY,
+    seq           INTEGER NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text          TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error         TEXT,
+    routes_json   TEXT,
+    created_at    INTEGER NOT NULL,
+    duration_ms   INTEGER,
+    cost_usd      REAL,
+    input_tokens  INTEGER,
+    output_tokens INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS workspace_ask_messages_by_seq ON workspace_ask_messages(seq);
+  CREATE TABLE notifications_v95 (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    agent           TEXT,
+    text            TEXT,
+    created_at      INTEGER NOT NULL,
+    read_at         INTEGER,
+    CHECK (
+      ((conversation_id IS NOT NULL) != (group_id IS NOT NULL))
+      OR (conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError'))
+    )
+  );
+  INSERT INTO notifications_v95 (id, conversation_id, group_id, kind, agent, text, created_at, read_at)
+    SELECT id, conversation_id, group_id, kind, agent, text, created_at, read_at FROM notifications;
+  DROP TABLE notifications;
+  ALTER TABLE notifications_v95 RENAME TO notifications;
+  CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
+  CREATE INDEX notifications_by_group ON notifications(group_id);
+  CREATE INDEX notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;`,
 ];
 
 /**

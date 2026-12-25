@@ -7094,4 +7094,53 @@ law tts_backend_auto_keeps_installed_cpu:
   for py: Bool
   {VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, apple, cuda, False{}, False{}, True{}, py) == VoiceOut.BackendCpu{} : VoiceOut.LocalBackendId}
 
+# --- Ask the lead member (background panel & streaming) ---------------------
 
+law workspace_ask_refuses_while_streaming:
+  for lead_paused: Bool
+  for closing: Bool
+  {Feat.workspace_ask_can_send(True{}, lead_paused, closing) == False{} : Bool}
+
+law workspace_ask_refuses_when_lead_paused:
+  for is_streaming: Bool
+  for closing: Bool
+  {Feat.workspace_ask_can_send(is_streaming, True{}, closing) == False{} : Bool}
+
+law workspace_ask_refuses_when_closing:
+  for is_streaming: Bool
+  for lead_paused: Bool
+  {Feat.workspace_ask_can_send(is_streaming, lead_paused, True{}) == False{} : Bool}
+
+law workspace_ask_allows_when_ready:
+  {Feat.workspace_ask_can_send(False{}, False{}, False{}) == True{} : Bool}
+
+law workspace_ask_stale_run_never_commits:
+  for not_closing: Bool
+  for msg_streaming: Bool
+  {Feat.workspace_ask_commit_allowed(False{}, not_closing, msg_streaming) == False{} : Bool}
+
+law workspace_ask_stopped_message_never_commits:
+  for is_current: Bool
+  for not_closing: Bool
+  {Feat.workspace_ask_commit_allowed(is_current, not_closing, False{}) == False{} : Bool}
+
+law workspace_ask_closing_never_commits:
+  for is_current: Bool
+  for msg_streaming: Bool
+  {Feat.workspace_ask_commit_allowed(is_current, False{}, msg_streaming) == False{} : Bool}
+
+law workspace_ask_active_streaming_commits:
+  {Feat.workspace_ask_commit_allowed(True{}, True{}, True{}) == True{} : Bool}
+
+law workspace_ask_button_running_dominates:
+  for latest: Feat.WorkspaceAskLatestUnread
+  {Feat.workspace_ask_button_status(True{}, latest) == Feat.WAskBtnRunning{} : Feat.WorkspaceAskButtonState}
+
+law workspace_ask_button_unread_when_idle_with_reply:
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadReply{}) == Feat.WAskBtnUnread{} : Feat.WorkspaceAskButtonState}
+
+law workspace_ask_button_error_when_idle_with_error:
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadError{}) == Feat.WAskBtnError{} : Feat.WorkspaceAskButtonState}
+
+law workspace_ask_button_idle_when_clean:
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadNone{}) == Feat.WAskBtnIdle{} : Feat.WorkspaceAskButtonState}

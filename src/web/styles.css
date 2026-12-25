@@ -630,6 +630,54 @@ p {
   color: var(--text);
 }
 
+.sidebar-action-lead.is-running {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border));
+  background: color-mix(in srgb, var(--info) 7%, transparent);
+}
+
+.sidebar-action-lead.is-unread,
+.sidebar-action-lead.is-error {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.sidebar-action-lead .lead-ask-btn-dot {
+  margin-inline-start: 1px;
+}
+
+.lead-ask-tool-btn {
+  position: relative;
+}
+
+.lead-ask-tool-btn[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.lead-ask-tool-btn.is-running {
+  color: var(--info);
+}
+
+.lead-ask-corner-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+}
+
+.lead-ask-corner-dot.unread {
+  background: var(--ok);
+}
+
+.lead-ask-corner-dot.error {
+  background: var(--danger);
+}
+
 /* Same height as .new-row .new-chat so Search and the list below stay put while naming a group. */
 .sidebar-field {
   height: 40px;
@@ -4945,6 +4993,14 @@ video.chat-media {
   border-radius: 10px;
   padding: 8px 14px;
   color: var(--muted);
+}
+
+.markdown blockquote > :first-child {
+  margin-top: 0;
+}
+
+.markdown blockquote > :last-child {
+  margin-bottom: 0;
 }
 
 .markdown table {
@@ -13745,12 +13801,34 @@ a.share-row-title:focus-visible .inline-link-icon {
    browser (--preview-width, see ChatView / TaskBoard), always leaving the main pane 360 pixels. Percentages are of
    .main's width, for the main pane's margin and the panel (positioned in .main) alike. */
 .chat,
-.task-page {
+.task-page,
+.main.lead-ask-open {
   --preview-w: min(var(--preview-width, min(43%, 760px)), calc(100% - 360px));
 }
 
 :is(.chat, .task-page).previewing {
   margin-inline-end: var(--preview-w);
+}
+
+.main.lead-ask-open {
+  padding-inline-end: var(--preview-w);
+}
+
+/* Avoid reserving --preview-w twice when a chat/project side panel is also open beneath LeadAskPanel. */
+.main.lead-ask-open :is(.chat, .task-page).previewing {
+  margin-inline-end: 0;
+}
+
+.main.lead-ask-open > .home-phone-corner {
+  right: calc(var(--preview-w) + 14px);
+}
+
+.main > .app-preview-resize {
+  z-index: 26;
+}
+
+.lead-ask-panel {
+  z-index: 25;
 }
 
 /* The divider between the chat and the panel: drag it, or focus it and use the arrow keys. */
@@ -14090,6 +14168,12 @@ a.share-row-title:focus-visible .inline-link-icon {
   :is(.chat, .task-page).previewing {
     margin-inline-end: 0;
   }
+  .main.lead-ask-open {
+    padding-inline-end: 0;
+  }
+  .main.lead-ask-open > .home-phone-corner {
+    right: 14px;
+  }
   .app-preview {
     position: fixed;
     inset: 0;
@@ -14097,6 +14181,9 @@ a.share-row-title:focus-visible .inline-link-icon {
     width: 100%;
     border: 0;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .app-preview.lead-ask-panel {
+    z-index: 45;
   }
 }
 
@@ -15849,8 +15936,15 @@ mark.side-follow-up-mark:focus-visible {
 .side-follow-up-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   min-width: 0;
+}
+
+.side-follow-up-title-row .provider-tag,
+.side-follow-up-title-row .task-tag {
+  white-space: nowrap;
+  flex: none;
 }
 
 .side-follow-up-privacy {

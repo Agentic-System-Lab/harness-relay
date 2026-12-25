@@ -172,7 +172,7 @@ describe('performance and RAM regression suite', () => {
       fresh.flush('c-2');
     });
 
-    it('exists(), permissionOf(), and projectTaskProgress() / listGroups() do not hydrate uncached chats into Store.cache', () => {
+    it('exists(), permissionOf(), and projectTaskProgress() / listGroups() do not hydrate uncached chats into Store.cache', async () => {
       const store = new Store(db);
       store.createGroup({ id: 'g-perf', name: 'Proj' });
       store.setTaskGroup('g-perf', true, 'Ship optimization');
@@ -191,23 +191,27 @@ describe('performance and RAM regression suite', () => {
       const settings = new SettingsStore(db);
       const hub = new Hub();
       const orch = new Orchestrator(freshStore, hub, settings);
+      try {
+        expect(freshStore.cachedCount()).toBe(0);
+        expect(freshStore.exists('p-1')).toBe(true);
+        expect(freshStore.exists('missing-id')).toBe(false);
+        expect(freshStore.permissionOf('p-2')).toBe('edit');
+        expect(freshStore.permissionOf('p-1')).toBe('read-only');
+        expect(freshStore.cachedCount()).toBe(0);
 
-      expect(freshStore.cachedCount()).toBe(0);
-      expect(freshStore.exists('p-1')).toBe(true);
-      expect(freshStore.exists('missing-id')).toBe(false);
-      expect(freshStore.permissionOf('p-2')).toBe('edit');
-      expect(freshStore.permissionOf('p-1')).toBe('read-only');
-      expect(freshStore.cachedCount()).toBe(0);
+        const groups = orch.listGroups();
+        const proj = groups.find((g) => g.id === 'g-perf');
+        expect(proj?.task?.progress).toEqual({ done: 5, total: 5 });
+        expect(freshStore.cachedCount()).toBe(0);
 
-      const groups = orch.listGroups();
-      const proj = groups.find((g) => g.id === 'g-perf');
-      expect(proj?.task?.progress).toEqual({ done: 5, total: 5 });
-      expect(freshStore.cachedCount()).toBe(0);
-
-      const board = orch.taskBoard('g-perf');
-      expect(board?.threads).toHaveLength(5);
-      expect(board?.threads.every((th) => th.finished)).toBe(true);
-      expect(freshStore.cachedCount()).toBe(0);
+        const board = orch.taskBoard('g-perf');
+        expect(board?.threads).toHaveLength(5);
+        expect(board?.threads.every((th) => th.finished)).toBe(true);
+        expect(freshStore.cachedCount()).toBe(0);
+      } finally {
+        orch.stopAll();
+        await orch.settled(4000);
+      }
     });
 
     it('skips rewriting unchanged finalized message_parts during streaming flushes and preserves exact reload fidelity', () => {
@@ -679,43 +683,47 @@ describe('performance and RAM regression suite', () => {
       const hub = new Hub();
       const orchestrator = new Orchestrator(store, hub, settings);
       const app = createApp({ auth: null, store, settings, hub, orchestrator, providers: new ProviderService(settings) });
+      try {
+        const conv = sampleConv('att-conv');
+        store.create(conv);
 
-      const conv = sampleConv('att-conv');
-      store.create(conv);
+        const largePayload = Buffer.alloc(320 * 1024, 0x5a);
+        const smallPayload = Buffer.from('small-attachment-body');
 
-      const largePayload = Buffer.alloc(320 * 1024, 0x5a);
-      const smallPayload = Buffer.from('small-attachment-body');
+        // Upload via API isn't needed if we send a message with attachments through store/attachments, or POST /messages.
+        const resCreate = await app.request(`/api/conversations/${conv.id}/messages`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', host: '127.0.0.1:8789', origin: 'http://127.0.0.1:8789' },
+          body: JSON.stringify({
+            text: 'attached',
+            attachments: [
+              { name: 'small.txt', mimeType: 'text/plain', data: smallPayload.toString('base64') },
+              { name: 'large.bin', mimeType: 'application/octet-stream', data: largePayload.toString('base64') },
+            ],
+          }),
+        });
+        // Starting a run without CLIs may still save the user message (202 or 400); check persisted message parts.
+        expect([200, 202]).toContain(resCreate.status);
+        const updated = store.get(conv.id)!;
+        const attParts = updated.messages[0]!.parts.filter((p) => p.type === 'attachment');
+        expect(attParts).toHaveLength(2);
 
-      // Upload via API isn't needed if we send a message with attachments through store/attachments, or POST /messages.
-      const resCreate = await app.request(`/api/conversations/${conv.id}/messages`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', host: '127.0.0.1:8789', origin: 'http://127.0.0.1:8789' },
-        body: JSON.stringify({
-          text: 'attached',
-          attachments: [
-            { name: 'small.txt', mimeType: 'text/plain', data: smallPayload.toString('base64') },
-            { name: 'large.bin', mimeType: 'application/octet-stream', data: largePayload.toString('base64') },
-          ],
-        }),
-      });
-      // Starting a run without CLIs may still save the user message (202 or 400); check persisted message parts.
-      expect([200, 202]).toContain(resCreate.status);
-      const updated = store.get(conv.id)!;
-      const attParts = updated.messages[0]!.parts.filter((p) => p.type === 'attachment');
-      expect(attParts).toHaveLength(2);
+        const rSmall = await app.request(`/api/conversations/${conv.id}/attachments/${attParts[0]!.id}`, {
+          headers: { host: '127.0.0.1:8789' },
+        });
+        expect(rSmall.status).toBe(200);
+        expect(Buffer.from(await rSmall.arrayBuffer()).equals(smallPayload)).toBe(true);
 
-      const rSmall = await app.request(`/api/conversations/${conv.id}/attachments/${attParts[0]!.id}`, {
-        headers: { host: '127.0.0.1:8789' },
-      });
-      expect(rSmall.status).toBe(200);
-      expect(Buffer.from(await rSmall.arrayBuffer()).equals(smallPayload)).toBe(true);
-
-      const rLarge = await app.request(`/api/conversations/${conv.id}/attachments/${attParts[1]!.id}`, {
-        headers: { host: '127.0.0.1:8789' },
-      });
-      expect(rLarge.status).toBe(200);
-      expect(rLarge.headers.get('content-length')).toBe(String(largePayload.length));
-      expect(Buffer.from(await rLarge.arrayBuffer()).equals(largePayload)).toBe(true);
+        const rLarge = await app.request(`/api/conversations/${conv.id}/attachments/${attParts[1]!.id}`, {
+          headers: { host: '127.0.0.1:8789' },
+        });
+        expect(rLarge.status).toBe(200);
+        expect(rLarge.headers.get('content-length')).toBe(String(largePayload.length));
+        expect(Buffer.from(await rLarge.arrayBuffer()).equals(largePayload)).toBe(true);
+      } finally {
+        orchestrator.stopAll();
+        await orchestrator.settled(4000);
+      }
     });
   });
 

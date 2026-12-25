@@ -329,7 +329,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 朗讀成員回覆、把程式碼與表格改寫成口語、切換倍速／深度／暫停，並從選單開啟自動朗讀 | Claude Code | 點回覆的朗讀按鈕開啟 `.tts-playback-strip` 並標記 `.tts-speaking-highlight`，將 `e2e:markdown` 程式碼區塊改寫為口語摘要（不念原始程式碼），切換語速（`1×` → `1.25×`）、在播放中切換深度（`Key points` → `Full reply`）不中斷、暫停／繼續、關閉，並透過對話 `⋯` 選單持久開啟 **自動朗讀新回覆**。 |
 | 播放本輪重點摘要與第三階段語音簡報 | Claude Code | 開啟重點閱讀並由兩位成員回覆後，本輪重點顯示 **聽重點**（播放規則式 **Round digest**）與 **語音簡報**（呼叫 `POST /api/conversations/:id/briefing` 並播放 **Round summary**）。 |
-| 在快速問首席成員對話框內朗讀回答，關閉後由全域朗讀列無縫接續 | — | 點 **問首席成員** 回答的朗讀按鈕在 `LeadAskDialog` 內直接顯示內嵌 `.tts-playback-strip.embedded` 並標記該筆回答，可在對話框內暫停／繼續；按 Escape 關閉對話框後，聲音由頂端全域 `.tts-playback-strip` 無縫接續並可關閉。 |
+| 在快速問首席成員側邊面板內朗讀回答，關閉後由全域朗讀列無縫接續 | — | 點 **問首席成員** 回答的朗讀按鈕在 `LeadAskPanel` 內直接顯示內嵌 `.tts-playback-strip.embedded` 並標記該筆回答，可在面板內暫停／繼續；關閉面板後，聲音由頂端全域 `.tts-playback-strip` 無縫接續並可關閉。 |
 | 在設定 → 進階 → 語音輸出切換引擎、保存設定，並於各尺寸裝置保持無溢位版面 | — | 於 `#settings-tts` 試聽語音，驗證朗讀列顯示時 `320px`、`390px`、`768px`、`1280px` 皆零水平捲動；切換系統語音、雲端模型與本機神經語音（Kokoro v1.1）；重新整理後保留語速 `1.5×`；設定搜尋可找到 **語音輸出**。 |
 
 ## 直接送進進行中的回合
@@ -802,11 +802,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 回報問題左邊的星星請使用者到 GitHub 給一顆星星、說明怎麼按，並在新分頁打開 repo | — | 星星在回報問題圖示左邊、同一行；對話框請使用者給星星並說明要按哪裡；示意圖寫出 repo 名稱，按下的動畫播三次，只用 `transform` 與 `opacity`；**到 GitHub 按星星**（Star it on GitHub）連到 repo（`REPO_URL`），在新分頁以 `noopener` 開啟，新分頁確實打開（GitHub 的頁面由測試代替，不會連上網路），對話框接著謝謝使用者；**稍後再說**（Later）關閉對話框；用鍵盤再打開時還沒有道謝，按 Escape 關閉後焦點回到星星；按**關閉**或點對話框外面也會關閉。側邊欄的星星與連結上的星星是黃色的（連結上的是實心；側邊欄的在滑鼠移上去時）。 |
 | 減少動態效果時，星星對話框的游標停在 Star 上，不播按下的動畫 | — | 示意圖裡沒有動畫在跑；看得到游標與 **Star**，看不到 **Starred** 與實心的星星。 |
 | 什麼都還沒有時，側邊欄顯示已釘選、專案、群組與對話四個區塊，各用一行說明放什麼、怎麼開始 | — | 全新的伺服器上，列表依序是**已釘選**（Pinned）、**專案**（Projects）、**群組**（Groups）與**對話**（Chats），各有一行說明（*No pinned chats yet. Choose Pin in a chat’s menu.*、*No projects yet. Choose New project in the menu beside New chat.*、*No groups yet. Choose New group in the menu beside New chat.*、*No chats yet. Start one with New chat above.*），裡面沒有按鈕或連結（群組的 ⋯ 要有第一個對話後才出現）；上方的**新對話**（New chat）會打開 `#/new`。 |
-| [快速問首席成員：全工作區唯讀問答、過濾無效導向、保留紀錄與站內導向](specs/workspace-ask.spec.ts) | Claude Code | 點**搜尋**旁的**問首席成員**開啟 `LeadAskDialog`，顯示唯讀標籤、四個範例提問與語音麥克風按鈕；以 `e2e:askbadroute` 提問回傳工作區總覽並過濾虛構對話、外部連結與未排程自動任務，絕不喚醒任何對話或任務；追問會帶入先前問答歷史；點擊導向卡可直達 `#/task/<id>/board`、`#/settings/apps/mail` 與通知收件匣並保留問答紀錄；目標對話被刪除後該導向卡會顯示 `.gone`（**No longer available**）；收合側邊欄後仍可從 `.sidebar-tools` 開啟且不遮擋開啟中對話的 `.chat-head` 標題；按**清除紀錄**清空對話。 |
-| [快速問首席成員支援語音輸入轉錄、錄音中 Esc 取消、停止取消與錯誤復原](specs/workspace-ask.spec.ts) | Claude Code | 以模擬麥克風與 `/api/voice/transcribe` 驗證錄音中按 Escape 只取消錄音而不關閉對話框、錄音完成轉錄文字插入輸入框並送出、於 `e2e:slowask` 按**停止**乾淨中止並還原原草稿，以及 `e2e:askfail` 失敗時顯示錯誤並保留原草稿。 |
+| [快速問首席成員：右側追問面板保留範例提問、即時串流、過濾無效導向、重整保留紀錄與站內導向](specs/workspace-ask.spec.ts) | Claude Code | 點**搜尋**旁的**問首席成員**開啟右側 `LeadAskPanel`（`.side-follow-up-panel` 與 `PanelDivider`），顯示唯讀標籤、四個範例提問與語音麥克風按鈕；以 `e2e:askbadroute` 提問串流回傳工作區總覽並過濾虛構對話、外部連結與未排程自動任務，絕不喚醒任何對話或任務；追問自動帶入已保存的問答歷史；桌機點擊導向卡可在右側面板旁直達 `#/task/<id>/board`、`#/settings/apps/mail` 與通知收件匣；重新整理後紀錄仍保留；目標對話被刪除後該導向卡會顯示 `.gone`（**No longer available**）；收合側邊欄後仍可從 `.sidebar-tools` 開啟且不遮擋開啟中對話的 `.chat-head` 標題；按**清除紀錄**清空紀錄並恢復四個範例提問。 |
+| [快速問首席成員於關閉面板後在背景執行，按鈕顯示進行中／新回覆指示並推送收件匣通知](specs/workspace-ask.spec.ts) | Claude Code | 送出慢速提問（`e2e:slowask=2`）並立即關閉面板後，首席成員持續在背景回答；進行中側邊欄**問首席成員**按鈕顯示旋轉標誌（`.is-running`），完成後切換為綠色未讀新回覆圓點（`.is-unread`）並同步於收合工具列與通知收件匣鈴鐺顯示；點擊收件匣通知即可打開面板檢視完整回答並清除未讀狀態。 |
+| [快速問首席成員支援語音輸入轉錄、停止取消與錯誤處理](specs/workspace-ask.spec.ts) | Claude Code | 以模擬麥克風與 `/api/voice/transcribe` 驗證錄音完成後轉錄文字插入輸入框並送出、於 `e2e:slowask` 按停止鈕乾淨中止並標示 **Stopped**，以及 `e2e:askfail` 失敗時於回覆區塊顯示錯誤訊息。 |
 | [尚未加入任何可用成員時，快速問首席成員顯示引導空狀態](specs/workspace-ask.spec.ts) | — | 沒有任何可用成員時，打開**問首席成員**會隱藏範例提問與輸入框，改顯示**加入第一位成員**（直達 `#/settings/overview`）與**瀏覽功能導覽**（直接開啟導覽）。 |
-| [快速問首席成員在 320px、390px、768px 與 1280px 中英文深淺色皆零橫向溢位](specs/workspace-ask.spec.ts) | Claude Code | 在繁中淺色與英文深色下點選範例提問產生回覆與導向卡，驗證 1280×800、768×1024、390×844 與 320×568 頁面與對話框皆無橫向溢位。 |
-| [快速問首席成員於行動裝置維持 ≥ 44px 觸控目標](specs/workspace-ask.spec.ts) | Claude Code | 於 Pixel 7 模擬裝置驗證側邊欄**問首席成員**按鈕、範例提問、麥克風按鈕、送出按鈕與導向卡皆達 ≥ 44px 觸控高度且無橫向溢位。 |
+| [快速問首席成員在 320px、390px、768px 與 1280px 中英文深淺色皆零橫向溢位](specs/workspace-ask.spec.ts) | Claude Code | 在繁中淺色與英文深色下點選範例提問產生回覆與導向卡，驗證 1280×800、768×1024、390×844 與 320×568 頁面與右側面板皆無橫向溢位。 |
+| [快速問首席成員於行動裝置維持 ≥ 44px 觸控目標，點擊導向卡自動關閉覆蓋層](specs/workspace-ask.spec.ts) | Claude Code | 於 Pixel 7 模擬裝置驗證側邊欄**問首席成員**按鈕、範例提問、麥克風按鈕、送出按鈕與導向卡皆達 ≥ 44px 觸控高度且無橫向溢位，點擊導向卡會關閉全螢幕覆蓋層並導向目標頁面。 |
 
 ## 專案
 

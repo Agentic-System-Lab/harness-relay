@@ -19,9 +19,11 @@
  * on, nor for a pull request a maintainer opened (MAINTAINERS), whatever it touches (e2eFor()).
  * Anyone else's pull request runs them as its files say.
  *
- * The Linux checks of the CI workflow (typecheck, npm test, the build, the desktop app's typecheck,
- * build and bundled server) are not gated: npm test also reads the docs, the landing page, the issue
- * forms, the dev container and the workflows, so every file is theirs, and they take two minutes.
+ * The Linux checks of the CI workflow (`check`: typecheck, npm test, the build, the desktop app's
+ * typecheck, build and bundled server; and `regression`: security, concurrency, formal-verification,
+ * performance/RAM, real OS sandbox, and browser E2E regressions) are not gated: npm test also reads
+ * the docs, the landing page, the issue forms, the dev container and the workflows, and the
+ * security/performance regression gate always runs on every pull request.
  *
  * What changed: the merge commit GitHub checks out against its first parent (the base branch it
  * merges into: what main would get). Renames count as a deletion and an addition, so a file moved out
@@ -162,6 +164,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'LAWS.bend',
     'PROOF.bend',
     'scripts/bend-check.ts',
+    'scripts/regression-tests.ts',
     'scripts/sandbox-check.ts',
     'scripts/e2e-budget.ts',
     'scripts/cli-check.ts',
