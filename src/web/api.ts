@@ -167,6 +167,12 @@ import type {
   SuggestionSettings,
   SuggestionsView,
   UpdateStatus,
+  TtsBriefingResult,
+  TtsGpuModelId,
+  TtsLocalBackendId,
+  TtsLocalModelId,
+  TtsSettingsUpdate,
+  TtsStatus,
   VoiceModelId,
   VoiceSettingsUpdate,
   VoiceStatus,
@@ -303,6 +309,44 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code, paths);
   }
   return data as T;
+}
+
+async function requestTtsAudioBlob(path: string, signal?: AbortSignal, o: Sending = {}): Promise<Blob> {
+  const key = readKey();
+  const res = await fetch(path, {
+    method: 'GET',
+    headers: headers(false, key),
+    signal,
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (res.status === 401 && (await signedOut(data.code, key, o))) return requestTtsAudioBlob(path, signal, { ...o, resent: true });
+    throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, data.code);
+  }
+  return res.blob();
+}
+
+async function requestTtsAudio(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+  o: Sending = {},
+): Promise<{ blob: Blob; synthesizedRate?: number }> {
+  const key = readKey();
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: headers(true, key),
+    body: JSON.stringify(body ?? {}),
+    signal,
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (res.status === 401 && (await signedOut(data.code, key, o))) return requestTtsAudio(path, body, signal, { ...o, resent: true });
+    throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, data.code);
+  }
+  const rawRate = Number(res.headers.get('X-TTS-Synthesized-Rate'));
+  const synthesizedRate = Number.isFinite(rawRate) && rawRate >= 0.5 && rawRate <= 2 ? rawRate : undefined;
+  return { blob: await res.blob(), synthesizedRate };
 }
 
 // An uncertain delivery retains its ID across retries and reloads. Only the digest
@@ -756,6 +800,8 @@ export const api = {
     return res;
   },
   askWorkspace: (question: string) => request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question }),
+  editWorkspaceAsk: (messageId: string, question: string) =>
+    request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
   stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
   clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>
@@ -1465,6 +1511,28 @@ export const api = {
   prepareVoice: (opts?: { diarization?: boolean }) => request<{ ok: true }>('POST', '/api/voice/prepare', opts),
   /** `audio`: base64 16 kHz mono WAV. */
   transcribe: (audio: string) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio }),
+
+  // voice output (TTS) & spoken briefings
+  tts: () => request<TtsStatus>('GET', '/api/tts'),
+  updateTts: (b: TtsSettingsUpdate) => request<TtsStatus>('PUT', '/api/tts/settings', b),
+  installTts: (model?: TtsLocalModelId, backend?: TtsLocalBackendId, gpuModel?: TtsGpuModelId) =>
+    request<TtsStatus>('POST', '/api/tts/install', {
+      ...(model ? { model } : {}),
+      ...(backend ? { backend } : {}),
+      ...(gpuModel ? { gpuModel } : {}),
+    }),
+  cancelTtsInstall: () => request<TtsStatus>('DELETE', '/api/tts/install'),
+  deleteTtsModel: (model: TtsLocalModelId) => request<TtsStatus>('DELETE', `/api/tts/models/${encodeURIComponent(model)}`),
+  deleteTtsGpuModel: (model: TtsGpuModelId) => request<TtsStatus>('DELETE', `/api/tts/gpu-models/${encodeURIComponent(model)}`),
+  saveTtsRefVoice: (audioBase64: string, text: string) => request<TtsStatus>('POST', '/api/tts/ref-voice', { audioBase64, text }),
+  resetTtsRefVoice: () => request<TtsStatus>('DELETE', '/api/tts/ref-voice'),
+  ttsRefVoiceAudio: (signal?: AbortSignal) => requestTtsAudioBlob('/api/tts/ref-voice/audio', signal),
+  uninstallTts: () => request<TtsStatus>('DELETE', '/api/tts'),
+  prepareTts: () => request<TtsStatus>('POST', '/api/tts/prepare'),
+  speakTts: (b: { text: string; speakerKey?: string; roster?: string[]; rate?: number; lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
+    requestTtsAudio('/api/tts/speak', b, signal),
+  conversationBriefing: (convId: string, b?: { lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
+    request<TtsBriefingResult>('POST', `/api/conversations/${encodeURIComponent(convId)}/briefing`, b ?? {}, signal),
 
   // meeting notes
   activeMeeting: () => request<{ active: ActiveMeetingSummary | null }>('GET', '/api/meetings/active'),

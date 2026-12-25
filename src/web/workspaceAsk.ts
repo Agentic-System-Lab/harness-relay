@@ -25,8 +25,9 @@ export function mergeWorkspaceAskThread(prev: WorkspaceAskThread | undefined, ne
   if (!prev) return next;
   // Explicit clear on the server (empty thread with no messages) always wins.
   if (next.messages.length === 0) return next;
-  // Ignore clearly stale snapshots from before our latest known update unless they bring new messages.
-  if (next.updatedAt < prev.updatedAt && next.messages.length <= prev.messages.length) return prev;
+  // Ignore stale snapshots from before our latest known update (even if they hold more messages
+  // from before an edit truncated later turns).
+  if (next.updatedAt < prev.updatedAt) return prev;
   const prevById = new Map(prev.messages.map((m) => [m.id, m]));
   const merged = next.messages.map((m) => {
     const old = prevById.get(m.id);

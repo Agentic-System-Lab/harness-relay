@@ -603,6 +603,24 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
       keywords: ['sherpa-onnx', 'diarization', 'speaker', 'speakers', 'meeting notes', '語者分離', '講者', '會議筆記'],
       shared: [],
     },
+    {
+      id: 'tts',
+      section: 'tts',
+      title: t.tts.title,
+      description: t.tts.hint,
+      where: [cat.advanced],
+      keywords: [
+        ...words('tts'),
+        t.tts.modes.browser,
+        t.tts.modes.cloud,
+        t.tts.modes.local,
+        t.tts.briefing,
+        'sherpa-onnx',
+        'Kokoro',
+        'OpenAI',
+      ],
+      shared: [],
+    },
   );
   card('sandboxes', t.sandboxSetup.title, t.sandboxSetup.hint, 'sandboxes');
   card('limits', t.runtimeLimits.title, t.runtimeLimits.hint, 'limits');

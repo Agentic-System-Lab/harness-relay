@@ -272,6 +272,7 @@ export const RUN_TMP_PREFIXES = {
   interactive: 'interactive-',
   teams: 'relay-teams-',
   diarize: 'relay-diarize-',
+  tts: 'relay-tts-',
   index: 'relay-index-',
   compose: 'relay-compose-',
   hosted: 'relay-hosted-',

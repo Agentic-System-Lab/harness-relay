@@ -114,6 +114,7 @@ await build({
 });
 // Pi's gate extension, loaded by Pi by its absolute path beside the server (pi.ts, PI_GATE_PATH).
 cpSync(join(ROOT, 'src/server/agents/piGate.js'), join(OUT, 'server/piGate.js'));
+cpSync(join(ROOT, 'src/server/assets'), join(OUT, 'server/assets'), { recursive: true });
 // sandbox-runtime and what it needs, as npm installed them (its own nested node_modules included).
 for (const pkg of ['@anthropic-ai/sandbox-runtime', '@pondwader/socks5-server', 'node-forge', 'zod']) {
   const from = join(ROOT, 'node_modules', pkg);

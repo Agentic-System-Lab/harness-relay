@@ -10,7 +10,7 @@ export const KITS_SETUP_KEY = 'relay:kits-setup-done';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 79;
+export const TOUR_VERSION = 80;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
@@ -18,8 +18,8 @@ export const TOUR_STEPS = [
   { id: 'agents', revision: 74 }, // signing in, pausing/resuming members without signing out or deleting, member character avatars & clickable role profiles, the open agents' model connections (incl. one-click local Ollama install & quick-connect), custom ACP harnesses with automated compatibility checks, the lead member's memory, suggestions and agent config, Settings' search
   { id: 'apps', revision: 69 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
-  { id: 'team', revision: 79 }, // replies as they come, Search modal quick-switch, Ask the Lead Member (read-only text/voice workspace Q&A & routing), the Files panel, background jobs (their row)
-  { id: 'replies', revision: 67, introduced: 47 }, // interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
+  { id: 'team', revision: 80 }, // replies as they come, Search modal quick-switch, Ask the Lead Member (read-only text/voice Q&A with audio playback & routing), auto-read, the Files panel, background jobs (their row)
+  { id: 'replies', revision: 80, introduced: 47 }, // voice output (listen to replies, round digests & spoken briefings, distinct member voices), interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
   { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
   { id: 'automations', revision: 64 }, // scheduled/event tasks and optional soft budget limits in More settings
   { id: 'tasks', revision: 77, introduced: 55 }, // task groups: clarify requirements first & lossless brief, plan assumptions/questions, verified cards, project budget, ask the project (default lead Q&A logged in Project messages, background execution, right-hand side panel & task routing), board and member requests

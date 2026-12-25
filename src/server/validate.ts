@@ -55,6 +55,19 @@ import {
   VOICE_CLOUD_APIS,
   VOICE_LANGUAGES,
   VOICE_MODES,
+  TTS_GPU_MODELS,
+  TTS_LOCAL_BACKENDS,
+  TTS_LOCAL_MODELS,
+  TTS_MAX_CHARS,
+  TTS_MODES,
+  TTS_SPEECH_DEPTHS,
+  type TtsEngineMode,
+  type TtsGpuModelId,
+  type TtsLocalBackendId,
+  type TtsLocalBackendPref,
+  type TtsLocalModelId,
+  type TtsSettingsUpdate,
+  type TtsSpeechDepth,
   agentLimitValid,
   cwdSettings,
   cliSubModelId,
@@ -525,6 +538,140 @@ export function validateVoiceUpdate(input: unknown): VoiceSettingsUpdate {
     out.diarization = u.diarization;
   }
   return out;
+}
+
+export function validTtsModel(value: unknown): TtsLocalModelId {
+  if (typeof value !== 'string' || !(TTS_LOCAL_MODELS as readonly string[]).includes(value)) bad(t().invalidField('model'));
+  return value as TtsLocalModelId;
+}
+
+export function validTtsGpuModel(value: unknown): TtsGpuModelId {
+  if (typeof value !== 'string' || !(TTS_GPU_MODELS as readonly string[]).includes(value)) {
+    bad(t().invalidField('gpuModel'));
+  }
+  return value as TtsGpuModelId;
+}
+
+export function validTtsBackend(value: unknown): TtsLocalBackendId {
+  const normalized = value === 'sherpa-cuda' ? 'qwen-cuda' : value;
+  if (typeof normalized !== 'string' || normalized === 'auto' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(normalized)) {
+    bad(t().invalidField('backend'));
+  }
+  return normalized as TtsLocalBackendId;
+}
+
+/** A voice output (TTS) settings update. */
+export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
+  const u = (input ?? {}) as Record<string, unknown>;
+  const out: TtsSettingsUpdate = {};
+  if (u.mode !== undefined) {
+    if (!TTS_MODES.includes(u.mode as TtsEngineMode)) bad(t().invalidField('mode'));
+    out.mode = u.mode as TtsEngineMode;
+  }
+  if (u.speechDepth !== undefined) {
+    if (!TTS_SPEECH_DEPTHS.includes(u.speechDepth as TtsSpeechDepth)) bad(t().invalidField('speechDepth'));
+    out.speechDepth = u.speechDepth as TtsSpeechDepth;
+  }
+  if (u.autoRead !== undefined) {
+    if (typeof u.autoRead !== 'boolean') bad(t().invalidField('autoRead'));
+    out.autoRead = u.autoRead;
+  }
+  if (u.streamRead !== undefined) {
+    if (typeof u.streamRead !== 'boolean') bad(t().invalidField('streamRead'));
+    out.streamRead = u.streamRead;
+  }
+  if (u.rate !== undefined) {
+    if (typeof u.rate !== 'number' || !Number.isFinite(u.rate) || u.rate < 0.5 || u.rate > 2) bad(t().invalidField('rate'));
+    out.rate = Math.round(u.rate * 100) / 100;
+  }
+  if (u.distinctVoices !== undefined) {
+    if (typeof u.distinctVoices !== 'boolean') bad(t().invalidField('distinctVoices'));
+    out.distinctVoices = u.distinctVoices;
+  }
+  if (u.speakerCue !== undefined) {
+    if (typeof u.speakerCue !== 'boolean') bad(t().invalidField('speakerCue'));
+    out.speakerCue = u.speakerCue;
+  }
+  const cloudBackend = optionalString(u.cloudBackend, 'cloudBackend', 128);
+  if (cloudBackend !== undefined) out.cloudBackend = cloudBackend.trim();
+  const cloudModel = optionalString(u.cloudModel, 'cloudModel', 128);
+  if (cloudModel !== undefined) out.cloudModel = cloudModel.trim();
+  const cloudVoice = optionalString(u.cloudVoice, 'cloudVoice', 64);
+  if (cloudVoice !== undefined) out.cloudVoice = cloudVoice.trim();
+  if (u.localModel !== undefined) out.localModel = validTtsModel(u.localModel);
+  if (u.localGpuModel !== undefined) out.localGpuModel = validTtsGpuModel(u.localGpuModel);
+  if (u.localBackend !== undefined) {
+    const normalized = u.localBackend === 'sherpa-cuda' ? 'qwen-cuda' : u.localBackend;
+    if (typeof normalized !== 'string' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(normalized)) {
+      bad(t().invalidField('localBackend'));
+    }
+    out.localBackend = normalized as TtsLocalBackendPref;
+  }
+  const localBin = optionalString(u.localBin, 'localBin', 4096);
+  if (localBin !== undefined) out.localBin = localBin.trim();
+  const localRefVoiceText = optionalString(u.localRefVoiceText, 'localRefVoiceText', 300);
+  if (localRefVoiceText !== undefined) out.localRefVoiceText = localRefVoiceText.trim();
+  const briefingModel = optionalString(u.briefingModel, 'briefingModel', 192);
+  if (briefingModel !== undefined) out.briefingModel = briefingModel.trim();
+  return out;
+}
+
+/** Validates a user-uploaded or browser-recorded WAV reference audio payload for Qwen3-TTS Base voice cloning. */
+export function validateTtsRefVoice(input: unknown): { audio: Buffer; text: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (typeof b.audioBase64 !== 'string' || !b.audioBase64.trim()) bad(t().ttsRefVoiceInvalid);
+  const b64 = b.audioBase64.replace(/^data:audio\/[^;]+;base64,/i, '').replace(/\s+/g, '');
+  // Cap raw base64 length (~6.8 MB -> ~5 MB decoded) before allocating a Buffer.
+  if (b64.length > 7_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) bad(t().ttsRefVoiceInvalid);
+  const audio = Buffer.from(b64, 'base64');
+  if (audio.length < 1024 || audio.length > 5 * 1024 * 1024) bad(t().ttsRefVoiceTooLarge);
+  if (audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') {
+    bad(t().ttsRefVoiceInvalid);
+  }
+  if (typeof b.text !== 'string' || !b.text.trim()) bad(t().ttsRefVoiceNeedsText);
+  const text = b.text.trim();
+  if (text.length > 300) bad(t().invalidField('text'));
+  return { audio, text };
+}
+
+export function validateTtsSpeak(input: unknown): {
+  text: string;
+  speakerKey?: string;
+  roster?: string[];
+  rate?: number;
+  lang?: 'zh-TW' | 'en';
+} {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (typeof b.text !== 'string') bad(t().invalidField('text'));
+  const text = b.text.trim();
+  if (!text) bad(t().ttsTextEmpty);
+  if (text.length > TTS_MAX_CHARS) bad(t().ttsTextTooLong(TTS_MAX_CHARS));
+  const speakerKey = optionalString(b.speakerKey, 'speakerKey', 128)?.trim();
+  let roster: string[] | undefined;
+  if (b.roster !== undefined) {
+    if (!Array.isArray(b.roster) || b.roster.length > 32) bad(t().invalidField('roster'));
+    roster = b.roster.map((v) => {
+      if (typeof v !== 'string' || v.length > 128) bad(t().invalidField('roster'));
+      return v;
+    });
+  }
+  let rate: number | undefined;
+  if (b.rate !== undefined) {
+    if (typeof b.rate !== 'number' || !Number.isFinite(b.rate) || b.rate < 0.5 || b.rate > 2) bad(t().invalidField('rate'));
+    rate = Math.round(b.rate * 100) / 100;
+  }
+  let lang: 'zh-TW' | 'en' | undefined;
+  if (b.lang !== undefined) {
+    if (b.lang !== 'zh-TW' && b.lang !== 'en') bad(t().invalidField('lang'));
+    lang = b.lang;
+  }
+  return {
+    text,
+    ...(speakerKey ? { speakerKey } : {}),
+    ...(roster ? { roster } : {}),
+    ...(rate !== undefined ? { rate } : {}),
+    ...(lang ? { lang } : {}),
+  };
 }
 
 /**

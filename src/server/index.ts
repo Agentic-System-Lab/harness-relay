@@ -87,6 +87,7 @@ import {
 } from './relaySandbox';
 import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
+import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
 import { OllamaManager } from './ollama';
@@ -151,6 +152,7 @@ const providers = new ProviderService(settings);
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.
 const native = new NativeSetupService(settings);
 const voice = new VoiceService(settings);
+const tts = new TtsService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
 const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
@@ -523,6 +525,7 @@ const app = createApp({
   orchestrator,
   providers,
   voice,
+  tts,
   decisionManager,
   ollama,
   meetings,
@@ -703,6 +706,7 @@ async function shutdown(code = 0): Promise<void> {
   providers.shutdown();
   meetings.shutdown();
   voice.shutdown();
+  tts.shutdown();
   decisionManager.stop();
   ollama.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).

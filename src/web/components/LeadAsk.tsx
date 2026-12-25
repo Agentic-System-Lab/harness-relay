@@ -1,9 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { REVISE_REQUEST_MAX, type MessageMeta } from '../../shared/types';
 import { BUTTON_HOLD_MS, buttonHeld, focusBoxAfterAnswer } from '../chat';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { Logo, LogoSpinner } from './Logo';
 import { DialogClose } from './DialogShell';
+import { SpeakerIcon, StopSquareIcon } from './icons';
 import { MetaText, hasMeta } from './MessageItem';
 
 /** What the lead agent answered, once the editor shows it. */
@@ -67,7 +70,8 @@ export function LeadAsk({
   onBusy,
   onClose,
 }: Props) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
   const titleId = useId();
   const hintId = useId();
   const [text, setText] = useState('');
@@ -199,40 +203,68 @@ export function LeadAsk({
           {error}
         </p>
       )}
-      {done && (
-        <div className="team-reviser-result" role="status">
-          {done.reason && <p>{done.reason}</p>}
-          {done.changes.length > 0 && (
-            <div className="team-reviser-changes small">
-              <span>{t.revise.changesTitle}</span>
-              <ul>
-                {done.changes.map((c, i) => (
-                  <li key={i}>{c}</li>
-                ))}
-              </ul>
+      {done &&
+        (() => {
+          const speakText = [done.reason, ...done.changes].filter(Boolean).join('\n');
+          const sourceId = `lead-editor:${titleId}`;
+          const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
+          return (
+            <div className={`team-reviser-result${speaking ? ' tts-speaking-highlight' : ''}`} role="status">
+              {done.reason && <p>{done.reason}</p>}
+              {done.changes.length > 0 && (
+                <div className="team-reviser-changes small">
+                  <span>{t.revise.changesTitle}</span>
+                  <ul>
+                    {done.changes.map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="lead-ask-answer-bar">
+                <p className="small">
+                  {done.changes.length ? review : unchanged}
+                  {undoable && (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        className="link-button"
+                        onClick={() => {
+                          done.undo?.();
+                          setDone(null);
+                        }}
+                      >
+                        {t.revise.undo}
+                      </button>
+                    </>
+                  )}
+                </p>
+                {speakText && (
+                  <button
+                    type="button"
+                    className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                    title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                    aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                    aria-pressed={speaking}
+                    onClick={() =>
+                      ttsPlayer.playText({
+                        sourceId,
+                        text: speakText,
+                        speakerKey: '__lead__',
+                        speakerName: t.tts.strip.leadSpeaker,
+                        lang,
+                      })
+                    }
+                  >
+                    {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+                  </button>
+                )}
+              </div>
+              {hasMeta(done.meta) && <MetaText m={done.meta} />}
             </div>
-          )}
-          <p className="small">
-            {done.changes.length ? review : unchanged}
-            {undoable && (
-              <>
-                {' '}
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => {
-                    done.undo?.();
-                    setDone(null);
-                  }}
-                >
-                  {t.revise.undo}
-                </button>
-              </>
-            )}
-          </p>
-          {hasMeta(done.meta) && <MetaText m={done.meta} />}
-        </div>
-      )}
+          );
+        })()}
     </section>
   );
 }

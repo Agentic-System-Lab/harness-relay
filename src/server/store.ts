@@ -5724,7 +5724,10 @@ export class Store {
         .prepare(
           `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
            VALUES (1, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET lead_provider = excluded.lead_provider, lead_name = excluded.lead_name, updated_at = excluded.updated_at`,
+           ON CONFLICT(id) DO UPDATE SET
+             lead_provider = excluded.lead_provider,
+             lead_name = excluded.lead_name,
+             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
         )
         .run(opts.leadProvider, opts.leadName, now);
       this.db
@@ -5739,6 +5742,55 @@ export class Store {
            VALUES (?, ?, 'agent', '', 'streaming', NULL, NULL, ?)`,
         )
         .run(agentMsgId, nextSeq + 2, now);
+      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+      return { ok: true as const, thread, agentMessageId: agentMsgId };
+    });
+  }
+
+  /**
+   * Edits an earlier user question in the persisted global Ask-the-Lead thread, drops its previous answer
+   * and any subsequent turns, and appends a fresh streaming lead placeholder.
+   */
+  editWorkspaceAskTurn(opts: {
+    messageId: string;
+    question: string;
+    leadProvider: Provider;
+    leadName: string;
+    now?: number;
+  }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' | 'notFound' } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
+      const target = this.db.prepare('SELECT seq, role FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
+        { seq: number; role: string } | undefined;
+      if (!target || target.role !== 'user') return { ok: false as const, reason: 'notFound' as const };
+      const seq = Number(target.seq);
+      const agentMsgId = randomUUID();
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE seq > ?').run(seq);
+      this.db.prepare('UPDATE workspace_ask_messages SET text = ?, created_at = ? WHERE id = ?').run(opts.question, now, opts.messageId);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
+           VALUES (1, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             lead_provider = excluded.lead_provider,
+             lead_name = excluded.lead_name,
+             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+        )
+        .run(opts.leadProvider, opts.leadName, now);
+      this.db
+        .prepare(
+          `UPDATE notifications SET read_at = ?
+           WHERE read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+        )
+        .run(now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, status, error, routes_json, created_at)
+           VALUES (?, ?, 'agent', '', 'streaming', NULL, NULL, ?)`,
+        )
+        .run(agentMsgId, seq + 1, now);
       const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
       return { ok: true as const, thread, agentMessageId: agentMsgId };
     });
@@ -5782,7 +5834,7 @@ export class Store {
           messageId,
         );
       if (Number(res.changes) === 0) return false;
-      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at, ?) WHERE id = 1').run(now);
+      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
       return true;
     });
   }
@@ -5799,7 +5851,7 @@ export class Store {
         )
         .run(nul(partialText), nul(partialText), nul(partialText));
       if (Number(res.changes) > 0) {
-        this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at, ?) WHERE id = 1').run(now);
+        this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
       }
       return this.workspaceAskThread(fallbackLead);
     });

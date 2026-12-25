@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { VOICE_MAX_SECONDS, type VoiceJobView, type VoiceModelId, type VoiceStatus } from '../../shared/types';
 import { api } from '../api';
 import { dialogsOpen, holdDialogs } from '../dialogs';
@@ -272,7 +273,7 @@ function VoiceSetupDialog({
     }
   };
 
-  return (
+  return createPortal(
     <div className="modal-scrim" onClick={onClose}>
       <div
         ref={ref}
@@ -396,7 +397,8 @@ function VoiceSetupDialog({
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

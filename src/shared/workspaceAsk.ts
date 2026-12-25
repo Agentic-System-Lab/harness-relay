@@ -47,6 +47,7 @@ export const WORKSPACE_ASK_SETTINGS_SECTIONS = [
   'version',
   'cwd',
   'voice',
+  'tts',
   'sandboxes',
   'limits',
   'handoffs',

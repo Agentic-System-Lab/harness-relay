@@ -6005,6 +6005,7 @@ export interface WorkspaceAskReply {
   question: string;
   answer: string;
   routes: WorkspaceAskRoute[];
+  provider?: Provider;
   meta?: MessageMeta;
 }
 
@@ -8298,6 +8299,251 @@ export interface VoiceSettingsUpdate {
   language?: VoiceLanguage;
   bin?: string;
   diarization?: boolean;
+}
+
+// --- Voice output (text-to-speech & spoken round briefings) -----------------------------------
+
+export const TTS_MODES = ['browser', 'local', 'cloud'] as const;
+export type TtsEngineMode = (typeof TTS_MODES)[number];
+
+export const TTS_SPEECH_DEPTHS = ['focus', 'full'] as const;
+export type TtsSpeechDepth = (typeof TTS_SPEECH_DEPTHS)[number];
+
+export const TTS_OPENAI_MODELS = ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'] as const;
+
+export const TTS_OPENAI_VOICES = ['nova', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'sage', 'shimmer', 'verse'] as const;
+
+export const TTS_LOCAL_MODELS = ['kokoro-v1.1', 'kokoro-int8-v1.1'] as const;
+export type TtsLocalModelId = (typeof TTS_LOCAL_MODELS)[number];
+
+export const TTS_GPU_MODELS = ['qwen3-base-0.6b'] as const;
+export type TtsGpuModelId = (typeof TTS_GPU_MODELS)[number];
+
+export const TTS_LOCAL_BACKENDS = ['auto', 'sherpa-cpu', 'qwen-cuda', 'mlx-metal'] as const;
+export type TtsLocalBackendPref = (typeof TTS_LOCAL_BACKENDS)[number];
+export type TtsLocalBackendId = Exclude<TtsLocalBackendPref, 'auto'>;
+
+export type TtsGpuKind = 'metal' | 'cuda' | 'rocm' | 'none';
+export type TtsCudaWheelTag = 'cu128' | 'cu126' | 'cu124' | 'cu121';
+export type TtsMemoryFit = OllamaMemoryFit;
+
+export interface TtsHardwareInfo {
+  platform: string;
+  gpu: TtsGpuKind;
+  gpuLabel: string;
+  cudaMajor?: 12 | 13;
+  cudaWheelTag?: TtsCudaWheelTag;
+  /** Total GPU VRAM (CUDA) or unified memory (Apple Silicon) in bytes, when available. */
+  gpuMemoryTotalBytes?: number;
+  /** Effective available GPU VRAM (CUDA) or unified Metal budget (Apple Silicon) in bytes. */
+  gpuMemoryAvailableBytes?: number;
+  /** Effective available host RAM budget in bytes (for CPU models). */
+  ramAvailableBytes?: number;
+  recommendedBackend: TtsLocalBackendId;
+}
+
+export interface TtsLocalBackendInfo {
+  id: TtsLocalBackendId;
+  installed: boolean;
+  supported: boolean;
+  recommended: boolean;
+  downloadSize?: number;
+  /** Estimated runtime GPU/RAM memory needed by this backend's model in bytes. */
+  requiredMemoryBytes?: number;
+  /** Effective GPU/RAM memory budget relevant to this backend in bytes. */
+  availableMemoryBytes?: number;
+  /** Memory fit assessment matching Ollama's `fits | tight | insufficient | unknown` scale. */
+  fit?: TtsMemoryFit;
+  problem?: string;
+}
+
+/** Maximum characters accepted per single server-side TTS synthesis request. */
+export const TTS_MAX_CHARS = 2000;
+
+/** Supported playback speed multipliers. */
+export const TTS_RATES = [0.85, 1, 1.25, 1.5, 1.75, 2] as const;
+
+export interface TtsSettings {
+  mode: TtsEngineMode;
+  speechDepth: TtsSpeechDepth;
+  autoRead: boolean;
+  /** Speak member replies sentence by sentence while streaming (works with both `focus` and `full` depths). */
+  streamRead: boolean;
+  rate: number;
+  distinctVoices: boolean;
+  speakerCue: boolean;
+  cloudBackend: string;
+  cloudModel: string;
+  cloudVoice: string;
+  localModel: TtsLocalModelId;
+  localGpuModel: TtsGpuModelId;
+  localBackend: TtsLocalBackendPref;
+  localBin: string;
+  /** Transcript paired with a custom reference WAV clip for Qwen3-TTS Base voice cloning (`''` = built-in TW voice). */
+  localRefVoiceText: string;
+  /** `''` = auto-pick first configured model connection; `'none'` = rule-based digest only; else `<backend>/<model>`. */
+  briefingModel: string;
+}
+
+export interface TtsCloudBackend {
+  id: string;
+  label: string;
+  kind: 'openai' | 'endpoint';
+  configured: boolean;
+  baseUrl?: string;
+  models: string[];
+}
+
+export interface TtsCloudStatus {
+  backend: string;
+  model: string;
+  voice: string;
+  backends: TtsCloudBackend[];
+  ready: boolean;
+  label?: string;
+  problem?: string;
+}
+
+export interface TtsLocalModelInfo {
+  id: TtsLocalModelId;
+  size: number;
+  downloaded: boolean;
+  recommended: boolean;
+  url: string;
+  /** Estimated runtime RAM needed in bytes. */
+  requiredMemoryBytes?: number;
+  /** Memory fit assessment against host RAM budget. */
+  fit?: TtsMemoryFit;
+}
+
+export interface TtsGpuModelInfo {
+  id: TtsGpuModelId;
+  size: number;
+  downloaded: boolean;
+  recommended: boolean;
+  url: string;
+  requiredMemoryBytes: number;
+  fit: TtsMemoryFit;
+  /** True for zero-shot reference-audio voice-cloning models (`qwen3-base-0.6b`). */
+  voiceClone?: true;
+}
+
+export interface TtsRefVoiceInfo {
+  source: 'builtin-tw' | 'custom';
+  text: string;
+  hasCustomAudio: boolean;
+  customBytes?: number;
+}
+
+export interface TtsLocalEngineInfo {
+  installed: boolean;
+  path?: string;
+  source?: VoiceEngineSource;
+  version?: string;
+  supported: boolean;
+  downloadSize?: number;
+  problem?: string;
+}
+
+export type TtsJobStep = 'engine' | 'model' | 'check';
+
+export interface TtsJobView {
+  id: string;
+  model: TtsLocalModelId;
+  gpuModel?: TtsGpuModelId;
+  backend: TtsLocalBackendId;
+  state: LoginState;
+  steps: TtsJobStep[];
+  step: TtsJobStep;
+  received?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  startedAt: number;
+  finishedAt?: number;
+  log: string;
+  error?: string;
+}
+
+export interface TtsBriefingModelOption {
+  id: string;
+  label: string;
+}
+
+export interface TtsBriefingStatus {
+  model: string;
+  resolvedModel?: string;
+  resolvedLabel?: string;
+  available: TtsBriefingModelOption[];
+  ready: boolean;
+}
+
+export type TtsWarmupState = 'idle' | 'warming' | 'ready' | 'failed';
+
+export interface TtsWarmupStatus {
+  state: TtsWarmupState;
+  model?: TtsLocalModelId;
+  gpuModel?: TtsGpuModelId;
+  backend?: TtsLocalBackendId;
+  ms?: number;
+  error?: string;
+}
+
+export interface TtsStatus {
+  ready: boolean;
+  mode: TtsEngineMode;
+  speechDepth: TtsSpeechDepth;
+  autoRead: boolean;
+  streamRead: boolean;
+  rate: number;
+  distinctVoices: boolean;
+  speakerCue: boolean;
+  cloud: TtsCloudStatus;
+  local: {
+    ready: boolean;
+    backend: TtsLocalBackendPref;
+    activeBackend: TtsLocalBackendId;
+    hardware: TtsHardwareInfo;
+    backends: TtsLocalBackendInfo[];
+    engine: TtsLocalEngineInfo;
+    models: TtsLocalModelInfo[];
+    model: TtsLocalModelId;
+    gpuModels: TtsGpuModelInfo[];
+    gpuModel: TtsGpuModelId;
+    refVoice: TtsRefVoiceInfo;
+    bin: string;
+    dir: string;
+    provided?: true;
+    job?: TtsJobView;
+    warmup: TtsWarmupStatus;
+  };
+  briefing: TtsBriefingStatus;
+  platform: string;
+}
+
+export interface TtsSettingsUpdate {
+  mode?: TtsEngineMode;
+  speechDepth?: TtsSpeechDepth;
+  autoRead?: boolean;
+  streamRead?: boolean;
+  rate?: number;
+  distinctVoices?: boolean;
+  speakerCue?: boolean;
+  cloudBackend?: string;
+  cloudModel?: string;
+  cloudVoice?: string;
+  localModel?: TtsLocalModelId;
+  localGpuModel?: TtsGpuModelId;
+  localBackend?: TtsLocalBackendPref;
+  localBin?: string;
+  localRefVoiceText?: string;
+  briefingModel?: string;
+}
+
+export interface TtsBriefingResult {
+  script: string;
+  source: 'llm' | 'digest';
+  model?: string;
+  cached?: boolean;
 }
 
 // --- The desktop app (desktop/) and the server it runs in an Electron utility process ---------

@@ -280,11 +280,18 @@ import {
   validateMailAccount,
   validateCalendarAccount,
   validateVoiceUpdate,
+  validTtsBackend,
+  validTtsGpuModel,
+  validTtsModel,
+  validateTtsRefVoice,
+  validateTtsSpeak,
+  validateTtsUpdate,
   validSkillPath,
   validSkillRequests,
 } from './validate';
 import { buildMeetingSummaryPrompt, meetingSummaryInstructions, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
+import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
 import { eventFromPayload, eventRefusal, nextRun, validTimeZone, watchOf, type EventFrom } from '../shared/schedule';
@@ -311,6 +318,8 @@ export interface AppDeps {
   providers: ProviderService;
   /** Voice input; created on demand when not given (it does nothing until used). */
   voice?: VoiceService;
+  /** Voice output (TTS) & spoken briefings; created on demand when not given. */
+  tts?: TtsService;
   /** Managed System 1 decision model daemon (`ollaya`); created on demand when not given. */
   decisionManager?: DecisionModelManager;
   /** Local Ollama one-click installer/uninstaller and quick-connect model manager; created on demand when not given. */
@@ -511,6 +520,7 @@ export function createApp({
   orchestrator,
   providers,
   voice = new VoiceService(settings),
+  tts = new TtsService(settings),
   decisionManager = new DecisionModelManager(),
   ollama = new OllamaManager(DATA_DIR),
   probeCustomAcp = probeCustomAcpHarness,
@@ -2223,6 +2233,77 @@ export function createApp({
     return c.json({ text: await voice.transcribe(Buffer.from(b.audio, 'base64')) });
   });
 
+  // --- Voice output (TTS) & spoken oral briefings -----------------------------------
+
+  app.get('/api/tts', (c) => c.json(tts.status()));
+
+  app.put('/api/tts/settings', async (c) => c.json(tts.update(validateTtsUpdate(await body<unknown>(c)))));
+
+  app.post('/api/tts/install', async (c) => {
+    const b = await body<{ model?: unknown; backend?: unknown; gpuModel?: unknown }>(c).catch(
+      () => ({}) as { model?: unknown; backend?: unknown; gpuModel?: unknown },
+    );
+    const model = b.model === undefined ? tts.status().local.model : validTtsModel(b.model);
+    const backend = b.backend === undefined ? undefined : validTtsBackend(b.backend);
+    const gpuModel = b.gpuModel === undefined ? undefined : validTtsGpuModel(b.gpuModel);
+    return c.json(tts.install(model, backend, gpuModel));
+  });
+
+  app.delete('/api/tts/install', (c) => c.json(tts.cancel()));
+
+  app.delete('/api/tts/models/:model', (c) => c.json(tts.deleteModel(validTtsModel(c.req.param('model')))));
+
+  app.delete('/api/tts/gpu-models/:model', (c) => c.json(tts.deleteGpuModel(validTtsGpuModel(c.req.param('model')))));
+
+  app.post(
+    '/api/tts/ref-voice',
+    bodyLimit({ maxSize: 7 * 1024 * 1024, onError: (c) => c.json({ error: t().ttsRefVoiceTooLarge }, 413) }),
+    async (c) => {
+      const { audio, text } = validateTtsRefVoice(await body<unknown>(c));
+      return c.json(tts.saveRefVoice(audio, text));
+    },
+  );
+
+  app.delete('/api/tts/ref-voice', (c) => c.json(tts.resetRefVoice()));
+
+  app.get('/api/tts/ref-voice/audio', () => {
+    const { audio, contentType } = tts.refVoiceAudio();
+    return new Response(new Uint8Array(audio), {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
+
+  app.delete('/api/tts', (c) => c.json(tts.uninstall()));
+
+  app.post('/api/tts/prepare', (c) => c.json(tts.prepare()));
+
+  app.post('/api/tts/speak', async (c) => {
+    const input = validateTtsSpeak(await body<unknown>(c));
+    const result = await tts.speak(input, c.req.raw.signal);
+    return new Response(new Uint8Array(result.audio), {
+      status: 200,
+      headers: {
+        'Content-Type': result.contentType,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-TTS-Cache': result.cached ? 'hit' : 'miss',
+        'X-TTS-Synthesized-Rate': String(result.synthesizedRate),
+      },
+    });
+  });
+
+  app.post('/api/conversations/:id/briefing', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const b = await body<{ lang?: unknown }>(c).catch(() => ({}) as { lang?: unknown });
+    const lang = b?.lang === 'zh-TW' || b?.lang === 'en' ? b.lang : currentLang();
+    return c.json(await tts.briefing(conv.id, conv.messages, lang, c.req.raw.signal));
+  });
+
   // --- Meeting notes -------------------------------------------------------------
 
   if (!orchestrator.meetings) orchestrator.useMeetings(meetings);
@@ -3200,6 +3281,13 @@ export function createApp({
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, true);
     const v = voice.status();
     return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.put('/api/workspace/ask/messages/:messageId', async (c) => {
+    const b = await body<{ question?: unknown }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, true);
+    const v = voice.status();
+    return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
   });
 
   app.post('/api/workspace/ask/stop', (c) => c.json(orchestrator.stopWorkspaceAsk()));

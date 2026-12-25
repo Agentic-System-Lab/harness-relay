@@ -47,6 +47,19 @@ import {
   VOICE_LANGUAGES,
   VOICE_MODES,
   VOICE_OPENAI_MODELS,
+  TTS_GPU_MODELS,
+  TTS_LOCAL_BACKENDS,
+  TTS_LOCAL_MODELS,
+  TTS_MODES,
+  TTS_OPENAI_MODELS,
+  TTS_OPENAI_VOICES,
+  TTS_SPEECH_DEPTHS,
+  type TtsEngineMode,
+  type TtsGpuModelId,
+  type TtsLocalBackendPref,
+  type TtsLocalModelId,
+  type TtsSettings,
+  type TtsSpeechDepth,
   type LeadAgentSettings,
   type LeadNativeConfig,
   type NativeItemsOff,
@@ -459,6 +472,24 @@ export class SettingsStore {
     bin: '',
     diarization: false,
   };
+  private ttsSettings: TtsSettings = {
+    mode: 'browser',
+    speechDepth: 'focus',
+    autoRead: false,
+    streamRead: false,
+    rate: 1,
+    distinctVoices: true,
+    speakerCue: true,
+    cloudBackend: 'openai',
+    cloudModel: TTS_OPENAI_MODELS[0],
+    cloudVoice: TTS_OPENAI_VOICES[0],
+    localModel: TTS_LOCAL_MODELS[0],
+    localGpuModel: TTS_GPU_MODELS[0],
+    localBackend: 'auto',
+    localBin: '',
+    localRefVoiceText: '',
+    briefingModel: '',
+  };
   /** Folder of the CLIs' own homes (absolute); empty = their usual homes. */
   private agentHomeDir: string;
   /** AgentsView's origin; empty = off. */
@@ -628,6 +659,41 @@ export class SettingsStore {
           language: VOICE_LANGUAGES.includes(v.language as VoiceLanguage) ? v.language! : 'auto',
           bin: typeof v.bin === 'string' ? v.bin : '',
           diarization: Boolean(v.diarization),
+        };
+      } catch {
+        /* keep the defaults */
+      }
+    }
+    const tts = db.prepare("SELECT value FROM app_settings WHERE key = 'tts'").get() as { value: string } | undefined;
+    if (tts) {
+      try {
+        const tv = JSON.parse(tts.value) as Partial<TtsSettings>;
+        this.ttsSettings = {
+          mode: TTS_MODES.includes(tv.mode as TtsEngineMode) ? tv.mode! : 'browser',
+          speechDepth: TTS_SPEECH_DEPTHS.includes(tv.speechDepth as TtsSpeechDepth) ? tv.speechDepth! : 'focus',
+          autoRead: Boolean(tv.autoRead),
+          streamRead: Boolean(tv.streamRead),
+          rate: typeof tv.rate === 'number' && Number.isFinite(tv.rate) && tv.rate >= 0.5 && tv.rate <= 2 ? tv.rate : 1,
+          distinctVoices: tv.distinctVoices === undefined ? true : Boolean(tv.distinctVoices),
+          speakerCue: tv.speakerCue === undefined ? true : Boolean(tv.speakerCue),
+          cloudBackend: typeof tv.cloudBackend === 'string' && tv.cloudBackend.trim() ? tv.cloudBackend.trim() : 'openai',
+          cloudModel: typeof tv.cloudModel === 'string' ? tv.cloudModel.trim() : TTS_OPENAI_MODELS[0],
+          cloudVoice: typeof tv.cloudVoice === 'string' && tv.cloudVoice.trim() ? tv.cloudVoice.trim() : TTS_OPENAI_VOICES[0],
+          localModel: (TTS_LOCAL_MODELS as readonly string[]).includes(tv.localModel as string)
+            ? (tv.localModel as TtsLocalModelId)
+            : TTS_LOCAL_MODELS[0],
+          localGpuModel: (TTS_GPU_MODELS as readonly string[]).includes(tv.localGpuModel as string)
+            ? (tv.localGpuModel as TtsGpuModelId)
+            : TTS_GPU_MODELS[0],
+          localBackend:
+            (tv.localBackend as string) === 'sherpa-cuda'
+              ? 'qwen-cuda'
+              : (TTS_LOCAL_BACKENDS as readonly string[]).includes(tv.localBackend as string)
+                ? (tv.localBackend as TtsLocalBackendPref)
+                : 'auto',
+          localBin: typeof tv.localBin === 'string' ? tv.localBin : '',
+          localRefVoiceText: typeof tv.localRefVoiceText === 'string' ? tv.localRefVoiceText.trim().slice(0, 300) : '',
+          briefingModel: typeof tv.briefingModel === 'string' ? tv.briefingModel.trim() : '',
         };
       } catch {
         /* keep the defaults */
@@ -1660,6 +1726,35 @@ export class SettingsStore {
     this.voiceSettings = next;
     this.db
       .prepare("INSERT INTO app_settings (key, value) VALUES ('voice', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify(next));
+  }
+
+  /** Voice output (TTS) settings. */
+  get tts(): TtsSettings {
+    return { ...this.ttsSettings };
+  }
+
+  setTts(update: Partial<TtsSettings>): void {
+    const next = { ...this.ttsSettings };
+    if (update.mode !== undefined) next.mode = update.mode;
+    if (update.speechDepth !== undefined) next.speechDepth = update.speechDepth;
+    if (update.autoRead !== undefined) next.autoRead = Boolean(update.autoRead);
+    if (update.streamRead !== undefined) next.streamRead = Boolean(update.streamRead);
+    if (update.rate !== undefined && Number.isFinite(update.rate)) next.rate = Math.max(0.5, Math.min(2, update.rate));
+    if (update.distinctVoices !== undefined) next.distinctVoices = Boolean(update.distinctVoices);
+    if (update.speakerCue !== undefined) next.speakerCue = Boolean(update.speakerCue);
+    if (update.cloudBackend !== undefined) next.cloudBackend = update.cloudBackend.trim() || 'openai';
+    if (update.cloudModel !== undefined) next.cloudModel = update.cloudModel.trim();
+    if (update.cloudVoice !== undefined) next.cloudVoice = update.cloudVoice.trim() || TTS_OPENAI_VOICES[0];
+    if (update.localModel !== undefined) next.localModel = update.localModel;
+    if (update.localGpuModel !== undefined) next.localGpuModel = update.localGpuModel;
+    if (update.localBackend !== undefined) next.localBackend = update.localBackend;
+    if (update.localBin !== undefined) next.localBin = update.localBin.trim();
+    if (update.localRefVoiceText !== undefined) next.localRefVoiceText = update.localRefVoiceText.trim().slice(0, 300);
+    if (update.briefingModel !== undefined) next.briefingModel = update.briefingModel.trim();
+    this.ttsSettings = next;
+    this.db
+      .prepare("INSERT INTO app_settings (key, value) VALUES ('tts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(JSON.stringify(next));
   }
 

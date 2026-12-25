@@ -18,6 +18,7 @@ import ./bend/custom_acp.bend as CustomAcp
 import ./bend/avatars.bend as Avatars
 import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
+import ./bend/voice_output.bend as VoiceOut
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -6865,6 +6866,235 @@ law non_workspace_draft_may_attach_project_files:
   for has_cwds: Bool
   for is_sub: Bool
   {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(False{}, has_cwds, True{}, is_sub)) == True{} : Bool}
+
+# --- Voice output (TTS, spoken layering, secret scrubbing & oral briefings) -
+
+law tts_secret_card_never_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerSecretAct{}, depth) == False{} : Bool}
+
+law tts_thinking_never_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerThinking{}, depth) == False{} : Bool}
+
+law tts_non_secret_act_always_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerAct{}, depth) == True{} : Bool}
+
+law tts_know_always_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerKnow{}, depth) == True{} : Bool}
+
+law tts_detail_hidden_in_focus:
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerDetail{}, VoiceOut.DepthFocus{}) == False{} : Bool}
+
+law tts_detail_spoken_in_full:
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerDetail{}, VoiceOut.DepthFull{}) == True{} : Bool}
+
+law tts_cloud_never_sends_secrets:
+  for mode: VoiceOut.TtsMode
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for from_card: Bool
+  {VoiceOut.tts_cloud_may_send(mode, ready, has_text, within_limit, True{}, from_card) == False{} : Bool}
+
+law tts_cloud_never_sends_secret_card:
+  for mode: VoiceOut.TtsMode
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for has_secret: Bool
+  {VoiceOut.tts_cloud_may_send(mode, ready, has_text, within_limit, has_secret, True{}) == False{} : Bool}
+
+law tts_cloud_never_sends_outside_cloud_mode:
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for has_secret: Bool
+  for from_card: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsBrowser{}, ready, has_text, within_limit, has_secret, from_card)),
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsLocal{}, ready, has_text, within_limit, has_secret, from_card))
+  ) == True{} : Bool}
+
+law tts_cloud_refuses_unready_or_over_limit:
+  for has_text: Bool
+  for has_secret: Bool
+  for from_card: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsCloud{}, False{}, has_text, True{}, has_secret, from_card)),
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsCloud{}, True{}, has_text, False{}, has_secret, from_card))
+  ) == True{} : Bool}
+
+law tts_install_refuses_provided:
+  for busy: Bool
+  for supported: Bool
+  {VoiceOut.tts_install_gate(True{}, busy, supported) == VoiceOut.TtsInstallRefuseProvided{} : VoiceOut.TtsInstallOutcome}
+
+law tts_install_refuses_busy:
+  for supported: Bool
+  {VoiceOut.tts_install_gate(False{}, True{}, supported) == VoiceOut.TtsInstallRefuseBusy{} : VoiceOut.TtsInstallOutcome}
+
+law tts_install_publish_requires_sha256:
+  for dl: Bool
+  for ex: Bool
+  for pr: Bool
+  for nc: Bool
+  {VoiceOut.tts_install_may_publish(dl, False{}, ex, pr, nc) == False{} : Bool}
+
+law tts_install_publish_requires_not_cancelled:
+  for dl: Bool
+  for sha: Bool
+  for ex: Bool
+  for pr: Bool
+  {VoiceOut.tts_install_may_publish(dl, sha, ex, pr, False{}) == False{} : Bool}
+
+law tts_autoplay_never_runs_when_off:
+  for fa: Bool
+  for fin: Bool
+  for np: Bool
+  for ht: Bool
+  for cap: Bool
+  {VoiceOut.tts_may_autoplay(False{}, fa, fin, np, ht, cap) == False{} : Bool}
+
+law tts_autoplay_never_runs_during_capture:
+  for ar: Bool
+  for fa: Bool
+  for fin: Bool
+  for np: Bool
+  for ht: Bool
+  {VoiceOut.tts_may_autoplay(ar, fa, fin, np, ht, True{}) == False{} : Bool}
+
+law tts_autoplay_never_reads_user_or_pass:
+  for ar: Bool
+  for fin: Bool
+  for ht: Bool
+  for cap: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_may_autoplay(ar, False{}, fin, True{}, ht, cap)),
+    Bool.not(VoiceOut.tts_may_autoplay(ar, True{}, fin, False{}, ht, cap))
+  ) == True{} : Bool}
+
+law tts_capture_pauses_active_playback:
+  {VoiceOut.tts_playback_on_capture(True{}, True{}) == VoiceOut.PlaybackPause{} : VoiceOut.PlaybackOnCapture}
+
+law tts_briefing_empty_when_no_content:
+  for ready: Bool
+  for scrubbed: Bool
+  {VoiceOut.tts_briefing_route(False{}, ready, scrubbed) == VoiceOut.BriefingEmpty{} : VoiceOut.BriefingOutcome}
+
+law tts_briefing_never_calls_llm_unscrubbed:
+  for ready: Bool
+  {VoiceOut.tts_briefing_route(True{}, ready, False{}) == VoiceOut.BriefingDigestFallback{} : VoiceOut.BriefingOutcome}
+
+law tts_briefing_falls_back_without_model:
+  for scrubbed: Bool
+  {VoiceOut.tts_briefing_route(True{}, False{}, scrubbed) == VoiceOut.BriefingDigestFallback{} : VoiceOut.BriefingOutcome}
+
+law tts_warmup_only_in_local_when_ready:
+  for inst: Bool
+  for warming: Bool
+  for fresh: Bool
+  for force: Bool
+  {Bool.and(
+    Bool.and(
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsBrowser{}, True{}, inst, warming, fresh, force)),
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsCloud{}, True{}, inst, warming, fresh, force))
+    ),
+    Bool.and(
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, False{}, inst, warming, fresh, force)),
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, True{}, warming, fresh, force))
+    )
+  ) == True{} : Bool}
+
+law tts_warmup_skips_when_fresh_or_busy:
+  for warming: Bool
+  for fresh: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, False{}, True{}, fresh, False{})),
+    Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, False{}, warming, True{}, False{}))
+  ) == True{} : Bool}
+
+law tts_worker_requires_relay_engine:
+  for has_lib: Bool
+  for has_python: Bool
+  for healthy: Bool
+  {VoiceOut.tts_local_exec_route(False{}, has_lib, has_python, healthy) == VoiceOut.LocalCli{} : VoiceOut.LocalExecRoute}
+
+law tts_worker_falls_back_when_unhealthy_or_missing:
+  for a: Bool
+  for b: Bool
+  {Bool.and(
+    Bool.and(
+      VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, False{}, a, b)),
+      VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, a, False{}, b))
+    ),
+    VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, a, b, False{}))
+  ) == True{} : Bool}
+
+law tts_timeout_never_generic_failure:
+  for exit_ok: Bool
+  for has_output: Bool
+  {VoiceOut.tts_local_failure_kind(False{}, True{}, exit_ok, has_output) == VoiceOut.LocalTimeout{} : VoiceOut.LocalFailureKind}
+
+law tts_ok_requires_exit_and_output:
+  for x: Bool
+  {Bool.and(
+    VoiceOut.is_local_failed(VoiceOut.tts_local_failure_kind(False{}, False{}, False{}, x)),
+    VoiceOut.is_local_failed(VoiceOut.tts_local_failure_kind(False{}, False{}, x, False{}))
+  ) == True{} : Bool}
+
+law tts_backend_cpu_pref_always_cpu:
+  for apple: Bool
+  for cuda: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {VoiceOut.tts_select_local_backend(VoiceOut.BackendCpuPref{}, apple, cuda, mlx_i, cuda_i, cpu_i, py) == VoiceOut.BackendCpu{} : VoiceOut.LocalBackendId}
+
+law tts_backend_mlx_only_apple_silicon:
+  for pref: VoiceOut.LocalBackendPref
+  for cuda: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.not(VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(pref, False{}, cuda, mlx_i, cuda_i, cpu_i, py))) == True{} : Bool}
+
+law tts_backend_cuda_only_linux_cuda:
+  for pref: VoiceOut.LocalBackendPref
+  for apple: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.not(VoiceOut.is_backend_cuda(VoiceOut.tts_select_local_backend(pref, apple, False{}, mlx_i, cuda_i, cpu_i, py))) == True{} : Bool}
+
+law tts_backend_auto_prefers_installed_gpu:
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.and(
+    VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, True{}, False{}, True{}, False{}, cpu_i, py)),
+    VoiceOut.is_backend_cuda(VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, False{}, True{}, False{}, True{}, cpu_i, py))
+  ) == True{} : Bool}
+
+law tts_backend_mlx_requires_install_or_python:
+  for pref: VoiceOut.LocalBackendPref
+  for apple: Bool
+  for cuda: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  {Bool.not(VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(pref, apple, cuda, False{}, cuda_i, cpu_i, False{}))) == True{} : Bool}
+
+law tts_backend_auto_keeps_installed_cpu:
+  for apple: Bool
+  for cuda: Bool
+  for py: Bool
+  {VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, apple, cuda, False{}, False{}, True{}, py) == VoiceOut.BackendCpu{} : VoiceOut.LocalBackendId}
+
+# --- Ask the lead member (background panel & streaming) ---------------------
 
 law workspace_ask_refuses_while_streaming:
   for lead_paused: Bool

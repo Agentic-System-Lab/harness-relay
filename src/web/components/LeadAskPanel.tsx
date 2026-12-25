@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { extractStreamingTextDelta } from '../../shared/speechScript';
 import {
   WORKSPACE_ASK_LIMITS,
   providerLabel,
   type ConversationGroup,
   type ConversationSummary,
+  type WorkspaceAskMessage,
   type WorkspaceAskRoute,
   type WorkspaceAskStreamEvent,
   type WorkspaceAskThread,
@@ -11,20 +13,36 @@ import {
 import { ApiError, api } from '../api';
 import { sseMessages } from '../appPreview';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { revealItem, scrollToSection, settingsHref } from '../route';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from '../sideFollowUp';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { providerColor } from '../util';
 import { insertTranscript } from '../voice';
 import { mergeWorkspaceAskThread, resolveWorkspaceRoute } from '../workspaceAsk';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
-import { ArrowUpRightIcon, BellIcon, BoardIcon, ClockIcon, CopyIcon, FollowUpIcon, PlusIcon, SettingsIcon, SparkleIcon } from './icons';
+import {
+  ArrowUpRightIcon,
+  BellIcon,
+  BoardIcon,
+  ClockIcon,
+  CopyIcon,
+  FollowUpIcon,
+  PencilIcon,
+  PlusIcon,
+  SettingsIcon,
+  SparkleIcon,
+  SpeakerIcon,
+  StopSquareIcon,
+} from './icons';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { PanelDivider } from './PanelDivider';
+import { TtsPlaybackStrip } from './TtsPlaybackStrip';
 import { useDialog } from './useDialog';
 import { VoiceButton } from './VoiceInput';
 
@@ -78,9 +96,11 @@ export function LeadAskPanel({
   onResize,
   onClose,
 }: Props) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
   const s = t.sidebar;
   const f = t.sideFollowUp;
+  const seenAnswersRef = useRef<Set<string> | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -246,6 +266,65 @@ export function LeadAskPanel({
 
   const leadProvider = thread?.leadProvider ?? 'claude';
   const providerTag = thread?.leadName || providerLabel(leadProvider);
+
+  // Auto-read (or live stream-read) newly arriving Ask-the-Lead answers, and
+  // stop TTS / prune seen IDs whenever an edit, clear, or cross-tab SSE update removes a message.
+  const streamOffsetsRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    if (!thread) return;
+    const liveIds = new Set(thread.messages.map((m) => m.id));
+    const activeSource = ttsPlayer.getSnapshot().current?.sourceId;
+    if (activeSource?.startsWith('lead-ask:') && !liveIds.has(activeSource.slice('lead-ask:'.length))) {
+      ttsPlayer.stop();
+    }
+    if (seenAnswersRef.current === null) {
+      seenAnswersRef.current = new Set(thread.messages.filter((m) => m.role === 'agent' && m.status !== 'streaming').map((m) => m.id));
+      return;
+    }
+    for (const id of [...seenAnswersRef.current]) {
+      if (!liveIds.has(id)) seenAnswersRef.current.delete(id);
+    }
+    for (const id of [...streamOffsetsRef.current.keys()]) {
+      if (!liveIds.has(id)) streamOffsetsRef.current.delete(id);
+    }
+    for (const m of thread.messages) {
+      if (m.role !== 'agent') continue;
+      if (seenAnswersRef.current.has(m.id)) continue;
+      const finished = m.status !== 'streaming';
+      const hasOffset = streamOffsetsRef.current.has(m.id);
+      if (ttsSnap.streamRead || hasOffset) {
+        const prev = streamOffsetsRef.current.get(m.id) ?? 0;
+        const delta = extractStreamingTextDelta(m.text, prev, { lang, flush: finished });
+        streamOffsetsRef.current.set(m.id, delta.nextOffset);
+        if (delta.text || finished) {
+          ttsPlayer.streamPush({
+            sourceId: `lead-ask:${m.id}`,
+            speakerKey: '__lead__',
+            speakerName: t.tts.strip.leadSpeaker,
+            provider: leadProvider,
+            lang,
+            segments: delta.text ? [delta.text] : [],
+            done: finished,
+          });
+        }
+        if (finished) {
+          seenAnswersRef.current.add(m.id);
+          streamOffsetsRef.current.delete(m.id);
+        }
+        continue;
+      }
+      if (m.status !== 'done' || !m.text.trim()) continue;
+      seenAnswersRef.current.add(m.id);
+      ttsPlayer.enqueueAutoReadText({
+        sourceId: `lead-ask:${m.id}`,
+        text: m.text,
+        speakerKey: '__lead__',
+        speakerName: t.tts.strip.leadSpeaker,
+        provider: leadProvider,
+        lang,
+      });
+    }
+  }, [thread, leadProvider, lang, t.tts.strip.leadSpeaker, ttsSnap.streamRead]);
   const profileTarget = useMemo(
     () => ({
       provider: leadProvider,
@@ -303,6 +382,33 @@ export function LeadAskPanel({
     }
   };
 
+  const editMessage = async (messageId: string, question: string): Promise<boolean> => {
+    const text = question.trim();
+    if (!text || busy || sendingRef.current || noMembers) return false;
+    sendingRef.current = true;
+    setError('');
+    setSending(true);
+    try {
+      const updated = await api.editWorkspaceAsk(messageId, text);
+      if (!mountedRef.current) return false;
+      hasThreadRef.current = true;
+      setThread((prev) => {
+        const merged = mergeWorkspaceAskThread(prev, updated);
+        wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+        return merged;
+      });
+      setLoadError('');
+      onUpdatedRef.current();
+      return true;
+    } catch (e) {
+      if (mountedRef.current) setError((e as Error).message);
+      return false;
+    } finally {
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
+    }
+  };
+
   const stop = async () => {
     if (stopping) return;
     setStopping(true);
@@ -328,6 +434,8 @@ export function LeadAskPanel({
     try {
       const updated = await api.clearWorkspaceAsk();
       if (!mountedRef.current) return;
+      if (ttsSnap.current?.sourceId?.startsWith('lead-ask:')) ttsPlayer.stop();
+      seenAnswersRef.current?.clear();
       hasThreadRef.current = true;
       setThread(updated);
       wasStreamingRef.current = false;
@@ -395,6 +503,8 @@ export function LeadAskPanel({
           </div>
         </header>
 
+        {ttsSnap.state !== 'idle' && ttsSnap.current?.sourceId?.startsWith('lead-ask:') && <TtsPlaybackStrip embedded />}
+
         <div className="side-follow-up-messages" ref={listRef}>
           {thread === undefined && loadError ? (
             <div className="task-history-error">
@@ -442,113 +552,131 @@ export function LeadAskPanel({
           ) : (
             messages.map((m) =>
               m.role === 'user' ? (
-                <div key={m.id} className="side-follow-up-msg user">
-                  <div className="side-follow-up-bubble">
-                    <Markdown text={m.text} breaks />
-                  </div>
-                  {m.text && (
-                    <div className="msg-actions side-follow-up-user-actions">
-                      <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
-                    </div>
-                  )}
-                </div>
+                <LeadAskUserMessage key={m.id} m={m} canEdit={!busy && !noMembers} onResend={editMessage} />
               ) : (
-                <div key={m.id} className="side-follow-up-msg agent">
-                  {m.text ? (
-                    <Markdown text={m.text} />
-                  ) : m.status === 'streaming' ? (
-                    <div className="typing project-ask-typing" role="status" aria-live="polite" aria-label={s.askLeadAsking}>
-                      <LogoSpinner size={16} />
-                      <span className="muted small">{s.askLeadAsking}</span>
-                    </div>
-                  ) : null}
-                  {m.status === 'streaming' && m.text && (
-                    <div className="typing" role="status" aria-live="polite" aria-label={s.askLeadAsking}>
-                      <LogoSpinner size={14} />
-                    </div>
-                  )}
-                  {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
-                  {m.status === 'aborted' && <p className="muted small">{f.stopped}</p>}
-                  {m.routes && m.routes.length > 0 && (
-                    <div className="lead-ask-routes">
-                      <p className="lead-ask-routes-title small muted">{s.askLeadRoutesTitle}</p>
-                      <ul className="lead-ask-route-list">
-                        {m.routes.map((route) => {
-                          const key = `${route.kind}:${route.target}:${route.section ?? ''}`;
-                          const resolved = resolveWorkspaceRoute(route, { conversations, groups });
-                          const kindLabel = s.askLeadRouteKinds[route.kind];
-                          if (resolved.gone) {
-                            return (
-                              <li key={key} className="lead-ask-route-item gone">
-                                <div className="lead-ask-route-card">
-                                  <span className="lead-ask-route-icon" aria-hidden="true">
-                                    <RouteIcon route={route} />
-                                  </span>
-                                  <span className="lead-ask-route-copy">
-                                    <span className="lead-ask-route-top">
-                                      <span className="lead-ask-route-label">{route.label}</span>
-                                      <span className="task-tag">{kindLabel}</span>
-                                    </span>
-                                    <span className="muted small">{s.askLeadRouteGone}</span>
-                                  </span>
-                                </div>
-                              </li>
-                            );
-                          }
-                          if (resolved.action) {
-                            const act = resolved.action;
-                            return (
-                              <li key={key} className="lead-ask-route-item">
-                                <button type="button" className="lead-ask-route-card" onClick={() => handleActionClick(act)}>
-                                  <span className="lead-ask-route-icon" aria-hidden="true">
-                                    <RouteIcon route={route} />
-                                  </span>
-                                  <span className="lead-ask-route-copy">
-                                    <span className="lead-ask-route-top">
-                                      <span className="lead-ask-route-label">{route.label}</span>
-                                      <span className="task-tag">{kindLabel}</span>
-                                    </span>
-                                    {route.reason && <span className="muted small lead-ask-route-reason">{route.reason}</span>}
-                                  </span>
-                                  <span className="lead-ask-route-arrow" aria-hidden="true">
-                                    <ArrowUpRightIcon size={15} />
-                                  </span>
-                                </button>
-                              </li>
-                            );
-                          }
-                          return (
-                            <li key={key} className="lead-ask-route-item">
-                              <a className="lead-ask-route-card" href={resolved.href} onClick={(e) => handleLinkClick(e, resolved)}>
-                                <span className="lead-ask-route-icon" aria-hidden="true">
-                                  <RouteIcon route={route} />
-                                </span>
-                                <span className="lead-ask-route-copy">
-                                  <span className="lead-ask-route-top">
-                                    <span className="lead-ask-route-label">{route.label}</span>
-                                    <span className="task-tag">{kindLabel}</span>
-                                  </span>
-                                  {route.reason && <span className="muted small lead-ask-route-reason">{route.reason}</span>}
-                                </span>
-                                <span className="lead-ask-route-arrow" aria-hidden="true">
-                                  <ArrowUpRightIcon size={15} />
-                                </span>
-                              </a>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  )}
-                  {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (
-                    <div className="side-follow-up-msg-foot">
-                      {m.text && (
-                        <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                (() => {
+                  const sourceId = `lead-ask:${m.id}`;
+                  const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
+                  return (
+                    <div key={m.id} className={`side-follow-up-msg agent${speaking ? ' tts-speaking-highlight' : ''}`}>
+                      {m.text ? (
+                        <Markdown text={m.text} />
+                      ) : m.status === 'streaming' ? (
+                        <div className="typing project-ask-typing" role="status" aria-live="polite" aria-label={s.askLeadAsking}>
+                          <LogoSpinner size={16} />
+                          <span className="muted small">{s.askLeadAsking}</span>
+                        </div>
+                      ) : null}
+                      {m.status === 'streaming' && m.text && (
+                        <div className="typing" role="status" aria-live="polite" aria-label={s.askLeadAsking}>
+                          <LogoSpinner size={14} />
+                        </div>
                       )}
-                      {hasSideFollowUpMeta(m.meta) && <span className="msg-meta">{formatSideFollowUpMeta(m.meta, t.message)}</span>}
+                      {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
+                      {m.status === 'aborted' && <p className="muted small">{f.stopped}</p>}
+                      {m.routes && m.routes.length > 0 && (
+                        <div className="lead-ask-routes">
+                          <p className="lead-ask-routes-title small muted">{s.askLeadRoutesTitle}</p>
+                          <ul className="lead-ask-route-list">
+                            {m.routes.map((route) => {
+                              const key = `${route.kind}:${route.target}:${route.section ?? ''}`;
+                              const resolved = resolveWorkspaceRoute(route, { conversations, groups });
+                              const kindLabel = s.askLeadRouteKinds[route.kind];
+                              if (resolved.gone) {
+                                return (
+                                  <li key={key} className="lead-ask-route-item gone">
+                                    <div className="lead-ask-route-card">
+                                      <span className="lead-ask-route-icon" aria-hidden="true">
+                                        <RouteIcon route={route} />
+                                      </span>
+                                      <span className="lead-ask-route-copy">
+                                        <span className="lead-ask-route-top">
+                                          <span className="lead-ask-route-label">{route.label}</span>
+                                          <span className="task-tag">{kindLabel}</span>
+                                        </span>
+                                        <span className="muted small">{s.askLeadRouteGone}</span>
+                                      </span>
+                                    </div>
+                                  </li>
+                                );
+                              }
+                              if (resolved.action) {
+                                const act = resolved.action;
+                                return (
+                                  <li key={key} className="lead-ask-route-item">
+                                    <button type="button" className="lead-ask-route-card" onClick={() => handleActionClick(act)}>
+                                      <span className="lead-ask-route-icon" aria-hidden="true">
+                                        <RouteIcon route={route} />
+                                      </span>
+                                      <span className="lead-ask-route-copy">
+                                        <span className="lead-ask-route-top">
+                                          <span className="lead-ask-route-label">{route.label}</span>
+                                          <span className="task-tag">{kindLabel}</span>
+                                        </span>
+                                        {route.reason && <span className="muted small lead-ask-route-reason">{route.reason}</span>}
+                                      </span>
+                                      <span className="lead-ask-route-arrow" aria-hidden="true">
+                                        <ArrowUpRightIcon size={15} />
+                                      </span>
+                                    </button>
+                                  </li>
+                                );
+                              }
+                              return (
+                                <li key={key} className="lead-ask-route-item">
+                                  <a className="lead-ask-route-card" href={resolved.href} onClick={(e) => handleLinkClick(e, resolved)}>
+                                    <span className="lead-ask-route-icon" aria-hidden="true">
+                                      <RouteIcon route={route} />
+                                    </span>
+                                    <span className="lead-ask-route-copy">
+                                      <span className="lead-ask-route-top">
+                                        <span className="lead-ask-route-label">{route.label}</span>
+                                        <span className="task-tag">{kindLabel}</span>
+                                      </span>
+                                      {route.reason && <span className="muted small lead-ask-route-reason">{route.reason}</span>}
+                                    </span>
+                                    <span className="lead-ask-route-arrow" aria-hidden="true">
+                                      <ArrowUpRightIcon size={15} />
+                                    </span>
+                                  </a>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+                      {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (
+                        <div className="side-follow-up-msg-foot">
+                          {m.text && (
+                            <>
+                              <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />
+                              <button
+                                type="button"
+                                className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                                title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                                aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                                aria-pressed={speaking}
+                                onClick={() =>
+                                  ttsPlayer.playText({
+                                    sourceId,
+                                    text: m.text,
+                                    speakerKey: '__lead__',
+                                    speakerName: t.tts.strip.leadSpeaker,
+                                    provider: leadProvider,
+                                    lang,
+                                  })
+                                }
+                              >
+                                {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+                              </button>
+                            </>
+                          )}
+                          {hasSideFollowUpMeta(m.meta) && <span className="msg-meta">{formatSideFollowUpMeta(m.meta, t.message)}</span>}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  );
+                })()
               ),
             )
           )}
@@ -660,5 +788,114 @@ export function LeadAskPanel({
         )}
       </aside>
     </>
+  );
+}
+
+/** One user question inside the global Ask-the-Lead panel, with copy and inline edit-and-resend. */
+function LeadAskUserMessage({
+  m,
+  canEdit,
+  onResend,
+}: {
+  m: WorkspaceAskMessage;
+  canEdit: boolean;
+  onResend: (messageId: string, text: string) => Promise<boolean>;
+}) {
+  const { t } = useI18n();
+  const s = t.sideFollowUp;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  }, [draft]);
+
+  if (draft === null) {
+    return (
+      <div className="side-follow-up-msg user">
+        <div className="side-follow-up-bubble">
+          <Markdown text={m.text} breaks />
+        </div>
+        {(m.text || canEdit) && (
+          <div className="msg-actions side-follow-up-user-actions">
+            {m.text && <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />}
+            {canEdit && (
+              <button
+                type="button"
+                className="msg-action icon-action"
+                title={t.message.edit}
+                aria-label={t.message.edit}
+                onClick={() => setDraft(m.text)}
+              >
+                <PencilIcon size={16} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const ready = draft.trim().length > 0 && canEdit && !saving;
+  const submit = async () => {
+    if (!ready || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const ok = await onResend(m.id, draft);
+      if (ok) setDraft(null);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const onBoxKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e)) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+      if (!saving) setDraft(null);
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
+    if (enterSends(e, isTouchScreen())) {
+      e.preventDefault();
+      void submit();
+    }
+  };
+
+  return (
+    <div className="side-follow-up-msg user editing">
+      <div className="edit-box side-follow-up-edit-box" onKeyDown={onBoxKeyDown}>
+        <textarea
+          ref={ref}
+          value={draft}
+          maxLength={WORKSPACE_ASK_LIMITS.questionChars}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={onKeyDown}
+          rows={2}
+          autoFocus
+          aria-label={t.message.editLabel}
+        />
+        <div className="edit-foot">
+          <span className="muted small">{canEdit || saving ? s.resendNote : s.busyNote}</span>
+          <button type="button" className="ghost small-button" disabled={saving} onClick={() => setDraft(null)}>
+            {t.common.cancel}
+          </button>
+          <button type="button" className="primary small-button" disabled={!ready} onClick={() => void submit()}>
+            {saving ? t.common.sending : t.common.send}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
