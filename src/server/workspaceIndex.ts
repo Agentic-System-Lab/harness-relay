@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_WORKSPACE_INDEX_MAX_CHARS,
@@ -159,7 +159,7 @@ export function workspaceHasMinFiles(
       });
       if (!indexable) continue;
       const rel = toPosix(relative(realRoot, full));
-      if (!rel || rel.startsWith('..')) continue;
+      if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) continue;
       if (++count >= minFiles) return true;
     }
     return false;
@@ -562,7 +562,7 @@ export class WorkspaceMetadataIndex {
         });
         if (!indexable) continue;
         const rel = toPosix(relative(realRoot, full));
-        if (!rel || rel.startsWith('..')) continue;
+        if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) continue;
         seen.set(rel, { full, mtimeMs: st.mtimeMs, size: st.size });
       }
     };
