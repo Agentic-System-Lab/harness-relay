@@ -216,6 +216,10 @@ def job_wakes_in_a_row(msgs_rev: List<&2, Pr.WakeMsg>) -> Nat:
       0n
     case Con{Pr.MsgUserTaskWake{}, _}:
       0n
+    case Con{Pr.MsgScheduled{}, _}:
+      0n
+    case Con{Pr.MsgSuggested{}, _}:
+      0n
 
 # Whether a completed background job may wake its member.
 def can_wake_after_job(

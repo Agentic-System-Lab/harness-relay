@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { constants, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { chmod, copyFile, cp, mkdir } from 'node:fs/promises';
+import { constants, lstatSync, mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cp, lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import { cutName, isWindowsDevice, pathClash } from '../shared/fileNames';
 import type { ChatMessage, MessagePart } from '../shared/types';
 import { ATTACHMENT_LIMITS, FOLDER_MIME_TYPE, isFolderAttachment, isInlineImage } from '../shared/types';
+import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { GENERATED_MEDIA_FILE_RE, GENERATED_MEDIA_SINGLE_RE } from './generatedMedia';
 import { t } from './i18n';
@@ -279,30 +280,88 @@ export function saveAttachments(convId: string, uploads: AttachmentUpload[] | un
 }
 
 /**
- * Copy attached files (and folders) of one conversation to another (a branch of it): a copy-on-write
- * clone where the filesystem can make one. A file that is gone is skipped: its link answers "not
- * found", as it did there.
+ * Copies a single regular file without following symlinks and without touching withheld server
+ * files (`relay.db`, `secrets.key`, `server.lock`). Returns false when `src` is missing, is a link
+ * or non-regular file (FIFO, folder), or refers to a withheld file.
+ */
+async function copyRegularNoFollow(src: string, dst: string): Promise<boolean> {
+  let srcFh: Awaited<ReturnType<typeof open>> | undefined;
+  let dstFh: Awaited<ReturnType<typeof open>> | undefined;
+  let created = false;
+  try {
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    try {
+      srcFh = await open(src, flags);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ELOOP' || code === 'ENXIO' || code === 'EISDIR') return false;
+      throw err;
+    }
+    const st = await srcFh.stat({ bigint: true });
+    if (!st.isFile() || withheldFileKeys().has(fileKey(st))) return false;
+    if (!constants.O_NOFOLLOW) {
+      const ls = await lstat(src, { bigint: true });
+      if (ls.isSymbolicLink() || !ls.isFile() || ls.dev !== st.dev || ls.ino !== st.ino) return false;
+    }
+    const outFlags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+    dstFh = await open(dst, outFlags, 0o600);
+    created = true;
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    for (;;) {
+      const { bytesRead } = await srcFh.read(buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      let off = 0;
+      while (off < bytesRead) {
+        const { bytesWritten } = await dstFh.write(buf, off, bytesRead - off);
+        off += bytesWritten;
+      }
+    }
+    if (process.platform !== 'win32') await dstFh.chmod(0o600);
+    return true;
+  } catch (err) {
+    if (created) await unlink(dst).catch(() => {});
+    throw err;
+  } finally {
+    await dstFh?.close().catch(() => {});
+    await srcFh?.close().catch(() => {});
+  }
+}
+
+/** Whether `dir` exists and is a real directory (not a symbolic link). */
+async function isRealDirectory(dir: string): Promise<boolean> {
+  try {
+    const st = await lstat(dir);
+    return !st.isSymbolicLink() && st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Copy attached files (and folders) of one conversation to another (a branch of it): never follows
+ * symlinks (an edit-mode agent may write in `attachmentsDir`), and skips missing or non-regular
+ * entries.
  */
 export async function copyAttachments(fromConvId: string, toConvId: string, parts: AttachmentPart[]): Promise<void> {
+  const fromRoot = attachmentsDir(fromConvId);
+  if (!(await isRealDirectory(fromRoot))) return;
   for (const p of parts) {
-    await mkdir(join(attachmentsDir(toConvId), p.id), { recursive: true });
+    const srcPartDir = join(fromRoot, p.id);
+    if (!(await isRealDirectory(srcPartDir))) continue;
+    await mkdir(join(attachmentsDir(toConvId), p.id), { recursive: true, mode: 0o700 });
+    const src = attachmentPath(fromConvId, p);
     const to = attachmentPath(toConvId, p);
     if (isFolderAttachment(p)) {
+      if (!(await isRealDirectory(src))) continue;
       try {
         // Its folders and files keep their modes (0700, 0600); a link is copied as a link, never followed.
-        await cp(attachmentPath(fromConvId, p), to, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+        await cp(src, to, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       }
       continue;
     }
-    try {
-      await copyFile(attachmentPath(fromConvId, p), to, constants.COPYFILE_FICLONE);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw err;
-    }
-    await chmod(to, 0o600);
+    await copyRegularNoFollow(src, to);
   }
 }
 
@@ -314,7 +373,8 @@ export async function copyAttachments(fromConvId: string, toConvId: string, part
  * the conversation did, and keeps them if the original conversation is deleted.
  */
 export async function copyShownFiles(fromConvId: string, toConvId: string, messages: ChatMessage[]): Promise<void> {
-  const from = attachmentsDir(fromConvId) + sep;
+  const fromDir = attachmentsDir(fromConvId);
+  const from = fromDir + sep;
   const to = attachmentsDir(toConvId) + sep;
   const texts = messages.flatMap((m) => m.parts.filter((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text'));
   const names = new Set<string>();
@@ -327,34 +387,72 @@ export async function copyShownFiles(fromConvId: string, toConvId: string, messa
       names.add(m[0]);
     }
   }
-  if (names.size) await mkdir(to, { recursive: true, mode: 0o700 });
-  for (const name of names) {
-    try {
-      await copyFile(from + name, to + name, constants.COPYFILE_FICLONE);
-      await chmod(to + name, 0o600);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
+  if (names.size && (await isRealDirectory(fromDir))) {
+    await mkdir(to, { recursive: true, mode: 0o700 });
+    for (const name of names) await copyRegularNoFollow(from + name, to + name);
   }
   for (const p of texts) if (p.text.includes(from)) p.text = p.text.split(from).join(to);
 }
 
-export function removeAttachments(convId: string, parts?: AttachmentPart[]): void {
-  if (!parts) {
-    rmSync(attachmentsDir(convId), { recursive: true, force: true });
-    rmSync(sideAttachmentsRoot(convId), { recursive: true, force: true });
+/**
+ * Removes a path inside `DATA_DIR/attachments` safely: if it is a symbolic link, unlinks the link
+ * itself; if it is a directory or file inside an agent-writable attachments folder, atomically
+ * renames it out into `DATA_DIR/attachments/.removing-<uuid>` (server-only parent) before calling
+ * `rmSync`, closing any concurrent recursive-delete symlink race.
+ */
+function safeRemoveAttachmentTree(target: string): void {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(target);
+  } catch {
     return;
   }
-  for (const p of parts) rmSync(join(attachmentsDir(convId), p.id), { recursive: true, force: true });
+  if (st.isSymbolicLink()) {
+    try {
+      unlinkSync(target);
+    } catch {
+      /* gone */
+    }
+    return;
+  }
+  const quarantineRoot = join(DATA_DIR, 'attachments');
+  const staged = join(quarantineRoot, `.removing-${randomUUID()}`);
+  try {
+    mkdirSync(quarantineRoot, { recursive: true, mode: 0o700 });
+    renameSync(target, staged);
+    rmSync(staged, { recursive: true, force: true });
+  } catch {
+    // Re-check lstat before any fallback removal so a symlink swapped in cannot be traversed.
+    try {
+      const cur = lstatSync(target);
+      if (cur.isSymbolicLink()) unlinkSync(target);
+      else rmSync(target, { recursive: true, force: true });
+    } catch {
+      /* gone or unremovable */
+    }
+  }
+}
+
+export function removeAttachments(convId: string, parts?: AttachmentPart[]): void {
+  const root = attachmentsDir(convId);
+  if (!parts) {
+    safeRemoveAttachmentTree(root);
+    safeRemoveAttachmentTree(sideAttachmentsRoot(convId));
+    return;
+  }
+  if (!isRealDirectory(root)) return;
+  for (const p of parts) safeRemoveAttachmentTree(join(root, p.id));
 }
 
 export function removeSideAttachments(convId: string, threadId?: string, parts?: AttachmentPart[]): void {
   if (parts) {
     if (!threadId) return;
-    for (const p of parts) rmSync(join(sideAttachmentsDir(convId, threadId), p.id), { recursive: true, force: true });
+    const root = sideAttachmentsDir(convId, threadId);
+    if (!isRealDirectory(root)) return;
+    for (const p of parts) safeRemoveAttachmentTree(join(root, p.id));
     return;
   }
-  rmSync(threadId ? sideAttachmentsDir(convId, threadId) : sideAttachmentsRoot(convId), { recursive: true, force: true });
+  safeRemoveAttachmentTree(threadId ? sideAttachmentsDir(convId, threadId) : sideAttachmentsRoot(convId));
 }
 
 /** Removes specific server-generated media files (`generated-<16 hex>.<ext>`) from one side follow-up thread's folder. */

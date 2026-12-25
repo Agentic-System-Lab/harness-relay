@@ -49,8 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 90 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_90 = 'ALTER TABLE provider_settings DROP COLUMN paused; ALTER TABLE custom_acp_harnesses DROP COLUMN paused;';
+/** What a rewind to before schema 91 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_91 = 'ALTER TABLE durable_timers DROP COLUMN generation; ALTER TABLE messages DROP COLUMN card_answer;';
+/** What a rewind to before schema 90 takes away: its columns, and what came after (91), which cannot be added twice. */
+const UNDO_SCHEMA_90 = `${UNDO_SCHEMA_91} ALTER TABLE provider_settings DROP COLUMN paused; ALTER TABLE custom_acp_harnesses DROP COLUMN paused;`;
 /** What a rewind to before schema 89 takes away: its table and index, and what came after (90). */
 const UNDO_SCHEMA_89 = `${UNDO_SCHEMA_90} DROP INDEX IF EXISTS project_brief_syntheses_by_group; DROP TABLE IF EXISTS project_brief_syntheses;`;
 /** What a rewind to before schema 88 takes away: its table, and what came after (89). */

@@ -19,6 +19,7 @@ import {
   agentFolders,
   cliFolder,
   commandPaths,
+  isOutsideRel,
   patternPath,
   realPath,
   relayDatabaseFiles,
@@ -747,7 +748,7 @@ export function freeLoopbackPort(): Promise<number> {
 /** Whether `path` is `dir` or inside it, both by their real paths. */
 export function isWithin(path: string, dir: string): boolean {
   const rel = relative(realPath(resolve(dir)), realPath(resolve(path)));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !isOutsideRel(rel);
 }
 
 /**

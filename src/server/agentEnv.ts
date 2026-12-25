@@ -2,7 +2,14 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ENV_NAME_RE, MAX_PASS_ENV } from '../shared/agentEnv';
-import { isBuiltinProvider, isOpenProvider, type BuiltinProvider, type OpenProvider, type Provider } from '../shared/types';
+import {
+  isBuiltinProvider,
+  isCustomAcpProvider,
+  isOpenProvider,
+  type BuiltinProvider,
+  type OpenProvider,
+  type Provider,
+} from '../shared/types';
 
 export { ENV_NAME_RE, MAX_PASS_ENV };
 
@@ -293,9 +300,12 @@ export function withheldEnv(
   env: NodeJS.ProcessEnv,
   o: { pass?: readonly string[]; codexKeys?: readonly string[] } = {},
 ): string[] {
-  if (!isBuiltinProvider(p) || isOpenProvider(p)) return [];
-  const own = ownKeyVars(p, o.codexKeys);
   const pass = new Set(o.pass ?? []);
+  if (isCustomAcpProvider(p)) {
+    return MODEL_KEY_VARS.filter((k) => Boolean(env[k]) && !pass.has(k));
+  }
+  if (isOpenProvider(p) || !isBuiltinProvider(p)) return [];
+  const own = ownKeyVars(p, o.codexKeys);
   return MODEL_KEY_VARS.filter((k) => Boolean(env[k]) && !own.has(k) && !pass.has(k));
 }
 

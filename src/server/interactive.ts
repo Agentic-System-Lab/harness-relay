@@ -27,7 +27,7 @@ import { removeTree } from './fsRemove';
 import type { AskpassGrant, AskpassHandler } from './gateway';
 import { linksAndCodes } from './login';
 import { CommandNotFoundError, killTree, spawnInteractive, stripAnsi } from './process';
-import { relayTmpDir, RUN_TMP_PREFIXES } from './protect';
+import { isOutsideRel, relayTmpDir, RUN_TMP_PREFIXES } from './protect';
 
 /*
  * Interactive commands (docs/architecture.md, "Interactive commands"): a command an agent asks the user
@@ -135,7 +135,7 @@ export function workdirConfigFiles(dir: string): string[] {
     if (hooksPath) {
       const at = isAbsolute(hooksPath) ? hooksPath : join(dir, hooksPath);
       const rel = relative(dir, at);
-      if (rel && !rel.startsWith('..') && !isAbsolute(rel) && !hooksPath.startsWith('~')) {
+      if (rel && !isOutsideRel(rel) && !hooksPath.startsWith('~')) {
         const shown = rel.split(sep).join('/');
         const hooks = hooksIn(at);
         found.push(...(hooks.length ? hooks.map((h) => `${shown}/${h}`) : [`core.hooksPath = ${hooksPath}`]));
@@ -170,7 +170,7 @@ export function workdirDigest(dir: string, files: readonly string[]): string {
   })();
   const insideDir = (p: string) => {
     const rel = relative(real, p);
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+    return rel === '' || !isOutsideRel(rel);
   };
   const file = (abs: string) => {
     let fd: number | undefined;

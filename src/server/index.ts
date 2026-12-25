@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import { previewObserveTool } from './previewObserve';
@@ -49,6 +49,7 @@ import {
   agentFolderOptions,
   agentProtectedReads,
   clearRunTmp,
+  copilotPolicyCwdDir,
   cuaHomeDir,
   agentHomeWarnings,
   dataDirInTemp,
@@ -524,6 +525,7 @@ const app = createApp({
   scheduler,
   handovers: browser.handovers,
   computer,
+  isShuttingDown: () => shuttingDown,
 });
 
 // --- Static web app (production build) ------------------------------------------
@@ -550,6 +552,7 @@ try {
 // endpoint's key); none is running yet.
 try {
   clearRunTmp();
+  rmSync(copilotPolicyCwdDir(), { recursive: true, force: true });
 } catch (err) {
   console.error("[server] could not clear the turns' temporary folders:", err);
 }
@@ -651,11 +654,15 @@ async function shutdown(code = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   // Never hang on the way out (Node would wait for a stuck database read: `exitAfterRunDatabaseReads`).
+  // Budgets below total 4s (drain) + 1.5s (AgentsView) + 3s (killAll grace) = 8.5s < 10s, so `killAll()`
+  // finishes before force-exit and stays well inside Docker's 15s `stop_grace_period`.
   setTimeout(() => {
+    void killAll().catch(() => {});
     if (runDatabaseReadsLeft()) process.kill(process.pid, 'SIGKILL');
     process.exit(1);
   }, 10_000).unref();
-  server.close();
+  // Keep holding the listening socket (returning 503 via `isShuttingDown`) until every agent process
+  // group has exited (`killAll`), so a sandboxed command cannot squat the port during teardown.
   scheduler.stop();
   void idle.stop();
   alerts.stop();
@@ -682,11 +689,13 @@ async function shutdown(code = 0): Promise<void> {
     computersStopped,
   ]);
   // Let stopped runs write their final state while the database is still open.
-  await Promise.all([orchestrator.settled(5000), Promise.race([installsStopped, new Promise((r) => setTimeout(r, 5000))])]);
+  await Promise.all([orchestrator.settled(4000), Promise.race([installsStopped, new Promise((r) => setTimeout(r, 4000))])]);
   // And give AgentsView the last turns (each request times out on its own).
-  await Promise.race([agentsView.idle(), new Promise((r) => setTimeout(r, 3000))]);
+  await Promise.race([agentsView.idle(), new Promise((r) => setTimeout(r, 1500))]);
   // SIGTERM, then SIGKILL every agent process group that is still around (including subprocesses).
   await killAll();
+  // Every agent is gone: now it is safe to release the listening port.
+  server.close();
   // Every CLI gone: the runs stopped carry on in their sessions at the next start.
   orchestrator.stoppedCleanly();
   store.flushAll();

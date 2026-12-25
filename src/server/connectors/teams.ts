@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse } from 'node:path';
 import type { Writable } from 'node:stream';
 import type { TeamsConnection } from '../../shared/types';
@@ -9,6 +9,7 @@ import { BREW_DIRS, findOnPath, isProgram } from '../executable';
 import { t } from '../i18n';
 import { LOGIN_TIMEOUT_MS } from '../login';
 import { CommandNotFoundError, runProcess, stripAnsi, type SpawnOptions } from '../process';
+import { relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { CONNECT_TEAMS, INSTALL_TEAMS, POST_TEAMS, PROBE_TEAMS } from './teamsPowerShell';
 import { portableInstallEnv } from '../portableInstall';
 import { installTeamsRuntime, publishTeamsDirectory, runtimeFolder, teamsModulesFolder, TeamsRuntimeError } from './teamsRuntime';
@@ -37,10 +38,13 @@ const runPowerShell = async (script: string, options: Parameters<Run>[1], execut
   const modules = teamsModulesFolder();
   env.RELAY_TEAMS_MODULES = modules;
   // The SDK uses the .NET home for its account hint even when the token cache is process-scoped.
-  const privateHome =
-    (script === CONNECT_TEAMS || script === POST_TEAMS) && process.platform !== 'win32'
-      ? await mkdtemp(join(tmpdir(), 'relay-teams-'))
-      : undefined;
+  let privateHome: string | undefined;
+  if ((script === CONNECT_TEAMS || script === POST_TEAMS) && process.platform !== 'win32') {
+    const tmpRoot = relayTmpDir();
+    await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+    privateHome = await mkdtemp(join(tmpRoot, RUN_TMP_PREFIXES.teams));
+    await chmod(privateHome, 0o700).catch(() => {});
+  }
   if (process.platform !== 'win32') {
     env.RELAY_TEAMS_USER_MODULES = join(
       env.XDG_DATA_HOME && isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : join(homedir(), '.local', 'share'),

@@ -1,6 +1,17 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
@@ -40,7 +51,7 @@ import {
   type SteerTurn,
 } from './types';
 import { t } from '../i18n';
-import { overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { isOutsideRel, overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { CLAUDE_PROVIDER_SWITCHES, claudeProviderSwitch } from '../agentEnv';
 import { HOOK_WAIT, type HookCall, type TurnHooks } from '../hooks';
 import { guardGlobs, guardedNow, type WriteGuard } from '../writeGuard';
@@ -141,8 +152,9 @@ export function claudeSandboxSettings(
       enabled: true,
       failIfUnavailable: true,
       autoAllowBashIfSandboxed: false,
-      // `disabled: false` here wins over a user's setting that turns file isolation off.
+      // `disabled: false` and `allowLocalBinding: false` win over a user's settings that weaken isolation.
       filesystem: { disabled: false, ...(denyRead.length ? { denyRead: [...denyRead], denyWrite: [...denyRead] } : {}) },
+      network: { allowLocalBinding: false },
     },
     permissions: {
       ask: [CLAUDE_UNSANDBOXED_RULE],
@@ -680,7 +692,7 @@ export async function claudeProjectSetup(
   const inside = (path: string) =>
     dirs.some((d) => {
       const rel = relative(d, path);
-      return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+      return rel !== '' && !isOutsideRel(rel);
     });
   const own = new Set([resolve(o.configDir ?? join(homedir(), '.claude')), resolve(homedir(), '.claude')]);
   const found: ClaudeProjectSetup['found'] = [];
@@ -887,7 +899,7 @@ export async function claudeProjectGate(o: RunOptions): Promise<ClaudeProjectCho
   if (!setup.found.length) return { setup };
   const show = (f: string) => {
     const rel = relative(o.cwd, f);
-    return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : f;
+    return rel && !isOutsideRel(rel) ? rel : f;
   };
   const files = setup.found.map((f) => show(f.file));
   // A path no rule could keep from being written: left out without asking, as allowing it would.
@@ -1355,7 +1367,10 @@ export function claudeBuiltinAgents(bin: string, env: NodeJS.ProcessEnv, version
 }
 
 async function askBuiltinAgents(bin: string, env: NodeJS.ProcessEnv): Promise<ClaudeBuiltinAgents> {
-  const dir = mkdtempSync(join(tmpdir(), 'harness-relay-'));
+  const tmp = relayTmpDir();
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  const dir = mkdtempSync(join(tmp, RUN_TMP_PREFIXES.claudeAgents));
+  chmodSync(dir, 0o700);
   try {
     let agents: ClaudeAgent[] | undefined;
     let error: string | undefined;
@@ -1710,7 +1725,7 @@ export function claudeOutsideSandbox(request: Record<string, any>, writes: reado
   if (typeof path !== 'string' || !path) return false;
   return !writes.some((dir) => {
     const rel = relative(dir, path);
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+    return rel === '' || !isOutsideRel(rel);
   });
 }
 

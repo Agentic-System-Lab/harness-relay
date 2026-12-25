@@ -78,7 +78,7 @@ export const PINNED_TOOL_SPECS: Record<PinnedTool, PinnedToolSpec> = {
     tagKind: 'semver',
     upgradeChecklist: (latest, checked) => [
       `1. Read ollaya's release notes since \`${checked}\` (https://github.com/ollaya-dev/ollaya/releases/tag/${latest}) for changes to \`ollaya serve\`, archive layout (\`bin/ollaya\` + GPU overlay), or \`/api/version\` / OpenAI-compatible endpoints.`,
-      `2. Update \`OLLAYA_PINNED_TAG\` in \`src/shared/toolVersions.ts\` and verify \`selectOllayaAsset()\` archive names in \`src/server/decisionSetup.ts\`.`,
+      `2. Update \`OLLAYA_PINNED_TAG\` in \`src/shared/toolVersions.ts\` and \`OLLAYA_ARCHIVE_SUMS\` SHA-256 digests and sizes in \`src/server/decisionSetup.ts\`.`,
       `3. Run \`npx tsx scripts/cli-check.ts tool ollaya --bin <path>\` and \`npx vitest test/decision-model.test.ts\`.`,
     ],
   },

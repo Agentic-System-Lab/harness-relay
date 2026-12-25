@@ -305,6 +305,7 @@ interface MessageRow {
   event: string | null;
   event_source: string | null;
   ui_reply: string | null;
+  card_answer: number | null;
   decisions: string | null;
 }
 
@@ -1088,6 +1089,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
     ...(r.ui_reply ? { uiReply: parseJson<UiReplyRef | undefined>(r.ui_reply, undefined) } : {}),
+    ...(r.card_answer ? { cardAnswer: true as const } : {}),
     ...decisionsOf(r.decisions),
   };
 }
@@ -1434,9 +1436,9 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, schedule_id, autonomous, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
+                       asked, scheduled, schedule_id, autonomous, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, card_answer, decisions,
                        interrupted)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1448,7 +1450,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    autonomous = excluded.autonomous, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
-   ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
+   ui_reply = excluded.ui_reply, card_answer = excluded.card_answer, decisions = excluded.decisions, interrupted = excluded.interrupted`;
 
 const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -2366,7 +2368,13 @@ export class Store {
       // Its task's cards are left to nobody; the messages it sent keep its title as it was, but those it held for the
       // user's review, which never went out.
       this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE conversation_id = ?').run(id);
-      this.db.prepare(`DELETE FROM task_messages WHERE from_conversation_id = ? AND held = ${HELD_REVIEW}`).run(id);
+      this.db.prepare(`DELETE FROM task_messages WHERE from_conversation_id = ? AND held IS NOT NULL`).run(id);
+      this.db
+        .prepare(
+          `UPDATE task_messages SET reply_resolved_at = ?
+           WHERE (from_conversation_id = ? OR to_conversation_id = ?) AND expect_reply = 1 AND reply_resolved_at IS NULL`,
+        )
+        .run(Date.now(), id, id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
       for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
@@ -2843,6 +2851,7 @@ export class Store {
         nul(m.usageQuestionId),
         m.suggested ? (m.openingSource === 'project' ? 2 : 1) : null,
         m.uiReply ? JSON.stringify(m.uiReply) : null,
+        m.cardAnswer ? 1 : null,
         m.decisions?.length ? JSON.stringify(m.decisions) : null,
         m.interrupted ? 1 : null,
       );
@@ -3156,13 +3165,18 @@ export class Store {
       'UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE group_id = ? AND source_thread_id = ?',
     );
     const dropDepends = this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ? AND (conversation_id = ? OR depends_on = ?)');
-    // What it held for the user's review never goes out, and a first message it waited with is not sent.
-    const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`);
+    // What it held for review or while sending never goes out, and open expect-reply waits involving it are resolved.
+    const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held IS NOT NULL`);
+    const resolveWaits = this.db.prepare(
+      `UPDATE task_messages SET reply_resolved_at = ?
+       WHERE group_id = ? AND (from_conversation_id = ? OR to_conversation_id = ?) AND expect_reply = 1 AND reply_resolved_at IS NULL`,
+    );
     const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
     const dropBriefSynthesis = this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
+    const now = Date.now();
     for (const id of ids) {
       const was = from.get(id) as { group_id: string | null; task_since: number | null } | undefined;
       if (!was) continue;
@@ -3176,6 +3190,7 @@ export class Store {
         // Neither depends on the other any longer: one of them left the project.
         dropDepends.run(was.group_id, id, id);
         dropHeld.run(was.group_id, id);
+        resolveWaits.run(now, was.group_id, id, id);
         dropOpening.run(id);
         dropBriefSynthesis.run(id);
         left.run(id);
@@ -4163,10 +4178,23 @@ export class Store {
     this.db
       .prepare(
         `DELETE FROM task_messages WHERE seq IN (
-           SELECT seq FROM task_messages
-           WHERE group_id = ? AND history_order IS NOT NULL
-             AND NOT (expect_reply = 1 AND reply_resolved_at IS NULL)
-           ORDER BY history_order DESC LIMIT -1 OFFSET ?)`,
+           SELECT tm.seq FROM task_messages tm
+           WHERE tm.group_id = ? AND tm.history_order IS NOT NULL
+             AND NOT (
+               tm.expect_reply = 1
+               AND tm.reply_resolved_at IS NULL
+               AND EXISTS (
+                 SELECT 1 FROM conversations c1
+                 WHERE c1.id = tm.from_conversation_id AND c1.group_id = tm.group_id
+                   AND tm.seq > COALESCE(c1.task_joined_seq, 0)
+               )
+               AND EXISTS (
+                 SELECT 1 FROM conversations c2
+                 WHERE c2.id = tm.to_conversation_id AND c2.group_id = tm.group_id
+                   AND tm.seq > COALESCE(c2.task_joined_seq, 0)
+               )
+             )
+           ORDER BY tm.history_order DESC LIMIT -1 OFFSET ?)`,
       )
       .run(groupId, TASK_LIMITS.messagesKept);
   }
@@ -4328,6 +4356,7 @@ export class Store {
    */
   private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
+    const senderGroup = this.db.prepare('SELECT group_id FROM conversations WHERE id = ?');
     const insert = this.db.prepare(
       `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -4335,18 +4364,30 @@ export class Store {
     const groups = new Set<string>();
     const named = new Set<string>();
     for (const r of rows) {
+      // Drop held messages whose sender left this project or was deleted before delivery completes.
+      if (r.from_conversation_id) {
+        if (this.deleted.has(r.from_conversation_id)) {
+          remove.run(r.seq);
+          continue;
+        }
+        const cur = senderGroup.get(r.from_conversation_id) as { group_id: string | null } | undefined;
+        if (!cur || cur.group_id !== r.group_id) {
+          remove.run(r.seq);
+          continue;
+        }
+      }
       const hold = r.from_conversation_id && this.sending.has(r.from_conversation_id) ? HELD_SENDING : null;
-      // Re-validate `expect_reply` against the live wait-for graph when releasing held messages (e.g. `HELD_REVIEW`
-      // approved in manual review mode) so releasing multiple held expectations can never create a live wait-for cycle.
+      // Remove the old held row first so releasing `HELD_SENDING -> NULL` does not see itself in the wait graph,
+      // and run the cycle check for BOTH `HELD_REVIEW -> HELD_SENDING` and `-> NULL` transitions.
+      remove.run(r.seq);
       let expectReply = r.expect_reply ?? 0;
       let replyCycle = r.reply_cycle ?? 0;
-      if (hold === null && expectReply === 1 && r.reply_resolved_at === null && r.from_conversation_id && r.to_conversation_id) {
+      if (expectReply === 1 && r.reply_resolved_at === null && r.from_conversation_id && r.to_conversation_id) {
         if (closesLoop(this.openReplyWaitGraph(r.group_id, true), r.from_conversation_id, r.to_conversation_id)) {
           expectReply = 0;
           replyCycle = 1;
         }
       }
-      remove.run(r.seq);
       insert.run(
         r.id,
         r.group_id,

@@ -236,12 +236,12 @@ export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
           <p className="dialog-result-title">{s.created}</p>
           <div className="share-link-row">
             <input readOnly value={link.url} aria-label={s.linkHeading} onFocus={(e) => e.currentTarget.select()} />
-            <a className="ghost small-button share-action" href={link.url} target="_blank" rel="noreferrer">
+            <a className="ghost small-button share-action" href={link.url} target="_blank" rel="noopener noreferrer">
               {s.open}
             </a>
           </div>
           <p className="muted small">
-            <a href={link.gistUrl} target="_blank" rel="noreferrer">
+            <a href={link.gistUrl} target="_blank" rel="noopener noreferrer">
               {s.viewGist}
             </a>
           </p>
