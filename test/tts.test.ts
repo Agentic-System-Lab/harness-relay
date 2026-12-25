@@ -1507,7 +1507,7 @@ describe('TtsService & /api/tts routes', () => {
     mlxLowTts.shutdown();
   });
 
-  it('supports Qwen3-TTS 0.6B-Base zero-shot Taiwanese voice cloning alongside 0.6B-CustomVoice', async () => {
+  it('supports Qwen3-TTS 0.6B-Base zero-shot multilingual Taiwanese voice cloning and custom reference audio', async () => {
     const gib = 1024 ** 3;
     const baseDir = join(root, 'tts-qwen-base');
     const mlxPython = join(baseDir, 'mlx', 'venv', 'bin', 'python');
@@ -1607,11 +1607,12 @@ describe('TtsService & /api/tts routes', () => {
     const app = createApp({ auth: null, store, settings, hub, orchestrator, providers, tts });
     const HOST = { Host: 'localhost:8787', 'Content-Type': 'application/json' };
 
-    // Initial status lists both 0.6B-CustomVoice and 0.6B-Base plus bundled Taiwanese reference voice.
+    // Initial status exposes Qwen3-TTS-12Hz-0.6B-Base plus bundled Taiwanese reference voice.
     const init = tts.status();
-    expect(init.local.gpuModel).toBe('qwen3-custom-0.6b');
-    expect(init.local.gpuModels.map((m) => m.id)).toEqual(['qwen3-custom-0.6b', 'qwen3-base-0.6b']);
-    expect(init.local.gpuModels[1]?.voiceClone).toBe(true);
+    expect(init.local.gpuModel).toBe('qwen3-base-0.6b');
+    expect(init.local.gpuModels.map((m) => m.id)).toEqual(['qwen3-base-0.6b']);
+    expect(init.local.gpuModels[0]?.recommended).toBe(true);
+    expect(init.local.gpuModels[0]?.voiceClone).toBe(true);
     expect(init.local.refVoice).toEqual({
       source: 'builtin-tw',
       text: BUILTIN_TW_REF_VOICE_TEXT,
@@ -1627,7 +1628,7 @@ describe('TtsService & /api/tts routes', () => {
     expect(builtinBytes.subarray(8, 12).toString('ascii')).toBe('WAVE');
     expect(builtinBytes.length).toBeGreaterThan(10_000);
 
-    // Install qwen3-base-0.6b first (runs engine + model + check), then install qwen3-custom-0.6b (skips engine!).
+    // Install qwen3-base-0.6b (runs engine + model + check).
     tts.update({ mode: 'local', localBackend: 'mlx-metal' });
     const job1 = tts.install('kokoro-v1.1', 'mlx-metal', 'qwen3-base-0.6b');
     expect(job1.local.job?.gpuModel).toBe('qwen3-base-0.6b');
@@ -1636,7 +1637,7 @@ describe('TtsService & /api/tts routes', () => {
     expect(tts.status().local.gpuModel).toBe('qwen3-base-0.6b');
     expect(tts.status().local.ready).toBe(true);
     expect(seenPrefetches).toContain(QWEN_TTS_BASE_MODEL_ID);
-    expect(existsSync(join(baseDir, 'mlx', '.ready-qwen3-base-0.6b'))).toBe(true);
+    expect(existsSync(join(baseDir, 'mlx', '.ready'))).toBe(true);
     expect(tts.status().local.gpuModels.find((m) => m.id === 'qwen3-base-0.6b')?.downloaded).toBe(true);
 
     // Wait for warmup, then speak with built-in Taiwanese reference audio.
@@ -1692,26 +1693,24 @@ describe('TtsService & /api/tts routes', () => {
     expect(resetRes.status).toBe(200);
     expect(tts.status().local.refVoice.source).toBe('builtin-tw');
 
-    // Installing the second GPU model (qwen3-custom-0.6b) reuses the existing venv (skips 'engine' step).
-    const job2 = tts.install('kokoro-v1.1', 'mlx-metal', 'qwen3-custom-0.6b');
-    expect(job2.local.job?.steps).toEqual(['model', 'check']);
-    await vi.waitFor(() => expect(tts.status().local.job?.state).toBe('success'));
-    expect(tts.status().local.gpuModel).toBe('qwen3-custom-0.6b');
-    expect(seenPrefetches).toContain(MLX_QWEN_MODEL_ID);
+    // Deleting qwen3-base-0.6b via HTTP removes its marker and HF cache folder, and reinstalling reuses existing venv.
     expect(QWEN_TTS_BASE_MODEL_REVISION.length).toBe(40);
-
-    // Deleting qwen3-base-0.6b via HTTP removes its marker and HF cache folder while keeping qwen3-custom-0.6b.
-    tts.update({ localGpuModel: 'qwen3-base-0.6b' });
     const delRes = await app.request('/api/tts/gpu-models/qwen3-base-0.6b', {
       method: 'DELETE',
       headers: HOST,
     });
     expect(delRes.status).toBe(200);
     const afterDel = (await delRes.json()) as ReturnType<TtsService['status']>;
-    expect(afterDel.local.gpuModel).toBe('qwen3-custom-0.6b');
+    expect(afterDel.local.gpuModel).toBe('qwen3-base-0.6b');
     expect(afterDel.local.gpuModels.find((m) => m.id === 'qwen3-base-0.6b')?.downloaded).toBe(false);
-    expect(existsSync(join(baseDir, 'mlx', '.ready-qwen3-base-0.6b'))).toBe(false);
+    expect(existsSync(join(baseDir, 'mlx', '.ready'))).toBe(false);
     expect(existsSync(join(baseDir, 'mlx', 'cache', 'hub', `models--${QWEN_TTS_BASE_MODEL_ID.replaceAll('/', '--')}`))).toBe(false);
+
+    const job2 = tts.install('kokoro-v1.1', 'mlx-metal', 'qwen3-base-0.6b');
+    expect(job2.local.job?.steps).toEqual(['model', 'check']);
+    await vi.waitFor(() => expect(tts.status().local.job?.state).toBe('success'));
+    expect(tts.status().local.ready).toBe(true);
+    expect(seenPrefetches).toContain(MLX_QWEN_MODEL_ID);
 
     tts.shutdown();
   });

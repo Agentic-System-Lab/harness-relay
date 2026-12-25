@@ -3392,7 +3392,7 @@ export const en: Messages = {
       cloud:
         'Synthesizes natural speech via OpenAI or any compatible /audio/speech endpoint in Model connections; keys stay on the server.',
       local:
-        'Runs neural speech offline on this computer — Qwen3-TTS 0.6B CustomVoice (multi-speaker) or Base (Taiwanese voice cloning) on Apple Silicon (MLX) and NVIDIA CUDA GPUs, or lightweight Kokoro v1.1 on universal CPU (sherpa-onnx).',
+        'Runs neural speech offline on this computer — Qwen3-TTS-12Hz-0.6B-Base on Apple Silicon (MLX) and NVIDIA CUDA GPUs (supports Chinese, English, Japanese, Korean and 10 languages with zero-shot 3–10s Taiwanese voice cloning), or lightweight Kokoro v1.1 on universal CPU (sherpa-onnx).',
     },
     depthLabel: 'Default reading depth',
     depths: {
@@ -3428,27 +3428,23 @@ export const en: Messages = {
     localNeedVram: (mem) => `~${mem} VRAM`,
     localMemoryInsufficient: (need, avail) =>
       `Not enough GPU memory for this model (needs ~${need}, ~${avail} available). Free memory or switch to CPU (sherpa-onnx).`,
-    localMlxModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice (MLX Metal GPU)',
+    localMlxModelTitle: 'Qwen3-TTS-12Hz-0.6B-Base (MLX Metal GPU)',
     localMlxModelDesc:
-      'Official Qwen3-TTS bilingual Chinese & English multi-speaker model (bf16 safetensors) running natively on Apple Silicon GPU with telemetry disabled',
-    localCudaModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice (NVIDIA CUDA GPU)',
+      'Supports Chinese, English, Japanese, Korean and 10 languages with cross-lingual zero-shot voice cloning (bf16 safetensors) running natively on Apple Silicon GPU with telemetry disabled',
+    localCudaModelTitle: 'Qwen3-TTS-12Hz-0.6B-Base (NVIDIA CUDA GPU)',
     localCudaModelDesc:
-      'Official Qwen3-TTS bilingual Chinese & English multi-speaker model (safetensors) running offline in an isolated PyTorch CUDA venv with telemetry disabled',
+      'Supports Chinese, English, Japanese, Korean and 10 languages with cross-lingual zero-shot voice cloning (safetensors) running offline in an isolated PyTorch CUDA venv with telemetry disabled',
     localGpuModelInfo: {
-      'qwen3-custom-0.6b': [
-        'Qwen3-TTS-12Hz-0.6B-CustomVoice',
-        'Official bilingual Chinese & English multi-speaker model (safetensors) running offline in an isolated GPU venv with telemetry disabled (recommended)',
-      ],
       'qwen3-base-0.6b': [
-        'Qwen3-TTS-12Hz-0.6B-Base (Taiwanese voice clone)',
-        'Zero-shot voice cloning with a 3–10s Taiwanese Mandarin reference clip (ships with a built-in Taiwanese voice; record or upload your own WAV)',
+        'Qwen3-TTS-12Hz-0.6B-Base (Taiwanese voice clone · English & multilingual)',
+        'Supports Chinese, English, Japanese, Korean and 10 languages with cross-lingual zero-shot voice cloning (safetensors); ships with a built-in Taiwanese voice or record/upload your own 3–10s WAV, running offline in an isolated GPU venv with telemetry disabled',
       ],
     },
     refVoiceLabel: 'Reference voice',
     refVoiceBuiltinBadge: 'Built-in Taiwanese voice (ready to use)',
     refVoiceCustomBadge: 'Custom reference clip',
     refVoiceHint:
-      'Provide a clean 3–10s single-speaker WAV clip with an exact transcript to clone that voice and Taiwanese Mandarin accent completely offline.',
+      'Provide a clean 3–10s single-speaker WAV clip with an exact transcript to clone that voice offline across Chinese, English, Japanese, Korean, and 10 supported languages.',
     refVoicePreview: 'Preview clip',
     refVoicePreviewStop: 'Stop preview',
     refVoiceRecord: 'Record 3–10s',

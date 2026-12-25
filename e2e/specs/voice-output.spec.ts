@@ -294,15 +294,14 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await card.getByRole('radio', { name: 'Local neural voice' }).click();
     await expect(card).toContainText('Inference backend');
     await expect(card).toContainText('Detected hardware:');
-    await expect(card).toContainText(/Qwen3-TTS-12Hz-0\.6B-CustomVoice|Kokoro/);
+    await expect(card).toContainText(/Qwen3-TTS-12Hz-0\.6B-Base|Kokoro/);
     await expect(card.locator('.ollama-fit').first()).toBeVisible();
 
-    // When a GPU backend is active, verify both 0.6B-CustomVoice and 0.6B-Base + Reference voice cloning UI hold layout across 320px..1280px.
+    // When a GPU backend is active, verify 0.6B-Base multilingual + Reference voice cloning UI hold layout across 320px..1280px.
     const ttsLocal = await relay.api<{ local: { activeBackend: string } }>('/api/tts');
     if (ttsLocal.local.activeBackend === 'mlx-metal' || ttsLocal.local.activeBackend === 'qwen-cuda') {
       await expect(card).toContainText('Qwen3-TTS-12Hz-0.6B-Base');
-      await relay.api('/api/tts/settings', { method: 'PUT', body: { localGpuModel: 'qwen3-base-0.6b' } });
-      await page.reload();
+      await expect(card).toContainText(/English|multilingual/i);
       await expect(card).toContainText('Built-in Taiwanese voice');
       await expect(card.getByRole('button', { name: 'Upload WAV' })).toBeVisible();
     }
@@ -312,10 +311,6 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
       await page.setViewportSize({ width, height: 760 });
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, `local TTS horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
-    }
-
-    if (ttsLocal.local.activeBackend === 'mlx-metal' || ttsLocal.local.activeBackend === 'qwen-cuda') {
-      await relay.api('/api/tts/settings', { method: 'PUT', body: { localGpuModel: 'qwen3-custom-0.6b' } });
     }
 
     // Switch back to System voice and persist speed 1.5× (active highlight moves to 1.5×)

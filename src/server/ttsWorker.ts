@@ -515,20 +515,17 @@ export class LocalTtsWorker {
   }
 }
 
-/** Pinned official Qwen3-TTS 0.6B CustomVoice model (pure `.safetensors`, zh+en multi-speaker; shared by MLX & CUDA). */
-export const QWEN_TTS_MODEL_ID = 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice';
-/** Pinned immutable Hugging Face commit SHA for `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (offline reproducibility). */
-export const QWEN_TTS_MODEL_REVISION = '85e237c12c027371202489a0ec509ded67b5e4b5';
-
-/** Pinned official Qwen3-TTS 0.6B Base model for 3–10s zero-shot voice cloning (pure `.safetensors`; shared by MLX & CUDA). */
+/** Pinned official Qwen3-TTS 0.6B Base model for 3–10s zero-shot multilingual voice cloning (pure `.safetensors`; shared by MLX & CUDA). */
 export const QWEN_TTS_BASE_MODEL_ID = 'Qwen/Qwen3-TTS-12Hz-0.6B-Base';
 /** Pinned immutable Hugging Face commit SHA for `Qwen/Qwen3-TTS-12Hz-0.6B-Base` (offline reproducibility). */
 export const QWEN_TTS_BASE_MODEL_REVISION = '5d83992436eae1d760afd27aff78a71d676296fc';
 
-export const MLX_QWEN_MODEL_ID = QWEN_TTS_MODEL_ID;
-export const MLX_QWEN_MODEL_REVISION = QWEN_TTS_MODEL_REVISION;
-export const CUDA_QWEN_MODEL_ID = QWEN_TTS_MODEL_ID;
-export const CUDA_QWEN_MODEL_REVISION = QWEN_TTS_MODEL_REVISION;
+export const QWEN_TTS_MODEL_ID = QWEN_TTS_BASE_MODEL_ID;
+export const QWEN_TTS_MODEL_REVISION = QWEN_TTS_BASE_MODEL_REVISION;
+export const MLX_QWEN_MODEL_ID = QWEN_TTS_BASE_MODEL_ID;
+export const MLX_QWEN_MODEL_REVISION = QWEN_TTS_BASE_MODEL_REVISION;
+export const CUDA_QWEN_MODEL_ID = QWEN_TTS_BASE_MODEL_ID;
+export const CUDA_QWEN_MODEL_REVISION = QWEN_TTS_BASE_MODEL_REVISION;
 
 /**
  * Fixed, static Python 3 stdio JSON-lines worker wrapping Apple Silicon Metal GPU `mlx-audio` Qwen3-TTS 0.6B.
@@ -563,7 +560,7 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '        if op == "quit":',
   '            break',
   '        if op == "init":',
-  '            model_id = req.get("model") or "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"',
+  '            model_id = req.get("model") or "Qwen/Qwen3-TTS-12Hz-0.6B-Base"',
   '            rev = req.get("revision") or None',
   '            model = load_model(model_id, revision=rev) if rev else load_model(model_id)',
   '            default_sr = int(getattr(model, "sample_rate", 24000))',
@@ -656,7 +653,7 @@ export const CUDA_TTS_WORKER_SCRIPT = [
   '            if not torch.cuda.is_available():',
   '                send({"ok": False, "error": "CUDA GPU is not available in PyTorch"})',
   '                break',
-  '            model_id = req.get("model") or "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"',
+  '            model_id = req.get("model") or "Qwen/Qwen3-TTS-12Hz-0.6B-Base"',
   '            rev = req.get("revision") or None',
   '            dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16',
   '            kwargs = {"device_map": "cuda:0", "dtype": dtype, "attn_implementation": "sdpa", "local_files_only": True}',

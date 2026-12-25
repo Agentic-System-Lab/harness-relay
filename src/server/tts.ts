@@ -85,14 +85,10 @@ import { relayTmpDir, RUN_TMP_PREFIXES, voiceFolder } from './protect';
 import { isLocalHost, localAddresses, relayPorts } from './relaySandbox';
 import type { SettingsStore } from './settings';
 import {
-  CUDA_QWEN_MODEL_ID,
-  CUDA_QWEN_MODEL_REVISION,
   CudaTtsWorker,
   findPythonForTtsWorker,
   LocalTtsWorker,
   LocalWorkerError,
-  MLX_QWEN_MODEL_ID,
-  MLX_QWEN_MODEL_REVISION,
   MlxTtsWorker,
   QWEN_TTS_BASE_MODEL_ID,
   QWEN_TTS_BASE_MODEL_REVISION,
@@ -210,21 +206,21 @@ export function parseNvidiaPrimaryGpuMemory(stdout: string): { totalBytes: numbe
 
 const GIB = 1024 ** 3;
 
-/** Estimated runtime unified memory needed for Qwen3-TTS-12Hz-0.6B-CustomVoice (bf16) on Apple Silicon Metal (~3.2 GiB). */
+/** Estimated runtime unified memory needed for Qwen3-TTS-12Hz-0.6B-Base (bf16) on Apple Silicon Metal (~3.2 GiB). */
 export const TTS_MLX_REQUIRED_MEMORY_BYTES = Math.round(3.2 * GIB);
 
-/** Estimated runtime GPU VRAM needed for Qwen3-TTS-12Hz-0.6B-CustomVoice (bf16/fp16) on NVIDIA CUDA (~3.5 GiB). */
+/** Estimated runtime GPU VRAM needed for Qwen3-TTS-12Hz-0.6B-Base (bf16/fp16) on NVIDIA CUDA (~3.5 GiB). */
 export const TTS_CUDA_REQUIRED_MEMORY_BYTES = Math.round(3.5 * GIB);
 
-/** Estimated disk footprint for Apple Silicon MLX Metal venv (~540 MB) + Qwen3-TTS 0.6B weights (~2.38 GB). */
+/** Estimated disk footprint for Apple Silicon MLX Metal venv (~540 MB) + Qwen3-TTS-12Hz-0.6B-Base weights (~2.4 GB). */
 const TTS_MLX_VENV_BYTES = 540 * 1024 * 1024;
-const TTS_MLX_WEIGHTS_BYTES = 2_500_000_000;
+const TTS_MLX_WEIGHTS_BYTES = 2_520_000_000;
 export const TTS_MLX_ESTIMATED_BYTES = TTS_MLX_VENV_BYTES + TTS_MLX_WEIGHTS_BYTES;
 const MLX_AUDIO_PACKAGES = ['mlx-audio==0.6.13', 'pip'] as const;
 
-/** Estimated disk footprint for NVIDIA CUDA PyTorch + qwen-tts venv (~2.7 GB) + Qwen3-TTS 0.6B weights (~2.38 GB). */
+/** Estimated disk footprint for NVIDIA CUDA PyTorch + qwen-tts venv (~2.7 GB) + Qwen3-TTS-12Hz-0.6B-Base weights (~2.4 GB). */
 const TTS_CUDA_VENV_BYTES = 2_900_000_000;
-const TTS_CUDA_WEIGHTS_BYTES = 2_500_000_000;
+const TTS_CUDA_WEIGHTS_BYTES = 2_520_000_000;
 export const TTS_CUDA_ESTIMATED_BYTES = TTS_CUDA_VENV_BYTES + TTS_CUDA_WEIGHTS_BYTES;
 const CUDA_TORCH_PACKAGES = ['torch', 'torchaudio'] as const;
 const CUDA_QWEN_PACKAGES = ['qwen-tts==0.1.1'] as const;
@@ -241,15 +237,6 @@ export interface TtsGpuModelSpec {
 }
 
 export const TTS_GPU_MODEL_SPECS: Record<TtsGpuModelId, TtsGpuModelSpec> = {
-  'qwen3-custom-0.6b': {
-    repoId: MLX_QWEN_MODEL_ID,
-    revision: MLX_QWEN_MODEL_REVISION,
-    size: TTS_MLX_WEIGHTS_BYTES,
-    repoUrl: `https://huggingface.co/${MLX_QWEN_MODEL_ID}`,
-    mlxRequiredMemoryBytes: TTS_MLX_REQUIRED_MEMORY_BYTES,
-    cudaRequiredMemoryBytes: TTS_CUDA_REQUIRED_MEMORY_BYTES,
-    readyMarkerFile: '.ready',
-  },
   'qwen3-base-0.6b': {
     repoId: QWEN_TTS_BASE_MODEL_ID,
     revision: QWEN_TTS_BASE_MODEL_REVISION,
@@ -257,7 +244,7 @@ export const TTS_GPU_MODEL_SPECS: Record<TtsGpuModelId, TtsGpuModelSpec> = {
     repoUrl: `https://huggingface.co/${QWEN_TTS_BASE_MODEL_ID}`,
     mlxRequiredMemoryBytes: TTS_MLX_REQUIRED_MEMORY_BYTES,
     cudaRequiredMemoryBytes: TTS_CUDA_REQUIRED_MEMORY_BYTES,
-    readyMarkerFile: '.ready-qwen3-base-0.6b',
+    readyMarkerFile: '.ready',
     voiceClone: true,
   },
 };
@@ -1070,7 +1057,7 @@ export class TtsService {
         id,
         size: spec.size,
         downloaded,
-        recommended: id === 'qwen3-custom-0.6b',
+        recommended: id === 'qwen3-base-0.6b',
         url: spec.repoUrl,
         requiredMemoryBytes,
         fit,

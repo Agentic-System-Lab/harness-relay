@@ -3436,7 +3436,7 @@ export const zhTW = {
       browser: '直接使用瀏覽器與作業系統內建語音，零安裝、離線、免費。',
       cloud: '透過「設定 → 成員 → 模型連線」的 OpenAI 或相容端點（/audio/speech）合成高自然度語音，金鑰留在伺服器。',
       local:
-        '在本機離線合成神經語音（支援中英雙語與多聲線，資料不離開這台電腦）：Apple Silicon（MLX）與 NVIDIA CUDA GPU 支援 Qwen3-TTS 0.6B CustomVoice（多預設聲線）與 Base（台灣音色複製），通用 CPU 採用輕量 Kokoro v1.1（sherpa-onnx）。',
+        '在本機離線合成神經語音（資料不離開這台電腦）：Apple Silicon（MLX）與 NVIDIA CUDA GPU 採用 Qwen3-TTS-12Hz-0.6B-Base（支援中文、英文、日文、韓文等 10 種語言與 3–10 秒台灣音色零樣本複製），通用 CPU 採用輕量 Kokoro v1.1（sherpa-onnx）。',
     },
     depthLabel: '預設朗讀範圍',
     depths: {
@@ -3473,24 +3473,23 @@ export const zhTW = {
     localNeedVram: (mem: string) => `約需 ${mem} VRAM`,
     localMemoryInsufficient: (need: string, avail: string) =>
       `GPU 可用記憶體不足（此模型約需 ${need}，目前可用約 ${avail}）。請釋放記憶體或改用 CPU（sherpa-onnx）。`,
-    localMlxModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice（MLX Metal GPU）',
-    localMlxModelDesc: '官方中英雙語高自然度多聲線模型（bf16 safetensors），於隔離本機虛擬環境以 Apple Silicon GPU 離線執行並關閉遙測',
-    localCudaModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice（NVIDIA CUDA GPU）',
-    localCudaModelDesc: '官方中英雙語高自然度多聲線模型（safetensors），於隔離 PyTorch CUDA 虛擬環境離線執行並關閉遙測',
+    localMlxModelTitle: 'Qwen3-TTS-12Hz-0.6B-Base（MLX Metal GPU）',
+    localMlxModelDesc:
+      '支援中文、英文、日文、韓文等 10 種語言與跨語音色複製（bf16 safetensors），於隔離本機虛擬環境以 Apple Silicon GPU 離線執行並關閉遙測',
+    localCudaModelTitle: 'Qwen3-TTS-12Hz-0.6B-Base（NVIDIA CUDA GPU）',
+    localCudaModelDesc:
+      '支援中文、英文、日文、韓文等 10 種語言與跨語音色複製（safetensors），於隔離 PyTorch CUDA 虛擬環境離線執行並關閉遙測',
     localGpuModelInfo: {
-      'qwen3-custom-0.6b': [
-        'Qwen3-TTS-12Hz-0.6B-CustomVoice',
-        '官方中英雙語多預設聲線模型（safetensors），於隔離 GPU 虛擬環境離線執行並關閉遙測（推薦）',
-      ],
       'qwen3-base-0.6b': [
-        'Qwen3-TTS-12Hz-0.6B-Base（台灣音色複製）',
-        '零樣本音色複製模型，搭配 3–10 秒台灣國語參考音檔合成自然台灣口音（開箱即用內建台灣女聲，也可自行錄音或上傳 WAV）',
+        'Qwen3-TTS-12Hz-0.6B-Base（台灣音色複製・支援英文等多國語言）',
+        '支援中文、英文、日文、韓文等 10 種語言與跨語零樣本音色複製（safetensors）；開箱即用內建台灣女聲參考音檔，亦可錄製或上傳 3–10 秒 WAV，於隔離 GPU 虛擬環境離線執行並關閉遙測',
       ],
     },
     refVoiceLabel: '參考音檔',
     refVoiceBuiltinBadge: '內建台灣女聲（開箱即用）',
     refVoiceCustomBadge: '自訂參考音檔',
-    refVoiceHint: '建議提供 3–10 秒清晰的台灣國語單人語音（WAV）並填寫完全相符的逐字稿，即可在本機離線複製該音色與口音。',
+    refVoiceHint:
+      '提供 3–10 秒清晰的單人語音（WAV）與相符逐字稿，即可離線複製該音色與台灣口音，且同時支援跨語言朗讀英文、日文、韓文等 10 種語言。',
     refVoicePreview: '試聽參考音檔',
     refVoicePreviewStop: '停止試聽',
     refVoiceRecord: '錄製 3–10 秒',

@@ -8316,7 +8316,7 @@ export const TTS_OPENAI_VOICES = ['nova', 'alloy', 'ash', 'ballad', 'coral', 'ec
 export const TTS_LOCAL_MODELS = ['kokoro-v1.1', 'kokoro-int8-v1.1'] as const;
 export type TtsLocalModelId = (typeof TTS_LOCAL_MODELS)[number];
 
-export const TTS_GPU_MODELS = ['qwen3-custom-0.6b', 'qwen3-base-0.6b'] as const;
+export const TTS_GPU_MODELS = ['qwen3-base-0.6b'] as const;
 export type TtsGpuModelId = (typeof TTS_GPU_MODELS)[number];
 
 export const TTS_LOCAL_BACKENDS = ['auto', 'sherpa-cpu', 'qwen-cuda', 'mlx-metal'] as const;
