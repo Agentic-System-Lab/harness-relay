@@ -4,19 +4,36 @@ import { TASK_LIMITS, type TaskMessage } from '../../shared/types';
 import { api } from '../api';
 import { useI18n, useT } from '../i18n';
 import { scrollInContainer } from '../scroll';
-import { messageDays, messageParties, messageRows, NO_THREAD, USER_RECIPIENT, searchMessages, type MessageRow } from '../projectMessages';
+import {
+  LEAD_RECIPIENT,
+  messageDays,
+  messageParties,
+  messageRows,
+  NO_THREAD,
+  USER_RECIPIENT,
+  searchMessages,
+  type MessageRow,
+} from '../projectMessages';
 import { Highlight } from './Highlight';
+import { ArrowUpRightIcon } from './icons';
+import { LogoSpinner } from './Logo';
 
 interface Props {
   id: string;
   recent: TaskMessage[];
   pending: TaskMessage[];
   titleOf: (threadId: string) => string | undefined;
+  /** Currently open Ask-the-Project thread id in the right-hand side panel, if any. */
+  openAskId?: string | null;
+  /** Opens a persisted Ask-the-Project thread in the right-hand side panel. */
+  onOpenAsk?: (askId: string) => void;
+  /** Jump-to-message request from the Ask side panel ("Show in project messages"). */
+  jumpMessage?: { id: string; seq: number } | null;
   children: ReactNode;
 }
 
 /** The board polls its recent messages. Load older filter options and matches when the preview reaches its limit. */
-export function ProjectMessages({ id, recent, pending, titleOf, children }: Props) {
+export function ProjectMessages({ id, recent, pending, titleOf, openAskId, onOpenAsk, jumpMessage, children }: Props) {
   const { lang, t } = useI18n();
   const k = t.taskGroup;
   const search = k.messageSearch;
@@ -34,6 +51,10 @@ export function ProjectMessages({ id, recent, pending, titleOf, children }: Prop
   const nextFocus = useRef('');
   const latestSeq = recent.at(-1)?.seq;
   const pendingIds = pending.map((m) => m.id).join(',');
+  const askStatuses = recent
+    .filter((m) => m.askId)
+    .map((m) => `${m.askId}:${m.ask?.status ?? ''}:${m.ask?.turns ?? 0}`)
+    .join(',');
 
   const needsHistory = recent.length >= TASK_LIMITS.messagesShown;
 
@@ -52,7 +73,19 @@ export function ProjectMessages({ id, recent, pending, titleOf, children }: Prop
       },
     );
     return () => controller.abort();
-  }, [id, needsHistory, latestSeq, pendingIds, retry]);
+  }, [id, needsHistory, latestSeq, pendingIds, askStatuses, retry]);
+
+  // Jump from the right-hand Ask side panel ("Show in project messages") to the originating message row.
+  const lastJumpSeq = useRef(0);
+  useEffect(() => {
+    if (!jumpMessage || jumpMessage.seq <= lastJumpSeq.current) return;
+    lastJumpSeq.current = jumpMessage.seq;
+    setQuery('');
+    setSender('');
+    setRecipient('');
+    setSelected(jumpMessage.id);
+    nextFocus.current = entryId(jumpMessage.id);
+  }, [jumpMessage]);
 
   // Keep keyboard focus with the reader across search results and the chronological feed.
   useLayoutEffect(() => {
@@ -121,7 +154,7 @@ export function ProjectMessages({ id, recent, pending, titleOf, children }: Prop
           label={search.recipient}
           any={search.anyRecipient}
           special={k.toAll}
-          choices={[{ id: USER_RECIPIENT, title: k.toMe }, ...messageParties(rows, 'to')]}
+          choices={[{ id: LEAD_RECIPIENT, title: k.toLead }, { id: USER_RECIPIENT, title: k.toMe }, ...messageParties(rows, 'to')]}
           value={recipient}
           change={(value) => {
             setRecipient(value);
@@ -249,7 +282,33 @@ export function ProjectMessages({ id, recent, pending, titleOf, children }: Prop
                             </dl>
                           )}
                           <p className="task-message-text">{chosen ? <Highlight text={message.text} terms={terms} /> : message.text}</p>
-                          {chosen && (
+                          {message.toLead && message.askId && onOpenAsk && (
+                            <div className="task-message-ask-row">
+                              {message.ask?.status === 'streaming' && (
+                                <span className="task-message-ask-status muted small" role="status">
+                                  <LogoSpinner size={13} />
+                                  <span>{k.askProject.asking}</span>
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                className={`link-button task-inline-link task-message-ask-link${openAskId === message.askId ? ' active' : ''}`}
+                                aria-expanded={openAskId === message.askId}
+                                onClick={() => onOpenAsk(message.askId!)}
+                              >
+                                <span className="task-link-text">
+                                  {message.ask?.status === 'streaming' ? k.askProject.viewProgress : k.askProject.viewAnswer}
+                                </span>
+                                {(message.ask?.turns ?? 1) > 1 && (
+                                  <span className="task-message-ask-turns">· {k.askProject.turnsCount(message.ask!.turns)}</span>
+                                )}
+                                <span className="task-link-icon" aria-hidden="true">
+                                  <ArrowUpRightIcon size={13} />
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                          {chosen && searching && (
                             <button type="button" className="ghost small-button" onClick={showResults}>
                               {search.back}
                             </button>
@@ -344,6 +403,11 @@ function MessageHeading({
         <Highlight text={row.recipient} terms={terms} />
       </span>
       {row.message.toUser && <span className="muted">{row.message.handledAt != null ? k.handled : k.forMe}</span>}
+      {row.message.toLead && row.message.ask?.status === 'streaming' && <span className="task-tag">{k.askProject.statusStreaming}</span>}
+      {row.message.toLead && row.message.ask?.status === 'error' && (
+        <span className="task-tag task-message-held">{k.askProject.statusError}</span>
+      )}
+      {row.message.toLead && row.message.ask?.status === 'aborted' && <span className="task-tag">{k.askProject.statusAborted}</span>}
       {row.message.held && <span className="task-tag task-message-held">{k.heldMessage}</span>}
       {row.message.expectReply && <span className="task-tag">{k.expectReplyMessage}</span>}
       {row.message.replyCycle && <span className="task-tag task-message-held">{k.replyCycleMessage}</span>}

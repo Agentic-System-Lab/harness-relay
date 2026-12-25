@@ -42,6 +42,12 @@ import type {
   PermissionLevel,
   ProgressStatus,
   ProjectBriefSynthesis,
+  ProjectAskHistoryEntry,
+  ProjectAskMessage,
+  ProjectAskMessageStatus,
+  ProjectAskSuggestedTask,
+  ProjectAskSummary,
+  ProjectAskThread,
   ProjectPlan,
   PlannedThread,
   ProjectAdjustmentPlan,
@@ -57,6 +63,7 @@ import type {
   TeamPreset,
   ToolCallKind,
   ToolStatus,
+  MessageMeta,
   MessageStatus,
   MemoryAuthor,
   MemoryNote,
@@ -574,6 +581,8 @@ interface TaskMessageRow {
   from_refuse_approvals: number;
   to_user: number;
   handled_at: number | null;
+  to_lead: number;
+  ask_id: string | null;
   to_conversation_id: string | null;
   to_title: string | null;
   text: string;
@@ -596,6 +605,8 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(r.from_conversation_id && r.from_refuse_approvals ? { fromRefuseApprovals: true } : {}),
     ...(r.to_user ? { toUser: true as const } : {}),
     ...(r.handled_at !== null ? { handledAt: r.handled_at } : {}),
+    ...(r.to_lead ? { toLead: true as const } : {}),
+    ...(r.ask_id ? { askId: r.ask_id } : {}),
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
     ...(handoff ? { handoff } : {}),
@@ -3352,6 +3363,8 @@ export class Store {
         this.db.prepare('DELETE FROM project_attachments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM project_adjustments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM project_brief_syntheses WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_ask_messages WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_ask_threads WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM notifications WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
@@ -3522,6 +3535,7 @@ export class Store {
          JOIN conversations c ON c.id = m.to_conversation_id AND c.group_id = m.group_id
          WHERE m.group_id = ?
            AND m.to_user = 0
+           AND m.to_lead = 0
            AND m.held IS NULL
            AND m.from_conversation_id IS NOT NULL
            AND m.seq > COALESCE(c.task_read_seq, 0)
@@ -3818,6 +3832,22 @@ export class Store {
         at: Date.now(),
       });
     }
+    const interruptedAt = Date.now();
+    const askInterrupted = t().projectAskInterrupted;
+    this.db
+      .prepare(
+        `UPDATE project_ask_messages
+         SET status = 'error', error = COALESCE(error, ?)
+         WHERE status = 'streaming'`,
+      )
+      .run(askInterrupted);
+    this.db
+      .prepare(
+        `UPDATE project_ask_threads
+         SET updated_at = MAX(updated_at, ?)
+         WHERE EXISTS (SELECT 1 FROM project_ask_messages m WHERE m.thread_id = project_ask_threads.id AND m.error = ?)`,
+      )
+      .run(interruptedAt, askInterrupted);
   }
 
   /** A task group's goal, in the user's words. */
@@ -4194,9 +4224,23 @@ export class Store {
                    AND tm.seq > COALESCE(c2.task_joined_seq, 0)
                )
              )
+             AND NOT (
+               tm.ask_id IS NOT NULL
+               AND EXISTS (
+                 SELECT 1 FROM project_ask_messages pam
+                 WHERE pam.thread_id = tm.ask_id AND pam.status = 'streaming'
+               )
+             )
            ORDER BY tm.history_order DESC LIMIT -1 OFFSET ?)`,
       )
       .run(groupId, TASK_LIMITS.messagesKept);
+    this.db
+      .prepare(
+        `DELETE FROM project_ask_threads
+         WHERE group_id = ?
+           AND NOT EXISTS (SELECT 1 FROM task_messages tm WHERE tm.group_id = project_ask_threads.group_id AND tm.ask_id = project_ask_threads.id)`,
+      )
+      .run(groupId);
   }
 
   /**
@@ -4215,6 +4259,8 @@ export class Store {
       | 'fromRefuseApprovals'
       | 'to'
       | 'toUser'
+      | 'toLead'
+      | 'askId'
       | 'text'
       | 'handoff'
       | 'expectReply'
@@ -4237,6 +4283,8 @@ export class Store {
       | 'fromRefuseApprovals'
       | 'to'
       | 'toUser'
+      | 'toLead'
+      | 'askId'
       | 'text'
       | 'handoff'
       | 'expectReply'
@@ -4246,7 +4294,8 @@ export class Store {
     now = Date.now(),
   ): TaskMessage {
     const id = randomUUID();
-    const hold = m.from && !m.toUser ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
+    const toLead = Boolean(m.toLead);
+    const hold = m.from && !m.toUser && !toLead ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
     const held = hold !== null;
     const handoffJson = m.handoff ? JSON.stringify(m.handoff) : null;
     // Snapshot the sender thread's permission at send time so later permission changes cannot retroactively escalate
@@ -4256,12 +4305,12 @@ export class Store {
       : undefined;
     const fromUnattended = m.from ? m.fromUnattended : undefined;
     const fromRefuseApprovals = m.from && m.fromRefuseApprovals ? 1 : 0;
-    const expectReply = m.from && m.to && !m.toUser && m.expectReply && !m.replyCycle ? 1 : 0;
-    const replyCycle = m.from && m.to && !m.toUser && m.replyCycle ? 1 : 0;
+    const expectReply = m.from && m.to && !m.toUser && !toLead && m.expectReply && !m.replyCycle ? 1 : 0;
+    const replyCycle = m.from && m.to && !m.toUser && !toLead && m.replyCycle ? 1 : 0;
     this.db
       .prepare(
-        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, to_lead, ask_id, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
       )
       .run(
         id,
@@ -4272,24 +4321,26 @@ export class Store {
         nul(fromPermission),
         nul(fromUnattended),
         fromRefuseApprovals,
-        nul(m.to?.threadId),
-        nul(m.to?.title),
-        m.toUser ? 1 : 0,
+        toLead ? null : nul(m.to?.threadId),
+        toLead ? null : nul(m.to?.title),
+        !toLead && m.toUser ? 1 : 0,
+        toLead ? 1 : 0,
+        toLead ? nul(m.askId) : null,
         m.text,
         handoffJson,
         expectReply,
         replyCycle,
         now,
         // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
-        m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
+        (!toLead && m.toUser) || held ? null : this.nextTaskHistoryOrder(groupId),
         hold,
       );
     // Delivering a named-thread message from `from` to `to` answers any open `expect-reply` request `to` sent `from`.
-    if (!m.toUser && !held && m.from && m.to) {
+    if (!m.toUser && !toLead && !held && m.from && m.to) {
       this.markExpectRepliesResolved(groupId, m.to.threadId, m.from.threadId, now);
     }
     const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
-    if (!m.toUser && !held) this.trimTaskHistory(groupId);
+    if ((!m.toUser || toLead) && !held) this.trimTaskHistory(groupId);
     return sent;
   }
 
@@ -4688,7 +4739,321 @@ export class Store {
     const rows = this.db
       .prepare('SELECT * FROM task_messages WHERE group_id = ? ORDER BY seq DESC LIMIT ?')
       .all(groupId, limit === 'all' ? -1 : limit) as unknown as TaskMessageRow[];
-    return rows.reverse().map(messageOfRow);
+    return this.hydrateTaskMessageAsks(groupId, rows.reverse().map(messageOfRow));
+  }
+
+  /** Hydrates lightweight Ask-the-Project thread status summaries onto `toLead` project messages. */
+  private hydrateTaskMessageAsks(groupId: string, messages: TaskMessage[]): TaskMessage[] {
+    const askIds = [...new Set(messages.map((m) => m.askId).filter((id): id is string => Boolean(id)))];
+    if (!askIds.length) return messages;
+    const placeholders = askIds.map(() => '?').join(', ');
+    const threads = this.db
+      .prepare(
+        `SELECT id, lead_provider, lead_name
+         FROM project_ask_threads
+         WHERE group_id = ? AND id IN (${placeholders})`,
+      )
+      .all(groupId, ...askIds) as { id: string; lead_provider: Provider; lead_name: string }[];
+    if (!threads.length) return messages;
+    const stats = this.db
+      .prepare(
+        `SELECT thread_id,
+                SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS turns,
+                (SELECT m2.status FROM project_ask_messages m2
+                 WHERE m2.thread_id = project_ask_messages.thread_id AND m2.role = 'agent'
+                 ORDER BY m2.seq DESC LIMIT 1) AS latest_status
+         FROM project_ask_messages
+         WHERE group_id = ? AND thread_id IN (${placeholders})
+         GROUP BY thread_id`,
+      )
+      .all(groupId, ...askIds) as { thread_id: string; turns: number; latest_status: ProjectAskMessageStatus | null }[];
+    const statById = new Map(stats.map((s) => [s.thread_id, s]));
+    const summaryById = new Map<string, ProjectAskSummary>();
+    for (const th of threads) {
+      const st = statById.get(th.id);
+      summaryById.set(th.id, {
+        threadId: th.id,
+        status: st?.latest_status ?? 'done',
+        turns: Number(st?.turns ?? 1),
+        leadProvider: th.lead_provider,
+        leadName: th.lead_name,
+      });
+    }
+    return messages.map((m) => {
+      const ask = m.askId ? summaryById.get(m.askId) : undefined;
+      return ask ? { ...m, ask } : m;
+    });
+  }
+
+  /**
+   * Creates a persisted read-only Ask-the-Project thread alongside its `You → Lead member` row in `task_messages`
+   * and its initial user question + streaming agent placeholder message, atomically.
+   */
+  createProjectAsk(
+    groupId: string,
+    opts: { question: string; leadProvider: Provider; leadName: string; now?: number },
+  ): { thread: ProjectAskThread; message: TaskMessage; agentMessageId: string } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const threadId = randomUUID();
+      const userMsgId = randomUUID();
+      const agentMsgId = randomUUID();
+      const sent = this.insertTaskMessageRow(groupId, { toLead: true, askId: threadId, text: opts.question }, now);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_threads (id, group_id, message_id, lead_provider, lead_name, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(threadId, groupId, sent.id, opts.leadProvider, opts.leadName, now, now);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, status, error, suggested_tasks_json, created_at)
+           VALUES (?, ?, ?, 1, 'user', ?, 'done', NULL, NULL, ?)`,
+        )
+        .run(userMsgId, threadId, groupId, opts.question, now);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, status, error, suggested_tasks_json, created_at)
+           VALUES (?, ?, ?, 2, 'agent', '', 'streaming', NULL, NULL, ?)`,
+        )
+        .run(agentMsgId, threadId, groupId, now);
+      const thread = this.projectAskThread(groupId, threadId)!;
+      const summary: ProjectAskSummary = {
+        threadId,
+        status: 'streaming',
+        turns: 1,
+        leadProvider: opts.leadProvider,
+        leadName: opts.leadName,
+      };
+      return { thread, message: { ...sent, ask: summary }, agentMessageId: agentMsgId };
+    });
+  }
+
+  /**
+   * Appends a follow-up question + streaming lead answer placeholder to an existing persisted Ask-the-Project thread.
+   * Returns `'not-found'` if the thread does not belong to `groupId`, or `'busy'` if an answer is already streaming.
+   */
+  appendProjectAskTurn(
+    groupId: string,
+    threadId: string,
+    opts: { question: string; leadProvider: Provider; leadName: string; now?: number },
+  ): { ok: true; thread: ProjectAskThread; agentMessageId: string } | { ok: false; reason: 'not-found' | 'busy' } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const existing = this.db.prepare('SELECT id FROM project_ask_threads WHERE id = ? AND group_id = ?').get(threadId, groupId) as
+        { id: string } | undefined;
+      if (!existing) return { ok: false as const, reason: 'not-found' as const };
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM project_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId);
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
+      const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM project_ask_messages WHERE thread_id = ?').get(threadId) as {
+        n: number;
+      };
+      const nextSeq = Number(seqRow.n);
+      const userMsgId = randomUUID();
+      const agentMsgId = randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, status, error, suggested_tasks_json, created_at)
+           VALUES (?, ?, ?, ?, 'user', ?, 'done', NULL, NULL, ?)`,
+        )
+        .run(userMsgId, threadId, groupId, nextSeq + 1, opts.question, now);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, status, error, suggested_tasks_json, created_at)
+           VALUES (?, ?, ?, ?, 'agent', '', 'streaming', NULL, NULL, ?)`,
+        )
+        .run(agentMsgId, threadId, groupId, nextSeq + 2, now);
+      this.db
+        .prepare(`UPDATE project_ask_threads SET lead_provider = ?, lead_name = ?, updated_at = ? WHERE id = ? AND group_id = ?`)
+        .run(opts.leadProvider, opts.leadName, now, threadId, groupId);
+      this.db
+        .prepare(
+          `UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL`,
+        )
+        .run(now, groupId);
+      const thread = this.projectAskThread(groupId, threadId)!;
+      return { ok: true as const, thread, agentMessageId: agentMsgId };
+    });
+  }
+
+  /** Reads a persisted Ask-the-Project thread and all its messages in sequence order. */
+  projectAskThread(groupId: string, threadId: string): ProjectAskThread | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT id, group_id, message_id, lead_provider, lead_name, created_at, updated_at FROM project_ask_threads WHERE id = ? AND group_id = ?',
+      )
+      .get(threadId, groupId) as
+      | {
+          id: string;
+          group_id: string;
+          message_id: string;
+          lead_provider: Provider;
+          lead_name: string;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    if (!row) return undefined;
+    const msgs = this.db
+      .prepare(
+        `SELECT id, seq, role, text, status, error, suggested_tasks_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+         FROM project_ask_messages
+         WHERE thread_id = ? AND group_id = ?
+         ORDER BY seq ASC`,
+      )
+      .all(threadId, groupId) as {
+      id: string;
+      seq: number;
+      role: 'user' | 'agent';
+      text: string;
+      status: ProjectAskMessageStatus;
+      error: string | null;
+      suggested_tasks_json: string | null;
+      created_at: number;
+      duration_ms: number | null;
+      cost_usd: number | null;
+      input_tokens: number | null;
+      output_tokens: number | null;
+    }[];
+    const messages: ProjectAskMessage[] = msgs.map((m) => {
+      const suggestedTasks = m.suggested_tasks_json
+        ? parseJson<ProjectAskSuggestedTask[] | undefined>(m.suggested_tasks_json, undefined)
+        : undefined;
+      const hasMeta = m.duration_ms !== null || m.cost_usd !== null || m.input_tokens !== null || m.output_tokens !== null;
+      const meta: MessageMeta | undefined = hasMeta
+        ? {
+            ...(m.duration_ms !== null ? { durationMs: m.duration_ms } : {}),
+            ...(m.cost_usd !== null ? { costUsd: m.cost_usd } : {}),
+            ...(m.input_tokens !== null ? { inputTokens: m.input_tokens } : {}),
+            ...(m.output_tokens !== null ? { outputTokens: m.output_tokens } : {}),
+          }
+        : undefined;
+      return {
+        id: m.id,
+        seq: m.seq,
+        role: m.role,
+        text: m.text,
+        status: m.status,
+        ...(m.error !== null ? { error: m.error } : {}),
+        ...(suggestedTasks?.length ? { suggestedTasks } : {}),
+        createdAt: m.created_at,
+        ...(meta ? { meta } : {}),
+      };
+    });
+    return {
+      id: row.id,
+      groupId: row.group_id,
+      messageId: row.message_id,
+      leadProvider: row.lead_provider,
+      leadName: row.lead_name,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      messages,
+    };
+  }
+
+  /** Returns the current status of a specific message in an Ask-the-Project thread, if present. */
+  projectAskMessageStatus(threadId: string, messageId: string): ProjectAskMessageStatus | undefined {
+    const row = this.db.prepare('SELECT status FROM project_ask_messages WHERE id = ? AND thread_id = ?').get(messageId, threadId) as
+      { status: ProjectAskMessageStatus } | undefined;
+    return row?.status;
+  }
+
+  /** Returns completed (question, answer) pairs in an Ask-the-Project thread prior to `beforeAgentMessageId`. */
+  projectAskHistory(groupId: string, threadId: string, beforeAgentMessageId?: string): ProjectAskHistoryEntry[] {
+    const thread = this.projectAskThread(groupId, threadId);
+    if (!thread) return [];
+    const out: ProjectAskHistoryEntry[] = [];
+    let pendingQ: string | undefined;
+    for (const m of thread.messages) {
+      if (beforeAgentMessageId && m.id === beforeAgentMessageId) break;
+      if (m.role === 'user') {
+        pendingQ = m.text.trim();
+      } else if (m.role === 'agent' && m.status === 'done' && m.text.trim() && pendingQ) {
+        out.push({ question: pendingQ, answer: m.text.trim() });
+        pendingQ = undefined;
+      } else if (m.role === 'agent') {
+        pendingQ = undefined;
+      }
+    }
+    return out;
+  }
+
+  /** Commits the final status/answer/error/suggestedTasks/meta of a streaming Ask-the-Project agent message. */
+  finishProjectAskMessage(
+    groupId: string,
+    threadId: string,
+    messageId: string,
+    update: {
+      status: Exclude<ProjectAskMessageStatus, 'streaming'>;
+      text?: string;
+      error?: string;
+      suggestedTasks?: ProjectAskSuggestedTask[];
+      meta?: MessageMeta;
+    },
+    now = Date.now(),
+  ): boolean {
+    return transaction(this.db, () => {
+      const res = this.db
+        .prepare(
+          `UPDATE project_ask_messages
+           SET status = ?,
+               text = COALESCE(?, text),
+               error = ?,
+               suggested_tasks_json = ?,
+               duration_ms = COALESCE(?, duration_ms),
+               cost_usd = COALESCE(?, cost_usd),
+               input_tokens = COALESCE(?, input_tokens),
+               output_tokens = COALESCE(?, output_tokens)
+           WHERE id = ? AND thread_id = ? AND group_id = ? AND status = 'streaming'`,
+        )
+        .run(
+          update.status,
+          nul(update.text),
+          nul(update.error),
+          update.suggestedTasks?.length ? JSON.stringify(update.suggestedTasks) : null,
+          nul(update.meta?.durationMs),
+          nul(update.meta?.costUsd),
+          nul(update.meta?.inputTokens),
+          nul(update.meta?.outputTokens),
+          messageId,
+          threadId,
+          groupId,
+        );
+      if (Number(res.changes) === 0) return false;
+      this.db
+        .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ? AND group_id = ?')
+        .run(now, threadId, groupId);
+      this.db
+        .prepare(
+          `UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL`,
+        )
+        .run(now, groupId);
+      return true;
+    });
+  }
+
+  /** Marks any streaming agent message in `threadId` as `'aborted'` and returns the updated thread. */
+  stopProjectAskThread(groupId: string, threadId: string, now = Date.now()): ProjectAskThread | undefined {
+    return transaction(this.db, () => {
+      const exists = this.db.prepare('SELECT 1 FROM project_ask_threads WHERE id = ? AND group_id = ?').get(threadId, groupId);
+      if (!exists) return undefined;
+      const res = this.db
+        .prepare(
+          `UPDATE project_ask_messages
+           SET status = 'aborted'
+           WHERE thread_id = ? AND group_id = ? AND role = 'agent' AND status = 'streaming'`,
+        )
+        .run(threadId, groupId);
+      if (Number(res.changes) > 0) {
+        this.db
+          .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ? AND group_id = ?')
+          .run(now, threadId, groupId);
+      }
+      return this.projectAskThread(groupId, threadId);
+    });
   }
 
   /**
@@ -4696,7 +5061,7 @@ export class Store {
    * newest `limit` of them, oldest first; and how many there were in all.
    */
   taskMessagesFor(groupId: string, convId: string, after: number, limit: number): { messages: TaskMessage[]; total: number } {
-    const where = `group_id = ? AND to_user = 0 AND held IS NULL AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
+    const where = `group_id = ? AND to_user = 0 AND to_lead = 0 AND held IS NULL AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
                    AND (from_conversation_id IS NULL OR from_conversation_id != ?)`;
     const { n } = this.db.prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE ${where}`).get(groupId, after, convId, convId) as {
       n: number;
@@ -4741,7 +5106,7 @@ export class Store {
   taskWaiting(groupId: string): Record<string, number> {
     const rows = this.db
       .prepare(
-        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.held IS NULL
+        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.to_lead = 0 AND m.held IS NULL
                   AND m.seq > COALESCE(c.task_read_seq, 0)
                   AND (m.to_conversation_id IS NULL OR m.to_conversation_id = c.id)
                   AND (m.from_conversation_id IS NULL OR m.from_conversation_id != c.id)) AS n
@@ -4780,7 +5145,7 @@ export class Store {
                 m.reply_cycle AS replyCycle
        FROM task_messages m
        JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-       WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
+       WHERE m.to_conversation_id = c.id AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
        ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
       .all(convId) as {
@@ -4846,11 +5211,11 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT c.id, (SELECT m2.from_conversation_id FROM task_messages m2 WHERE m2.group_id = c.group_id
-                  AND m2.to_conversation_id = c.id AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
+                  AND m2.to_conversation_id = c.id AND m2.to_lead = 0 AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
                   ORDER BY m2.seq DESC LIMIT 1) AS from_id
          FROM conversations c
          WHERE EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
-                  AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
+                  AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
       )
       .all() as { id: string; from_id: string | null }[];
     return rows.filter((r) => !this.deleted.has(r.id)).map((r) => ({ id: r.id, ...(r.from_id ? { from: r.from_id } : {}) }));

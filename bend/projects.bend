@@ -1463,19 +1463,15 @@ def project_goal_shows_toggle(has_goal: Bool, exceeds_lines: Bool) -> Bool:
   Bool.and(has_goal, exceeds_lines)
 
 # Ask the Project (read-only lead member Q&A & task routing, `src/shared/projectAsk.ts`):
-# When all tasks in a project are idle (including completed projects), the project message composer
-# defaults to read-only Q&A with the lead member instead of a silent broadcast to all tasks.
+# The project message composer ALWAYS defaults to read-only Q&A with the lead member so questions on
+# the project page appear in Project Messages and never silently broadcast or wake execution tasks.
 type MessageRecipientKind is Data:
   TargetAskLead{}
   TargetAllTasks{}
   TargetNamedTask{}
 
 def default_message_target(has_tasks: Bool, any_task_active: Bool) -> MessageRecipientKind:
-  match has_tasks any_task_active:
-    case True{} False{}:
-      TargetAskLead{}
-    case _ _:
-      TargetAllTasks{}
+  TargetAskLead{}
 
 def composer_broadcast_idle_hint(target: MessageRecipientKind, any_task_active: Bool) -> Bool:
   match target any_task_active:
@@ -1505,3 +1501,50 @@ def ask_route_target_allowed(exists: Bool, is_discovery: Bool) -> Bool:
 # AND the target is an existing, non-discovery execution task in the same project.
 def ask_route_wakes_task(user_confirmed: Bool, exists: Bool, is_discovery: Bool) -> Bool:
   Bool.and(user_confirmed, ask_route_target_allowed(exists, is_discovery))
+
+# Whether a `task_messages` row is visible to (delivered to or counted as waiting for) a project task thread:
+# user-addressed (`to_user`), lead-addressed (`to_lead`), held, and self-sent messages are NEVER delivered to tasks.
+def task_message_visible_to_thread(
+  to_user: Bool,
+  to_lead: Bool,
+  held: Bool,
+  is_self: Bool,
+  is_broadcast: Bool,
+  targets_thread: Bool
+) -> Bool:
+  match to_user to_lead held is_self:
+    case False{} False{} False{} False{}:
+      Bool.or(is_broadcast, targets_thread)
+    case _ _ _ _:
+      False{}
+
+# A background Ask-the-Project run may commit its answer/error to SQLite ONLY when it is still the active
+# run for its thread, the server/project is not shutting down or deleting, the group is still a project,
+# and the target agent message is still in `streaming` state.
+def project_ask_commit_allowed(
+  is_current_run: Bool,
+  not_closing_or_deleting: Bool,
+  group_is_project: Bool,
+  msg_still_streaming: Bool
+) -> Bool:
+  match is_current_run not_closing_or_deleting group_is_project msg_still_streaming:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# A follow-up turn on an existing Ask-the-Project thread may start ONLY when the thread exists in the
+# same project, no answer is currently streaming in that thread, the lead member is not paused, and
+# neither the server nor the project is shutting down/deleting.
+def project_ask_can_send(
+  thread_exists: Bool,
+  same_project: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing_or_deleting: Bool
+) -> Bool:
+  match thread_exists same_project is_streaming lead_paused closing_or_deleting:
+    case True{} True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}

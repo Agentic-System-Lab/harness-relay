@@ -49,8 +49,11 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 91 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_91 = 'ALTER TABLE durable_timers DROP COLUMN generation; ALTER TABLE messages DROP COLUMN card_answer;';
+/** What a rewind to before schema 92 takes away: its columns, indexes, and tables, which cannot be added twice. */
+const UNDO_SCHEMA_92 =
+  'DROP INDEX IF EXISTS task_messages_ask; ALTER TABLE task_messages DROP COLUMN to_lead; ALTER TABLE task_messages DROP COLUMN ask_id; DROP INDEX IF EXISTS project_ask_messages_by_thread; DROP INDEX IF EXISTS project_ask_messages_by_group; DROP TABLE IF EXISTS project_ask_messages; DROP INDEX IF EXISTS project_ask_threads_by_group; DROP INDEX IF EXISTS project_ask_threads_by_message; DROP TABLE IF EXISTS project_ask_threads;';
+/** What a rewind to before schema 91 takes away: its columns, and what came after (92), which cannot be added twice. */
+const UNDO_SCHEMA_91 = `${UNDO_SCHEMA_92} ALTER TABLE durable_timers DROP COLUMN generation; ALTER TABLE messages DROP COLUMN card_answer;`;
 /** What a rewind to before schema 90 takes away: its columns, and what came after (91), which cannot be added twice. */
 const UNDO_SCHEMA_90 = `${UNDO_SCHEMA_91} ALTER TABLE provider_settings DROP COLUMN paused; ALTER TABLE custom_acp_harnesses DROP COLUMN paused;`;
 /** What a rewind to before schema 89 takes away: its table and index, and what came after (90). */
@@ -4946,5 +4949,37 @@ describe('Store schedules', () => {
     const again = new SettingsStore(reopen());
     expect(again.bin('claude')).toBe('/custom/claude');
     expect(again.isProviderPaused('claude')).toBe(true);
+  });
+
+  it('migrates schema 91 to 92 and persists Ask-the-Project threads with strict task isolation across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g92', name: 'Ask92' });
+    store.setTaskGroup('g92', true, 'Ship v2');
+
+    db.exec(`${UNDO_SCHEMA_92} PRAGMA user_version = 91;`);
+    expect(db.prepare("SELECT 1 FROM pragma_table_info('task_messages') WHERE name = 'to_lead'").get()).toBeUndefined();
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_threads'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(92);
+    expect(reopened.prepare("SELECT 1 FROM pragma_table_info('task_messages') WHERE name = 'to_lead'").get()).toBeDefined();
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_threads'").get()).toBeDefined();
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_messages'").get()).toBeDefined();
+
+    const migrated = new Store(reopened);
+    const created = migrated.createProjectAsk('g92', { question: 'Status?', leadProvider: 'claude', leadName: 'Claude Code' });
+    migrated.finishProjectAskMessage('g92', created.thread.id, created.agentMessageId, {
+      status: 'done',
+      text: 'All on track.',
+    });
+
+    const again = new Store(reopen());
+    const loaded = again.projectAskThread('g92', created.thread.id);
+    expect(loaded?.messages).toHaveLength(2);
+    expect(loaded?.messages[1]?.text).toBe('All on track.');
+    const msgs = again.taskMessages('g92', 'all');
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]?.toLead).toBe(true);
+    expect(msgs[0]?.ask?.status).toBe('done');
   });
 });

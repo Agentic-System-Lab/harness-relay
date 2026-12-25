@@ -1,4 +1,4 @@
-import { devices, type Page } from '@playwright/test';
+import { devices } from '@playwright/test';
 import type { Conversation, ConversationGroup, TaskBoard } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { TURN_MS } from '../support/app';
@@ -56,8 +56,8 @@ async function createCompletedProject(
   return { groupId: group.id, ids };
 }
 
-test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
-  test('defaults to Ask the project on a completed project, answers read-only without waking tasks, warns on idle All tasks, and routes on explicit click', async ({
+test.describe('Ask the Project (persisted background lead Q&A & right-hand side panel)', () => {
+  test('defaults to Ask the project, logs You → Lead member in Project messages with sender/recipient filters, opens right-hand side panel, supports side follow-ups, and routes on explicit click', async ({
     page,
     relay,
   }) => {
@@ -85,8 +85,41 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
     await composer.getByRole('textbox').fill('What was delivered for auth? e2e:askbadroute');
     await composer.getByRole('button', { name: 'Ask', exact: true }).click();
 
-    const panel = page.locator('.project-ask-panel');
-    await expect(panel).toBeVisible({ timeout: TURN_MS });
+    // Sent question appears directly in Project messages as "You → Lead member" with a link to view the answer.
+    const askRow = page.locator('.task-message').filter({ hasText: 'What was delivered for auth?' });
+    await expect(askRow).toBeVisible({ timeout: TURN_MS });
+    await expect(askRow.locator('.task-message-from')).toContainText('You');
+    await expect(askRow.locator('.task-message-to')).toContainText('Lead member');
+
+    const viewLink = askRow.getByRole('button', { name: /View lead member answer/ });
+    await expect(viewLink).toBeVisible({ timeout: TURN_MS });
+
+    // Verify strictly read-only isolation: task_messages holds the You → Lead member row,
+    // zero tasks have waiting messages, zero tasks were woken, and project stays 100% complete.
+    const boardAfterAsk = await relay.api<TaskBoard>(`/api/groups/${groupId}/task`);
+    expect(boardAfterAsk.messages).toHaveLength(1);
+    expect(boardAfterAsk.messages[0]!.toLead).toBe(true);
+    expect(boardAfterAsk.waiting).toEqual({});
+    expect(boardAfterAsk.pendingForUser).toEqual([]);
+    await expect(page.getByRole('region', { name: 'Project progress' })).toContainText('100%');
+
+    // Sender ("You") and Recipient ("Lead member") filters find the Ask message accurately (and "All tasks" does not).
+    const senderFilter = page.getByRole('combobox', { name: 'Sender', exact: true });
+    const recipientFilter = page.getByRole('combobox', { name: 'Recipient', exact: true });
+    await recipientFilter.selectOption({ label: 'All tasks' });
+    await expect(page.locator('.task-message-result')).toHaveCount(0);
+    await senderFilter.selectOption({ label: 'You' });
+    await recipientFilter.selectOption({ label: 'Lead member' });
+    await expect(page.locator('.task-message-result')).toHaveCount(1);
+    await expect(page.locator('.task-message-result').first()).toContainText('Lead member');
+    await senderFilter.selectOption('');
+    await recipientFilter.selectOption('');
+
+    // Click the link in Project messages -> right-hand side panel (reusing .side-follow-up-panel) slides out.
+    await viewLink.click();
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel).toHaveClass(/side-follow-up-panel/);
     await expect(panel).toContainText('Overview for “Launch v2”');
     await expect(panel).toContainText('Read-only');
 
@@ -96,17 +129,17 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
     await expect(routes.first()).toContainText('Auth API');
     await expect(routes.first()).not.toContainText('Ghost task');
 
-    // Verify strictly read-only: zero task_messages added, zero tasks woken, project stays 100% complete.
-    const boardAfterAsk = await relay.api<TaskBoard>(`/api/groups/${groupId}/task`);
-    expect(boardAfterAsk.messages).toHaveLength(0);
-    expect(boardAfterAsk.waiting).toEqual({});
-    await expect(page.getByRole('region', { name: 'Project progress' })).toContainText('100%');
+    // Ask a follow-up inside the right-hand side panel composer: passes prior Q&A history without duplicating Project messages.
+    const sideInput = panel.getByRole('textbox');
+    await sideInput.fill('Can you double check the cards? e2e:asknoroute');
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(2, { timeout: TURN_MS });
+    await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('built on 1 prior Q&A turn(s)', { timeout: TURN_MS });
+    await expect(askRow).toContainText('2 turns');
 
-    // Ask a follow-up question: verify history is passed (built on 1 prior Q&A turn).
-    await composer.getByRole('textbox').fill('Can you double check the cards? e2e:asknoroute');
-    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
-    await expect(panel.locator('.project-ask-entry')).toHaveCount(2, { timeout: TURN_MS });
-    await expect(panel.locator('.project-ask-entry').nth(1)).toContainText('built on 1 prior Q&A turn(s)');
+    // Click "Show in project messages" highlights the originating message row.
+    await panel.getByRole('button', { name: 'Show in project messages' }).click();
+    await expect(askRow).toHaveClass(/selected/);
 
     // Click explicit one-click route to Auth API: sends a named project message and wakes the idle task.
     const routeBtn = routes.first().getByRole('button', { name: 'Send to “Auth API”' });
@@ -126,7 +159,44 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
       .toBe(true);
   });
 
-  test('supports Stop cancellation while asking and recovers cleanly from lead errors', async ({ page, relay }) => {
+  test('continues answering in background after leaving the project page, and persists answers when returning', async ({ page, relay }) => {
+    const { groupId } = await createCompletedProject(relay, {
+      tasks: [{ title: 'Auth API', purpose: 'Implement OAuth login' }],
+    });
+    await page.goto(`${relay.base}/#/task/${groupId}`);
+
+    const composer = page.locator('.task-composer');
+    await expect(composer.getByRole('combobox')).toHaveValue('__lead__');
+    await composer.getByRole('textbox').fill('Background summary e2e:slowask=2 e2e:asknoroute');
+    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
+
+    // Message appears immediately in Project messages with answering status.
+    const askRow = page.locator('.task-message').filter({ hasText: 'Background summary' });
+    await expect(askRow).toBeVisible();
+    await expect(askRow).toContainText('Answering');
+
+    // Leave the project page immediately while the lead member is still answering!
+    await page.goto(`${relay.base}/#/`);
+    await expect(page.locator('.project-ask-side-panel')).toHaveCount(0);
+
+    // Wait for background run to finish while away, then return to the project page.
+    await expect
+      .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${groupId}/task`)).messages[0]?.ask?.status, {
+        timeout: TURN_MS,
+      })
+      .toBe('done');
+
+    await page.goto(`${relay.base}/#/task/${groupId}`);
+    const returnedRow = page.locator('.task-message').filter({ hasText: 'Background summary' });
+    await expect(returnedRow).toBeVisible();
+    await returnedRow.getByRole('button', { name: /View lead member answer/ }).click();
+
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText('Overview for “Launch v2”');
+  });
+
+  test('supports Stop cancellation inside the side panel and recovers from lead errors', async ({ page, relay }) => {
     const { groupId } = await createCompletedProject(relay, {
       tasks: [{ title: 'Auth API', purpose: 'Implement OAuth login' }],
     });
@@ -135,24 +205,38 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
     const composer = page.locator('.task-composer');
     await expect(composer.getByRole('combobox')).toHaveValue('__lead__');
 
-    // Start a slow ask and cancel it via Stop.
+    // Start a slow ask, open its progress in the right-hand side panel, and cancel via Stop.
     await composer.getByRole('textbox').fill('Explain everything e2e:slowask=10');
     await composer.getByRole('button', { name: 'Ask', exact: true }).click();
-    const panel = page.locator('.project-ask-panel');
-    await expect(panel.getByRole('button', { name: 'Stop' })).toBeVisible();
-    await panel.getByRole('button', { name: 'Stop' }).click();
+    const slowRow = page.locator('.task-message').filter({ hasText: 'Explain everything' });
+    await expect(slowRow).toBeVisible();
+    await slowRow.getByRole('button', { name: /View answer progress/ }).click();
+
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    const stopBtn = panel.getByRole('button', { name: 'Stop', exact: true });
+    await expect(stopBtn).toBeVisible();
+    await stopBtn.click();
+    await expect(panel).toContainText('Stopped');
+    await expect(slowRow).toContainText('Stopped');
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(panel).toHaveCount(0);
 
-    // Failed ask shows alert, restores the question text so nothing is lost, and offers Clear to dismiss the error-only panel.
+    // Failed ask persists error status on the message row and displays the error in the side panel where user can ask again.
     await composer.getByRole('textbox').fill('Broken request e2e:askfail');
     await composer.getByRole('button', { name: 'Ask', exact: true }).click();
-    await expect(panel.locator('.project-ask-error')).toBeVisible({ timeout: TURN_MS });
-    await expect(composer.getByRole('textbox')).toHaveValue('Broken request e2e:askfail');
-    await panel.getByRole('button', { name: 'Clear', exact: true }).click();
-    await expect(panel).toHaveCount(0);
+    const failedRow = page.locator('.task-message').filter({ hasText: 'Broken request' });
+    await expect(failedRow).toContainText('Failed', { timeout: TURN_MS });
+    await failedRow.getByRole('button', { name: /View lead member answer/ }).click();
+    await expect(panel.locator('.msg-error')).toBeVisible();
+
+    // User can follow up inside the same side panel to recover cleanly.
+    await panel.getByRole('textbox').fill('Retry cleanly e2e:asknoroute');
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('Overview for “Launch v2”', { timeout: TURN_MS });
   });
 
-  test('defaults to All tasks while a task is running, locks draft target while typing, clears Q&A history, and isolates answers across projects', async ({
+  test('defaults to Ask the project even while a task is running, and closes the side panel when switching projects', async ({
     page,
     relay,
   }) => {
@@ -165,7 +249,7 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
       tasks: [{ title: 'Beta Task', purpose: 'Own Beta work' }],
     });
 
-    // Start a slow turn on Alpha Task so Project Alpha has an active task.
+    // Start a slow turn on Alpha Task so Project Alpha has an active running task.
     await relay.api(`/api/conversations/${projectA.ids['Alpha Task']!}/messages`, {
       body: { text: 'Working slowly e2e:slow=4' },
     });
@@ -173,43 +257,21 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
     const composer = page.locator('.task-composer');
     const select = composer.getByRole('combobox');
 
-    // While a task is running, composer defaults to "All tasks" with NO idle-broadcast warning.
-    await expect(select).toHaveValue('');
+    // Even while a task is running, composer defaults to "Ask the project (Lead member)"!
+    await expect(select).toHaveValue('__lead__');
     await expect(composer.locator('.task-composer-hint.warn')).toHaveCount(0);
 
-    // Begin typing while active: once text is typed, the recipient locks to "All tasks" even after the task finishes!
-    await composer.getByRole('textbox').fill('Draft broadcast while running');
-    await expect
-      .poll(
-        async () =>
-          (await relay.api<Conversation>(`/api/conversations/${projectA.ids['Alpha Task']!}`)).messages.filter(
-            (m) => m.author.kind === 'agent' && m.status === 'done',
-          ).length,
-        { timeout: TURN_MS },
-      )
-      .toBeGreaterThanOrEqual(2);
-    // Still locked to "All tasks" (did NOT silently flip to __lead__ under the user's draft).
-    await expect(select).toHaveValue('');
-
-    // Switch to Ask the project, ask once, verify Clear removes answers and resets follow-up history to 0.
-    await select.selectOption('__lead__');
-    await composer.getByRole('textbox').fill('First Alpha question e2e:asknoroute');
+    // Ask once and open the side panel, then switch to Project Beta: side panel closes cleanly.
+    await composer.getByRole('textbox').fill('Alpha active question e2e:asknoroute');
     await composer.getByRole('button', { name: 'Ask', exact: true }).click();
-    const panel = page.locator('.project-ask-panel');
-    await expect(panel.locator('.project-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
-    await panel.getByRole('button', { name: 'Clear', exact: true }).click();
-    await expect(panel).toHaveCount(0);
+    const alphaRow = page.locator('.task-message').filter({ hasText: 'Alpha active question' });
+    await expect(alphaRow.getByRole('button', { name: /View lead member answer/ })).toBeVisible({ timeout: TURN_MS });
+    await alphaRow.getByRole('button', { name: /View lead member answer/ }).click();
+    await expect(page.locator('.project-ask-side-panel')).toBeVisible();
 
-    // Subsequent ask after Clear starts fresh (no "prior Q&A turn" line).
-    await composer.getByRole('textbox').fill('Fresh Alpha question e2e:asknoroute');
-    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
-    await expect(panel.locator('.project-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
-    await expect(panel.locator('.project-ask-entry').first()).not.toContainText('prior Q&A');
-
-    // Switching to Project Beta clears Project Alpha's Q&A panel so answers never leak across projects.
     await page.goto(`${relay.base}/#/task/${projectB.groupId}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Project Beta' })).toBeVisible();
-    await expect(page.locator('.project-ask-panel')).toHaveCount(0);
+    await expect(page.locator('.project-ask-side-panel')).toHaveCount(0);
     await expect(page.locator('.task-composer').getByRole('combobox')).toHaveValue('__lead__');
   });
 
@@ -226,9 +288,9 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
       ],
     });
 
-    for (const [lang, question] of [
-      ['zh-TW', '這次改版完成了哪些項目？'],
-      ['en', 'What was completed in this release?'],
+    for (const [lang, question, viewLabel] of [
+      ['zh-TW', '這次改版完成了哪些項目？', '查看首席成員回答'],
+      ['en', 'What was completed in this release?', 'View lead member answer'],
     ] as const) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(`${relay.base}/#/task/${groupId}`);
@@ -238,7 +300,9 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
       await expect(composer.getByRole('combobox')).toHaveValue('__lead__');
       await composer.getByRole('textbox').fill(question);
       await composer.getByRole('button', { name: lang === 'zh-TW' ? '詢問' : 'Ask', exact: true }).click();
-      await expect(page.locator('.project-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
+      const row = page.locator('.task-message').filter({ hasText: question });
+      const link = row.getByRole('button', { name: new RegExp(viewLabel) });
+      await expect(link).toBeVisible({ timeout: TURN_MS });
 
       for (const vp of [
         { width: 1280, height: 800 },
@@ -247,9 +311,28 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
         { width: 320, height: 568 },
       ]) {
         await page.setViewportSize(vp);
-        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-        expect(overflow, `${lang} at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+        const overflowClosed = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflowClosed, `${lang} closed at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
       }
+
+      // Open the right-hand side panel and verify zero horizontal overflow across all widths too.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await link.click();
+      const panel = page.locator('.project-ask-side-panel');
+      await expect(panel).toBeVisible();
+      await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(1, { timeout: TURN_MS });
+
+      for (const vp of [
+        { width: 1280, height: 800 },
+        { width: 768, height: 1024 },
+        { width: 390, height: 844 },
+        { width: 320, height: 568 },
+      ]) {
+        await page.setViewportSize(vp);
+        const overflowOpen = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflowOpen, `${lang} open panel at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+      }
+      await panel.getByRole('button', { name: lang === 'zh-TW' ? '關閉' : 'Close', exact: true }).click();
     }
   });
 });
@@ -258,7 +341,10 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
   const { defaultBrowserType: _unused, ...pixel7 } = devices['Pixel 7'];
   test.use(pixel7);
 
-  test('keeps select and route buttons at >= 44px touch height with zero horizontal overflow', async ({ page, relay }) => {
+  test('keeps select, message link, and side panel controls at >= 44px touch height with zero horizontal overflow', async ({
+    page,
+    relay,
+  }) => {
     const { groupId } = await createCompletedProject(relay);
     await page.goto(`${relay.base}/#/task/${groupId}`);
 
@@ -272,7 +358,16 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     expect(submitBox?.height ?? 0).toBeGreaterThanOrEqual(44);
     await submitBtn.click();
 
-    const routeItem = page.locator('.project-ask-route-item').first();
+    const askLink = page.locator('.task-message-ask-link').first();
+    await expect(askLink).toBeVisible({ timeout: TURN_MS });
+    await expect(askLink).toContainText('View lead member answer', { timeout: TURN_MS });
+    const askLinkBox = await askLink.boundingBox();
+    expect(askLinkBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await askLink.click();
+
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    const routeItem = panel.locator('.project-ask-route-item').first();
     const routeBtn = routeItem.getByRole('button');
     const routeLink = routeItem.locator('.project-ask-route-head .task-inline-link');
     await expect(routeBtn).toBeVisible({ timeout: TURN_MS });

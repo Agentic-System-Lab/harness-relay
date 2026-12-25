@@ -105,6 +105,7 @@ export function projectAskContext(
   excerpts?: Readonly<Record<string, readonly ThreadExcerptMessage[]>>,
   brief?: string,
   knownSecretValues: readonly string[] = [],
+  excludeMessageId?: string,
 ) {
   const shownThreads = board.threads.slice(-ASK_THREADS_LIMIT);
   const titleOf = new Map(board.threads.map((th) => [th.id, cut(cleanText(th.title, knownSecretValues), CHAT_TITLE_CHARS)]));
@@ -140,12 +141,21 @@ export function projectAskContext(
       ...(card.notes ? { notes: cleanText(card.notes, knownSecretValues) } : {}),
       ...(card.evidence ? { evidence: card.evidence.kind } : {}),
     })),
-    messages: board.messages.slice(-ASK_MESSAGES_LIMIT).map((msg) => ({
-      from: msg.from ? `${titleOf.get(msg.from.threadId) ?? cleanText(msg.from.title, knownSecretValues)} (@${msg.from.name})` : 'user',
-      to: msg.toUser ? 'user' : msg.to ? (titleOf.get(msg.to.threadId) ?? cleanText(msg.to.title, knownSecretValues)) : 'all',
-      text: cleanText(msg.text, knownSecretValues),
-      ...(msg.held ? { held: true } : {}),
-    })),
+    messages: board.messages
+      .filter((msg) => !excludeMessageId || msg.id !== excludeMessageId)
+      .slice(-ASK_MESSAGES_LIMIT)
+      .map((msg) => ({
+        from: msg.from ? `${titleOf.get(msg.from.threadId) ?? cleanText(msg.from.title, knownSecretValues)} (@${msg.from.name})` : 'user',
+        to: msg.toLead
+          ? 'lead'
+          : msg.toUser
+            ? 'user'
+            : msg.to
+              ? (titleOf.get(msg.to.threadId) ?? cleanText(msg.to.title, knownSecretValues))
+              : 'all',
+        text: cleanText(msg.text, knownSecretValues),
+        ...(msg.held ? { held: true } : {}),
+      })),
   };
 }
 

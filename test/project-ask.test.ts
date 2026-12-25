@@ -8,8 +8,18 @@ import {
   composerSubmitWakesTask,
   defaultProjectMessageTarget,
   messageTargetKind,
+  projectAskCanSend,
+  projectAskCommitAllowed,
+  taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
-import { NATIVE_OFF_SUPPORT, PROJECT_ASK_LIMITS, PROJECT_ASK_TARGET, type ProjectAskReply, type TaskBoard } from '../src/shared/types';
+import {
+  NATIVE_OFF_SUPPORT,
+  PROJECT_ASK_LIMITS,
+  PROJECT_ASK_TARGET,
+  type ProjectAskStartResponse,
+  type ProjectAskThread,
+  type TaskBoard,
+} from '../src/shared/types';
 import {
   PROJECT_ASK_BRIEFING,
   PROJECT_FILES_ASK_BRIEFING,
@@ -29,9 +39,16 @@ describe('Ask the Project — pure logic & server validation', () => {
     expect(messageTargetKind('conv-1')).toBe('named-task');
 
     expect(defaultProjectMessageTarget(true, false)).toBe('ask-lead');
-    expect(defaultProjectMessageTarget(true, true)).toBe('all-tasks');
-    expect(defaultProjectMessageTarget(false, false)).toBe('all-tasks');
-    expect(defaultProjectMessageTarget(false, true)).toBe('all-tasks');
+    expect(defaultProjectMessageTarget(true, true)).toBe('ask-lead');
+    expect(defaultProjectMessageTarget(false, false)).toBe('ask-lead');
+    expect(defaultProjectMessageTarget(false, true)).toBe('ask-lead');
+
+    expect(taskMessageVisibleToThread(false, true, false, false, true, true)).toBe(false);
+    expect(taskMessageVisibleToThread(false, false, false, false, false, true)).toBe(true);
+    expect(projectAskCommitAllowed(true, true, true, true)).toBe(true);
+    expect(projectAskCommitAllowed(false, true, true, true)).toBe(false);
+    expect(projectAskCanSend(true, true, false, false, false)).toBe(true);
+    expect(projectAskCanSend(true, true, true, false, false)).toBe(false);
 
     expect(composerShowsIdleBroadcastHint('all-tasks', false)).toBe(true);
     expect(composerShowsIdleBroadcastHint('all-tasks', true)).toBe(false);
@@ -237,10 +254,9 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     return { disc, backend };
   }
 
-  it('answers read-only via POST /api/groups/:id/task/ask with strict isolation, zero wakes, zero messages, and intact 100% completion', async () => {
+  it('persists a You → Lead member row in Project messages, answers read-only in background without waking tasks, supports side follow-ups and history, and preserves 100% completion', async () => {
     const app = makeApp();
     const { disc, backend } = setupCompletedProject();
-    const beforeMessages = store.taskMessages('p1', 'all');
     const beforeBackendMsgs = store.get(backend.id)!.messages.length;
     const beforeBoard = orchestrator.taskBoard('p1')!;
     expect(beforeBoard.threads.find((t) => t.id === backend.id)?.finished).toBe(true);
@@ -259,14 +275,29 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
       headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
       body: JSON.stringify({
         question: 'Where was OAuth login implemented?',
-        history: [{ question: 'Is v2 done?', answer: 'Yes, all cards are done.' }],
       }),
     });
     expect(res.status, await res.clone().text()).toBe(200);
-    const body = (await res.json()) as ProjectAskReply;
-    expect(body.question).toBe('Where was OAuth login implemented?');
-    expect(body.answer).toContain('Backend API');
-    expect(body.suggestedTasks).toEqual([
+    const started = (await res.json()) as ProjectAskStartResponse;
+    expect(started.message).toBeDefined();
+    expect(started.message!.toLead).toBe(true);
+    expect(started.message!.askId).toBe(started.thread.id);
+    expect(started.message!.text).toBe('Where was OAuth login implemented?');
+    expect(started.thread.messages).toHaveLength(2);
+    expect(started.thread.messages[1]!.status).toBe('streaming');
+
+    await orchestrator.projectAsksSettled();
+
+    // Fetch persisted thread via GET /api/groups/:id/task/asks/:askId.
+    const fetchedRes = await app.request(`/api/groups/p1/task/asks/${started.thread.id}`, {
+      method: 'GET',
+      headers: { ...HOST, 'x-relay-lang': 'en' },
+    });
+    expect(fetchedRes.status).toBe(200);
+    const thread = (await fetchedRes.json()) as ProjectAskThread;
+    expect(thread.messages[1]!.status).toBe('done');
+    expect(thread.messages[1]!.text).toContain('Backend API');
+    expect(thread.messages[1]!.suggestedTasks).toEqual([
       {
         threadId: backend.id,
         title: 'Backend API',
@@ -283,15 +314,43 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     expect(calls[0]!.nativeOn ?? []).toEqual([]);
     expect(calls[0]!.toolless).toBe(true);
     expect(calls[0]!.systemPrompt).toBe(PROJECT_ASK_BRIEFING);
-    expect(calls[0]!.prompt).toContain('<previous_qa>');
 
-    // Zero task wakes, zero task_messages added, project stays 100% finished.
-    expect(store.taskMessages('p1', 'all')).toEqual(beforeMessages);
+    // Zero task wakes, zero task visibility (`taskMessagesFor` / `waiting` exclude `toLead`), project stays 100% finished.
+    const boardMessages = store.taskMessages('p1', 'all');
+    expect(boardMessages).toHaveLength(1);
+    expect(boardMessages[0]!.toLead).toBe(true);
+    expect(boardMessages[0]!.ask).toMatchObject({ threadId: started.thread.id, status: 'done', turns: 1 });
+    expect(store.taskMessagesFor('p1', backend.id, 0, 50).total).toBe(0);
     expect(store.get(backend.id)!.messages.length).toBe(beforeBackendMsgs);
     expect(orchestrator.isRunning(backend.id)).toBe(false);
     const afterBoard: TaskBoard = orchestrator.taskBoard('p1')!;
     expect(afterBoard.threads.find((t) => t.id === backend.id)?.finished).toBe(true);
     expect(afterBoard.waiting).toEqual({});
+    expect(afterBoard.pendingForUser).toEqual([]);
+
+    // Follow-up question inside the same Ask thread passes prior Q&A history and does NOT add a second task_messages row.
+    fake.draftReply = JSON.stringify({
+      answer: 'Callbacks return 401 on invalid state.',
+      suggestedTasks: [],
+    });
+    const followRes = await app.request('/api/groups/p1/task/ask', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: JSON.stringify({
+        question: 'What error codes are returned?',
+        threadId: started.thread.id,
+      }),
+    });
+    expect(followRes.status).toBe(200);
+    const followStarted = (await followRes.json()) as ProjectAskStartResponse;
+    expect(followStarted.message).toBeUndefined();
+    await orchestrator.projectAsksSettled();
+
+    expect(calls.length).toBe(2);
+    expect(calls[1]!.prompt).toContain('<previous_qa>');
+    expect(calls[1]!.prompt).toContain('Where was OAuth login implemented?');
+    expect(store.taskMessages('p1', 'all')).toHaveLength(1);
+    expect(store.taskMessages('p1', 'all')[0]!.ask?.turns).toBe(2);
   });
 
   it('uses PROJECT_FILES_ASK_BRIEFING, protects .env in project folder, and redacts folder secrets from context and output', async () => {
@@ -314,8 +373,12 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
       body: JSON.stringify({ question: 'What is in the project folder?' }),
     });
     expect(res.status, await res.clone().text()).toBe(200);
-    const body = (await res.json()) as ProjectAskReply;
-    expect(body.answer).not.toContain(envSecret);
+    const started = (await res.json()) as ProjectAskStartResponse;
+    await orchestrator.projectAsksSettled();
+
+    const thread = orchestrator.projectAskThread('p1', started.thread.id);
+    expect(thread.messages[1]!.status).toBe('done');
+    expect(thread.messages[1]!.text).not.toContain(envSecret);
     expect(calls.length).toBe(1);
     expect(calls[0]!.systemPrompt).toBe(PROJECT_FILES_ASK_BRIEFING);
     expect(calls[0]!.nativeOff).toEqual(NATIVE_OFF_SUPPORT.claude);
@@ -325,7 +388,7 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     }
   });
 
-  it('returns 404 for unknown group, 409 for plain group, 400 for empty/overlong question, and 503 for invalid lead JSON', async () => {
+  it('validates endpoints: 404/409/400 errors, rejects toLead on /task/messages, persists lead JSON errors, and supports Stop and restart recovery', async () => {
     const app = makeApp();
     store.createGroup({ id: 'plain', name: 'Plain' });
     setupCompletedProject();
@@ -358,16 +421,35 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     });
     expect(tooLong.status).toBe(400);
 
+    const forgedToLead = await app.request('/api/groups/p1/task/messages', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: JSON.stringify({ text: 'Forged', toLead: true }),
+    });
+    expect(forgedToLead.status).toBe(400);
+
+    const badThread = await app.request('/api/groups/p1/task/asks/nonexistent', {
+      method: 'GET',
+      headers: { ...HOST, 'x-relay-lang': 'en' },
+    });
+    expect(badThread.status).toBe(404);
+
+    // Invalid lead JSON persists an error state on the agent message rather than losing the question.
     fake.draftReply = 'Not JSON at all';
-    const invalidJson = await app.request('/api/groups/p1/task/ask', {
+    const invalidRes = await app.request('/api/groups/p1/task/ask', {
       method: 'POST',
       headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
       body: JSON.stringify({ question: 'Trigger invalid JSON' }),
     });
-    expect(invalidJson.status).toBe(503);
+    expect(invalidRes.status).toBe(200);
+    const invalidStarted = (await invalidRes.json()) as ProjectAskStartResponse;
+    await orchestrator.projectAsksSettled();
+    const errored = orchestrator.projectAskThread('p1', invalidStarted.thread.id);
+    expect(errored.messages[1]!.status).toBe('error');
+    expect(errored.messages[1]!.error).toBeTruthy();
   });
 
-  it('refuses with 409 when the lead provider is paused and cancels cleanly on abort', async () => {
+  it('refuses with 409 when lead is paused, blocks concurrent follow-ups while streaming, stops cleanly, and recovers interrupted runs on startup', async () => {
     const app = makeApp();
     setupCompletedProject();
     settings.update('claude', { paused: true });
@@ -377,18 +459,52 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
       body: JSON.stringify({ question: 'Who built OAuth?' }),
     });
     expect(paused.status).toBe(409);
+    expect(store.taskMessages('p1', 'all')).toEqual([]);
     settings.update('claude', { paused: false });
 
-    // Abort an in-flight ask request cleanly.
+    // Start an in-flight ask, verify concurrent follow-up on same thread returns 409, then Stop via HTTP endpoint.
     let release!: () => void;
     fake.draftGate = new Promise<void>((r) => {
       release = r;
     });
-    const controller = new AbortController();
-    const pending = orchestrator.askProject('p1', 'Wait for abort', [], controller.signal);
-    controller.abort();
+    const startRes = await app.request('/api/groups/p1/task/ask', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: JSON.stringify({ question: 'Wait for stop' }),
+    });
+    expect(startRes.status).toBe(200);
+    const started = (await startRes.json()) as ProjectAskStartResponse;
+
+    const busyRes = await app.request('/api/groups/p1/task/ask', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: JSON.stringify({ question: 'Too fast follow-up', threadId: started.thread.id }),
+    });
+    expect(busyRes.status).toBe(409);
+
+    const stopRes = await app.request(`/api/groups/p1/task/asks/${started.thread.id}/stop`, {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: '{}',
+    });
+    expect(stopRes.status).toBe(200);
+    const stoppedThread = (await stopRes.json()) as ProjectAskThread;
+    expect(stoppedThread.messages[1]!.status).toBe('aborted');
     release();
-    await expect(pending).rejects.toMatchObject({ status: 409 });
-    expect(store.taskMessages('p1', 'all')).toEqual([]);
+    await orchestrator.projectAsksSettled();
+    // Stale completion after stop must NEVER overwrite 'aborted'.
+    expect(orchestrator.projectAskThread('p1', started.thread.id).messages[1]!.status).toBe('aborted');
+
+    // Simulate a server restart leaving a streaming ask message in SQLite: recoverTaskPlans() marks it error.
+    const orphan = store.createProjectAsk('p1', { question: 'Before crash', leadProvider: 'claude', leadName: 'Claude Code' });
+    expect(store.projectAskThread('p1', orphan.thread.id)!.messages[1]!.status).toBe('streaming');
+    store.recoverTaskPlans();
+    const recovered = store.projectAskThread('p1', orphan.thread.id)!;
+    expect(recovered.messages[1]!.status).toBe('error');
+    expect(recovered.messages[1]!.error).toBeTruthy();
+
+    // Turning the project back into a plain group cleans up its ask threads and messages.
+    store.setTaskGroup('p1', false);
+    expect(store.projectAskThread('p1', orphan.thread.id)).toBeUndefined();
   });
 });

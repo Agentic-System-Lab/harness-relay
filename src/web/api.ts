@@ -59,8 +59,8 @@ import type {
   CheckOutcome,
   Permission,
   PermissionLevel,
-  ProjectAskHistoryEntry,
-  ProjectAskReply,
+  ProjectAskStartResponse,
+  ProjectAskThread,
   ProjectBriefSynthesis,
   ProjectStart,
   TaskReview,
@@ -728,13 +728,15 @@ export const api = {
     request<TaskMessage[]>('GET', `/api/groups/${encodeURIComponent(id)}/task/messages`, undefined, signal),
   sendTaskMessage: (id: string, text: string, to?: string) =>
     request<TaskMessage>('POST', `/api/groups/${encodeURIComponent(id)}/task/messages`, { text, to }),
-  askProject: (id: string, question: string, history?: ProjectAskHistoryEntry[], signal?: AbortSignal) =>
-    request<ProjectAskReply>(
-      'POST',
-      `/api/groups/${encodeURIComponent(id)}/task/ask`,
-      { question, ...(history?.length ? { history } : {}) },
-      signal,
-    ),
+  askProject: (id: string, question: string, threadId?: string) =>
+    request<ProjectAskStartResponse>('POST', `/api/groups/${encodeURIComponent(id)}/task/ask`, {
+      question,
+      ...(threadId ? { threadId } : {}),
+    }),
+  projectAskThread: (id: string, askId: string, signal?: AbortSignal) =>
+    request<ProjectAskThread>('GET', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`, undefined, signal),
+  stopProjectAsk: (id: string, askId: string) =>
+    request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
       handled: true,

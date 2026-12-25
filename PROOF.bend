@@ -8712,25 +8712,18 @@ def Laws.proxy_route_neither_target_never_eligible(ready):
 
 # --- Ask the Project (read-only lead Q&A & task routing) --------------------
 
-def Laws.idle_project_composer_defaults_to_ask_lead():
+def Laws.project_composer_always_defaults_to_ask_lead(has_tasks, any_active):
   {==}
 
-def Laws.active_project_composer_defaults_to_all_tasks(has_tasks):
-  match has_tasks:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
-
-def Laws.no_tasks_composer_defaults_to_all_tasks(any_active):
+def Laws.default_target_never_triggers_idle_broadcast_hint(has_tasks, any_active):
   match any_active:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.default_target_never_triggers_idle_broadcast_hint(any_active):
-  match any_active:
+def Laws.default_target_never_wakes_task(has_tasks, any_active, recipient_exists):
+  match recipient_exists:
     case True{}:
       {==}
     case False{}:
@@ -8822,3 +8815,79 @@ def Laws.ask_route_discovery_never_wakes_task(user_confirmed, exists):
 
 def Laws.ask_route_confirmed_execution_task_wakes():
   {==}
+
+def Laws.lead_project_message_never_visible_to_tasks(to_user, held, is_self, is_broadcast, targets_thread):
+  match to_user:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.user_project_message_never_visible_to_tasks(to_lead, held, is_self, is_broadcast, targets_thread):
+  {==}
+
+def Laws.held_project_message_never_visible_to_tasks(to_user, to_lead, is_self, is_broadcast, targets_thread):
+  match to_user to_lead:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_ask_stale_run_never_commits(not_closing, is_project, streaming):
+  {==}
+
+def Laws.project_ask_closing_never_commits(current, is_project, streaming):
+  match current:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_demoted_group_never_commits(current, not_closing, streaming):
+  match current not_closing:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_ask_resolved_msg_never_commits(current, not_closing, is_project):
+  match current not_closing is_project:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_ask_streaming_blocks_followup(exists, same_project, paused, closing):
+  match exists same_project:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_ask_paused_lead_blocks_followup(exists, same_project, streaming, closing):
+  match exists same_project streaming:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_ask_cross_project_blocks_followup(exists, streaming, paused, closing):
+  match exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}

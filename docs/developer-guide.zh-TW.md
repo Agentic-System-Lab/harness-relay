@@ -40,7 +40,7 @@ src/
   shared/family.ts         一串分支對話：每個對話的上一層與頂端，頂端刪除後也一樣（伺服器與介面共用）
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   shared/projectProgress.ts 階層式專案進度模型（以執行任務為主骨架、未完成任務的卡片採有界子進度，嚴格避免假 100%，對應 `bend/projects.bend`）
-  shared/projectAsk.ts     「詢問整個專案」純邏輯不變量：全閒置／已完成專案的預設收件人、閒置廣播提醒與唯讀任務推薦條件（對應 `bend/projects.bend`）
+  shared/projectAsk.ts     「詢問整個專案」純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛及唯讀任務推薦條件（對應 `bend/projects.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
   shared/authAlert.ts      登入失效主動提醒規則（伺服器，在 bend/budget_auth.bend 中證明）：依（provider, account）冷卻去重（`AuthAlertTracker`、`authAlertDecision`、`authStateAfterEvent`）
@@ -728,8 +728,10 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `DELETE /api/groups/:id/task/cards/:cardId` | 刪除卡片；看板上沒有這張卡片時回 404 |
 | `GET /api/groups/:id/task/messages` | 依時間先後傳回這個專案保留的所有 `TaskMessage[]`（最近 500 則一般或已處理訊息，另含所有待使用者處理的訊息），供看板搜尋與查看前後文。一般看板只載入最新的 100 則 |
 | `GET /api/groups/:id/task/attachments/:attachmentId` | 下載專案目標的附件。資料夾以 ZIP 提供 |
-| `POST /api/groups/:id/task/messages` | `{ text, to? }` → `TaskMessage`。最多 4000 字。`to` 指定對話，閒置時會開始一回合。省略 `to` 時由各任務在下一回合讀取。從看板傳給自己（`toUser: true`）回 400；成員使用 `<task-message to="user">` 將訊息交給使用者 |
-| `POST /api/groups/:id/task/ask` | `{ question, history? }` → `ProjectAskReply`。讓首席成員以嚴格唯讀模式（`dataOnly: true`）綜覽專案目標、規格、各任務摘要、看板卡片、近期訊息與專案資料夾後直接回答，絕不改動狀態或喚醒任何任務；需要進一步處理時最多回傳 3 個經伺服器驗證的非需求釐清執行任務建議（`suggestedTasks`），由使用者明確點擊後才送出指名訊息 |
+| `POST /api/groups/:id/task/messages` | `{ text, to? }` → `TaskMessage`。最多 4000 字。`to` 指定對話，閒置時會開始一回合。省略 `to` 時由各任務在下一回合讀取。從看板傳給自己（`toUser: true`）或偽造 `toLead: true` 皆回 400；成員使用 `<task-message to="user">` 將訊息交給使用者 |
+| `POST /api/groups/:id/task/ask` | `{ question, threadId? }` → `ProjectAskStartResponse`（`{ thread, message? }`）。在背景啟動首席成員嚴格唯讀問答（`dataOnly: true`），綜覽專案目標、規格、各任務摘要、看板卡片、近期訊息與專案資料夾，絕不喚醒任何任務；未指定 `threadId` 時同步在 `task_messages` 記錄一則對執行任務不可見的「你 → 首席成員」訊息（`to_lead = 1`），指定 `threadId` 時在同一串問答中接續追問 |
+| `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄、狀態、用量統計與最多 3 個經伺服器驗證的非需求釐清執行任務推薦），供右側回答面板顯示（不屬此專案時回 404） |
+| `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`，回傳更新後的 `ProjectAskThread` |
 | `PATCH /api/groups/:id/task/messages/:messageId` | `{ handled: true }` → `{ ok: true }`。將本專案一則傳給使用者的訊息標為已處理，重試保留原處理時間。找不到該訊息時回 404 |
 | `GET /api/groups/:id/files…` | 看板上的專案資料夾，讀法和對話的檔案一樣（`…/files`、`…/files/preview`、`…/files/raw`、`…/files/download`、`…/files/zip/check`、`…/files/zip`，`root=cwd`，專案資料夾是唯一的根）：只能讀（`writable: false`，`readOnly` 說明要從專案的對話修改檔案）；沒有資料夾的專案回 404，一般群組回 409 |
 | `POST /api/conversations/:id/task-review` | `{}` → `{ ok: true }`：使用者確認專案任務完成的結果（它的 `task-review` 交還）：說明改寫成已確認，保留給其他任務的訊息送出（指名的會讓那個任務開始），等它的任務開始。沒有這個對話回 404，沒在等審核或正在執行時回 409 |

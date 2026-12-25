@@ -369,16 +369,21 @@ export class LeadDrafts {
     history: readonly ProjectAskHistoryEntry[] = [],
     signal?: AbortSignal,
     knownSecretValues: readonly string[] = [],
+    opts: { askId?: string; excludeMessageId?: string } = {},
   ): Promise<ProjectAskReply> {
     const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
     const brief = board.brief ?? this.store.projectBriefText(board.groupId);
     const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
     const answer = await this.run({
-      key: `project-ask.${board.groupId}`,
+      key: opts.askId ? `project-ask.${board.groupId}.${opts.askId}` : `project-ask.${board.groupId}`,
       projectGroup: board.groupId,
       filesSystemPrompt: PROJECT_FILES_ASK_BRIEFING,
       dataOnly: true,
-      prompt: buildProjectAskPrompt(projectAskContext(snapshot, excerpts, brief, knownSecretValues), question, history),
+      prompt: buildProjectAskPrompt(
+        projectAskContext(snapshot, excerpts, brief, knownSecretValues, opts.excludeMessageId),
+        question,
+        history,
+      ),
       systemPrompt: PROJECT_ASK_BRIEFING,
       outputSchema: PROJECT_ASK_SCHEMA,
       signal,
