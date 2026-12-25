@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { TTS_MODES, TTS_OPENAI_VOICES, TTS_RATES, TTS_SPEECH_DEPTHS, type TtsLocalModelId, type TtsStatus } from '../../shared/types';
+import {
+  TTS_MODES,
+  TTS_OPENAI_VOICES,
+  TTS_RATES,
+  TTS_SPEECH_DEPTHS,
+  type TtsLocalBackendPref,
+  type TtsLocalModelId,
+  type TtsStatus,
+} from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { sectionId, settingsHref } from '../route';
@@ -28,7 +36,7 @@ function ttsPill(status: TtsStatus): TtsPill {
   if (status.mode === 'cloud') return status.cloud.ready ? 'ready' : 'needsConfig';
   if (status.local.job?.state === 'running') return 'installing';
   if (status.local.ready) return status.local.warmup?.state === 'warming' ? 'warming' : 'ready';
-  if (status.local.engine.installed) return 'needsModel';
+  if (status.local.activeBackend !== 'mlx-metal' && status.local.engine.installed) return 'needsModel';
   return 'off';
 }
 
@@ -55,7 +63,7 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
     if (!active || !status) return;
     if (status.mode !== 'local' || !status.local.ready || status.local.job?.state === 'running') return;
     if (status.local.warmup?.state !== 'idle') return;
-    const key = `${status.local.model}:${status.local.engine.path ?? ''}`;
+    const key = `${status.local.activeBackend}:${status.local.model}:${status.local.engine.path ?? ''}`;
     if (warmedAttemptRef.current === key) return;
     warmedAttemptRef.current = key;
     void api
@@ -91,7 +99,8 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
   const installing = job?.state === 'running';
   const chosenCloud = status.cloud.backends.find((b) => b.id === status.cloud.backend);
   const testing = snap.current?.sourceId === TEST_SOURCE_ID && snap.state !== 'idle';
-  const anyLocalDownloaded = status.local.engine.installed || status.local.models.some((m) => m.downloaded);
+  const anyLocalDownloaded =
+    status.local.engine.installed || status.local.models.some((m) => m.downloaded) || status.local.backends.some((b) => b.installed);
 
   const runTest = () => {
     ttsPlayer.playText({
@@ -233,73 +242,97 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
         </>
       )}
 
-      {/* Local neural TTS config (Phase 3: sherpa-onnx + Kokoro v1.1) */}
+      {/* Local neural TTS config (Phase 3: hardware-aware MLX Metal / CUDA GPU / CPU sherpa-onnx) */}
       {status.mode === 'local' && (
         <>
           {status.local.provided && <p className="muted small">{tt.localProvided}</p>}
+
           <div className="voice-row">
-            <span className="voice-label">{tt.localEngine}</span>
+            <span className="voice-label">{tt.localBackendLabel}</span>
             <div className="voice-value">
-              {status.local.engine.installed ? (
-                <p className="small">
-                  {status.local.engine.path} {status.local.engine.version && <span className="muted">({status.local.engine.version})</span>}
-                </p>
-              ) : status.local.engine.supported ? (
-                <p className="muted small">{tt.localEngineMissing(formatBytes(status.local.engine.downloadSize ?? 0))}</p>
-              ) : (
-                <p className="muted small">{tt.localUnsupported}</p>
-              )}
+              <div className="segmented" role="radiogroup" aria-label={tt.localBackendLabel}>
+                {(['auto', ...status.local.backends.map((b) => b.id)] as TtsLocalBackendPref[]).map((bId) => {
+                  const info = bId === 'auto' ? undefined : status.local.backends.find((b) => b.id === bId);
+                  const unsupported = Boolean(info && !info.supported && !info.installed);
+                  return (
+                    <button
+                      key={bId}
+                      type="button"
+                      role="radio"
+                      aria-checked={status.local.backend === bId}
+                      className={status.local.backend === bId ? 'on' : ''}
+                      disabled={busy || installing || unsupported}
+                      title={unsupported ? info?.problem : undefined}
+                      onClick={() => status.local.backend !== bId && void act(() => api.updateTts({ localBackend: bId }), tt.saved)}
+                    >
+                      {tt.localBackends[bId]}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="muted small" style={{ marginTop: 6 }}>
+                {tt.localHardwareDetected(status.local.hardware.gpuLabel, tt.localBackends[status.local.activeBackend])}
+              </p>
+              {status.local.backends
+                .filter((b) => !b.supported && !b.installed && b.problem)
+                .map((b) => (
+                  <p key={b.id} className="muted small" style={{ marginTop: 4 }}>
+                    {tt.localBackends[b.id]}: {b.problem}
+                  </p>
+                ))}
             </div>
           </div>
 
-          <div className="voice-row">
-            <span className="voice-label">{tt.localModels}</span>
-            <div className="voice-value">
-              <ul className="voice-models">
-                {status.local.models.map((m) => {
-                  const [name, desc] = tt.localModelInfo[m.id];
-                  const selected = status.local.model === m.id;
+          {status.local.activeBackend === 'mlx-metal' ? (
+            <div className="voice-row">
+              <span className="voice-label">{tt.localModels}</span>
+              <div className="voice-value">
+                {(() => {
+                  const mlxInfo = status.local.backends.find((b) => b.id === 'mlx-metal');
+                  const installed = Boolean(mlxInfo?.installed);
                   const canAct = !status.local.provided && !installing && !busy;
-                  const warmup = selected && m.downloaded && status.local.engine.installed ? status.local.warmup : undefined;
-                  const warmingThis = warmup?.state === 'warming' && (!warmup.model || warmup.model === m.id);
-                  const warmedThis = warmup?.state === 'ready' && (!warmup.model || warmup.model === m.id) && warmup.ms !== undefined;
-                  const failedWarmupThis = warmup?.state === 'failed' && (!warmup.model || warmup.model === m.id);
-                  const needBytes =
-                    (m.downloaded ? 0 : m.size) + (!status.local.engine.installed ? (status.local.engine.downloadSize ?? 0) : 0);
+                  const warmup = installed ? status.local.warmup : undefined;
+                  const warmingThis = warmup?.state === 'warming' && warmup.backend === 'mlx-metal';
+                  const warmedThis = warmup?.state === 'ready' && warmup.backend === 'mlx-metal' && warmup.ms !== undefined;
+                  const failedWarmupThis = warmup?.state === 'failed' && warmup.backend === 'mlx-metal';
                   return (
-                    <li key={m.id} className={`voice-model${selected ? ' selected' : ''}`}>
-                      <div className="voice-model-copy">
-                        <div className="voice-model-head">
-                          <strong>{name}</strong>
-                          <span className="muted small">{formatBytes(m.size)}</span>
-                          {m.recommended && <span className="pill">{t.voice.recommended}</span>}
-                          {selected && m.downloaded && status.local.engine.installed && <span className="pill ok">{t.voice.inUse}</span>}
-                          {warmingThis && (
-                            <span className="pill warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                              <LogoSpinner size={12} />
-                              {tt.localWarming}
-                            </span>
+                    <ul className="voice-models">
+                      <li className="voice-model selected">
+                        <div className="voice-model-copy">
+                          <div className="voice-model-head">
+                            <strong>{tt.localMlxModelTitle}</strong>
+                            {mlxInfo?.downloadSize && <span className="muted small">{formatBytes(mlxInfo.downloadSize)}</span>}
+                            {mlxInfo?.recommended && <span className="pill">{t.voice.recommended}</span>}
+                            {installed && <span className="pill ok">{t.voice.inUse}</span>}
+                            {warmingThis && (
+                              <span className="pill warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                <LogoSpinner size={12} />
+                                {tt.localWarming}
+                              </span>
+                            )}
+                            {warmedThis && <span className="pill ok">{tt.localWarmedUp(warmup.ms!)}</span>}
+                            {failedWarmupThis && (
+                              <span className="pill" style={{ color: 'var(--danger)' }}>
+                                {tt.localWarmupFailed}
+                              </span>
+                            )}
+                          </div>
+                          <p className="muted small">{tt.localMlxModelDesc}</p>
+                          {mlxInfo?.problem && !installed && (
+                            <p className="small" style={{ color: 'var(--warn)', marginTop: 4 }}>
+                              {mlxInfo.problem}
+                            </p>
                           )}
-                          {warmedThis && <span className="pill ok">{tt.localWarmedUp(warmup.ms!)}</span>}
-                          {failedWarmupThis && (
-                            <span className="pill" style={{ color: 'var(--danger)' }}>
-                              {tt.localWarmupFailed}
-                            </span>
+                          {failedWarmupThis && warmup.error && (
+                            <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                              {warmup.error}
+                            </p>
                           )}
-                          {!selected && m.downloaded && <span className="pill">{t.voice.downloaded}</span>}
                         </div>
-                        <p className="muted small">{desc}</p>
-                        {failedWarmupThis && warmup.error && (
-                          <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
-                            {warmup.error}
-                          </p>
-                        )}
-                      </div>
-                      {!status.local.provided && (
-                        <div className="voice-model-actions">
-                          {m.downloaded && status.local.engine.installed ? (
-                            <>
-                              {failedWarmupThis && (
+                        {!status.local.provided && (
+                          <div className="voice-model-actions">
+                            {installed ? (
+                              failedWarmupThis && (
                                 <button
                                   type="button"
                                   className="ghost small-button"
@@ -308,89 +341,210 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                                 >
                                   {tt.localWarmupRetry}
                                 </button>
-                              )}
-                              {!selected && (
-                                <button
-                                  type="button"
-                                  className="ghost small-button"
-                                  disabled={!canAct}
-                                  onClick={() => void act(() => api.updateTts({ localModel: m.id as TtsLocalModelId }), tt.saved)}
-                                >
-                                  {t.voice.use}
-                                </button>
-                              )}
+                              )
+                            ) : mlxInfo?.supported ? (
                               <button
                                 type="button"
-                                className="ghost small-button"
+                                className="primary small-button"
                                 disabled={!canAct}
-                                onClick={() => {
-                                  if (!confirm(tt.localConfirmDelete(name))) return;
-                                  void act(() => api.deleteTtsModel(m.id as TtsLocalModelId));
-                                }}
+                                onClick={() => void act(() => api.installTts(status.local.model, 'mlx-metal'))}
                               >
-                                {tt.localDelete}
+                                {mlxInfo.downloadSize ? tt.localInstallSize(formatBytes(mlxInfo.downloadSize)) : tt.localInstall}
                               </button>
-                            </>
-                          ) : status.local.engine.supported || status.local.engine.installed ? (
-                            <button
-                              type="button"
-                              className="primary small-button"
-                              disabled={!canAct}
-                              onClick={() => void act(() => api.installTts(m.id as TtsLocalModelId))}
-                            >
-                              {needBytes > 0 ? tt.localInstallSize(formatBytes(needBytes)) : tt.localInstall}
-                            </button>
-                          ) : null}
-                        </div>
-                      )}
-                    </li>
+                            ) : null}
+                          </div>
+                        )}
+                      </li>
+                    </ul>
                   );
-                })}
-              </ul>
-
-              {job && (
-                <div className="voice-job" style={{ marginTop: 10 }}>
-                  <div className="voice-job-head">
-                    <span className="small">
-                      {job.step === 'model' ? tt.localSteps.model(tt.localModelInfo[job.model][0]) : tt.localSteps[job.step]}
-                      {job.total && job.received !== undefined ? ` (${Math.min(100, Math.round((job.received / job.total) * 100))}%)` : ''}
-                    </span>
-                    {installing && (
-                      <button
-                        type="button"
-                        className="ghost small-button"
-                        disabled={busy}
-                        onClick={() => void act(() => api.cancelTtsInstall())}
-                      >
-                        {tt.localCancel}
-                      </button>
-                    )}
-                  </div>
-                  {job.error && (
-                    <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
-                      {job.error}
+                })()}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="voice-row">
+                <span className="voice-label">{tt.localEngine}</span>
+                <div className="voice-value">
+                  {status.local.engine.installed ? (
+                    <p className="small">
+                      {status.local.engine.path}{' '}
+                      {status.local.engine.version && <span className="muted">({status.local.engine.version})</span>}
                     </p>
+                  ) : status.local.engine.supported ? (
+                    <p className="muted small">{tt.localEngineMissing(formatBytes(status.local.engine.downloadSize ?? 0))}</p>
+                  ) : (
+                    <p className="muted small">{tt.localUnsupported}</p>
                   )}
                 </div>
-              )}
+              </div>
 
-              {!status.local.provided && anyLocalDownloaded && !installing && (
-                <div style={{ marginTop: 10 }}>
-                  <button
-                    type="button"
-                    className="ghost small-button"
-                    disabled={busy}
-                    onClick={() => {
-                      if (!confirm(tt.localConfirmUninstall)) return;
-                      void act(() => api.uninstallTts(), tt.localRemoved);
-                    }}
-                  >
-                    {tt.localUninstall}
-                  </button>
+              <div className="voice-row">
+                <span className="voice-label">{tt.localModels}</span>
+                <div className="voice-value">
+                  <ul className="voice-models">
+                    {status.local.models.map((m) => {
+                      const [name, desc] = tt.localModelInfo[m.id];
+                      const selected = status.local.model === m.id;
+                      const canAct = !status.local.provided && !installing && !busy;
+                      const warmup = selected && m.downloaded && status.local.engine.installed ? status.local.warmup : undefined;
+                      const warmingThis =
+                        warmup?.state === 'warming' &&
+                        (!warmup.model || warmup.model === m.id) &&
+                        (!warmup.backend || warmup.backend === status.local.activeBackend);
+                      const warmedThis =
+                        warmup?.state === 'ready' &&
+                        (!warmup.model || warmup.model === m.id) &&
+                        (!warmup.backend || warmup.backend === status.local.activeBackend) &&
+                        warmup.ms !== undefined;
+                      const failedWarmupThis =
+                        warmup?.state === 'failed' &&
+                        (!warmup.model || warmup.model === m.id) &&
+                        (!warmup.backend || warmup.backend === status.local.activeBackend);
+                      const needBytes =
+                        (m.downloaded ? 0 : m.size) + (!status.local.engine.installed ? (status.local.engine.downloadSize ?? 0) : 0);
+                      return (
+                        <li key={m.id} className={`voice-model${selected ? ' selected' : ''}`}>
+                          <div className="voice-model-copy">
+                            <div className="voice-model-head">
+                              <strong>{name}</strong>
+                              <span className="muted small">{formatBytes(m.size)}</span>
+                              {m.recommended && <span className="pill">{t.voice.recommended}</span>}
+                              {selected && m.downloaded && status.local.engine.installed && (
+                                <span className="pill ok">{t.voice.inUse}</span>
+                              )}
+                              {warmingThis && (
+                                <span className="pill warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                  <LogoSpinner size={12} />
+                                  {tt.localWarming}
+                                </span>
+                              )}
+                              {warmedThis && <span className="pill ok">{tt.localWarmedUp(warmup.ms!)}</span>}
+                              {failedWarmupThis && (
+                                <span className="pill" style={{ color: 'var(--danger)' }}>
+                                  {tt.localWarmupFailed}
+                                </span>
+                              )}
+                              {!selected && m.downloaded && <span className="pill">{t.voice.downloaded}</span>}
+                            </div>
+                            <p className="muted small">{desc}</p>
+                            {failedWarmupThis && warmup.error && (
+                              <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                                {warmup.error}
+                              </p>
+                            )}
+                          </div>
+                          {!status.local.provided && (
+                            <div className="voice-model-actions">
+                              {m.downloaded && status.local.engine.installed ? (
+                                <>
+                                  {failedWarmupThis && (
+                                    <button
+                                      type="button"
+                                      className="ghost small-button"
+                                      disabled={!canAct}
+                                      onClick={() => void act(() => api.prepareTts())}
+                                    >
+                                      {tt.localWarmupRetry}
+                                    </button>
+                                  )}
+                                  {!selected && (
+                                    <button
+                                      type="button"
+                                      className="ghost small-button"
+                                      disabled={!canAct}
+                                      onClick={() => void act(() => api.updateTts({ localModel: m.id as TtsLocalModelId }), tt.saved)}
+                                    >
+                                      {t.voice.use}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="ghost small-button"
+                                    disabled={!canAct}
+                                    onClick={() => {
+                                      if (!confirm(tt.localConfirmDelete(name))) return;
+                                      void act(() => api.deleteTtsModel(m.id as TtsLocalModelId));
+                                    }}
+                                  >
+                                    {tt.localDelete}
+                                  </button>
+                                </>
+                              ) : status.local.engine.supported || status.local.engine.installed ? (
+                                <button
+                                  type="button"
+                                  className="primary small-button"
+                                  disabled={!canAct}
+                                  onClick={() => void act(() => api.installTts(m.id as TtsLocalModelId, status.local.activeBackend))}
+                                >
+                                  {needBytes > 0 ? tt.localInstallSize(formatBytes(needBytes)) : tt.localInstall}
+                                </button>
+                              ) : null}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
-              )}
+              </div>
+            </>
+          )}
+
+          {(job || (!status.local.provided && anyLocalDownloaded && !installing)) && (
+            <div className="voice-row">
+              <span className="voice-label" />
+              <div className="voice-value">
+                {job && (
+                  <div className="voice-job">
+                    <div className="voice-job-head">
+                      <span className="small" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        {installing && !job.total && <LogoSpinner size={12} />}
+                        {job.step === 'model'
+                          ? tt.localSteps.model(job.backend === 'mlx-metal' ? tt.localMlxModelTitle : tt.localModelInfo[job.model][0])
+                          : job.step === 'engine' && job.backend === 'mlx-metal'
+                            ? tt.localSteps.mlxEngine
+                            : tt.localSteps[job.step]}
+                        {job.total && job.received !== undefined
+                          ? ` (${Math.min(100, Math.round((job.received / job.total) * 100))}%)`
+                          : ''}
+                      </span>
+                      {installing && (
+                        <button
+                          type="button"
+                          className="ghost small-button"
+                          disabled={busy}
+                          onClick={() => void act(() => api.cancelTtsInstall())}
+                        >
+                          {tt.localCancel}
+                        </button>
+                      )}
+                    </div>
+                    {job.error && (
+                      <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                        {job.error}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {!status.local.provided && anyLocalDownloaded && !installing && (
+                  <div style={{ marginTop: job ? 10 : 0 }}>
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!confirm(tt.localConfirmUninstall)) return;
+                        void act(() => api.uninstallTts(), tt.localRemoved);
+                      }}
+                    >
+                      {tt.localUninstall}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </>
       )}
 

@@ -254,7 +254,16 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await expect(card).toContainText('Speech synthesis model');
 
     await card.getByRole('radio', { name: 'Local neural voice' }).click();
-    await expect(card).toContainText('Kokoro v1.1');
+    await expect(card).toContainText('Inference backend');
+    await expect(card).toContainText('Detected hardware:');
+    await expect(card).toContainText('Kokoro');
+
+    // Verify Local neural voice backend selector & cards never overflow horizontally across 320px..1280px
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 760 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `local TTS horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
+    }
 
     // Switch back to System voice and persist speed 1.5× (active highlight moves to 1.5×)
     await card.getByRole('radio', { name: 'System voice' }).click();

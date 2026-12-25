@@ -44,6 +44,7 @@ import {
   ttsMayAutoPlay,
   ttsPlaybackOnCapture,
   ttsSegmentSpoken,
+  ttsSelectLocalBackend,
   ttsWarmupShouldRun,
 } from '../src/shared/speechScript';
 import { TtsService } from '../src/server/tts';
@@ -9484,6 +9485,53 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    // 9. Platform & GPU differentiated local backend selection: tts_select_local_backend (all 256 states)
+    const backendPrefs: Array<['auto' | 'sherpa-cpu' | 'sherpa-cuda' | 'mlx-metal', string]> = [
+      ['auto', 'BackendAuto'],
+      ['sherpa-cpu', 'BackendCpuPref'],
+      ['sherpa-cuda', 'BackendCudaPref'],
+      ['mlx-metal', 'BackendMlxPref'],
+    ];
+    const backendTagMap: Record<string, ReturnType<typeof ttsSelectLocalBackend>> = {
+      BackendCpu: 'sherpa-cpu',
+      BackendCuda: 'sherpa-cuda',
+      BackendMlx: 'mlx-metal',
+    };
+    for (const [pref, pTag] of backendPrefs) {
+      for (const isAppleSilicon of bools) {
+        for (const hasLinuxCuda of bools) {
+          for (const mlxInstalled of bools) {
+            for (const cudaInstalled of bools) {
+              for (const cpuInstalled of bools) {
+                for (const hasMlxPython of bools) {
+                  const bendBackend = vo.tts_select_local_backend!(
+                    { $: pTag },
+                    isAppleSilicon,
+                    hasLinuxCuda,
+                    mlxInstalled,
+                    cudaInstalled,
+                    cpuInstalled,
+                    hasMlxPython,
+                  ) as { $: string };
+                  expect(
+                    ttsSelectLocalBackend({
+                      pref,
+                      isAppleSilicon,
+                      hasLinuxCuda,
+                      mlxInstalled,
+                      cudaInstalled,
+                      cpuInstalled,
+                      hasMlxPython,
+                    }),
+                  ).toBe(backendTagMap[bendBackend.$]);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Drive real production code (`extractMessageSpeech` & `TtsService`) to confirm invariants hold end-to-end.
     const spoken = extractMessageSpeech(
       {
@@ -9522,6 +9570,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const fakeSecret = `sk-proj-${'abcdefghijklmnopqrstuvwxyz123456'}`;
       await expect(tts.speak({ text: `Secret ${fakeSecret}` })).rejects.toThrow();
       expect(sent).toBe(0);
+
+      // Verify live TtsService.status().local.activeBackend obeys the Bend cpu-pref law even on GPU hosts.
+      const gpuTts = new TtsService(settings, {
+        dir: join(tmp, 'tts-gpu'),
+        platform: 'darwin',
+        arch: 'arm64',
+        pythonBin: '/usr/bin/python3',
+      });
+      gpuTts.update({ mode: 'local', localBackend: 'auto' });
+      expect(gpuTts.status().local.activeBackend).toBe('mlx-metal');
+      gpuTts.update({ localBackend: 'sherpa-cpu' });
+      expect(gpuTts.status().local.activeBackend).toBe('sherpa-cpu');
+      gpuTts.shutdown();
     } finally {
       db.close();
       rmSync(tmp, { recursive: true, force: true });

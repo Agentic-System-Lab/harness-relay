@@ -55,11 +55,14 @@ import {
   VOICE_CLOUD_APIS,
   VOICE_LANGUAGES,
   VOICE_MODES,
+  TTS_LOCAL_BACKENDS,
   TTS_LOCAL_MODELS,
   TTS_MAX_CHARS,
   TTS_MODES,
   TTS_SPEECH_DEPTHS,
   type TtsEngineMode,
+  type TtsLocalBackendId,
+  type TtsLocalBackendPref,
   type TtsLocalModelId,
   type TtsSettingsUpdate,
   type TtsSpeechDepth,
@@ -540,6 +543,13 @@ export function validTtsModel(value: unknown): TtsLocalModelId {
   return value as TtsLocalModelId;
 }
 
+export function validTtsBackend(value: unknown): TtsLocalBackendId {
+  if (typeof value !== 'string' || value === 'auto' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(value)) {
+    bad(t().invalidField('backend'));
+  }
+  return value as TtsLocalBackendId;
+}
+
 /** A voice output (TTS) settings update. */
 export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
   const u = (input ?? {}) as Record<string, unknown>;
@@ -575,6 +585,12 @@ export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
   const cloudVoice = optionalString(u.cloudVoice, 'cloudVoice', 64);
   if (cloudVoice !== undefined) out.cloudVoice = cloudVoice.trim();
   if (u.localModel !== undefined) out.localModel = validTtsModel(u.localModel);
+  if (u.localBackend !== undefined) {
+    if (typeof u.localBackend !== 'string' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(u.localBackend)) {
+      bad(t().invalidField('localBackend'));
+    }
+    out.localBackend = u.localBackend as TtsLocalBackendPref;
+  }
   const localBin = optionalString(u.localBin, 'localBin', 4096);
   if (localBin !== undefined) out.localBin = localBin.trim();
   const briefingModel = optionalString(u.briefingModel, 'briefingModel', 192);

@@ -169,6 +169,7 @@ import type {
   SuggestionsView,
   UpdateStatus,
   TtsBriefingResult,
+  TtsLocalBackendId,
   TtsLocalModelId,
   TtsSettingsUpdate,
   TtsStatus,
@@ -1472,7 +1473,8 @@ export const api = {
   // voice output (TTS) & spoken briefings
   tts: () => request<TtsStatus>('GET', '/api/tts'),
   updateTts: (b: TtsSettingsUpdate) => request<TtsStatus>('PUT', '/api/tts/settings', b),
-  installTts: (model?: TtsLocalModelId) => request<TtsStatus>('POST', '/api/tts/install', { model }),
+  installTts: (model?: TtsLocalModelId, backend?: TtsLocalBackendId) =>
+    request<TtsStatus>('POST', '/api/tts/install', { ...(model ? { model } : {}), ...(backend ? { backend } : {}) }),
   cancelTtsInstall: () => request<TtsStatus>('DELETE', '/api/tts/install'),
   deleteTtsModel: (model: TtsLocalModelId) => request<TtsStatus>('DELETE', `/api/tts/models/${encodeURIComponent(model)}`),
   uninstallTts: () => request<TtsStatus>('DELETE', '/api/tts'),

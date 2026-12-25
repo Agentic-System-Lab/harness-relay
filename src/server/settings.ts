@@ -47,12 +47,14 @@ import {
   VOICE_LANGUAGES,
   VOICE_MODES,
   VOICE_OPENAI_MODELS,
+  TTS_LOCAL_BACKENDS,
   TTS_LOCAL_MODELS,
   TTS_MODES,
   TTS_OPENAI_MODELS,
   TTS_OPENAI_VOICES,
   TTS_SPEECH_DEPTHS,
   type TtsEngineMode,
+  type TtsLocalBackendPref,
   type TtsLocalModelId,
   type TtsSettings,
   type TtsSpeechDepth,
@@ -479,6 +481,7 @@ export class SettingsStore {
     cloudModel: TTS_OPENAI_MODELS[0],
     cloudVoice: TTS_OPENAI_VOICES[0],
     localModel: TTS_LOCAL_MODELS[0],
+    localBackend: 'auto',
     localBin: '',
     briefingModel: '',
   };
@@ -673,6 +676,9 @@ export class SettingsStore {
           localModel: (TTS_LOCAL_MODELS as readonly string[]).includes(tv.localModel as string)
             ? (tv.localModel as TtsLocalModelId)
             : TTS_LOCAL_MODELS[0],
+          localBackend: (TTS_LOCAL_BACKENDS as readonly string[]).includes(tv.localBackend as string)
+            ? (tv.localBackend as TtsLocalBackendPref)
+            : 'auto',
           localBin: typeof tv.localBin === 'string' ? tv.localBin : '',
           briefingModel: typeof tv.briefingModel === 'string' ? tv.briefingModel.trim() : '',
         };
@@ -1727,6 +1733,7 @@ export class SettingsStore {
     if (update.cloudModel !== undefined) next.cloudModel = update.cloudModel.trim();
     if (update.cloudVoice !== undefined) next.cloudVoice = update.cloudVoice.trim() || TTS_OPENAI_VOICES[0];
     if (update.localModel !== undefined) next.localModel = update.localModel;
+    if (update.localBackend !== undefined) next.localBackend = update.localBackend;
     if (update.localBin !== undefined) next.localBin = update.localBin.trim();
     if (update.briefingModel !== undefined) next.briefingModel = update.briefingModel.trim();
     this.ttsSettings = next;

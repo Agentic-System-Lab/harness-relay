@@ -3,8 +3,8 @@ import Base
 # Formal model of Harness Relay's voice output (TTS), spoken layering, secret scrubbing,
 # local neural TTS install lifecycle, audio mutual exclusion, and oral round briefings.
 # Mirrors:
-#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackOnCapture`, `ttsInstallMayPublish`, `ttsBriefingRoute`, `ttsWarmupShouldRun`, `ttsLocalExecRoute`, `ttsLocalFailureKind`)
-#   - `src/server/tts.ts` (`TtsService`) & `src/server/ttsWorker.ts` (`LocalTtsWorker`)
+#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackOnCapture`, `ttsInstallMayPublish`, `ttsBriefingRoute`, `ttsWarmupShouldRun`, `ttsLocalExecRoute`, `ttsLocalFailureKind`, `ttsSelectLocalBackend`)
+#   - `src/server/tts.ts` (`TtsService`) & `src/server/ttsWorker.ts` (`LocalTtsWorker`, `MlxTtsWorker`)
 #   - `src/web/ttsPlayer.ts` (`TtsPlayer`)
 
 # --- 1. Engine modes & speech depth -----------------------------------------
@@ -246,4 +246,73 @@ def is_local_failed(k: LocalFailureKind) -> Bool:
       True{}
     case _:
       False{}
+
+# --- 10. Platform & GPU differentiated local backend selection --------------
+
+type LocalBackendPref is Data:
+  BackendAuto{}
+  BackendCpuPref{}
+  BackendCudaPref{}
+  BackendMlxPref{}
+
+type LocalBackendId is Data:
+  BackendCpu{}
+  BackendCuda{}
+  BackendMlx{}
+
+def is_backend_cpu(b: LocalBackendId) -> Bool:
+  match b:
+    case BackendCpu{}:
+      True{}
+    case _:
+      False{}
+
+def is_backend_mlx(b: LocalBackendId) -> Bool:
+  match b:
+    case BackendMlx{}:
+      True{}
+    case _:
+      False{}
+
+def is_backend_cuda(b: LocalBackendId) -> Bool:
+  match b:
+    case BackendCuda{}:
+      True{}
+    case _:
+      False{}
+
+def tts_select_local_backend(
+  pref: LocalBackendPref,
+  is_apple_silicon: Bool,
+  has_linux_cuda: Bool,
+  mlx_installed: Bool,
+  cuda_installed: Bool,
+  cpu_installed: Bool,
+  has_mlx_python: Bool
+) -> LocalBackendId:
+  match pref is_apple_silicon has_linux_cuda mlx_installed cuda_installed cpu_installed has_mlx_python:
+    case BackendCpuPref{} _ _ _ _ _ _:
+      BackendCpu{}
+    case BackendMlxPref{} True{} _ True{} _ _ _:
+      BackendMlx{}
+    case BackendMlxPref{} True{} _ False{} _ _ True{}:
+      BackendMlx{}
+    case BackendMlxPref{} _ _ _ _ _ _:
+      BackendCpu{}
+    case BackendCudaPref{} _ True{} _ _ _ _:
+      BackendCuda{}
+    case BackendCudaPref{} _ False{} _ _ _ _:
+      BackendCpu{}
+    case BackendAuto{} True{} _ True{} _ _ _:
+      BackendMlx{}
+    case BackendAuto{} _ True{} _ True{} _ _:
+      BackendCuda{}
+    case BackendAuto{} _ _ _ _ True{} _:
+      BackendCpu{}
+    case BackendAuto{} _ True{} _ _ False{} _:
+      BackendCuda{}
+    case BackendAuto{} True{} False{} False{} _ False{} True{}:
+      BackendMlx{}
+    case BackendAuto{} _ _ _ _ _ _:
+      BackendCpu{}
 

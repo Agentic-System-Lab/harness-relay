@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assignCloudVoice,
   assignKokoroSpeakerId,
+  assignMlxKokoroVoice,
   buildOralBriefingContext,
   buildRoundDigestScript,
   containsLikelySecret,
@@ -24,6 +25,7 @@ import {
   ttsMayAutoPlay,
   ttsPlaybackOnCapture,
   ttsSegmentSpoken,
+  ttsSelectLocalBackend,
   ttsWarmupShouldRun,
 } from '../src/shared/speechScript';
 import type { ChatMessage } from '../src/shared/types';
@@ -114,17 +116,17 @@ describe('speechScript — chunking, language detection, and speaker mapping', (
     const zhLong =
       '第一句是簡短開場白。第二句說明今天進度與測試結果，第三句補充風險評估與下一步計畫，第四句整理團隊待決事項與發佈時間表。第五句結尾。';
     const localLimits = ttsChunkLimits('local', zhLong, 'zh-TW');
-    expect(localLimits).toEqual({ maxChars: 120, firstMaxChars: 65 });
+    expect(localLimits).toEqual({ maxChars: 120, firstMaxChars: 36 });
     const chunks = splitIntoSpeechChunks(zhLong, localLimits.maxChars, localLimits.firstMaxChars);
     expect(chunks.length).toBeGreaterThanOrEqual(2);
-    expect(chunks[0]!.length).toBeLessThanOrEqual(65);
+    expect(chunks[0]!.length).toBeLessThanOrEqual(36);
     for (let i = 1; i < chunks.length; i++) {
       expect(chunks[i]!.length).toBeLessThanOrEqual(120);
     }
     expect(ttsChunkLimits('browser', zhLong, 'zh-TW')).toEqual({ maxChars: 240, firstMaxChars: 240 });
     expect(ttsChunkLimits('local', 'This is an English paragraph for local synthesis.', 'en')).toEqual({
       maxChars: 220,
-      firstMaxChars: 120,
+      firstMaxChars: 80,
     });
   });
 
@@ -174,6 +176,12 @@ describe('speechScript — chunking, language detection, and speaker mapping', (
     const k2 = assignKokoroSpeakerId('a2', roster, 'zh-TW', true);
     expect(k1).not.toBe(k2);
     expect(assignKokoroSpeakerId('a2', roster, 'zh-TW', false)).toBe(k1);
+
+    const m1 = assignMlxKokoroVoice('a1', roster, 'zh-TW', true);
+    const m2 = assignMlxKokoroVoice('a2', roster, 'zh-TW', true);
+    expect(m1).toMatch(/^z[fm]_/);
+    expect(m1).not.toBe(m2);
+    expect(assignMlxKokoroVoice('a1', roster, 'en', true)).toMatch(/^[ab][fm]_/);
   });
 });
 
@@ -326,6 +334,39 @@ describe('speechScript — message layering & oral briefing context', () => {
     expect(ttsLocalFailureKind({ aborted: true, timedOut: true, exitOk: false, hasOutput: false })).toBe('cancelled');
     expect(ttsLocalFailureKind({ aborted: false, timedOut: false, exitOk: true, hasOutput: true })).toBe('ok');
     expect(ttsLocalFailureKind({ aborted: false, timedOut: false, exitOk: true, hasOutput: false })).toBe('failed');
+    expect(
+      ttsSelectLocalBackend({
+        pref: 'auto',
+        isAppleSilicon: true,
+        hasLinuxCuda: false,
+        mlxInstalled: true,
+        cudaInstalled: false,
+        cpuInstalled: true,
+        hasMlxPython: true,
+      }),
+    ).toBe('mlx-metal');
+    expect(
+      ttsSelectLocalBackend({
+        pref: 'sherpa-cpu',
+        isAppleSilicon: true,
+        hasLinuxCuda: false,
+        mlxInstalled: true,
+        cudaInstalled: false,
+        cpuInstalled: true,
+        hasMlxPython: true,
+      }),
+    ).toBe('sherpa-cpu');
+    expect(
+      ttsSelectLocalBackend({
+        pref: 'mlx-metal',
+        isAppleSilicon: false,
+        hasLinuxCuda: true,
+        mlxInstalled: true,
+        cudaInstalled: true,
+        cpuInstalled: true,
+        hasMlxPython: true,
+      }),
+    ).toBe('sherpa-cpu');
   });
 
   it('formats speaker and role introductions cleanly in zh-TW and en and uses valid Kokoro v1.1 English speaker IDs', () => {

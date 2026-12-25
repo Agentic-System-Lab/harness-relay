@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
@@ -14,7 +14,7 @@ import type { SpawnOptions, SpawnResult } from '../src/server/process';
 import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
-import { TTS_LOCAL_MODEL_SPECS, TTS_SHERPA_BUILDS, TtsService } from '../src/server/tts';
+import { TTS_LOCAL_MODEL_SPECS, TTS_SHERPA_BUILDS, TTS_SHERPA_CUDA_BUILDS, TtsService } from '../src/server/tts';
 import type { ChatMessage } from '../src/shared/types';
 
 function makeTempDir(prefix: string): string {
@@ -816,5 +816,412 @@ describe('TtsService & /api/tts routes', () => {
       },
     ];
     await expect(ttsAbort.briefing('c1', msgs, 'en', ac.signal)).rejects.toThrow(/aborted/i);
+  });
+
+  it('differentiates local inference backends by platform and GPU (Apple Silicon MLX Metal, Linux NVIDIA CUDA, and CPU fallback)', async () => {
+    const mlxRoot = join(root, 'tts-mlx');
+    const mlxPython = join(mlxRoot, 'mlx', 'venv', 'bin', 'python');
+    const mlxSpawns: string[] = [];
+    const mlxSpeakReqs: Array<{ langCode: string; voice: string; speed: number }> = [];
+    let mlxQuits = 0;
+    let failMlxSpeak = false;
+
+    const mlxTts = new TtsService(settings, {
+      dir: mlxRoot,
+      platform: 'darwin',
+      arch: 'arm64',
+      uvBin: '/usr/local/bin/uv',
+      pythonBin: '/usr/bin/python3',
+      run: async (opts): Promise<SpawnResult> => {
+        mlxSpawns.push(opts.bin);
+        if (opts.bin === '/usr/local/bin/uv' && opts.args[0] === 'venv') {
+          mkdirSync(join(mlxRoot, 'mlx', 'venv', 'bin'), { recursive: true });
+          writeFileSync(mlxPython, '#!/bin/sh\n', { mode: 0o755 });
+        }
+        if (opts.bin === mlxPython && opts.keepStdinOpen) {
+          const stdin = new PassThrough();
+          const fakeChild = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
+          return await new Promise<SpawnResult>((resolve) => {
+            let done = false;
+            const finish = (code: number | null, aborted = false) => {
+              if (done) return;
+              done = true;
+              resolve({
+                code,
+                signal: aborted ? 'SIGTERM' : null,
+                stdout: '',
+                stdoutBytes: Buffer.alloc(0),
+                stdoutTruncated: false,
+                stdoutSize: 0,
+                stderr: '',
+                timedOut: false,
+                aborted,
+              });
+            };
+            opts.signal?.addEventListener('abort', () => finish(null, true), { once: true });
+            opts.onSpawn?.(fakeChild);
+            let buf = '';
+            stdin.on('data', (chunk: Buffer) => {
+              buf += chunk.toString('utf8');
+              const lines = buf.split('\n');
+              buf = lines.pop() ?? '';
+              for (const line of lines) {
+                if (!line.trim()) continue;
+                const req = JSON.parse(line) as Record<string, unknown>;
+                if (req.op === 'quit') {
+                  mlxQuits++;
+                  finish(0);
+                } else if (req.op === 'init') {
+                  opts.onLine?.(JSON.stringify({ ok: true, ready: true, sampleRate: 24000 }));
+                } else if (req.op === 'speak') {
+                  if (failMlxSpeak) {
+                    opts.onLine?.(JSON.stringify({ ok: false, id: req.id, error: 'metal oom' }));
+                  } else {
+                    mlxSpeakReqs.push({
+                      langCode: String(req.langCode),
+                      voice: String(req.voice),
+                      speed: Number(req.speed),
+                    });
+                    if (req.out) writeFileSync(String(req.out), Buffer.from('RIFF....WAVEfmt '));
+                    opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 2400, sampleRate: 24000 }));
+                  }
+                }
+              }
+            });
+          });
+        }
+        const outArg = (opts.args ?? []).find((a) => a.startsWith('--output-filename='));
+        if (outArg) writeFileSync(outArg.slice('--output-filename='.length), Buffer.from('RIFF....WAVEfmt '));
+        return {
+          code: 0,
+          signal: null,
+          stdout: 'ok\n',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
+      },
+    });
+
+    const stApple = mlxTts.status();
+    expect(stApple.local.hardware.gpu).toBe('metal');
+    expect(stApple.local.hardware.recommendedBackend).toBe('mlx-metal');
+    expect(stApple.local.backends.map((b) => b.id)).toEqual(['mlx-metal', 'sherpa-cpu']);
+
+    mlxTts.update({ mode: 'local' });
+    mlxTts.install('kokoro-v1.1', 'mlx-metal');
+    await vi.waitFor(() => expect(mlxTts.status().local.job?.state).toBe('success'));
+    await vi.waitFor(() => expect(mlxTts.status().local.warmup.state).toBe('ready'));
+    expect(mlxTts.status().local.activeBackend).toBe('mlx-metal');
+    expect(mlxSpeakReqs.map((r) => r.langCode)).toEqual(['z', 'a']);
+
+    const zhOut = await mlxTts.speak({ text: '測試蘋果晶片加速。', speakerKey: 'a1', roster: ['a1', 'a2'], rate: 1.25, lang: 'zh-TW' });
+    expect(zhOut.audio.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(mlxSpeakReqs.at(-1)?.langCode).toBe('z');
+    expect(mlxSpeakReqs.at(-1)?.voice).toMatch(/^z[fm]_/);
+
+    const cpuBuild = TTS_SHERPA_BUILDS['darwin-arm64']!;
+    const cpuBin = join(mlxRoot, 'engine', 'v2.0.3', cpuBuild.bin);
+    const modelDir = join(mlxRoot, 'models', TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'].dirName);
+    mkdirSync(join(cpuBin, '..'), { recursive: true });
+    mkdirSync(modelDir, { recursive: true });
+    writeFileSync(cpuBin, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(modelDir, 'model.onnx'), 'onnx');
+    writeFileSync(join(modelDir, 'voices.bin'), 'voices');
+    writeFileSync(join(modelDir, 'tokens.txt'), 'tokens');
+
+    failMlxSpeak = true;
+    const fallbackOut = await mlxTts.speak({ text: '失敗時自動退回中央處理器。', speakerKey: 'a1', lang: 'zh-TW' });
+    expect(fallbackOut.audio.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(mlxSpawns).toContain(cpuBin);
+
+    mlxTts.update({ localBackend: 'sherpa-cpu' });
+    expect(mlxTts.status().local.activeBackend).toBe('sherpa-cpu');
+    expect(mlxQuits).toBeGreaterThanOrEqual(1);
+    mlxTts.shutdown();
+
+    // Linux x64 + NVIDIA CUDA GPU: selects sherpa-cuda and passes provider='cuda'
+    const cudaRoot = join(root, 'tts-cuda');
+    const cudaBuild = TTS_SHERPA_CUDA_BUILDS[12];
+    const cudaBin = join(cudaRoot, 'engine', 'v2.0.3-cuda', cudaBuild.bin);
+    const cudaLib = join(cudaRoot, 'engine', 'v2.0.3-cuda', cudaBuild.libDir, 'libsherpa-onnx-c-api.so');
+    const cudaModelDir = join(cudaRoot, 'models', TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'].dirName);
+    mkdirSync(join(cudaBin, '..'), { recursive: true });
+    mkdirSync(join(cudaLib, '..'), { recursive: true });
+    mkdirSync(cudaModelDir, { recursive: true });
+    writeFileSync(cudaBin, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(cudaLib, 'elf');
+    writeFileSync(join(cudaModelDir, 'model.onnx'), 'onnx');
+    writeFileSync(join(cudaModelDir, 'voices.bin'), 'voices');
+    writeFileSync(join(cudaModelDir, 'tokens.txt'), 'tokens');
+
+    let capturedProvider: unknown;
+    const cudaTts = new TtsService(settings, {
+      dir: cudaRoot,
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: '/usr/bin/python3',
+      hardware: {
+        platform: 'linux-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        recommendedBackend: 'sherpa-cuda',
+      },
+      run: async (opts): Promise<SpawnResult> => {
+        const stdin = new PassThrough();
+        const fakeChild = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
+        return await new Promise<SpawnResult>((resolve) => {
+          let done = false;
+          const finish = (code: number | null, aborted = false) => {
+            if (done) return;
+            done = true;
+            resolve({
+              code,
+              signal: aborted ? 'SIGTERM' : null,
+              stdout: '',
+              stdoutBytes: Buffer.alloc(0),
+              stdoutTruncated: false,
+              stdoutSize: 0,
+              stderr: '',
+              timedOut: false,
+              aborted,
+            });
+          };
+          opts.signal?.addEventListener('abort', () => finish(null, true), { once: true });
+          opts.onSpawn?.(fakeChild);
+          let buf = '';
+          stdin.on('data', (chunk: Buffer) => {
+            buf += chunk.toString('utf8');
+            const lines = buf.split('\n');
+            buf = lines.pop() ?? '';
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              const req = JSON.parse(line) as Record<string, unknown>;
+              if (req.op === 'quit') finish(0);
+              else if (req.op === 'init') {
+                capturedProvider = req.provider;
+                opts.onLine?.(JSON.stringify({ ok: true, ready: true, provider: 'cuda', sampleRate: 24000, numSpeakers: 103 }));
+              } else if (req.op === 'speak') {
+                if (req.out) writeFileSync(String(req.out), Buffer.from('RIFF....WAVEfmt '));
+                opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 2400, sampleRate: 24000 }));
+              }
+            }
+          });
+        });
+      },
+    });
+    cudaTts.update({ mode: 'local', localBackend: 'auto', localModel: 'kokoro-v1.1' });
+    expect(cudaTts.status().local.activeBackend).toBe('sherpa-cuda');
+    const cudaRes = await cudaTts.speak({ text: 'CUDA GPU acceleration test.', speakerKey: 'a1', lang: 'en' });
+    expect(cudaRes.audio.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(capturedProvider).toBe('cuda');
+    cudaTts.shutdown();
+  });
+
+  it('recovers cleanly from mid-pip MLX install failure, enforces offline MLX env & RELAY_VOICE_PROVIDED, validates backend inputs, and falls back CUDA CLI to CPU', async () => {
+    // 1. Mid-pip failure removes broken venv so retry re-runs engine step and succeeds (and preserves 'auto' preference).
+    const retryRoot = join(root, 'tts-mlx-retry');
+    const retryPython = join(retryRoot, 'mlx', 'venv', 'bin', 'python');
+    let pipAttempts = 0;
+    const workerEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+    const retryTts = new TtsService(settings, {
+      dir: retryRoot,
+      platform: 'darwin',
+      arch: 'arm64',
+      uvBin: '/usr/local/bin/uv',
+      pythonBin: '/usr/bin/python3',
+      run: async (opts): Promise<SpawnResult> => {
+        if (opts.bin === '/usr/local/bin/uv' && opts.args[0] === 'venv') {
+          mkdirSync(join(retryRoot, 'mlx', 'venv', 'bin'), { recursive: true });
+          writeFileSync(retryPython, '#!/bin/sh\n', { mode: 0o755 });
+        }
+        if (opts.bin === '/usr/local/bin/uv' && opts.args[0] === 'pip') {
+          pipAttempts++;
+          if (pipAttempts === 1) {
+            return {
+              code: 1,
+              signal: null,
+              stdout: '',
+              stdoutBytes: Buffer.alloc(0),
+              stdoutTruncated: false,
+              stdoutSize: 0,
+              stderr: 'network dropped mid-pip',
+              timedOut: false,
+              aborted: false,
+            };
+          }
+        }
+        if (opts.bin === retryPython && opts.keepStdinOpen) {
+          workerEnvs.push(opts.env);
+          const stdin = new PassThrough();
+          const fakeChild = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
+          return await new Promise<SpawnResult>((resolve) => {
+            let done = false;
+            const finish = (code: number | null, aborted = false) => {
+              if (done) return;
+              done = true;
+              resolve({
+                code,
+                signal: aborted ? 'SIGTERM' : null,
+                stdout: '',
+                stdoutBytes: Buffer.alloc(0),
+                stdoutTruncated: false,
+                stdoutSize: 0,
+                stderr: '',
+                timedOut: false,
+                aborted,
+              });
+            };
+            opts.signal?.addEventListener('abort', () => finish(null, true), { once: true });
+            opts.onSpawn?.(fakeChild);
+            let buf = '';
+            stdin.on('data', (chunk: Buffer) => {
+              buf += chunk.toString('utf8');
+              const lines = buf.split('\n');
+              buf = lines.pop() ?? '';
+              for (const line of lines) {
+                if (!line.trim()) continue;
+                const req = JSON.parse(line) as Record<string, unknown>;
+                if (req.op === 'quit') finish(0);
+                else if (req.op === 'init') opts.onLine?.(JSON.stringify({ ok: true, ready: true, sampleRate: 24000 }));
+                else if (req.op === 'speak') {
+                  if (req.out) writeFileSync(String(req.out), Buffer.from('RIFF....WAVEfmt '));
+                  opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 1200, sampleRate: 24000 }));
+                }
+              }
+            });
+          });
+        }
+        return {
+          code: 0,
+          signal: null,
+          stdout: 'ok\n',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
+      },
+    });
+
+    retryTts.update({ mode: 'local', localBackend: 'auto' });
+    retryTts.install('kokoro-v1.1', 'mlx-metal');
+    await vi.waitFor(() => expect(retryTts.status().local.job?.state).toBe('failed'));
+    // Broken venv must be cleaned up on failure so retry re-runs 'engine' instead of skipping to 'model'.
+    expect(existsSync(retryPython)).toBe(false);
+
+    retryTts.install('kokoro-v1.1', 'mlx-metal');
+    await vi.waitFor(() => expect(retryTts.status().local.job?.state).toBe('success'));
+    await vi.waitFor(() => expect(retryTts.status().local.warmup.state).toBe('ready'));
+    expect(pipAttempts).toBe(2);
+    // Installing MLX while localBackend === 'auto' preserves 'auto' (activeBackend is still 'mlx-metal').
+    expect(retryTts.status().local.backend).toBe('auto');
+    expect(retryTts.status().local.activeBackend).toBe('mlx-metal');
+    // Runtime worker runs strictly offline with telemetry disabled.
+    expect(workerEnvs[0]?.HF_HUB_OFFLINE).toBe('1');
+    expect(workerEnvs[0]?.HF_HUB_DISABLE_TELEMETRY).toBe('1');
+    retryTts.shutdown();
+
+    // 2. RELAY_VOICE_PROVIDED refuses MLX and CUDA installs.
+    const providedTts = new TtsService(settings, {
+      dir: join(root, 'tts-provided-gpu'),
+      platform: 'darwin',
+      arch: 'arm64',
+      pythonBin: '/usr/bin/python3',
+      provided: true,
+    });
+    expect(() => providedTts.install('kokoro-v1.1', 'mlx-metal')).toThrow(/RELAY_VOICE_PROVIDED/);
+    providedTts.shutdown();
+
+    // 3. HTTP routes reject invalid localBackend and backend values (including backend: 'auto' on /install).
+    const hub = new Hub();
+    const providers = new ProviderService(settings);
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const httpTts = new TtsService(settings, { dir: join(root, 'tts-http-val') });
+    const httpApp = createApp({ auth: null, store, settings, hub, orchestrator, providers, tts: httpTts });
+    const HOST = { Host: 'localhost:8787', 'Content-Type': 'application/json' };
+    const badSettings = await httpApp.request('/api/tts/settings', {
+      method: 'PUT',
+      headers: HOST,
+      body: JSON.stringify({ localBackend: 'rocm-invalid' }),
+    });
+    expect(badSettings.status).toBe(400);
+    const badInstall = await httpApp.request('/api/tts/install', {
+      method: 'POST',
+      headers: HOST,
+      body: JSON.stringify({ backend: 'auto' }),
+    });
+    expect(badInstall.status).toBe(400);
+    httpTts.shutdown();
+
+    // 4. CUDA CLI failure falls back transparently to --provider=cpu.
+    const cudaCliRoot = join(root, 'tts-cuda-cli-fallback');
+    const cudaBuild = TTS_SHERPA_CUDA_BUILDS[12];
+    const cudaBin = join(cudaCliRoot, 'engine', 'v2.0.3-cuda', cudaBuild.bin);
+    const cudaModelDir = join(cudaCliRoot, 'models', TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'].dirName);
+    mkdirSync(join(cudaBin, '..'), { recursive: true });
+    mkdirSync(cudaModelDir, { recursive: true });
+    writeFileSync(cudaBin, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(cudaModelDir, 'model.onnx'), 'onnx');
+    writeFileSync(join(cudaModelDir, 'voices.bin'), 'voices');
+    writeFileSync(join(cudaModelDir, 'tokens.txt'), 'tokens');
+
+    const cliProviders: string[] = [];
+    const cudaCliTts = new TtsService(settings, {
+      dir: cudaCliRoot,
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: null,
+      hardware: {
+        platform: 'linux-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        recommendedBackend: 'sherpa-cuda',
+      },
+      run: async (opts): Promise<SpawnResult> => {
+        const provArg = opts.args.find((a) => a.startsWith('--provider=')) ?? '';
+        cliProviders.push(provArg);
+        if (provArg === '--provider=cuda') {
+          return {
+            code: 1,
+            signal: null,
+            stdout: '',
+            stdoutBytes: Buffer.alloc(0),
+            stdoutTruncated: false,
+            stdoutSize: 0,
+            stderr: 'libcublasLt.so.12: cannot open shared object file',
+            timedOut: false,
+            aborted: false,
+          };
+        }
+        const outArg = opts.args.find((a) => a.startsWith('--output-filename='));
+        if (outArg) writeFileSync(outArg.slice('--output-filename='.length), Buffer.from('RIFF....WAVEfmt '));
+        return {
+          code: 0,
+          signal: null,
+          stdout: '',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
+      },
+    });
+    cudaCliTts.update({ mode: 'local', localBackend: 'sherpa-cuda', localModel: 'kokoro-v1.1' });
+    const fbRes = await cudaCliTts.speak({ text: 'Fallback from missing CUDA lib.', speakerKey: 'a1', lang: 'en' });
+    expect(fbRes.audio.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(cliProviders).toContain('--provider=cuda');
+    // CPU fallback omits --provider=cuda (sherpa-onnx defaults to CPU).
+    expect(cliProviders).toContain('');
+    cudaCliTts.shutdown();
   });
 });

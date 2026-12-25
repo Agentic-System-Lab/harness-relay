@@ -7045,4 +7045,53 @@ law tts_ok_requires_exit_and_output:
     VoiceOut.is_local_failed(VoiceOut.tts_local_failure_kind(False{}, False{}, x, False{}))
   ) == True{} : Bool}
 
+law tts_backend_cpu_pref_always_cpu:
+  for apple: Bool
+  for cuda: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {VoiceOut.tts_select_local_backend(VoiceOut.BackendCpuPref{}, apple, cuda, mlx_i, cuda_i, cpu_i, py) == VoiceOut.BackendCpu{} : VoiceOut.LocalBackendId}
+
+law tts_backend_mlx_only_apple_silicon:
+  for pref: VoiceOut.LocalBackendPref
+  for cuda: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.not(VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(pref, False{}, cuda, mlx_i, cuda_i, cpu_i, py))) == True{} : Bool}
+
+law tts_backend_cuda_only_linux_cuda:
+  for pref: VoiceOut.LocalBackendPref
+  for apple: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.not(VoiceOut.is_backend_cuda(VoiceOut.tts_select_local_backend(pref, apple, False{}, mlx_i, cuda_i, cpu_i, py))) == True{} : Bool}
+
+law tts_backend_auto_prefers_installed_gpu:
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.and(
+    VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, True{}, False{}, True{}, False{}, cpu_i, py)),
+    VoiceOut.is_backend_cuda(VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, False{}, True{}, False{}, True{}, cpu_i, py))
+  ) == True{} : Bool}
+
+law tts_backend_mlx_requires_install_or_python:
+  for pref: VoiceOut.LocalBackendPref
+  for apple: Bool
+  for cuda: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  {Bool.not(VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(pref, apple, cuda, False{}, cuda_i, cpu_i, False{}))) == True{} : Bool}
+
+law tts_backend_auto_keeps_installed_cpu:
+  for apple: Bool
+  for cuda: Bool
+  for py: Bool
+  {VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, apple, cuda, False{}, False{}, True{}, py) == VoiceOut.BackendCpu{} : VoiceOut.LocalBackendId}
+
 

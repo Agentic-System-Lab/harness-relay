@@ -286,6 +286,10 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       cloud: { ready: true, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
       local: {
         ready: false,
+        backend: 'auto',
+        activeBackend: 'sherpa-cpu',
+        hardware: { platform: 'linux-x64', gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' },
+        backends: [{ id: 'sherpa-cpu', installed: false, supported: true, recommended: true }],
         engine: { installed: false, supported: true },
         models: [],
         model: 'kokoro-int8-v1.1',
@@ -334,8 +338,17 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     expect(player.getSnapshot().state).toBe('idle');
   });
 
-  it('uses progressive short-first chunking in local mode for Traditional Chinese prose', async () => {
-    const speakTexts: string[] = [];
+  it('uses ultra-short first chunking, prevents cold-start FIFO inversion, eagerly prefetches subsequent chunks, and aborts prefetches on skip/error/pause', async () => {
+    const speakEvents: Array<{ text: string; aborted: boolean }> = [];
+    const audios: Array<{ onended: (() => void) | null; play: ReturnType<typeof vi.fn>; pause: ReturnType<typeof vi.fn> }> = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((r) => {
+      releaseSecond = r;
+    });
     vi.stubGlobal(
       'Audio',
       class {
@@ -343,11 +356,12 @@ describe('TtsPlayer & pickBrowserVoice', () => {
         playbackRate = 1;
         onended: (() => void) | null = null;
         onerror: (() => void) | null = null;
-        constructor(src: string) {
-          this.src = src;
-        }
         play = vi.fn(async () => undefined);
         pause = vi.fn();
+        constructor(src: string) {
+          this.src = src;
+          audios.push(this);
+        }
       },
     );
     vi.stubGlobal('URL', {
@@ -359,7 +373,13 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       vi.fn(async (input: string, init?: RequestInit) => {
         if (String(input).includes('/api/tts/speak')) {
           const body = JSON.parse(String(init?.body ?? '{}')) as { text: string };
-          speakTexts.push(body.text);
+          const ev = { text: body.text, aborted: false };
+          speakEvents.push(ev);
+          init?.signal?.addEventListener('abort', () => {
+            ev.aborted = true;
+          });
+          if (speakEvents.length === 1) await firstGate;
+          if (speakEvents.length === 2) await secondGate;
           return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/wav' } });
         }
         return new Response('{}', { status: 200 });
@@ -371,13 +391,20 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       ready: true,
       mode: 'local',
       speechDepth: 'focus',
-      autoRead: false,
+      autoRead: true,
       rate: 1,
       distinctVoices: true,
       speakerCue: false,
       cloud: { ready: false, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
       local: {
         ready: true,
+        backend: 'auto',
+        activeBackend: 'sherpa-cpu',
+        hardware: { platform: 'darwin-arm64', gpu: 'metal', gpuLabel: 'Apple Silicon (Metal / MLX)', recommendedBackend: 'mlx-metal' },
+        backends: [
+          { id: 'mlx-metal', installed: false, supported: true, recommended: true },
+          { id: 'sherpa-cpu', installed: true, supported: true, recommended: false },
+        ],
         engine: { installed: true, supported: true },
         models: [],
         model: 'kokoro-v1.1',
@@ -389,8 +416,11 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       platform: 'darwin-arm64',
     });
 
+    // Long enough to produce 3 CJK chunks (<=36, <=120, remainder).
     const zhText =
-      '這是第一句重點摘要。這是第二句詳細說明，補充系統效能測試結果與量化模型在蘋果晶片上的延遲差異。這是第三句接著解釋常駐工作行程與重啟安全機制，確保服務不會留下殘留行程。';
+      '這是第一句重點摘要。' +
+      '這是第二句非常詳細的系統架構與效能測試說明，完整補充了蘋果晶片上量化模型與完整精度模型在推理延遲上的關鍵差異，以及為什麼改用完整精度與常駐工作程序能大幅縮短首次發聲的等待時間並且讓後續段落無縫銜接播放，讓團隊討論結果聽起來更加自然流暢。' +
+      '這是第三句接著解釋常駐工作行程的閒置自動回收與重啟安全機制，確保服務關閉或重新啟動時不會留下任何殘留行程，並且會在不同硬體平台上自動選配最適合的推論引擎。';
     player.playText({
       sourceId: 'local-zh',
       text: zhText,
@@ -400,9 +430,112 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       alreadySpokenProse: true,
     });
 
-    await vi.waitFor(() => expect(speakTexts.length).toBeGreaterThanOrEqual(2));
-    expect(speakTexts[0]!.length).toBeLessThanOrEqual(65);
-    expect(speakTexts[1]!.length).toBeLessThanOrEqual(120);
+    // Cold chunk 0 fires alone first so chunk 1 can never overtake chunk 0 in the server's FIFO queue.
+    await vi.waitFor(() => expect(speakEvents.length).toBe(1));
+    expect(speakEvents[0]!.text.length).toBeLessThanOrEqual(36);
+
+    // Once chunk 0 resolves, chunk 1 prefetches immediately while chunk 0 plays.
+    releaseFirst();
+    await vi.waitFor(() => expect(player.getSnapshot().state).toBe('playing'));
+    await vi.waitFor(() => expect(speakEvents.length).toBe(2));
+    expect(speakEvents[1]!.text.length).toBeLessThanOrEqual(120);
+
+    // When chunk 0 finishes playing while chunk 1 is still in-flight (warm prefetch), chunk 2 fires
+    // eagerly BEFORE chunk 1 resolves (zero inter-chunk HTTP idle gap).
+    audios[0]!.onended?.();
+    await vi.waitFor(() => expect(speakEvents.length).toBe(3));
+    expect(speakEvents[2]!.text.length).toBeGreaterThan(0);
+
+    // Pausing during loading aborts the in-flight chunk 2 prefetch.
+    player.pause();
+    expect(speakEvents[2]!.aborted).toBe(true);
+    releaseSecond();
+    player.stop();
+  });
+
+  it('aborts stale prefetches on next()/prev() skip and on chunk synthesis error', async () => {
+    const aborts: boolean[] = [];
+    let reqCount = 0;
+    let failThird = false;
+    vi.stubGlobal(
+      'Audio',
+      class {
+        playbackRate = 1;
+        onended: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        play = vi.fn(async () => undefined);
+        pause = vi.fn();
+      },
+    );
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:skip'), revokeObjectURL: vi.fn() });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (!String(input).includes('/api/tts/speak')) return new Response('{}', { status: 200 });
+        const idx = reqCount++;
+        aborts[idx] = false;
+        init?.signal?.addEventListener('abort', () => {
+          aborts[idx] = true;
+        });
+        if (idx === 1) {
+          // Hang prefetch of item 1 chunk 1 until aborted by next()
+          await new Promise<void>((_, rej) => {
+            init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError')), { once: true });
+          });
+        }
+        if (idx === 2 && failThird) {
+          return new Response(JSON.stringify({ error: 'synthesis error' }), { status: 503 });
+        }
+        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/wav' } });
+      }),
+    );
+
+    const player = new TtsPlayer();
+    player.syncStatus({
+      ready: true,
+      mode: 'local',
+      speechDepth: 'focus',
+      autoRead: true,
+      rate: 1,
+      distinctVoices: true,
+      speakerCue: false,
+      cloud: { ready: false, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
+      local: {
+        ready: true,
+        backend: 'auto',
+        activeBackend: 'sherpa-cpu',
+        hardware: { platform: 'linux-x64', gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' },
+        backends: [{ id: 'sherpa-cpu', installed: true, supported: true, recommended: true }],
+        engine: { installed: true, supported: true },
+        models: [],
+        model: 'kokoro-v1.1',
+        bin: '',
+        dir: '',
+        warmup: { state: 'ready', ms: 500 },
+      },
+      briefing: { model: '', available: [], ready: false },
+      platform: 'linux-x64',
+    });
+
+    const msg = (id: string, text: string): ChatMessage => ({
+      id,
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Claude',
+      createdAt: 1,
+      status: 'done',
+      parts: [{ type: 'text', text }],
+    });
+    const longEn =
+      'First sentence is short enough for chunk zero. Second sentence continues with enough text so that chunk one is scheduled for prefetch immediately after chunk zero finishes.';
+    player.playMessage(msg('m1', longEn), { conversationId: 'c1', lang: 'en', depth: 'full' });
+    player.enqueueAutoRead(msg('m2', 'Second item short.'), { conversationId: 'c1', lang: 'en' });
+
+    await vi.waitFor(() => expect(reqCount).toBe(2));
+    // Skipping to item 2 must abort item 1's hanging chunk-1 prefetch so it doesn't stall item 2.
+    failThird = true;
+    player.next();
+    expect(aborts[1]).toBe(true);
+    await vi.waitFor(() => expect(player.getSnapshot().state).toBe('error'));
     player.stop();
   });
 });

@@ -196,6 +196,7 @@ export class TtsPlayer {
   private audioSynthesizedRate = 1;
   private activeObjectUrl?: string;
   private prefetch = new Map<string, Promise<Blob>>();
+  private serverVoiceKey = '';
   private listeners = new Set<() => void>();
   private snapshot: TtsPlayerSnapshot;
   private keepAliveTimer?: ReturnType<typeof setInterval>;
@@ -217,6 +218,13 @@ export class TtsPlayer {
 
   /** Syncs settings loaded from GET /api/tts or PUT /api/tts/settings. */
   syncStatus(status: TtsStatus): void {
+    const nextVoiceKey = `${status.mode}:${status.local.activeBackend}:${status.local.model}:${status.distinctVoices ? 1 : 0}`;
+    if (this.serverVoiceKey && this.serverVoiceKey !== nextVoiceKey) {
+      this.prefetchAbort?.abort();
+      this.prefetchAbort = undefined;
+      this.prefetch.clear();
+    }
+    this.serverVoiceKey = nextVoiceKey;
     this.prefs = {
       mode: status.mode,
       depth: status.speechDepth,
@@ -483,6 +491,9 @@ export class TtsPlayer {
     if (this.state === 'loading') {
       this.runToken++;
       this.abort?.abort();
+      this.prefetchAbort?.abort();
+      this.prefetchAbort = undefined;
+      this.prefetch.clear();
     }
     this.state = 'paused';
     this.updateMediaSession('paused');
@@ -514,7 +525,7 @@ export class TtsPlayer {
       this.stop();
       return;
     }
-    this.teardownActive(false);
+    this.teardownActive(true);
     this.history.push(this.currentItem);
     this.currentItem = this.queue.shift();
     this.chunkIndex = 0;
@@ -525,7 +536,7 @@ export class TtsPlayer {
   prev(): void {
     if (!this.currentItem) return;
     if (this.chunkIndex > 0) {
-      this.teardownActive(false);
+      this.teardownActive(true);
       this.chunkIndex = 0;
       this.error = undefined;
       this.playCurrentChunk();
@@ -533,7 +544,7 @@ export class TtsPlayer {
     }
     const previous = this.history.pop();
     if (!previous) return;
-    this.teardownActive(false);
+    this.teardownActive(true);
     this.queue.unshift(this.currentItem);
     this.currentItem = previous;
     this.chunkIndex = 0;
@@ -715,18 +726,44 @@ export class TtsPlayer {
     const lang = detectTextLang(text, item.lang);
     const requestedRate = this.prefs.rate;
     const roster = item.roster.slice(0, 32);
-    const fetchKey = `${item.id}:${this.chunkIndex}:${this.prefs.mode}:${requestedRate}`;
+    const voiceSig = this.serverVoiceKey || `${this.prefs.mode}:${this.prefs.distinctVoices ? 1 : 0}`;
+    const fetchKey = `${item.id}:${this.chunkIndex}:${voiceSig}:${requestedRate}`;
     const existing = this.prefetch.get(fetchKey);
     this.prefetch.delete(fetchKey);
 
-    let blob: Blob;
-    try {
-      if (existing) {
-        try {
-          blob = await existing;
-        } catch {
-          if (this.runToken !== token || controller.signal.aborted) return;
-          blob = await api.speakTts(
+    const scheduleNextPrefetch = () => {
+      const nextChunk = item.chunks[this.chunkIndex + 1];
+      if (!nextChunk || this.runToken !== token || controller.signal.aborted) return;
+      const nextKey = `${item.id}:${this.chunkIndex + 1}:${voiceSig}:${requestedRate}`;
+      if (this.prefetch.has(nextKey)) return;
+      if (!this.prefetchAbort || this.prefetchAbort.signal.aborted) {
+        this.prefetchAbort = new AbortController();
+      }
+      const nextPromise = api
+        .speakTts(
+          {
+            text: nextChunk,
+            speakerKey: item.speakerKey,
+            roster,
+            rate: requestedRate,
+            lang: detectTextLang(nextChunk, item.lang),
+          },
+          this.prefetchAbort.signal,
+        )
+        .catch((err) => {
+          this.prefetch.delete(nextKey);
+          throw err;
+        });
+      nextPromise.catch(() => undefined);
+      this.prefetch.set(nextKey, nextPromise);
+    };
+
+    const curPromise = existing
+      ? existing.catch(() => {
+          if (this.runToken !== token || controller.signal.aborted) {
+            return Promise.reject(new DOMException('Aborted', 'AbortError'));
+          }
+          return api.speakTts(
             {
               text,
               speakerKey: item.speakerKey,
@@ -736,9 +773,8 @@ export class TtsPlayer {
             },
             controller.signal,
           );
-        }
-      } else {
-        blob = await api.speakTts(
+        })
+      : api.speakTts(
           {
             text,
             speakerKey: item.speakerKey,
@@ -748,43 +784,28 @@ export class TtsPlayer {
           },
           controller.signal,
         );
-      }
+
+    // When `existing` is already in-flight/resolved (chunks >= 1), chunk N is already ahead in the
+    // server's FIFO queue, so queue chunk N+1 immediately for zero inter-chunk gap. For a cold
+    // chunk 0 (`!existing`), wait for chunk 0 to resolve first so chunk 1 can never overtake chunk 0
+    // on two HTTP sockets and delay time-to-first-audio.
+    if (existing) scheduleNextPrefetch();
+
+    let blob: Blob;
+    try {
+      blob = await curPromise;
     } catch (err) {
       if (this.runToken !== token || controller.signal.aborted) return;
+      this.prefetchAbort?.abort();
+      this.prefetchAbort = undefined;
+      this.prefetch.clear();
       this.state = 'error';
       this.error = err instanceof Error ? err.message : String(err);
       this.emit();
       return;
     }
     if (this.runToken !== token) return;
-
-    // Prefetch next chunk in parallel using a dedicated AbortController that survives chunk transitions.
-    const nextChunk = item.chunks[this.chunkIndex + 1];
-    if (nextChunk) {
-      const nextKey = `${item.id}:${this.chunkIndex + 1}:${this.prefs.mode}:${requestedRate}`;
-      if (!this.prefetch.has(nextKey)) {
-        if (!this.prefetchAbort || this.prefetchAbort.signal.aborted) {
-          this.prefetchAbort = new AbortController();
-        }
-        const nextPromise = api
-          .speakTts(
-            {
-              text: nextChunk,
-              speakerKey: item.speakerKey,
-              roster,
-              rate: requestedRate,
-              lang: detectTextLang(nextChunk, item.lang),
-            },
-            this.prefetchAbort.signal,
-          )
-          .catch((err) => {
-            this.prefetch.delete(nextKey);
-            throw err;
-          });
-        nextPromise.catch(() => undefined);
-        this.prefetch.set(nextKey, nextPromise);
-      }
-    }
+    if (!existing) scheduleNextPrefetch();
 
     this.revokeObjectUrl();
     const url = URL.createObjectURL(blob);

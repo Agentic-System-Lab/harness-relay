@@ -9318,4 +9318,168 @@ def Laws.tts_ok_requires_exit_and_output(x):
     case True{}:
       {==}
 
+def Laws.tts_backend_cpu_pref_always_cpu(apple, cuda, mlx_i, cuda_i, cpu_i, py):
+  {==}
+
+def Laws.tts_backend_mlx_only_apple_silicon(pref, cuda, mlx_i, cuda_i, cpu_i, py):
+  match pref cuda mlx_i cuda_i cpu_i py:
+    case VoiceOut.BackendCpuPref{} _ _ _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} _ _ _ _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} False{} _ _ _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} True{} _ _ _ _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} True{} _:
+      {==}
+
+def Laws.tts_backend_cuda_only_linux_cuda(pref, apple, mlx_i, cuda_i, cpu_i, py):
+  match pref apple mlx_i cuda_i cpu_i py:
+    case VoiceOut.BackendCpuPref{} _ _ _ _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} _ _ _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} False{} _ _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} True{} False{} _ _ False{}:
+      {==}
+    case VoiceOut.BackendMlxPref{} True{} False{} _ _ True{}:
+      {==}
+    case VoiceOut.BackendMlxPref{} True{} True{} _ _ _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} True{} _:
+      {==}
+
+def Laws.tts_backend_auto_prefers_installed_gpu(cpu_i, py):
+  match cpu_i py:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.tts_backend_mlx_requires_install_or_python(pref, apple, cuda, cuda_i, cpu_i):
+  match pref apple cuda cuda_i cpu_i:
+    case VoiceOut.BackendCpuPref{} _ _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} False{} _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} True{} _ _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} _ False{} _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} _ True{} _ _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_backend_auto_keeps_installed_cpu(apple, cuda, py):
+  match apple cuda:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
 

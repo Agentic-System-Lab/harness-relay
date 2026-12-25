@@ -234,8 +234,8 @@ src/
     presets.ts             內建團隊範本（兩種語言）
     validate.ts            agent、設定、排程與模型來源的輸入驗證
     voice.ts               語音輸入：安裝 whisper.cpp 引擎與模型（固定版本、檢查 SHA-256）、引擎程序、語音轉文字
-    tts.ts                 語音輸出（TtsService）：設定持久化、透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫雲端 OpenAI 相容 `/audio/speech`、可選本機 `sherpa-onnx` + Kokoro v1.1（固定版本、SHA-256 驗證、序列化常駐 C API 工作行程並可自動退回 CLI、OOV 符號正規化、明確逾時處理、暫存 WAV 即時清除）、有界 LRU 音訊快取，以及以 `llmComplete()` 產生並可退回規則摘要的第三階段口語簡報
-    ttsWorker.ts           常駐 stdin/stdout JSON-lines 本機語音工作行程，透過 Python `ctypes` 呼叫固定版 `sherpa-onnx` v2.0.3 的 `libsherpa-onnx-c-api`（由 `process.ts` 管理、不開 TCP 埠、閒置 10 分鐘退出、伺服器重啟或 stdin EOF 時乾淨結束不留殘留）
+    tts.ts                 語音輸出（TtsService）：設定持久化、透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫雲端 OpenAI 相容 `/audio/speech`、依平台與 GPU 差異化選配的本機神經語音（Apple Silicon MLX Metal GPU、Linux NVIDIA CUDA GPU、跨平台 CPU `sherpa-onnx` + Kokoro v1.1；SHA-256 驗證、序列化常駐工作行程與自動退回、OOV 符號正規化、明確逾時處理、暫存 WAV 即時清除）、有界 LRU 音訊快取，以及以 `llmComplete()` 產生並可退回規則摘要的第三階段口語簡報
+    ttsWorker.ts           常駐 stdin/stdout JSON-lines 本機語音工作行程（`LocalTtsWorker` 呼叫固定版 `sherpa-onnx` v2.0.3 `libsherpa-onnx-c-api` 支援 CPU／CUDA，`MlxTtsWorker` 呼叫 Apple Silicon Metal `mlx-audio` Kokoro；由 `process.ts` 管理、不開 TCP 埠、閒置 10 分鐘退出、伺服器重啟或 stdin EOF 時乾淨結束不留殘留）
     meetings.ts            會議筆記（MeetingService）：伺服器上一次只錄一場，分頁不見時暫停，每個音訊串流依序交給 VoiceService 轉錄，存進 SQLite、經 SSE 送出；綁定所屬對話的 meeting_transcript 工具
     diarization.ts         會議筆記可選的本機多人語者區分（sherpa-onnx，模型固定版本並檢查 checksum，需要時才下載），一場會議各段之間的說話者只在記憶體裡對應
     cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（僅對需要的配方以 `--allow-scripts` 明確允許其安裝腳本，其餘一律停用腳本，並清除繼承的 `npm_config_*` 腳本與 prefix 覆寫；Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
@@ -1018,10 +1018,10 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `DELETE /api/voice` | 刪除下載的模型與引擎（Homebrew 安裝的會保留） |
 | `POST /api/voice/prepare` | 先啟動本機引擎，準備語音轉文字（雲端模式為空操作；開始錄音時、會議筆記等著開始或繼續時送出）；`{ diarization?: boolean }`：`true` 時若多人語者分離已開啟，也一併暖機（距上次暖機 10 分鐘內不再重跑） |
 | `POST /api/voice/transcribe` | `{ audio }`（base64 的 16 kHz 單聲道 16-bit WAV，最長 120 秒）→ `{ text }`（尚未設定語音輸入時 409；上游辨識失敗時 503） |
-| `GET /api/tts` | → `TtsStatus`：引擎模式（`browser` / `cloud` / `local`）、播放偏好（`rate`、`speechDepth`、`autoRead`、`distinctVoices`、`speakerCue`、`briefingModel`）、雲端 OpenAI 相容連線、本機 `sherpa-onnx` + Kokoro v1.1 引擎／模型／預熱狀態、安裝工作與口語簡報可用性 |
-| `PUT /api/tts/settings` | `{ mode?, rate?, speechDepth?, autoRead?, distinctVoices?, speakerCue?, cloudBackend?, cloudModel?, cloudVoice?, localModel?, localBin?, briefingModel? }` → `TtsStatus`（切至本機模式或更換本機模型／執行檔時自動觸發背景預熱） |
-| `POST /api/tts/prepare` | → `TtsStatus`：在背景預熱已安裝的本機 `sherpa-onnx` + Kokoro v1.1 模型（單飛執行、10 分鐘內不重複預熱） |
-| `POST /api/tts/install` | `{ model? }` → `TtsStatus`：在背景下載並以 SHA-256 驗證固定版本的 `sherpa-onnx` v2.0.3 與 Kokoro v1.1 模型（已有安裝執行中或設了 `RELAY_VOICE_PROVIDED` 時回 409） |
+| `GET /api/tts` | → `TtsStatus`：引擎模式（`browser` / `cloud` / `local`）、播放偏好（`rate`、`speechDepth`、`autoRead`、`distinctVoices`、`speakerCue`、`briefingModel`）、雲端 OpenAI 相容連線、本機硬體偵測（`hardware`）、各平台後端（`mlx-metal` / `sherpa-cuda` / `sherpa-cpu`）、`activeBackend`、Kokoro 引擎／模型／預熱狀態、安裝工作與口語簡報可用性 |
+| `PUT /api/tts/settings` | `{ mode?, rate?, speechDepth?, autoRead?, distinctVoices?, speakerCue?, cloudBackend?, cloudModel?, cloudVoice?, localBackend?, localModel?, localBin?, briefingModel? }` → `TtsStatus`（切至本機模式或更換本機後端／模型／執行檔時自動觸發背景預熱） |
+| `POST /api/tts/prepare` | → `TtsStatus`：在背景預熱目前啟用的本機後端（`mlx-metal` 的 Kokoro-82M-bf16 或 `sherpa-onnx` CUDA/CPU 的 Kokoro v1.1，單飛執行、10 分鐘內不重複預熱） |
+| `POST /api/tts/install` | `{ model?, backend? }` → `TtsStatus`：在背景安裝指定或目前選用的本機後端（`mlx-metal` 隔離虛擬環境與鎖定版本的 `Kokoro-82M-bf16`，或以 SHA-256 驗證固定版本的 `sherpa-onnx` v2.0.3 CUDA/CPU 與 Kokoro v1.1 模型；已有安裝執行中或設了 `RELAY_VOICE_PROVIDED` 時回 409） |
 | `DELETE /api/tts/install` | 取消進行中的本機語音輸出安裝 |
 | `DELETE /api/tts/models/:model` | 刪除已下載的 Kokoro 模型 |
 | `DELETE /api/tts` | 刪除已下載的本機語音輸出引擎與模型 |

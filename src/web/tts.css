@@ -233,6 +233,11 @@
   gap: 6px;
 }
 
+.tts-card .segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 .tts-card .tts-rate-row button {
   color: var(--muted);
   transition:
@@ -279,7 +284,8 @@
   .focus-digest-listen-btn {
     min-height: 44px;
   }
-  .tts-card .tts-rate-row button {
+  .tts-card .tts-rate-row button,
+  .tts-card .segmented button {
     min-width: 44px;
     min-height: 44px;
   }

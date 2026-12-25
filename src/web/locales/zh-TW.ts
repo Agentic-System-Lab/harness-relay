@@ -3432,7 +3432,8 @@ export const zhTW = {
     modeHints: {
       browser: '直接使用瀏覽器與作業系統內建語音，零安裝、離線、免費。',
       cloud: '透過「設定 → 成員 → 模型連線」的 OpenAI 或相容端點（/audio/speech）合成高自然度語音，金鑰留在伺服器。',
-      local: '在本機透過 sherpa-onnx 與 Kokoro v1.1（支援中英雙語與多聲線）離線合成，資料不離開這台電腦。',
+      local:
+        '在本機離線合成 Kokoro 神經語音（支援中英雙語與多聲線），可依硬體選配 Apple Silicon GPU（MLX）、Linux NVIDIA GPU（CUDA）或通用 CPU（sherpa-onnx），資料不離開這台電腦。',
     },
     depthLabel: '預設朗讀範圍',
     depths: {
@@ -3452,6 +3453,16 @@ export const zhTW = {
     cloudVoice: '預設聲線',
     cloudPrivacyNote: (label: string) => `使用雲端模式時，清理過的朗讀文字會傳送至 ${label} 合成音訊（會自動略過密鑰卡並遮罩機密內容）。`,
     localEngine: '本機引擎',
+    localBackendLabel: '推論後端',
+    localBackends: {
+      auto: '自動選配',
+      'mlx-metal': 'Apple Silicon GPU（MLX）',
+      'sherpa-cuda': 'NVIDIA GPU（CUDA）',
+      'sherpa-cpu': 'CPU（sherpa-onnx）',
+    },
+    localHardwareDetected: (gpu: string, active: string) => `偵測到硬體：${gpu} · 目前採用：${active}`,
+    localMlxModelTitle: 'Kokoro 82M（MLX Metal GPU）',
+    localMlxModelDesc: '於隔離本機虛擬環境中原生使用 Apple Silicon GPU 加速（比 CPU 快約 5–10 倍，支援中英雙語多聲線）',
     localEngineMissing: (size: string) => `尚未安裝；安裝時會從 GitHub 下載 sherpa-onnx 官方版本（${size}）。`,
     localUnsupported: '目前系統架構沒有預先編譯的 sherpa-onnx 語音合成版本，請改用系統語音或雲端模型。',
     localModels: '本機語音模型',
@@ -3474,6 +3485,7 @@ export const zhTW = {
     localWarmupRetry: '重新預熱',
     localSteps: {
       engine: '下載 sherpa-onnx 語音引擎',
+      mlxEngine: '建立 Apple Silicon GPU（MLX）Python 環境',
       model: (name: string) => `下載模型 ${name}`,
       check: '驗證語音引擎',
     },

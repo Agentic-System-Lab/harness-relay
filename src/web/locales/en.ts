@@ -3388,7 +3388,8 @@ export const en: Messages = {
       browser: 'Uses your browser and OS built-in voices with zero setup, offline and free.',
       cloud:
         'Synthesizes natural speech via OpenAI or any compatible /audio/speech endpoint in Model connections; keys stay on the server.',
-      local: 'Runs sherpa-onnx with Kokoro v1.1 (bilingual Chinese & English, multi-speaker) offline on this computer.',
+      local:
+        'Runs Kokoro neural speech offline on this computer — with optional Apple Silicon Metal (MLX) or Linux NVIDIA CUDA GPU acceleration, or universal CPU (sherpa-onnx).',
     },
     depthLabel: 'Default reading depth',
     depths: {
@@ -3409,6 +3410,17 @@ export const en: Messages = {
     cloudPrivacyNote: (label) =>
       `In cloud mode, cleaned spoken text is sent to ${label} for synthesis (secret cards are skipped and secrets are masked).`,
     localEngine: 'Local engine',
+    localBackendLabel: 'Inference backend',
+    localBackends: {
+      auto: 'Auto',
+      'mlx-metal': 'Apple Silicon GPU (MLX)',
+      'sherpa-cuda': 'NVIDIA GPU (CUDA)',
+      'sherpa-cpu': 'CPU (sherpa-onnx)',
+    },
+    localHardwareDetected: (gpu, active) => `Detected hardware: ${gpu} · Active backend: ${active}`,
+    localMlxModelTitle: 'Kokoro 82M (MLX Metal GPU)',
+    localMlxModelDesc:
+      'Runs natively on Apple Silicon GPU in an isolated local venv (~5–10× faster than CPU, bilingual Chinese & English voices)',
     localEngineMissing: (size) => `Not installed; installing downloads the official sherpa-onnx package from GitHub (${size}).`,
     localUnsupported: 'No prebuilt sherpa-onnx TTS package is available for this platform. Use System voice or Cloud model instead.',
     localModels: 'Local voice models',
@@ -3438,6 +3450,7 @@ export const en: Messages = {
     localWarmupRetry: 'Warm up again',
     localSteps: {
       engine: 'Download sherpa-onnx TTS engine',
+      mlxEngine: 'Set up Python environment for Apple Silicon GPU (MLX)',
       model: (name) => `Download the ${name} model`,
       check: 'Verify speech engine',
     },

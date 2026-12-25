@@ -1,5 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statfsSync } from 'node:fs';
+import {
+  chmodSync,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statfsSync,
+  writeFileSync,
+} from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
@@ -8,6 +19,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import {
   assignCloudVoice,
   assignKokoroSpeakerId,
+  assignMlxKokoroVoice,
   buildOralBriefingContext,
   containsLikelySecret,
   detectTextLang,
@@ -19,6 +31,7 @@ import {
   ttsInstallMayPublish,
   ttsLocalExecRoute,
   ttsLocalFailureKind,
+  ttsSelectLocalBackend,
   ttsWarmupShouldRun,
 } from '../shared/speechScript';
 import { SHERPA_RELEASE_TAG } from '../shared/toolVersions';
@@ -36,8 +49,11 @@ import {
   type TtsBriefingStatus,
   type TtsCloudBackend,
   type TtsCloudStatus,
+  type TtsHardwareInfo,
   type TtsJobStep,
   type TtsJobView,
+  type TtsLocalBackendId,
+  type TtsLocalBackendInfo,
   type TtsLocalEngineInfo,
   type TtsLocalModelId,
   type TtsSettingsUpdate,
@@ -52,7 +68,7 @@ import { fileExists, findOnPath } from './executable';
 import { currentLang, t } from './i18n';
 import { llmComplete, llmTarget, type LlmRequest, type LlmTarget } from './llmQuery';
 import { pinnedSend, resolveAddresses, SYSTEM_NET, type McpNet } from './oauth/net';
-import { runProcess, tail, type SpawnOptions, type SpawnResult } from './process';
+import { runProcess, runSync, tail, type SpawnOptions, type SpawnResult } from './process';
 import { relayTmpDir, RUN_TMP_PREFIXES, voiceFolder } from './protect';
 import { isLocalHost, localAddresses, relayPorts } from './relaySandbox';
 import type { SettingsStore } from './settings';
@@ -60,9 +76,13 @@ import {
   findPythonForTtsWorker,
   LocalTtsWorker,
   LocalWorkerError,
+  MLX_KOKORO_MODEL_ID,
+  MLX_KOKORO_MODEL_REVISION,
+  MlxTtsWorker,
   sherpaCApiLibPath,
   WORKER_IDLE_MS,
   type LocalTtsWorkerInit,
+  type MlxTtsWorkerInit,
 } from './ttsWorker';
 import { expandPath } from './validate';
 
@@ -135,6 +155,42 @@ export const TTS_SHERPA_BUILDS: Record<string, TtsSherpaBuild> = {
   },
 };
 
+/** Pinned official `sherpa-onnx` v2.0.3 Linux x64 NVIDIA CUDA GPU shared archives. */
+export const TTS_SHERPA_CUDA_BUILDS: Record<12 | 13, TtsSherpaBuild> = {
+  12: {
+    asset: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2`,
+    size: 396_153_128,
+    sha256: '240afaa2788151d03be43da257c90c95400f298b8bc81e6934534cb97a25b483',
+    bin: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu/bin/sherpa-onnx-offline-tts`,
+    libDir: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu/lib`,
+  },
+  13: {
+    asset: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2`,
+    size: 256_661_723,
+    sha256: '2518e9d013436fcde8468c2e05f6d6e87e489b2d81de86bb57c6b2de7798bd55',
+    bin: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu/bin/sherpa-onnx-offline-tts`,
+    libDir: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu/lib`,
+  },
+};
+
+/** Estimated disk footprint for isolated Apple Silicon MLX Metal venv (~540 MB) + Kokoro-82M-bf16 weights (~360 MB). */
+export const TTS_MLX_ESTIMATED_BYTES = 900 * 1024 * 1024;
+const TTS_MLX_VENV_BYTES = 540 * 1024 * 1024;
+const TTS_MLX_WEIGHTS_BYTES = 360 * 1024 * 1024;
+const MLX_AUDIO_PACKAGES = [
+  'mlx-audio==0.6.13',
+  'misaki[zh]==0.9.4',
+  'espeakng-loader',
+  'phonemizer-fork',
+  'num2words',
+  'spacy',
+  'pip',
+] as const;
+const MLX_PREFETCH_SCRIPT =
+  'import sys; from huggingface_hub import snapshot_download; from mlx_audio.tts.utils import load_model; snap = snapshot_download(sys.argv[1], revision=sys.argv[2]); load_model(snap); print("ok")';
+const MLX_OFFLINE_PROBE_SCRIPT =
+  'import sys, wave, mlx_audio, misaki; from huggingface_hub import snapshot_download; from mlx_audio.tts.utils import load_model; snap = snapshot_download(sys.argv[1], revision=sys.argv[2], local_files_only=True); load_model(snap); print("ok")';
+
 export interface TtsLocalModelSpec {
   asset: string;
   size: number;
@@ -203,8 +259,12 @@ export interface TtsHost {
   net: McpNet;
   send: typeof pinnedSend;
   askBriefing: (target: LlmTarget, req: LlmRequest, signal?: AbortSignal) => Promise<{ text: string }>;
-  /** Override Python 3 lookup for the resident C API worker (`null` disables worker, `undefined` auto-detects). */
+  /** Override Python 3 lookup for the resident C API / MLX worker (`null` disables, `undefined` auto-detects). */
   pythonBin?: string | null;
+  /** Override `uv` lookup for isolated MLX venv creation (`null` disables `uv` and uses `python3 -m venv`). */
+  uvBin?: string | null;
+  /** Override detected platform/GPU hardware info (primarily for deterministic offline tests). */
+  hardware?: TtsHardwareInfo;
   /** Override resident worker idle timeout in milliseconds (primarily for tests). */
   workerIdleMs?: number;
   /** Override per-chunk synthesis timeout in milliseconds (primarily for tests). */
@@ -261,6 +321,7 @@ class TtsInstallJob {
 
   constructor(
     readonly model: TtsLocalModelId,
+    readonly backend: TtsLocalBackendId,
     readonly steps: TtsJobStep[],
   ) {
     this.step = steps[0]!;
@@ -301,6 +362,7 @@ class TtsInstallJob {
     return {
       id: this.id,
       model: this.model,
+      backend: this.backend,
       state: this.state,
       steps: this.steps,
       step: this.step,
@@ -340,21 +402,27 @@ export class TtsService {
   private warming?: Promise<void>;
   private warmAbort?: AbortController;
   private warmModel?: TtsLocalModelId;
+  private warmBackend?: TtsLocalBackendId;
   private warmedAt = 0;
   private warmedModel?: TtsLocalModelId;
+  private warmedBackend?: TtsLocalBackendId;
   private warmupMs?: number;
   private warmupState: TtsWarmupState = 'idle';
   private warmupError?: string;
   private readonly worker: LocalTtsWorker;
+  private readonly mlxWorker: MlxTtsWorker;
   private readonly brokenWorkers = new Set<string>();
   private localQueue: Promise<void> = Promise.resolve();
+  private cachedHardware?: TtsHardwareInfo;
 
   constructor(
     private readonly settings: SettingsStore,
     host?: Partial<TtsHost>,
   ) {
     this.host = { ...defaultHost(), ...host };
-    this.worker = new LocalTtsWorker(this.host.run, this.host.workerIdleMs ?? WORKER_IDLE_MS);
+    const idleMs = this.host.workerIdleMs ?? WORKER_IDLE_MS;
+    this.worker = new LocalTtsWorker(this.host.run, idleMs);
+    this.mlxWorker = new MlxTtsWorker(this.host.run, idleMs);
   }
 
   /**
@@ -393,16 +461,146 @@ export class TtsService {
     });
   }
 
+  private resolvePythonBin(): string | undefined {
+    return this.host.pythonBin === null ? undefined : (this.host.pythonBin ?? findPythonForTtsWorker(this.host.env, this.host.platform));
+  }
+
+  private resolveUvBin(): string | undefined {
+    return this.host.uvBin === null ? undefined : (this.host.uvBin ?? findOnPath('uv', this.host.env, this.host.platform));
+  }
+
+  /** Detects GPU hardware once per service instance so local TTS can offer platform-appropriate accelerators. */
+  private hardwareInfo(): TtsHardwareInfo {
+    if (this.host.hardware) return this.host.hardware;
+    if (this.cachedHardware) return this.cachedHardware;
+    const { platform, arch, env } = this.host;
+    const key = `${platform}-${arch}`;
+    let info: TtsHardwareInfo;
+    if (platform === 'darwin' && arch === 'arm64') {
+      const hasMlxPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+      info = {
+        platform: key,
+        gpu: 'metal',
+        gpuLabel: 'Apple Silicon (Metal / MLX)',
+        recommendedBackend: hasMlxPython ? 'mlx-metal' : 'sherpa-cpu',
+      };
+    } else if (platform === 'linux' && platform === process.platform && arch === 'x64') {
+      const smi = findOnPath('nvidia-smi', env, platform);
+      let cudaMajor: 12 | 13 | undefined;
+      let hasNvidia = false;
+      if (smi) {
+        try {
+          const r = runSync(smi, [], { timeoutMs: 2500, env });
+          if (r.status === 0 && r.stdout) {
+            const m = /CUDA Version:\s*(\d+)/i.exec(r.stdout);
+            const major = m ? Number(m[1]) : 0;
+            if (major >= 12) {
+              hasNvidia = true;
+              cudaMajor = major >= 13 ? 13 : 12;
+            }
+          }
+        } catch {
+          /* nvidia-smi probe unavailable */
+        }
+      }
+      if (hasNvidia && cudaMajor) {
+        info = {
+          platform: key,
+          gpu: 'cuda',
+          gpuLabel: `NVIDIA CUDA (${cudaMajor}.x)`,
+          cudaMajor,
+          recommendedBackend: 'sherpa-cuda',
+        };
+      } else if (existsSync('/dev/kfd')) {
+        info = { platform: key, gpu: 'rocm', gpuLabel: 'AMD ROCm (CPU TTS)', recommendedBackend: 'sherpa-cpu' };
+      } else {
+        info = { platform: key, gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' };
+      }
+    } else {
+      info = { platform: key, gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' };
+    }
+    this.cachedHardware = info;
+    return info;
+  }
+
+  private get engineDir(): string {
+    return join(this.host.dir, 'engine', TTS_SHERPA_TAG);
+  }
+
+  private get cudaEngineDir(): string {
+    return join(this.host.dir, 'engine', `${TTS_SHERPA_TAG}-cuda`);
+  }
+
+  private get mlxDir(): string {
+    return join(this.host.dir, 'mlx');
+  }
+
+  private get mlxPython(): string {
+    return join(this.mlxDir, 'venv', 'bin', 'python');
+  }
+
+  private get mlxCacheDir(): string {
+    return join(this.mlxDir, 'cache');
+  }
+
+  private get mlxReadyFile(): string {
+    return join(this.mlxDir, '.ready');
+  }
+
+  private get mlxVenvReadyFile(): string {
+    return join(this.mlxDir, '.venv-ready');
+  }
+
+  private hasMlxInstalled(): boolean {
+    return fileExists(this.mlxPython) && fileExists(this.mlxReadyFile);
+  }
+
+  private mlxWorkerInit(): MlxTtsWorkerInit {
+    const env: NodeJS.ProcessEnv = {
+      ...this.host.env,
+      HF_HOME: this.mlxCacheDir,
+      HF_HUB_OFFLINE: '1',
+      HF_HUB_DISABLE_TELEMETRY: '1',
+      TOKENIZERS_PARALLELISM: 'false',
+    };
+    return {
+      pythonBin: this.mlxPython,
+      cwd: this.mlxDir,
+      env,
+      model: MLX_KOKORO_MODEL_ID,
+      revision: MLX_KOKORO_MODEL_REVISION,
+    };
+  }
+
+  private cudaBuildForHost(): TtsSherpaBuild | undefined {
+    const hw = this.hardwareInfo();
+    if (this.host.platform !== 'linux' || this.host.arch !== 'x64' || hw.gpu !== 'cuda') return undefined;
+    return TTS_SHERPA_CUDA_BUILDS[hw.cudaMajor === 13 ? 13 : 12];
+  }
+
+  private localCudaEngine(): TtsLocalEngineInfo {
+    const build = this.cudaBuildForHost();
+    if (!build) return { installed: false, supported: false };
+    const base: TtsLocalEngineInfo = { installed: false, supported: true, downloadSize: build.size };
+    for (const candidate of [build, TTS_SHERPA_CUDA_BUILDS[12], TTS_SHERPA_CUDA_BUILDS[13]]) {
+      const relayBin = join(this.cudaEngineDir, candidate.bin);
+      if (fileExists(relayBin)) {
+        return { ...base, installed: true, path: relayBin, source: 'relay', version: `${TTS_SHERPA_TAG}-cuda` };
+      }
+    }
+    return base;
+  }
+
   private localWorkerInit(
     engine: TtsLocalEngineInfo,
     modelId: TtsLocalModelId,
     dir: string,
+    provider: 'cpu' | 'cuda' = 'cpu',
   ): { init?: LocalTtsWorkerInit; brokenKey: string } {
     const binPath = engine.path ?? '';
-    const brokenKey = `${binPath}\0${modelId}`;
+    const brokenKey = `${binPath}\0${modelId}\0${provider}`;
     const libPath = binPath ? sherpaCApiLibPath(binPath, this.host.platform) : undefined;
-    const pythonBin =
-      this.host.pythonBin === null ? undefined : (this.host.pythonBin ?? findPythonForTtsWorker(this.host.env, this.host.platform));
+    const pythonBin = this.resolvePythonBin();
     const route = ttsLocalExecRoute({
       relayEngine: engine.source === 'relay',
       hasLib: Boolean(libPath),
@@ -429,13 +627,69 @@ export class TtsService {
         tokens: join(dir, 'tokens.txt'),
         lexicon: lexicons.join(','),
         ruleFsts: ruleFsts.join(','),
-        threads: Math.max(1, Math.min(6, availableParallelism())),
+        threads: provider === 'cuda' ? 2 : Math.max(1, Math.min(6, availableParallelism())),
+        provider,
       },
     };
   }
 
-  private get engineDir(): string {
-    return join(this.host.dir, 'engine', TTS_SHERPA_TAG);
+  private activeBackend(): TtsLocalBackendId {
+    const hw = this.hardwareInfo();
+    const cpuEngine = this.localEngine();
+    const cudaEngine = this.localCudaEngine();
+    const hasModel = this.hasModel(this.settings.tts.localModel);
+    const hasMlxPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+    return ttsSelectLocalBackend({
+      pref: this.settings.tts.localBackend,
+      isAppleSilicon: this.host.platform === 'darwin' && this.host.arch === 'arm64',
+      hasLinuxCuda: hw.gpu === 'cuda' && this.host.platform === 'linux' && this.host.arch === 'x64',
+      mlxInstalled: this.hasMlxInstalled(),
+      cudaInstalled: cudaEngine.installed && hasModel,
+      cpuInstalled: cpuEngine.installed && hasModel,
+      hasMlxPython,
+    });
+  }
+
+  private isBackendReady(backend: TtsLocalBackendId, modelId: TtsLocalModelId): boolean {
+    if (backend === 'mlx-metal') return this.hasMlxInstalled();
+    if (backend === 'sherpa-cuda') return this.localCudaEngine().installed && this.hasModel(modelId);
+    return this.localEngine().installed && this.hasModel(modelId);
+  }
+
+  private localBackendsStatus(): TtsLocalBackendInfo[] {
+    const hw = this.hardwareInfo();
+    const cpuEngine = this.localEngine();
+    const cudaEngine = this.localCudaEngine();
+    const hasMlxPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+    const out: TtsLocalBackendInfo[] = [];
+    if (this.host.platform === 'darwin' && this.host.arch === 'arm64') {
+      out.push({
+        id: 'mlx-metal',
+        installed: this.hasMlxInstalled(),
+        supported: this.hasMlxInstalled() || hasMlxPython,
+        recommended: hw.recommendedBackend === 'mlx-metal',
+        downloadSize: TTS_MLX_ESTIMATED_BYTES,
+        ...(!hasMlxPython && !this.hasMlxInstalled() ? { problem: t().ttsMlxPythonRequired } : {}),
+      });
+    }
+    if (this.host.platform === 'linux' && this.host.arch === 'x64' && hw.gpu === 'cuda') {
+      out.push({
+        id: 'sherpa-cuda',
+        installed: cudaEngine.installed,
+        supported: cudaEngine.supported,
+        recommended: hw.recommendedBackend === 'sherpa-cuda',
+        ...(cudaEngine.downloadSize ? { downloadSize: cudaEngine.downloadSize } : {}),
+      });
+    }
+    out.push({
+      id: 'sherpa-cpu',
+      installed: cpuEngine.installed,
+      supported: cpuEngine.installed || cpuEngine.supported,
+      recommended: hw.recommendedBackend === 'sherpa-cpu',
+      ...(cpuEngine.downloadSize ? { downloadSize: cpuEngine.downloadSize } : {}),
+      ...(cpuEngine.problem ? { problem: cpuEngine.problem } : {}),
+    });
+    return out;
   }
 
   private get modelsDir(): string {
@@ -564,14 +818,16 @@ export class TtsService {
 
   private localWarmupStatus(): TtsWarmupStatus {
     const model = this.settings.tts.localModel;
-    if (this.warmupState === 'warming' && this.warmModel === model) {
-      return { state: 'warming', model };
+    const backend = this.activeBackend();
+    const targetMatch = (m?: TtsLocalModelId, b?: TtsLocalBackendId) => b === backend && (backend === 'mlx-metal' || m === model);
+    if (this.warmupState === 'warming' && targetMatch(this.warmModel, this.warmBackend)) {
+      return { state: 'warming', model, backend };
     }
-    if (this.warmupState === 'ready' && this.warmedModel === model && this.hasModel(model) && this.localEngine().installed) {
-      return { state: 'ready', model, ...(this.warmupMs !== undefined ? { ms: this.warmupMs } : {}) };
+    if (this.warmupState === 'ready' && targetMatch(this.warmedModel, this.warmedBackend) && this.isBackendReady(backend, model)) {
+      return { state: 'ready', model, backend, ...(this.warmupMs !== undefined ? { ms: this.warmupMs } : {}) };
     }
-    if (this.warmupState === 'failed' && this.warmModel === model) {
-      return { state: 'failed', model, ...(this.warmupError ? { error: this.warmupError } : {}) };
+    if (this.warmupState === 'failed' && targetMatch(this.warmModel, this.warmBackend)) {
+      return { state: 'failed', model, backend, ...(this.warmupError ? { error: this.warmupError } : {}) };
     }
     return { state: 'idle' };
   }
@@ -581,27 +837,31 @@ export class TtsService {
     this.warmAbort = undefined;
     this.warming = undefined;
     this.warmModel = undefined;
+    this.warmBackend = undefined;
     this.warmedAt = 0;
     this.warmedModel = undefined;
+    this.warmedBackend = undefined;
     this.warmupMs = undefined;
     this.warmupState = 'idle';
     this.warmupError = undefined;
     this.worker.stop();
+    this.mlxWorker.stop();
   }
 
   /**
-   * Warms up the local Kokoro engine in the background. When the resident C API worker is available,
-   * this keeps the ONNX session, voices, and lexicons hot in memory (zero reload overhead on real
-   * utterances); otherwise it runs a 1-token CLI clip to prime the OS page cache.
+   * Warms up the active local Kokoro backend in the background (resident MLX Metal GPU worker,
+   * CUDA/CPU C API worker, or CLI page-cache warmup).
    */
   prepare(opts: { force?: boolean } = {}): TtsStatus {
     const s = this.settings.tts;
-    const engine = this.localEngine();
     const modelId = s.localModel;
-    const localReady = Boolean(engine.installed && engine.path && this.hasModel(modelId));
-    const alreadyWarming = Boolean(this.warming && this.warmModel === modelId);
+    const backend = this.activeBackend();
+    const localReady = this.isBackendReady(backend, modelId);
+    const sameWarmTarget = this.warmBackend === backend && (backend === 'mlx-metal' || this.warmModel === modelId);
+    const sameWarmedTarget = this.warmedBackend === backend && (backend === 'mlx-metal' || this.warmedModel === modelId);
+    const alreadyWarming = Boolean(this.warming && sameWarmTarget);
     const warmFresh = Boolean(
-      this.warmupState === 'ready' && this.warmedModel === modelId && this.warmedAt && Date.now() - this.warmedAt < WARM_AGAIN_MS,
+      this.warmupState === 'ready' && sameWarmedTarget && this.warmedAt && Date.now() - this.warmedAt < WARM_AGAIN_MS,
     );
     const shouldRun = ttsWarmupShouldRun({
       mode: s.mode,
@@ -611,16 +871,19 @@ export class TtsService {
       warmFresh,
       force: Boolean(opts.force),
     });
-    if (!shouldRun || !engine.path) return this.status();
+    if (!shouldRun) return this.status();
+
+    const engine = backend === 'sherpa-cuda' ? this.localCudaEngine() : this.localEngine();
+    if (backend !== 'mlx-metal' && !engine.path) return this.status();
 
     this.warmAbort?.abort();
     const abort = new AbortController();
     this.warmAbort = abort;
     this.warmModel = modelId;
+    this.warmBackend = backend;
     this.warmupState = 'warming';
     this.warmupError = undefined;
     this.warmupMs = undefined;
-    const binPath = engine.path;
     const started = Date.now();
 
     this.warming = this.enqueueLocal(abort.signal, async () => {
@@ -629,12 +892,42 @@ export class TtsService {
       const tmpDir = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.tts));
       const outFile = join(tmpDir, 'warmup.wav');
       try {
-        const dir = this.modelDir(modelId);
-        const ok = await this.synthesizeLocalToFile(engine, binPath, modelId, dir, 0, 1, outFile, 'ok', WARMUP_TIMEOUT_MS, abort.signal);
+        let ok: { ok: true } | { ok: false; detail: string };
+        if (backend === 'mlx-metal') {
+          const mlxInit = this.mlxWorkerInit();
+          // Prime both Chinese ('z') and English ('a') Kokoro pipelines once so first real utterances hit ~0.05-0.07 RTF.
+          await this.mlxWorker.speak(
+            mlxInit,
+            { text: '好', voice: 'zf_xiaobei', langCode: 'z', speed: 1, outFile },
+            { timeoutMs: WARMUP_TIMEOUT_MS, signal: abort.signal },
+          );
+          await this.mlxWorker.speak(
+            mlxInit,
+            { text: 'ok', voice: 'af_heart', langCode: 'a', speed: 1, outFile },
+            { timeoutMs: WARMUP_TIMEOUT_MS, signal: abort.signal },
+          );
+          ok = fileExists(outFile) ? { ok: true } : { ok: false, detail: 'mlx warmup produced no audio' };
+        } else {
+          const dir = this.modelDir(modelId);
+          ok = await this.synthesizeLocalToFile(
+            engine,
+            engine.path!,
+            modelId,
+            dir,
+            0,
+            1,
+            outFile,
+            'ok',
+            WARMUP_TIMEOUT_MS,
+            abort.signal,
+            backend === 'sherpa-cuda' ? 'cuda' : 'cpu',
+          );
+        }
         if (abort.signal.aborted || this.warmAbort !== abort) return;
         if (ok.ok) {
           this.warmedAt = Date.now();
           this.warmedModel = modelId;
+          this.warmedBackend = backend;
           this.warmupMs = Math.max(1, Date.now() - started);
           this.warmupState = 'ready';
           this.warmupError = undefined;
@@ -663,8 +956,10 @@ export class TtsService {
   status(): TtsStatus {
     const s = this.settings.tts;
     const cloud = this.cloudStatus();
-    const engine = this.localEngine();
-    const localReady = engine.installed && this.hasModel(s.localModel);
+    const hardware = this.hardwareInfo();
+    const activeBackend = this.activeBackend();
+    const engine = activeBackend === 'sherpa-cuda' ? this.localCudaEngine() : this.localEngine();
+    const localReady = this.isBackendReady(activeBackend, s.localModel);
     const ready = s.mode === 'browser' ? true : s.mode === 'cloud' ? cloud.ready : localReady;
     return {
       ready,
@@ -677,6 +972,10 @@ export class TtsService {
       cloud,
       local: {
         ready: localReady,
+        backend: s.localBackend,
+        activeBackend,
+        hardware,
+        backends: this.localBackendsStatus(),
         engine,
         models: TTS_LOCAL_MODELS.map((id) => ({
           id,
@@ -723,9 +1022,11 @@ export class TtsService {
         if (this.warmupState === 'warming') this.warmupState = 'idle';
       }
       this.worker.stop();
+      this.mlxWorker.stop();
     } else {
       const switchedToLocal = before.mode !== 'local';
-      const changedLocalTarget = before.localModel !== after.localModel || before.localBin !== after.localBin;
+      const changedLocalTarget =
+        before.localModel !== after.localModel || before.localBin !== after.localBin || before.localBackend !== after.localBackend;
       if (changedLocalTarget) {
         this.brokenWorkers.clear();
         this.resetWarmup();
@@ -883,13 +1184,21 @@ export class TtsService {
     return { ...entry, cached: false };
   }
 
-  private localTtsArgs(modelId: TtsLocalModelId, dir: string, sid: number, rate: number, outFile: string, text: string): string[] {
+  private localTtsArgs(
+    modelId: TtsLocalModelId,
+    dir: string,
+    sid: number,
+    rate: number,
+    outFile: string,
+    text: string,
+    provider: 'cpu' | 'cuda' = 'cpu',
+  ): string[] {
     const spec = TTS_LOCAL_MODEL_SPECS[modelId];
     const lexicons = ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((f) => join(dir, f)).filter((p) => fileExists(p));
     const ruleFsts = ['date-zh.fst', 'number-zh.fst', 'phone-zh.fst'].map((f) => join(dir, f)).filter((p) => fileExists(p));
     // sherpa-onnx Kokoro length_scale is inverse speed (larger = slower, smaller = faster).
     const lengthScale = Math.max(0.45, Math.min(1.6, 1 / rate)).toFixed(2);
-    const threads = String(Math.max(1, Math.min(6, availableParallelism())));
+    const threads = String(provider === 'cuda' ? 2 : Math.max(1, Math.min(6, availableParallelism())));
     const safeText = text.startsWith('-') ? ` ${text}` : text;
     return [
       `--kokoro-model=${join(dir, spec.modelFile)}`,
@@ -897,6 +1206,7 @@ export class TtsService {
       `--kokoro-tokens=${join(dir, 'tokens.txt')}`,
       ...(lexicons.length > 0 ? [`--kokoro-lexicon=${lexicons.join(',')}`] : []),
       ...(ruleFsts.length > 0 ? [`--tts-rule-fsts=${ruleFsts.join(',')}`] : []),
+      ...(provider !== 'cpu' ? [`--provider=${provider}`] : []),
       `--kokoro-length-scale=${lengthScale}`,
       `--num-threads=${threads}`,
       `--sid=${sid}`,
@@ -921,8 +1231,9 @@ export class TtsService {
     text: string,
     timeoutMs: number,
     signal?: AbortSignal,
+    provider: 'cpu' | 'cuda' = 'cpu',
   ): Promise<{ ok: true } | { ok: false; kind: 'cancelled' | 'timeout' | 'failed'; detail: string }> {
-    const { init, brokenKey } = this.localWorkerInit(engine, modelId, dir);
+    const { init, brokenKey } = this.localWorkerInit(engine, modelId, dir, provider);
     if (init) {
       try {
         await this.worker.speak(init, { text, sid, speed: rate, outFile }, { timeoutMs, signal });
@@ -946,7 +1257,7 @@ export class TtsService {
       }
     }
 
-    const args = this.localTtsArgs(modelId, dir, sid, rate, outFile, text);
+    const args = this.localTtsArgs(modelId, dir, sid, rate, outFile, text, provider);
     const env = this.localEngineEnv(binPath);
     const r = await this.host.run({
       bin: binPath,
@@ -965,6 +1276,27 @@ export class TtsService {
     if (outcome === 'ok') return { ok: true };
     if (outcome === 'cancelled') return { ok: false, kind: 'cancelled', detail: t().ttsCancelled };
     if (outcome === 'timeout') return { ok: false, kind: 'timeout', detail: t().ttsTimedOut };
+    if (provider === 'cuda') {
+      // CUDA runtime libraries may be absent on the host; retry the same binary on CPU before failing.
+      const cpuArgs = this.localTtsArgs(modelId, dir, sid, rate, outFile, text, 'cpu');
+      const rCpu = await this.host.run({
+        bin: binPath,
+        args: cpuArgs,
+        env,
+        cwd: dir,
+        signal,
+        timeoutMs,
+      });
+      const cpuOutcome = ttsLocalFailureKind({
+        aborted: rCpu.aborted,
+        timedOut: rCpu.timedOut,
+        exitOk: rCpu.code === 0,
+        hasOutput: fileExists(outFile),
+      });
+      if (cpuOutcome === 'ok') return { ok: true };
+      if (cpuOutcome === 'cancelled') return { ok: false, kind: 'cancelled', detail: t().ttsCancelled };
+      if (cpuOutcome === 'timeout') return { ok: false, kind: 'timeout', detail: t().ttsTimedOut };
+    }
     const detail = tail(r.stderr || r.stdout, 400) || `exit ${r.code}`;
     return { ok: false, kind: 'failed', detail };
   }
@@ -977,20 +1309,27 @@ export class TtsService {
     lang: Lang,
     signal?: AbortSignal,
   ): Promise<TtsAudioResult> {
-    const engine = this.localEngine();
     const modelId = this.settings.tts.localModel;
-    if (!engine.installed || !engine.path || !this.hasModel(modelId)) {
+    const backend = this.activeBackend();
+    if (!this.isBackendReady(backend, modelId)) {
       throw new HttpError(503, t().ttsNotReady);
     }
     const effectiveLang = detectTextLang(text, lang);
     const normalized = normalizeForKokoro(text, effectiveLang) || text;
     const sid = assignKokoroSpeakerId(speakerKey, roster, effectiveLang, this.settings.tts.distinctVoices);
-    const keyHash = this.cacheKey(['local', modelId, String(sid), rate.toFixed(2), normalized]);
+    const mlxVoice = assignMlxKokoroVoice(speakerKey, roster, effectiveLang, this.settings.tts.distinctVoices);
+    const keyHash = this.cacheKey([
+      'local',
+      backend,
+      backend === 'mlx-metal' ? MLX_KOKORO_MODEL_ID : modelId,
+      backend === 'mlx-metal' ? mlxVoice : String(sid),
+      rate.toFixed(2),
+      normalized,
+    ]);
     const hit = this.getCached(keyHash);
     if (hit) return { ...hit, cached: true };
 
-    const binPath = engine.path;
-    const dir = this.modelDir(modelId);
+    const timeoutMs = this.host.speakTimeoutMs ?? SPEAK_TIMEOUT_MS;
     return this.enqueueLocal(signal, async () => {
       const hitAfterWait = this.getCached(keyHash);
       if (hitAfterWait) return { ...hitAfterWait, cached: true };
@@ -1000,18 +1339,81 @@ export class TtsService {
       const tmpDir = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.tts));
       const outFile = join(tmpDir, 'out.wav');
       try {
-        const res = await this.synthesizeLocalToFile(
-          engine,
-          binPath,
-          modelId,
-          dir,
-          sid,
-          rate,
-          outFile,
-          normalized,
-          this.host.speakTimeoutMs ?? SPEAK_TIMEOUT_MS,
-          signal,
-        );
+        let res: { ok: true } | { ok: false; kind: 'cancelled' | 'timeout' | 'failed'; detail: string };
+        let usedBackend: TtsLocalBackendId = backend;
+        if (backend === 'mlx-metal') {
+          try {
+            await this.mlxWorker.speak(
+              this.mlxWorkerInit(),
+              { text: normalized, voice: mlxVoice, langCode: effectiveLang === 'zh-TW' ? 'z' : 'a', speed: rate, outFile },
+              { timeoutMs, signal },
+            );
+            res = fileExists(outFile) ? { ok: true } : { ok: false, kind: 'failed', detail: 'mlx worker produced no wav output' };
+          } catch (err) {
+            if (err instanceof LocalWorkerError && err.code === 'aborted') {
+              res = { ok: false, kind: 'cancelled', detail: t().ttsCancelled };
+            } else if (err instanceof LocalWorkerError && err.code === 'timeout') {
+              res = { ok: false, kind: 'timeout', detail: t().ttsTimedOut };
+            } else {
+              // If sherpa-cpu + model is also installed, transparently fall back to CPU so playback keeps working.
+              const cpuEngine = this.localEngine();
+              if (cpuEngine.installed && cpuEngine.path && this.hasModel(modelId)) {
+                usedBackend = 'sherpa-cpu';
+                res = await this.synthesizeLocalToFile(
+                  cpuEngine,
+                  cpuEngine.path,
+                  modelId,
+                  this.modelDir(modelId),
+                  sid,
+                  rate,
+                  outFile,
+                  normalized,
+                  timeoutMs,
+                  signal,
+                  'cpu',
+                );
+              } else {
+                res = { ok: false, kind: 'failed', detail: err instanceof Error ? err.message : String(err) };
+              }
+            }
+          }
+        } else {
+          const engine = backend === 'sherpa-cuda' ? this.localCudaEngine() : this.localEngine();
+          if (!engine.installed || !engine.path) throw new HttpError(503, t().ttsNotReady);
+          res = await this.synthesizeLocalToFile(
+            engine,
+            engine.path,
+            modelId,
+            this.modelDir(modelId),
+            sid,
+            rate,
+            outFile,
+            normalized,
+            timeoutMs,
+            signal,
+            backend === 'sherpa-cuda' ? 'cuda' : 'cpu',
+          );
+          if (!res.ok && res.kind === 'failed' && backend === 'sherpa-cuda') {
+            const cpuEngine = this.localEngine();
+            if (cpuEngine.installed && cpuEngine.path && this.hasModel(modelId)) {
+              usedBackend = 'sherpa-cpu';
+              res = await this.synthesizeLocalToFile(
+                cpuEngine,
+                cpuEngine.path,
+                modelId,
+                this.modelDir(modelId),
+                sid,
+                rate,
+                outFile,
+                normalized,
+                timeoutMs,
+                signal,
+                'cpu',
+              );
+            }
+          }
+        }
+
         if (!res.ok) {
           if (res.kind === 'cancelled') throw new HttpError(503, t().ttsCancelled);
           if (res.kind === 'timeout') throw new HttpError(503, t().ttsTimedOut);
@@ -1021,6 +1423,7 @@ export class TtsService {
         if (audio.length === 0) throw new HttpError(503, t().ttsSpeakFailed('empty wav output'));
         this.warmedAt = Date.now();
         this.warmedModel = modelId;
+        this.warmedBackend = usedBackend;
         if (this.warmupState !== 'warming') {
           this.warmupState = 'ready';
           this.warmupError = undefined;
@@ -1116,40 +1519,56 @@ export class TtsService {
 
   // --- Phase 3: Local neural TTS install lifecycle ---------------------------
 
-  install(model: TtsLocalModelId): TtsStatus {
-    const engine = this.localEngine();
+  install(model: TtsLocalModelId, requestedBackend?: TtsLocalBackendId): TtsStatus {
+    const backend = requestedBackend ?? this.activeBackend();
+    const isMlx = backend === 'mlx-metal';
+    const isCuda = backend === 'sherpa-cuda';
+    const hasMlxPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+    const engine = isCuda ? this.localCudaEngine() : this.localEngine();
+    const supported = isMlx
+      ? this.host.platform === 'darwin' && this.host.arch === 'arm64' && (this.hasMlxInstalled() || hasMlxPython)
+      : engine.installed || engine.supported;
     const gate = ttsInstallGate({
       provided: this.host.provided,
       busy: this.job?.state === 'running',
-      supported: engine.installed || engine.supported,
+      supported,
     });
     if (gate === 'refuse-provided') throw new HttpError(409, t().ttsProvided);
     if (gate === 'refuse-busy') throw new HttpError(409, t().ttsBusy);
     if (gate === 'refuse-unsupported') {
       throw new HttpError(400, t().ttsUnsupportedPlatform(`${this.host.platform}-${this.host.arch}`));
     }
-    if (!engine.installed && engine.problem) throw new HttpError(400, engine.problem);
+    if (!isMlx && !engine.installed && engine.problem) throw new HttpError(400, engine.problem);
 
-    const build = TTS_SHERPA_BUILDS[`${this.host.platform}-${this.host.arch}`];
+    const build = isMlx ? undefined : isCuda ? this.cudaBuildForHost() : TTS_SHERPA_BUILDS[`${this.host.platform}-${this.host.arch}`];
     const spec = TTS_LOCAL_MODEL_SPECS[model];
     const steps: TtsJobStep[] = [];
     let need = 0;
-    if (!engine.installed) {
-      if (!build) throw new HttpError(400, t().ttsUnsupportedPlatform(`${this.host.platform}-${this.host.arch}`));
-      steps.push('engine');
-      need += build.size * 3;
+    if (isMlx) {
+      if (!fileExists(this.mlxPython) || !fileExists(this.mlxVenvReadyFile)) {
+        steps.push('engine');
+        need += TTS_MLX_VENV_BYTES;
+      }
+      steps.push('model', 'check');
+      need += TTS_MLX_WEIGHTS_BYTES;
+    } else {
+      if (!engine.installed) {
+        if (!build) throw new HttpError(400, t().ttsUnsupportedPlatform(`${this.host.platform}-${this.host.arch}`));
+        steps.push('engine');
+        need += build.size * 3;
+      }
+      if (!this.hasModel(model)) {
+        steps.push('model');
+        need += spec.size * 2;
+      }
+      steps.push('check');
     }
-    if (!this.hasModel(model)) {
-      steps.push('model');
-      need += spec.size * 2;
-    }
-    steps.push('check');
     if (need > 0) {
       mkdirSync(this.host.dir, { recursive: true });
       const free = this.host.freeBytes(this.host.dir);
       if (free < need + SPARE_BYTES) throw new HttpError(400, t().ttsNoSpace(formatSize(need), formatSize(free)));
     }
-    const job = new TtsInstallJob(model, steps);
+    const job = new TtsInstallJob(model, backend, steps);
     this.job = job;
     void this.runInstallJob(job, build);
     return this.status();
@@ -1165,7 +1584,9 @@ export class TtsService {
   deleteModel(id: TtsLocalModelId): TtsStatus {
     if (this.host.provided) throw new HttpError(409, t().ttsProvided);
     if (this.job?.state === 'running' && this.job.model === id) throw new HttpError(409, t().ttsModelBusy);
-    if (this.warmModel === id || this.warmedModel === id) this.resetWarmup();
+    if ((this.warmModel === id && this.warmBackend !== 'mlx-metal') || (this.warmedModel === id && this.warmedBackend !== 'mlx-metal')) {
+      this.resetWarmup();
+    }
     if (this.settings.tts.localModel === id) this.worker.stop();
     this.brokenWorkers.clear();
     rmSync(this.modelDir(id), { recursive: true, force: true });
@@ -1187,6 +1608,7 @@ export class TtsService {
     if (this.job?.state === 'running') this.job.abort.abort();
     this.warmAbort?.abort();
     this.worker.stop();
+    this.mlxWorker.stop();
   }
 
   private async runInstallJob(job: TtsInstallJob, build: TtsSherpaBuild | undefined): Promise<void> {
@@ -1194,12 +1616,24 @@ export class TtsService {
       for (const step of job.steps) {
         if (job.abort.signal.aborted) throw new Error('aborted');
         job.begin(step);
-        if (step === 'engine') await this.installEngine(job, build!);
-        else if (step === 'model') await this.installModel(job);
-        else await this.checkInstalled(job);
+        if (job.backend === 'mlx-metal') {
+          if (step === 'engine') await this.installMlxEngine(job);
+          else if (step === 'model') await this.installMlxModel(job);
+          else await this.checkMlxInstalled(job);
+        } else {
+          if (step === 'engine') await this.installEngine(job, build!, job.backend === 'sherpa-cuda' ? this.cudaEngineDir : this.engineDir);
+          else if (step === 'model') await this.installModel(job);
+          else await this.checkInstalled(job);
+        }
       }
       this.brokenWorkers.clear();
-      if (this.settings.tts.localModel !== job.model) this.settings.setTts({ localModel: job.model });
+      const patch: Partial<TtsSettingsUpdate> = {};
+      if (job.backend !== 'mlx-metal' && this.settings.tts.localModel !== job.model) patch.localModel = job.model;
+      // Preserve 'auto' (which already selects an installed GPU backend via ttsSelectLocalBackend).
+      if (this.settings.tts.localBackend !== 'auto' && this.settings.tts.localBackend !== job.backend) {
+        patch.localBackend = job.backend;
+      }
+      if (Object.keys(patch).length > 0) this.settings.setTts(patch);
       job.finish('success');
       if (this.settings.tts.mode === 'local') this.prepare({ force: true });
     } catch (err) {
@@ -1208,7 +1642,141 @@ export class TtsService {
     }
   }
 
-  private async installEngine(job: TtsInstallJob, build: TtsSherpaBuild): Promise<void> {
+  private async installMlxEngine(job: TtsInstallJob): Promise<void> {
+    mkdirSync(this.mlxDir, { recursive: true });
+    const venvDir = join(this.mlxDir, 'venv');
+    const uvBin = this.resolveUvBin();
+    const pythonBin = this.resolvePythonBin();
+    if (!uvBin && !pythonBin) {
+      throw new TtsError(() => t().ttsEngineBroken(t().ttsMlxPythonRequired));
+    }
+    rmSync(venvDir, { recursive: true, force: true });
+    rmSync(this.mlxVenvReadyFile, { force: true });
+    rmSync(this.mlxReadyFile, { force: true });
+    try {
+      if (uvBin) {
+        job.append(`$ uv venv ${venvDir}\n`);
+        const v = await this.host.run({
+          bin: uvBin,
+          args: ['venv', '--python', '3.12', venvDir],
+          env: this.host.env,
+          signal: job.abort.signal,
+          timeoutMs: 2 * 60 * 1000,
+        });
+        if (v.aborted) throw new Error('aborted');
+        if (v.code !== 0) {
+          // Retry with default Python if 3.12 isn't available locally.
+          const v2 = await this.host.run({
+            bin: uvBin,
+            args: ['venv', venvDir],
+            env: this.host.env,
+            signal: job.abort.signal,
+            timeoutMs: 2 * 60 * 1000,
+          });
+          if (v2.aborted) throw new Error('aborted');
+          if (v2.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(v2.stderr || v2.stdout, 400) || `uv venv exit ${v2.code}`));
+        }
+        job.append(`$ uv pip install ${MLX_AUDIO_PACKAGES.join(' ')}\n`);
+        const ins = await this.host.run({
+          bin: uvBin,
+          args: ['pip', 'install', '--python', this.mlxPython, ...MLX_AUDIO_PACKAGES],
+          env: this.host.env,
+          signal: job.abort.signal,
+          timeoutMs: 10 * 60 * 1000,
+        });
+        if (ins.aborted) throw new Error('aborted');
+        if (ins.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(ins.stderr || ins.stdout, 400) || `uv pip exit ${ins.code}`));
+      } else {
+        job.append(`$ ${pythonBin} -m venv ${venvDir}\n`);
+        const v = await this.host.run({
+          bin: pythonBin!,
+          args: ['-m', 'venv', venvDir],
+          env: this.host.env,
+          signal: job.abort.signal,
+          timeoutMs: 2 * 60 * 1000,
+        });
+        if (v.aborted) throw new Error('aborted');
+        if (v.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(v.stderr || v.stdout, 400) || `venv exit ${v.code}`));
+        job.append(`$ pip install ${MLX_AUDIO_PACKAGES.join(' ')}\n`);
+        const ins = await this.host.run({
+          bin: this.mlxPython,
+          args: ['-m', 'pip', 'install', '--upgrade', ...MLX_AUDIO_PACKAGES],
+          env: this.host.env,
+          signal: job.abort.signal,
+          timeoutMs: 10 * 60 * 1000,
+        });
+        if (ins.aborted) throw new Error('aborted');
+        if (ins.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(ins.stderr || ins.stdout, 400) || `pip exit ${ins.code}`));
+      }
+      // Pre-install spaCy English model so English utterances never download packages at synthesis time.
+      job.append('$ python -m spacy download en_core_web_sm\n');
+      const sp = await this.host.run({
+        bin: this.mlxPython,
+        args: ['-m', 'spacy', 'download', 'en_core_web_sm'],
+        env: this.host.env,
+        signal: job.abort.signal,
+        timeoutMs: 5 * 60 * 1000,
+      });
+      if (sp.aborted) throw new Error('aborted');
+      if (sp.code !== 0) job.append(`(optional en_core_web_sm skipped: ${tail(sp.stderr || sp.stdout, 160)})\n`);
+      writeFileSync(this.mlxVenvReadyFile, `${MLX_AUDIO_PACKAGES.join('\n')}\n`);
+    } catch (err) {
+      // Remove any half-built venv so retries re-run the engine step cleanly and no 600 MB orphan remains.
+      rmSync(venvDir, { recursive: true, force: true });
+      rmSync(this.mlxVenvReadyFile, { force: true });
+      throw err;
+    }
+  }
+
+  private async installMlxModel(job: TtsInstallJob): Promise<void> {
+    mkdirSync(this.mlxCacheDir, { recursive: true });
+    job.append(`$ prefetch ${MLX_KOKORO_MODEL_ID}@${MLX_KOKORO_MODEL_REVISION}\n`);
+    const r = await this.host.run({
+      bin: this.mlxPython,
+      args: ['-u', '-X', 'utf8', '-c', MLX_PREFETCH_SCRIPT, MLX_KOKORO_MODEL_ID, MLX_KOKORO_MODEL_REVISION],
+      env: { ...this.host.env, HF_HOME: this.mlxCacheDir, HF_HUB_DISABLE_TELEMETRY: '1', TOKENIZERS_PARALLELISM: 'false' },
+      cwd: this.mlxDir,
+      signal: job.abort.signal,
+      timeoutMs: 10 * 60 * 1000,
+    });
+    if (r.aborted) throw new Error('aborted');
+    if (r.code !== 0) {
+      throw new TtsError(() => t().ttsDownloadFailed(MLX_KOKORO_MODEL_ID, tail(r.stderr || r.stdout, 400) || `exit ${r.code}`));
+    }
+  }
+
+  private async checkMlxInstalled(job: TtsInstallJob): Promise<void> {
+    const extractOk = fileExists(this.mlxPython) && fileExists(this.mlxVenvReadyFile);
+    const probe = await this.host.run({
+      bin: this.mlxPython,
+      args: ['-u', '-X', 'utf8', '-c', MLX_OFFLINE_PROBE_SCRIPT, MLX_KOKORO_MODEL_ID, MLX_KOKORO_MODEL_REVISION],
+      env: {
+        ...this.host.env,
+        HF_HOME: this.mlxCacheDir,
+        HF_HUB_OFFLINE: '1',
+        HF_HUB_DISABLE_TELEMETRY: '1',
+        TOKENIZERS_PARALLELISM: 'false',
+      },
+      cwd: this.mlxDir,
+      signal: job.abort.signal,
+      timeoutMs: 60_000,
+    });
+    const probeOk = !probe.aborted && probe.code === 0;
+    const mayPublish = ttsInstallMayPublish({
+      downloadOk: extractOk,
+      sha256Ok: extractOk,
+      extractOk,
+      probeOk,
+      notCancelled: !job.abort.signal.aborted,
+    });
+    if (!mayPublish) {
+      rmSync(this.mlxReadyFile, { force: true });
+      throw new TtsError(() => t().ttsEngineBroken(tail(probe.stderr || probe.stdout, 400) || `exit ${probe.code}`));
+    }
+    writeFileSync(this.mlxReadyFile, `${MLX_KOKORO_MODEL_ID}@${MLX_KOKORO_MODEL_REVISION}\n`);
+  }
+
+  private async installEngine(job: TtsInstallJob, build: TtsSherpaBuild, targetDir: string): Promise<void> {
     const dir = join(this.host.dir, 'engine');
     mkdirSync(dir, { recursive: true });
     const archive = join(dir, build.asset);
@@ -1216,7 +1784,7 @@ export class TtsService {
     const url = `${base}/${build.asset}`;
     job.append(`${url}\n`);
     const dl = await this.downloadVerified(job, url, archive, build.size, build.sha256, build.asset);
-    const unpacked = join(dir, `${TTS_SHERPA_TAG}.tmp`);
+    const unpacked = `${targetDir}.tmp`;
     rmSync(unpacked, { recursive: true, force: true });
     mkdirSync(unpacked, { recursive: true });
     job.append(`$ tar -xf ${build.asset}\n`);
@@ -1260,8 +1828,8 @@ export class TtsService {
       const detail = tail(`${probe.stderr}${probe.stdout}`, 400) || `exit ${probe.code}`;
       throw new TtsError(() => t().ttsEngineBroken(detail));
     }
-    rmSync(this.engineDir, { recursive: true, force: true });
-    renameSync(unpacked, this.engineDir);
+    rmSync(targetDir, { recursive: true, force: true });
+    renameSync(unpacked, targetDir);
   }
 
   private async installModel(job: TtsInstallJob): Promise<void> {
@@ -1313,7 +1881,7 @@ export class TtsService {
   }
 
   private async checkInstalled(job: TtsInstallJob): Promise<void> {
-    const engine = this.localEngine();
+    const engine = job.backend === 'sherpa-cuda' ? this.localCudaEngine() : this.localEngine();
     if (!engine.installed || !engine.path) throw new TtsError(() => engine.problem ?? t().ttsNotReady);
     if (!this.hasModel(job.model)) throw new TtsError(() => t().ttsNotReady);
     job.append(`$ ${engine.path} --help\n`);

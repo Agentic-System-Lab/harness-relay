@@ -8271,6 +8271,29 @@ export const TTS_OPENAI_VOICES = ['nova', 'alloy', 'ash', 'ballad', 'coral', 'ec
 export const TTS_LOCAL_MODELS = ['kokoro-v1.1', 'kokoro-int8-v1.1'] as const;
 export type TtsLocalModelId = (typeof TTS_LOCAL_MODELS)[number];
 
+export const TTS_LOCAL_BACKENDS = ['auto', 'sherpa-cpu', 'sherpa-cuda', 'mlx-metal'] as const;
+export type TtsLocalBackendPref = (typeof TTS_LOCAL_BACKENDS)[number];
+export type TtsLocalBackendId = Exclude<TtsLocalBackendPref, 'auto'>;
+
+export type TtsGpuKind = 'metal' | 'cuda' | 'rocm' | 'none';
+
+export interface TtsHardwareInfo {
+  platform: string;
+  gpu: TtsGpuKind;
+  gpuLabel: string;
+  cudaMajor?: 12 | 13;
+  recommendedBackend: TtsLocalBackendId;
+}
+
+export interface TtsLocalBackendInfo {
+  id: TtsLocalBackendId;
+  installed: boolean;
+  supported: boolean;
+  recommended: boolean;
+  downloadSize?: number;
+  problem?: string;
+}
+
 /** Maximum characters accepted per single server-side TTS synthesis request. */
 export const TTS_MAX_CHARS = 2000;
 
@@ -8288,6 +8311,7 @@ export interface TtsSettings {
   cloudModel: string;
   cloudVoice: string;
   localModel: TtsLocalModelId;
+  localBackend: TtsLocalBackendPref;
   localBin: string;
   /** `''` = auto-pick first configured model connection; `'none'` = rule-based digest only; else `<backend>/<model>`. */
   briefingModel: string;
@@ -8335,6 +8359,7 @@ export type TtsJobStep = 'engine' | 'model' | 'check';
 export interface TtsJobView {
   id: string;
   model: TtsLocalModelId;
+  backend: TtsLocalBackendId;
   state: LoginState;
   steps: TtsJobStep[];
   step: TtsJobStep;
@@ -8365,6 +8390,7 @@ export type TtsWarmupState = 'idle' | 'warming' | 'ready' | 'failed';
 export interface TtsWarmupStatus {
   state: TtsWarmupState;
   model?: TtsLocalModelId;
+  backend?: TtsLocalBackendId;
   ms?: number;
   error?: string;
 }
@@ -8380,6 +8406,10 @@ export interface TtsStatus {
   cloud: TtsCloudStatus;
   local: {
     ready: boolean;
+    backend: TtsLocalBackendPref;
+    activeBackend: TtsLocalBackendId;
+    hardware: TtsHardwareInfo;
+    backends: TtsLocalBackendInfo[];
     engine: TtsLocalEngineInfo;
     models: TtsLocalModelInfo[];
     model: TtsLocalModelId;
@@ -8404,6 +8434,7 @@ export interface TtsSettingsUpdate {
   cloudModel?: string;
   cloudVoice?: string;
   localModel?: TtsLocalModelId;
+  localBackend?: TtsLocalBackendPref;
   localBin?: string;
   briefingModel?: string;
 }

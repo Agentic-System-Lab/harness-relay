@@ -93,7 +93,8 @@ export const TTS_WORKER_SCRIPT = [
   '            cfg = TtsConfig()',
   '            cfg.model.num_threads = int(req.get("threads", 4))',
   '            cfg.model.debug = 0',
-  '            cfg.model.provider = b"cpu"',
+  '            want_provider = str(req.get("provider") or "cpu")',
+  '            cfg.model.provider = want_provider.encode("utf-8")',
   '            cfg.model.kokoro.model = enc(req["model"])',
   '            cfg.model.kokoro.voices = enc(req["voices"])',
   '            cfg.model.kokoro.tokens = enc(req["tokens"])',
@@ -103,10 +104,15 @@ export const TTS_WORKER_SCRIPT = [
   '            cfg.max_num_sentences = 1',
   '            cfg.silence_scale = 0.2',
   '            tts = lib.SherpaOnnxCreateOfflineTts(ctypes.byref(cfg))',
+  '            active_provider = want_provider',
+  '            if not tts and want_provider != "cpu":',
+  '                cfg.model.provider = b"cpu"',
+  '                tts = lib.SherpaOnnxCreateOfflineTts(ctypes.byref(cfg))',
+  '                active_provider = "cpu"',
   '            if not tts:',
   '                send({"ok": False, "error": "SherpaOnnxCreateOfflineTts returned null"})',
   '                break',
-  '            send({"ok": True, "ready": True, "sampleRate": int(lib.SherpaOnnxOfflineTtsSampleRate(tts)), "numSpeakers": int(lib.SherpaOnnxOfflineTtsNumSpeakers(tts))})',
+  '            send({"ok": True, "ready": True, "provider": active_provider, "sampleRate": int(lib.SherpaOnnxOfflineTtsSampleRate(tts)), "numSpeakers": int(lib.SherpaOnnxOfflineTtsNumSpeakers(tts))})',
   '        elif op == "speak":',
   '            rid = req.get("id")',
   '            if not tts or not lib:',
@@ -176,6 +182,7 @@ export interface LocalTtsWorkerInit {
   lexicon: string;
   ruleFsts: string;
   threads: number;
+  provider?: 'cpu' | 'cuda';
 }
 
 export interface LocalTtsWorkerSpeak {
@@ -243,9 +250,17 @@ export class LocalTtsWorker {
   ) {}
 
   private workerKey(init: LocalTtsWorkerInit): string {
-    return [init.pythonBin, init.libPath, init.model, init.voices, init.tokens, init.lexicon, init.ruleFsts, String(init.threads)].join(
-      '\0',
-    );
+    return [
+      init.pythonBin,
+      init.libPath,
+      init.model,
+      init.voices,
+      init.tokens,
+      init.lexicon,
+      init.ruleFsts,
+      String(init.threads),
+      init.provider ?? 'cpu',
+    ].join('\0');
   }
 
   private bumpIdle(w: ActiveWorker): void {
@@ -355,6 +370,7 @@ export class LocalTtsWorker {
           lexicon: init.lexicon,
           ruleFsts: init.ruleFsts,
           threads: init.threads,
+          provider: init.provider ?? 'cpu',
         },
         undefined,
         opts.timeoutMs ?? WORKER_INIT_TIMEOUT_MS,
@@ -471,6 +487,348 @@ export class LocalTtsWorker {
   }
 
   /** Cleanly terminates the resident worker and cancels any in-flight call. */
+  stop(): void {
+    const w = this.active;
+    if (!w) return;
+    this.active = undefined;
+    w.closed = true;
+    w.ready = false;
+    if (w.idleTimer) clearTimeout(w.idleTimer);
+    if (w.pending) {
+      const p = w.pending;
+      w.pending = undefined;
+      p.reject(new LocalWorkerError('aborted', 'worker stopped'));
+    }
+    try {
+      if (w.child?.stdin?.writable) {
+        w.child.stdin.write('{"op":"quit"}\n');
+        w.child.stdin.end();
+      }
+    } catch {
+      /* already closed */
+    }
+    w.abort.abort();
+  }
+}
+
+/** Pinned official `mlx-community` Kokoro-82M bf16 model (includes Mandarin `zf_*`/`zm_*` & English voices). */
+export const MLX_KOKORO_MODEL_ID = 'mlx-community/Kokoro-82M-bf16';
+/** Pinned immutable Hugging Face commit SHA for `mlx-community/Kokoro-82M-bf16` (ensures offline reproducibility). */
+export const MLX_KOKORO_MODEL_REVISION = 'a71e4d38b236d968966a2002c4c895dbd12b1c3c';
+
+/**
+ * Fixed, static Python 3 stdio JSON-lines worker wrapping Apple Silicon Metal GPU `mlx-audio` Kokoro TTS.
+ * Uses the exact same zero-port, stdin-EOF teardown, fd 1 -> fd 2 redirection, and stdlib `wave` output
+ * guarantees as `TTS_WORKER_SCRIPT`.
+ */
+export const MLX_TTS_WORKER_SCRIPT = [
+  'import json, os, sys, wave',
+  'proto_fd = os.dup(1)',
+  'os.dup2(2, 1)',
+  'proto = os.fdopen(proto_fd, "w", buffering=1, encoding="utf-8")',
+  'def send(obj):',
+  '    proto.write(json.dumps(obj, ensure_ascii=False) + "\\n")',
+  '    proto.flush()',
+  'model = None',
+  'default_sr = 24000',
+  'try:',
+  '    import numpy as np',
+  '    from huggingface_hub import snapshot_download',
+  '    from mlx_audio.tts.utils import load_model',
+  '    for raw in sys.stdin.buffer:',
+  '        line = raw.decode("utf-8").strip()',
+  '        if not line:',
+  '            continue',
+  '        req = json.loads(line)',
+  '        op = req.get("op")',
+  '        if op == "quit":',
+  '            break',
+  '        if op == "init":',
+  '            model_id = req.get("model") or "mlx-community/Kokoro-82M-bf16"',
+  '            rev = req.get("revision") or None',
+  '            target = snapshot_download(model_id, revision=rev, local_files_only=True) if rev else model_id',
+  '            model = load_model(target)',
+  '            default_sr = int(getattr(model, "sample_rate", 24000))',
+  '            send({"ok": True, "ready": True, "sampleRate": default_sr})',
+  '        elif op == "speak":',
+  '            rid = req.get("id")',
+  '            if model is None:',
+  '                send({"ok": False, "id": rid, "error": "mlx worker not initialized"})',
+  '                continue',
+  '            text_val = req.get("text") or ""',
+  '            if not text_val:',
+  '                send({"ok": False, "id": rid, "error": "empty text"})',
+  '                continue',
+  '            try:',
+  '                voice = req.get("voice") or "zf_xiaobei"',
+  '                lang_code = req.get("langCode") or "z"',
+  '                speed = float(req.get("speed", 1.0))',
+  '                out_path = req["out"]',
+  '                chunks = []',
+  '                sr = default_sr',
+  '                for res in model.generate(text=text_val, voice=voice, speed=speed, lang_code=lang_code):',
+  '                    arr = np.asarray(res.audio, dtype=np.float32).reshape(-1)',
+  '                    if arr.size > 0:',
+  '                        chunks.append(arr)',
+  '                    sr = int(getattr(res, "sample_rate", sr))',
+  '                if not chunks:',
+  '                    send({"ok": False, "id": rid, "error": "empty generated audio"})',
+  '                    continue',
+  '                pcm = np.concatenate(chunks)',
+  '                pcm16 = (np.clip(pcm, -1.0, 1.0) * 32767.0).astype("<i2")',
+  '                with wave.open(out_path, "wb") as wf:',
+  '                    wf.setnchannels(1)',
+  '                    wf.setsampwidth(2)',
+  '                    wf.setframerate(sr)',
+  '                    wf.writeframes(pcm16.tobytes())',
+  '                send({"ok": True, "id": rid, "samples": int(pcm16.size), "sampleRate": sr})',
+  '            except Exception as exc:',
+  '                send({"ok": False, "id": rid, "error": str(exc)})',
+  '        else:',
+  '            send({"ok": False, "error": f"unknown op: {op}"})',
+  'except Exception as exc:',
+  '    try:',
+  '        send({"ok": False, "error": str(exc)})',
+  '    except Exception:',
+  '        pass',
+].join('\n');
+
+export interface MlxTtsWorkerInit {
+  pythonBin: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  model: string;
+  revision?: string;
+}
+
+export interface MlxTtsWorkerSpeak {
+  text: string;
+  voice: string;
+  langCode: 'z' | 'a';
+  speed: number;
+  outFile: string;
+}
+
+/** Resident stdio JSON-lines worker for Apple Silicon Metal GPU (`mlx-audio` Kokoro). */
+export class MlxTtsWorker {
+  private active?: ActiveWorker;
+  private reqSeq = 0;
+
+  constructor(
+    private readonly run: (opts: SpawnOptions) => Promise<SpawnResult>,
+    private readonly idleMs = WORKER_IDLE_MS,
+  ) {}
+
+  private workerKey(init: MlxTtsWorkerInit): string {
+    return `${init.pythonBin}\0${init.model}\0${init.revision ?? ''}`;
+  }
+
+  private bumpIdle(w: ActiveWorker): void {
+    if (w.idleTimer) clearTimeout(w.idleTimer);
+    if (w.closed) return;
+    w.idleTimer = setTimeout(() => {
+      if (this.active === w && !w.pending) this.stop();
+    }, this.idleMs);
+    w.idleTimer.unref();
+  }
+
+  async ensureReady(init: MlxTtsWorkerInit, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<void> {
+    if (opts.signal?.aborted) throw new LocalWorkerError('aborted', 'aborted');
+    const key = this.workerKey(init);
+    if (this.active && !this.active.closed && this.active.ready && this.active.key === key) {
+      this.bumpIdle(this.active);
+      return;
+    }
+    this.stop();
+
+    const abort = new AbortController();
+    const w: ActiveWorker = { key, abort, ready: false, closed: false, stderrTail: '' };
+    this.active = w;
+
+    let spawnResolve!: () => void;
+    let spawnReject!: (err: LocalWorkerError) => void;
+    const spawned = new Promise<void>((res, rej) => {
+      spawnResolve = res;
+      spawnReject = rej;
+    });
+
+    const runPromise = this.run({
+      bin: init.pythonBin,
+      args: ['-u', '-X', 'utf8', '-c', MLX_TTS_WORKER_SCRIPT],
+      cwd: init.cwd,
+      env: init.env,
+      keepStdinOpen: true,
+      signal: abort.signal,
+      maxCapture: 1024,
+      maxStderrCapture: 16 * 1024,
+      onSpawn: (child) => {
+        w.child = child;
+        spawnResolve();
+      },
+      onLine: (line) => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('{')) return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(trimmed) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        const waiter = w.pending;
+        if (!waiter) return;
+        if (waiter.expectedId !== undefined && msg.id !== waiter.expectedId && msg.ok !== false) return;
+        w.pending = undefined;
+        waiter.resolve(msg);
+      },
+      onStderrLine: (line) => {
+        w.stderrTail = `${w.stderrTail}${line}\n`.slice(-2000);
+      },
+    });
+
+    runPromise
+      .then((res) => {
+        w.closed = true;
+        if (w.idleTimer) clearTimeout(w.idleTimer);
+        if (this.active === w) this.active = undefined;
+        const detail = tail(res.stderr || w.stderrTail, 300) || `exit ${res.code ?? res.signal ?? 'unknown'}`;
+        if (!w.child) spawnReject(new LocalWorkerError('init-failed', detail));
+        if (w.pending) {
+          const p = w.pending;
+          w.pending = undefined;
+          p.reject(new LocalWorkerError(w.ready ? 'crashed' : 'init-failed', detail));
+        }
+      })
+      .catch((err: unknown) => {
+        w.closed = true;
+        if (w.idleTimer) clearTimeout(w.idleTimer);
+        if (this.active === w) this.active = undefined;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!w.child) spawnReject(new LocalWorkerError('init-failed', msg));
+        if (w.pending) {
+          const p = w.pending;
+          w.pending = undefined;
+          p.reject(new LocalWorkerError(w.ready ? 'crashed' : 'init-failed', msg));
+        }
+      });
+
+    await spawned;
+    try {
+      const res = await this.roundTrip(
+        w,
+        { op: 'init', model: init.model, ...(init.revision ? { revision: init.revision } : {}) },
+        undefined,
+        opts.timeoutMs ?? WORKER_INIT_TIMEOUT_MS,
+        opts.signal,
+        'init-failed',
+      );
+      if (res.ok !== true) {
+        const err = typeof res.error === 'string' ? res.error : 'mlx worker init failed';
+        throw new LocalWorkerError('init-failed', err);
+      }
+      w.ready = true;
+      this.bumpIdle(w);
+    } catch (err) {
+      if (this.active === w) this.stop();
+      if (err instanceof LocalWorkerError) {
+        if (err.code === 'timeout') throw new LocalWorkerError('init-failed', err.message);
+        throw err;
+      }
+      throw new LocalWorkerError('init-failed', (err as Error).message);
+    }
+  }
+
+  async speak(init: MlxTtsWorkerInit, req: MlxTtsWorkerSpeak, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<void> {
+    const started = Date.now();
+    await this.ensureReady(init, { timeoutMs: Math.min(opts.timeoutMs, WORKER_INIT_TIMEOUT_MS), signal: opts.signal });
+    const remainingMs = opts.timeoutMs - (Date.now() - started);
+    if (remainingMs <= 0) {
+      throw new LocalWorkerError('timeout', `timed out after ${opts.timeoutMs}ms`);
+    }
+    const w = this.active;
+    if (!w || w.closed || !w.ready) {
+      throw new LocalWorkerError('crashed', 'mlx TTS worker not running');
+    }
+    const id = ++this.reqSeq;
+    const res = await this.roundTrip(
+      w,
+      {
+        op: 'speak',
+        id,
+        text: req.text,
+        voice: req.voice,
+        langCode: req.langCode,
+        speed: req.speed,
+        out: req.outFile,
+      },
+      id,
+      remainingMs,
+      opts.signal,
+      'failed',
+    );
+    if (res.ok !== true) {
+      const detail = typeof res.error === 'string' ? res.error : 'mlx TTS generation failed';
+      throw new LocalWorkerError('failed', detail);
+    }
+    this.bumpIdle(w);
+  }
+
+  private roundTrip(
+    w: ActiveWorker,
+    payload: Record<string, unknown>,
+    expectedId: number | undefined,
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+    failCode: LocalWorkerErrorCode,
+  ): Promise<Record<string, unknown>> {
+    if (signal?.aborted) return Promise.reject(new LocalWorkerError('aborted', 'aborted'));
+    if (w.closed || !w.child?.stdin?.writable) {
+      return Promise.reject(new LocalWorkerError(failCode, 'worker stdin is not writable'));
+    }
+    if (w.idleTimer) clearTimeout(w.idleTimer);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        fn();
+      };
+      const onAbort = () => {
+        finish(() => {
+          if (w.pending === waiter) w.pending = undefined;
+          if (this.active === w) this.stop();
+          reject(new LocalWorkerError('aborted', 'aborted'));
+        });
+      };
+      const timer = setTimeout(() => {
+        finish(() => {
+          if (w.pending === waiter) w.pending = undefined;
+          if (this.active === w) this.stop();
+          reject(new LocalWorkerError('timeout', `timed out after ${timeoutMs}ms`));
+        });
+      }, timeoutMs);
+      timer.unref();
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      const waiter: PendingWaiter = {
+        expectedId,
+        resolve: (msg) => finish(() => resolve(msg)),
+        reject: (err) => finish(() => reject(err)),
+      };
+      w.pending = waiter;
+      try {
+        w.child!.stdin!.write(`${JSON.stringify(payload)}\n`);
+      } catch (err) {
+        finish(() => {
+          if (w.pending === waiter) w.pending = undefined;
+          if (this.active === w) this.stop();
+          reject(new LocalWorkerError(failCode, err instanceof Error ? err.message : String(err)));
+        });
+      }
+    });
+  }
+
   stop(): void {
     const w = this.active;
     if (!w) return;

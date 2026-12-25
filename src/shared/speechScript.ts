@@ -14,6 +14,8 @@ import {
   type MessagePart,
   type Provider,
   type TtsEngineMode,
+  type TtsLocalBackendId,
+  type TtsLocalBackendPref,
   type TtsSpeechDepth,
 } from './types';
 import { withoutGenerativeUiStreaming } from './ui';
@@ -136,6 +138,35 @@ export function ttsLocalFailureKind(o: { aborted: boolean; timedOut: boolean; ex
   if (o.timedOut) return 'timeout';
   if (o.exitOk && o.hasOutput) return 'ok';
   return 'failed';
+}
+
+/**
+ * Mirrors `tts_select_local_backend` in `bend/voice_output.bend`.
+ * Selects the effective local neural TTS backend across Apple Silicon (Metal/MLX), Linux NVIDIA
+ * CUDA (`sherpa-cuda`), and universal CPU (`sherpa-cpu`).
+ */
+export function ttsSelectLocalBackend(o: {
+  pref: TtsLocalBackendPref;
+  isAppleSilicon: boolean;
+  hasLinuxCuda: boolean;
+  mlxInstalled: boolean;
+  cudaInstalled: boolean;
+  cpuInstalled: boolean;
+  hasMlxPython: boolean;
+}): TtsLocalBackendId {
+  if (o.pref === 'sherpa-cpu') return 'sherpa-cpu';
+  if (o.pref === 'mlx-metal') {
+    return o.isAppleSilicon && (o.mlxInstalled || o.hasMlxPython) ? 'mlx-metal' : 'sherpa-cpu';
+  }
+  if (o.pref === 'sherpa-cuda') {
+    return o.hasLinuxCuda ? 'sherpa-cuda' : 'sherpa-cpu';
+  }
+  if (o.isAppleSilicon && o.mlxInstalled) return 'mlx-metal';
+  if (o.hasLinuxCuda && o.cudaInstalled) return 'sherpa-cuda';
+  if (o.cpuInstalled) return 'sherpa-cpu';
+  if (o.hasLinuxCuda) return 'sherpa-cuda';
+  if (o.isAppleSilicon && o.hasMlxPython) return 'mlx-metal';
+  return 'sherpa-cpu';
 }
 
 // --- 2. Secret detection & scrubbing -----------------------------------------
@@ -864,15 +895,15 @@ export function normalizeForKokoro(text: string, lang: Lang): string {
 
 /**
  * Computes universal progressive chunk character budgets by engine mode and text script.
- * Server-backed modes (`local` / `cloud`) start with a shorter first chunk so audio begins quickly
- * while the next chunk prefetches, and keep CJK chunks bounded (~15s first, ~28s subsequent) because
- * each CJK character carries ~2.5x more spoken duration than a Latin character.
+ * Server-backed modes (`local` / `cloud`) start with an ultra-short first chunk (~6-8s CJK / ~5-8s English)
+ * so audio begins quickly while the next chunk prefetches, and keep subsequent CJK chunks bounded (~24-28s)
+ * because each CJK character carries ~2.5x more spoken duration than a Latin character.
  */
 export function ttsChunkLimits(mode: TtsEngineMode, text: string, lang: Lang): { maxChars: number; firstMaxChars: number } {
   if (mode === 'browser') return { maxChars: 240, firstMaxChars: 240 };
   const effective = detectTextLang(text, lang);
-  if (effective === 'zh-TW') return { maxChars: 120, firstMaxChars: 65 };
-  return { maxChars: 220, firstMaxChars: 120 };
+  if (effective === 'zh-TW') return { maxChars: 120, firstMaxChars: 36 };
+  return { maxChars: 220, firstMaxChars: 80 };
 }
 
 function splitLongSegment(segment: string, cap: number): string[] {
@@ -901,8 +932,8 @@ function splitLongSegment(segment: string, cap: number): string[] {
  * for chunk 0 so speech begins immediately while chunk 1 prefetches).
  */
 export function splitIntoSpeechChunks(text: string, maxChars = 120, firstMaxChars = maxChars): string[] {
-  const limit = Math.max(40, Math.min(maxChars, TTS_MAX_CHARS));
-  const firstLimit = Math.max(40, Math.min(firstMaxChars, limit));
+  const limit = Math.max(24, Math.min(maxChars, TTS_MAX_CHARS));
+  const firstLimit = Math.max(24, Math.min(firstMaxChars, limit));
   const clean = text.trim();
   if (!clean) return [];
   const paragraphs = clean
@@ -960,6 +991,27 @@ export const KOKORO_ZH_SPEAKER_IDS = [45, 50, 56, 61, 48, 53, 64, 70] as const;
 
 /** Distinct English Kokoro v1.1 speaker IDs (`0=af_maple`, `1=af_sol`, `2=bf_vale`). */
 export const KOKORO_EN_SPEAKER_IDS = [0, 1, 2] as const;
+
+/** Official Mandarin voices bundled in `mlx-community/Kokoro-82M-bf16` (`.safetensors`). */
+export const MLX_KOKORO_ZH_VOICES = [
+  'zf_xiaobei',
+  'zf_xiaoni',
+  'zf_xiaoxiao',
+  'zf_xiaoyi',
+  'zm_yunjian',
+  'zm_yunxi',
+  'zm_yunxia',
+  'zm_yunyang',
+] as const;
+
+/** Official English voices bundled in `mlx-community/Kokoro-82M-bf16` (`.safetensors`). */
+export const MLX_KOKORO_EN_VOICES = ['af_heart', 'af_bella', 'af_nova', 'am_adam', 'am_michael', 'bf_emma'] as const;
+
+/** Deterministically maps a speaker to an MLX Kokoro voice name matching the detected language. */
+export function assignMlxKokoroVoice(speakerKey: string, roster: readonly string[], lang: Lang, distinct: boolean): string {
+  const pool = lang === 'zh-TW' ? MLX_KOKORO_ZH_VOICES : MLX_KOKORO_EN_VOICES;
+  return assignSpeakerVoice(speakerKey, roster, pool, distinct, pool[0]);
+}
 
 function stableHash(key: string): number {
   let h = 2166136261;

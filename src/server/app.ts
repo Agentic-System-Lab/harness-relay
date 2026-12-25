@@ -281,6 +281,7 @@ import {
   validateMailAccount,
   validateCalendarAccount,
   validateVoiceUpdate,
+  validTtsBackend,
   validTtsModel,
   validateTtsSpeak,
   validateTtsUpdate,
@@ -2238,8 +2239,10 @@ export function createApp({
   app.put('/api/tts/settings', async (c) => c.json(tts.update(validateTtsUpdate(await body<unknown>(c)))));
 
   app.post('/api/tts/install', async (c) => {
-    const b = await body<{ model?: unknown }>(c).catch(() => ({}) as { model?: unknown });
-    return c.json(tts.install(b.model === undefined ? tts.status().local.model : validTtsModel(b.model)));
+    const b = await body<{ model?: unknown; backend?: unknown }>(c).catch(() => ({}) as { model?: unknown; backend?: unknown });
+    const model = b.model === undefined ? tts.status().local.model : validTtsModel(b.model);
+    const backend = b.backend === undefined ? undefined : validTtsBackend(b.backend);
+    return c.json(tts.install(model, backend));
   });
 
   app.delete('/api/tts/install', (c) => c.json(tts.cancel()));
