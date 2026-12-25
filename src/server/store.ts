@@ -1618,11 +1618,15 @@ export class Store {
   }
 
   /** Evict least-recently-used idle conversations once `cache.size` exceeds `maxCached`. */
-  private evictIdleCache(keepId?: string): void {
+  private evictIdleCache(keepIds?: string | ReadonlySet<string>): void {
     if (this.cache.size <= this.maxCached) return;
+    const kept = typeof keepIds === 'string' ? undefined : keepIds;
+    const keptOne = typeof keepIds === 'string' ? keepIds : undefined;
     for (const id of this.cache.keys()) {
       if (this.cache.size <= this.maxCached) break;
-      if (id === keepId || this.dirty.has(id) || this.timers.has(id) || this.sending.has(id) || this.pinCheck?.(id)) continue;
+      if (id === keptOne || kept?.has(id) || this.dirty.has(id) || this.timers.has(id) || this.sending.has(id) || this.pinCheck?.(id)) {
+        continue;
+      }
       const evicted = this.cache.get(id);
       this.cache.delete(id);
       const prefix = seenKey(id, '');
@@ -1810,23 +1814,36 @@ export class Store {
         "SELECT seq, author_kind, status, interrupted FROM messages WHERE conversation_id = ? AND author_kind <> 'system' ORDER BY seq DESC LIMIT 1",
       ).get(id) as { seq: number; author_kind: 'user' | 'agent'; status: MessageStatus; interrupted: number | null } | undefined;
       const lastAgent = this.stmt(
-        "SELECT id FROM messages WHERE conversation_id = ? AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
-      ).get(id) as { id: string } | undefined;
+        "SELECT id, status FROM messages WHERE conversation_id = ? AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
+      ).get(id) as { id: string; status: MessageStatus } | undefined;
       const userWrote = Boolean(
         this.stmt(
           "SELECT 1 FROM messages WHERE conversation_id = ? AND author_kind = 'user' AND task_wake IS NULL AND suggested IS NULL LIMIT 1",
         ).get(id),
       );
+      // Matches `pendingPlan()` (`status === 'ready' && awaitingConfirmation === true`) and hits `messages_with_plan` partial index.
       const hasPendingPlan = Boolean(
-        this.stmt(`SELECT 1 FROM messages WHERE conversation_id = ? AND plan LIKE '%"awaitingConfirmation":true%' LIMIT 1`).get(id),
+        this.stmt(
+          `SELECT 1 FROM messages
+           WHERE conversation_id = ? AND plan IS NOT NULL
+             AND json_valid(plan)
+             AND json_extract(plan, '$.status') = 'ready'
+             AND json_extract(plan, '$.awaitingConfirmation') = 1
+           LIMIT 1`,
+        ).get(id),
       );
-      const lastReplyBlocked = lastAgent
-        ? Boolean(
-            this.stmt(
-              `SELECT 1 FROM message_parts WHERE message_id = ? AND type = 'progress' AND data LIKE '%"status":"blocked"%' LIMIT 1`,
-            ).get(lastAgent.id),
-          )
-        : false;
+      // Matches `replyBlocksGoal()`: only finished/non-streaming latest agent reply with a `progress` part whose status is 'blocked'.
+      const lastReplyBlocked =
+        lastAgent && lastAgent.status !== 'streaming'
+          ? Boolean(
+              this.stmt(
+                `SELECT 1 FROM message_parts
+                 WHERE message_id = ? AND type = 'progress'
+                   AND data IS NOT NULL AND json_valid(data) AND json_extract(data, '$.status') = 'blocked'
+                 LIMIT 1`,
+              ).get(lastAgent.id),
+            )
+          : false;
       const isHandedBack = Boolean(
         this.stmt(
           `SELECT 1 FROM messages m
@@ -1840,9 +1857,21 @@ export class Store {
       const latestDesignRow = this.stmt(
         "SELECT plan FROM messages WHERE conversation_id = ? AND (author_kind = 'agent' OR plan IS NOT NULL) ORDER BY seq DESC LIMIT 1",
       ).get(id) as { plan: string | null } | undefined;
+      // Match `queueOf(c.queue, messages)`: exclude crash-recovered queued items already persisted in `messages`.
+      const hasQueued =
+        c.queue !== null &&
+        Boolean(
+          this.stmt(
+            `SELECT 1 FROM json_each(?)
+             WHERE json_valid(?) AND json_type(value) = 'object'
+               AND typeof(json_extract(value, '$.id')) = 'text'
+               AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ? AND m.id = json_extract(value, '$.id'))
+             LIMIT 1`,
+          ).get(c.queue, c.queue, id),
+        );
       out.set(id, {
         id,
-        queued: c.queue !== null,
+        queued: hasQueued,
         paused: c.pause !== null,
         heldByStop: Boolean(c.held_by_stop),
         userWrote,
@@ -2441,6 +2470,7 @@ export class Store {
   create(conv: Conversation, request?: TaskRequest): void {
     transaction(this.db, () => this.insertConversation(conv, request));
     this.cache.set(conv.id, conv);
+    this.evictIdleCache(conv.id);
   }
 
   private insertConversation(conv: Conversation, request?: TaskRequest): void {
@@ -2987,14 +3017,25 @@ export class Store {
   }
 
   private writeMessages(convId: string, conv: Conversation, ids: Set<string>, request?: TaskRequest): void {
+    const stagedStreamingParts = new Map<string, (string | number | null)[][] | null>();
     transaction(this.db, () => {
-      this.insertMessages(convId, conv, ids);
+      this.insertMessages(convId, conv, ids, stagedStreamingParts);
       if (request) this.recordTask(request, convId, false);
     });
+    // Commit streaming-part snapshots only after SQLite commits so a rolled-back transaction never poisons cache state.
+    for (const [msgId, cols] of stagedStreamingParts) {
+      if (cols) this.savedStreamingParts.set(msgId, cols);
+      else this.savedStreamingParts.delete(msgId);
+    }
   }
 
   /** Write these of the conversation's messages, with their parts and file changes (inside the caller's transaction). */
-  private insertMessages(convId: string, conv: Conversation, ids: Set<string>): void {
+  private insertMessages(
+    convId: string,
+    conv: Conversation,
+    ids: Set<string>,
+    stagedStreamingParts?: Map<string, (string | number | null)[][] | null>,
+  ): void {
     const upsert = this.stmt(UPSERT_MESSAGE);
     const clearChanges = this.stmt('DELETE FROM message_changes WHERE message_id = ?');
     const insertChange = this.stmt('INSERT INTO message_changes (message_id, idx, path, status, added, deleted) VALUES (?, ?, ?, ?, ?, ?)');
@@ -3064,8 +3105,8 @@ export class Store {
       if (!prevParts || m.parts.length < prevParts.length) {
         trimParts.run(m.id, m.parts.length);
       }
-      if (nextParts) this.savedStreamingParts.set(m.id, nextParts);
-      else this.savedStreamingParts.delete(m.id);
+      if (stagedStreamingParts) stagedStreamingParts.set(m.id, nextParts ?? null);
+      else if (!nextParts) this.savedStreamingParts.delete(m.id);
     });
   }
 
@@ -3662,6 +3703,7 @@ export class Store {
       this.setTaskPlan(groupId, plan);
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
+    this.evictIdleCache(new Set(chats.map((c) => c.id)));
   }
 
   private insertPlannedChats(groupId: string, chats: Conversation[], threads: readonly PlannedThread[]): void {
@@ -3902,6 +3944,7 @@ export class Store {
       return next;
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
+    this.evictIdleCache(new Set(chats.map((c) => c.id)));
     return saved;
   }
 

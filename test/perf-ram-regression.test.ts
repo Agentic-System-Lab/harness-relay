@@ -293,6 +293,166 @@ describe('performance and RAM regression suite', () => {
       expect(rowsC2).toHaveLength(0);
       store.flush(c2.id);
     });
+
+    it('matches cached and uncached threadRuntimeSummaries() across edge cases and uses messages_with_plan index', () => {
+      const store = new Store(db);
+      // 1. Non-ready plan containing `"awaitingConfirmation":true` in text must NOT count as pendingPlan.
+      const cFakePlan = sampleConv('rt-fake-plan');
+      store.create(cFakePlan);
+      const fakePlanMsg = agentMsg('m-fake-plan', 'text', {
+        plan: {
+          status: 'failed',
+          summary: 'saw "awaitingConfirmation":true in logs',
+          agents: [],
+          mode: 'relay',
+          rounds: 1,
+          maxHops: 2,
+          awaitingConfirmation: true,
+        } as unknown as ChatMessage['plan'],
+      });
+      cFakePlan.messages.push(fakePlanMsg);
+      store.saveMessage(cFakePlan.id, fakePlanMsg, true);
+
+      // 2. Ready awaitingConfirmation plan MUST count as pendingPlan.
+      const cRealPlan = sampleConv('rt-real-plan');
+      store.create(cRealPlan);
+      const realPlanMsg = agentMsg('m-real-plan', 'text', {
+        plan: {
+          status: 'ready',
+          summary: 'team ready',
+          agents: [],
+          mode: 'relay',
+          rounds: 1,
+          maxHops: 2,
+          awaitingConfirmation: true,
+        } as unknown as ChatMessage['plan'],
+      });
+      cRealPlan.messages.push(realPlanMsg);
+      store.saveMessage(cRealPlan.id, realPlanMsg, true);
+
+      // 3. Streaming reply with blocked progress part is NOT blocked (`replyBlocksGoal` ignores streaming).
+      const cStreamBlocked = sampleConv('rt-stream-blocked');
+      store.create(cStreamBlocked);
+      const sbMsg = agentMsg('m-sb', '', {
+        status: 'streaming',
+        parts: [{ type: 'progress', status: 'blocked', text: 'waiting' }],
+      });
+      cStreamBlocked.messages.push(sbMsg);
+      store.saveMessage(cStreamBlocked.id, sbMsg, true);
+
+      // 4. Finished reply with blocked progress part IS blocked.
+      const cDoneBlocked = sampleConv('rt-done-blocked');
+      store.create(cDoneBlocked);
+      const dbMsg = agentMsg('m-db', '', {
+        status: 'done',
+        parts: [{ type: 'progress', status: 'blocked', text: 'needs input' }],
+      });
+      cDoneBlocked.messages.push(dbMsg);
+      store.saveMessage(cDoneBlocked.id, dbMsg, true);
+
+      // 5. Crash-recovered queue whose only entry already exists in `messages` is NOT queued.
+      const cRecoveredQ = sampleConv('rt-recovered-q');
+      store.create(cRecoveredQ);
+      const savedQMsg: ChatMessage = {
+        id: 'q-already-saved',
+        author: { kind: 'user' },
+        createdAt: Date.now(),
+        status: 'done',
+        parts: [{ type: 'text', text: 'already persisted' }],
+      };
+      cRecoveredQ.messages.push(savedQMsg);
+      store.saveMessage(cRecoveredQ.id, savedQMsg, true);
+      db.prepare('UPDATE conversations SET queue = ? WHERE id = ?').run(
+        JSON.stringify([{ id: 'q-already-saved', text: 'already persisted', createdAt: Date.now() }]),
+        cRecoveredQ.id,
+      );
+
+      // Verify SQLite uses the partial `messages_with_plan` index for the pendingPlan query.
+      const planDetail = (
+        db
+          .prepare(
+            `EXPLAIN QUERY PLAN SELECT 1 FROM messages
+             WHERE conversation_id = ? AND plan IS NOT NULL
+               AND json_valid(plan) AND json_extract(plan, '$.status') = 'ready'
+               AND json_extract(plan, '$.awaitingConfirmation') = 1 LIMIT 1`,
+          )
+          .all('rt-real-plan') as { detail: string }[]
+      )
+        .map((r) => r.detail)
+        .join(' ');
+      expect(planDetail).toContain('messages_with_plan');
+
+      // Compare fresh uncached summaries vs hydrated cached summaries: must match 100%.
+      // Restore `m-sb` to `'streaming'` after `new Store(db)` (Store's constructor marks crashed streaming rows aborted).
+      const ids = [cFakePlan.id, cRealPlan.id, cStreamBlocked.id, cDoneBlocked.id, cRecoveredQ.id];
+      const uncachedStore = new Store(db);
+      db.prepare("UPDATE messages SET status = 'streaming', interrupted = NULL WHERE id = ?").run('m-sb');
+      const uncached = uncachedStore.threadRuntimeSummaries(ids);
+      expect(uncachedStore.cachedCount()).toBe(0);
+      for (const id of ids) uncachedStore.get(id);
+      const cached = uncachedStore.threadRuntimeSummaries(ids);
+      for (const id of ids) {
+        expect(uncached.get(id)).toEqual(cached.get(id));
+      }
+      expect(uncached.get(cFakePlan.id)!.pendingPlan).toBe(false);
+      expect(uncached.get(cRealPlan.id)!.pendingPlan).toBe(true);
+      expect(uncached.get(cStreamBlocked.id)!.lastReplyBlocked).toBe(false);
+      expect(uncached.get(cDoneBlocked.id)!.lastReplyBlocked).toBe(true);
+      expect(uncached.get(cRecoveredQ.id)!.queued).toBe(false);
+    });
+
+    it('does not poison savedStreamingParts if a flush transaction rolls back', () => {
+      const store = new Store(db);
+      const conv = sampleConv('rb-conv');
+      store.create(conv);
+      const msg = agentMsg('m-rb', 'v1', { status: 'streaming' });
+      conv.messages.push(msg);
+      store.saveMessage(conv.id, msg, true);
+
+      // Install a trigger that aborts the next message_parts update, causing rollback.
+      db.exec(`CREATE TRIGGER fail_part_update BEFORE UPDATE ON message_parts BEGIN SELECT RAISE(ABORT, 'disk full'); END;`);
+      (msg.parts[0] as { type: 'text'; text: string }).text = 'v2-rolled-back';
+      expect(() => store.saveMessage(conv.id, msg, true)).toThrow(/disk full/);
+
+      // Remove trigger and flush again without further text changes: v2 must actually persist!
+      db.exec('DROP TRIGGER fail_part_update;');
+      store.flush(conv.id);
+      const reloaded = new Store(db).get(conv.id)!;
+      expect((reloaded.messages[0]!.parts[0] as { type: 'text'; text: string }).text).toBe('v2-rolled-back');
+    });
+
+    it('bounds Store.cache on Store.create() and deduplicates in-chat scheduled usage alongside side follow-ups', () => {
+      const store = new Store(db);
+      store.setCacheLimit(3);
+      for (let i = 0; i < 6; i++) store.create(sampleConv(`cr-${i}`));
+      expect(store.cachedCount()).toBeLessThanOrEqual(3);
+
+      // In-chat scheduled message matching both conversation_id and schedule_id must be counted once,
+      // while a side follow-up message in the same conversation is also included.
+      const c = store.get('cr-5')!;
+      db.prepare(
+        `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, updated_at, new_chat, made_id)
+         VALUES (?, 'run', '{"kind":"interval","everyMinutes":60}', 'UTC', 'en', 1, 'ask', 'skip', 1, 0, 'sched-1')`,
+      ).run(c.id);
+      const schedMsg = agentMsg('m-sched-both', 'done', {
+        scheduleId: 'sched-1',
+        meta: { costUsd: 0.4, inputTokens: 200, outputTokens: 100 },
+      });
+      c.messages.push(schedMsg);
+      store.saveMessage(c.id, schedMsg, true);
+      db.prepare(
+        `INSERT INTO side_follow_up_threads (id, conversation_id, message_id, kind, agent_id, agent_name, provider, created_at, updated_at)
+         VALUES ('st-1', ?, ?, 'message', 'a1', 'Claude', 'claude', 1, 1)`,
+      ).run(c.id, schedMsg.id);
+      db.prepare(
+        `INSERT INTO side_follow_up_messages (id, thread_id, conversation_id, seq, role, text, status, created_at, cost_usd, input_tokens, output_tokens)
+         VALUES ('sm-1', 'st-1', ?, 0, 'agent', 'side', 'done', 1, 0.1, 50, 25)`,
+      ).run(c.id);
+
+      const usage = store.conversationUsage(c.id);
+      expect(usage.costUsd).toBe(0.5);
+      expect(usage.totalTokens).toBe(375);
+    });
   });
 
   describe('DiarizationService streaming WAV assembly', () => {
@@ -394,6 +554,43 @@ describe('performance and RAM regression suite', () => {
         expect(stats.inputTokens).toBe(400);
         expect(stats.cacheReadTokens).toBe(200);
         expect(stats.outputTokens).toBe(777);
+        route.close();
+      } finally {
+        await proxy.stop();
+        await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      }
+    });
+
+    it('preserves usage on > 400 KB single-line OpenAI response.completed SSE events and split UTF-8 chunks', async () => {
+      const bigOutput = '你好🚀'.repeat(60_000); // > 400 KB single-line JSON payload
+      const lineBuf = Buffer.from(
+        `data: {"type":"response.completed","response":{"output":[{"text":"${bigOutput}"}],"usage":{"input_tokens":1111,"output_tokens":2222,"input_tokens_details":{"cached_tokens":333}}}}\n\n`,
+        'utf8',
+      );
+      const upstream = createServer((_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        // Intentionally split at odd byte offsets so multi-byte UTF-8 characters cross chunk boundaries.
+        for (let off = 0; off < lineBuf.length; off += 777) {
+          res.write(lineBuf.subarray(off, Math.min(lineBuf.length, off + 777)));
+        }
+        res.end();
+      });
+      await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+      const upstreamPort = (upstream.address() as { port: number }).port;
+      const proxy = new LlmCostProxy();
+      await proxy.start();
+      try {
+        const route = proxy.createRoute(`http://127.0.0.1:${upstreamPort}`, { level: 'medium' });
+        const resp = await fetch(`${route.baseUrl}/v1/responses`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: 'gpt-5', input: 'hi' }),
+        });
+        await resp.text();
+        const stats = route.metrics();
+        expect(stats.inputTokens).toBe(1111);
+        expect(stats.outputTokens).toBe(2222);
+        expect(stats.cacheReadTokens).toBe(333);
         route.close();
       } finally {
         await proxy.stop();

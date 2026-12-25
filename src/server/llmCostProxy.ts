@@ -652,10 +652,14 @@ export class LlmCostProxy {
           const sseUsage = emptyUsage();
           const sseDecoder = isSse ? new StringDecoder('utf8') : undefined;
           let sseCarry = '';
-          const SSE_LINE_CAP = 256 * 1024;
+          let sseDiscardLine = false;
+          // OpenAI Responses API `response.completed` can serialize the whole turn output + `usage` on one SSE line;
+          // discard non-usage delta lines early while allowing large usage-bearing lines up to 8 MiB.
+          const SSE_DELTA_DISCARD_AT = 8 * 1024;
+          const SSE_USAGE_LINE_CAP = 8 * 1024 * 1024;
           const collected: Buffer[] = [];
           let collectedLen = 0;
-          const COLLECT_CAP = 1024 * 1024;
+          const COLLECT_CAP = 4 * 1024 * 1024;
 
           upstreamRes.on('data', (chunk: Buffer | string) => {
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -671,18 +675,38 @@ export class LlmCostProxy {
             }
             if (resEncoding || dialect === 'passthrough') return;
             if (isSse) {
-              // Incrementally scan SSE lines for usage without buffering up to 4 MiB of streamed text deltas.
-              const text = sseCarry + sseDecoder!.write(buf);
+              // Incrementally scan SSE lines for usage without buffering megabytes of streamed text deltas.
+              const decoded = sseDecoder!.write(buf);
               let start = 0;
               for (;;) {
-                const nl = text.indexOf('\n', start);
+                const nl = decoded.indexOf('\n', start);
                 if (nl < 0) break;
-                const end = nl > start && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
-                parseSseUsageLine(text.slice(start, end), sseUsage);
+                if (sseDiscardLine) {
+                  sseDiscardLine = false;
+                  sseCarry = '';
+                } else {
+                  const rawLine = sseCarry + decoded.slice(start, nl);
+                  sseCarry = '';
+                  parseSseUsageLine(rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine, sseUsage);
+                }
                 start = nl + 1;
               }
-              const rem = text.slice(start);
-              sseCarry = rem.length <= SSE_LINE_CAP ? rem : '';
+              if (!sseDiscardLine && start < decoded.length) {
+                sseCarry += decoded.slice(start);
+                if (sseCarry.length > SSE_DELTA_DISCARD_AT) {
+                  // Drop lines that cannot carry usage (non-`data:` lines or pure delta frames) immediately.
+                  const isData = sseCarry.startsWith('data:');
+                  const head = sseCarry.slice(0, 256);
+                  const isPureDelta =
+                    head.includes('"content_block_delta"') ||
+                    head.includes('"response.output_text.delta"') ||
+                    head.includes('"response.function_call_arguments.delta"');
+                  if (!isData || isPureDelta || sseCarry.length > SSE_USAGE_LINE_CAP) {
+                    sseCarry = '';
+                    sseDiscardLine = true;
+                  }
+                }
+              }
             } else if (collectedLen < COLLECT_CAP) {
               collected.push(buf);
               collectedLen += buf.length;
@@ -701,8 +725,8 @@ export class LlmCostProxy {
               if (resEncoding) {
                 usage = emptyUsage();
               } else if (isSse) {
-                const tail = sseCarry + (sseDecoder?.end() ?? '');
-                if (tail) {
+                const tail = (sseDiscardLine ? '' : sseCarry) + (sseDecoder?.end() ?? '');
+                if (tail && !sseDiscardLine) {
                   for (const line of tail.split(/\r?\n/)) parseSseUsageLine(line, sseUsage);
                 }
                 usage = sseUsage;

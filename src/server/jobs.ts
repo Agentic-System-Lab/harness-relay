@@ -548,7 +548,7 @@ export class JobManager {
             signal: job.abort.signal,
             timeoutMs,
             onStdout,
-            maxCapture: TAIL_KEPT,
+            maxCapture: 0,
           });
           failure = sandboxed.failure();
         } finally {

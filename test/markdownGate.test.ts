@@ -344,6 +344,15 @@ describe('the Markdown gate', () => {
     made[2]!.ready(0.002);
     made[2]!.answer(true);
     await expect(third).resolves.toEqual(treeOf(long('three')));
+
+    // Timeout on the last queued text in lazy mode terminates the stuck worker without spawning an idle replacement.
+    const slow = gate.check(long('slow-lazy'), plainOptions, 'k4');
+    const timeoutEntry = [...timers.entries()].find(([, t]) => t.ms !== 60_000)!;
+    timers.delete(timeoutEntry[0]);
+    timeoutEntry[1].fn();
+    await expect(slow).resolves.toBe('plain');
+    expect(made[2]!.terminated).toBe(true);
+    expect(made).toHaveLength(3);
   });
 });
 

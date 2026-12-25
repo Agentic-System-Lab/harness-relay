@@ -562,12 +562,9 @@ function RelayApp() {
     };
     const onHide = () => api.presence(false, alerts.id);
     const resync = setInterval(() => void syncPush(api, alertPrefsNow()), PUSH_RESYNC_MS);
-    // Browsers let a page play a sound only after the user did something on it; detach once unlocked.
-    const unlock = () => {
-      if (alertPrefsNow().sound && unlockSound()) {
-        for (const type of SOUND_UNLOCK_EVENTS) window.removeEventListener(type, unlock, true);
-      }
-    };
+    // Browsers let a page play a sound only after the user did something on it.
+    // Keep the lightweight check attached so Safari/iOS AudioContext recovers from 'interrupted' after lock/background.
+    const unlock = () => alertPrefsNow().sound && unlockSound();
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onHide);
     for (const type of SOUND_UNLOCK_EVENTS) window.addEventListener(type, unlock, true);

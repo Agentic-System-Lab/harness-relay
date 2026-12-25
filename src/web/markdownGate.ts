@@ -274,10 +274,9 @@ export function createMarkdownGate(o: GateOptions): MarkdownGate {
     slot.worker.postMessage({ id, text: job.text, options: job.options });
     slot.timer = o.setTimer(
       () => {
-        // Past its limit: stopped where it is, and a new worker takes its place.
+        // Past its limit: stopped where it is; `pump()` below spawns a replacement when eager or when work remains.
         slot.worker.terminate();
         slots.splice(slots.indexOf(slot), 1);
-        spawn();
         const late = slot.job!;
         slot.job = undefined;
         slot.id = undefined;

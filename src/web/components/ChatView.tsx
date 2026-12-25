@@ -1119,7 +1119,25 @@ export function ChatView({
         if (closed || source !== es) return;
         const e = JSON.parse(ev.data) as ServerEvent;
         if (e.type === 'delta' || e.type === 'side_follow_up_delta') {
-          pendingDeltas.push(e);
+          // Coalesce consecutive deltas targeting the same message/part in-place so background tabs (where
+          // requestAnimationFrame pauses) never accumulate tens of thousands of queued delta objects.
+          const last = pendingDeltas[pendingDeltas.length - 1];
+          if (last && last.type === e.type) {
+            if (last.type === 'delta' && e.type === 'delta' && last.messageId === e.messageId && last.partIndex === e.partIndex) {
+              last.text += e.text;
+            } else if (
+              last.type === 'side_follow_up_delta' &&
+              e.type === 'side_follow_up_delta' &&
+              last.threadId === e.threadId &&
+              last.messageId === e.messageId
+            ) {
+              last.text += e.text;
+            } else {
+              pendingDeltas.push({ ...e });
+            }
+          } else {
+            pendingDeltas.push({ ...e });
+          }
           if (rafId === undefined) {
             rafId = window.requestAnimationFrame(() => {
               rafId = undefined;
@@ -1128,9 +1146,18 @@ export function ChatView({
           }
           return;
         }
-        // Flush any queued deltas before non-delta events so exact event ordering is always preserved.
-        flushDeltas();
-        if (e.type === 'snapshot') setConnected(true);
+        if (e.type === 'snapshot') {
+          // A fresh snapshot supersedes any queued deltas from before it; drop without an extra render.
+          if (rafId !== undefined) {
+            window.cancelAnimationFrame(rafId);
+            rafId = undefined;
+          }
+          pendingDeltas = [];
+          setConnected(true);
+        } else {
+          // Flush any queued deltas before non-delta events so exact event ordering is always preserved.
+          flushDeltas();
+        }
         if (e.type === 'meeting') {
           setMeeting(e.meeting);
           meetingManager.syncFromMeeting(e.meeting);

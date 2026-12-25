@@ -93,16 +93,31 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<ReportDraft>(() => (initialKind ? { ...kept, kind: initialKind } : kept));
   const [shots, setShots] = useState<Shot[]>(keptShots);
-  // Create object URLs only while the dialog is mounted and revoke all of them on removal or close.
+  // Reconcile object URLs incrementally so adding/removing one shot never flickers unchanged thumbnails,
+  // and revoke every preview URL when the dialog unmounts.
+  const shotUrlMap = useRef(new Map<string, string>());
   const [shotUrls, setShotUrls] = useState<Record<string, string>>({});
   useEffect(() => {
-    const urls: Record<string, string> = {};
-    for (const s of shots) urls[s.id] = URL.createObjectURL(s.file);
-    setShotUrls(urls);
-    return () => {
-      for (const u of Object.values(urls)) URL.revokeObjectURL(u);
-    };
+    const map = shotUrlMap.current;
+    const keepIds = new Set(shots.map((s) => s.id));
+    for (const [id, url] of map) {
+      if (!keepIds.has(id)) {
+        URL.revokeObjectURL(url);
+        map.delete(id);
+      }
+    }
+    for (const s of shots) {
+      if (!map.has(s.id)) map.set(s.id, URL.createObjectURL(s.file));
+    }
+    setShotUrls(Object.fromEntries(map));
   }, [shots]);
+  useEffect(
+    () => () => {
+      for (const url of shotUrlMap.current.values()) URL.revokeObjectURL(url);
+      shotUrlMap.current.clear();
+    },
+    [],
+  );
   // The upload, and what goes on (uploading, removing), as `uploads` has them.
   const [, uploadsChanged] = useReducer((n: number) => n + 1, 0);
   useEffect(() => uploads.subscribe(uploadsChanged), []);

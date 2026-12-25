@@ -1843,6 +1843,12 @@ function run(): void {
       onProgress,
     };
     let installer: string | undefined;
+    let poolDisposed = false;
+    const disposePool = () => {
+      if (poolDisposed) return;
+      poolDisposed = true;
+      void updatePool.dispose();
+    };
     try {
       if (plan.kind === 'linux') {
         // Downloaded next to the AppImage, so that putting it in place is a rename.
@@ -1851,7 +1857,7 @@ function run(): void {
         try {
           await downloadUpdate({ ...fromGitHub, to: downloaded });
         } finally {
-          void updatePool.dispose();
+          disposePool();
         }
         setUpdating({ kind: 'installing' });
         if (!(await waitForConversations())) return;
@@ -1866,7 +1872,7 @@ function run(): void {
       try {
         await downloadUpdate({ ...fromGitHub, to: installer });
       } finally {
-        void updatePool.dispose();
+        disposePool();
       }
       setUpdating({ kind: 'installing' });
       if (plan.kind === 'mac') {
@@ -1882,6 +1888,7 @@ function run(): void {
         await finishUpdate({ bin: installer, args: WINDOWS_INSTALLER_ARGS, env: process.env });
       }
     } catch (err) {
+      disposePool();
       setUpdating(undefined);
       const failure = err instanceof UpdateError ? err.failure : 'download';
       // On a Mac, the downloaded .dmg still installs by hand (App Management may keep an app from replacing itself).
@@ -2086,13 +2093,20 @@ function run(): void {
       const live = liveMenu;
       menu.on('menu-will-show', () => {
         if (menu !== trayMenu) return;
+        // Record LiveMenu open state FIRST so any external openAtLogin change patches the open menu in place
+        // instead of replacing `trayMenu` while this menu is opening (which would strand `liveMenu.isOpen`).
+        if (live.opened(trayShows) && process.platform === 'win32') menuAnchor = screen.getCursorScreenPoint();
         const was = cachedOpenAtLogin;
         if (openAtLogin(true) !== was) updateTray();
-        // Opened again by LiveMenu on Windows: where the user opened it, not where the pointer is now.
-        if (live.opened(trayShows) && process.platform === 'win32') menuAnchor = screen.getCursorScreenPoint();
       });
       menu.on('menu-will-close', () => {
         if (menu === trayMenu) live.closed();
+      });
+    } else {
+      menu.on('menu-will-show', () => {
+        if (menu !== trayMenu) return;
+        const was = cachedOpenAtLogin;
+        if (openAtLogin(true) !== was) updateTray();
       });
     }
     trayMenu = menu;

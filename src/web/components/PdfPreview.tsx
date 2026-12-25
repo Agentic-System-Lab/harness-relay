@@ -68,7 +68,7 @@ export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: 
     const canvases = new Map<number, HTMLCanvasElement>();
     const renderedWidths = new Map<number, number>();
     const visible = new Set<number>();
-    const inFlight = new Map<number, AbortController>();
+    const inFlight = new Map<number, { ac: AbortController; done: Promise<void> }>();
     const drawnOrder: number[] = [];
 
     const touchOrder = (pageNum: number) => {
@@ -82,7 +82,7 @@ export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: 
         const victimIdx = drawnOrder.findIndex((p) => !visible.has(p));
         if (victimIdx < 0) break;
         const victim = drawnOrder.splice(victimIdx, 1)[0]!;
-        inFlight.get(victim)?.abort();
+        inFlight.get(victim)?.ac.abort();
         inFlight.delete(victim);
         renderedWidths.delete(victim);
         const canvas = canvases.get(victim);
@@ -91,7 +91,11 @@ export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: 
           canvas.height = 0;
           canvas.classList.remove('drawn');
         }
-        void import('../pdf').then((pdf) => pdf.cleanupPage(doc, victim));
+        void import('../pdf').then((pdf) => {
+          // Re-check before cleaning up: rapid scrolling may have re-entered and started rendering `victim`.
+          if (disposed || visible.has(victim) || inFlight.has(victim) || renderedWidths.has(victim)) return;
+          return pdf.cleanupPage(doc, victim);
+        });
       }
     };
 
@@ -101,26 +105,32 @@ export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: 
       if (!canvas) return;
       const now = Math.round(canvas.getBoundingClientRect().width);
       if (!now || renderedWidths.get(pageNum) === now) return;
-      inFlight.get(pageNum)?.abort();
+      const prev = inFlight.get(pageNum);
+      prev?.ac.abort();
       const ac = new AbortController();
-      inFlight.set(pageNum, ac);
       renderedWidths.set(pageNum, now);
       touchOrder(pageNum);
       evictFarPages();
-      void import('../pdf').then((pdf) =>
-        pdf.renderPage(doc, pageNum, canvas, now, ac.signal).then(
-          () => {
-            if (inFlight.get(pageNum) === ac) inFlight.delete(pageNum);
-            if (!disposed && !ac.signal.aborted) canvas.classList.add('drawn');
-          },
-          () => {
-            if (inFlight.get(pageNum) === ac) {
-              inFlight.delete(pageNum);
-              if (renderedWidths.get(pageNum) === now) renderedWidths.delete(pageNum);
-            }
-          },
-        ),
+      // Serialize renders on the same `<canvas>`: wait for any cancelled RenderTask to settle before starting a new one.
+      const done = (async () => {
+        if (prev) await prev.done.catch(() => {});
+        if (disposed || ac.signal.aborted) return;
+        const pdf = await import('../pdf');
+        if (disposed || ac.signal.aborted) return;
+        await pdf.renderPage(doc, pageNum, canvas, now, ac.signal);
+      })().then(
+        () => {
+          if (inFlight.get(pageNum)?.ac === ac) inFlight.delete(pageNum);
+          if (!disposed && !ac.signal.aborted) canvas.classList.add('drawn');
+        },
+        () => {
+          if (inFlight.get(pageNum)?.ac === ac) {
+            inFlight.delete(pageNum);
+            if (renderedWidths.get(pageNum) === now) renderedWidths.delete(pageNum);
+          }
+        },
       );
+      inFlight.set(pageNum, { ac, done });
     };
 
     const seen = new IntersectionObserver(
@@ -157,7 +167,7 @@ export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: 
       disposed = true;
       seen.disconnect();
       resized.disconnect();
-      for (const ac of inFlight.values()) ac.abort();
+      for (const entry of inFlight.values()) entry.ac.abort();
       inFlight.clear();
       for (const canvas of canvases.values()) {
         canvas.width = 0;

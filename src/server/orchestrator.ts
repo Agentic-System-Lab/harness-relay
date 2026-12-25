@@ -1818,6 +1818,8 @@ const SHARED_FILES_LISTED = 50;
  */
 export class Orchestrator {
   private runs = new Map<string, Run>();
+  /** Conversations in the post-run cleanup window (`afterRunEnd` + `trace`) after `runs.delete`, kept pinned in `Store.cache`. */
+  private finishing = new Set<string>();
   /**
    * A member's turn moved to another account of its CLI (`moveTo`), by conversation and member: its next turns start
    * there while its own account's model is passed over, in the session they have there, rather than a fresh one each.
@@ -2167,6 +2169,7 @@ export class Orchestrator {
   isPinned(convId: string): boolean {
     if (
       this.runs.has(convId) ||
+      this.finishing.has(convId) ||
       this.reserved.has(convId) ||
       this.starting.has(convId) ||
       this.claims.has(convId) ||
@@ -2176,6 +2179,7 @@ export class Orchestrator {
       this.deleting.has(convId) ||
       this.checking.has(convId) ||
       this.sendingFound.has(convId) ||
+      this.opening.has(convId) ||
       this.folderHolds.has(convId) ||
       this.preparingTracking.has(convId) ||
       this.heldFolders.has(convId) ||
@@ -2188,6 +2192,7 @@ export class Orchestrator {
     ) {
       return true;
     }
+    for (const sh of this.sharing) if (sh.convId === convId) return true;
     for (const a of this.approvals.values()) if (a.convId === convId) return true;
     for (const c of this.handovers.values()) if (c === convId) return true;
     for (const s of this.sideFollowUpRuns.values()) if (s.convId === convId) return true;
@@ -8723,47 +8728,52 @@ export class Orchestrator {
             console.error("[orchestrator] could not save a run's record at its end:", err);
           }
           if (activeRun.lockRoots) this.unlockDirs(activeRun.lockRoots, conv.id);
+          this.finishing.add(convId);
           this.runs.delete(convId);
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
-          if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
-          // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
-          for (const id of activeRun.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
-          if (activeRun.tracking) this.trackedRunEnded(conv, activeRun);
-          // The lead agent tidies the long-term memory now and then, once runs have saved enough notes.
-          if (!this.closing) this.memory.maybeTidy();
-          // And looks through the chats for topics to suggest, once a day at most, when enough is new.
-          if (!this.closing) this.suggestions.maybeLook();
-          // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
-          // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
-          // they sent as it wound down).
-          const next = run.abort.signal.aborted
-            ? this.startNext(conv, undefined)
-            : this.afterRunEnd(
-                conv,
-                {
-                  ...(run.answerNext
-                    ? {
-                        answerNext: {
-                          refuseApprovals: Boolean(run.refuseApprovals),
-                          ...(run.unattended ? { unattended: run.unattended } : {}),
-                          ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
-                          ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
-                          ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
-                          ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
-                        },
-                      }
-                    : {}),
-                  ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
-                },
-                this.unattendedProvenance(conv, run),
-              );
-          if (!next) {
-            // Nothing took over from it: its record ends as it ended.
-            if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
-            this.emitStatus(conv.id);
+          try {
+            if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
+            // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
+            for (const id of activeRun.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
+            if (activeRun.tracking) this.trackedRunEnded(conv, activeRun);
+            // The lead agent tidies the long-term memory now and then, once runs have saved enough notes.
+            if (!this.closing) this.memory.maybeTidy();
+            // And looks through the chats for topics to suggest, once a day at most, when enough is new.
+            if (!this.closing) this.suggestions.maybeLook();
+            // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
+            // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
+            // they sent as it wound down).
+            const next = run.abort.signal.aborted
+              ? this.startNext(conv, undefined)
+              : this.afterRunEnd(
+                  conv,
+                  {
+                    ...(run.answerNext
+                      ? {
+                          answerNext: {
+                            refuseApprovals: Boolean(run.refuseApprovals),
+                            ...(run.unattended ? { unattended: run.unattended } : {}),
+                            ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                            ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+                            ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+                            ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                          },
+                        }
+                      : {}),
+                    ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
+                  },
+                  this.unattendedProvenance(conv, run),
+                );
+            if (!next) {
+              // Nothing took over from it: its record ends as it ended.
+              if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
+              this.emitStatus(conv.id);
+            }
+            this.trace(conv);
+          } finally {
+            this.finishing.delete(convId);
           }
-          this.trace(conv);
         }
       });
   }
@@ -11394,9 +11404,7 @@ export class Orchestrator {
 
   /** Whether the user wrote in a chat themselves: not Relay's wakes, nor a plan's first message, nor a suggestion. */
   private userWroteIn(convId: string): boolean {
-    return Boolean(
-      this.store.get(convId)?.messages.some((m) => m.author.kind === 'user' && !m.taskWake && !m.openingSource && !m.suggested),
-    );
+    return Boolean(this.store.threadRuntimeSummaries([convId]).get(convId)?.userWrote);
   }
 
   /** Whether a task of the project depends on one that is not finished (`taskFinished()`): it waits to start. */

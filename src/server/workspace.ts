@@ -330,23 +330,42 @@ function readRegular(path: string, max = SMALL_MAX): { bytes: Buffer; atime: Dat
 /**
  * Stream-copies a regular index file (up to `max` bytes, never following a link or blocking on a pipe)
  * in 64 KB chunks and restores its timestamps, avoiding loading multi-hundred-MB monorepo indexes whole into RAM.
+ * Source read/missing/non-regular errors return `false` (matching `readRegular()`); destination errors throw (matching `copyIndex()`).
  */
 function copyRegularIndex(fromPath: string, toPath: string, max: number, flag?: 'wx'): boolean {
   let srcFd: number | undefined;
   let dstFd: number | undefined;
-  let created = false;
+  let st: ReturnType<typeof fstatSync>;
   try {
     if (constants.O_NOFOLLOW === undefined && lstatSync(fromPath).isSymbolicLink()) return false;
     srcFd = openSync(fromPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
-    const st = fstatSync(srcFd);
-    if (!st.isFile() || st.size > max) return false;
+    st = fstatSync(srcFd);
+    if (!st.isFile() || st.size > max) {
+      closeSync(srcFd);
+      return false;
+    }
+  } catch {
+    if (srcFd !== undefined) closeSync(srcFd);
+    return false;
+  }
+
+  let created = false;
+  try {
     const outFlags = constants.O_WRONLY | constants.O_CREAT | (flag === 'wx' ? constants.O_EXCL : constants.O_TRUNC);
     dstFd = openSync(toPath, outFlags, 0o666);
     created = true;
     const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, Math.max(1, st.size)));
     let total = 0;
     for (;;) {
-      const n = readSync(srcFd, chunk, 0, chunk.length, null);
+      let n: number;
+      try {
+        n = readSync(srcFd, chunk, 0, chunk.length, null);
+      } catch {
+        closeSync(dstFd);
+        dstFd = undefined;
+        rmSync(toPath, { force: true });
+        return false;
+      }
       if (n === 0) break;
       total += n;
       if (total > max) {
@@ -367,14 +386,10 @@ function copyRegularIndex(fromPath: string, toPath: string, max: number, flag?: 
       closeSync(dstFd);
       dstFd = undefined;
     }
-    if (created) {
-      rmSync(toPath, { force: true });
-      throw err;
-    }
-    if (flag === 'wx' && (err as NodeJS.ErrnoException)?.code === 'EEXIST') throw err;
-    return false;
+    if (created) rmSync(toPath, { force: true });
+    throw err;
   } finally {
-    if (srcFd !== undefined) closeSync(srcFd);
+    closeSync(srcFd);
     if (dstFd !== undefined) closeSync(dstFd);
   }
 }

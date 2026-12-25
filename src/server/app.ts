@@ -5607,10 +5607,15 @@ export function createApp({
       const enqueue = (payload: string) => {
         if (closed || stream.aborted) return;
         const bytes = Buffer.byteLength(payload);
-        if (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES) {
+        // Allow a single event when the backlog is empty so legitimate large events never disconnect healthy clients;
+        // once a slow/stalled client builds a backlog past the cap, clear immediately and abort so RAM frees at once.
+        if (queue.length > 0 && (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES)) {
           overflowed = true;
           closed = true;
+          queue.length = 0;
+          queuedBytes = 0;
           unsubscribe();
+          stream.abort();
           notify();
           return;
         }
