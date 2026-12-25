@@ -8709,3 +8709,61 @@ def Laws.proxy_route_neither_target_never_eligible(ready):
       {==}
     case False{}:
       {==}
+
+# --- Ask the Project (read-only lead Q&A & task routing) --------------------
+
+def Laws.idle_project_composer_defaults_to_ask_lead():
+  {==}
+
+def Laws.active_project_composer_defaults_to_all_tasks(has_tasks):
+  match has_tasks:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.idle_broadcast_always_shows_warning_hint():
+  {==}
+
+def Laws.active_project_never_shows_idle_broadcast_hint(target):
+  match target:
+    case Proj.TargetAskLead{}:
+      {==}
+    case Proj.TargetAllTasks{}:
+      {==}
+    case Proj.TargetNamedTask{}:
+      {==}
+
+def Laws.ask_lead_never_shows_idle_broadcast_hint(any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.named_task_never_shows_idle_broadcast_hint(any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_project_without_user_route_never_wakes_task():
+  {==}
+
+def Laws.ask_project_route_refuses_missing_task(is_discovery):
+  match is_discovery:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_project_route_refuses_discovery_task(exists):
+  match exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_project_route_allows_existing_execution_task():
+  {==}

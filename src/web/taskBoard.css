@@ -1387,6 +1387,7 @@ a.task-new-chat:hover {
   .project-messages .small-button,
   .task-message-search input,
   .task-message-search select,
+  .task-composer-to select,
   .task-message-result {
     min-height: 44px;
   }
@@ -1398,6 +1399,7 @@ a.task-new-chat:hover {
 
 .task-composer-to {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1408,9 +1410,208 @@ a.task-new-chat:hover {
 }
 
 .task-composer-to select {
-  flex: 1 1 auto;
+  flex: 1 1 14rem;
   min-width: 0;
-  max-width: 24rem;
+  max-width: 100%;
+}
+
+@media (min-width: 600px) {
+  .task-composer-to select {
+    max-width: 24rem;
+  }
+}
+
+.task-composer-hint {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.task-composer-hint.warn {
+  color: var(--warn-text, var(--warn));
+  background: var(--warn-soft, color-mix(in srgb, var(--warn) 10%, transparent));
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--border));
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.project-ask-panel {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.project-ask-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.project-ask-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-ask-title-row h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.project-ask-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.project-ask-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.project-ask-entry + .project-ask-entry {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.project-ask-question {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.project-ask-question p {
+  margin: 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.project-ask-answer {
+  font-size: 14px;
+  line-height: 1.65;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-ask-answer > :first-child {
+  margin-top: 0;
+}
+
+.project-ask-answer > :last-child {
+  margin-bottom: 0;
+}
+
+.project-ask-routes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.project-ask-routes-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.project-ask-route-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-ask-route-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.project-ask-route-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.project-ask-route-reason {
+  overflow-wrap: anywhere;
+}
+
+.project-ask-followup {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.project-ask-route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-ask-working {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.project-ask-working-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.project-ask-working-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.project-ask-pending-q {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-ask-error {
+  margin: 0;
 }
 
 /* A reply's task card: what its blocks did, under its text. */

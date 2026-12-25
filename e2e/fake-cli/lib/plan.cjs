@@ -96,6 +96,11 @@ const DIRECTIVES = {
   adjustments:
     'in a project review request or goal: propose weekly-summary changes for available targets; =all also adds a message nudge; =fail returns an invalid reply',
   plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
+  askfail: 'in an Ask-the-Project question: return an invalid/empty reply so error handling is exercised',
+  slowask: 'in an Ask-the-Project question: wait `=<seconds>` (ten by default) before replying so Stop cancellation can be exercised',
+  asknoroute: 'in an Ask-the-Project question: answer with no suggested follow-up tasks (`suggestedTasks: []`)',
+  askbadroute:
+    'in an Ask-the-Project question: include a hallucinated and discovery threadId alongside the valid task to verify server filtering',
   share:
     "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
   planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
@@ -384,6 +389,67 @@ function projectBriefReply(prompt) {
   };
 }
 
+/** Read-only Q&A against the whole project (`POST /api/groups/:id/task/ask`). */
+function projectAskReply(prompt) {
+  const project = JSON.parse(tag(prompt, 'project_data'));
+  const question = tag(prompt, 'user_question');
+  const prevRaw = tag(prompt, 'previous_qa');
+  let prevCount = 0;
+  if (prevRaw) {
+    try {
+      const parsed = JSON.parse(prevRaw);
+      if (Array.isArray(parsed)) prevCount = parsed.length;
+    } catch {
+      /* ignore */
+    }
+  }
+  const d = directivesIn(question);
+  const slow = slowMs(d.slowask);
+  if (d.askfail) return { text: 'Not valid JSON for ask project.', slow };
+  const zh = /[\u4e00-\u9fff]/.test(question);
+  const execThreads = (project.threads || []).filter((th) => th.role !== 'discovery');
+  const first = execThreads[0];
+  const discovery = (project.threads || []).find((th) => th.role === 'discovery');
+  const cleanQ = withoutDirectives(question) || question.trim();
+  const cardSummary = (project.cards || []).map((c) => `${c.title} (${c.status})`).join(', ');
+  const answer = zh
+    ? [
+        `### 專案「${project.name}」總覽回答`,
+        '',
+        `- **目標**：${project.goal}`,
+        `- **任務數**：${execThreads.length} 個執行任務（${execThreads.map((t) => t.title).join('、') || '無'}）`,
+        ...(cardSummary ? [`- **看板卡片**：${cardSummary}`] : []),
+        ...(prevCount > 0 ? [`- **接續對話**：已參考先前 ${prevCount} 輪問答`] : []),
+        '',
+        `針對你的問題「${cleanQ}」，以上資訊來自唯讀彙整，沒有喚醒任何已完成的任務。`,
+      ].join('\n')
+    : [
+        `### Overview for “${project.name}”`,
+        '',
+        `- **Goal**: ${project.goal}`,
+        `- **Execution tasks**: ${execThreads.length} (${execThreads.map((t) => t.title).join(', ') || 'none'})`,
+        ...(cardSummary ? [`- **Board cards**: ${cardSummary}`] : []),
+        ...(prevCount > 0 ? [`- **Follow-up context**: built on ${prevCount} prior Q&A turn(s)`] : []),
+        '',
+        `Answered “${cleanQ}” in read-only mode without waking any finished tasks.`,
+      ].join('\n');
+  const suggestedTasks = [];
+  if (!d.asknoroute && first) {
+    if (d.askbadroute) {
+      suggestedTasks.push({ threadId: 'nonexistent-thread', reason: 'Ghost task', followUp: 'Should be filtered' });
+      if (discovery) suggestedTasks.push({ threadId: discovery.id, reason: 'Discovery chat', followUp: 'Should be filtered' });
+    }
+    suggestedTasks.push({
+      threadId: first.id,
+      reason: zh
+        ? `「${first.title}」負責此範圍，若需要進一步修改或查證細節可交給它處理。`
+        : `“${first.title}” owns this area if you want deeper details or follow-up changes.`,
+      followUp: zh ? `請針對「${cleanQ}」補充實作細節與確認結果。` : `Please follow up on “${cleanQ}” with implementation details.`,
+    });
+  }
+  return { text: json({ answer, suggestedTasks }), slow };
+}
+
 /** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */
 function adjustmentReply(prompt) {
   const project = JSON.parse(tag(prompt, 'project_data'));
@@ -633,6 +699,10 @@ function repairReply(prompt) {
 }
 
 function plan(prompt, turn) {
+  if (/^Answer this question about a project in Harness Relay\./.test(prompt)) {
+    const reply = projectAskReply(prompt);
+    return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
+  }
   if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt)) {
     const reply = adjustmentReply(prompt);
     return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];

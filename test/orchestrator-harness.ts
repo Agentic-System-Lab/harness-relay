@@ -48,6 +48,7 @@ export const { CHECKS_BRIEFING } = await import('../src/server/checksDraft');
 export const { SCHEDULE_BRIEFING } = await import('../src/server/scheduleDraft');
 export const { GROUPER_BRIEFING, ORGANIZER_BRIEFING } = await import('../src/server/grouping');
 const { ADJUSTMENT_BRIEFING, ADJUSTMENT_FILES_BRIEFING } = await import('../src/server/projectAdjustments');
+const { PROJECT_ASK_BRIEFING, PROJECT_FILES_ASK_BRIEFING } = await import('../src/server/projectAsk');
 export const { PROJECT_FILES_PLAN_BRIEFING, PROJECT_PLAN_BRIEFING } = await import('../src/server/projectPlan');
 // Harness Relay's own repositories (snapshots, kept refs, worktrees' git folders): the test's own, also
 // in a file that loaded a server module (and so DATA_DIR) before this one.
@@ -264,6 +265,8 @@ beforeAll(() => {
           PROJECT_PLAN_BRIEFING,
           ADJUSTMENT_BRIEFING,
           ADJUSTMENT_FILES_BRIEFING,
+          PROJECT_ASK_BRIEFING,
+          PROJECT_FILES_ASK_BRIEFING,
           PROJECT_FILES_PLAN_BRIEFING,
         ].includes(o.systemPrompt ?? '')
       ) {

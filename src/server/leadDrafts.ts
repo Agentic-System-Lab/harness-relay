@@ -16,6 +16,8 @@ import {
   type GroupSuggestionRequest,
   type MessageMeta,
   type PlannedThread,
+  type ProjectAskHistoryEntry,
+  type ProjectAskReply,
   type ProjectBriefDraft,
   type Provider,
   type ScheduleDraftRequest,
@@ -53,6 +55,15 @@ import {
 } from './projectAdjustments';
 import { hasProjectRootFiles, projectReadDirs, projectRootDenials } from './projectFolders';
 import { projectInputs } from './projectInputs';
+import {
+  PROJECT_ASK_BRIEFING,
+  PROJECT_ASK_SCHEMA,
+  PROJECT_FILES_ASK_BRIEFING,
+  buildProjectAskPrompt,
+  decideProjectAsk,
+  projectAskContext,
+  type ProjectAskBoard,
+} from './projectAsk';
 import {
   PROJECT_BRIEF_BRIEFING,
   PROJECT_BRIEF_SCHEMA,
@@ -349,6 +360,29 @@ export class LeadDrafts {
       signal,
     });
     return this.decide(() => decideAdjustments(answer.raw, snapshot));
+  }
+
+  /** Read-only Q&A against the whole project via the lead member: never mutates state or wakes tasks. */
+  async projectAsk(
+    board: ProjectAskBoard,
+    question: string,
+    history: readonly ProjectAskHistoryEntry[] = [],
+    signal?: AbortSignal,
+  ): Promise<ProjectAskReply> {
+    const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
+    const brief = board.brief ?? this.store.projectBriefText(board.groupId);
+    const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
+    const answer = await this.run({
+      key: `project-ask.${board.groupId}`,
+      projectGroup: board.groupId,
+      filesSystemPrompt: PROJECT_FILES_ASK_BRIEFING,
+      dataOnly: true,
+      prompt: buildProjectAskPrompt(projectAskContext(snapshot, excerpts, brief), question, history),
+      systemPrompt: PROJECT_ASK_BRIEFING,
+      outputSchema: PROJECT_ASK_SCHEMA,
+      signal,
+    });
+    return this.decide(() => ({ ...decideProjectAsk(answer.raw, snapshot.threads, question), meta: answer.meta }));
   }
 
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */

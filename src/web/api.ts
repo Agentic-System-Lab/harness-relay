@@ -59,6 +59,8 @@ import type {
   CheckOutcome,
   Permission,
   PermissionLevel,
+  ProjectAskHistoryEntry,
+  ProjectAskReply,
   ProjectBriefSynthesis,
   ProjectStart,
   TaskReview,
@@ -726,6 +728,13 @@ export const api = {
     request<TaskMessage[]>('GET', `/api/groups/${encodeURIComponent(id)}/task/messages`, undefined, signal),
   sendTaskMessage: (id: string, text: string, to?: string) =>
     request<TaskMessage>('POST', `/api/groups/${encodeURIComponent(id)}/task/messages`, { text, to }),
+  askProject: (id: string, question: string, history?: ProjectAskHistoryEntry[], signal?: AbortSignal) =>
+    request<ProjectAskReply>(
+      'POST',
+      `/api/groups/${encodeURIComponent(id)}/task/ask`,
+      { question, ...(history?.length ? { history } : {}) },
+      signal,
+    ),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
       handled: true,

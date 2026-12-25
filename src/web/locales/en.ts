@@ -1330,7 +1330,7 @@ export const en: Messages = {
     byAgent: (name) => `Added by @${name}`,
     messages: 'Project messages',
     messagesHelp:
-      'Messages sent to you appear under “For me to handle”. A message to one task starts it when idle. All tasks receive a broadcast on their next turn.',
+      'Messages sent to you appear under “For me to handle”. Ask the project for a read-only overview from the lead member without waking finished tasks; a message to one task starts it when idle; broadcasts to all tasks wait for each task’s next turn.',
     noMessages: 'No messages yet. Members send one when another task’s work depends on theirs; you can send one from here too.',
     messageSearch: {
       label: 'Search messages',
@@ -1359,6 +1359,24 @@ export const en: Messages = {
     messageTo: 'To',
     messagePlaceholder: 'Write a project message',
     send: 'Send',
+    askProject: {
+      option: 'Ask the project (Lead member)',
+      panelTitle: 'Lead member answers',
+      readOnlyBadge: 'Read-only',
+      placeholder: 'Ask about this project (read-only)…',
+      ask: 'Ask',
+      asking: 'Lead member is reading the project…',
+      clear: 'Clear',
+      hint: 'Read-only: the lead member checks the goal, brief, tasks, board, and project folder to answer without waking finished tasks.',
+      idleBroadcastHint:
+        'No tasks are running right now. Messages to all tasks wait for each task’s next turn and won’t trigger a reply. Choose “Ask the project” for an immediate overview, or pick a specific task.',
+      namedTaskHint: 'Starts this task if it is idle.',
+      namedTaskHintWithPurpose: (purpose) => `${purpose} · Starts this task if it is idle.`,
+      suggestedTitle: 'Suggested tasks to follow up',
+      routeTo: (title) => `Send to “${title}”`,
+      routed: (title) => `Sent to “${title}”`,
+      taskGone: 'This task is no longer in the project.',
+    },
     turnBack: 'Make it a plain group',
     newTask: 'New task',
     newTaskIn: (name) => `New task in the project “${name}”`,
@@ -6787,7 +6805,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Choose New project or Make it a project. Clarify open-ended goals in a read-only chat to save a full brief, review plan assumptions, and track verified cards and budgets.',
+        body: 'New project or Make it a project. Clarify goals in a read-only chat for a full brief, check plan assumptions, track verified cards and budgets, or ask the lead member (read-only).',
       },
       {
         title: 'Connect other devices',

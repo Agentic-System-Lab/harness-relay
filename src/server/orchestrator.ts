@@ -87,6 +87,8 @@ import type {
   SecretAsk,
   ShareWorkOptions,
   HandoffBlock,
+  ProjectAskHistoryEntry,
+  ProjectAskReply,
   ProjectBriefDraft,
   ProjectBriefSynthesis,
   StepsPart,
@@ -11255,6 +11257,23 @@ export class Orchestrator {
     const board = this.store.taskBoard(groupId);
     if (board) this.enrichTaskThreads(groupId, board.threads);
     return board;
+  }
+
+  /**
+   * Read-only Q&A against the whole project via the lead member (`POST /api/groups/:id/task/ask`):
+   * synthesizes across goal, brief, tasks, board cards, messages, and project files (read-only)
+   * without mutating state or waking any task.
+   */
+  async askProject(
+    groupId: string,
+    question: string,
+    history: readonly ProjectAskHistoryEntry[] = [],
+    signal?: AbortSignal,
+  ): Promise<ProjectAskReply> {
+    const board = this.taskBoard(groupId);
+    if (!board) throw new HttpError(409, t().notTaskGroup);
+    const brief = this.store.projectBriefText(groupId);
+    return this.drafts.projectAsk(brief ? { ...board, brief } : board, question, history, signal);
   }
 
   /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */

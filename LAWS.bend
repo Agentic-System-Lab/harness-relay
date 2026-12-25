@@ -6477,3 +6477,41 @@ law workspace_sql_overlong_always_rejected:
 law proxy_route_neither_target_never_eligible:
   for ready: Bool
   {CostOpt.proxy_route_eligible(ready, False{}, False{}) == False{} : Bool}
+
+# --- Ask the Project (read-only lead Q&A & task routing) --------------------
+
+law idle_project_composer_defaults_to_ask_lead:
+  {Proj.default_message_target(True{}, False{}) == Proj.TargetAskLead{} : Proj.MessageRecipientKind}
+
+law active_project_composer_defaults_to_all_tasks:
+  for has_tasks: Bool
+  {Proj.default_message_target(has_tasks, True{}) == Proj.TargetAllTasks{} : Proj.MessageRecipientKind}
+
+law idle_broadcast_always_shows_warning_hint:
+  {Proj.composer_broadcast_idle_hint(Proj.TargetAllTasks{}, False{}) == True{} : Bool}
+
+law active_project_never_shows_idle_broadcast_hint:
+  for target: Proj.MessageRecipientKind
+  {Proj.composer_broadcast_idle_hint(target, True{}) == False{} : Bool}
+
+law ask_lead_never_shows_idle_broadcast_hint:
+  for any_active: Bool
+  {Proj.composer_broadcast_idle_hint(Proj.TargetAskLead{}, any_active) == False{} : Bool}
+
+law named_task_never_shows_idle_broadcast_hint:
+  for any_active: Bool
+  {Proj.composer_broadcast_idle_hint(Proj.TargetNamedTask{}, any_active) == False{} : Bool}
+
+law ask_project_without_user_route_never_wakes_task:
+  {Proj.ask_project_wakes_task(False{}) == False{} : Bool}
+
+law ask_project_route_refuses_missing_task:
+  for is_discovery: Bool
+  {Proj.ask_route_target_allowed(False{}, is_discovery) == False{} : Bool}
+
+law ask_project_route_refuses_discovery_task:
+  for exists: Bool
+  {Proj.ask_route_target_allowed(exists, True{}) == False{} : Bool}
+
+law ask_project_route_allows_existing_execution_task:
+  {Proj.ask_route_target_allowed(True{}, False{}) == True{} : Bool}

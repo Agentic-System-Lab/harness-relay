@@ -14,6 +14,12 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  askProjectWakesTask,
+  canRouteAskToTask,
+  composerShowsIdleBroadcastHint,
+  defaultProjectMessageTarget,
+} from '../src/shared/projectAsk';
+import {
   classifyTaskProgress,
   computeProjectProgress,
   projectAllowsComplete,
@@ -9017,6 +9023,42 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             co.proxy_route_eligible!(proxyReady, isCustomEndpoint, isClaudeFirstParty),
           );
         }
+      }
+    }
+  });
+
+  it('projects.bend matches Ask the Project composer defaults, idle broadcast hint, and routing gates', async () => {
+    const projMod = await load('projects');
+    const bools = [false, true] as const;
+    const tagToTarget = {
+      TargetAskLead: 'ask-lead',
+      TargetAllTasks: 'all-tasks',
+      TargetNamedTask: 'named-task',
+    } as const;
+    const targetToTag = {
+      'ask-lead': 'TargetAskLead',
+      'all-tasks': 'TargetAllTasks',
+      'named-task': 'TargetNamedTask',
+    } as const;
+    for (const hasTasks of bools) {
+      for (const anyTaskActive of bools) {
+        const bendOut = projMod.default_message_target!(hasTasks, anyTaskActive) as { $: keyof typeof tagToTarget };
+        expect(defaultProjectMessageTarget(hasTasks, anyTaskActive)).toBe(tagToTarget[bendOut.$]);
+      }
+    }
+    for (const target of ['ask-lead', 'all-tasks', 'named-task'] as const) {
+      for (const anyTaskActive of bools) {
+        expect(composerShowsIdleBroadcastHint(target, anyTaskActive)).toBe(
+          projMod.composer_broadcast_idle_hint!({ $: targetToTag[target] }, anyTaskActive),
+        );
+      }
+    }
+    for (const confirmed of bools) {
+      expect(askProjectWakesTask(confirmed)).toBe(projMod.ask_project_wakes_task!(confirmed));
+    }
+    for (const exists of bools) {
+      for (const isDiscovery of bools) {
+        expect(canRouteAskToTask(exists, isDiscovery)).toBe(projMod.ask_route_target_allowed!(exists, isDiscovery));
       }
     }
   });

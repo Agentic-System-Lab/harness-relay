@@ -52,6 +52,7 @@ import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById 
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
+import { sanitizeAskHistory } from './projectAsk';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
@@ -75,6 +76,7 @@ import {
   type FileUploadRequest,
   keyOnlyAccount,
   GROUP_LIMITS,
+  PROJECT_ASK_LIMITS,
   PROJECT_BRIEF_LIMITS,
   PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
@@ -2980,6 +2982,15 @@ export function createApp({
     // waits for each one's next turn.
     if (to) orchestrator.wakeThread(to);
     return c.json(sent);
+  });
+
+  // Read-only Q&A against the whole project via the lead member: never mutates state or wakes tasks.
+  app.post('/api/groups/:id/task/ask', async (c) => {
+    const b = await body<{ question?: unknown; history?: unknown }>(c);
+    const group = getTaskGroup(c.req.param('id'));
+    const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, true);
+    const history = sanitizeAskHistory(b.history);
+    return c.json(await orchestrator.askProject(group.id, question, history, c.req.raw.signal));
   });
 
   app.patch('/api/groups/:id/task/messages/:messageId', async (c) => {

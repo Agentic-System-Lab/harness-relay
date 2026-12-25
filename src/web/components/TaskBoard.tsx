@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  PROJECT_ASK_TARGET,
   PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
@@ -8,6 +9,8 @@ import {
   type Conversation,
   type ConversationSummary,
   type PlannedThread,
+  type ProjectAskHistoryEntry,
+  type ProjectAskReply,
   type ProjectPlan,
   type TaskAutomation,
   type TaskPartAction,
@@ -16,6 +19,7 @@ import {
   type TaskCardStatus,
   type TaskThread,
 } from '../../shared/types';
+import { composerShowsIdleBroadcastHint, defaultProjectMessageTarget, messageTargetKind } from '../../shared/projectAsk';
 import { api, projectFilesId } from '../api';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
@@ -70,6 +74,7 @@ import {
 } from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
+import { ProjectAskPanel, type ProjectAskEntry } from './ProjectAskPanel';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
@@ -934,7 +939,13 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
           </section>
 
           <ProjectMessages key={board.groupId} id={board.groupId} recent={board.messages} pending={board.pendingForUser} titleOf={titleOf}>
-            <MessageComposer threads={board.threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />
+            <MessageComposer
+              projectId={board.groupId}
+              threads={board.threads}
+              anyTaskActive={threads.some((c) => c.running || c.hasQueuedMessages)}
+              onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))}
+              onAsk={(question, history, signal) => api.askProject(id, question, history, signal)}
+            />
           </ProjectMessages>
         </div>
         {appPreview && board.root && (
@@ -2074,62 +2085,169 @@ function CardItem({
   );
 }
 
-/** Send a message to one task or all the tasks in this project. */
-function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (text: string, to?: string) => Promise<boolean> }) {
+/** Send a message to one task or all the tasks in this project, or ask the lead member (read-only). */
+function MessageComposer({
+  projectId,
+  threads,
+  anyTaskActive,
+  onSend,
+  onAsk,
+}: {
+  projectId: string;
+  threads: TaskThread[];
+  anyTaskActive: boolean;
+  onSend: (text: string, to?: string) => Promise<boolean>;
+  onAsk: (question: string, history: ProjectAskHistoryEntry[], signal: AbortSignal) => Promise<ProjectAskReply>;
+}) {
   const { t } = useI18n();
   const k = t.taskGroup;
   const [text, setText] = useState('');
-  const [to, setTo] = useState('');
+  const [pickedTo, setPickedTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [askEntries, setAskEntries] = useState<ProjectAskEntry[]>([]);
+  const [asking, setAsking] = useState(false);
+  const [pendingQuestion, setPendingQuestion] = useState<string | undefined>(undefined);
+  const [askError, setAskError] = useState<string | undefined>(undefined);
+  const abortRef = useRef<AbortController | null>(null);
+  const seqRef = useRef(0);
   const field = useId();
+
+  useEffect(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setPickedTo(null);
+    setAskEntries([]);
+    setAsking(false);
+    setPendingQuestion(undefined);
+    setAskError(undefined);
+    setText('');
+  }, [projectId]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   if (!threads.length) return <p className="muted small task-composer-empty">{k.noRecipients}</p>;
-  const recipientGone = Boolean(to && !threads.some((thread) => thread.id === to));
+
+  const defaultTo = defaultProjectMessageTarget(threads.length > 0, anyTaskActive) === 'ask-lead' ? PROJECT_ASK_TARGET : '';
+  const to = pickedTo ?? defaultTo;
+  const targetKind = messageTargetKind(to);
+  const recipientGone = Boolean(targetKind === 'named-task' && !threads.some((thread) => thread.id === to));
+  const selectedThread = targetKind === 'named-task' ? threads.find((thread) => thread.id === to) : undefined;
+  const idleBroadcast = composerShowsIdleBroadcastHint(targetKind, anyTaskActive);
+  const disabled = busy || asking;
+
+  const stopAsk = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setAsking(false);
+    setPendingQuestion(undefined);
+  };
+
   return (
-    <form
-      className="task-composer"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const value = text.trim();
-        if (!value || busy || recipientGone) return;
-        setBusy(true);
-        void onSend(value, to || undefined).then((sent) => {
-          setBusy(false);
-          if (sent) setText('');
-        });
-      }}
-    >
-      <div className="task-composer-to">
-        <label htmlFor={`${field}-to`} className="small">
-          {k.messageTo}
-        </label>
-        <select id={`${field}-to`} disabled={busy} value={to} onChange={(e) => setTo(e.target.value)}>
-          {recipientGone && (
-            <option value={to} disabled>
-              {k.chooseRecipient}
-            </option>
-          )}
-          <option value="">{k.toAll}</option>
-          {threads.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.title}
-            </option>
-          ))}
-        </select>
-      </div>
-      <textarea
-        rows={2}
-        value={text}
-        disabled={busy}
-        maxLength={TASK_LIMITS.messageChars}
-        placeholder={k.messagePlaceholder}
-        aria-label={k.messagePlaceholder}
-        onChange={(e) => setText(e.target.value)}
+    <>
+      <ProjectAskPanel
+        entries={askEntries}
+        asking={asking}
+        pendingQuestion={pendingQuestion}
+        error={askError}
+        threads={threads}
+        onStop={stopAsk}
+        onClear={() => {
+          setAskEntries([]);
+          setAskError(undefined);
+        }}
+        onRoute={(task) => onSend(task.followUp, task.threadId)}
       />
-      <div className="task-form-actions">
-        <button type="submit" className="primary" disabled={busy || recipientGone || !text.trim()}>
-          {k.send}
-        </button>
-      </div>
-    </form>
+      <form
+        className="task-composer"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const value = text.trim();
+          if (!value || disabled || recipientGone) return;
+          if (targetKind === 'ask-lead') {
+            setPickedTo(PROJECT_ASK_TARGET);
+            abortRef.current?.abort();
+            const controller = new AbortController();
+            abortRef.current = controller;
+            setAsking(true);
+            setPendingQuestion(value);
+            setAskError(undefined);
+            setText('');
+            const history: ProjectAskHistoryEntry[] = askEntries.map((entry) => ({
+              question: entry.question,
+              answer: entry.answer,
+            }));
+            void onAsk(value, history, controller.signal)
+              .then((reply) => {
+                if (controller.signal.aborted) return;
+                setAskEntries((prev) => [...prev, { ...reply, id: `ask-${++seqRef.current}` }]);
+              })
+              .catch((err: unknown) => {
+                if (controller.signal.aborted) return;
+                const msg = err instanceof Error ? err.message : String(err);
+                setAskError(k.failed(msg));
+                setText((curr) => (curr ? curr : value));
+              })
+              .finally(() => {
+                if (abortRef.current === controller) {
+                  abortRef.current = null;
+                  setAsking(false);
+                  setPendingQuestion(undefined);
+                }
+              });
+            return;
+          }
+          setBusy(true);
+          void onSend(value, to || undefined).then((sent) => {
+            setBusy(false);
+            if (sent) setText('');
+          });
+        }}
+      >
+        <div className="task-composer-to">
+          <label htmlFor={`${field}-to`} className="small">
+            {k.messageTo}
+          </label>
+          <select id={`${field}-to`} disabled={disabled} value={to} onChange={(e) => setPickedTo(e.target.value)}>
+            {recipientGone && (
+              <option value={to} disabled>
+                {k.chooseRecipient}
+              </option>
+            )}
+            <option value={PROJECT_ASK_TARGET}>{k.askProject.option}</option>
+            <option value="">{k.toAll}</option>
+            {threads.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
+              </option>
+            ))}
+          </select>
+        </div>
+        {targetKind === 'ask-lead' && <p className="task-composer-hint muted small">{k.askProject.hint}</p>}
+        {idleBroadcast && (
+          <p className="task-composer-hint warn small" role="status">
+            {k.askProject.idleBroadcastHint}
+          </p>
+        )}
+        {selectedThread && (
+          <p className="task-composer-hint muted small">
+            {selectedThread.purpose ? k.askProject.namedTaskHintWithPurpose(selectedThread.purpose) : k.askProject.namedTaskHint}
+          </p>
+        )}
+        <textarea
+          rows={2}
+          value={text}
+          disabled={disabled}
+          maxLength={TASK_LIMITS.messageChars}
+          placeholder={targetKind === 'ask-lead' ? k.askProject.placeholder : k.messagePlaceholder}
+          aria-label={targetKind === 'ask-lead' ? k.askProject.placeholder : k.messagePlaceholder}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <div className="task-form-actions">
+          <button type="submit" className="primary" disabled={disabled || recipientGone || !text.trim()}>
+            {targetKind === 'ask-lead' ? k.askProject.ask : k.send}
+          </button>
+        </div>
+      </form>
+    </>
   );
 }

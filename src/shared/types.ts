@@ -5809,6 +5809,45 @@ export interface ProjectBriefDraft {
   meta?: MessageMeta;
 }
 
+/** Special recipient sentinel in the project message composer for read-only Q&A with the lead member. */
+export const PROJECT_ASK_TARGET = '__lead__' as const;
+
+/** Recipient categories in the project message composer (mirrored in `bend/projects.bend`). */
+export type ProjectMessageTargetKind = 'ask-lead' | 'all-tasks' | 'named-task';
+
+/** Bounds for read-only Ask-the-Project Q&A (`POST /api/groups/:id/task/ask`). */
+export const PROJECT_ASK_LIMITS = {
+  questionChars: 4000,
+  answerChars: 8000,
+  reasonChars: 300,
+  followUpChars: 4000,
+  maxSuggestedTasks: 3,
+  maxHistory: 6,
+  historyAnswerChars: 2000,
+} as const;
+
+/** A prior Q&A turn kept in client session state for follow-up questions on the project page. */
+export interface ProjectAskHistoryEntry {
+  question: string;
+  answer: string;
+}
+
+/** An existing execution task the lead member recommends for follow-up action or deeper detail. */
+export interface ProjectAskSuggestedTask {
+  threadId: string;
+  title: string;
+  reason: string;
+  followUp: string;
+}
+
+/** Read-only answer from the lead member for a question about the whole project. */
+export interface ProjectAskReply {
+  question: string;
+  answer: string;
+  suggestedTasks: ProjectAskSuggestedTask[];
+  meta?: MessageMeta;
+}
+
 /** Lifecycle state of a background project brief synthesis run. */
 export type ProjectBriefSynthesisState = 'synthesizing' | 'ready' | 'failed';
 

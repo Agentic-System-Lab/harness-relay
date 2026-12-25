@@ -255,6 +255,7 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('full brief');
     await expect(tour(page)).toContainText('plan assumptions');
     await expect(tour(page)).toContainText('verified cards and budgets');
+    await expect(tour(page)).toContainText('ask the lead member (read-only)');
     // Automations: schedules, events, and optional soft budget limit in More settings.
     await listed(page, 'Automations').click();
     await expect(tour(page)).toContainText('soft budget limit');
