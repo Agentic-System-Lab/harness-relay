@@ -204,6 +204,7 @@ describe('TtsService & /api/tts routes', () => {
     const fallback = await tts.briefing('c1', messages, 'en');
     expect(fallback.source).toBe('digest');
     expect(fallback.script).toContain('Claude');
+    expect(fallback.script).toContain('All 4 milestones are complete');
     expect(askSpy).not.toHaveBeenCalled();
 
     // With OpenAI model connection -> LLM oral briefing + cache hit on second call
@@ -367,6 +368,13 @@ describe('TtsService & /api/tts routes', () => {
     // Forced prepare() re-runs warmup.
     tts.prepare({ force: true });
     await vi.waitFor(() => expect(calls.length).toBe(2));
+    await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
+
+    // Switching localBin to a broken path clears stale ready warmup status.
+    const brokenBin = tts.update({ localBin: join(ttsDir, 'does-not-exist') });
+    expect(brokenBin.local.ready).toBe(false);
+    expect(brokenBin.local.warmup.state).toBe('idle');
+    tts.update({ localBin: fakeBin });
     await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
 
     // Deleting the model resets warmup status and removes the directory.

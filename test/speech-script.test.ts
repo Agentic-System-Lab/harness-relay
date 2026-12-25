@@ -230,6 +230,17 @@ describe('speechScript — message layering & oral briefing context', () => {
     expect(ctx.secretsScrubbed).toBe(true);
     expect(ctx.promptContext).toContain('All tests pass');
     expect(ctx.promptContext).not.toContain('OPENAI_API_KEY');
+    expect(ctx.fallbackScript).toContain('All tests pass');
+    expect(ctx.fallbackScript).not.toContain('played by Claude Code');
+
+    // Repeated single-line `-----BEGIN ` before `PRIVATE KEY-----` must stay strictly linear O(N).
+    const hostileNoMatch = `${'-----BEGIN '.repeat(5000)}xPRIVATE KEY-----`;
+    expect(containsLikelySecret(hostileNoMatch)).toBe(false);
+    expect(scrubSecretsForSpeech(hostileNoMatch, 'en')).toBe(hostileNoMatch);
+
+    const hostileTrailingPem = `${'-----BEGIN '.repeat(5000)}PRIVATE KEY-----`;
+    expect(containsLikelySecret(hostileTrailingPem)).toBe(true);
+    expect(scrubSecretsForSpeech(hostileTrailingPem, 'en')).toBe(`${'-----BEGIN '.repeat(4999)}(redacted secret)`);
   });
 
   it('enforces formally verified safety gates', () => {

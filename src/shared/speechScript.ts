@@ -112,10 +112,9 @@ export function ttsWarmupShouldRun(o: {
 
 /** Linear-time scanner for PEM private keys (including truncated/unclosed blocks without an END line). */
 function findPemPrivateKeyEnd(text: string, start: number, privKeyIdx: number): number {
-  const nl = text.indexOf('\n', start);
-  const headerEnd = nl >= 0 ? nl : text.length;
-  if (privKeyIdx < 0 || privKeyIdx > headerEnd) return -1;
-  // Validate only uppercase ASCII, digits, and spaces between `-----BEGIN ` and `PRIVATE KEY-----`.
+  if (privKeyIdx < start + 11) return -1;
+  // Validate only uppercase ASCII, digits, and spaces between `-----BEGIN ` and `PRIVATE KEY-----`
+  // (newlines and `-` fail immediately on the first invalid byte, keeping scanning strictly O(N)).
   for (let i = start + 11; i < privKeyIdx; i++) {
     const ch = text.charCodeAt(i);
     if (!((ch >= 65 && ch <= 90) || (ch >= 48 && ch <= 57) || ch === 32)) return -1;
@@ -1173,7 +1172,7 @@ export function buildOralBriefingContext(
   for (const m of roundMsgs) {
     if (m.author.kind === 'user') continue;
     if (m.status === 'streaming') continue;
-    const utterances = extractMessageSpeech(m, { lang, depth: 'focus' });
+    const utterances = extractMessageSpeech(m, { lang, depth: 'focus', includeSpeakerIntro: false });
     for (const u of utterances) {
       if (u.kind === 'action') {
         needs.push(u.text);

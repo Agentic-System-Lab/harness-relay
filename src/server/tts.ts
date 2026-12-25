@@ -477,7 +477,7 @@ export class TtsService {
     if (this.warmupState === 'warming' && this.warmModel === model) {
       return { state: 'warming', model };
     }
-    if (this.warmupState === 'ready' && this.warmedModel === model && this.hasModel(model)) {
+    if (this.warmupState === 'ready' && this.warmedModel === model && this.hasModel(model) && this.localEngine().installed) {
       return { state: 'ready', model, ...(this.warmupMs !== undefined ? { ms: this.warmupMs } : {}) };
     }
     if (this.warmupState === 'failed' && this.warmModel === model) {
@@ -642,6 +642,7 @@ export class TtsService {
     } else {
       const switchedToLocal = before.mode !== 'local';
       const changedLocalTarget = before.localModel !== after.localModel || before.localBin !== after.localBin;
+      if (changedLocalTarget) this.resetWarmup();
       if (switchedToLocal || changedLocalTarget) {
         return this.prepare({ force: changedLocalTarget });
       }

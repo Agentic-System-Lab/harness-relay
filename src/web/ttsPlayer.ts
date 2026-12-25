@@ -40,6 +40,8 @@ export interface TtsQueueItem {
   roster: readonly string[];
   /** Optional replay metadata so toggling Focus/Full depth can rebuild chunks cleanly. */
   sourceMessage?: SpeakableMessage;
+  /** True when the utterance already begins with `formatSpeakerIntro()`. */
+  hasSpeakerIntro?: boolean;
 }
 
 export type TtsPlaybackState = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
@@ -272,8 +274,9 @@ export class TtsPlayer {
     });
     if (utterances.length === 0) return;
     const roster = opts.roster ?? [];
+    const hasIntro = msg.author.kind === 'agent' || Boolean(msg.review);
     const items: TtsQueueItem[] = utterances
-      .map((u) => {
+      .map((u, idx) => {
         const chunks = splitIntoSpeechChunks(u.text);
         return {
           id: `${u.id}:${Date.now()}`,
@@ -290,6 +293,7 @@ export class TtsPlayer {
           lang: opts.lang,
           roster,
           sourceMessage: msg,
+          hasSpeakerIntro: idx === 0 && hasIntro,
         };
       })
       .filter((i) => i.chunks.length > 0);
@@ -339,6 +343,7 @@ export class TtsPlayer {
       chunks,
       lang: opts.lang,
       roster: opts.roster ?? [opts.speakerKey],
+      hasSpeakerIntro: Boolean(intro),
     };
     this.startQueue([item]);
   }
@@ -370,8 +375,9 @@ export class TtsPlayer {
       captureActive: this.captureActive,
     });
     if (!allowed) return false;
+    const hasIntro = msg.author.kind === 'agent' || Boolean(msg.review);
     const items: TtsQueueItem[] = utterances
-      .map((u) => ({
+      .map((u, idx) => ({
         id: `${u.id}:${Date.now()}`,
         sourceId: msg.id,
         conversationId: opts.conversationId,
@@ -386,6 +392,7 @@ export class TtsPlayer {
         lang: opts.lang,
         roster: opts.roster ?? [],
         sourceMessage: msg,
+        hasSpeakerIntro: idx === 0 && hasIntro,
       }))
       .filter((i) => i.chunks.length > 0);
     if (items.length === 0) return false;
@@ -432,6 +439,7 @@ export class TtsPlayer {
       chunks,
       lang: opts.lang,
       roster: [opts.speakerKey],
+      hasSpeakerIntro: Boolean(intro),
     };
     if (this.state === 'idle' || this.state === 'error') this.startQueue([item]);
     else {
@@ -614,6 +622,7 @@ export class TtsPlayer {
     const speakerChanged = Boolean(this.lastSpeakerKey && this.lastSpeakerKey !== item.speakerKey);
     const shouldPrefixSpeaker =
       this.chunkIndex === 0 &&
+      !item.hasSpeakerIntro &&
       item.kind !== 'digest' &&
       item.kind !== 'briefing' &&
       (speakerChanged || this.queue.length > 0 || this.history.length > 0);
