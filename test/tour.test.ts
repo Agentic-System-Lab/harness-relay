@@ -82,7 +82,9 @@ describe('guided tour', () => {
     expect(TOUR_STEPS.at(-1)!.id).toBe('labs');
     const customizeIdx = TOUR_STEPS.findIndex((s) => s.id === 'customize');
     expect(en.tour.steps[customizeIdx]!.body).toContain('Settings → Teams');
+    expect(en.tour.steps[customizeIdx]!.body).toContain('token cost optimization');
     expect(zhTW.tour.steps[customizeIdx]!.body).toContain('設定 → 團隊');
+    expect(zhTW.tour.steps[customizeIdx]!.body).toContain('省 Token 優化');
     expect(TOPIC_LINKS.customize).toEqual([
       { href: '#/settings/tools', section: 'tools' },
       { href: '#/settings/limits', section: 'limits' },
@@ -316,7 +318,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 74, fingerprint: 'b44bad67c9fd' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 75, fingerprint: '02761be369d4' });
   });
 
   it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {

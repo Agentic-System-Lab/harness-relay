@@ -29,6 +29,7 @@ import { CommonApps } from './CommonApps';
 import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 import { JobsSection } from './JobsSettings';
 import { GenerativeUiSection } from './GenerativeUiSettings';
+import { CostOptimizationSection } from './CostOptimizationSettings';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
 import { SectionTitle } from './SectionTitle';
@@ -208,6 +209,7 @@ export function ToolsCard({
             <MemorySection lib={lib} change={change} />
             <JobsSection />
             <GenerativeUiSection />
+            <CostOptimizationSection />
             {settings && (
               <>
                 <ChecksDefaultSection part="hooks" defaults={settings.checksDefault} env={env} />

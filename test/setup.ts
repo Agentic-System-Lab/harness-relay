@@ -27,6 +27,8 @@ process.env.RELAY_CHAT_TITLES = 'off';
 process.env.RELAY_LONG_TERM_MEMORY = 'off';
 process.env.RELAY_SUGGESTIONS = 'off';
 process.env.RELAY_BACKGROUND_JOBS = 'off';
+process.env.RELAY_WORKSPACE_INDEX = 'off';
+process.env.RELAY_COST_PROXY = 'off';
 
 /*
  * Windows' temporary folder may be named by its short 8.3 name (`C:\Users\RUNNER~1\…` for a user

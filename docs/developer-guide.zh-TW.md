@@ -20,7 +20,7 @@
 ```text
 LAWS.bend                  涵蓋 Harness Relay 各子系統的 Bend 2 形式化不變量定律
 PROOF.bend                 對應 LAWS.bend 每一條定律的機械證明（不含 @unsafe 與 ?TODO）
-bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp）
+bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp、cost_optimization）
 scripts/bend-check.ts      執行 `bend PROOF.bend`（ALL PROOFS CHECK）並將每個 `bend/*.bend` 模組編譯為 `.mjs`
 src/
   shared/types.ts          伺服器與前端共用的型別（以及 PROVIDERS、effortsFor…）
@@ -211,6 +211,9 @@ src/
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應
     appPreviews.ts previewTarget.ts  一鍵 App 預覽：偵測入口與 npm 指令、選 worktree、每個 session 一個帶憑證的 origin
     previewObserve.ts      限目前對話的唯讀 `preview_observe` gateway 工具（綁定快照的狀態、紀錄、console 錯誤、唯讀探測，或靜態入口診斷；遮蔽機密並標為資料）
+    workspaceIndex.ts      以 `node:sqlite` 建立記憶體增量工作區中繼資料索引（`files`、`symbols`、`headings`），達檔案數門檻時以唯讀 `workspace_index` gateway 工具提供（`workspaceHasMinFiles`、`workspaceIndexGranted`；於 `bend/cost_optimization.bend` 證明）
+    toolOutputCompact.ts   確定性、零 Prompt Cache 失效的工具輸出壓縮引擎（`BlockPatchStore`、跨行號偏移重讀的跨工具指標、通過測試紀錄精簡、grep 依檔名分組、同構 JSON 陣列摘要）
+    llmCostProxy.ts        僅監聽 `127.0.0.1` 的本機 HTTP 攔截代理，支援 Anthropic Messages、OpenAI Chat Completions 與 OpenAI Responses，套用 `BlockPatchStore` 壓縮並記錄用量與前綴穩定性
     previewDocker.ts previewRuntime.ts previewDockerPackages.ts previewDockerWire.ts  偵測本機 Docker 引擎；在離線 Linux 容器裡 npm 建置、執行 Node.js 後端
     previewDockerInstall.ts  應要求為容器預覽安裝 Docker：每個平台執行什麼（previewDockerInstallPlan），安裝程式在啟動前不讓人改動
     previewContainer.ts previewCompose.ts previewTar.ts previewEngine.ts  預覽有 Dockerfile 或 compose 檔的專案：它的計畫、送給 docker build 的快照、主服務的終端機
@@ -379,7 +382,7 @@ src/
                            Flow（三步驟建立流程共用的部分）、SkillMenu（文字框的 / 技能選單，邏輯在 src/web/skills.ts）、AccountPicker（成員用它的 CLI 哪個帳號執行）、RoleText（角色說明，超過幾行就收合）、
                            BranchDialog（從一則回覆開新對話）、QueueTray（等團隊處理的訊息，以及為什麼在等）、QuestionUsage（問題用量明細：一個問題的各階段、token 與費用）、MessageFiles（等著隨訊息送出的檔案與資料夾）、
                            CodeView（有行號、上色的文字，長行換行）、TextContent（文字檔：Markdown 會渲染，其他當程式碼）、NotebookPreview（Jupyter notebook）、DelimitedPreview（CSV／TSV 表格預覽，支援分批載入與卡片堆疊）、useStackedTables（比檔案瀏覽還寬的 Markdown 與 CSV／TSV 表格改成一列一張卡片）、LocalMedia（這台電腦上的圖片、影片或音訊，經 /media 提供）、MathTex（KaTeX 公式）、Mermaid（mermaid 區塊，畫成圖片，支援下載與展開至側邊面板）、SvgBlock（獨立 svg 區塊，以無腳本圖片顯示，支援程式碼檢視、下載與展開至側邊面板）、
-                           RelayUi、RelayUiChart（互動式回覆的 relay-ui 卡片與圖表）、HtmlWidget（在沙箱 iframe 裡的 relay-html 畫布，以及統一的互動畫面與圖表側邊面板：預覽／程式碼切換、版本歷史、多項切換、響應式寬度與縮放、重新載入、下載、全螢幕與執行錯誤回報）、GenerativeUiSettings（設定 → 工具 → 工具庫 → 互動式回覆）、
+                           RelayUi、RelayUiChart（互動式回覆的 relay-ui 卡片與圖表）、HtmlWidget（在沙箱 iframe 裡的 relay-html 畫布，以及統一的互動畫面與圖表側邊面板：預覽／程式碼切換、版本歷史、多項切換、響應式寬度與縮放、重新載入、下載、全螢幕與執行錯誤回報）、GenerativeUiSettings（設定 → 工具 → 工具庫 → 互動式回覆）、CostOptimizationSettings（設定 → 工具 → 工具庫 → 省 Token 優化）、
                            AppPreview（對話或專案頁旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
                            ConnectorsSettings（設定 → 工具 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
                            MeetingPanel（對話旁的會議筆記：即時逐字稿、隨手筆記與錄音）、MeetingCard（對話裡的會議卡片）、GlobalMeetingStrip（在別的對話錄音中的會議）、
@@ -595,6 +598,14 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_SUGGESTIONS` | `on` | 在「設定 → 成員 → 首席成員」改過之前，首席 agent 要不要從使用者的對話主動提議探索的主題（`src/server/suggestions.ts` 的 `Suggestions.config`；使用者儲存的選擇，包括關閉，都會保留；讀取外部對話不論如何都預設開啟，直到使用者關掉，不先問就探索則要使用者開啟）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，主動提議探索的測試再把它打開 |
 | `RELAY_BACKGROUND_JOBS` | `on` | 在「設定 → 工具 → 工具庫 → 背景工作」改過之前，成員能不能啟動背景工作（`src/server/settings.ts` 的 `SettingsStore.jobsOn()`；使用者儲存的選擇，包括關閉，都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，背景工作的測試再把它打開 |
 | `RELAY_GENERATIVE_UI` | `on` | 在「設定 → 工具 → 工具庫 → 互動式回覆」改過之前，成員能不能回傳互動式回覆（`relay-ui` 原生卡片與 `relay-html` 沙盒畫布；`src/server/settings.ts` 的 `SettingsStore.generativeUiOn()`，使用者儲存的選擇都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動 |
+| `RELAY_COST_PROXY` | `medium` | 在「設定 → 工具 → 工具庫 → 省 Token 優化」改過之前，本機 LLM 工具輸出壓縮代理的預設強度（`src/server/llmCostProxy.ts`、`SettingsStore.costOptimization()`）。接受 `off`、`on`（等同 `medium`）、`light`、`medium`、`heavy`；其他值會讓伺服器無法啟動。單元測試（`test/setup.ts`）與端對端測試（`e2e/support/relay.ts`）預設設為 `off` |
+| `RELAY_WORKSPACE_INDEX` | `on` | 在「設定 → 工具 → 工具庫 → 省 Token 優化」改過之前，預設是否啟用唯讀 SQLite 索引工具 `workspace_index`（`src/server/workspaceIndex.ts`）。`off` 一開始關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）與端對端測試（`e2e/support/relay.ts`）預設設為 `off` |
+| `RELAY_WORKSPACE_INDEX_MIN_FILES` | `100` | 掛載 `workspace_index` 前工作區至少須包含的可索引檔案數（`0`–`100000`，`0` 表示總是掛載），避免小資料夾白付 MCP schema 成本，在設定頁儲存前以此為準 |
+| `RELAY_WORKSPACE_INDEX_MAX_FILE_KB` | `2048` | `workspace_index` 單一檔案大小上限（KB，`64`–`20480`，預設 2 MB；超過者略過），在設定頁儲存前以此為準 |
+| `RELAY_WORKSPACE_INDEX_MAX_FILES` | `10000` | 單一 `workspace_index` 資料庫最多索引的檔案數（`100`–`200000`），在設定頁儲存前以此為準 |
+| `RELAY_WORKSPACE_INDEX_MAX_ROWS` | `100` | 成員未指定 `max_rows` 時 `workspace_index` 查詢的預設回傳列數上限（`10`–`500`） |
+| `RELAY_WORKSPACE_INDEX_MAX_CHARS` | `16000` | 單次 `workspace_index` 查詢回應的序列化字元上限（`1000`–`64000`） |
+| `RELAY_COST_PROXY_MAX_BODY_MB` | `32` | 本機 LLM 壓縮代理（`LlmCostProxy`）接受的單筆 HTTP 請求體上限（MB，`1`–`256`） |
 | `RELAY_RENDER_API_URL` | `https://api.render.com/v1` | 發布應用程式時連到的 Render API，只供端對端測試用這台電腦上的替身（`127.0.0.1`、`localhost` 或 `[::1]`）：Render 的金鑰會送到那裡 |
 | `RELAY_NEON_API_URL` | `https://console.neon.tech/api/v2` | Neon API 的同一件事：只能是這台電腦上的替身 |
 | `RELAY_PUBLISH_GIT_DIR` | GitHub | 一個放 bare 儲存庫的資料夾（`<資料夾>/<owner>/<name>.git`），git 把發布的應用程式推到這裡而不是 GitHub，供端對端測試用（假的 `gh` 在這裡建立它們）：絕對路徑，或以 `~/` 開頭的路徑 |
@@ -893,6 +904,8 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `PUT /api/jobs/settings` | `{ on }` → `JobsSettingsView`：開啟或關閉背景工作（`SettingsStore.setJobs()`，`app_settings` 鍵 `background_jobs`），從此以它為準、不再看環境變數（`on` 不是布林值時回 400） |
 | `GET /api/generative-ui/settings` | → `GenerativeUiSettingsView`：「設定 → 工具 → 工具庫 → 互動式回覆」：`on` 與來源（`saved`、`env`：被 `RELAY_GENERATIVE_UI=off` 關閉，或 `default`：開啟） |
 | `PUT /api/generative-ui/settings` | `{ on }` → `GenerativeUiSettingsView`：開啟或關閉互動式回覆（`SettingsStore.setGenerativeUi()`，`app_settings` 鍵 `generative_ui`），從此以它為準、不再看環境變數（`on` 不是布林值時回 400） |
+| `GET /api/cost-optimization/settings` | → `CostOptimizationSettingsView`：「設定 → 工具 → 工具庫 → 省 Token 優化」（`costProxy`、`costProxySource`、`workspaceIndex`、`workspaceIndexSource`、`workspaceIndexMinFiles`、`workspaceIndexMaxFileKb`、`workspaceIndexMaxFiles`） |
+| `PUT /api/cost-optimization/settings` | `{ costProxy?, workspaceIndex?, workspaceIndexMinFiles?, workspaceIndexMaxFileKb?, workspaceIndexMaxFiles? }` → `CostOptimizationSettingsView`：即時更新工具輸出壓縮強度與 `workspace_index` 開關／門檻／上限（`SettingsStore.setCostOptimization()`；無效值或空白內容回 400） |
 | `POST /api/conversations/:id/messages/:messageId/ui-answer` | `{ partId, values }` → `{ queued, summary }`（202）：驗證並保存使用者對等待中 `relay-ui` 決策卡的回答（`Orchestrator.answerUi()`），持久化 `UiPart.answer` 與 `ChatMessage.uiReply`，並以 `<ui_response>` 喚醒提問成員（欄位無效回 400、找不到回 404、已回答／未等待／忙碌中回 409） |
 | `GET /api/conversations/:id/messages/:messageId/widget-file?path=` | → `{ html }`：讀取該則訊息媒體根目錄下的 `.html`/`.htm` 檔供沙盒畫布顯示（`resolveDownload()`，上限 `UI_LIMITS.htmlFileBytes` = 512 KiB；非 HTML、`.git` 或超出根目錄回 404，過大回 413） |
 | `PUT /api/backends/:id` | `{ apiKey }` → `ModelBackendsView`：把 API 來源的金鑰存進金鑰儲存區（`backend-<id>-api-key`）；`null` 或 `""` 移除。其他 id 回應 404 |

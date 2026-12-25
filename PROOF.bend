@@ -16,6 +16,7 @@ import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
 import ./bend/member_pause.bend as MemberPause
+import ./bend/cost_optimization.bend as CostOpt
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -8499,4 +8500,105 @@ def Laws.edit_publish_never_auto_allows(has_command):
       {==}
 
 def Laws.edit_ordinary_execute_auto_allows():
+  {==}
+
+# --- 19. Cost optimization (workspace_index & loopback LLM cost proxy) -------
+
+def Laws.workspace_index_off_never_granted(meets_min, has_gw):
+  {==}
+
+def Laws.workspace_index_below_threshold_never_granted(enabled, has_gw):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_index_without_gateway_never_granted(enabled, meets_min):
+  match enabled meets_min:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.workspace_index_symlink_never_indexed(sens, skip, size, prot):
+  {==}
+
+def Laws.workspace_index_sensitive_never_indexed(sym, skip, size, prot):
+  match sym:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_index_protected_never_indexed(sym, sens, skip, size):
+  match sym sens skip size:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.workspace_sql_write_keyword_always_rejected(sel, single, within):
+  match sel single:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.workspace_sql_multi_statement_always_rejected(sel, wr, within):
+  match sel:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.compaction_never_modifies_errors(off, patched, min_c):
+  match off:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.compaction_never_remodifies_patched_block(off, err, min_c):
+  match off err:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.compaction_off_never_modifies(err, patched, min_c):
+  {==}
+
+def Laws.proxy_never_admits_non_loopback_host(has_origin, known):
+  {==}
+
+def Laws.proxy_never_admits_browser_origin(loopback, known):
+  match loopback:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.proxy_never_admits_unknown_route(loopback, has_origin):
+  match loopback has_origin:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.proxy_route_never_eligible_when_not_ready(custom, claude):
   {==}

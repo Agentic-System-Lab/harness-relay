@@ -473,6 +473,7 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
     memory: t.tools.memory,
     jobs: t.tools.jobs.title,
     ui: t.tools.generativeUi.title,
+    cost: t.tools.costOptimization.title,
     hooks: t.checks.hooks,
     checks: t.tools.checksDefault,
   };

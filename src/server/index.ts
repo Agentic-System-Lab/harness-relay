@@ -30,6 +30,8 @@ import { Scheduler } from './scheduler';
 import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
 import { GatewaySocketPathError, ToolGateway, guideTool, outboxTool } from './gateway';
+import { WorkspaceIndexRegistry, workspaceIndexTool } from './workspaceIndex';
+import { LlmCostProxy } from './llmCostProxy';
 import { jobTools } from './jobs';
 import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
@@ -239,8 +241,12 @@ const browser = new BrowserService({
   dataDir: DATA_DIR,
   // The browser set in Settings, else RELAY_BROWSER's, else one found on this computer.
   executable: () => findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser }),
-  // Harness Relay's own ports, and the gateway's HTTP endpoint: never opened by its browser.
-  relayPorts: () => [...relayPorts(), ...(gateway.httpPort() ? [gateway.httpPort()!] : [])],
+  // Harness Relay's own ports, the gateway's HTTP endpoint, and the cost proxy: never opened by its browser.
+  relayPorts: () => [
+    ...relayPorts(),
+    ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
+    ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+  ],
   own: () => localAddresses(),
   // Where a hand-over's window opens (`browser_hand_over`): beside the desktop app, or on this computer when
   // it can show one (anywhere, headless, for the end-to-end tests).
@@ -272,10 +278,24 @@ const computer = new ComputerService({
   // What a copy to or from a computer never touches: the folders kept from agents, Cua's home too.
   protectedPaths: () => [...agentProtectedReads(), cuaHomeDir()],
 });
+const workspaceIndexRegistry = new WorkspaceIndexRegistry(16, {
+  protectedPaths: () => agentProtectedReads(),
+  limits: () => {
+    const c = settings.costOptimization();
+    return { maxFileBytes: c.workspaceIndexMaxFileKb * 1024, maxFiles: c.workspaceIndexMaxFiles };
+  },
+});
+const costProxy = new LlmCostProxy({ maxBodyBytes: CONFIG.costProxyMaxBodyMb * 1024 * 1024 });
 orchestrator.useMeetings(meetings);
+orchestrator.costProxy = costProxy;
 gateway.register([
   outboxTool((id) => outbox.list(id)),
   guideTool(),
+  workspaceIndexTool(workspaceIndexRegistry, {
+    offered: () => settings.costOptimization().workspaceIndex,
+    defaultMaxRows: () => CONFIG.workspaceIndexMaxRows,
+    defaultMaxChars: () => CONFIG.workspaceIndexMaxChars,
+  }),
   meetingTranscriptTool(meetings),
   // Background jobs (Settings → Tools → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
@@ -592,6 +612,7 @@ await gateway
       err instanceof GatewaySocketPathError ? `${err.message}.` : err,
     ),
   );
+void costProxy.start().catch((err: unknown) => console.error('[server] could not start LLM cost proxy:', err));
 
 const port = apiPort();
 const host = process.env.HOST ?? DEFAULT_HOST;
@@ -669,6 +690,8 @@ async function shutdown(code = 0): Promise<void> {
   inbox.stop();
   orchestrator.stopAll();
   void gateway.stop();
+  workspaceIndexRegistry.closeAll();
+  void costProxy.stop();
   browser.closeAll();
   // The chats' computers are suspended, to wake with the next server.
   const computersStopped = computer.shutdown();

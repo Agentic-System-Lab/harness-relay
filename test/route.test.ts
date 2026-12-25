@@ -108,7 +108,7 @@ describe('client routes', () => {
       'browser',
       'computer',
     ]);
-    expect(LIBRARY_ITEMS).toEqual(['mcp', 'skills', 'memory', 'jobs', 'ui', 'hooks', 'checks']);
+    expect(LIBRARY_ITEMS).toEqual(['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'hooks', 'checks']);
     expect(itemHref('computer')).toBe('#/settings/apps/computer');
     expect(itemHref('mcp')).toBe('#/settings/tools/mcp');
     expect(itemHref('jobs')).toBe('#/settings/tools/jobs');

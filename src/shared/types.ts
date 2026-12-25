@@ -628,9 +628,10 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 /**
  * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
  * Settings → Tools → Tool library has them on and the member may edit files), `meeting` (local meeting
- * notes transcript tool), and `preview` (read-only observation of this conversation's app preview).
+ * notes transcript tool), `preview` (read-only observation of this conversation's app preview), and
+ * `workspace` (read-only SQLite workspace metadata index, opted in via `RELAY_WORKSPACE_INDEX=on`).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -7790,6 +7791,50 @@ export interface JobsSettingsView {
 export interface GenerativeUiSettingsView {
   on: boolean;
   source: 'saved' | 'env' | 'default';
+}
+
+/** Tool-output compaction level for the loopback LLM cost-optimization proxy. */
+export type CostProxyLevel = 'off' | 'light' | 'medium' | 'heavy';
+
+/** Default minimum indexable file count before `workspace_index` is attached to a turn. */
+export const DEFAULT_WORKSPACE_INDEX_MIN_FILES = 100;
+/** Default maximum single file size in KB indexed by `workspace_index` (2048 KB = 2 MB). */
+export const DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB = 2048;
+/** Default maximum number of files tracked in a single `workspace_index` database. */
+export const DEFAULT_WORKSPACE_INDEX_MAX_FILES = 10_000;
+/** Default row cap for a `workspace_index` SQL query when the agent omits `max_rows`. */
+export const DEFAULT_WORKSPACE_INDEX_MAX_ROWS = 100;
+/** Default serialized character cap for a single `workspace_index` SQL query response. */
+export const DEFAULT_WORKSPACE_INDEX_MAX_CHARS = 16_000;
+/** Default maximum HTTP request payload size (MB) accepted by the loopback LLM compaction proxy. */
+export const DEFAULT_COST_PROXY_MAX_BODY_MB = 32;
+
+/**
+ * Settings → Tools → Tool library → Token cost optimization (`GET`/`PUT /api/cost-optimization/settings`):
+ * - `costProxy`: loopback HTTP proxy applying zero-cache-invalidation tool-output compaction (cross-tool pointers,
+ *   test log trimming, grep grouping, JSON compaction). On by default (`'medium'`), unless turned off there or by
+ *   `RELAY_COST_PROXY=off`.
+ * - `workspaceIndex`: read-only SQLite `workspace_index` MCP gateway tool attached when the workspace has at least
+ *   `workspaceIndexMinFiles` indexable files (default 100), indexing files up to `workspaceIndexMaxFileKb` KB
+ *   (default 2048) and up to `workspaceIndexMaxFiles` files (default 10,000). On by default unless turned off there
+ *   or by `RELAY_WORKSPACE_INDEX=off`.
+ */
+export interface CostOptimizationSettingsView {
+  costProxy: CostProxyLevel;
+  costProxySource: 'saved' | 'env' | 'default';
+  workspaceIndex: boolean;
+  workspaceIndexSource: 'saved' | 'env' | 'default';
+  workspaceIndexMinFiles: number;
+  workspaceIndexMaxFileKb: number;
+  workspaceIndexMaxFiles: number;
+}
+
+export interface CostOptimizationUpdate {
+  costProxy?: CostProxyLevel;
+  workspaceIndex?: boolean;
+  workspaceIndexMinFiles?: number;
+  workspaceIndexMaxFileKb?: number;
+  workspaceIndexMaxFiles?: number;
 }
 
 /** `<backend>/<model>`. */
