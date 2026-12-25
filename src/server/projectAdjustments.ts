@@ -9,7 +9,7 @@ import {
   type TaskLink,
 } from '../shared/types';
 import { dependsProblem, keptDepends, renameTitleMentions } from '../shared/taskDepends';
-import { dependsTitles, projectTitleKey, type ThreadExcerptMessage } from './projectPlan';
+import { projectTitleKey, type ThreadExcerptMessage } from './projectPlan';
 import { strictObject } from './planner';
 
 export { THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
@@ -229,8 +229,8 @@ export function adjustmentContext(
       const recent = excerpts?.[id];
       return {
         id,
-        title: title.slice(0, CHAT_TITLE_CHARS),
-        purpose: purpose?.slice(0, TASK_LIMITS.purposeChars) ?? '',
+        title: cut(title, CHAT_TITLE_CHARS),
+        purpose: purpose ? cut(purpose, TASK_LIMITS.purposeChars) : '',
         purposeBy,
         ...(role ? { role } : {}),
         ...(held ? { held: true as const } : {}),
@@ -292,12 +292,21 @@ function cut(s: string, max: number): string {
   return out.trimEnd();
 }
 
-function field(raw: Record<string, unknown>, key: string, limit: number, utf16 = false) {
+function strictField(raw: Record<string, unknown>, key: string, limit: number) {
   const value = raw[key];
   if (typeof value !== 'string') throw new Error(`Invalid adjustment field (${key})`);
   const trimmed = value.trim();
-  if (!trimmed || (utf16 ? trimmed.length : [...trimmed].length) > limit) throw new Error(`Invalid adjustment field (${key})`);
+  if (!trimmed || trimmed.length > limit) throw new Error(`Invalid adjustment field (${key})`);
   return trimmed;
+}
+
+function boundedDependsTitles(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((title): title is string => typeof title === 'string')
+    .map((title) => cut(collapseSpaces(title), CHAT_TITLE_CHARS))
+    .filter(Boolean)
+    .slice(0, PROJECT_PLAN_LIMITS.threads + TASK_LIMITS.dependsOn);
 }
 
 function boundedField(
@@ -325,7 +334,9 @@ export function decideAdjustments(raw: Record<string, unknown>, board: Adjustmen
   if (!Array.isArray(raw.items) || raw.items.length > ADJUSTMENT_LIMIT) throw new Error('Invalid adjustment items');
   const context = adjustmentContext(board);
   const targets = new Set<string>();
-  const titles = new Set(board.threads.map((th) => projectTitleKey(th.title)));
+  const titles = new Set(
+    board.threads.flatMap((th) => [projectTitleKey(th.title), projectTitleKey(cut(collapseSpaces(th.title), CHAT_TITLE_CHARS))]),
+  );
   const addAliases = new Map<string, string>();
   const items: ProjectAdjustment[] = raw.items.map((item: unknown) => {
     if (!item || typeof item !== 'object') throw new Error('Invalid adjustment');
@@ -335,9 +346,10 @@ export function decideAdjustments(raw: Record<string, unknown>, board: Adjustmen
       const rawTitle = boundedField(o, 'title', CHAT_TITLE_CHARS, { collapse: true });
       const title = cut(rawTitle, PROJECT_PLAN_LIMITS.title);
       const key = projectTitleKey(title);
-      if (titles.has(key)) throw new Error('Duplicate task title');
-      titles.add(key);
       const rawKey = projectTitleKey(rawTitle);
+      if (titles.has(key) || titles.has(rawKey)) throw new Error('Duplicate task title');
+      titles.add(key);
+      titles.add(rawKey);
       if (rawKey !== key && !addAliases.has(rawKey)) addAliases.set(rawKey, key);
       return {
         ...base,
@@ -345,7 +357,7 @@ export function decideAdjustments(raw: Record<string, unknown>, board: Adjustmen
         title,
         purpose: boundedField(o, 'purpose', TASK_LIMITS.purposeChars, { collapse: true, optional: true }),
         message: boundedField(o, 'message', PROJECT_PLAN_LIMITS.message),
-        dependsOn: dependsTitles(o.dependsOn, CHAT_TITLE_CHARS),
+        dependsOn: boundedDependsTitles(o.dependsOn),
       };
     }
     if (o.kind === 'purpose') {
@@ -382,14 +394,14 @@ export function decideAdjustments(raw: Record<string, unknown>, board: Adjustmen
       return { ...base, kind: 'message', threadId: th!.id, title: th!.title, message };
     }
     if (o.kind === 'goal') {
-      const goal = field(o, 'goal', TASK_LIMITS.goalChars, true);
+      const goal = strictField(o, 'goal', TASK_LIMITS.goalChars);
       const previous = board.goal.trim();
       if (targets.has('goal') || goal === previous) throw new Error('Invalid project goal target');
       targets.add('goal');
       return { ...base, kind: 'goal', title: board.name, previous, goal };
     }
     if (o.kind === 'brief') {
-      const brief = field(o, 'brief', PROJECT_BRIEF_LIMITS.briefChars, true);
+      const brief = strictField(o, 'brief', PROJECT_BRIEF_LIMITS.briefChars);
       const previous = (board.brief ?? '').trim();
       if (targets.has('brief') || brief === previous) throw new Error('Invalid requirements brief target');
       targets.add('brief');
