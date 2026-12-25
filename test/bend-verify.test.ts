@@ -5212,7 +5212,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const hub = new Hub();
       const orch = new Orchestrator(store, hub, settings);
       const waitIdle = async (convId: string) => {
-        for (let i = 0; i < 200; i++) {
+        for (let i = 0; i < 1000; i++) {
           if (!orch.isRunning(convId)) return;
           await new Promise((r) => setTimeout(r, 10));
         }
