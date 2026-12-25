@@ -349,20 +349,23 @@ export function workspaceAskContext(input: WorkspaceAskSnapshotInput) {
     else convsByGroup.set(c.groupId, [c]);
   }
 
-  // Prioritize projects: question-matched -> waiting/active/proposed -> most recently updated.
+  // Prioritize projects: explicitly focused drill-down -> question-matched -> waiting/active/proposed -> most recently updated.
   const scoredProjects = projectGroups.map((g) => {
     const threads = convsByGroup.get(g.id) ?? [];
     const lastUpdated = threads.reduce((m, th) => Math.max(m, th.updatedAt), g.task?.since ?? 0);
+    const focused = Boolean(input.projectDetails?.[g.id]);
     const hasAttention =
       threads.some((th) => convNeedsAttention(th) || th.running) ||
       Boolean(input.projectBoards?.[g.id]?.hasAdjustmentProposal) ||
       Boolean(input.projectBoards?.[g.id]?.pendingUserMessages);
     const matched =
+      focused ||
       matchesTokens(`${g.name} ${g.task?.goal ?? ''}`, tokens) ||
       threads.some((th) => matchesTokens(`${th.title} ${th.taskPurpose ?? ''}`, tokens) || searchSnippetById.has(th.id));
-    return { group: g, threads, lastUpdated, hasAttention, matched };
+    return { group: g, threads, lastUpdated, focused, hasAttention, matched };
   });
   scoredProjects.sort((a, b) => {
+    if (a.focused !== b.focused) return a.focused ? -1 : 1;
     if (a.matched !== b.matched) return a.matched ? -1 : 1;
     if (a.hasAttention !== b.hasAttention) return a.hasAttention ? -1 : 1;
     return b.lastUpdated - a.lastUpdated;
@@ -447,7 +450,11 @@ export function workspaceAskContext(input: WorkspaceAskSnapshotInput) {
       title: cut(cleanText(c.title, known), CHAT_TITLE_CHARS),
       enabled: Boolean(c.schedule?.enabled),
       ...(c.schedule?.manual ? { manual: true } : {}),
-      ...(c.schedule?.triggers?.length ? { triggers: c.schedule.triggers } : {}),
+      ...(c.schedule?.triggers?.length
+        ? {
+            triggers: c.schedule.triggers.map((tr) => (typeof tr === 'string' ? cut(cleanText(tr, known), 160) : tr)),
+          }
+        : {}),
       ...(c.schedule?.nextRunAt ? { nextRunAt: new Date(c.schedule.nextRunAt).toISOString() } : {}),
       ...(c.schedule?.lastResult ? { lastResult: c.schedule.lastResult } : {}),
       ...(c.schedule?.watchError ? { watchError: true } : {}),

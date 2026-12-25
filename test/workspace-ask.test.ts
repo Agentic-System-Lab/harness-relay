@@ -321,6 +321,24 @@ describe('Ask the Lead Member — context builder, secret redaction, performance
     expect(ctx.conversations.some((c) => c.id === 'c-12')).toBe(true);
     expect(ctx.projects.some((p) => p.id === 'proj-28')).toBe(true);
 
+    // Focused drill-down project (from a pronoun follow-up) stays prioritized even with >30 projects.
+    const followUpCtx = workspaceAskContext({
+      conversations,
+      groups,
+      notifications: [],
+      projectDetails: {
+        'proj-0': {
+          brief: 'Focused old project brief',
+          cards: [{ title: 'Blocked task', status: 'blocked' }],
+          pendingMessages: [],
+          recentMessages: [],
+        },
+      },
+      setup: BASE_SETUP,
+      question: 'What card is blocked in that one?',
+    });
+    expect(followUpCtx.projects.some((p) => p.id === 'proj-0' && p.detail?.brief === 'Focused old project brief')).toBe(true);
+
     // Secrets are completely redacted everywhere.
     const serialized = JSON.stringify(ctx);
     expect(serialized).not.toContain(customSecret);

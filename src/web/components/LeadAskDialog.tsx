@@ -120,7 +120,7 @@ export function LeadAskDialog({
     const clean = question.trim();
     if (!clean || asking) return;
     setVoiceError('');
-    if (question === draft) updateDraft('');
+    updateDraft('');
     onAsk(clean);
   };
 

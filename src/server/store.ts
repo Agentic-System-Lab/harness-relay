@@ -3799,7 +3799,7 @@ export class Store {
        FROM messages
        WHERE conversation_id = ?
          AND (
-           (author_kind = 'user' AND task_wake IS NULL AND auto_fix IS NULL AND NOT (COALESCE(event, 0) = 1 AND event_source = 'job'))
+           (author_kind = 'user' AND task_wake IS NULL AND auto_fix IS NULL AND NOT (COALESCE(event, 0) = 1 AND COALESCE(event_source, '') = 'job'))
            OR (author_kind = 'agent' AND status = 'done')
          )
        ORDER BY seq DESC
