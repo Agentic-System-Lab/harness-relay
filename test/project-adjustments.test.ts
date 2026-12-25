@@ -22,6 +22,8 @@ import {
   ADJUSTMENT_BRIEFING,
   ADJUSTMENT_COOLDOWN,
   ADJUSTMENT_FILES_BRIEFING,
+  ADJUSTMENT_REASON_CHARS,
+  ADJUSTMENT_SCHEMA,
   adjustmentContext,
   adjustmentEditable,
   adjustmentPrompt,
@@ -1631,5 +1633,178 @@ describe('adjusting an ongoing project', () => {
     expect(calls.filter((c) => c.name === 'drafter').length).toBe(drafterBefore + 1);
     expect(store.goalReviewPending('g')).toBe(false);
     await finish(retriedIds[0]!);
+  });
+
+  it('tells the lead all field length limits and normalizes/bounds overly long purpose, title, message, and reason fields without failing the review', () => {
+    const { chat } = setup();
+    const board = store.adjustmentBoard('g')!;
+    const ctx = adjustmentContext(board);
+
+    // Both ongoing and initial prompts communicate length limits for title, purpose, message, and reason.
+    for (const initial of [false, true]) {
+      const prompt = adjustmentPrompt(ctx, '', initial);
+      expect(prompt).toContain('at most 80 characters');
+      expect(prompt).toContain('at most 300 characters');
+      expect(prompt).toContain('at most 4000 characters');
+      expect(prompt).toContain(`at most ${ADJUSTMENT_REASON_CHARS} characters`);
+    }
+
+    // Recursive strict-structured-output compliance check across the whole ADJUSTMENT_SCHEMA.
+    const strictProblems = (schema: unknown, at = '$'): string[] => {
+      if (!schema || typeof schema !== 'object') return [];
+      const s = schema as Record<string, any>;
+      const out: string[] = [];
+      if (Array.isArray(s.anyOf)) s.anyOf.forEach((x: unknown, i: number) => out.push(...strictProblems(x, `${at}.anyOf[${i}]`)));
+      if (Array.isArray(s.type) && s.type.some((t: string) => t === 'object' || t === 'array')) {
+        out.push(`${at}: object or array in type list`);
+      }
+      if (s.type === 'object') {
+        const keys = Object.keys(s.properties ?? {});
+        if (s.additionalProperties !== false) out.push(`${at}: allows other properties`);
+        if (JSON.stringify([...(s.required ?? [])].sort()) !== JSON.stringify([...keys].sort())) {
+          out.push(`${at}: not every property required`);
+        }
+        for (const k of keys) out.push(...strictProblems(s.properties[k], `${at}.${k}`));
+      }
+      if (s.type === 'array') out.push(...strictProblems(s.items, `${at}[]`));
+      return out;
+    };
+    expect(ADJUSTMENT_SCHEMA.type).toBe('object');
+    expect(strictProblems(ADJUSTMENT_SCHEMA)).toEqual([]);
+
+    // Over-limit purpose (with newlines and CJK/surrogate pairs), title, message, and reason are normalized & bounded instead of failing the draft.
+    const longRawTitle = `🚀${'研究計畫第七版審閱與架構重組'.repeat(16)}`; // >200 UTF-16 units with leading surrogate pair
+    const longPurpose = `負責整併\n  失親兒童研究計畫第七版：${'詳細說明'.repeat(90)}🚀`;
+    const longAddPurpose = `新增獨立任務\n${'子任務說明'.repeat(80)}`;
+    const longMessage = `請依下列步驟處理：\n${'內容'.repeat(2100)}`;
+    const longReason = `因為研究主軸已大幅調整：${'理由'.repeat(450)}`;
+    const decided = decideAdjustments(
+      {
+        items: [
+          {
+            kind: 'purpose',
+            threadId: chat.id,
+            purpose: longPurpose,
+            reason: longReason,
+          },
+          {
+            kind: 'add',
+            title: `  ${longRawTitle}  `,
+            purpose: longAddPurpose,
+            message: longMessage,
+            dependsOn: [],
+            reason: longReason,
+          },
+          {
+            kind: 'add',
+            title: 'Follow-up step',
+            purpose: '',
+            message: 'Continue after the long-titled task.',
+            dependsOn: [longRawTitle],
+            reason: 'Optional empty purpose on add is accepted and >200-unit surrogate-pair long-titled dependency still resolves.',
+          },
+          {
+            kind: 'add',
+            title: 'Omitted purpose task',
+            message: 'Run without explicit purpose field.',
+            dependsOn: [],
+            reason: 'Omitted purpose on add defaults to empty string.',
+          },
+          {
+            kind: 'add',
+            title: `${'a'.repeat(79)} next`,
+            purpose: null,
+            message: 'Null purpose and trailing-space title boundary.',
+            dependsOn: [],
+            reason: 'Null purpose on add defaults to empty string and cut trims trailing spaces.',
+          },
+          {
+            kind: 'message',
+            threadId: chat.id,
+            message: longMessage,
+            reason: longReason,
+          },
+        ],
+      },
+      board,
+    );
+
+    expect(decided).toHaveLength(6);
+    const [purpItem, addLong, addFollowUp, addOmitted, addNullPurpose, msgItem] = decided;
+    expect(purpItem).toMatchObject({ kind: 'purpose', threadId: chat.id });
+    if (purpItem!.kind === 'purpose') {
+      expect(purpItem!.purpose.length).toBeLessThanOrEqual(300);
+      expect(purpItem!.purpose).not.toContain('\n');
+      expect(purpItem!.purpose).not.toContain('  ');
+      expect(purpItem!.reason.length).toBeLessThanOrEqual(ADJUSTMENT_REASON_CHARS);
+    }
+    expect(addLong).toMatchObject({ kind: 'add' });
+    if (addLong!.kind === 'add') {
+      expect(addLong!.title.length).toBeLessThanOrEqual(80);
+      expect(addLong!.purpose.length).toBeLessThanOrEqual(300);
+      expect(addLong!.purpose).not.toContain('\n');
+      expect(addLong!.message.length).toBeLessThanOrEqual(4000);
+    }
+    expect(addFollowUp).toMatchObject({
+      kind: 'add',
+      title: 'Follow-up step',
+      purpose: '',
+      dependsOn: [addLong!.kind === 'add' ? addLong!.title : ''],
+    });
+    expect(addOmitted).toMatchObject({ kind: 'add', title: 'Omitted purpose task', purpose: '' });
+    expect(addNullPurpose).toMatchObject({ kind: 'add', title: 'a'.repeat(79), purpose: '' });
+    expect(msgItem).toMatchObject({ kind: 'message', threadId: chat.id });
+    if (msgItem!.kind === 'message') {
+      expect(msgItem!.message.length).toBeLessThanOrEqual(4000);
+    }
+
+    // Cutting must not split surrogate pairs even on an odd UTF-16 boundary (where naive .slice(0, 300) would split a pair).
+    const hasLoneSurrogate = (s: string) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+    const oddEmojiPurpose = `a${'🚀'.repeat(200)}`; // 401 UTF-16 units; index 299 is a high surrogate
+    const [emojiItem] = decideAdjustments(
+      { items: [{ kind: 'purpose', threadId: chat.id, purpose: oddEmojiPurpose, reason: 'Odd-boundary emoji test' }] },
+      board,
+    );
+    expect(emojiItem!.kind === 'purpose' && emojiItem!.purpose.length).toBe(299);
+    expect(emojiItem!.kind === 'purpose' && emojiItem!.purpose).toBe(`a${'🚀'.repeat(149)}`);
+    expect(emojiItem!.kind === 'purpose' && hasLoneSurrogate(emojiItem!.purpose)).toBe(false);
+
+    // adjustmentContext() also avoids lone surrogates when slicing an existing thread's purpose or title.
+    const emojiCtx = adjustmentContext({
+      ...board,
+      threads: [{ ...board.threads[0]!, purpose: oddEmojiPurpose }],
+    });
+    expect(emojiCtx.threads[0]!.purpose).toBe(`a${'🚀'.repeat(149)}`);
+    expect(hasLoneSurrogate(emojiCtx.threads[0]!.purpose)).toBe(false);
+
+    // Existing >80-char thread titles (including discovery chats) are still caught as duplicates after truncation
+    // and can never be aliased into a valid dependency target.
+    const longDiscoveryTitle = 'D'.repeat(100);
+    const boardWithLongDiscovery = {
+      ...board,
+      threads: [...board.threads, { id: 'disc-long', title: longDiscoveryTitle, role: 'discovery' as const }],
+    };
+    expect(() =>
+      decideAdjustments(
+        {
+          items: [
+            { kind: 'add', title: longDiscoveryTitle, purpose: 'Dup', message: 'Dup', dependsOn: [], reason: 'Dup of discovery' },
+            { kind: 'add', title: 'Downstream', purpose: 'Depends', message: 'Wait', dependsOn: [longDiscoveryTitle], reason: 'Dep' },
+          ],
+        },
+        boardWithLongDiscovery,
+      ),
+    ).toThrow('Duplicate task title');
+
+    // Empty/non-string purpose on kind:"purpose" and non-string purpose on kind:"add" are still rejected; collapsed no-op purpose is rejected.
+    expect(() => decideAdjustments({ items: [{ kind: 'purpose', threadId: chat.id, purpose: '   ', reason: 'Empty' }] }, board)).toThrow(
+      'Invalid adjustment field (purpose)',
+    );
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'purpose', threadId: chat.id, purpose: 'Review   compatibility\n', reason: 'No-op' }] }, board),
+    ).toThrow('Invalid task purpose target');
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'add', title: 'Bad type', purpose: 123, message: 'Do work', reason: 'Wrong type' }] }, board),
+    ).toThrow('Invalid adjustment field (purpose)');
   });
 });
