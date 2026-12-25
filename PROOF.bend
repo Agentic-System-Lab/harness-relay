@@ -8209,6 +8209,57 @@ def Laws.custom_unmatched_role_uses_fallback_outfit():
 def Laws.custom_acp_uses_acp_species():
   {==}
 
+def Laws.disabled_avatars_never_link_shared_profile(has_profile, inside_link):
+  match has_profile inside_link:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.missing_profile_never_links_shared_profile(enabled, inside_link):
+  match enabled inside_link:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.nested_link_never_wraps_shared_profile(enabled, has_profile):
+  match enabled has_profile:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.enabled_resolved_shared_profile_links():
+  {==}
+
+def Laws.profile_role_body_scrolls_y():
+  {==}
+
+def Laws.profile_header_never_scrolls_y():
+  {==}
+
+def Laws.profile_stage_never_scrolls_y():
+  {==}
+
+def Laws.profile_meta_never_scrolls_y():
+  {==}
+
+def Laws.profile_role_heading_never_scrolls_y():
+  {==}
+
 # --- Pausing an added member (bend/member_pause.bend) -----------------------
 
 def Laws.paused_member_never_joins_new_team(installed, too_old, usable):

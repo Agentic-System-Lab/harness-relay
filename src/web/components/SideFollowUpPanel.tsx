@@ -25,7 +25,7 @@ import {
   type SideFollowUpTarget,
 } from '../sideFollowUp';
 import { providerColor, formatBytes, modelSummary } from '../util';
-import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
@@ -240,8 +240,6 @@ export function SideFollowUpPanel({
   const showSwitcher = replyThreads.all.length > 1 || (replyThreads.all.length === 1 && !thread);
   const matchedAgent = agents.find((a) => a.id === (reply.author.kind === 'agent' ? reply.author.agentId : ''));
   const agentRole = matchedAgent?.role ?? '';
-  const avatarsEnabled = useMemberAvatars();
-  const openMemberProfile = useOpenMemberProfile();
   const profileTarget = useMemo(
     () => ({
       provider,
@@ -269,22 +267,7 @@ export function SideFollowUpPanel({
       >
         <header className="side-follow-up-head">
           <div className="side-follow-up-identity">
-            {avatarsEnabled ? (
-              <button
-                type="button"
-                className="msg-avatar-btn side-follow-up-avatar-btn"
-                aria-haspopup="dialog"
-                aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openMemberProfile(profileTarget);
-                }}
-              >
-                <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} className="side-follow-up-avatar" />
-              </button>
-            ) : (
-              <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} className="side-follow-up-avatar" />
-            )}
+            <MemberAvatarButton target={profileTarget} className="side-follow-up-avatar-btn" avatarClassName="side-follow-up-avatar" />
             <div className="side-follow-up-titles">
               <div className="side-follow-up-title-row">
                 <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis side-followup-identity" />

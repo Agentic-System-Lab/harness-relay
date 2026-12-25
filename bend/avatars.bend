@@ -13,6 +13,11 @@ import Base
 #   custom roles without keyword hits deterministically receive a non-default role costume.
 # - Reduced motion (`modal_animation_active`): profile modal idle animation is disabled whenever
 #   the feature is off or the user prefers reduced motion.
+# - Shared pages (`shared_member_profile_linked`): a member avatar or role name on a shared page
+#   becomes a `#member-profile-*` modal link iff avatars are enabled, a profile target is resolved,
+#   and the element is not already nested inside another link.
+# - Profile modal scroll region (`profile_region_scrolls_y`): only the role/identity content body
+#   scrolls vertically; the dialog title, character stage, badges, and role heading stay fixed.
 
 type SettingChoice is Data:
   SettingUnset{}
@@ -28,6 +33,13 @@ type OutfitClass is Data:
 type SpeciesClass is Data:
   SpeciesBuiltin{}
   SpeciesCustomAcp{}
+
+type ProfileRegion is Data:
+  RegionHeader{}
+  RegionStage{}
+  RegionMeta{}
+  RegionRoleHeading{}
+  RegionRoleBody{}
 
 # Whether `SettingsStore.memberAvatars` is enabled given env `RELAY_MEMBER_AVATARS=off` and saved DB state.
 def member_avatars_enabled(env_off: Bool, saved: SettingChoice) -> Bool:
@@ -80,3 +92,21 @@ def resolved_outfit_class(is_lead: Bool, has_match: Bool, plain_member: Bool) ->
       OutfitLead{}
     case False{}:
       non_lead_outfit(has_match, plain_member)
+
+# Whether a member avatar or role name on a shared page becomes a `#member-profile-*` modal link.
+def shared_member_profile_linked(enabled: Bool, has_profile: Bool, inside_link: Bool) -> Bool:
+  Bool.and(enabled, Bool.and(has_profile, Bool.not(inside_link)))
+
+# Whether a structural region of the member profile modal scrolls on the y-axis.
+def profile_region_scrolls_y(region: ProfileRegion) -> Bool:
+  match region:
+    case RegionHeader{}:
+      False{}
+    case RegionStage{}:
+      False{}
+    case RegionMeta{}:
+      False{}
+    case RegionRoleHeading{}:
+      False{}
+    case RegionRoleBody{}:
+      True{}

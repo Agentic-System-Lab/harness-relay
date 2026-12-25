@@ -299,7 +299,10 @@ import {
   memberAvatarShown,
   memberProfileClickable,
   modalAnimationActive,
+  profileRegionScrollsY,
   resolveAvatarOutfit,
+  sharedMemberProfileLinked,
+  type ProfileRegion,
 } from '../src/shared/avatar';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
@@ -8520,6 +8523,41 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         out === 'lead' ? 'OutfitLead' : out === 'default' ? 'OutfitDefault' : tc.expectedOutfit ? 'OutfitMatched' : 'OutfitRoleFallback';
       expect(tsClass).toBe(bendClass);
     }
+
+    // 5. Shared-page member profile clickability (`sharedMemberProfileLinked`) vs `shared_member_profile_linked`.
+    for (const enabled of [false, true]) {
+      for (const hasProfile of [false, true]) {
+        for (const insideLink of [false, true]) {
+          expect(sharedMemberProfileLinked(enabled, hasProfile, insideLink)).toBe(
+            avatars.shared_member_profile_linked!(enabled, hasProfile, insideLink),
+          );
+        }
+      }
+    }
+
+    // 6. Profile modal scroll region (`profileRegionScrollsY`) vs `profile_region_scrolls_y`, anchored to real CSS.
+    const regionCases: Array<[ProfileRegion, string]> = [
+      ['header', 'RegionHeader'],
+      ['stage', 'RegionStage'],
+      ['meta', 'RegionMeta'],
+      ['role-heading', 'RegionRoleHeading'],
+      ['role-body', 'RegionRoleBody'],
+    ];
+    for (const [region, bendCtor] of regionCases) {
+      expect(profileRegionScrollsY(region)).toBe(avatars.profile_region_scrolls_y!({ $: bendCtor }));
+    }
+    const dialogsCss = readFileSync(join(process.cwd(), 'src/web/dialogs.css'), 'utf8');
+    const stylesCss = readFileSync(join(process.cwd(), 'src/web/styles.css'), 'utf8');
+    const memberAvatarSrc = readFileSync(join(process.cwd(), 'src/web/components/MemberAvatar.tsx'), 'utf8');
+    const shareSrc = readFileSync(join(process.cwd(), 'src/web/share.ts'), 'utf8');
+    expect(dialogsCss).toMatch(/\.member-profile-dialog\s+\.relay-dialog-body\s*\{[^}]*overflow:\s*hidden/);
+    expect(stylesCss).toMatch(/\.member-profile-stage\s*\{[^}]*flex:\s*none/);
+    expect(stylesCss).toMatch(/\.member-profile-meta\s*\{[^}]*flex:\s*none/);
+    expect(stylesCss).toMatch(/\.member-profile-role\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*hidden/);
+    expect(stylesCss).toMatch(/\.member-profile-role\s+h3\s*\{[^}]*flex:\s*none/);
+    expect(stylesCss).toMatch(/\.member-profile-role-body\s*\{[^}]*overflow-y:\s*auto/);
+    expect(memberAvatarSrc).toContain('className="member-profile-role-body"');
+    expect(shareSrc).toContain('class="member-profile-role-body"');
   });
 
   it('cross-checks member pause invariants against bend/member_pause.bend', async () => {

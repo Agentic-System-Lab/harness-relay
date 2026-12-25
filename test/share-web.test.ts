@@ -51,6 +51,7 @@ import {
   shareDocument,
   shareFooter,
   shareInfoBar,
+  shareMemberProfileModal,
   shareQuotes,
   shareReviewLinks,
   shareScope,
@@ -67,6 +68,8 @@ import {
   GH_LINKS,
 } from '../src/web/share';
 import { quoteElementId, scrollToCenter } from '../src/web/review';
+import { resolveMemberProfileView } from '../src/web/avatars';
+import { SHARE_PROFILE_CLOSE_ID } from '../src/shared/avatar';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import { SITE } from './site-pages';
@@ -1094,5 +1097,95 @@ describe('the files a shared page links to', () => {
       { messageId: 'r1', path: 'a.md' },
       { messageId: 'r2', path: 'b.md' },
     ]);
+  });
+});
+
+describe('member character profile modals on a shared page', () => {
+  it('renders a zero-JS :target modal matching MemberProfileModal with fixed header/stage/badges and scrollable role body', () => {
+    const view = resolveMemberProfileView(
+      {
+        provider: 'claude',
+        name: 'Architect',
+        role: 'Line 1 <script>alert(1)</script>\nLine 2 & "quotes"',
+        modelSummary: 'Opus 4.6',
+        permissionLabel: 'Read-only',
+      },
+      en,
+    );
+    const html = shareMemberProfileModal(view, { closeLabel: en.common.close });
+    expect(html).toContain(`id="${view.id}"`);
+    expect(html).toContain('class="modal-scrim relay-dialog-scrim share-member-profile"');
+    expect(html).toContain(`href="#${SHARE_PROFILE_CLOSE_ID}"`);
+    expect(html).toContain(`<h2 id="${view.id}-title">@Architect</h2>`);
+    expect(html).toContain('class="ghost small-button relay-dialog-close share-member-profile-close"');
+    expect(html).toContain('data-avatar-species="claude"');
+    expect(html).toContain('data-avatar-outfit="architect"');
+    expect(html).toContain(`avatar-anim-${view.animation}`);
+    expect(html).toContain('src="/avatars/claude/architect.webp"');
+    expect(html).toContain('<span class="provider-tag">Claude Code</span>');
+    expect(html).toContain(`<span class="badge">${en.avatars.outfits.architect}</span>`);
+    expect(html).toContain(`<span class="badge">${en.avatars.species.claude}</span>`);
+    expect(html).toContain('<span class="badge">Opus 4.6</span>');
+    expect(html).toContain('<span class="badge">Read-only</span>');
+    expect(html).toContain(`<h3>${escapeHtml(en.avatars.roleHeading)}</h3>`);
+    expect(html).toContain(
+      '<div class="member-profile-role-body"><p>Line 1 &lt;script&gt;alert(1)&lt;/script&gt;\nLine 2 &amp; &quot;quotes&quot;</p></div>',
+    );
+    expect(html).not.toContain('<script>');
+    expect(SHARE_CSS).toContain('.modal-scrim.share-member-profile { display: none; }');
+    expect(SHARE_CSS).toContain('.modal-scrim.share-member-profile:target { display: grid; }');
+    expect(SHARE_KEEP_BUTTONS).toContain('member-identity-btn');
+    expect(SHARE_KEEP_BUTTONS).toContain('msg-avatar-btn');
+  });
+
+  it('marks muted empty role descriptions and renders clickable member profiles inside shared side follow-up panels', () => {
+    const emptyView = resolveMemberProfileView({ provider: 'codex', name: 'Codex', role: '' }, zhTW);
+    const emptyHtml = shareMemberProfileModal(emptyView, { closeLabel: zhTW.common.close });
+    expect(emptyHtml).toContain(`<div class="member-profile-role-body"><p class="muted">${zhTW.chat.noRole}</p></div>`);
+
+    const thread: SideFollowUpThread = {
+      id: 'sfu-1',
+      conversationId: 'c-1',
+      messageId: 'm-1',
+      kind: 'message',
+      agentId: 'a-1',
+      agentName: 'Architect',
+      provider: 'claude',
+      createdAt: 1,
+      updatedAt: 2,
+      messages: [{ id: 'sm-1', threadId: 'sfu-1', role: 'user', text: 'Why?', status: 'done', createdAt: 1 }],
+    };
+    const withProfile = shareSideFollowUpPanel({
+      thread,
+      messagesHtml: [{ role: 'user', html: '<p>Why?</p>', status: 'done' }],
+      badge: en.sideFollowUp.shareBadge,
+      selectedTextLabel: en.sideFollowUp.selectedText,
+      closeLabel: en.sideFollowUp.shareClose,
+      copyNote: en.share.page.copy,
+      stoppedNote: en.sideFollowUp.stopped,
+      memberProfile: {
+        id: emptyView.id,
+        species: 'claude',
+        outfit: 'architect',
+        avatarSrc: '/avatars/claude/architect.webp',
+        cliName: 'Claude Code',
+        inspectLabel: en.avatars.inspectMember('@Architect'),
+      },
+    });
+    expect(withProfile).toContain(`href="#${emptyView.id}"`);
+    expect(withProfile).toContain('src="/avatars/claude/architect.webp"');
+    expect(withProfile).toContain('share-member-profile-link');
+
+    const withoutProfile = shareSideFollowUpPanel({
+      thread,
+      messagesHtml: [{ role: 'user', html: '<p>Why?</p>', status: 'done' }],
+      badge: en.sideFollowUp.shareBadge,
+      selectedTextLabel: en.sideFollowUp.selectedText,
+      closeLabel: en.sideFollowUp.shareClose,
+      copyNote: en.share.page.copy,
+      stoppedNote: en.sideFollowUp.stopped,
+    });
+    expect(withoutProfile).not.toContain('share-member-profile-link');
+    expect(withoutProfile).toContain('<span class="avatar side-follow-up-avatar" aria-hidden="true">A</span>');
   });
 });

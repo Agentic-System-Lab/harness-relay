@@ -20,6 +20,8 @@ import {
   type SideFollowUpThread,
 } from '../shared/types';
 import { sideFollowUpElementId } from '../shared/sideFollowUp';
+import { SHARE_PROFILE_CLOSE_ID } from '../shared/avatar';
+import type { MemberProfileView } from './avatars';
 import { providerColor, initials } from './util';
 import { looksSecret, shareFileHref } from '../shared/share';
 export { looksSecret } from '../shared/share';
@@ -407,7 +409,55 @@ export const SHARE_CSS = `
 .${SHARE_PLAN_FOLD.details}:not([open]) .${SHARE_PLAN_FOLD.hide} { display: none; }
 .share-side-follow-up { display: none; }
 .share-side-follow-up:target { display: flex; }
+.modal-scrim.share-member-profile { display: none; }
+.modal-scrim.share-member-profile:target { display: grid; }
 `;
+
+/**
+ * Pure-HTML `:target` member character profile modal for a shared page (zero script).
+ * Mirrors `MemberProfileModal` (`MemberAvatar.tsx`) + `DialogShell` (`DialogShell.tsx`): animated
+ * character stage, CLI/outfit/species/model/permission badges, and role & identity section where
+ * only the role content scrolls on the y-axis while the header, stage, badges, and role heading
+ * stay fixed. Close and backdrop scrim link to `#share-profile-close` (no matching element id) so
+ * dismissing the modal clears `:target` without scrolling the conversation.
+ */
+export function shareMemberProfileModal(view: MemberProfileView, o: { closeLabel: string; closeHref?: string }): string {
+  const closeHref = o.closeHref ?? `#${SHARE_PROFILE_CLOSE_ID}`;
+  const titleId = `${view.id}-title`;
+  const badges = [
+    `<span class="provider-tag">${escapeHtml(view.cliName)}</span>`,
+    `<span class="badge">${escapeHtml(view.outfitLabel)}</span>`,
+    `<span class="badge">${escapeHtml(view.speciesLabel)}</span>`,
+    ...(view.modelSummary ? [`<span class="badge">${escapeHtml(view.modelSummary)}</span>`] : []),
+    ...(view.permissionLabel ? [`<span class="badge">${escapeHtml(view.permissionLabel)}</span>`] : []),
+  ].join('');
+  return (
+    `<aside id="${escapeHtml(view.id)}" class="modal-scrim relay-dialog-scrim share-member-profile" aria-label="${escapeHtml(view.displayName)}">` +
+    `<a class="share-member-profile-scrim" href="${escapeHtml(closeHref)}" aria-label="${escapeHtml(o.closeLabel)}"></a>` +
+    `<div class="modal relay-dialog member-profile-dialog" role="dialog" aria-modal="true" aria-labelledby="${escapeHtml(titleId)}">` +
+    '<header class="relay-dialog-head">' +
+    `<h2 id="${escapeHtml(titleId)}">${escapeHtml(view.displayName)}</h2>` +
+    `<a class="ghost small-button relay-dialog-close share-member-profile-close" href="${escapeHtml(closeHref)}">${escapeHtml(o.closeLabel)}</a>` +
+    '</header>' +
+    '<div class="relay-dialog-body">' +
+    `<div class="member-profile" style="--accent: ${escapeHtml(view.accent)}">` +
+    '<div class="member-profile-stage">' +
+    '<div class="member-profile-aura" aria-hidden="true"></div>' +
+    `<span class="avatar avatar-character xl avatar-anim-${escapeHtml(view.animation)}" data-avatar-species="${escapeHtml(view.species)}" data-avatar-outfit="${escapeHtml(view.outfit)}" data-avatar-initials="${escapeHtml(initials(view.displayName.replace(/^@/, '')))}" aria-hidden="true">` +
+    `<img src="${escapeHtml(view.avatarSrc)}" alt="" draggable="false" decoding="async">` +
+    '</span>' +
+    '</div>' +
+    `<div class="member-profile-meta"><div class="member-profile-badges">${badges}</div></div>` +
+    `<section class="member-profile-role" aria-label="${escapeHtml(view.roleHeading)}">` +
+    `<h3>${escapeHtml(view.roleHeading)}</h3>` +
+    `<div class="member-profile-role-body"><p${view.roleMuted ? ' class="muted"' : ''}>${escapeHtml(view.roleText)}</p></div>` +
+    '</section>' +
+    '</div>' +
+    '</div>' +
+    '</div>' +
+    '</aside>'
+  );
+}
 
 /**
  * Pure-HTML `:target` side panel for one private side follow-up thread on a shared page (zero script).
@@ -429,6 +479,8 @@ export function shareSideFollowUpPanel(o: {
   closeLabel: string;
   copyNote: string;
   stoppedNote: string;
+  /** Optional character profile for clickable avatar & role name inside the side panel when avatars are enabled. */
+  memberProfile?: Pick<MemberProfileView, 'id' | 'species' | 'outfit' | 'avatarSrc' | 'cliName'> & { inspectLabel: string };
 }): string {
   const { thread } = o;
   const isLead = thread.agentId === LEAD_SKILL_AGENT_ID;
@@ -438,6 +490,17 @@ export function shareSideFollowUpPanel(o: {
     '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">' +
     '<path d="M4 4l8 8M12 4l-8 8" />' +
     '</svg>';
+  const profile = o.memberProfile;
+  const avatarHtml = profile
+    ? `<a class="msg-avatar-btn side-follow-up-avatar-btn share-member-profile-link" href="#${escapeHtml(profile.id)}" aria-label="${escapeHtml(profile.inspectLabel)}">` +
+      `<span class="avatar avatar-character side-follow-up-avatar" data-avatar-species="${escapeHtml(profile.species)}" data-avatar-outfit="${escapeHtml(profile.outfit)}" data-avatar-initials="${escapeHtml(initials(thread.agentName))}" aria-hidden="true">` +
+      `<img src="${escapeHtml(profile.avatarSrc)}" alt="" draggable="false" decoding="async">` +
+      '</span></a>'
+    : `<span class="avatar side-follow-up-avatar" aria-hidden="true">${escapeHtml(initials(thread.agentName))}</span>`;
+  const nameHtml = profile
+    ? `<a class="member-identity-btn ellipsis side-followup-identity share-member-profile-link" href="#${escapeHtml(profile.id)}" aria-label="${escapeHtml(profile.inspectLabel)}"><strong class="member-identity-name">${escapeHtml(displayName)}</strong></a>`
+    : `<strong class="ellipsis">${escapeHtml(displayName)}</strong>`;
+  const cliName = profile?.cliName ?? providerLabel(thread.provider);
   const quoteBlock =
     thread.kind === 'selection' && thread.quote
       ? '<div class="side-follow-up-context selection">' +
@@ -466,11 +529,11 @@ export function shareSideFollowUpPanel(o: {
     `<div class="share-side-drawer" style="--accent: ${providerColor(thread.provider)}">` +
     '<header class="side-follow-up-head">' +
     '<div class="side-follow-up-identity">' +
-    `<span class="avatar side-follow-up-avatar" aria-hidden="true">${escapeHtml(initials(thread.agentName))}</span>` +
+    avatarHtml +
     '<div class="side-follow-up-titles">' +
     '<div class="side-follow-up-title-row">' +
-    `<strong class="ellipsis">${escapeHtml(displayName)}</strong>` +
-    `<span class="provider-tag">${escapeHtml(providerLabel(thread.provider))}</span>` +
+    nameHtml +
+    `<span class="provider-tag">${escapeHtml(cliName)}</span>` +
     '</div>' +
     `<span class="side-follow-up-privacy">${escapeHtml(o.badge)}</span>` +
     '</div>' +

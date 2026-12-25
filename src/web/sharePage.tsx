@@ -9,19 +9,24 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   isBuiltinProvider,
+  LEAD_SKILL_AGENT_ID,
   providerLabel,
   SHARE_MAX_BYTES,
   isFolderAttachment,
   isInlineImage,
+  type AgentConfig,
   type ChatMessage,
+  type ProviderStatus,
   type ReviewKind,
   type ShareFileRef,
   type SideFollowUpMessage,
   type SideFollowUpThread,
 } from '../shared/types';
+import { sharedMemberProfileLinked } from '../shared/avatar';
 import { api } from './api';
+import { resolveMemberProfileView, type MemberProfileTarget, type MemberProfileView } from './avatars';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from './sideFollowUp';
-import { formatBytes } from './util';
+import { formatBytes, modelSummary } from './util';
 import { fileName, isAudio, isVideo } from '../shared/media';
 import { remarkMath } from '../shared/math';
 import { sideFollowUpElementId, sideFollowUpShareThreads } from '../shared/sideFollowUp';
@@ -55,6 +60,7 @@ import {
   shareDocument,
   shareFooter,
   shareInfoBar,
+  shareMemberProfileModal,
   shareQuotes,
   shareReviewLinks,
   shareRoleFolds,
@@ -110,8 +116,10 @@ function toSpan(el: Element): void {
   if (cls) span.className = cls;
   const sideThread = el.getAttribute('data-side-follow-up-thread');
   if (sideThread) span.setAttribute('data-side-follow-up-thread', sideThread);
+  const memberProfile = el.getAttribute('data-member-profile');
+  if (memberProfile) span.setAttribute('data-member-profile', memberProfile);
   const ariaLabel = el.getAttribute('aria-label');
-  if (sideThread && ariaLabel) span.setAttribute('aria-label', ariaLabel);
+  if ((sideThread || memberProfile) && ariaLabel) span.setAttribute('aria-label', ariaLabel);
   span.append(...Array.from(el.childNodes));
   el.replaceWith(span);
 }
@@ -520,8 +528,21 @@ function renderStaticSideAttachments(
 /**
  * Turns kept message-level follow-up pills and colored selection-follow-up `<mark>` spans into
  * zero-JS `#side-follow-up-<id>` links and appends their `:target` side-drawer panels to `page`.
+ * When `memberProfiles` is provided (avatars enabled), also wires clickable character avatars and
+ * names in each panel header and registers their resolved `MemberProfileView` for modal emission.
  */
-function attachSideFollowUps(page: HTMLElement, convId: string | undefined, threads: readonly SideFollowUpThread[], t: Messages): void {
+function attachSideFollowUps(
+  page: HTMLElement,
+  convId: string | undefined,
+  threads: readonly SideFollowUpThread[],
+  t: Messages,
+  o?: {
+    agents?: readonly AgentConfig[];
+    providers?: readonly ProviderStatus[];
+    avatarsEnabled?: boolean;
+    memberProfiles?: Map<string, MemberProfileView>;
+  },
+): void {
   const byId = new Map(threads.map((th) => [th.id, th]));
 
   // Message-level follow-up history buttons (preserved as <span class="msg-action follow-up-has-history"> by strip()).
@@ -578,6 +599,32 @@ function attachSideFollowUps(page: HTMLElement, convId: string | undefined, thre
       status: m.status,
       error: m.error,
     }));
+    let memberProfile:
+      (Pick<MemberProfileView, 'id' | 'species' | 'outfit' | 'avatarSrc' | 'cliName'> & { inspectLabel: string }) | undefined;
+    if (o?.avatarsEnabled && o.memberProfiles) {
+      const isLead = thread.agentId === LEAD_SKILL_AGENT_ID;
+      const matchedAgent = o.agents?.find((a) => a.id === thread.agentId);
+      const view = resolveMemberProfileView(
+        {
+          provider: thread.provider,
+          name: thread.agentName,
+          role: matchedAgent?.role ?? '',
+          isLead,
+          modelSummary: matchedAgent ? modelSummary(matchedAgent, t) || undefined : undefined,
+          providers: o.providers,
+        },
+        t,
+      );
+      o.memberProfiles.set(view.id, view);
+      memberProfile = {
+        id: view.id,
+        species: view.species,
+        outfit: view.outfit,
+        avatarSrc: view.avatarSrc,
+        cliName: view.cliName,
+        inspectLabel: t.avatars.inspectMember(view.displayName),
+      };
+    }
     page.insertAdjacentHTML(
       'beforeend',
       shareSideFollowUpPanel({
@@ -588,8 +635,54 @@ function attachSideFollowUps(page: HTMLElement, convId: string | undefined, thre
         closeLabel: t.sideFollowUp.shareClose,
         copyNote: t.share.page.copy,
         stoppedNote: t.sideFollowUp.stopped,
+        memberProfile,
       }),
     );
+  }
+}
+
+/**
+ * Turns kept clickable member avatars and role names (`.msg-avatar-btn`, `.member-identity-btn`)
+ * into zero-JS `#member-profile-<id>` links and appends one deduplicated `:target` profile modal
+ * per unique member profile to `page`. Must run after `strip()` and before image inlining so the
+ * modal portrait sprites are encoded into `data:` URLs alongside the conversation's own images.
+ */
+function attachMemberProfiles(
+  page: HTMLElement,
+  o: {
+    avatarsEnabled: boolean;
+    lookupProfile?: (id: string) => MemberProfileTarget | undefined;
+    providers?: readonly ProviderStatus[];
+    extraProfiles?: Map<string, MemberProfileView>;
+    t: Messages;
+  },
+): void {
+  const profiles = new Map<string, MemberProfileView>(o.extraProfiles);
+  page.querySelectorAll('[data-member-profile]').forEach((el) => {
+    const profileId = el.getAttribute('data-member-profile') ?? '';
+    el.removeAttribute('data-member-profile');
+    const rawTarget = profileId ? o.lookupProfile?.(profileId) : undefined;
+    const insideLink = Boolean(el.closest('a'));
+    if (!sharedMemberProfileLinked(o.avatarsEnabled, Boolean(rawTarget), insideLink) || !rawTarget) {
+      el.removeAttribute('aria-label');
+      return;
+    }
+    const target = rawTarget.providers ? rawTarget : o.providers ? { ...rawTarget, providers: o.providers } : rawTarget;
+    const view = resolveMemberProfileView(target, o.t);
+    profiles.set(view.id, view);
+    const a = document.createElement('a');
+    const cls = el.getAttribute('class') ?? '';
+    a.className = `${cls} share-member-profile-link`.trim();
+    a.setAttribute('href', `#${view.id}`);
+    const ariaLabel = el.getAttribute('aria-label') || o.t.avatars.inspectMember(view.displayName);
+    a.setAttribute('aria-label', ariaLabel);
+    a.append(...Array.from(el.childNodes));
+    el.replaceWith(a);
+  });
+
+  if (!o.avatarsEnabled) return;
+  for (const view of profiles.values()) {
+    page.insertAdjacentHTML('beforeend', shareMemberProfileModal(view, { closeLabel: o.t.common.close }));
   }
 }
 
@@ -626,8 +719,31 @@ async function load(src: string): Promise<HTMLImageElement | undefined> {
   }
 }
 
-/** The image as a data URL no larger than `step` allows: WebP, or JPEG where the browser cannot write WebP. */
-function encode(img: HTMLImageElement, step: { max: number; quality: number }): string | undefined {
+/**
+ * Reads a same-origin character avatar sprite directly as a `data:` URL so original WebP alpha
+ * transparency is preserved in both Chromium and WebKit/Safari (where `canvas.toDataURL('image/webp')`
+ * is unsupported and JPEG fallback would paint a solid white background behind transparent art).
+ */
+async function loadAvatarDataUrl(src: string): Promise<string | undefined> {
+  try {
+    const parsed = new URL(src, window.location.href);
+    if (parsed.origin !== window.location.origin) return undefined;
+    const res = await fetch(parsed.href, { credentials: 'same-origin' });
+    if (!res.ok) return undefined;
+    const blob = await res.blob();
+    if (!blob.size || (blob.type && !blob.type.startsWith('image/'))) return undefined;
+    const mime = blob.type || (parsed.pathname.endsWith('.webp') ? 'image/webp' : 'image/png');
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:${mime};base64,${btoa(bin)}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The image as a data URL no larger than `step` allows: WebP, or PNG (when preserving alpha) / JPEG otherwise. */
+function encode(img: HTMLImageElement, step: { max: number; quality: number }, preserveAlpha = false): string | undefined {
   try {
     const scale = Math.min(1, step.max / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
@@ -637,6 +753,7 @@ function encode(img: HTMLImageElement, step: { max: number; quality: number }): 
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const webp = canvas.toDataURL('image/webp', step.quality);
     if (webp.startsWith('data:image/webp')) return webp;
+    if (preserveAlpha) return canvas.toDataURL('image/png');
     // JPEG has no transparency: what was transparent becomes white, not black.
     ctx.globalCompositeOperation = 'destination-over';
     ctx.fillStyle = '#fff';
@@ -656,6 +773,10 @@ function encode(img: HTMLImageElement, step: { max: number; quality: number }): 
 export async function sharePage(o: {
   chat: HTMLElement;
   messages: ChatMessage[];
+  agents?: readonly AgentConfig[];
+  providers?: readonly ProviderStatus[];
+  avatarsEnabled?: boolean;
+  lookupProfile?: (id: string) => MemberProfileTarget | undefined;
   sideFollowUps?: readonly SideFollowUpThread[];
   title: string;
   upTo?: string;
@@ -704,10 +825,24 @@ export async function sharePage(o: {
   const room = strip(page, t, o.convId, o.files, rolesTooLong(copies, css, o.lang));
   // After strip(), which leaves links into the page as text.
   linkReviewPoints(page, range, marked);
+  const avatarsEnabled = o.avatarsEnabled ?? true;
+  const sideProfiles = new Map<string, MemberProfileView>();
   const includedSideFollowUps = sideFollowUpShareThreads(o.sideFollowUps, new Set(range.map((m) => m.id)));
   if (includedSideFollowUps.length || page.querySelector('.follow-up-has-history, mark.side-follow-up-mark')) {
-    attachSideFollowUps(page, o.convId, includedSideFollowUps, t);
+    attachSideFollowUps(page, o.convId, includedSideFollowUps, t, {
+      agents: o.agents,
+      providers: o.providers,
+      avatarsEnabled,
+      memberProfiles: sideProfiles,
+    });
   }
+  attachMemberProfiles(page, {
+    avatarsEnabled,
+    lookupProfile: o.lookupProfile,
+    providers: o.providers,
+    extraProfiles: sideProfiles,
+    t,
+  });
   const limit = SHARE_MAX_BYTES - room;
 
   const now = new Date();
@@ -729,6 +864,9 @@ export async function sharePage(o: {
   // The images the page holds as data URLs (diagrams already are): left empty while the page is measured.
   const images = Array.from(page.querySelectorAll('img')).filter((img) => !img.getAttribute('src')?.startsWith('data:'));
   const sources = images.map((img) => img.src);
+  const avatarHosts = images.map((img) => img.closest<HTMLElement>('.avatar-character'));
+  const avatarInitials = avatarHosts.map((host) => host?.getAttribute('data-avatar-initials') ?? '');
+  page.querySelectorAll('[data-avatar-initials]').forEach((el) => el.removeAttribute('data-avatar-initials'));
   for (const img of images) {
     img.removeAttribute('loading');
     img.removeAttribute('srcset');
@@ -754,22 +892,72 @@ export async function sharePage(o: {
   const base = byteLength(doc(false));
   if (base > limit) throw new ShareTooLargeError(base + room);
 
+  // Deduplicate loads and encodings by unique URL; preserve WebP transparency for character avatars.
+  const avatarDirectCache = new Map<string, Promise<string | undefined>>();
+  const imageLoadCache = new Map<string, Promise<HTMLImageElement | undefined>>();
+  const getAvatarDirect = (src: string) => {
+    let p = avatarDirectCache.get(src);
+    if (!p) {
+      p = loadAvatarDataUrl(src);
+      avatarDirectCache.set(src, p);
+    }
+    return p;
+  };
+  const getLoadedImage = (src: string) => {
+    let p = imageLoadCache.get(src);
+    if (!p) {
+      p = load(src);
+      imageLoadCache.set(src, p);
+    }
+    return p;
+  };
+  const resolved = await Promise.all(
+    sources.map(async (src, i) => {
+      if (avatarHosts[i]) {
+        const direct = await getAvatarDirect(src);
+        if (direct) return { direct };
+      }
+      return { img: await getLoadedImage(src), preserveAlpha: Boolean(avatarHosts[i]) };
+    }),
+  );
+
   // The images first, as if there were no card; the card only in the room they leave (fitSharePage()).
-  const loaded = await Promise.all(sources.map(load));
   const encodedAt: (string | undefined)[][] = [];
   const fit = fitSharePage({
     base,
     card: drawn ? byteLength(doc(true)) - base : 0,
     steps: IMAGE_STEPS.length,
-    sizesAt: (step) => (encodedAt[step] = loaded.map((img) => (img ? encode(img, IMAGE_STEPS[step]!) : undefined))).map((e) => e?.length),
+    sizesAt: (step) => {
+      const stepCache = new Map<string, string | undefined>();
+      encodedAt[step] = resolved.map((item, i) => {
+        if ('direct' in item) return item.direct;
+        if (!item.img) return undefined;
+        const key = `${item.preserveAlpha ? 'a:' : ''}${sources[i]}`;
+        if (!stepCache.has(key)) stepCache.set(key, encode(item.img, IMAGE_STEPS[step]!, item.preserveAlpha));
+        return stepCache.get(key);
+      });
+      return encodedAt[step]!.map((e) => e?.length);
+    },
     limit,
   })!;
   const encoded = encodedAt[fit.step]!;
   let dropped = 0;
+  let userImages = 0;
   images.forEach((img, i) => {
     const data = encoded[i];
+    const avatarHost = avatarHosts[i];
+    if (!avatarHost) userImages++;
     if (fit.keep[i] && data) {
       img.setAttribute('src', data);
+    } else if (avatarHost) {
+      // Degrade an unavailable/evicted character sprite to a classic initial circle rather than a media-missing label.
+      avatarHost.classList.remove('avatar-character');
+      for (const cls of Array.from(avatarHost.classList)) {
+        if (cls.startsWith('avatar-anim-')) avatarHost.classList.remove(cls);
+      }
+      avatarHost.removeAttribute('data-avatar-species');
+      avatarHost.removeAttribute('data-avatar-outfit');
+      avatarHost.textContent = avatarInitials[i] || '?';
     } else {
       dropped++;
       img.replaceWith(placeholder(t.share.page.image(img.alt)));
@@ -777,5 +965,5 @@ export async function sharePage(o: {
   });
   const html = doc(fit.card);
   if (byteLength(html) > limit) throw new ShareTooLargeError(byteLength(html) + room);
-  return { html, shrunk: fit.step > 0 && images.length > dropped, dropped };
+  return { html, shrunk: fit.step > 0 && userImages > dropped, dropped };
 }

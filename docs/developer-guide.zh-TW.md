@@ -249,7 +249,7 @@ src/
     scroll.ts              限制在目標所屬捲動容器內捲動（`scrollInContainer()`、`findScrollContainer()` 與軸向計算純函式），避免跳轉捲動 `.app` 或文件根節點導致版面跑位
     results.ts filePlaces.ts  回覆的成果卡片：這一回合新增或修改的文件、卡片預覽的幾行、每個對話裡檔案面板上次在哪
     focus.ts               重點閱讀：這個瀏覽器上次看到的設定（以設定 → 首席成員為準）、哪些回覆收合與收到哪裡（答案的開頭）、需要使用者處理的事、本輪重點（審閱摘要只取已完成的首席審閱；放在結束對話的首席審閱上面，`digestBefore()`）、閱讀位置與之後新增了什麼（FocusDigest、focus.css）
-    avatars.ts             成員卡通角色的瀏覽器端快取與即時切換訂閱（`relay:memberAvatars`，與 `SettingsView.memberAvatars` 同步）
+    avatars.ts             成員卡通角色的瀏覽器端快取與即時切換訂閱（`relay:memberAvatars`，與 `SettingsView.memberAvatars` 同步），以及供 `MemberProfileModal` 與分享頁共用的角色名片檢視模型（`resolveMemberProfileView`、`memberProfileIdFor`）
     plainText.ts           把回覆變成一行或一句純文字：字素、截斷、plainLine（分享頁與本輪重點共用）
     sidebar.ts             側邊欄的純邏輯：各群組的對話、每串分支排成樹狀、還沒確認的移動、釘選的對話與還沒確認的釘選、收合群組或分支的狀態，以及搜尋對話框的快速切換分區（`searchThreadBucket`、`searchThreadSections`）
     swipe.ts               手機與平板上抽屜側邊欄的滑動（向右打開、向左收起，快速輕滑也可以）：哪些觸控可以滑動、怎樣的移動才算滑動、可以左右捲動的區塊何時自己處理（由 useSidebarDrawer 交給它觸控）
@@ -268,7 +268,7 @@ src/
     autoConfirm.ts         新對話與新自動任務怎麼開始：直接回答，或照這個瀏覽器上一次的新對話等待確認
     cwds.ts                工作目錄輸入框的純邏輯：使用中的工作目錄有哪些符合輸入的內容（`~` 代表家目錄，`/` 與 `\` 視為相同）、清單如何回應按鍵與箭頭按鈕，以及它的標籤（每個資料夾只加一次、Enter 與 Backspace、選擇資料夾視窗開在哪裡）
     download.ts            在使用者點下前，先確認回覆連結的檔案能不能下載（連結出現一會兒後的 HEAD 請求），以及檔案不存在時點擊會做什麼
-    share.ts               分享頁不需要 DOM 的部分：拿掉哪些內容、圖片的大小預算、頁面與它的 CSP、Harness Relay 的頁尾；回覆連結的檔案（從下載連結讀回、每個連結會變成什麼、勾選哪些並在重新檢查時保留、哪些看起來像機密）
+    share.ts               分享頁不需要 DOM 的部分：拿掉哪些內容、圖片的大小預算、頁面與它的 CSP、Harness Relay 的頁尾、零腳本 `:target` 側邊追問面板與成員角色名片對話框（`shareMemberProfileModal`）；回覆連結的檔案（從下載連結讀回、每個連結會變成什麼、勾選哪些並在重新檢查時保留、哪些看起來像機密）
     siteDocs.ts            從設定中需要到別處做設定的區塊連到網站的使用者文件（site/docs/），用頁面的語言：Render 與 Neon 的設定步驟
     update.ts              聊天介面裡的桌面 app 更新：每個版本只跳一次的對話框（只在 app 自己的視窗，且沒有其他對話框開著時）、設定的「版本」卡片、多久詢問一次；以及頁面對伺服器版本的監看，更新時開著的頁面會重新載入
     dialogs.ts             頁面上開著的對話框：只有最上層的處理按鍵（useDialog），以及開著幾個

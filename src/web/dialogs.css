@@ -261,6 +261,27 @@
   gap: 12px;
 }
 
+/* The member profile dialog: fixed title, character portrait, badges, and role heading over
+   a y-axis scrollable role/identity content box (both in-app and on shared pages). */
+.modal-scrim.relay-dialog-scrim:has(> .member-profile-dialog),
+.modal-scrim.share-member-profile {
+  padding-block: clamp(8px, 3dvh, 24px);
+}
+
+.modal-scrim > .modal.relay-dialog.member-profile-dialog {
+  max-height: min(640px, 100%);
+}
+
+.member-profile-dialog .relay-dialog-head {
+  padding-top: clamp(10px, 2.5dvh, 20px);
+}
+
+.member-profile-dialog .relay-dialog-body {
+  overflow: hidden;
+  padding-top: clamp(4px, 1.2dvh, 8px);
+  padding-bottom: clamp(10px, 2.5dvh, 16px);
+}
+
 .search-dialog-field {
   flex: none;
   display: flex;
@@ -392,7 +413,9 @@
 
 /* A dialog on a phone: a panel from the bottom. */
 @media (max-width: 560px) {
-  .modal-scrim.relay-dialog-scrim {
+  .modal-scrim.relay-dialog-scrim,
+  .modal-scrim.relay-dialog-scrim:has(> .member-profile-dialog),
+  .modal-scrim.share-member-profile {
     place-items: end stretch;
     padding: 0;
   }
@@ -419,11 +442,13 @@
     padding: 12px 16px 16px;
   }
 
-  .modal-scrim > .modal.relay-dialog.search-dialog {
+  .modal-scrim > .modal.relay-dialog.search-dialog,
+  .modal-scrim > .modal.relay-dialog.member-profile-dialog {
     max-height: 90%;
   }
 
-  .search-dialog .relay-dialog-body {
+  .search-dialog .relay-dialog-body,
+  .member-profile-dialog .relay-dialog-body {
     padding-bottom: calc(16px + env(safe-area-inset-bottom));
   }
 

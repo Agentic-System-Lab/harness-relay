@@ -5,13 +5,18 @@ import { describe, expect, it } from 'vitest';
 import {
   AVATAR_OUTFITS,
   AVATAR_SPECIES,
+  SHARE_PROFILE_CLOSE_ID,
   avatarAnimationFor,
   avatarSpeciesFor,
   avatarSrc,
   memberAvatarShown,
   memberProfileClickable,
+  memberProfileElementId,
   modalAnimationActive,
+  profileRegionScrollsY,
   resolveAvatarOutfit,
+  sharedMemberProfileLinked,
+  type ProfileRegion,
 } from '../src/shared/avatar';
 import { findMentions } from '../src/shared/mentions';
 import { PROVIDERS } from '../src/shared/types';
@@ -24,7 +29,17 @@ import { buildPlannerPrompt, buildRevisePrompt, buildTemplatePrompt, type Planne
 import { builtinPresets } from '../src/server/presets';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
-import { AVATARS_KEY, memberAvatarsPref, saveMemberAvatarsPref, subscribeMemberAvatars } from '../src/web/avatars';
+import {
+  AVATARS_KEY,
+  memberAvatarsPref,
+  memberProfileIdFor,
+  memberProfileKey,
+  resolveMemberProfileView,
+  saveMemberAvatarsPref,
+  subscribeMemberAvatars,
+} from '../src/web/avatars';
+import { en } from '../src/web/locales/en';
+import { zhTW } from '../src/web/locales/zh-TW';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -275,5 +290,72 @@ describe('member character avatars & dynamic outfits', () => {
     expect(zhTpl).toContain('write role names in Traditional Chinese');
     const enTpl = withLang('en', () => buildTemplatePrompt('Create a dev team template', draft, ctx, true));
     expect(enTpl).toContain('write role names in English');
+  });
+
+  it('resolves member profile views identically for live and shared modals, deduplicating by canonical snapshot', () => {
+    const base = {
+      provider: 'claude' as const,
+      name: '架構師',
+      role: '負責系統架構規劃與模組拆解。',
+      modelSummary: 'Opus 4.6',
+      permissionLabel: '唯讀',
+    };
+    const viewZh = resolveMemberProfileView(base, zhTW);
+    expect(viewZh.id).toMatch(/^member-profile-[0-9a-f]{8}$/);
+    expect(viewZh.displayName).toBe('@架構師');
+    expect(viewZh.species).toBe('claude');
+    expect(viewZh.outfit).toBe('architect');
+    expect(viewZh.avatarSrc).toBe('/avatars/claude/architect.webp');
+    expect(viewZh.cliName).toBe('Claude Code');
+    expect(viewZh.outfitLabel).toBe(zhTW.avatars.outfits.architect);
+    expect(viewZh.speciesLabel).toBe(zhTW.avatars.species.claude);
+    expect(viewZh.modelSummary).toBe('Opus 4.6');
+    expect(viewZh.permissionLabel).toBe('唯讀');
+    expect(viewZh.roleHeading).toBe(zhTW.avatars.roleHeading);
+    expect(viewZh.roleText).toBe('負責系統架構規劃與模組拆解。');
+    expect(viewZh.roleMuted).toBe(false);
+
+    // Identical snapshots share the exact same deterministic modal id (even with surrounding whitespace in role).
+    expect(memberProfileIdFor({ ...base, role: '  負責系統架構規劃與模組拆解。  ' })).toBe(viewZh.id);
+    expect(memberProfileKey({ ...base, role: '  負責系統架構規劃與模組拆解。  ' })).toBe(memberProfileKey(base));
+    // Distinct role or provider produces a distinct modal id.
+    expect(memberProfileIdFor({ ...base, role: '改為負責效能調校。' })).not.toBe(viewZh.id);
+    expect(memberProfileIdFor({ ...base, provider: 'codex' })).not.toBe(viewZh.id);
+
+    // Lead agent omits '@' and falls back to leadDescription when role is empty.
+    const leadView = resolveMemberProfileView({ provider: 'claude', name: 'Lead', isLead: true }, en);
+    expect(leadView.displayName).toBe('Lead');
+    expect(leadView.outfit).toBe('lead');
+    expect(leadView.roleText).toBe(en.avatars.leadDescription);
+    expect(leadView.roleMuted).toBe(false);
+
+    // Regular member without role shows muted noRole text.
+    const emptyRole = resolveMemberProfileView({ provider: 'codex', name: 'Codex', role: '   ' }, en);
+    expect(emptyRole.roleText).toBe(en.chat.noRole);
+    expect(emptyRole.roleMuted).toBe(true);
+
+    // Custom ACP harness resolves its configured display label from `providers`.
+    const acpView = resolveMemberProfileView(
+      {
+        provider: 'acp:my-agent',
+        name: 'Researcher',
+        role: 'Investigate papers.',
+        providers: [{ provider: 'acp:my-agent', customAcp: { name: 'My ACP Bot' } } as never],
+      },
+      en,
+    );
+    expect(acpView.species).toBe('acp');
+    expect(acpView.cliName).toBe('My ACP Bot');
+
+    // Shared profile linking and modal scroll-region predicates.
+    expect(SHARE_PROFILE_CLOSE_ID).toBe('share-profile-close');
+    expect(memberProfileElementId('sample')).toMatch(/^member-profile-[0-9a-f]{8}$/);
+    expect(sharedMemberProfileLinked(true, true, false)).toBe(true);
+    expect(sharedMemberProfileLinked(false, true, false)).toBe(false);
+    expect(sharedMemberProfileLinked(true, false, false)).toBe(false);
+    expect(sharedMemberProfileLinked(true, true, true)).toBe(false);
+
+    const regions: ProfileRegion[] = ['header', 'stage', 'meta', 'role-heading', 'role-body'];
+    expect(regions.filter((r) => profileRegionScrollsY(r))).toEqual(['role-body']);
   });
 });
