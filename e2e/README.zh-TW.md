@@ -50,6 +50,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
 | [側邊私下追問](#側邊私下追問) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 5 | [使用者說明 → 追問一位成員](../docs/user-guide.zh-TW.md#追問一位成員)、[架構 → 側邊私下追問](../docs/architecture.zh-TW.md#側邊私下追問) |
+| [語音輸出](#語音輸出) | [`voice-output.spec.ts`](specs/voice-output.spec.ts) | 4 | [使用者說明 → 語音輸出](../docs/user-guide.zh-TW.md#語音輸出)、[架構 → 語音輸出](../docs/architecture.zh-TW.md#語音輸出) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [用 / 挑技能](#用--挑技能) | [`skills.spec.ts`](specs/skills.spec.ts) | 6 | [使用者說明 → 用 / 挑技能](../docs/user-guide.zh-TW.md#用--挑技能)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
@@ -319,6 +320,17 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 在窄手機（320px）、手機（390px）、平板（768px）與桌面（1280px）皆正常顯示且無水平捲動 | Claude Code | 點色底文字在 320px、390px 與 768px 以滿版對話框（`role="dialog"`）開啟，在 1280px 以右側面板（`role="region"`）開啟，每個尺寸皆無水平捲動。 |
 | 內嵌顯示原生生成的圖片、音訊與影片，帶入目標回覆思考步驟，320px 無水平捲動，分享頁內嵌圖片 | Grok、Codex | 對含思考與工具步驟的回覆（`e2e:think e2e:tool`）開啟私下追問，面板顯示 `.side-follow-up-steps-note` 且側邊提示帶入 `<target_reply_steps>`；向 Grok（`e2e:imagegen e2e:audiogen e2e:videogen`）與 Codex（`e2e:imagegen`）追問會透過隔離的側邊 `/media` 路由內嵌顯示 `img.chat-media`（`naturalWidth > 0`）、`audio.chat-audio`（`200 audio/wav`）與可播放的 `video.chat-media`（`videoWidth > 0`、`200 video/webm`、`Accept-Ranges: bytes`），在 1280px 與 320px 皆無水平捲動；分享頁會在 `.share-side-follow-up:target` 內嵌側邊生成的圖片為 `data:` URL，音訊與影片則顯示 `.media-missing` 佔位提示。 |
 | 在觸控手機上（繁體中文）完整適配畫面，所有操作目標皆 ≥ 44px | Claude Code | 在 Pixel 7（繁體中文、觸控）點擊追問按鈕會開啟滿版對話框，關閉、送出、行內編輯取消／傳送、變色歷史按鈕與浮動選取觸發鈕的高度皆 ≥ 44px，顯示回覆費用並可編輯重送，且畫面無水平捲動。 |
+
+## 語音輸出
+
+[`voice-output.spec.ts`](specs/voice-output.spec.ts)
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 朗讀成員回覆、把程式碼與表格改寫成口語、切換倍速／深度／暫停，並從選單開啟自動朗讀 | Claude Code | 點回覆的朗讀按鈕開啟 `.tts-playback-strip` 並標記 `.tts-speaking-highlight`，將 `e2e:markdown` 程式碼區塊改寫為口語摘要（不念原始程式碼），切換語速（`1×` → `1.25×`）、在播放中切換深度（`Key points` → `Full reply`）不中斷、暫停／繼續、關閉，並透過對話 `⋯` 選單持久開啟 **自動朗讀新回覆**。 |
+| 播放本輪重點摘要與第三階段語音簡報 | Claude Code | 開啟重點閱讀並由兩位成員回覆後，本輪重點顯示 **聽重點**（播放規則式 **Round digest**）與 **語音簡報**（呼叫 `POST /api/conversations/:id/briefing` 並播放 **Round summary**）。 |
+| 在快速問首席成員對話框內朗讀回答，關閉後由全域朗讀列無縫接續 | — | 點 **問首席成員** 回答的朗讀按鈕在 `LeadAskDialog` 內直接顯示內嵌 `.tts-playback-strip.embedded` 並標記該筆回答，可在對話框內暫停／繼續；按 Escape 關閉對話框後，聲音由頂端全域 `.tts-playback-strip` 無縫接續並可關閉。 |
+| 在設定 → 進階 → 語音輸出切換引擎、保存設定，並於各尺寸裝置保持無溢位版面 | — | 於 `#settings-tts` 試聽語音，驗證朗讀列顯示時 `320px`、`390px`、`768px`、`1280px` 皆零水平捲動；切換系統語音、雲端模型與本機神經語音（Kokoro v1.1）；重新整理後保留語速 `1.5×`；設定搜尋可找到 **語音輸出**。 |
 
 ## 直接送進進行中的回合
 

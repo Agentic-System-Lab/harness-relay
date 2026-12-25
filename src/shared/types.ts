@@ -8255,6 +8255,155 @@ export interface VoiceSettingsUpdate {
   diarization?: boolean;
 }
 
+// --- Voice output (text-to-speech & spoken round briefings) -----------------------------------
+
+export const TTS_MODES = ['browser', 'cloud', 'local'] as const;
+export type TtsEngineMode = (typeof TTS_MODES)[number];
+
+export const TTS_SPEECH_DEPTHS = ['focus', 'full'] as const;
+export type TtsSpeechDepth = (typeof TTS_SPEECH_DEPTHS)[number];
+
+export const TTS_OPENAI_MODELS = ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'] as const;
+
+export const TTS_OPENAI_VOICES = ['nova', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'sage', 'shimmer', 'verse'] as const;
+
+export const TTS_LOCAL_MODELS = ['kokoro-int8-v1.1', 'kokoro-v1.1'] as const;
+export type TtsLocalModelId = (typeof TTS_LOCAL_MODELS)[number];
+
+/** Maximum characters accepted per single server-side TTS synthesis request. */
+export const TTS_MAX_CHARS = 2000;
+
+/** Supported playback speed multipliers. */
+export const TTS_RATES = [0.85, 1, 1.25, 1.5, 1.75, 2] as const;
+
+export interface TtsSettings {
+  mode: TtsEngineMode;
+  speechDepth: TtsSpeechDepth;
+  autoRead: boolean;
+  rate: number;
+  distinctVoices: boolean;
+  speakerCue: boolean;
+  cloudBackend: string;
+  cloudModel: string;
+  cloudVoice: string;
+  localModel: TtsLocalModelId;
+  localBin: string;
+  /** `''` = auto-pick first configured model connection; `'none'` = rule-based digest only; else `<backend>/<model>`. */
+  briefingModel: string;
+}
+
+export interface TtsCloudBackend {
+  id: string;
+  label: string;
+  kind: 'openai' | 'endpoint';
+  configured: boolean;
+  baseUrl?: string;
+  models: string[];
+}
+
+export interface TtsCloudStatus {
+  backend: string;
+  model: string;
+  voice: string;
+  backends: TtsCloudBackend[];
+  ready: boolean;
+  label?: string;
+  problem?: string;
+}
+
+export interface TtsLocalModelInfo {
+  id: TtsLocalModelId;
+  size: number;
+  downloaded: boolean;
+  recommended: boolean;
+  url: string;
+}
+
+export interface TtsLocalEngineInfo {
+  installed: boolean;
+  path?: string;
+  source?: VoiceEngineSource;
+  version?: string;
+  supported: boolean;
+  downloadSize?: number;
+  problem?: string;
+}
+
+export type TtsJobStep = 'engine' | 'model' | 'check';
+
+export interface TtsJobView {
+  id: string;
+  model: TtsLocalModelId;
+  state: LoginState;
+  steps: TtsJobStep[];
+  step: TtsJobStep;
+  received?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  startedAt: number;
+  finishedAt?: number;
+  log: string;
+  error?: string;
+}
+
+export interface TtsBriefingModelOption {
+  id: string;
+  label: string;
+}
+
+export interface TtsBriefingStatus {
+  model: string;
+  resolvedModel?: string;
+  resolvedLabel?: string;
+  available: TtsBriefingModelOption[];
+  ready: boolean;
+}
+
+export interface TtsStatus {
+  ready: boolean;
+  mode: TtsEngineMode;
+  speechDepth: TtsSpeechDepth;
+  autoRead: boolean;
+  rate: number;
+  distinctVoices: boolean;
+  speakerCue: boolean;
+  cloud: TtsCloudStatus;
+  local: {
+    ready: boolean;
+    engine: TtsLocalEngineInfo;
+    models: TtsLocalModelInfo[];
+    model: TtsLocalModelId;
+    bin: string;
+    dir: string;
+    provided?: true;
+    job?: TtsJobView;
+  };
+  briefing: TtsBriefingStatus;
+  platform: string;
+}
+
+export interface TtsSettingsUpdate {
+  mode?: TtsEngineMode;
+  speechDepth?: TtsSpeechDepth;
+  autoRead?: boolean;
+  rate?: number;
+  distinctVoices?: boolean;
+  speakerCue?: boolean;
+  cloudBackend?: string;
+  cloudModel?: string;
+  cloudVoice?: string;
+  localModel?: TtsLocalModelId;
+  localBin?: string;
+  briefingModel?: string;
+}
+
+export interface TtsBriefingResult {
+  script: string;
+  source: 'llm' | 'digest';
+  model?: string;
+  cached?: boolean;
+}
+
 // --- The desktop app (desktop/) and the server it runs in an Electron utility process ---------
 
 /** An update of the desktop app under way: downloading, being checked and put in place, or waiting for the conversations. */

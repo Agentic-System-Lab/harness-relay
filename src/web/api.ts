@@ -168,6 +168,10 @@ import type {
   SuggestionSettings,
   SuggestionsView,
   UpdateStatus,
+  TtsBriefingResult,
+  TtsLocalModelId,
+  TtsSettingsUpdate,
+  TtsStatus,
   VoiceModelId,
   VoiceSettingsUpdate,
   VoiceStatus,
@@ -304,6 +308,22 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code, paths);
   }
   return data as T;
+}
+
+async function requestBlob(path: string, body: unknown, signal?: AbortSignal, o: Sending = {}): Promise<Blob> {
+  const key = readKey();
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: headers(true, key),
+    body: JSON.stringify(body ?? {}),
+    signal,
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (res.status === 401 && (await signedOut(data.code, key, o))) return requestBlob(path, body, signal, { ...o, resent: true });
+    throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, data.code);
+  }
+  return res.blob();
 }
 
 // An uncertain delivery retains its ID across retries and reloads. Only the digest
@@ -1448,6 +1468,18 @@ export const api = {
   prepareVoice: (opts?: { diarization?: boolean }) => request<{ ok: true }>('POST', '/api/voice/prepare', opts),
   /** `audio`: base64 16 kHz mono WAV. */
   transcribe: (audio: string) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio }),
+
+  // voice output (TTS) & spoken briefings
+  tts: () => request<TtsStatus>('GET', '/api/tts'),
+  updateTts: (b: TtsSettingsUpdate) => request<TtsStatus>('PUT', '/api/tts/settings', b),
+  installTts: (model?: TtsLocalModelId) => request<TtsStatus>('POST', '/api/tts/install', { model }),
+  cancelTtsInstall: () => request<TtsStatus>('DELETE', '/api/tts/install'),
+  deleteTtsModel: (model: TtsLocalModelId) => request<TtsStatus>('DELETE', `/api/tts/models/${encodeURIComponent(model)}`),
+  uninstallTts: () => request<TtsStatus>('DELETE', '/api/tts'),
+  speakTts: (b: { text: string; speakerKey?: string; roster?: string[]; rate?: number; lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
+    requestBlob('/api/tts/speak', b, signal),
+  conversationBriefing: (convId: string, b?: { lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
+    request<TtsBriefingResult>('POST', `/api/conversations/${encodeURIComponent(convId)}/briefing`, b ?? {}, signal),
 
   // meeting notes
   activeMeeting: () => request<{ active: ActiveMeetingSummary | null }>('GET', '/api/meetings/active'),

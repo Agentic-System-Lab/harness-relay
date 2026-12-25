@@ -115,7 +115,11 @@ import {
   FollowUpIcon,
   RetryIcon,
   ShareIcon,
+  SpeakerIcon,
+  StopSquareIcon,
 } from './icons';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { AnimatedLogo, Logo, LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { DocumentPreview, DocumentResult } from './DocumentPreview';
@@ -1828,9 +1832,11 @@ function ReviewCard({
   readNext,
   onReviewAgain,
 }: Pick<Props, 'msg' | 'onUseStep' | 'leadReview' | 'readNext' | 'onReviewAgain'>) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
   const review = msg.review!;
   const lead = leadLabel(review.lead);
+  const speaking = ttsSnap.current?.sourceId === msg.id && ttsSnap.state !== 'idle';
   // A stopped or failed review that the next one reads back over says so (and that it waits for lead
   // review to be on again, when it is off); one it will not reach says nothing of a next review.
   const later = readNext && (
@@ -1931,8 +1937,30 @@ function ReviewCard({
         </div>
       )}
       {/* How many replies it read beside its time and cost: the header keeps to its title on a phone. */}
-      {(review.replyIds || hasMeta(msg.meta)) && (
+      {(review.replyIds || review.summary || hasMeta(msg.meta)) && (
         <div className="plan-actions">
+          {review.summary && (
+            <button
+              type="button"
+              className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+              title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+              aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+              aria-pressed={speaking}
+              onClick={() =>
+                ttsPlayer.playText({
+                  sourceId: msg.id,
+                  text: review.summary ?? '',
+                  speakerKey: '__lead__',
+                  speakerName: t.tts.strip.leadSpeaker,
+                  provider: review.lead.provider,
+                  lang,
+                  messageId: msg.id,
+                })
+              }
+            >
+              {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+            </button>
+          )}
           {review.replyIds && <span className="muted small">{t.review.read(review.replyIds.length)}</span>}
           {hasMeta(msg.meta) && <MetaText m={msg.meta} />}
         </div>
@@ -2574,7 +2602,9 @@ function AgentMessage({
   | 'hasSchedule'
   | 'commandsKey'
 >) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
+  const speaking = ttsSnap.current?.sourceId === msg.id && ttsSnap.state !== 'idle';
   const body = useRef<HTMLDivElement>(null);
   const live = msg.status === 'streaming';
   // The words the lead agent quotes, marked where the reply has them (again when the reply re-renders).
@@ -2809,7 +2839,7 @@ function AgentMessage({
   return (
     <div
       ref={root}
-      className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}`}
+      className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}${speaking ? ' tts-speaking-highlight' : ''}`}
       id={replyElementId(msg.id)}
       style={{ ['--accent' as string]: providerColor(provider) }}
     >
@@ -3044,6 +3074,26 @@ function AgentMessage({
           <div className="msg-actions">
             {copyable && (
               <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => messageText(msg)} />
+            )}
+            {copyable && (
+              <button
+                type="button"
+                className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                aria-pressed={speaking}
+                onClick={() =>
+                  ttsPlayer.playMessage(msg, {
+                    conversationId: convId,
+                    lang,
+                    roster: agents.map((a) => a.id),
+                    speakerName: name,
+                    leadLabel: t.tts.strip.leadSpeaker,
+                  })
+                }
+              >
+                {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+              </button>
             )}
             {!running && (
               <button

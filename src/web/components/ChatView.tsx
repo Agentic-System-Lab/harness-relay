@@ -133,11 +133,14 @@ import {
   PinIcon,
   PreviewIcon,
   ShareIcon,
+  SpeakerIcon,
   UsersIcon,
 } from './icons';
 import { parseMeetingTime } from '../../shared/meeting';
 import { autoOpenHtmlArtifact, collectArtifacts, followArtifactUpdate } from '../artifacts';
 import { meetingManager } from '../meetingManager';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { MeetingCard } from './MeetingCard';
 import { HtmlWidgetPanel } from './HtmlWidget';
 import { SideFollowUpPanel } from './SideFollowUpPanel';
@@ -951,6 +954,37 @@ export function ChatView({
     if (!row || !chip || row.scrollWidth <= row.clientWidth) return;
     row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior: 'smooth' });
   }, [state.active]);
+
+  const ttsSnap = useTtsSnapshot();
+  const autoReadSeenRef = useRef<{ convId: string; ids: Set<string> }>({ convId: '', ids: new Set() });
+  useEffect(() => {
+    const c = state.conv;
+    if (!c) return;
+    // On first load of a conversation, seed every already-finished message so old history is never replayed.
+    if (autoReadSeenRef.current.convId !== c.id) {
+      autoReadSeenRef.current = {
+        convId: c.id,
+        ids: new Set(c.messages.filter((m) => m.status === 'done' || m.status === 'error').map((m) => m.id)),
+      };
+      return;
+    }
+    const roster = c.agents.map((a) => a.id);
+    for (const m of c.messages) {
+      if (m.status !== 'done' && m.status !== 'error') continue;
+      if (autoReadSeenRef.current.ids.has(m.id)) continue;
+      autoReadSeenRef.current.ids.add(m.id);
+      if (m.author.kind !== 'agent') continue;
+      const agent = c.agents.find((a) => a.id === (m.author.kind === 'agent' ? m.author.agentId : ''));
+      ttsPlayer.enqueueAutoRead(m, {
+        conversationId: c.id,
+        conversationTitle: c.title,
+        lang,
+        roster,
+        speakerName: agent?.name ?? m.agentName,
+        leadLabel: t.tts.strip.leadSpeaker,
+      });
+    }
+  }, [state.conv, lang, t.tts.strip.leadSpeaker]);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
@@ -1913,6 +1947,8 @@ export function ChatView({
   const digestAt = focusOn ? digestBefore(conv.messages) : undefined;
   const focusDigest = focusOn ? (
     <FocusDigest
+      convId={id}
+      convTitle={conv.title}
       items={needsYou({ messages: conv.messages, pause: conv.pause, running })}
       digest={roundDigest(conv.messages)}
       running={running}
@@ -2088,6 +2124,16 @@ export function ChatView({
             >
               <PinIcon size={16} upright={isPinned} />
               <span className="button-label">{pinLabel}</span>
+            </button>
+            <button
+              type="button"
+              className={`ghost small-button head-button ${ttsSnap.autoRead ? 'on' : ''}`}
+              aria-pressed={ttsSnap.autoRead}
+              title={ttsSnap.autoRead ? t.tts.autoReadOn : t.tts.autoReadOff}
+              onClick={openFromHead(() => ttsPlayer.setAutoRead(!ttsSnap.autoRead))}
+            >
+              <SpeakerIcon size={16} />
+              <span className="button-label">{ttsSnap.autoRead ? t.tts.autoReadOn : t.tts.autoReadOff}</span>
             </button>
             <button
               className="ghost small-button head-button"

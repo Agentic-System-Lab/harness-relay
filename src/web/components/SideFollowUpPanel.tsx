@@ -13,7 +13,7 @@ import { sideFollowUpQuestionCount, sideFollowUpReplyStepCounts } from '../../sh
 import { api } from '../api';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { messageText, speaker } from '../copy';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { clip, plainLine } from '../plainText';
 import { revealMessage, revealQuote, replyElementId, unfoldReply } from '../review';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
@@ -24,12 +24,14 @@ import {
   threadsForMessage,
   type SideFollowUpTarget,
 } from '../sideFollowUp';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { providerColor, formatBytes, modelSummary } from '../util';
 import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
-import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon, PencilIcon } from './icons';
+import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon, PencilIcon, SpeakerIcon, StopSquareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
@@ -68,7 +70,8 @@ export function SideFollowUpPanel({
   onResize,
   onClose,
 }: Props) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
   const s = t.sideFollowUp;
   const panelRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -358,7 +361,36 @@ export function SideFollowUpPanel({
                   {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (
                     <div className="side-follow-up-msg-foot">
                       {m.text && (
-                        <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                        <>
+                          <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                          {(() => {
+                            const sourceId = `side-follow-up:${thread?.id ?? 'new'}:${m.id}`;
+                            const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
+                            return (
+                              <button
+                                type="button"
+                                className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                                title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                                aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                                aria-pressed={speaking}
+                                onClick={() =>
+                                  ttsPlayer.playText({
+                                    sourceId,
+                                    text: m.text,
+                                    speakerKey: matchedAgent?.id || name,
+                                    speakerName: name,
+                                    provider,
+                                    lang,
+                                    conversationId: convId,
+                                    messageId: reply.id,
+                                  })
+                                }
+                              >
+                                {speaking ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
+                              </button>
+                            );
+                          })()}
+                        </>
                       )}
                       {hasSideFollowUpMeta(m.meta) && <span className="msg-meta">{formatSideFollowUpMeta(m.meta, t.message)}</span>}
                     </div>

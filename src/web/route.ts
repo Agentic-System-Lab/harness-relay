@@ -63,7 +63,21 @@ export const CATEGORY_SECTIONS = {
   apps: ['apps', 'tools'],
   notifications: ['notifications', 'home-screen'],
   appearance: ['appearance', 'language', 'theme'],
-  advanced: ['advanced', 'version', 'cwd', 'voice', 'sandboxes', 'limits', 'handoffs', 'sessions', 'publish', 'shares', 'browsers', 'labs'],
+  advanced: [
+    'advanced',
+    'version',
+    'cwd',
+    'voice',
+    'tts',
+    'sandboxes',
+    'limits',
+    'handoffs',
+    'sessions',
+    'publish',
+    'shares',
+    'browsers',
+    'labs',
+  ],
 } as const;
 
 /** Every card of the settings page and every category's top, category by category. */

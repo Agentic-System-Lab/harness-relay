@@ -18,6 +18,7 @@ import ./bend/custom_acp.bend as CustomAcp
 import ./bend/avatars.bend as Avatars
 import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
+import ./bend/voice_output.bend as VoiceOut
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -6865,3 +6866,125 @@ law non_workspace_draft_may_attach_project_files:
   for has_cwds: Bool
   for is_sub: Bool
   {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(False{}, has_cwds, True{}, is_sub)) == True{} : Bool}
+
+# --- Voice output (TTS, spoken layering, secret scrubbing & oral briefings) -
+
+law tts_secret_card_never_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerSecretAct{}, depth) == False{} : Bool}
+
+law tts_non_secret_act_always_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerAct{}, depth) == True{} : Bool}
+
+law tts_know_always_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerKnow{}, depth) == True{} : Bool}
+
+law tts_detail_hidden_in_focus:
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerDetail{}, VoiceOut.DepthFocus{}) == False{} : Bool}
+
+law tts_detail_spoken_in_full:
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerDetail{}, VoiceOut.DepthFull{}) == True{} : Bool}
+
+law tts_cloud_never_sends_secrets:
+  for mode: VoiceOut.TtsMode
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for from_card: Bool
+  {VoiceOut.tts_cloud_may_send(mode, ready, has_text, within_limit, True{}, from_card) == False{} : Bool}
+
+law tts_cloud_never_sends_secret_card:
+  for mode: VoiceOut.TtsMode
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for has_secret: Bool
+  {VoiceOut.tts_cloud_may_send(mode, ready, has_text, within_limit, has_secret, True{}) == False{} : Bool}
+
+law tts_cloud_never_sends_outside_cloud_mode:
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for has_secret: Bool
+  for from_card: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsBrowser{}, ready, has_text, within_limit, has_secret, from_card)),
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsLocal{}, ready, has_text, within_limit, has_secret, from_card))
+  ) == True{} : Bool}
+
+law tts_cloud_refuses_unready_or_over_limit:
+  for has_text: Bool
+  for has_secret: Bool
+  for from_card: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsCloud{}, False{}, has_text, True{}, has_secret, from_card)),
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsCloud{}, True{}, has_text, False{}, has_secret, from_card))
+  ) == True{} : Bool}
+
+law tts_install_refuses_provided:
+  for busy: Bool
+  for supported: Bool
+  {VoiceOut.tts_install_gate(True{}, busy, supported) == VoiceOut.TtsInstallRefuseProvided{} : VoiceOut.TtsInstallOutcome}
+
+law tts_install_refuses_busy:
+  for supported: Bool
+  {VoiceOut.tts_install_gate(False{}, True{}, supported) == VoiceOut.TtsInstallRefuseBusy{} : VoiceOut.TtsInstallOutcome}
+
+law tts_install_publish_requires_sha256:
+  for dl: Bool
+  for ex: Bool
+  for pr: Bool
+  for nc: Bool
+  {VoiceOut.tts_install_may_publish(dl, False{}, ex, pr, nc) == False{} : Bool}
+
+law tts_install_publish_requires_not_cancelled:
+  for dl: Bool
+  for sha: Bool
+  for ex: Bool
+  for pr: Bool
+  {VoiceOut.tts_install_may_publish(dl, sha, ex, pr, False{}) == False{} : Bool}
+
+law tts_autoplay_never_runs_when_off:
+  for fa: Bool
+  for fin: Bool
+  for np: Bool
+  for ht: Bool
+  for cap: Bool
+  {VoiceOut.tts_may_autoplay(False{}, fa, fin, np, ht, cap) == False{} : Bool}
+
+law tts_autoplay_never_runs_during_capture:
+  for ar: Bool
+  for fa: Bool
+  for fin: Bool
+  for np: Bool
+  for ht: Bool
+  {VoiceOut.tts_may_autoplay(ar, fa, fin, np, ht, True{}) == False{} : Bool}
+
+law tts_autoplay_never_reads_user_or_pass:
+  for ar: Bool
+  for fin: Bool
+  for ht: Bool
+  for cap: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_may_autoplay(ar, False{}, fin, True{}, ht, cap)),
+    Bool.not(VoiceOut.tts_may_autoplay(ar, True{}, fin, False{}, ht, cap))
+  ) == True{} : Bool}
+
+law tts_capture_pauses_active_playback:
+  {VoiceOut.tts_playback_on_capture(True{}, True{}) == VoiceOut.PlaybackPause{} : VoiceOut.PlaybackOnCapture}
+
+law tts_briefing_empty_when_no_content:
+  for ready: Bool
+  for scrubbed: Bool
+  {VoiceOut.tts_briefing_route(False{}, ready, scrubbed) == VoiceOut.BriefingEmpty{} : VoiceOut.BriefingOutcome}
+
+law tts_briefing_never_calls_llm_unscrubbed:
+  for ready: Bool
+  {VoiceOut.tts_briefing_route(True{}, ready, False{}) == VoiceOut.BriefingDigestFallback{} : VoiceOut.BriefingOutcome}
+
+law tts_briefing_falls_back_without_model:
+  for scrubbed: Bool
+  {VoiceOut.tts_briefing_route(True{}, False{}, scrubbed) == VoiceOut.BriefingDigestFallback{} : VoiceOut.BriefingOutcome}
+

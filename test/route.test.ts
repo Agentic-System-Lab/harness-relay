@@ -171,6 +171,7 @@ describe('client routes', () => {
         'version',
         'cwd',
         'voice',
+        'tts',
         'sandboxes',
         'limits',
         'handoffs',

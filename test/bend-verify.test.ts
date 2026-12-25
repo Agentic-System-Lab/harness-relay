@@ -34,6 +34,17 @@ import {
 import { decideWorkspaceAsk } from '../src/server/workspaceAsk';
 import { resolveWorkspaceRoute } from '../src/web/workspaceAsk';
 import {
+  extractMessageSpeech,
+  ttsBriefingRoute,
+  ttsCloudMaySend,
+  ttsInstallGate,
+  ttsInstallMayPublish,
+  ttsMayAutoPlay,
+  ttsPlaybackOnCapture,
+  ttsSegmentSpoken,
+} from '../src/shared/speechScript';
+import { TtsService } from '../src/server/tts';
+import {
   classifyTaskProgress,
   computeProjectProgress,
   projectAllowsComplete,
@@ -9306,5 +9317,156 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(resolveWorkspaceRoute(decided.routes[0]!, live).gone).toBe(false);
     expect(resolveWorkspaceRoute(decided.routes[0]!, { conversations: [], groups: [] }).gone).toBe(true);
     expect(resolveWorkspaceRoute(decided.routes[4]!, live)).toEqual({ action: 'inbox', gone: false });
+  });
+
+  it('cross-checks voice output (TTS layering, secret scrubbing, local install, capture mutex & briefings) against bend/voice_output.bend', async () => {
+    const vo = await load('voice_output');
+    const bools = [false, true] as const;
+
+    // 1. Spoken layering: tts_segment_spoken
+    const layers = [
+      ['act', 'LayerAct'],
+      ['secret-act', 'LayerSecretAct'],
+      ['know', 'LayerKnow'],
+      ['detail', 'LayerDetail'],
+    ] as const;
+    const depths = [
+      ['focus', 'DepthFocus'],
+      ['full', 'DepthFull'],
+    ] as const;
+    for (const [layer, lTag] of layers) {
+      for (const [depth, dTag] of depths) {
+        expect(ttsSegmentSpoken(layer, depth)).toBe(vo.tts_segment_spoken!({ $: lTag }, { $: dTag }));
+      }
+    }
+
+    // 2. Cloud TTS secret & readiness gate: tts_cloud_may_send
+    const modes = [
+      ['browser', 'TtsBrowser'],
+      ['cloud', 'TtsCloud'],
+      ['local', 'TtsLocal'],
+    ] as const;
+    for (const [mode, mTag] of modes) {
+      for (const backendReady of bools) {
+        for (const hasText of bools) {
+          for (const withinLimit of bools) {
+            for (const hasSecret of bools) {
+              for (const fromSecretCard of bools) {
+                expect(ttsCloudMaySend({ mode, backendReady, hasText, withinLimit, hasSecret, fromSecretCard })).toBe(
+                  vo.tts_cloud_may_send!({ $: mTag }, backendReady, hasText, withinLimit, hasSecret, fromSecretCard),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Local TTS install gate & atomic publish
+    const installTagMap: Record<string, ReturnType<typeof ttsInstallGate>> = {
+      TtsInstallAllow: 'allow',
+      TtsInstallRefuseProvided: 'refuse-provided',
+      TtsInstallRefuseBusy: 'refuse-busy',
+      TtsInstallRefuseUnsupported: 'refuse-unsupported',
+    };
+    for (const provided of bools) {
+      for (const busy of bools) {
+        for (const supported of bools) {
+          const bendRes = vo.tts_install_gate!(provided, busy, supported) as { $: string };
+          expect(ttsInstallGate({ provided, busy, supported })).toBe(installTagMap[bendRes.$]);
+        }
+      }
+    }
+    for (const downloadOk of bools) {
+      for (const sha256Ok of bools) {
+        for (const extractOk of bools) {
+          for (const probeOk of bools) {
+            for (const notCancelled of bools) {
+              expect(ttsInstallMayPublish({ downloadOk, sha256Ok, extractOk, probeOk, notCancelled })).toBe(
+                vo.tts_install_may_publish!(downloadOk, sha256Ok, extractOk, probeOk, notCancelled),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Auto-read & audio capture mutual exclusion
+    for (const autoRead of bools) {
+      for (const fromAgent of bools) {
+        for (const finished of bools) {
+          for (const notPassOnly of bools) {
+            for (const hasText of bools) {
+              for (const captureActive of bools) {
+                expect(ttsMayAutoPlay({ autoRead, fromAgent, finished, notPassOnly, hasText, captureActive })).toBe(
+                  vo.tts_may_autoplay!(autoRead, fromAgent, finished, notPassOnly, hasText, captureActive),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const ttsActive of bools) {
+      for (const captureStarting of bools) {
+        const bendCap = vo.tts_playback_on_capture!(ttsActive, captureStarting) as { $: string };
+        expect(ttsPlaybackOnCapture(ttsActive, captureStarting)).toBe(bendCap.$ === 'PlaybackPause' ? 'pause' : 'noop');
+      }
+    }
+
+    // 5. Oral round briefing route
+    const briefTagMap: Record<string, ReturnType<typeof ttsBriefingRoute>> = {
+      BriefingLlm: 'llm',
+      BriefingDigestFallback: 'digest',
+      BriefingEmpty: 'empty',
+    };
+    for (const hasContent of bools) {
+      for (const modelReady of bools) {
+        for (const secretsScrubbed of bools) {
+          const bendBrief = vo.tts_briefing_route!(hasContent, modelReady, secretsScrubbed) as { $: string };
+          expect(ttsBriefingRoute({ hasContent, modelReady, secretsScrubbed })).toBe(briefTagMap[bendBrief.$]);
+        }
+      }
+    }
+
+    // Drive real production code (`extractMessageSpeech` & `TtsService`) to confirm invariants hold end-to-end.
+    const spoken = extractMessageSpeech(
+      {
+        id: 'm-sec',
+        author: { kind: 'agent', agentId: 'a1' },
+        agentName: 'Claude',
+        status: 'done',
+        parts: [
+          { type: 'text', text: 'Done.' },
+          { type: 'secrets', id: 's1', folder: '/repo', asks: [{ name: 'SUPER_SECRET', label: 'Super Secret', status: 'waiting' }] },
+        ],
+      },
+      { lang: 'en', depth: 'full' },
+    );
+    expect(spoken.map((u) => u.text).join(' ')).not.toContain('SUPER_SECRET');
+
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-tts-'));
+    const db = openDatabase(join(tmp, 'relay.db'));
+    try {
+      const settings = new SettingsStore(db);
+      settings.backends.setApiKey('openai', 'sk-bend-verify-key-1234567890');
+      let sent = 0;
+      const tts = new TtsService(settings, {
+        dir: join(tmp, 'tts'),
+        provided: true,
+        send: async () => {
+          sent++;
+          return new Response(new Uint8Array([1, 2]), { status: 200 });
+        },
+      });
+      tts.update({ mode: 'cloud' });
+      expect(() => tts.install('kokoro-int8-v1.1')).toThrow();
+      const fakeSecret = `sk-proj-${'abcdefghijklmnopqrstuvwxyz123456'}`;
+      await expect(tts.speak({ text: `Secret ${fakeSecret}` })).rejects.toThrow();
+      expect(sent).toBe(0);
+    } finally {
+      db.close();
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

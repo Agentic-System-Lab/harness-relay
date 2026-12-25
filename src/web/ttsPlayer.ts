@@ -1,0 +1,877 @@
+import {
+  assignSpeakerVoice,
+  detectTextLang,
+  extractMessageSpeech,
+  markdownToSpoken,
+  splitIntoSpeechChunks,
+  ttsMayAutoPlay,
+  ttsPlaybackOnCapture,
+  type SpeakableMessage,
+} from '../shared/speechScript';
+import { TTS_RATES, type Lang, type TtsEngineMode, type TtsSpeechDepth, type TtsStatus } from '../shared/types';
+import { api } from './api';
+
+/*
+ * Global voice-output (TTS) playback manager.
+ *
+ * Drives all three phases through one queue & snapshot (`useSyncExternalStore`):
+ *   - `browser`: Web Speech API (`window.speechSynthesis`) with deterministic per-member voice/pitch assignment
+ *   - `cloud` / `local`: `POST /api/tts/speak` chunk-by-chunk with next-chunk prefetching and `HTMLAudioElement` playback
+ *   - Optional subtle Web Audio speaker-transition cue when switching members
+ *   - Media Session API controls (headphones / OS lock screen)
+ *   - Automatic pause when voice input or meeting recording starts (`ttsPlaybackOnCapture`)
+ */
+
+export interface TtsQueueItem {
+  id: string;
+  /** Target ID for UI highlighting & toggle matching (e.g. chat message id, `lead-ask:<id>`, `digest:<convId>`). */
+  sourceId: string;
+  conversationId?: string;
+  conversationTitle?: string;
+  messageId?: string;
+  speakerKey: string;
+  speakerName: string;
+  provider?: string;
+  kind: 'answer' | 'action' | 'digest' | 'briefing';
+  text: string;
+  chunks: string[];
+  lang: Lang;
+  roster: readonly string[];
+  /** Optional replay metadata so toggling Focus/Full depth can rebuild chunks cleanly. */
+  sourceMessage?: SpeakableMessage;
+}
+
+export type TtsPlaybackState = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
+
+export interface TtsPlayerSnapshot {
+  state: TtsPlaybackState;
+  mode: TtsEngineMode;
+  depth: TtsSpeechDepth;
+  rate: number;
+  autoRead: boolean;
+  distinctVoices: boolean;
+  speakerCue: boolean;
+  current?: {
+    id: string;
+    sourceId: string;
+    conversationId?: string;
+    conversationTitle?: string;
+    messageId?: string;
+    speakerKey: string;
+    speakerName: string;
+    provider?: string;
+    kind: TtsQueueItem['kind'];
+    chunkIndex: number;
+    chunkCount: number;
+    previewText: string;
+    hasSourceMessage: boolean;
+  };
+  queueLength: number;
+  historyLength: number;
+  error?: string;
+}
+
+const PREFS_KEY = 'relay:tts-prefs';
+
+interface StoredTtsPrefs {
+  mode: TtsEngineMode;
+  depth: TtsSpeechDepth;
+  rate: number;
+  autoRead: boolean;
+  distinctVoices: boolean;
+  speakerCue: boolean;
+}
+
+const DEFAULT_PREFS: StoredTtsPrefs = {
+  mode: 'browser',
+  depth: 'focus',
+  rate: 1,
+  autoRead: false,
+  distinctVoices: true,
+  speakerCue: true,
+};
+
+function readStoredPrefs(): StoredTtsPrefs {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return { ...DEFAULT_PREFS };
+    const raw = window.localStorage.getItem(PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const p = JSON.parse(raw) as Partial<StoredTtsPrefs>;
+    return {
+      mode: p.mode === 'browser' || p.mode === 'cloud' || p.mode === 'local' ? p.mode : DEFAULT_PREFS.mode,
+      depth: p.depth === 'focus' || p.depth === 'full' ? p.depth : DEFAULT_PREFS.depth,
+      rate: typeof p.rate === 'number' && Number.isFinite(p.rate) && p.rate >= 0.5 && p.rate <= 2 ? p.rate : DEFAULT_PREFS.rate,
+      autoRead: Boolean(p.autoRead),
+      distinctVoices: p.distinctVoices === undefined ? true : Boolean(p.distinctVoices),
+      speakerCue: p.speakerCue === undefined ? true : Boolean(p.speakerCue),
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+function writeStoredPrefs(prefs: StoredTtsPrefs): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    }
+  } catch {
+    /* private window */
+  }
+}
+
+/** Plays a soft two-tone Web Audio chime when switching speakers in a multi-member queue. */
+function playSpeakerTransitionChime(): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = new Ctor();
+    const now = ctx.currentTime;
+    const tones = [
+      { freq: 523.25, at: 0, dur: 0.07 },
+      { freq: 659.25, at: 0.06, dur: 0.09 },
+    ];
+    for (const tone of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(tone.freq, now + tone.at);
+      gain.gain.setValueAtTime(0.0001, now + tone.at);
+      gain.gain.exponentialRampToValueAtTime(0.045, now + tone.at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.at + tone.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + tone.at);
+      osc.stop(now + tone.at + tone.dur + 0.02);
+    }
+    setTimeout(() => void ctx.close().catch(() => undefined), 350);
+  } catch {
+    /* audio context blocked or unavailable */
+  }
+}
+
+/** Deterministic pitch nudge when browser speechSynthesis has only one voice for a language. */
+const BROWSER_PITCH_POOL = [1.0, 0.92, 1.08, 0.86, 1.14, 0.96] as const;
+
+export function pickBrowserVoice(
+  voices: readonly SpeechSynthesisVoice[],
+  lang: Lang,
+  speakerKey: string,
+  roster: readonly string[],
+  distinct: boolean,
+): { voice?: SpeechSynthesisVoice; pitch: number } {
+  if (voices.length === 0) {
+    return { pitch: assignSpeakerVoice(speakerKey, roster, BROWSER_PITCH_POOL, distinct, 1.0) };
+  }
+  const wantZh = lang === 'zh-TW';
+  const primary = voices.filter((v) => (wantZh ? /^zh[-_](tw|hant|hk)/i.test(v.lang) : /^en[-_](us|gb|au|ca)/i.test(v.lang)));
+  const secondary = primary.length > 0 ? primary : voices.filter((v) => (wantZh ? /^zh/i.test(v.lang) : /^en/i.test(v.lang)));
+  const pool = secondary.length > 0 ? secondary : voices;
+  const voice = assignSpeakerVoice(speakerKey, roster, pool, distinct, pool[0]);
+  // If only one matching voice exists, add a subtle pitch difference so members still sound distinct.
+  const pitch = pool.length <= 1 ? assignSpeakerVoice(speakerKey, roster, BROWSER_PITCH_POOL, distinct, 1.0) : 1.0;
+  return { voice, pitch };
+}
+
+export class TtsPlayer {
+  private prefs: StoredTtsPrefs = readStoredPrefs();
+  private state: TtsPlaybackState = 'idle';
+  private currentItem?: TtsQueueItem;
+  private chunkIndex = 0;
+  private queue: TtsQueueItem[] = [];
+  private history: TtsQueueItem[] = [];
+  private error?: string;
+  private lastSpeakerKey?: string;
+  private captureActive = false;
+
+  private runToken = 0;
+  private abort?: AbortController;
+  private audioEl?: HTMLAudioElement;
+  private activeObjectUrl?: string;
+  private prefetch = new Map<string, Promise<Blob>>();
+  private listeners = new Set<() => void>();
+  private snapshot: TtsPlayerSnapshot;
+  private keepAliveTimer?: ReturnType<typeof setInterval>;
+
+  constructor() {
+    this.snapshot = this.buildSnapshot();
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): TtsPlayerSnapshot => this.snapshot;
+
+  /** Syncs settings loaded from GET /api/tts or PUT /api/tts/settings. */
+  syncStatus(status: TtsStatus): void {
+    this.prefs = {
+      mode: status.mode,
+      depth: status.speechDepth,
+      rate: status.rate,
+      autoRead: status.autoRead,
+      distinctVoices: status.distinctVoices,
+      speakerCue: status.speakerCue,
+    };
+    writeStoredPrefs(this.prefs);
+    if (this.audioEl) this.audioEl.playbackRate = this.prefs.rate;
+    this.emit();
+  }
+
+  /** Updates capture state (voice input or meeting recording) and pauses active playback per `ttsPlaybackOnCapture`. */
+  setCaptureActive(active: boolean): void {
+    this.captureActive = active;
+    const isActive = this.state === 'playing' || this.state === 'loading';
+    if (ttsPlaybackOnCapture(isActive, active) === 'pause') {
+      this.pause();
+    }
+  }
+
+  isCaptureActive(): boolean {
+    return this.captureActive;
+  }
+
+  isSpeakingSource(sourceId: string): boolean {
+    return this.currentItem?.sourceId === sourceId && (this.state === 'playing' || this.state === 'loading' || this.state === 'paused');
+  }
+
+  /** Plays a single chat message (clicking again while active stops it unless `forceRestart` is set). */
+  playMessage(
+    msg: SpeakableMessage,
+    opts: {
+      conversationId?: string;
+      conversationTitle?: string;
+      lang: Lang;
+      roster?: readonly string[];
+      speakerName?: string;
+      leadLabel?: string;
+      depth?: TtsSpeechDepth;
+      forceRestart?: boolean;
+    },
+  ): void {
+    if (!opts.forceRestart && this.isSpeakingSource(msg.id)) {
+      this.stop();
+      return;
+    }
+    const depth = opts.depth ?? this.prefs.depth;
+    const utterances = extractMessageSpeech(msg, {
+      lang: opts.lang,
+      depth,
+      speakerName: opts.speakerName,
+      leadLabel: opts.leadLabel,
+    });
+    if (utterances.length === 0) return;
+    const roster = opts.roster ?? [];
+    const items: TtsQueueItem[] = utterances
+      .map((u) => {
+        const chunks = splitIntoSpeechChunks(u.text);
+        return {
+          id: `${u.id}:${Date.now()}`,
+          sourceId: msg.id,
+          conversationId: opts.conversationId,
+          conversationTitle: opts.conversationTitle,
+          messageId: msg.id,
+          speakerKey: u.speakerKey,
+          speakerName: u.speakerName,
+          provider: u.provider,
+          kind: u.kind,
+          text: u.text,
+          chunks,
+          lang: opts.lang,
+          roster,
+          sourceMessage: msg,
+        };
+      })
+      .filter((i) => i.chunks.length > 0);
+    if (items.length === 0) return;
+    this.startQueue(items);
+  }
+
+  /** Plays arbitrary text (Lead Ask answer, Project Ask answer, Side follow-up, Focus Digest, Oral Briefing, or Settings test). */
+  playText(opts: {
+    sourceId: string;
+    text: string;
+    speakerKey: string;
+    speakerName: string;
+    provider?: string;
+    lang: Lang;
+    kind?: TtsQueueItem['kind'];
+    conversationId?: string;
+    conversationTitle?: string;
+    messageId?: string;
+    roster?: readonly string[];
+    alreadySpokenProse?: boolean;
+  }): void {
+    if (this.isSpeakingSource(opts.sourceId)) {
+      this.stop();
+      return;
+    }
+    const spoken = opts.alreadySpokenProse ? opts.text.trim() : markdownToSpoken(opts.text, opts.lang);
+    const chunks = splitIntoSpeechChunks(spoken);
+    if (chunks.length === 0) return;
+    const item: TtsQueueItem = {
+      id: `${opts.sourceId}:${Date.now()}`,
+      sourceId: opts.sourceId,
+      conversationId: opts.conversationId,
+      conversationTitle: opts.conversationTitle,
+      messageId: opts.messageId,
+      speakerKey: opts.speakerKey,
+      speakerName: opts.speakerName,
+      provider: opts.provider,
+      kind: opts.kind ?? 'answer',
+      text: spoken,
+      chunks,
+      lang: opts.lang,
+      roster: opts.roster ?? [opts.speakerKey],
+    };
+    this.startQueue([item]);
+  }
+
+  /** Enqueues a finished agent message when hands-free auto-read is active (`ttsMayAutoPlay`). */
+  enqueueAutoRead(
+    msg: SpeakableMessage,
+    opts: {
+      conversationId?: string;
+      conversationTitle?: string;
+      lang: Lang;
+      roster?: readonly string[];
+      speakerName?: string;
+      leadLabel?: string;
+    },
+  ): boolean {
+    const utterances = extractMessageSpeech(msg, {
+      lang: opts.lang,
+      depth: this.prefs.depth,
+      speakerName: opts.speakerName,
+      leadLabel: opts.leadLabel,
+    });
+    const allowed = ttsMayAutoPlay({
+      autoRead: this.prefs.autoRead,
+      fromAgent: msg.author.kind === 'agent',
+      finished: msg.status === 'done' || msg.status === 'error',
+      notPassOnly: utterances.length > 0,
+      hasText: utterances.some((u) => u.text.trim().length > 0),
+      captureActive: this.captureActive,
+    });
+    if (!allowed) return false;
+    const items: TtsQueueItem[] = utterances
+      .map((u) => ({
+        id: `${u.id}:${Date.now()}`,
+        sourceId: msg.id,
+        conversationId: opts.conversationId,
+        conversationTitle: opts.conversationTitle,
+        messageId: msg.id,
+        speakerKey: u.speakerKey,
+        speakerName: u.speakerName,
+        provider: u.provider,
+        kind: u.kind,
+        text: u.text,
+        chunks: splitIntoSpeechChunks(u.text),
+        lang: opts.lang,
+        roster: opts.roster ?? [],
+        sourceMessage: msg,
+      }))
+      .filter((i) => i.chunks.length > 0);
+    if (items.length === 0) return false;
+    if (this.state === 'idle' || this.state === 'error') {
+      this.startQueue(items);
+    } else {
+      this.queue.push(...items);
+      this.emit();
+    }
+    return true;
+  }
+
+  /** Auto-reads a finished Lead Ask answer when hands-free auto-read is active. */
+  enqueueAutoReadText(opts: { sourceId: string; text: string; speakerKey: string; speakerName: string; lang: Lang }): boolean {
+    const spoken = markdownToSpoken(opts.text, opts.lang);
+    const allowed = ttsMayAutoPlay({
+      autoRead: this.prefs.autoRead,
+      fromAgent: true,
+      finished: true,
+      notPassOnly: spoken.length > 0,
+      hasText: spoken.length > 0,
+      captureActive: this.captureActive,
+    });
+    if (!allowed) return false;
+    const chunks = splitIntoSpeechChunks(spoken);
+    if (chunks.length === 0) return false;
+    const item: TtsQueueItem = {
+      id: `${opts.sourceId}:${Date.now()}`,
+      sourceId: opts.sourceId,
+      speakerKey: opts.speakerKey,
+      speakerName: opts.speakerName,
+      kind: 'answer',
+      text: spoken,
+      chunks,
+      lang: opts.lang,
+      roster: [opts.speakerKey],
+    };
+    if (this.state === 'idle' || this.state === 'error') this.startQueue([item]);
+    else {
+      this.queue.push(item);
+      this.emit();
+    }
+    return true;
+  }
+
+  private startQueue(items: TtsQueueItem[]): void {
+    this.teardownActive(true);
+    this.history = [];
+    this.queue = items.slice(1);
+    this.currentItem = items[0];
+    this.chunkIndex = 0;
+    this.error = undefined;
+    this.lastSpeakerKey = undefined;
+    this.playCurrentChunk();
+  }
+
+  togglePause(): void {
+    if (this.state === 'playing' || this.state === 'loading') this.pause();
+    else if (this.state === 'paused') this.resume();
+    else if (this.state === 'error' && this.currentItem) this.playCurrentChunk();
+  }
+
+  pause(): void {
+    if (this.state !== 'playing' && this.state !== 'loading') return;
+    if (this.prefs.mode === 'browser' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.pause();
+    }
+    if (this.audioEl) {
+      this.audioEl.pause();
+    }
+    if (this.state === 'loading') {
+      this.runToken++;
+      this.abort?.abort();
+    }
+    this.state = 'paused';
+    this.updateMediaSession('paused');
+    this.emit();
+  }
+
+  resume(): void {
+    if (this.state !== 'paused' || !this.currentItem) return;
+    if (this.prefs.mode === 'browser' && typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      this.state = 'playing';
+      this.updateMediaSession('playing');
+      this.emit();
+      return;
+    }
+    if (this.audioEl && this.audioEl.src) {
+      void this.audioEl.play().catch(() => this.playCurrentChunk());
+      this.state = 'playing';
+      this.updateMediaSession('playing');
+      this.emit();
+      return;
+    }
+    this.playCurrentChunk();
+  }
+
+  next(): void {
+    if (!this.currentItem) return;
+    if (this.queue.length === 0) {
+      this.stop();
+      return;
+    }
+    this.teardownActive(false);
+    this.history.push(this.currentItem);
+    this.currentItem = this.queue.shift();
+    this.chunkIndex = 0;
+    this.error = undefined;
+    this.playCurrentChunk();
+  }
+
+  prev(): void {
+    if (!this.currentItem) return;
+    if (this.chunkIndex > 0) {
+      this.teardownActive(false);
+      this.chunkIndex = 0;
+      this.error = undefined;
+      this.playCurrentChunk();
+      return;
+    }
+    const previous = this.history.pop();
+    if (!previous) return;
+    this.teardownActive(false);
+    this.queue.unshift(this.currentItem);
+    this.currentItem = previous;
+    this.chunkIndex = 0;
+    this.error = undefined;
+    this.playCurrentChunk();
+  }
+
+  stop(): void {
+    this.teardownActive(true);
+    this.currentItem = undefined;
+    this.queue = [];
+    this.history = [];
+    this.chunkIndex = 0;
+    this.error = undefined;
+    this.lastSpeakerKey = undefined;
+    this.state = 'idle';
+    this.updateMediaSession('none');
+    this.emit();
+  }
+
+  cycleRate(): number {
+    const idx = TTS_RATES.findIndex((r) => Math.abs(r - this.prefs.rate) < 0.05);
+    const next = TTS_RATES[(idx + 1) % TTS_RATES.length]!;
+    this.setRate(next);
+    return next;
+  }
+
+  setRate(rate: number): void {
+    const clamped = Math.max(0.5, Math.min(2, Math.round(rate * 100) / 100));
+    this.prefs = { ...this.prefs, rate: clamped };
+    writeStoredPrefs(this.prefs);
+    if (this.audioEl) this.audioEl.playbackRate = clamped;
+    this.emit();
+    void api.updateTts({ rate: clamped }).catch(() => undefined);
+  }
+
+  toggleDepth(): TtsSpeechDepth {
+    const next: TtsSpeechDepth = this.prefs.depth === 'focus' ? 'full' : 'focus';
+    this.prefs = { ...this.prefs, depth: next };
+    writeStoredPrefs(this.prefs);
+    void api.updateTts({ speechDepth: next }).catch(() => undefined);
+    // If currently reading a message, rebuild its spoken script at the new depth immediately.
+    const item = this.currentItem;
+    if (item?.sourceMessage) {
+      this.playMessage(item.sourceMessage, {
+        conversationId: item.conversationId,
+        conversationTitle: item.conversationTitle,
+        lang: item.lang,
+        roster: item.roster,
+        speakerName: item.speakerName,
+        depth: next,
+        forceRestart: true,
+      });
+      return next;
+    }
+    this.emit();
+    return next;
+  }
+
+  setAutoRead(autoRead: boolean): void {
+    this.prefs = { ...this.prefs, autoRead };
+    writeStoredPrefs(this.prefs);
+    this.emit();
+    void api.updateTts({ autoRead }).catch(() => undefined);
+  }
+
+  /** Clears active playback if its conversation was deleted. */
+  onConversationDeleted(convId: string): void {
+    if (this.currentItem?.conversationId === convId) {
+      this.stop();
+    } else if (this.queue.some((q) => q.conversationId === convId)) {
+      this.queue = this.queue.filter((q) => q.conversationId !== convId);
+      this.emit();
+    }
+  }
+
+  private playCurrentChunk(): void {
+    const item = this.currentItem;
+    if (!item) {
+      this.stop();
+      return;
+    }
+    const chunk = item.chunks[this.chunkIndex];
+    if (!chunk) {
+      this.advanceAfterItem();
+      return;
+    }
+
+    const token = ++this.runToken;
+    const speakerChanged = Boolean(this.lastSpeakerKey && this.lastSpeakerKey !== item.speakerKey);
+    const shouldPrefixSpeaker =
+      this.chunkIndex === 0 &&
+      item.kind !== 'digest' &&
+      item.kind !== 'briefing' &&
+      (speakerChanged || this.queue.length > 0 || this.history.length > 0);
+    if (this.chunkIndex === 0 && speakerChanged && this.prefs.speakerCue) {
+      playSpeakerTransitionChime();
+    }
+    this.lastSpeakerKey = item.speakerKey;
+
+    const spokenChunk = shouldPrefixSpeaker
+      ? item.lang === 'zh-TW'
+        ? `${item.speakerName} 說：${chunk}`
+        : `${item.speakerName} says: ${chunk}`
+      : chunk;
+
+    this.updateMediaSession('playing');
+
+    if (this.prefs.mode === 'browser') {
+      this.playBrowserChunk(item, spokenChunk, token);
+    } else {
+      void this.playServerChunk(item, spokenChunk, token);
+    }
+  }
+
+  private playBrowserChunk(item: TtsQueueItem, text: string, token: number): void {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      this.state = 'error';
+      this.error = item.lang === 'zh-TW' ? '這個瀏覽器不支援系統語音朗讀。' : 'This browser does not support built-in speech synthesis.';
+      this.emit();
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    const lang = detectTextLang(text, item.lang);
+    utter.lang = lang === 'zh-TW' ? 'zh-TW' : 'en-US';
+    utter.rate = this.prefs.rate;
+    const voices = window.speechSynthesis.getVoices();
+    const picked = pickBrowserVoice(voices, lang, item.speakerKey, item.roster, this.prefs.distinctVoices);
+    if (picked.voice) utter.voice = picked.voice;
+    utter.pitch = picked.pitch;
+
+    utter.onstart = () => {
+      if (this.runToken !== token) return;
+      this.state = 'playing';
+      this.error = undefined;
+      this.emit();
+    };
+    utter.onend = () => {
+      if (this.runToken !== token) return;
+      this.clearKeepAlive();
+      this.chunkIndex++;
+      this.playCurrentChunk();
+    };
+    utter.onerror = (ev) => {
+      if (this.runToken !== token) return;
+      this.clearKeepAlive();
+      if (ev.error === 'canceled' || ev.error === 'interrupted') return;
+      this.state = 'error';
+      this.error = ev.error || 'speech synthesis error';
+      this.emit();
+    };
+
+    this.state = 'playing';
+    this.error = undefined;
+    this.emit();
+    window.speechSynthesis.speak(utter);
+    // Chrome occasionally pauses speechSynthesis after ~15s on long utterances; gently nudge resume.
+    this.clearKeepAlive();
+    this.keepAliveTimer = setInterval(() => {
+      if (this.state === 'playing' && window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+        window.speechSynthesis.pause();
+        window.speechSynthesis.resume();
+      }
+    }, 12_000);
+  }
+
+  private async playServerChunk(item: TtsQueueItem, text: string, token: number): Promise<void> {
+    this.state = 'loading';
+    this.error = undefined;
+    this.emit();
+    this.abort?.abort();
+    const controller = new AbortController();
+    this.abort = controller;
+
+    const lang = detectTextLang(text, item.lang);
+    const fetchKey = `${item.id}:${this.chunkIndex}:${this.prefs.mode}:${this.prefs.rate}`;
+    const existing = this.prefetch.get(fetchKey);
+    this.prefetch.delete(fetchKey);
+
+    let blob: Blob;
+    try {
+      blob = await (existing ??
+        api.speakTts(
+          {
+            text,
+            speakerKey: item.speakerKey,
+            roster: [...item.roster],
+            rate: this.prefs.rate,
+            lang,
+          },
+          controller.signal,
+        ));
+    } catch (err) {
+      if (this.runToken !== token || controller.signal.aborted) return;
+      this.state = 'error';
+      this.error = err instanceof Error ? err.message : String(err);
+      this.emit();
+      return;
+    }
+    if (this.runToken !== token) return;
+
+    // Prefetch next chunk in parallel while this one plays for gapless listening.
+    const nextChunk = item.chunks[this.chunkIndex + 1];
+    if (nextChunk) {
+      const nextKey = `${item.id}:${this.chunkIndex + 1}:${this.prefs.mode}:${this.prefs.rate}`;
+      if (!this.prefetch.has(nextKey)) {
+        const nextPromise = api
+          .speakTts(
+            {
+              text: nextChunk,
+              speakerKey: item.speakerKey,
+              roster: [...item.roster],
+              rate: this.prefs.rate,
+              lang: detectTextLang(nextChunk, item.lang),
+            },
+            controller.signal,
+          )
+          .catch(() => {
+            this.prefetch.delete(nextKey);
+            throw new Error('prefetch failed');
+          });
+        nextPromise.catch(() => undefined);
+        this.prefetch.set(nextKey, nextPromise);
+      }
+    }
+
+    this.revokeObjectUrl();
+    const url = URL.createObjectURL(blob);
+    this.activeObjectUrl = url;
+    const audio = new Audio(url);
+    audio.playbackRate = this.prefs.rate;
+    this.audioEl = audio;
+
+    audio.onended = () => {
+      if (this.runToken !== token) return;
+      this.revokeObjectUrl();
+      this.audioEl = undefined;
+      this.chunkIndex++;
+      this.playCurrentChunk();
+    };
+    audio.onerror = () => {
+      if (this.runToken !== token) return;
+      this.revokeObjectUrl();
+      this.audioEl = undefined;
+      this.state = 'error';
+      this.error = item.lang === 'zh-TW' ? '音訊播放失敗。' : 'Audio playback failed.';
+      this.emit();
+    };
+
+    try {
+      await audio.play();
+      if (this.runToken !== token) return;
+      this.state = 'playing';
+      this.emit();
+    } catch (err) {
+      if (this.runToken !== token) return;
+      this.state = 'error';
+      this.error = err instanceof Error ? err.message : String(err);
+      this.emit();
+    }
+  }
+
+  private advanceAfterItem(): void {
+    if (this.currentItem) this.history.push(this.currentItem);
+    if (this.queue.length > 0) {
+      this.currentItem = this.queue.shift();
+      this.chunkIndex = 0;
+      this.playCurrentChunk();
+    } else {
+      this.stop();
+    }
+  }
+
+  private teardownActive(clearPrefetch: boolean): void {
+    this.runToken++;
+    this.clearKeepAlive();
+    this.abort?.abort();
+    this.abort = undefined;
+    if (clearPrefetch) this.prefetch.clear();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (this.audioEl) {
+      this.audioEl.pause();
+      this.audioEl.onended = null;
+      this.audioEl.onerror = null;
+      this.audioEl.src = '';
+      this.audioEl = undefined;
+    }
+    this.revokeObjectUrl();
+  }
+
+  private clearKeepAlive(): void {
+    if (this.keepAliveTimer) {
+      clearInterval(this.keepAliveTimer);
+      this.keepAliveTimer = undefined;
+    }
+  }
+
+  private revokeObjectUrl(): void {
+    if (this.activeObjectUrl) {
+      URL.revokeObjectURL(this.activeObjectUrl);
+      this.activeObjectUrl = undefined;
+    }
+  }
+
+  private updateMediaSession(playbackState: 'none' | 'paused' | 'playing'): void {
+    try {
+      if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+      const ms = navigator.mediaSession;
+      ms.playbackState = playbackState;
+      if (playbackState === 'none' || !this.currentItem) {
+        ms.metadata = null;
+        return;
+      }
+      if (typeof MediaMetadata !== 'undefined') {
+        ms.metadata = new MediaMetadata({
+          title: this.currentItem.speakerName,
+          artist: 'Harness Relay',
+          album: this.currentItem.conversationTitle || '',
+        });
+      }
+      ms.setActionHandler('play', () => this.resume());
+      ms.setActionHandler('pause', () => this.pause());
+      ms.setActionHandler('nexttrack', this.queue.length > 0 ? () => this.next() : null);
+      ms.setActionHandler('previoustrack', this.history.length > 0 || this.chunkIndex > 0 ? () => this.prev() : null);
+      ms.setActionHandler('stop', () => this.stop());
+    } catch {
+      /* unsupported browser */
+    }
+  }
+
+  private buildSnapshot(): TtsPlayerSnapshot {
+    const item = this.currentItem;
+    return {
+      state: this.state,
+      mode: this.prefs.mode,
+      depth: this.prefs.depth,
+      rate: this.prefs.rate,
+      autoRead: this.prefs.autoRead,
+      distinctVoices: this.prefs.distinctVoices,
+      speakerCue: this.prefs.speakerCue,
+      ...(item
+        ? {
+            current: {
+              id: item.id,
+              sourceId: item.sourceId,
+              conversationId: item.conversationId,
+              conversationTitle: item.conversationTitle,
+              messageId: item.messageId,
+              speakerKey: item.speakerKey,
+              speakerName: item.speakerName,
+              provider: item.provider,
+              kind: item.kind,
+              chunkIndex: Math.min(this.chunkIndex, Math.max(0, item.chunks.length - 1)),
+              chunkCount: item.chunks.length,
+              previewText: item.chunks[this.chunkIndex] ?? item.chunks[item.chunks.length - 1] ?? '',
+              hasSourceMessage: Boolean(item.sourceMessage),
+            },
+          }
+        : {}),
+      queueLength: this.queue.length,
+      historyLength: this.history.length,
+      ...(this.error ? { error: this.error } : {}),
+    };
+  }
+
+  private emit(): void {
+    this.snapshot = this.buildSnapshot();
+    for (const l of this.listeners) l();
+  }
+}
+
+export const ttsPlayer = new TtsPlayer();

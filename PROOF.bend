@@ -17,6 +17,7 @@ import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
 import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
+import ./bend/voice_output.bend as VoiceOut
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -9137,3 +9138,132 @@ def Laws.non_workspace_draft_may_attach_project_files(has_cwds, is_sub):
       {==}
     case False{}:
       {==}
+
+# --- Voice output (TTS, spoken layering, secret scrubbing & oral briefings) -
+
+def Laws.tts_secret_card_never_spoken(depth):
+  {==}
+
+def Laws.tts_non_secret_act_always_spoken(depth):
+  {==}
+
+def Laws.tts_know_always_spoken(depth):
+  {==}
+
+def Laws.tts_detail_hidden_in_focus():
+  {==}
+
+def Laws.tts_detail_spoken_in_full():
+  {==}
+
+def Laws.tts_cloud_never_sends_secrets(mode, ready, has_text, within_limit, from_card):
+  match mode ready has_text within_limit:
+    case VoiceOut.TtsBrowser{} _ _ _:
+      {==}
+    case VoiceOut.TtsLocal{} _ _ _:
+      {==}
+    case VoiceOut.TtsCloud{} False{} _ _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} False{} _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} False{}:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_cloud_never_sends_secret_card(mode, ready, has_text, within_limit, has_secret):
+  match mode ready has_text within_limit has_secret:
+    case VoiceOut.TtsBrowser{} _ _ _ _:
+      {==}
+    case VoiceOut.TtsLocal{} _ _ _ _:
+      {==}
+    case VoiceOut.TtsCloud{} False{} _ _ _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} False{} _ _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} True{} False{}:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_cloud_never_sends_outside_cloud_mode(ready, has_text, within_limit, has_secret, from_card):
+  {==}
+
+def Laws.tts_cloud_refuses_unready_or_over_limit(has_text, has_secret, from_card):
+  match has_text:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tts_install_refuses_provided(busy, supported):
+  {==}
+
+def Laws.tts_install_refuses_busy(supported):
+  {==}
+
+def Laws.tts_install_publish_requires_sha256(dl, ex, pr, nc):
+  match dl:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tts_install_publish_requires_not_cancelled(dl, sha, ex, pr):
+  match dl sha ex pr:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_autoplay_never_runs_when_off(fa, fin, np, ht, cap):
+  {==}
+
+def Laws.tts_autoplay_never_runs_during_capture(ar, fa, fin, np, ht):
+  match ar fa fin np ht:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_autoplay_never_reads_user_or_pass(ar, fin, ht, cap):
+  match ar fin:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.tts_capture_pauses_active_playback():
+  {==}
+
+def Laws.tts_briefing_empty_when_no_content(ready, scrubbed):
+  {==}
+
+def Laws.tts_briefing_never_calls_llm_unscrubbed(ready):
+  match ready:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tts_briefing_falls_back_without_model(scrubbed):
+  {==}
+

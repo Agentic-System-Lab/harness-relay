@@ -139,6 +139,7 @@ import { TemplateLibrary } from './TemplateLibrary';
 import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
 import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
+import { TtsCard } from './TtsSettings';
 import { memberStaysInOverview } from '../../shared/memberPause';
 import { CheckIcon, ChevronIcon, PauseIcon, PlayIcon } from './icons';
 import { LogoSpinner } from './Logo';
@@ -786,6 +787,7 @@ export function SettingsPage({
               </section>
 
               <VoiceCard refreshKey={backendsTick} active={category === 'advanced'} />
+              <TtsCard refreshKey={backendsTick} active={category === 'advanced'} />
 
               <SandboxSetupCard />
               <LimitsCard />

@@ -1,0 +1,472 @@
+import { useEffect, useState } from 'react';
+import { TTS_MODES, TTS_OPENAI_VOICES, TTS_RATES, TTS_SPEECH_DEPTHS, type TtsLocalModelId, type TtsStatus } from '../../shared/types';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+import { sectionId, settingsHref } from '../route';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot, useTtsStatus } from '../useTts';
+import { formatBytes } from '../util';
+import { SpeakerIcon, StopSquareIcon } from './icons';
+import { Loading } from './Loading';
+import { SectionTitle } from './SectionTitle';
+import '../tts.css';
+
+type TtsPill = 'ready' | 'installing' | 'needsModel' | 'needsConfig' | 'off';
+
+const PILL_CLASS: Record<TtsPill, string> = {
+  ready: 'ok',
+  installing: 'warn',
+  needsModel: 'warn',
+  needsConfig: 'warn',
+  off: '',
+};
+
+function ttsPill(status: TtsStatus): TtsPill {
+  if (status.mode === 'browser') return 'ready';
+  if (status.mode === 'cloud') return status.cloud.ready ? 'ready' : 'needsConfig';
+  if (status.local.job?.state === 'running') return 'installing';
+  if (status.local.ready) return 'ready';
+  if (status.local.engine.installed) return 'needsModel';
+  return 'off';
+}
+
+const TEST_SOURCE_ID = 'tts-settings-test';
+
+/** Settings → Advanced → Voice output: system voice, cloud /audio/speech, local Kokoro neural TTS, and spoken briefings. */
+export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number; active?: boolean }) {
+  const { t, lang } = useI18n();
+  const tt = t.tts;
+  const { status, setStatus, refresh, error } = useTtsStatus();
+  const snap = useTtsSnapshot();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [cloudModel, setCloudModel] = useState('');
+
+  useEffect(() => setCloudModel(status?.cloud.model ?? ''), [status?.cloud.model]);
+  useEffect(() => {
+    if (active) void refresh();
+  }, [active, refreshKey, refresh]);
+
+  const act = async (fn: () => Promise<TtsStatus>, ok?: string) => {
+    setBusy(true);
+    setNote('');
+    try {
+      setStatus(await fn());
+      if (ok) setNote(ok);
+    } catch (e) {
+      setNote((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!status) {
+    return (
+      <section className="card tts-card" id={sectionId('tts')}>
+        <SectionTitle section="tts">{tt.title}</SectionTitle>
+        {error ? <p className="muted small">{error}</p> : <Loading />}
+      </section>
+    );
+  }
+
+  const pill = ttsPill(status);
+  const job = status.local.job;
+  const installing = job?.state === 'running';
+  const chosenCloud = status.cloud.backends.find((b) => b.id === status.cloud.backend);
+  const testing = snap.current?.sourceId === TEST_SOURCE_ID && snap.state !== 'idle';
+  const anyLocalDownloaded = status.local.engine.installed || status.local.models.some((m) => m.downloaded);
+
+  const runTest = () => {
+    ttsPlayer.playText({
+      sourceId: TEST_SOURCE_ID,
+      text: tt.testSample,
+      speakerKey: '__test__',
+      speakerName: tt.title,
+      lang,
+      alreadySpokenProse: true,
+    });
+  };
+
+  return (
+    <section className="card tts-card" id={sectionId('tts')}>
+      <header className="provider-head">
+        <SectionTitle section="tts">{tt.title}</SectionTitle>
+        <span className={`pill ${PILL_CLASS[pill]}`}>{tt.pill[pill]}</span>
+      </header>
+      <p className="muted small">{tt.hint}</p>
+
+      {/* Engine Mode */}
+      <div className="voice-row">
+        <span className="voice-label">{tt.modeLabel}</span>
+        <div className="voice-value">
+          <div className="segmented" role="radiogroup" aria-label={tt.modeLabel}>
+            {TTS_MODES.map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={status.mode === m}
+                className={status.mode === m ? 'on' : ''}
+                disabled={busy}
+                onClick={() => status.mode !== m && void act(() => api.updateTts({ mode: m }), tt.saved)}
+              >
+                {tt.modes[m]}
+              </button>
+            ))}
+          </div>
+          <p className="muted small" style={{ marginTop: 6 }}>
+            {tt.modeHints[status.mode]}
+          </p>
+        </div>
+      </div>
+
+      {/* Cloud config */}
+      {status.mode === 'cloud' && (
+        <>
+          <div className="voice-row">
+            <span className="voice-label">{tt.cloudBackend}</span>
+            <div className="voice-value">
+              <div className="voice-cloud-row">
+                <select
+                  aria-label={tt.cloudBackend}
+                  value={status.cloud.backend}
+                  disabled={busy}
+                  onChange={(e) => void act(() => api.updateTts({ cloudBackend: e.target.value }), tt.saved)}
+                >
+                  {status.cloud.backends.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                      {b.kind === 'openai' && !b.configured ? ` (${t.voice.cloudNotConfigured})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <a className="ghost small-button" href={settingsHref('backends')}>
+                  {t.voice.cloudOpenBackends}
+                </a>
+              </div>
+              {status.cloud.problem && (
+                <p className="small" style={{ color: 'var(--warn)', marginTop: 6 }}>
+                  {status.cloud.problem}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="voice-row">
+            <span className="voice-label">{tt.cloudModel}</span>
+            <div className="voice-value">
+              <div className="voice-cloud-row">
+                <input
+                  type="text"
+                  aria-label={tt.cloudModel}
+                  value={cloudModel}
+                  placeholder={tt.cloudModelPlaceholder}
+                  disabled={busy}
+                  onChange={(e) => setCloudModel(e.target.value)}
+                  onBlur={() => {
+                    const clean = cloudModel.trim();
+                    if (clean !== status.cloud.model) void act(() => api.updateTts({ cloudModel: clean }), tt.saved);
+                  }}
+                />
+              </div>
+              {chosenCloud && chosenCloud.models.length > 0 && (
+                <div className="tts-rate-row" style={{ marginTop: 6 }}>
+                  {chosenCloud.models.slice(0, 6).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`ghost small-button${status.cloud.model === m ? ' on' : ''}`}
+                      disabled={busy}
+                      onClick={() => {
+                        setCloudModel(m);
+                        void act(() => api.updateTts({ cloudModel: m }), tt.saved);
+                      }}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="voice-row">
+            <span className="voice-label">{tt.cloudVoice}</span>
+            <div className="voice-value">
+              <select
+                aria-label={tt.cloudVoice}
+                value={status.cloud.voice}
+                disabled={busy}
+                onChange={(e) => void act(() => api.updateTts({ cloudVoice: e.target.value }), tt.saved)}
+              >
+                {TTS_OPENAI_VOICES.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+              {status.cloud.label && (
+                <p className="muted small" style={{ marginTop: 6 }}>
+                  {tt.cloudPrivacyNote(status.cloud.label)}
+                </p>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Local neural TTS config (Phase 3: sherpa-onnx + Kokoro v1.1) */}
+      {status.mode === 'local' && (
+        <>
+          {status.local.provided && <p className="muted small">{tt.localProvided}</p>}
+          <div className="voice-row">
+            <span className="voice-label">{tt.localEngine}</span>
+            <div className="voice-value">
+              {status.local.engine.installed ? (
+                <p className="small">
+                  {status.local.engine.path} {status.local.engine.version && <span className="muted">({status.local.engine.version})</span>}
+                </p>
+              ) : status.local.engine.supported ? (
+                <p className="muted small">{tt.localEngineMissing(formatBytes(status.local.engine.downloadSize ?? 0))}</p>
+              ) : (
+                <p className="muted small">{tt.localUnsupported}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="voice-row">
+            <span className="voice-label">{tt.localModels}</span>
+            <div className="voice-value">
+              <ul className="voice-models">
+                {status.local.models.map((m) => {
+                  const [name, desc] = tt.localModelInfo[m.id];
+                  const selected = status.local.model === m.id;
+                  const canAct = !status.local.provided && !installing && !busy;
+                  const needBytes =
+                    (m.downloaded ? 0 : m.size) + (!status.local.engine.installed ? (status.local.engine.downloadSize ?? 0) : 0);
+                  return (
+                    <li key={m.id} className={`voice-model${selected ? ' selected' : ''}`}>
+                      <div className="voice-model-copy">
+                        <div className="voice-model-head">
+                          <strong>{name}</strong>
+                          <span className="muted small">{formatBytes(m.size)}</span>
+                          {m.recommended && <span className="pill">{t.voice.recommended}</span>}
+                          {selected && m.downloaded && status.local.engine.installed && <span className="pill ok">{t.voice.inUse}</span>}
+                          {!selected && m.downloaded && <span className="pill">{t.voice.downloaded}</span>}
+                        </div>
+                        <p className="muted small">{desc}</p>
+                      </div>
+                      {!status.local.provided && (
+                        <div className="voice-model-actions">
+                          {m.downloaded && status.local.engine.installed ? (
+                            <>
+                              {!selected && (
+                                <button
+                                  type="button"
+                                  className="ghost small-button"
+                                  disabled={!canAct}
+                                  onClick={() => void act(() => api.updateTts({ localModel: m.id as TtsLocalModelId }), tt.saved)}
+                                >
+                                  {t.voice.use}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                disabled={!canAct}
+                                onClick={() => {
+                                  if (!confirm(tt.localConfirmDelete(name))) return;
+                                  void act(() => api.deleteTtsModel(m.id as TtsLocalModelId));
+                                }}
+                              >
+                                {tt.localDelete}
+                              </button>
+                            </>
+                          ) : status.local.engine.supported || status.local.engine.installed ? (
+                            <button
+                              type="button"
+                              className="primary small-button"
+                              disabled={!canAct}
+                              onClick={() => void act(() => api.installTts(m.id as TtsLocalModelId))}
+                            >
+                              {needBytes > 0 ? tt.localInstallSize(formatBytes(needBytes)) : tt.localInstall}
+                            </button>
+                          ) : null}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {job && (
+                <div className="voice-job" style={{ marginTop: 10 }}>
+                  <div className="voice-job-head">
+                    <span className="small">
+                      {job.step === 'model' ? tt.localSteps.model(tt.localModelInfo[job.model][0]) : tt.localSteps[job.step]}
+                      {job.total && job.received !== undefined ? ` (${Math.min(100, Math.round((job.received / job.total) * 100))}%)` : ''}
+                    </span>
+                    {installing && (
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={busy}
+                        onClick={() => void act(() => api.cancelTtsInstall())}
+                      >
+                        {tt.localCancel}
+                      </button>
+                    )}
+                  </div>
+                  {job.error && (
+                    <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                      {job.error}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {!status.local.provided && anyLocalDownloaded && !installing && (
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!confirm(tt.localConfirmUninstall)) return;
+                      void act(() => api.uninstallTts(), tt.localRemoved);
+                    }}
+                  >
+                    {tt.localUninstall}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Speech depth */}
+      <div className="voice-row">
+        <span className="voice-label">{tt.depthLabel}</span>
+        <div className="voice-value">
+          <div className="segmented" role="radiogroup" aria-label={tt.depthLabel}>
+            {TTS_SPEECH_DEPTHS.map((d) => (
+              <button
+                key={d}
+                type="button"
+                role="radio"
+                aria-checked={status.speechDepth === d}
+                className={status.speechDepth === d ? 'on' : ''}
+                disabled={busy}
+                onClick={() => status.speechDepth !== d && void act(() => api.updateTts({ speechDepth: d }), tt.saved)}
+              >
+                {tt.depths[d]}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Default speed */}
+      <div className="voice-row">
+        <span className="voice-label">{tt.rateLabel}</span>
+        <div className="voice-value">
+          <div className="tts-rate-row" role="radiogroup" aria-label={tt.rateLabel}>
+            {TTS_RATES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                role="radio"
+                aria-checked={Math.abs(status.rate - r) < 0.05}
+                className={`ghost small-button${Math.abs(status.rate - r) < 0.05 ? ' on' : ''}`}
+                disabled={busy}
+                onClick={() => void act(() => api.updateTts({ rate: r }), tt.saved)}
+              >
+                {tt.strip.rate(r)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Checkboxes: Auto-read, distinct voices, speaker cue */}
+      <div className="voice-row">
+        <span className="voice-label">{tt.autoReadLabel}</span>
+        <div className="voice-value">
+          <label className="tts-check">
+            <input
+              type="checkbox"
+              checked={status.autoRead}
+              disabled={busy}
+              onChange={(e) => void act(() => api.updateTts({ autoRead: e.target.checked }), tt.saved)}
+            />
+            <span>{tt.autoReadCheck}</span>
+          </label>
+        </div>
+      </div>
+
+      <div className="voice-row">
+        <span className="voice-label">{tt.distinctVoicesLabel}</span>
+        <div className="voice-value">
+          <label className="tts-check">
+            <input
+              type="checkbox"
+              checked={status.distinctVoices}
+              disabled={busy}
+              onChange={(e) => void act(() => api.updateTts({ distinctVoices: e.target.checked }), tt.saved)}
+            />
+            <span>{tt.distinctVoicesCheck}</span>
+          </label>
+        </div>
+      </div>
+
+      <div className="voice-row">
+        <span className="voice-label">{tt.speakerCueLabel}</span>
+        <div className="voice-value">
+          <label className="tts-check">
+            <input
+              type="checkbox"
+              checked={status.speakerCue}
+              disabled={busy}
+              onChange={(e) => void act(() => api.updateTts({ speakerCue: e.target.checked }), tt.saved)}
+            />
+            <span>{tt.speakerCueCheck}</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Phase 3: Spoken briefing model */}
+      <div className="voice-row">
+        <span className="voice-label">{tt.briefingLabel}</span>
+        <div className="voice-value">
+          <select
+            aria-label={tt.briefingLabel}
+            value={status.briefing.model}
+            disabled={busy}
+            onChange={(e) => void act(() => api.updateTts({ briefingModel: e.target.value }), tt.saved)}
+          >
+            <option value="">{tt.briefingAuto}</option>
+            <option value="none">{tt.briefingDigestOnly}</option>
+            {status.briefing.available.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <p className="muted small" style={{ marginTop: 6 }}>
+            {status.briefing.resolvedLabel ? tt.briefingResolved(status.briefing.resolvedLabel) : tt.briefingNoModel} {tt.briefingHint}
+          </p>
+        </div>
+      </div>
+
+      {/* Test playback */}
+      <div className="tts-test-row">
+        <button type="button" className="ghost small-button focus-digest-listen-btn" disabled={!status.ready} onClick={runTest}>
+          {testing ? <StopSquareIcon size={14} /> : <SpeakerIcon size={15} />}
+          <span>{testing ? tt.testStop : tt.testButton}</span>
+        </button>
+        {note && <span className="muted small">{note}</span>}
+      </div>
+    </section>
+  );
+}

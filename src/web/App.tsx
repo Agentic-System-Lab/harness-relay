@@ -21,7 +21,10 @@ import { autoTeam, startingPermission } from './autoTeam';
 import { lastAutoConfirm } from './autoConfirm';
 import { GlobalMeetingStrip } from './components/GlobalMeetingStrip';
 import { GlobalBriefStrip } from './components/GlobalBriefStrip';
+import { TtsPlaybackStrip } from './components/TtsPlaybackStrip';
 import { meetingManager } from './meetingManager';
+import { ttsPlayer } from './ttsPlayer';
+import { replyElementId, revealMessage } from './review';
 import { Home } from './components/Home';
 import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
@@ -530,6 +533,10 @@ function RelayApp() {
   useEffect(() => {
     refreshConversations();
     void refreshProviderInfo();
+    void api
+      .tts()
+      .then((s) => ttsPlayer.syncStatus(s))
+      .catch(() => undefined);
   }, [refreshConversations, refreshProviderInfo]);
 
   // What you have already seen of each conversation, to mark replies that arrived while you were elsewhere.
@@ -924,6 +931,7 @@ function RelayApp() {
           onChanged={refreshConversations}
           onDeleted={(id) => {
             void meetingManager.onConversationDeleted(id);
+            ttsPlayer.onConversationDeleted(id);
             refreshConversations();
             if (route.page === 'chat' && route.id === id) navigate({ page: 'home' });
           }}
@@ -948,6 +956,18 @@ function RelayApp() {
             synthesizing={inbox.briefSynthesizing}
             onOpen={openBriefFromStrip}
             onDismiss={dismissBriefStrip}
+          />
+          <TtsPlaybackStrip
+            currentChatId={route.page === 'chat' ? route.id : undefined}
+            existingChatIds={existingChatIds}
+            onGoToMessage={(convId, messageId) => {
+              if (route.page !== 'chat' || route.id !== convId) {
+                navigate({ page: 'chat', id: convId });
+                if (messageId) setTimeout(() => revealMessage(replyElementId(messageId)), 250);
+              } else if (messageId) {
+                revealMessage(replyElementId(messageId));
+              }
+            }}
           />
           <main className="main">
             <SeasonalBackdrop intensity={route.page === 'home' ? 'hero' : 'subtle'} />

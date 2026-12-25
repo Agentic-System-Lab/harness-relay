@@ -1,0 +1,159 @@
+import Base
+
+# Formal model of Harness Relay's voice output (TTS), spoken layering, secret scrubbing,
+# local neural TTS install lifecycle, audio mutual exclusion, and oral round briefings.
+# Mirrors:
+#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackActionOnCapture`, `ttsInstallMayPublish`, `ttsBriefingAllowed`)
+#   - `src/server/tts.ts` (`TtsService`)
+#   - `src/web/ttsPlayer.ts` (`TtsPlayer`)
+
+# --- 1. Engine modes & speech depth -----------------------------------------
+
+type TtsMode is Data:
+  TtsBrowser{}
+  TtsCloud{}
+  TtsLocal{}
+
+type SpeechDepth is Data:
+  DepthFocus{}
+  DepthFull{}
+
+type SpokenLayer is Data:
+  LayerAct{}
+  LayerSecretAct{}
+  LayerKnow{}
+  LayerDetail{}
+
+# --- 2. Spoken segment layering ---------------------------------------------
+
+# Mirrors Focus Reading (`act` / `know` / `detail`) for spoken output, with one strict security rule:
+# a secret-input card (`LayerSecretAct`) NEVER has its secret values spoken in any depth.
+# Non-secret `act` cards and `know` segments are spoken in both `focus` and `full` depths.
+# `detail` segments (thinking, tool calls, routine approvals, to-do lists) are spoken only in `full` depth.
+def tts_segment_spoken(layer: SpokenLayer, depth: SpeechDepth) -> Bool:
+  match layer depth:
+    case LayerSecretAct{} _:
+      False{}
+    case LayerAct{} _:
+      True{}
+    case LayerKnow{} _:
+      True{}
+    case LayerDetail{} DepthFocus{}:
+      False{}
+    case LayerDetail{} DepthFull{}:
+      True{}
+
+# --- 3. Cloud TTS secret & configuration gate -------------------------------
+
+# Cloud TTS (`/audio/speech`) may send text ONLY when:
+#   - engine mode is `TtsCloud`
+#   - selected backend & model are configured and ready (`backend_ready`)
+#   - text is non-empty (`has_text`) and within `TTS_MAX_CHARS` (`within_limit`)
+#   - text does NOT contain unmasked secrets (`has_secret == False`)
+#   - text does NOT originate from a secret card (`from_secret_card == False`)
+def tts_cloud_may_send(
+  mode: TtsMode,
+  backend_ready: Bool,
+  has_text: Bool,
+  within_limit: Bool,
+  has_secret: Bool,
+  from_secret_card: Bool
+) -> Bool:
+  match mode backend_ready has_text within_limit has_secret from_secret_card:
+    case TtsCloud{} True{} True{} True{} False{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+# --- 4. Local neural TTS install & publish lifecycle ------------------------
+
+type TtsInstallOutcome is Data:
+  TtsInstallAllow{}
+  TtsInstallRefuseProvided{}
+  TtsInstallRefuseBusy{}
+  TtsInstallRefuseUnsupported{}
+
+# Local sherpa-onnx Kokoro TTS install refuses bundled offline installations (`provided`),
+# concurrent running jobs (`busy`), and unsupported platforms (`not supported`).
+def tts_install_gate(provided: Bool, busy: Bool, supported: Bool) -> TtsInstallOutcome:
+  match provided busy supported:
+    case True{} _ _:
+      TtsInstallRefuseProvided{}
+    case False{} True{} _:
+      TtsInstallRefuseBusy{}
+    case False{} False{} False{}:
+      TtsInstallRefuseUnsupported{}
+    case False{} False{} True{}:
+      TtsInstallAllow{}
+
+# Atomic publish for local TTS binary/model archive: requires download, exact byte count &
+# pinned SHA-256 verification, clean extraction, binary probe, and non-cancellation.
+def tts_install_may_publish(
+  download_ok: Bool,
+  sha256_ok: Bool,
+  extract_ok: Bool,
+  probe_ok: Bool,
+  not_cancelled: Bool
+) -> Bool:
+  match download_ok sha256_ok extract_ok probe_ok not_cancelled:
+    case True{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# --- 5. Auto-read gate & audio capture mutual exclusion ---------------------
+
+# Hands-free auto-read only enqueues a message when:
+#   - auto-read is enabled (`auto_read`)
+#   - the message is authored by an agent (`from_agent`)
+#   - the turn is finished (`finished`), not `[PASS]`-only (`not_pass_only`), and has spoken text (`has_text`)
+#   - neither voice input nor meeting recording is actively capturing audio (`capture_active == False`)
+def tts_may_autoplay(
+  auto_read: Bool,
+  from_agent: Bool,
+  finished: Bool,
+  not_pass_only: Bool,
+  has_text: Bool,
+  capture_active: Bool
+) -> Bool:
+  match auto_read from_agent finished not_pass_only has_text capture_active:
+    case True{} True{} True{} True{} True{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+type PlaybackOnCapture is Data:
+  PlaybackPause{}
+  PlaybackNoop{}
+
+# Starting voice input or meeting recording ALWAYS pauses active TTS playback to prevent acoustic echo.
+def tts_playback_on_capture(tts_active: Bool, capture_starting: Bool) -> PlaybackOnCapture:
+  match tts_active capture_starting:
+    case True{} True{}:
+      PlaybackPause{}
+    case _ _:
+      PlaybackNoop{}
+
+# --- 6. Spoken oral briefing gate (Phase 3) ---------------------------------
+
+type BriefingOutcome is Data:
+  BriefingLlm{}
+  BriefingDigestFallback{}
+  BriefingEmpty{}
+
+# Oral round briefing:
+#   - returns `BriefingEmpty` when the round has no speakable content
+#   - falls back to rule-based `BriefingDigestFallback` when no LLM model is configured OR secrets were not scrubbed
+#   - calls an LLM model ONLY when content is non-empty, model is ready, and secret blocks are scrubbed
+def tts_briefing_route(
+  has_content: Bool,
+  model_ready: Bool,
+  secrets_scrubbed: Bool
+) -> BriefingOutcome:
+  match has_content model_ready secrets_scrubbed:
+    case False{} _ _:
+      BriefingEmpty{}
+    case True{} True{} True{}:
+      BriefingLlm{}
+    case True{} _ _:
+      BriefingDigestFallback{}

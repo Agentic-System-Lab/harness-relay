@@ -11,15 +11,17 @@ import {
 } from '../../shared/types';
 import { api } from '../api';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { clip, plainLine } from '../plainText';
 import { hashFor } from '../route';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from '../sideFollowUp';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { providerColor } from '../util';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
-import { ArrowUpRightIcon, CopyIcon } from './icons';
+import { ArrowUpRightIcon, CopyIcon, SpeakerIcon, StopSquareIcon } from './icons';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
@@ -72,7 +74,8 @@ export function ProjectAskPanel({
   onResize,
   onClose,
 }: Props) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
   const k = t.taskGroup.askProject;
   const s = t.sideFollowUp;
   const panelRef = useRef<HTMLElement>(null);
@@ -483,7 +486,34 @@ export function ProjectAskPanel({
                   {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (
                     <div className="side-follow-up-msg-foot">
                       {m.text && (
-                        <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                        <>
+                          <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                          {(() => {
+                            const sourceId = `project-ask:${askId}:${m.id}`;
+                            const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
+                            return (
+                              <button
+                                type="button"
+                                className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                                title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                                aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                                aria-pressed={speaking}
+                                onClick={() =>
+                                  ttsPlayer.playText({
+                                    sourceId,
+                                    text: m.text,
+                                    speakerKey: '__lead__',
+                                    speakerName: leadName,
+                                    provider: leadProvider,
+                                    lang,
+                                  })
+                                }
+                              >
+                                {speaking ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
+                              </button>
+                            );
+                          })()}
+                        </>
                       )}
                       {hasSideFollowUpMeta(m.meta) && <span className="msg-meta">{formatSideFollowUpMeta(m.meta, t.message)}</span>}
                     </div>

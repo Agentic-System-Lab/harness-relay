@@ -20,7 +20,7 @@
 ```text
 LAWS.bend                  涵蓋 Harness Relay 各子系統的 Bend 2 形式化不變量定律
 PROOF.bend                 對應 LAWS.bend 每一條定律的機械證明（不含 @unsafe 與 ?TODO）
-bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp、cost_optimization）
+bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp、cost_optimization、voice_output）
 scripts/bend-check.ts      執行 `bend PROOF.bend`（ALL PROOFS CHECK）並將每個 `bend/*.bend` 模組編譯為 `.mjs`
 src/
   shared/types.ts          伺服器與前端共用的型別（以及 PROVIDERS、effortsFor…）
@@ -73,6 +73,7 @@ src/
   shared/followUp.ts       追問可以接哪些回覆：最近一輪的，絕不接複製到新主題裡的回覆（伺服器與 UI）
   shared/sideFollowUp.ts   私下側邊追問（整則回覆或選取文字）：唯讀／拒絕核准限制、啟動條件、主對話隔離、分享頁範圍篩選與討論串比對（伺服器與 UI）
   shared/meeting.ts        會議筆記的純函式：時間（MM:SS）、說話者標籤、逐字稿的行與區段、讀取匯入的逐字稿、提醒文字、摘要的標題、範本與選填其他整理需求（伺服器與 UI）
+  shared/speechScript.ts   語音輸出的口語腳本與安全關卡純函式：重點閱讀三層分級（`act`/`know`/`detail`）、Markdown 轉口語（程式碼、表格、數學公式、網址、檔案路徑）、機密過濾、語句分段、成員聲線分派與本輪重點／語音簡報整理（於 bend/voice_output.bend 證明）
   server/
     index.ts               組裝元件、靜態檔案、啟動與關閉
     web.ts                 提供建置好的介面：帶雜湊的檔案永久快取，index.html 每次都檢查；介面放在哪裡（RELAY_WEB_DIR）
@@ -233,6 +234,7 @@ src/
     presets.ts             內建團隊範本（兩種語言）
     validate.ts            agent、設定、排程與模型來源的輸入驗證
     voice.ts               語音輸入：安裝 whisper.cpp 引擎與模型（固定版本、檢查 SHA-256）、引擎程序、語音轉文字
+    tts.ts                 語音輸出（TtsService）：設定持久化、透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫雲端 OpenAI 相容 `/audio/speech`、可選本機 `sherpa-onnx-offline-tts` + Kokoro v1.1（固定版本、SHA-256 驗證、暫存 WAV 即時清除）、有界 LRU 音訊快取，以及以 `llmComplete()` 產生並可退回規則摘要的第三階段口語簡報
     meetings.ts            會議筆記（MeetingService）：伺服器上一次只錄一場，分頁不見時暫停，每個音訊串流依序交給 VoiceService 轉錄，存進 SQLite、經 SSE 送出；綁定所屬對話的 meeting_transcript 工具
     diarization.ts         會議筆記可選的本機多人語者區分（sherpa-onnx，模型固定版本並檢查 checksum，需要時才下載），一場會議各段之間的說話者只在記憶體裡對應
     cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（僅對需要的配方以 `--allow-scripts` 明確允許其安裝腳本，其餘一律停用腳本，並清除繼承的 `npm_config_*` 腳本與 prefix 覆寫；Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
@@ -304,6 +306,9 @@ src/
     voice.ts               語音輸入的純邏輯：WAV 編碼、靜音判斷、把辨識結果插入游標處、安裝進度
     recorder.ts            在瀏覽器錄音，解碼成 16 kHz 單聲道
     useVoice.ts            語音輸入狀態的 hook（安裝時輪詢）
+    ttsPlayer.ts           語音輸出單例播放控制器（`useSyncExternalStore`）：Web Speech API（`speechSynthesis` 含保活）、雲端／本機 `/api/tts/speak` 預抓串流、換人提示音、Media Session API、自動朗讀佇列與錄音互斥
+    useTts.ts              語音輸出狀態與播放 hook（`useTtsSnapshot`、`useTtsStatus`）
+    tts.css                全域與對話框朗讀列、朗讀中回覆標示、本輪重點聽取列與語音輸出設定卡片的樣式
     clis.ts                從卡片安裝 CLI：卡片要顯示什麼（安裝、為何不能、安裝中、Harness Relay 裝的與移除）、安裝前檢查的狀態、已結束的安裝
     useCliInstalls.ts      CLI 安裝狀態的 hook（安裝時輪詢；有安裝結束時通知頁面）
     sandboxSetup.ts        頁面上的沙箱元件安裝：新對話要不要詢問（每個瀏覽器一次）、安裝會做什麼、要自己執行什麼
@@ -353,7 +358,7 @@ src/
                            MessageItem（含 plan 卡片）、ChangesCard、Composer、Markdown、
                            SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、
                            MemberDots、MemberAvatar（成員原畫風卡通角色、可點擊角色名稱 `MemberIdentity` 與帶微動畫的 `MemberProfileModal` 對話框）、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
-                           VoiceSettings（設定 → 進階 → 語音輸入）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → 工具裡的常用 App 與工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
+                           VoiceSettings（設定 → 進階 → 語音輸入）、TtsSettings（設定 → 進階 → 語音輸出）、TtsPlaybackStrip（跨對話與對話框內嵌的朗讀列）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → 工具裡的常用 App 與工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
                            LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
                            JobsSettings（工具庫 → 背景工作）、JobCard（背景工作在啟動它的回覆裡的卡片）、
                            StepsCard（agent 要使用者在 Harness Relay 之外做的步驟，在對話中勾選並回覆）、
@@ -1012,6 +1017,14 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `DELETE /api/voice` | 刪除下載的模型與引擎（Homebrew 安裝的會保留） |
 | `POST /api/voice/prepare` | 先啟動本機引擎，準備語音轉文字（雲端模式為空操作；開始錄音時、會議筆記等著開始或繼續時送出）；`{ diarization?: boolean }`：`true` 時若多人語者分離已開啟，也一併暖機（距上次暖機 10 分鐘內不再重跑） |
 | `POST /api/voice/transcribe` | `{ audio }`（base64 的 16 kHz 單聲道 16-bit WAV，最長 120 秒）→ `{ text }`（尚未設定語音輸入時 409；上游辨識失敗時 503） |
+| `GET /api/tts` | → `TtsStatus`：引擎模式（`browser` / `cloud` / `local`）、播放偏好（`rate`、`depth`、`autoRead`、`distinctVoices`、`speakerCue`、`briefingModel`）、雲端 OpenAI 相容連線、本機 `sherpa-onnx` + Kokoro v1.1 引擎與模型狀態、安裝工作與口語簡報可用性 |
+| `PUT /api/tts/settings` | `{ mode?, rate?, depth?, autoRead?, distinctVoices?, speakerCue?, cloudBackend?, cloudModel?, cloudVoice?, localModel?, briefingModel? }` → `TtsStatus` |
+| `POST /api/tts/install` | `{ model? }` → `TtsStatus`：在背景下載並以 SHA-256 驗證固定版本的 `sherpa-onnx` v2.0.3 與 Kokoro v1.1 模型（已有安裝執行中或設了 `RELAY_VOICE_PROVIDED` 時回 409） |
+| `DELETE /api/tts/install` | 取消進行中的本機語音輸出安裝 |
+| `DELETE /api/tts/models/:model` | 刪除已下載的 Kokoro 模型 |
+| `DELETE /api/tts` | 刪除已下載的本機語音輸出引擎與模型 |
+| `POST /api/tts/speak` | `{ text, speakerKey?, roster?, rate?, lang? }` → `audio/mpeg`（雲端）或 `audio/wav`（本機），附 `Cache-Control: no-store`；雲端模式下拒絕疑似含機密的文字 |
+| `POST /api/conversations/:id/briefing` | `{ lang? }` → `TtsBriefingResult`（`script`、`source`: `'llm'` \| `'digest'`、`cached`）：以 `llmComplete()` 產生口語簡報，無法使用時退回規則摘要 |
 | `GET /api/meetings/active` | → `{ active: ActiveMeetingSummary \| null }`：伺服器目前進行中或暫停中的會議摘要 |
 | `GET /api/conversations/:id/meeting` | → `{ meeting: MeetingView \| null }`：對話的會議狀態、背景資訊、速記與逐字稿段落 |
 | `POST /api/conversations/:id/meeting` | `{ title?, context?, notes? }` → `{ meeting }`：確保對話已建立會議紀錄 |
@@ -1678,6 +1691,7 @@ E2E_BROWSERS=chromium,firefox,webkit npm run test:e2e   # 先執行 npx playwrig
 - `e2e/specs/folders.spec.ts` — 編輯模式下，自動拒絕時對話沒有的資料夾各 CLI 都碰不到（開源 agent 的寫入由 Harness Relay 自己的沙箱拒絕，Copilot 的由它自己的沙箱不詢問就拒絕），而使用者允許後 Claude Code、Codex 與 Antigravity 能寫到那裡；多個工作目錄：在輸入框中加入與移除資料夾、各 CLI 在每個資料夾寫檔且變更卡片依資料夾列出、diff 每個檔案一個收合的區塊（可一次全部展開與收合）（Windows 上的 Grok 只從簡報得知它們）、檔案瀏覽器的資料夾、平行模式中每個資料夾的 worktree 一起套用，以及設定中的預設工作目錄。在 Linux 上測試選擇資料夾視窗（假的 zenity）：在視窗中選的資料夾加進輸入框、對話在這些資料夾中開始、視窗開在最後一個資料夾裡並允許多選，以及在沒有 UTF-8 locale 的伺服器上用中文時，視窗標題是中文並帶 `LC_CTYPE=C.UTF-8`，按取消則不加入任何資料夾。
 - `e2e/specs/turns.spec.ts` — 輸入框上方那一行在「還在處理」與待決定提醒時同高（滑鼠與觸控）、輸入框上方的每一行一直延伸到輸入框、從一行的上緣到輸入框字在正中間（接下來由誰回答、還在處理）、選的回覆或「改問全隊」不會留到以其他方式開始的執行（重試）、輸入框的文字在旁邊按鈕的垂直中線上（空白、輸入後、團隊工作時）、向使用者提問並取得回答、略過問題、接力交棒、只有被 @ 的成員回答、送出前寫出追問由誰回答（線索的作者，之後是單獨回答的成員、回覆的追問圖示開啟側邊面板、保留草稿的 **改問全隊**）、之後的回合 PASS、各 CLI 的回答被停止、它的錯誤（結束程式與協定之內的錯誤）與重試、下一回合接續自己的 session、CLI 遺失 session 的成員帶著到目前為止的對話重新開始、回答途中送出的訊息交給下一位成員；團隊進度列：失敗的成員在回合結束後仍附**重試**留著，以及在頁面自己的時鐘上工作超過十秒後，告訴使用者可以先去做別的那行字。
 - `e2e/specs/side-follow-up.spec.ts` — 針對整則回覆與選取文字的側邊私下追問：右側面板（`.chat.previewing`）、檔案附件與語音輸入按鈕、同則回覆多筆追問分頁切換與**在回覆中顯示**、與隊友提示詞隔離、帶入目標回覆自身的思考與工具步驟（`<target_reply_steps>` 與 `.side-follow-up-steps-note`）、透過隔離的側邊 `/media` 端點內嵌顯示原生生成圖片並播放 WAV 音訊與 WebM 影片、重新載入後保留、變色追問次數膠囊（`.follow-up-has-history`）與 `<mark class="side-follow-up-mark">` 底色標記、無 JS 分享頁 `:target` 側邊抽屜（含 `upTo` 範圍過濾、內嵌側邊生成圖片、音訊／影片佔位提示與置中 SVG 關閉圖示）、320px／390px／768px／1280px 無水平捲動，以及 Pixel 7 繁體中文 ≥ 44px 觸控目標。
+- `e2e/specs/voice-output.spec.ts` — 語音輸出（階段 1–3 與問首席成員）：每則回覆的「朗讀」按鈕與 Markdown／程式碼／表格口語改寫、全域朗讀列（切換倍速、重點／全文深度切換、暫停／繼續、關閉）、對話 `⋯` 選單的「自動朗讀新回覆」、本輪重點的**聽重點**與第三階段**語音簡報**（`POST /api/conversations/:id/briefing`）、`LeadAskDialog` 內嵌朗讀列與關閉視窗後無縫接手的全域朗讀列，以及設定 → 進階 → 語音輸出的引擎切換、持久保存、設定搜尋與 320px／390px／768px／1280px 版面檢查。
 - `e2e/specs/scroll.spec.ts` — 捲動對話：往上捲之後，訊息框上方中間的箭頭（與它置中對齊、蓋在訊息上、沒有東西蓋住它）用點擊（訊息框保有焦點與文字，或維持沒有焦點）、Enter（焦點接著移到訊息框）把對話帶回最後，減少動態效果時立刻到達，回到最後就消失；慢慢串流的長回覆進行中，往上捲的讀者停在原處並看到箭頭，按下去就回到最後並跟著回覆的其餘部分；箭頭在等待區的訊息上方，@ 成員清單打開時隱藏。
 - `e2e/specs/history.spec.ts` — 編輯、重試與從指定回覆建立子分支；從側欄或回覆開獨立議題，驗證各自的截止點。
 - `e2e/specs/team.spec.ts` — 在團隊設定中請首席 agent 加入成員，儲存後新成員回答；首席 agent 的回答無法解讀時改用範本；拒絕為新問題提議的團隊，由目前的團隊回答；新增成員卡和旁邊的成員一樣高（清單是有名稱、可以捲動的群組，下面還有時底部有陰影），自己一列時列出所有 CLI，一張卡變高只撐高自己那一列。

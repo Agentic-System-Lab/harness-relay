@@ -1367,6 +1367,19 @@ sequenceDiagram
 - **語言**：`follow`（跟隨介面語言）、`auto`、`zh` 或 `en`。中文會附上一段繁體中文的 prompt，引導 Whisper 輸出繁體字；僅英語模型（Distil-Whisper）一律以 `en` 辨識且不附中文 prompt。辨識結果會整理過：去掉 `[BLANK_AUDIO]` 之類的標記，中日韓文字之間不留空白。瀏覽器不會送出太短、或從未高過背景噪音的錄音，因為 Whisper 會替靜音編出文字。
 - **設定**：模式（`local` / `cloud`）、本機模型、語言、引擎路徑，以及雲端連線／模型／API 格式以 JSON 存在 `app_settings` 的 `voice` key。
 
+## 語音輸出
+
+可選的文字轉語音與口語簡報（`src/shared/speechScript.ts`、`src/server/tts.ts`、`src/web/ttsPlayer.ts`、`src/web/components/TtsPlaybackStrip.tsx`、`src/web/components/TtsSettings.tsx`），於 **設定 → 進階 → 語音輸出** 進行設定。
+
+- **口語腳本與重點閱讀三層過濾（`src/shared/speechScript.ts`）**：絕不把原始 Markdown、程式碼符號或機密直接送給語音合成。`extractMessageSpeech()` 依 `speechDepth` 分級（`focus` 先念行動卡片、重點與摘要；`full` 念完整正文，仍略過思考過程、工具原始輸出、密鑰卡片與原始程式碼／HTML／Mermaid 區塊）。`markdownToSpoken()` 將程式碼區塊、表格、LaTeX 公式、網址與長檔案路徑改寫為自然的繁中／英文口語摘要，合成前再以 `scrubSecretsForSpeech()` 過濾疑似機密。
+- **三種語音合成引擎**：
+  1. **系統語音（`mode: 'browser'`，預設）**：使用瀏覽器內建 Web Speech API（`window.speechSynthesis`），零下載、附 Chrome 長句保活與依成員固定的聲線／音高區分（`distinctVoices`）。
+  2. **雲端模型（`mode: 'cloud'`）**：沿用 **設定 → 成員 → 模型連線** 的 OpenAI 相容供應商（`POST /api/tts/speak` → 上游 `/audio/speech`）。API key 僅留在伺服器端，透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫，疑似含機密文字一律回 `400` 拒絕，音訊以 `Cache-Control: no-store` 回傳，並依成員自動分配不同聲線（`alloy`、`coral`、`echo`、`fable`、`nova`、`onyx`、`sage`、`shimmer`）。
+  3. **本機神經語音（`mode: 'local'`）**：按需下載固定版本的 `sherpa-onnx-offline-tts` v2.0.3 與 Kokoro v1.1 中英雙語模型（103 種聲線；`kokoro-int8-v1.1` 147 MB 或 `kokoro-v1.1` 365 MB），下載時核對固定大小與 SHA-256，支援背景安裝／取消／移除並尊重 `RELAY_VOICE_PROVIDED`，每次合成產生的暫存 `relay-tts-*` WAV 檔於回傳後立即刪除。
+- **口語簡報（`POST /api/conversations/:id/briefing`）**：本輪重點卡片提供 **聽重點**（規則式本輪重點）與 **語音簡報**（已設定模型連線時由 `llmComplete()` 產生 30–60 秒口語播報並依輪次快取；未設定或改選規則摘要時自動退回規則式重點）。
+- **問首席成員與跨畫面接續播放**：`LeadAskDialog`（快速問首席成員）、`ProjectAskPanel`、`SideFollowUpPanel`、`MessageItem` 與 `ReviewCard` 均提供單鍵朗讀／停止；`LeadAskDialog` 內嵌 `TtsPlaybackStrip` 讓使用者在對話框內即可暫停／調整倍速／停止，關閉對話框後聲音會由頂端全域朗讀列無縫接續。開始語音輸入（`recorder.ts`）或會議錄音（`meetingManager.ts`）時會自動暫停進行中的朗讀（`setCaptureActive(true)`）。
+- **形式化驗證（`bend/voice_output.bend`）**：於 `LAWS.bend` 與 `PROOF.bend` 證明 19 條不變量定律，涵蓋三層分段過濾（絕不朗讀思考過程、工具輸出或密鑰卡片）、雲端語音的主機／機密／金鑰閘門、本機安裝生命週期閘門（`RELAY_VOICE_PROVIDED`、checksum 與大小）、自動朗讀閘門、錄音互斥與口語簡報退回規則。
+
 ## 會議筆記
 
 附屬於對話的即時會議逐字稿（`src/server/meetings.ts`、`src/web/meetingCapture.ts`、`src/web/meetingManager.ts`、`src/web/components/MeetingPanel.tsx`），與 **設定 → 進階 → 語音輸入** 共用目前的語音辨識引擎。

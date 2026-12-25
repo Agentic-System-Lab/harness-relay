@@ -281,11 +281,15 @@ import {
   validateMailAccount,
   validateCalendarAccount,
   validateVoiceUpdate,
+  validTtsModel,
+  validateTtsSpeak,
+  validateTtsUpdate,
   validSkillPath,
   validSkillRequests,
 } from './validate';
 import { buildMeetingSummaryPrompt, meetingSummaryInstructions, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
+import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
 import { eventFromPayload, eventRefusal, nextRun, validTimeZone, watchOf, type EventFrom } from '../shared/schedule';
@@ -312,6 +316,8 @@ export interface AppDeps {
   providers: ProviderService;
   /** Voice input; created on demand when not given (it does nothing until used). */
   voice?: VoiceService;
+  /** Voice output (TTS) & spoken briefings; created on demand when not given. */
+  tts?: TtsService;
   /** Managed System 1 decision model daemon (`ollaya`); created on demand when not given. */
   decisionManager?: DecisionModelManager;
   /** Local Ollama one-click installer/uninstaller and quick-connect model manager; created on demand when not given. */
@@ -512,6 +518,7 @@ export function createApp({
   orchestrator,
   providers,
   voice = new VoiceService(settings),
+  tts = new TtsService(settings),
   decisionManager = new DecisionModelManager(),
   ollama = new OllamaManager(DATA_DIR),
   probeCustomAcp = probeCustomAcpHarness,
@@ -2222,6 +2229,44 @@ export function createApp({
     const b = await body<{ audio?: unknown }>(c);
     if (typeof b.audio !== 'string' || b.audio.length > VOICE_MAX_BASE64) throw new HttpError(400, t().voiceBadAudio);
     return c.json({ text: await voice.transcribe(Buffer.from(b.audio, 'base64')) });
+  });
+
+  // --- Voice output (TTS) & spoken oral briefings -----------------------------------
+
+  app.get('/api/tts', (c) => c.json(tts.status()));
+
+  app.put('/api/tts/settings', async (c) => c.json(tts.update(validateTtsUpdate(await body<unknown>(c)))));
+
+  app.post('/api/tts/install', async (c) => {
+    const b = await body<{ model?: unknown }>(c).catch(() => ({}) as { model?: unknown });
+    return c.json(tts.install(b.model === undefined ? tts.status().local.model : validTtsModel(b.model)));
+  });
+
+  app.delete('/api/tts/install', (c) => c.json(tts.cancel()));
+
+  app.delete('/api/tts/models/:model', (c) => c.json(tts.deleteModel(validTtsModel(c.req.param('model')))));
+
+  app.delete('/api/tts', (c) => c.json(tts.uninstall()));
+
+  app.post('/api/tts/speak', async (c) => {
+    const input = validateTtsSpeak(await body<unknown>(c));
+    const result = await tts.speak(input, c.req.raw.signal);
+    return new Response(new Uint8Array(result.audio), {
+      status: 200,
+      headers: {
+        'Content-Type': result.contentType,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-TTS-Cache': result.cached ? 'hit' : 'miss',
+      },
+    });
+  });
+
+  app.post('/api/conversations/:id/briefing', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const b = await body<{ lang?: unknown }>(c).catch(() => ({}) as { lang?: unknown });
+    const lang = b?.lang === 'zh-TW' || b?.lang === 'en' ? b.lang : currentLang();
+    return c.json(await tts.briefing(conv.id, conv.messages, lang, c.req.raw.signal));
   });
 
   // --- Meeting notes -------------------------------------------------------------

@@ -55,6 +55,14 @@ import {
   VOICE_CLOUD_APIS,
   VOICE_LANGUAGES,
   VOICE_MODES,
+  TTS_LOCAL_MODELS,
+  TTS_MAX_CHARS,
+  TTS_MODES,
+  TTS_SPEECH_DEPTHS,
+  type TtsEngineMode,
+  type TtsLocalModelId,
+  type TtsSettingsUpdate,
+  type TtsSpeechDepth,
   agentLimitValid,
   cwdSettings,
   cliSubModelId,
@@ -525,6 +533,93 @@ export function validateVoiceUpdate(input: unknown): VoiceSettingsUpdate {
     out.diarization = u.diarization;
   }
   return out;
+}
+
+export function validTtsModel(value: unknown): TtsLocalModelId {
+  if (typeof value !== 'string' || !(TTS_LOCAL_MODELS as readonly string[]).includes(value)) bad(t().invalidField('model'));
+  return value as TtsLocalModelId;
+}
+
+/** A voice output (TTS) settings update. */
+export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
+  const u = (input ?? {}) as Record<string, unknown>;
+  const out: TtsSettingsUpdate = {};
+  if (u.mode !== undefined) {
+    if (!TTS_MODES.includes(u.mode as TtsEngineMode)) bad(t().invalidField('mode'));
+    out.mode = u.mode as TtsEngineMode;
+  }
+  if (u.speechDepth !== undefined) {
+    if (!TTS_SPEECH_DEPTHS.includes(u.speechDepth as TtsSpeechDepth)) bad(t().invalidField('speechDepth'));
+    out.speechDepth = u.speechDepth as TtsSpeechDepth;
+  }
+  if (u.autoRead !== undefined) {
+    if (typeof u.autoRead !== 'boolean') bad(t().invalidField('autoRead'));
+    out.autoRead = u.autoRead;
+  }
+  if (u.rate !== undefined) {
+    if (typeof u.rate !== 'number' || !Number.isFinite(u.rate) || u.rate < 0.5 || u.rate > 2) bad(t().invalidField('rate'));
+    out.rate = Math.round(u.rate * 100) / 100;
+  }
+  if (u.distinctVoices !== undefined) {
+    if (typeof u.distinctVoices !== 'boolean') bad(t().invalidField('distinctVoices'));
+    out.distinctVoices = u.distinctVoices;
+  }
+  if (u.speakerCue !== undefined) {
+    if (typeof u.speakerCue !== 'boolean') bad(t().invalidField('speakerCue'));
+    out.speakerCue = u.speakerCue;
+  }
+  const cloudBackend = optionalString(u.cloudBackend, 'cloudBackend', 128);
+  if (cloudBackend !== undefined) out.cloudBackend = cloudBackend.trim();
+  const cloudModel = optionalString(u.cloudModel, 'cloudModel', 128);
+  if (cloudModel !== undefined) out.cloudModel = cloudModel.trim();
+  const cloudVoice = optionalString(u.cloudVoice, 'cloudVoice', 64);
+  if (cloudVoice !== undefined) out.cloudVoice = cloudVoice.trim();
+  if (u.localModel !== undefined) out.localModel = validTtsModel(u.localModel);
+  const localBin = optionalString(u.localBin, 'localBin', 4096);
+  if (localBin !== undefined) out.localBin = localBin.trim();
+  const briefingModel = optionalString(u.briefingModel, 'briefingModel', 192);
+  if (briefingModel !== undefined) out.briefingModel = briefingModel.trim();
+  return out;
+}
+
+export function validateTtsSpeak(input: unknown): {
+  text: string;
+  speakerKey?: string;
+  roster?: string[];
+  rate?: number;
+  lang?: 'zh-TW' | 'en';
+} {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (typeof b.text !== 'string') bad(t().invalidField('text'));
+  const text = b.text.trim();
+  if (!text) bad(t().ttsTextEmpty);
+  if (text.length > TTS_MAX_CHARS) bad(t().ttsTextTooLong(TTS_MAX_CHARS));
+  const speakerKey = optionalString(b.speakerKey, 'speakerKey', 128)?.trim();
+  let roster: string[] | undefined;
+  if (b.roster !== undefined) {
+    if (!Array.isArray(b.roster) || b.roster.length > 32) bad(t().invalidField('roster'));
+    roster = b.roster.map((v) => {
+      if (typeof v !== 'string' || v.length > 128) bad(t().invalidField('roster'));
+      return v;
+    });
+  }
+  let rate: number | undefined;
+  if (b.rate !== undefined) {
+    if (typeof b.rate !== 'number' || !Number.isFinite(b.rate) || b.rate < 0.5 || b.rate > 2) bad(t().invalidField('rate'));
+    rate = Math.round(b.rate * 100) / 100;
+  }
+  let lang: 'zh-TW' | 'en' | undefined;
+  if (b.lang !== undefined) {
+    if (b.lang !== 'zh-TW' && b.lang !== 'en') bad(t().invalidField('lang'));
+    lang = b.lang;
+  }
+  return {
+    text,
+    ...(speakerKey ? { speakerKey } : {}),
+    ...(roster ? { roster } : {}),
+    ...(rate !== undefined ? { rate } : {}),
+    ...(lang ? { lang } : {}),
+  };
 }
 
 /**

@@ -3,6 +3,7 @@
 import type { ActiveMeetingSummary, MeetingSummaryRequest, MeetingView } from '../shared/types';
 import { api } from './api';
 import { MeetingCaptureSession, type CaptureWarning } from './meetingCapture';
+import { ttsPlayer } from './ttsPlayer';
 
 export interface MeetingClientSnapshot {
   /** Currently recording or paused meeting across the server (drives GlobalMeetingStrip & sidebar dot). */
@@ -132,6 +133,7 @@ class MeetingManager {
         this.session = null;
         this.convId = null;
         this.activeOpts = null;
+        ttsPlayer.setCaptureActive(false);
         this.set({ hasVideoFrame: false, levels: { me: 0, them: 0 } });
         if (endedConv)
           void api
@@ -141,7 +143,15 @@ class MeetingManager {
         else void this.refreshActive();
       },
     });
-    const { audioMode, hasScreen } = await capture.start();
+    ttsPlayer.setCaptureActive(true);
+    let started: Awaited<ReturnType<typeof capture.start>>;
+    try {
+      started = await capture.start();
+    } catch (err) {
+      ttsPlayer.setCaptureActive(false);
+      throw err;
+    }
+    const { audioMode, hasScreen } = started;
     try {
       const { meeting } = await api.startMeeting(convId, {
         audioMode,
@@ -155,6 +165,7 @@ class MeetingManager {
       this.syncFromMeeting(meeting);
       return meeting;
     } catch (err) {
+      ttsPlayer.setCaptureActive(false);
       await capture.stop({ flush: false }).catch(() => undefined);
       throw err;
     }
@@ -207,6 +218,7 @@ class MeetingManager {
     this.session = null;
     this.convId = null;
     this.activeOpts = null;
+    ttsPlayer.setCaptureActive(false);
     this.set({ hasVideoFrame: false, levels: { me: 0, them: 0 } });
     if (!s) return undefined;
     return s.stop(options);

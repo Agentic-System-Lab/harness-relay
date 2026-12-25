@@ -270,6 +270,7 @@
           </li>
           <li><a href="#interrupted">When the work is interrupted</a></li>
           <li><a href="#voice-input">Voice input</a></li>
+          <li><a href="#voice-output">Voice output</a></li>
           <li>
             <details>
               <summary>Browse the files</summary>
@@ -612,6 +613,18 @@
           <p>
             Click the microphone button in the message box to dictate a message directly into the chat instead of typing. Speech is transcribed with the same engine used by <a href="../meetings/">meeting notes</a> — either locally on your computer with <code>whisper.cpp</code> or through a cloud speech model from <b>Model connections</b>. See <a href="../tools/#voice-setup">Voice input and speech models</a> on the Tools page to install or switch speech models.
           </p>
+        </section>
+
+        <section id="voice-output" aria-labelledby="voice-output-title">
+          <h2 id="voice-output-title">Voice output</h2>
+          <p>
+            Listen to team replies, round summaries, and <b>Ask lead</b> answers instead of reading every line. Click the speaker icon on any reply, review card, side follow-up, Project Ask answer, or <b>Ask lead</b> answer to hear it aloud; Markdown code blocks, tables, math formulas, paths and URLs are automatically rewritten into spoken prose, and thinking traces, raw tool outputs and secret cards are never read aloud.
+          </p>
+          <ul>
+            <li><b>Playback strip:</b> While audio plays, a compact strip at the top (and inline inside <b>Ask lead</b>, continuing seamlessly after you close the dialog) lets you pause/resume, skip queued items, adjust speed (<code>0.8×</code>–<code>2×</code>), switch between <b>Key points</b> and <b>Full reply</b>, or jump straight to the speaking message. Starting voice input or a meeting recording pauses playback automatically.</li>
+            <li><b>Round digest &amp; Spoken briefing:</b> In Focus reading, click <b>Listen</b> on the round digest to hear what needs you and each member's key point, or click <b>Spoken briefing</b> for a 30–60 second spoken broadcast of the round.</li>
+            <li><b>Hands-free auto-read &amp; engines:</b> Turn on <b>Auto-read new replies</b> from the chat's <b>⋯</b> menu or configure <b>Settings → Advanced → Voice output</b> to choose between <b>System voice</b> (built-in, zero setup), <b>Cloud model</b> (OpenAI-compatible providers from <b>Model connections</b>, keys kept on the server), or <b>Local neural voice</b> (on-demand <code>sherpa-onnx</code> + Kokoro v1.1 Chinese &amp; English offline voices).</li>
+          </ul>
         </section>
 
         <section id="files" aria-labelledby="files-title">
