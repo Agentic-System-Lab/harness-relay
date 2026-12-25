@@ -251,8 +251,12 @@ export const en: Messages = {
     askLead: 'Ask lead',
     askLeadTitle: 'Ask the lead member',
     askLeadIntro:
-      'Ask how to use Harness Relay or check progress across your chats, automations, and projects. Read-only: never edits files or wakes tasks.',
+      'Ask how to use Harness Relay or check progress across your chats, automations, and projects. Read-only: runs in the background without editing files or waking tasks.',
+    askLeadSubtitle: 'Runs in the background and notifies you when answered',
     askLeadReadOnly: 'Read-only',
+    askLeadStatusRunning: 'Answering…',
+    askLeadStatusUnread: 'New reply',
+    askLeadStatusError: 'Couldn’t answer',
     askLeadPlaceholder: 'Ask the lead member…',
     askLeadFollowUpPlaceholder: 'Ask a follow-up (e.g. details of a project, chat, or automation)…',
     askLeadSend: 'Ask',
@@ -3447,9 +3451,13 @@ export const en: Messages = {
       adjustments: () => 'The lead member suggested task adjustments',
       brief: () => 'Goal & brief are ready to review and save',
       briefError: () => 'Couldn’t summarize the goal & brief',
+      workspaceAsk: (agent) => (agent ? `${agent} answered your quick question` : 'The lead member answered your quick question'),
+      workspaceAskError: (agent) =>
+        agent ? `${agent} couldn’t finish answering your quick question` : 'The lead member couldn’t finish answering your quick question',
       auth: (agent) =>
         agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
     },
+    workspaceAskTitle: 'Ask the lead member',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },

@@ -1404,11 +1404,12 @@ Click **Search** under **New chat** to open the **Search conversations** dialog.
 
 ### Ask the lead member
 
-When your sidebar holds many conversations, automations, and projects — or you want a quick answer about how any feature in Harness Relay works — click **Ask lead** beside **Search** under **New chat** (or the sparkle icon next to the notification bell when the sidebar is collapsed).
+When your sidebar holds many conversations, automations, and projects — or you want a quick answer about how any feature in Harness Relay works — click **Ask lead** beside **Search** under **New chat** (or the sparkle icon next to the notification bell when the sidebar is collapsed) to open the right-hand **Ask the lead member** side panel (using the same follow-up layout and resizable divider on desktop, and full screen on narrow screens):
 
-- **Text or voice input:** Type a question, click one of the starter prompts, or tap the microphone button to speak your question using your configured local or cloud voice input.
+- **Background execution & notifications:** Questions run in the background on the server — you can close the panel, switch chats or projects, or reload without interrupting the lead member. While the lead is working, the **Ask lead** button shows a spinner; once answered, it lights up with a new-reply dot and notifies you through the Notification Inbox, system notifications, sound, and push notifications (clicking the notification opens the panel directly).
+- **Starter prompts, text, or voice input:** Pick one of the starter prompts in the panel, type a question, or tap the microphone button to speak using your configured local or cloud voice input.
 - **Strictly read-only:** The lead member summarizes progress across your chats, automations, projects, and notifications, or explains how Harness Relay features work, without editing files, changing settings, or waking any idle conversation or task.
-- **One-click routing:** Below each answer, the lead member lists up to five verified destinations (a specific conversation, automation, project board or section, Settings card/row, Notification Inbox, or Guided tour). Click any card to jump straight there for full details; your Q&A session stays available if you reopen **Ask lead** until you click **Clear**.
+- **One-click routing:** Below each answer, the lead member lists up to five verified destinations (a specific conversation, automation, project board or section, Settings card/row, Notification Inbox, or Guided tour). Click any card to jump straight there while keeping your persisted Q&A history available until you click **Clear**.
 
 ## 5. Tips for writing roles
 

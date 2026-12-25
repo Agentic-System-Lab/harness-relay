@@ -62,8 +62,7 @@ import type {
   ProjectAskStartResponse,
   ProjectAskThread,
   ProjectBriefSynthesis,
-  WorkspaceAskHistoryEntry,
-  WorkspaceAskReply,
+  WorkspaceAskThread,
   ProjectStart,
   TaskReview,
   Conversation,
@@ -739,8 +738,22 @@ export const api = {
     request<ProjectAskThread>('GET', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`, undefined, signal),
   stopProjectAsk: (id: string, askId: string) =>
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
-  askWorkspace: (question: string, history?: WorkspaceAskHistoryEntry[], signal?: AbortSignal) =>
-    request<WorkspaceAskReply>('POST', '/api/workspace/ask', { question, ...(history?.length ? { history } : {}) }, signal),
+  workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
+  /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
+  workspaceAskEvents: async (signal: AbortSignal): Promise<Response> => {
+    const res = await fetch('/api/workspace/ask/events', {
+      headers: headers(false, readKey()),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
+    }
+    return res;
+  },
+  askWorkspace: (question: string) => request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question }),
+  stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
+  clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
       handled: true,

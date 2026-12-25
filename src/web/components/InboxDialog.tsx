@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxItem, InboxSummary, Suggestion } from '../../shared/types';
 import { api } from '../api';
-import { OPEN_ADJUSTMENTS, OPEN_BRIEF } from '../alerts';
+import { OPEN_ADJUSTMENTS, OPEN_BRIEF, OPEN_LEAD_ASK } from '../alerts';
 import { useT } from '../i18n';
 import { inboxHref, inboxLine, inboxTone, markedRead, readPayloadFor } from '../inbox';
 import { hashFor } from '../route';
@@ -43,7 +43,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
 
   // Loaded as it opens, and again when the summary changes (a notification or a suggestion came, or some
   // were read or cleared in another browser).
-  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}:${summary.projectBriefs?.map((b) => b.id).join(',') ?? ''}`;
+  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}:${summary.projectBriefs?.map((b) => b.id).join(',') ?? ''}:${summary.workspaceAsks?.map((w) => w.id).join(',') ?? ''}`;
   useEffect(() => {
     let live = true;
     api
@@ -134,13 +134,16 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     }
   };
 
-  // The link opens the chat or project; what arrived there is seen then.
-  const open = (item: InboxItem) => {
+  // The link opens the chat, project, or Ask Lead side panel; what arrived there is seen then.
+  const open = (item: InboxItem, e: MouseEvent<HTMLAnchorElement>) => {
     void api
       .readNotifications(readPayloadFor(item))
       .catch(() => undefined)
       .finally(onChanged);
-    if (item.groupId && location.hash === inboxHref(item)) {
+    if (item.kind === 'workspaceAsk' || item.kind === 'workspaceAskError') {
+      e.preventDefault();
+      window.dispatchEvent(new Event(OPEN_LEAD_ASK));
+    } else if (item.groupId && location.hash === inboxHref(item)) {
       window.dispatchEvent(new CustomEvent(OPEN_ADJUSTMENTS, { detail: item.groupId }));
     } else if ((item.kind === 'brief' || item.kind === 'briefError') && item.conversationId && location.hash === inboxHref(item)) {
       window.dispatchEvent(new CustomEvent(OPEN_BRIEF, { detail: item.conversationId }));
@@ -205,11 +208,13 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
             <ul className="inbox-list">
               {items.map((i) => (
                 <li key={i.id}>
-                  <a className={`inbox-item ${i.read ? '' : 'unread'}`} href={inboxHref(i)} onClick={() => open(i)}>
+                  <a className={`inbox-item ${i.read ? '' : 'unread'}`} href={inboxHref(i)} onClick={(e) => open(i, e)}>
                     <span className={`inbox-tone ${inboxTone(i.kind)}`} aria-hidden />
                     <span className="inbox-main">
                       <span className="inbox-top">
-                        <span className="inbox-title">{i.title}</span>
+                        <span className="inbox-title">
+                          {i.title || (i.kind === 'workspaceAsk' || i.kind === 'workspaceAskError' ? t.sidebar.askLeadTitle : '')}
+                        </span>
                         <time
                           className="inbox-time"
                           dateTime={new Date(i.createdAt).toISOString()}

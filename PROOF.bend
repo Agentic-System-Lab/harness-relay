@@ -9137,3 +9137,56 @@ def Laws.non_workspace_draft_may_attach_project_files(has_cwds, is_sub):
       {==}
     case False{}:
       {==}
+
+def Laws.workspace_ask_refuses_while_streaming(lead_paused, closing):
+  {==}
+
+def Laws.workspace_ask_refuses_when_lead_paused(is_streaming, closing):
+  match is_streaming:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_ask_refuses_when_closing(is_streaming, lead_paused):
+  match is_streaming lead_paused:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.workspace_ask_allows_when_ready():
+  {==}
+
+def Laws.workspace_ask_stale_run_never_commits(not_closing, msg_streaming):
+  {==}
+
+def Laws.workspace_ask_stopped_message_never_commits(is_current, not_closing):
+  match is_current not_closing:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.workspace_ask_active_streaming_commits():
+  {==}
+
+def Laws.workspace_ask_button_running_dominates(unread, err):
+  {==}
+
+def Laws.workspace_ask_button_unread_when_idle_with_reply():
+  {==}
+
+def Laws.workspace_ask_button_error_when_idle_with_error(unread):
+  match unread:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_ask_button_idle_when_clean():
+  {==}

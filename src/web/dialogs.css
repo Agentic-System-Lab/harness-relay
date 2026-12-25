@@ -261,58 +261,103 @@
   gap: 12px;
 }
 
-/* Global Ask the Lead Member dialog: intro + scrollable Q&A/routes over pinned text+voice composer. */
-.modal-scrim > .modal.relay-dialog.lead-ask-dialog {
-  width: min(600px, 100%);
-  max-height: min(680px, 86dvh);
+/* Global Ask-the-Lead right-hand side panel (reuses SideFollowUpPanel layout & composer). */
+.lead-ask-panel {
+  container-type: inline-size;
 }
 
-.lead-ask-dialog .relay-dialog-body {
-  overflow: clip;
-  padding-top: 10px;
-  gap: 10px;
+.lead-ask-panel .side-follow-up-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 
-.lead-ask-intro-row {
+.lead-ask-panel .side-follow-up-identity {
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.lead-ask-panel .side-follow-up-avatar-btn {
+  margin-top: 1px;
+}
+
+.lead-ask-panel .side-follow-up-titles {
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lead-ask-panel .side-followup-identity {
+  white-space: nowrap;
+}
+
+.lead-ask-head-actions {
   flex: none;
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
 }
 
-.lead-ask-intro-row .task-tag {
+.lead-ask-head-actions > button {
+  white-space: nowrap;
   flex: none;
-  margin-top: 2px;
-}
-
-.lead-ask-intro-text {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
 }
 
 .lead-ask-clear {
   flex: none;
 }
 
-.lead-ask-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+@container (max-width: 480px) {
+  .lead-ask-panel .side-follow-up-head {
+    padding: 10px 12px;
+    gap: 6px 8px;
+  }
+
+  .lead-ask-panel .side-follow-up-identity {
+    flex: 1 1 180px;
+  }
+
+  .lead-ask-panel .side-follow-up-title-row {
+    gap: 4px 5px;
+  }
+
+  .lead-ask-panel .side-follow-up-title-row > .side-followup-identity {
+    flex-basis: 100%;
+  }
+
+  .lead-ask-panel .side-follow-up-privacy {
+    font-size: 11.5px;
+  }
+}
+
+@container (max-width: 360px) {
+  .lead-ask-panel .side-follow-up-identity {
+    flex: 1 1 100%;
+  }
+
+  .lead-ask-head-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+.lead-ask-welcome {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 2px 2px 4px;
+}
+
+.lead-ask-intro-text {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .lead-ask-starters {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 4px 0;
 }
 
 .lead-ask-starter {
@@ -344,69 +389,19 @@
   }
 }
 
-.lead-ask-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.lead-ask-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg);
-}
-
-.lead-ask-question {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
-}
-
-.lead-ask-q-label {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.lead-ask-question p {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.55;
-  color: var(--text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.lead-ask-answer {
-  font-size: 14.5px;
-  line-height: 1.65;
-  color: var(--text);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.lead-ask-answer > :first-child {
-  margin-top: 0;
-}
-
-.lead-ask-answer > :last-child {
-  margin-bottom: 0;
+.lead-ask-panel .project-ask-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .lead-ask-routes {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
 }
 
 .lead-ask-routes-title {
@@ -547,93 +542,6 @@
   border-radius: 999px;
   font-size: 13.5px;
   font-weight: 500;
-}
-
-.lead-ask-working {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
-.lead-ask-working-text {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.lead-ask-working-copy {
-  min-width: 0;
-  flex: 1;
-  font-size: 13.5px;
-}
-
-.lead-ask-pending-q {
-  margin: 2px 0 0;
-  overflow-wrap: anywhere;
-}
-
-.lead-ask-error {
-  flex: none;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.lead-ask-composer {
-  flex: none;
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  padding: 6px 6px 6px 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg);
-}
-
-.lead-ask-composer:focus-within {
-  border-color: color-mix(in srgb, var(--text) 45%, var(--border));
-}
-
-.lead-ask-composer textarea {
-  flex: 1;
-  min-width: 0;
-  min-height: 36px;
-  max-height: 128px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  padding: 7px 0;
-  font-size: 15px;
-  line-height: 1.45;
-  color: var(--text);
-  resize: none;
-  outline: none;
-  box-shadow: none;
-}
-
-.lead-ask-composer-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.lead-ask-composer .mic-button,
-.lead-ask-composer .voice-stop,
-.lead-ask-composer .icon-button {
-  min-width: 36px;
-  height: 36px;
-}
-
-.lead-ask-submit {
-  height: 36px;
-  padding-inline: 12px;
 }
 
 /* The member profile dialog: fixed title, character portrait, badges, and role heading over
@@ -818,41 +726,13 @@
   }
 
   .modal-scrim > .modal.relay-dialog.search-dialog,
-  .modal-scrim > .modal.relay-dialog.lead-ask-dialog,
   .modal-scrim > .modal.relay-dialog.member-profile-dialog {
     max-height: 92%;
   }
 
   .search-dialog .relay-dialog-body,
-  .lead-ask-dialog .relay-dialog-body,
   .member-profile-dialog .relay-dialog-body {
     padding-bottom: calc(16px + env(safe-area-inset-bottom));
-  }
-
-  .lead-ask-intro-row {
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    row-gap: 6px;
-  }
-
-  .lead-ask-intro-row .task-tag {
-    margin-top: 0;
-  }
-
-  .lead-ask-intro-text {
-    order: 3;
-    flex: 1 0 100%;
-  }
-
-  .lead-ask-composer {
-    padding: 6px 6px 6px 10px;
-  }
-
-  .lead-ask-composer textarea {
-    font-size: 16px;
-    white-space: pre-wrap;
-    overflow-y: auto;
   }
 
   .relay-dialog-foot {
@@ -929,24 +809,6 @@
   .lead-ask-starter,
   .lead-ask-route-card,
   .lead-ask-clear,
-  .lead-ask-working button,
-  .lead-ask-submit,
-  .lead-ask-composer .mic-button,
-  .lead-ask-composer .voice-stop,
-  .lead-ask-composer .icon-button {
-    min-height: 44px;
-  }
-
-  .lead-ask-composer .mic-button,
-  .lead-ask-composer .icon-button {
-    min-width: 44px;
-  }
-
-  .lead-ask-composer textarea {
-    min-height: 44px;
-    padding: 10px 0;
-  }
-
   .lead-ask-empty-actions > * {
     min-height: 44px;
   }

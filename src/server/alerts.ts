@@ -15,6 +15,8 @@ import {
   projectBriefUrl,
   quietHoursDefers,
   wanted,
+  workspaceAskTag,
+  workspaceAskUrl,
 } from '../shared/notify';
 import {
   providerLabel,
@@ -37,6 +39,14 @@ export interface ProjectBriefAlertEvent {
   conversationId: string;
   version: string;
   kind: 'brief' | 'briefError';
+  detail?: string;
+}
+
+/** A completed or failed background global Ask-the-Lead run, for push notifications. */
+export interface WorkspaceAskAlertEvent {
+  messageId: string;
+  kind: 'workspaceAsk' | 'workspaceAskError';
+  agent?: string;
   detail?: string;
 }
 
@@ -407,6 +417,29 @@ export class AlertWatcher {
   }
 
   /**
+   * Background global Ask-the-Lead finished or failed (`Orchestrator.startWorkspaceAsk`):
+   * pushes to subscribed browsers, held while one of their pages is in front and deep-linking straight
+   * to `/#/ask-lead`.
+   */
+  async announceWorkspaceAsk(ev: WorkspaceAskAlertEvent): Promise<void> {
+    if (!this.deps.push.hasSubscriptions()) return;
+    const ready: Held[] = [];
+    for (const sub of this.deps.push.subscriptions()) {
+      if (!wanted(ev.kind, sub.prefs)) continue;
+      const held: Held = {
+        sub,
+        payload: workspaceAskPayload(ev, sub),
+        kind: ev.kind,
+        convId: WORKSPACE_ASK_TOPIC,
+        at: this.now(),
+      };
+      if (this.inFront(sub.sessionId)) this.held.push(held);
+      else this.enqueueOrReady(held, ready);
+    }
+    await this.deliverBatch(ready);
+  }
+
+  /**
    * A conversation still needs the user a while after it asked (an automation's question, `pause_reminder`): each
    * subscribed browser that wants to hear of what it needs is told again, once, as a reminder. Not a browser with a
    * page in front: that page shows it (the chat's note, the inbox), and the state the page follows did not change.
@@ -588,6 +621,24 @@ export function projectBriefPayload(ev: ProjectBriefAlertEvent, sub: Pick<PushSu
       body: ev.detail ? `${line}\n${ev.detail.slice(0, 200)}` : line,
       tag: projectBriefTag(ev.conversationId),
       url: projectBriefUrl(ev.conversationId),
+      silent: !sub.prefs.sound,
+      kind: ev.kind,
+    };
+  });
+}
+
+/** The push topic for global Ask-the-Lead background replies: a newer outcome replaces the one before. */
+export const WORKSPACE_ASK_TOPIC = 'workspace-ask';
+
+/** The text of a notification for a completed or failed background global Ask-the-Lead run, in the subscriber's language. */
+export function workspaceAskPayload(ev: WorkspaceAskAlertEvent, sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>): AlertPayload {
+  return withLang(sub.lang, () => {
+    const line = ev.kind === 'workspaceAsk' ? t().alert.workspaceAsk(ev.agent) : t().alert.workspaceAskError(ev.agent);
+    return {
+      title: t().alert.workspaceAskTitle,
+      body: ev.detail ? `${line}\n${ev.detail.slice(0, 200)}` : line,
+      tag: workspaceAskTag(),
+      url: workspaceAskUrl(),
       silent: !sub.prefs.sound,
       kind: ev.kind,
     };

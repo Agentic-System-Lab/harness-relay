@@ -7,6 +7,7 @@ import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import { taskProgressDone } from '../shared/projectProgress';
 import { projectAskCanSend, projectAskCommitAllowed } from '../shared/projectAsk';
+import { workspaceAskCanSend, workspaceAskCommitAllowed } from '../shared/workspaceAsk';
 import { sanitizeAskHistory } from './projectAsk';
 import {
   canApplyPlanRecommendation,
@@ -102,6 +103,8 @@ import type {
   TaskUndone,
   WorkspaceAskHistoryEntry,
   WorkspaceAskReply,
+  WorkspaceAskStreamEvent,
+  WorkspaceAskThread,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
 import {
@@ -239,7 +242,7 @@ import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
-import type { ProjectBriefAlertEvent } from './alerts';
+import type { ProjectBriefAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
 import {
@@ -288,6 +291,7 @@ import { handBackNote, handBackOf, handBackReason, handedBack, pendingJobHandBac
 import { knownSecrets } from './projectSecrets';
 import {
   extractQueryTokens,
+  sanitizeWorkspaceAskHistory,
   selectHighlightConversationIds,
   type WorkspaceProjectBoardStats,
   type WorkspaceSetupSnapshot,
@@ -2111,6 +2115,8 @@ export class Orchestrator {
   onProjectAdjustments?: (proposed: ProposedProjectAdjustments) => void;
   /** Background project brief synthesis finished or failed: the push notifications. */
   onProjectBrief?: (ev: ProjectBriefAlertEvent) => void;
+  /** Background global Ask-the-Lead finished or failed: the push notifications. */
+  onWorkspaceAsk?: (ev: WorkspaceAskAlertEvent) => void;
   /** An automation still waits for the user's answer, a while after it asked (`pause_reminder`): reminded by a notification. */
   onReminder?: (convId: string) => void;
   /** In-flight background project brief synthesis jobs, keyed by discovery conversation id. */
@@ -2119,6 +2125,10 @@ export class Orchestrator {
   /** In-flight background Ask-the-Project Q&A runs, keyed by `project_ask_threads.id`. */
   private projectAsks = new Map<string, { groupId: string; abort: AbortController }>();
   private projectAskJobs = new Set<Promise<void>>();
+  /** In-flight background global Ask-the-Lead run (single-flight), with live partial answer buffer. */
+  private workspaceAskRun?: { messageId: string; abort: AbortController; streamingText: string };
+  private workspaceAskJobs = new Set<Promise<void>>();
+  private workspaceAskListeners = new Set<(ev: WorkspaceAskStreamEvent) => void>();
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
@@ -2500,6 +2510,7 @@ export class Orchestrator {
       this.adjustments.settled(),
       this.briefSynthesesSettled(),
       this.projectAsksSettled(),
+      this.workspaceAsksSettled(),
       this.memory.settled(),
       this.suggestions.settled(),
     ]);
@@ -9312,6 +9323,8 @@ export class Orchestrator {
     this.briefSyntheses.clear();
     for (const a of this.projectAsks.values()) a.abort.abort();
     this.projectAsks.clear();
+    this.workspaceAskRun?.abort.abort();
+    this.workspaceAskRun = undefined;
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
@@ -11490,6 +11503,197 @@ export class Orchestrator {
     await Promise.allSettled([...this.projectAskJobs]);
   }
 
+  private workspaceAskFallbackLead(): { provider: Provider; name: string } {
+    const lead = this.settings.lead;
+    return { provider: lead.provider, name: providerLabel(lead.provider, this.settings.customAcp.list()) };
+  }
+
+  /** Subscribes to live global Ask-the-Lead stream events (text deltas and thread transitions). */
+  subscribeWorkspaceAsk(listener: (ev: WorkspaceAskStreamEvent) => void): () => void {
+    this.workspaceAskListeners.add(listener);
+    return () => {
+      this.workspaceAskListeners.delete(listener);
+    };
+  }
+
+  private emitWorkspaceAsk(ev: WorkspaceAskStreamEvent): void {
+    for (const listener of this.workspaceAskListeners) {
+      try {
+        listener(ev);
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
+  }
+
+  /** Reads the persisted global Ask-the-Lead thread, merging any in-flight live streamed text (`GET /api/workspace/ask`). */
+  workspaceAskThread(): WorkspaceAskThread {
+    const thread = this.store.workspaceAskThread(this.workspaceAskFallbackLead());
+    const active = this.workspaceAskRun;
+    if (!active?.streamingText) return thread;
+    return {
+      ...thread,
+      messages: thread.messages.map((m) =>
+        m.id === active.messageId && m.status === 'streaming' ? { ...m, text: active.streamingText } : m,
+      ),
+    };
+  }
+
+  /**
+   * Starts a persisted background global Ask-the-Lead run (`POST /api/workspace/ask`):
+   * immediately saves the user's question + streaming lead placeholder and returns the updated thread
+   * so closing the side panel, navigating, or reloading never interrupts the run. Streams partial
+   * answer deltas live over SSE, and records/announces inbox & push notifications when finished.
+   */
+  startWorkspaceAsk(
+    question: string,
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+  ): WorkspaceAskThread {
+    const lead = this.settings.lead;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    const isStreaming = this.store.workspaceAskRunning();
+    if (!workspaceAskCanSend(isStreaming, leadPaused, this.closing)) {
+      if (this.closing) throw new HttpError(503, t().shuttingDown);
+      if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+      throw new HttpError(409, t().workspaceAskBusy);
+    }
+    const appended = this.store.appendWorkspaceAskTurn({ question, leadProvider: lead.provider, leadName });
+    if (!appended.ok) throw new HttpError(409, t().workspaceAskBusy);
+
+    const { thread, agentMessageId } = appended;
+    const controller = new AbortController();
+    const runState = { messageId: agentMessageId, abort: controller, streamingText: '' };
+    this.workspaceAskRun = runState;
+    const lang = currentLang();
+    this.emitWorkspaceAsk({ type: 'thread', thread });
+
+    const mine = () =>
+      workspaceAskCommitAllowed(
+        !controller.signal.aborted && this.workspaceAskRun?.abort === controller,
+        !this.closing,
+        this.store.workspaceAskMessageStatus(agentMessageId) === 'streaming',
+      );
+
+    let lastEmitAt = 0;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const emitDelta = (text: string) => {
+      if (!mine()) return;
+      runState.streamingText = text;
+      const now = Date.now();
+      if (now - lastEmitAt >= 40) {
+        lastEmitAt = now;
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text });
+      } else if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = undefined;
+          if (!mine()) return;
+          lastEmitAt = Date.now();
+          this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text: runState.streamingText });
+        }, 40);
+      }
+    };
+
+    const job = withLang(lang, async () => {
+      try {
+        if (!mine()) return;
+        const rawHistory = this.store.workspaceAskHistory(agentMessageId);
+        const history = sanitizeWorkspaceAskHistory(rawHistory);
+        const reply = await this.askWorkspace(question, history, voice, controller.signal, emitDelta);
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        if (!mine()) return;
+        const committed = this.store.finishWorkspaceAskMessage(agentMessageId, {
+          status: 'done',
+          text: reply.answer,
+          routes: reply.routes,
+          meta: reply.meta,
+        });
+        if (!committed) return;
+        if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
+        this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+        const detail = snippet(reply.answer);
+        this.store.addNotification({
+          id: randomUUID(),
+          workspaceAsk: true,
+          kind: 'workspaceAsk',
+          agent: leadName,
+          ...(detail ? { text: detail } : {}),
+          createdAt: Date.now(),
+        });
+        this.onWorkspaceAsk?.({
+          messageId: agentMessageId,
+          kind: 'workspaceAsk',
+          agent: leadName,
+          ...(detail ? { detail } : {}),
+        });
+      } catch (err) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        if (!mine()) return;
+        const detail = err instanceof Error ? err.message : String(err);
+        const committed = this.store.finishWorkspaceAskMessage(agentMessageId, {
+          status: 'error',
+          error: detail,
+        });
+        if (!committed) return;
+        if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
+        this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+        const shortErr = snippet(detail);
+        this.store.addNotification({
+          id: randomUUID(),
+          workspaceAsk: true,
+          kind: 'workspaceAskError',
+          agent: leadName,
+          ...(shortErr ? { text: shortErr } : {}),
+          createdAt: Date.now(),
+        });
+        this.onWorkspaceAsk?.({
+          messageId: agentMessageId,
+          kind: 'workspaceAskError',
+          agent: leadName,
+          ...(shortErr ? { detail: shortErr } : {}),
+        });
+      }
+    }).finally(() => {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      this.workspaceAskJobs.delete(job);
+      if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
+    });
+    this.workspaceAskJobs.add(job);
+    return thread;
+  }
+
+  /** Stops an in-flight background global Ask-the-Lead run and returns the updated thread (`POST /api/workspace/ask/stop`). */
+  stopWorkspaceAsk(): WorkspaceAskThread {
+    let partialText: string | undefined;
+    if (this.workspaceAskRun) {
+      const active = this.workspaceAskRun;
+      partialText = active.streamingText || undefined;
+      this.workspaceAskRun = undefined;
+      active.abort.abort();
+    }
+    const thread = this.store.stopWorkspaceAsk(this.workspaceAskFallbackLead(), Date.now(), partialText);
+    this.emitWorkspaceAsk({ type: 'thread', thread });
+    return thread;
+  }
+
+  /** Clears persisted global Ask-the-Lead history unless a run is currently streaming (`DELETE /api/workspace/ask`). */
+  clearWorkspaceAsk(): WorkspaceAskThread {
+    const res = this.store.clearWorkspaceAsk(this.workspaceAskFallbackLead());
+    if (!res.ok) throw new HttpError(409, t().workspaceAskBusy);
+    this.emitWorkspaceAsk({ type: 'thread', thread: res.thread });
+    return res.thread;
+  }
+
+  /** Waits for all in-flight background global Ask-the-Lead jobs to settle (tests & graceful teardown). */
+  async workspaceAsksSettled(): Promise<void> {
+    await Promise.allSettled([...this.workspaceAskJobs]);
+  }
+
   /**
    * Global read-only Q&A against the entire Harness Relay workspace via the lead member
    * (`POST /api/workspace/ask`): synthesizes across conversations, automations, projects,
@@ -11501,6 +11705,7 @@ export class Orchestrator {
     history: readonly WorkspaceAskHistoryEntry[] = [],
     voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
     signal?: AbortSignal,
+    onPartialAnswer?: (text: string) => void,
   ): Promise<WorkspaceAskReply> {
     const conversations = this.store.list(
       (id) => this.isRunning(id),
@@ -11654,6 +11859,7 @@ export class Orchestrator {
       },
       cleanedHistory,
       signal,
+      onPartialAnswer,
     );
   }
 

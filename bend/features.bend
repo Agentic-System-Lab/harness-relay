@@ -1232,6 +1232,12 @@ type WorkspaceAskRunPolicy is Data:
     toolless: Bool
   }
 
+type WorkspaceAskButtonState is Data:
+  WAskBtnIdle{}
+  WAskBtnRunning{}
+  WAskBtnUnread{}
+  WAskBtnError{}
+
 # Mirrors `canRouteWorkspaceAsk()` in `src/shared/workspaceAsk.ts`:
 # every suggested route MUST pass live server existence / allowlist checks; hallucinated IDs,
 # unscheduled chats tagged as automations, non-project groups tagged as projects, and unknown
@@ -1369,6 +1375,51 @@ def workspace_ask_policy_toolless(p: WorkspaceAskRunPolicy) -> Bool:
   match p:
     case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
       toolless
+
+# Mirrors `workspaceAskCanSend()` in `src/shared/workspaceAsk.ts`:
+# a background global Ask-the-Lead turn may start ONLY when no run is currently streaming,
+# the lead member is not paused, and the server is not shutting down.
+def workspace_ask_can_send(
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing: Bool
+) -> Bool:
+  match is_streaming lead_paused closing:
+    case False{} False{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `workspaceAskCommitAllowed()` in `src/shared/workspaceAsk.ts`:
+# a background global Ask-the-Lead run may commit its answer/error and notify ONLY when
+# it is still the active run, the server is not shutting down, and the target message is still streaming.
+def workspace_ask_commit_allowed(
+  is_current_run: Bool,
+  not_closing: Bool,
+  msg_still_streaming: Bool
+) -> Bool:
+  match is_current_run not_closing msg_still_streaming:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `workspaceAskButtonStatus()` in `src/shared/workspaceAsk.ts`:
+# running always dominates; otherwise an unread error takes precedence over an unread reply, else idle.
+def workspace_ask_button_status(
+  running: Bool,
+  has_unread_reply: Bool,
+  has_unread_error: Bool
+) -> WorkspaceAskButtonState:
+  match running has_unread_reply has_unread_error:
+    case True{} _ _:
+      WAskBtnRunning{}
+    case False{} _ True{}:
+      WAskBtnError{}
+    case False{} True{} False{}:
+      WAskBtnUnread{}
+    case False{} False{} False{}:
+      WAskBtnIdle{}
 
 
 

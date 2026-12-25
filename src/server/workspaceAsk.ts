@@ -160,6 +160,78 @@ function cleanOutput(text: string, knownSecretValues: readonly string[] = []): s
   return knownSecretValues.length ? redactValues(formatted, knownSecretValues).text : formatted;
 }
 
+/**
+ * Incrementally extracts and unescapes the `"answer"` string from a partially streamed JSON reply
+ * (`{"answer": "...", "routes": [...]}`), stopping cleanly before any incomplete escape sequence at
+ * the end of the buffer and redacting secret patterns/values before emitting. Linear O(N) scan.
+ */
+export function extractStreamingJsonAnswer(raw: string, knownSecretValues: readonly string[] = []): string {
+  const keyMatch = /"answer"\s*:\s*"/.exec(raw);
+  if (!keyMatch) return '';
+  let i = keyMatch.index + keyMatch[0].length;
+  let out = '';
+  const max = WORKSPACE_ASK_LIMITS.answerChars;
+  while (i < raw.length && out.length < max) {
+    const ch = raw[i]!;
+    if (ch === '"') break;
+    if (ch !== '\\') {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (i + 1 >= raw.length) break;
+    const esc = raw[i + 1]!;
+    if (esc === 'n') {
+      out += '\n';
+      i += 2;
+    } else if (esc === 'r') {
+      out += '\r';
+      i += 2;
+    } else if (esc === 't') {
+      out += '\t';
+      i += 2;
+    } else if (esc === '"' || esc === '\\' || esc === '/') {
+      out += esc;
+      i += 2;
+    } else if (esc === 'b') {
+      out += '\b';
+      i += 2;
+    } else if (esc === 'f') {
+      out += '\f';
+      i += 2;
+    } else if (esc === 'u') {
+      if (i + 6 > raw.length) break;
+      const hex = raw.slice(i + 2, i + 6);
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+        i += 2;
+        continue;
+      }
+      const code = parseInt(hex, 16);
+      // Wait for the low surrogate before emitting a high surrogate so we never produce lone surrogates.
+      if (code >= 0xd800 && code <= 0xdbff) {
+        if (i + 12 > raw.length) break;
+        if (raw[i + 6] === '\\' && raw[i + 7] === 'u') {
+          const lowHex = raw.slice(i + 8, i + 12);
+          if (/^[0-9a-fA-F]{4}$/.test(lowHex)) {
+            const low = parseInt(lowHex, 16);
+            if (low >= 0xdc00 && low <= 0xdfff) {
+              out += String.fromCharCode(code, low);
+              i += 12;
+              continue;
+            }
+          }
+        }
+      }
+      out += String.fromCharCode(code);
+      i += 6;
+    } else {
+      out += esc;
+      i += 2;
+    }
+  }
+  return out ? cut(cleanOutput(out, knownSecretValues), max) : '';
+}
+
 const CJK_SPLIT =
   /請問|目前|現在|怎麼|如何|什麼|哪裡|哪些|哪個|可以|幫我|一下|告訴我|告訴|詳細資訊|詳細|資訊|內容|介紹|說明|所有|細節|進度|狀況|狀態|關於|有關|自動任務|專案|對話|任務|嗎|呢|了|的|在|和|與|跟|是|有|把|要|想|看|找|查/g;
 

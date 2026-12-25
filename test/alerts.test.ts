@@ -664,4 +664,51 @@ describe('AlertWatcher', () => {
       },
     ]);
   });
+
+  it('pushes background global Ask-the-Lead completion and error notifications to /#/ask-lead', async () => {
+    push.subscribe('phone', { endpoint: PHONE, keys: key(1) }, { done: true, needs: false, sound: true }, 'en');
+    const watcher = new AlertWatcher({ list: () => [], get: () => undefined, push });
+
+    await watcher.announceWorkspaceAsk({
+      messageId: 'm1',
+      kind: 'workspaceAsk',
+      agent: 'Claude Code',
+      detail: 'All projects are healthy.',
+    });
+    await watcher.announceWorkspaceAsk({
+      messageId: 'm2',
+      kind: 'workspaceAskError',
+      agent: 'Claude Code',
+      detail: 'Lead member timed out.',
+    });
+
+    expect(push.payloads).toEqual([
+      {
+        endpoint: PHONE,
+        urgency: 'normal',
+        ttl: pushTtlS(false),
+        payload: {
+          title: 'Ask the lead member',
+          body: 'Claude Code answered your quick question\nAll projects are healthy.',
+          tag: 'relay-workspace-ask',
+          url: '/#/ask-lead',
+          silent: false,
+          kind: 'workspaceAsk',
+        },
+      },
+      {
+        endpoint: PHONE,
+        urgency: 'normal',
+        ttl: pushTtlS(false),
+        payload: {
+          title: 'Ask the lead member',
+          body: 'Claude Code couldn’t finish answering your quick question\nLead member timed out.',
+          tag: 'relay-workspace-ask',
+          url: '/#/ask-lead',
+          silent: false,
+          kind: 'workspaceAskError',
+        },
+      },
+    ]);
+  });
 });

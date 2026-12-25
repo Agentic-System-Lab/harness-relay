@@ -28,6 +28,9 @@ import {
   canRouteWorkspaceAsk,
   normalizeWorkspaceRouteKind,
   workspaceAskRouteEffect,
+  workspaceAskButtonStatus,
+  workspaceAskCanSend,
+  workspaceAskCommitAllowed,
   workspaceAskRunPolicy,
   workspaceRouteEffectWakes,
 } from '../src/shared/workspaceAsk';
@@ -9306,5 +9309,24 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(resolveWorkspaceRoute(decided.routes[0]!, live).gone).toBe(false);
     expect(resolveWorkspaceRoute(decided.routes[0]!, { conversations: [], groups: [] }).gone).toBe(true);
     expect(resolveWorkspaceRoute(decided.routes[4]!, live)).toEqual({ action: 'inbox', gone: false });
+
+    // Exhaustively cross-check background send/commit gates and button status projection against Bend.
+    const btnTagToStatus: Record<string, ReturnType<typeof workspaceAskButtonStatus>> = {
+      WAskBtnIdle: 'idle',
+      WAskBtnRunning: 'running',
+      WAskBtnUnread: 'unread',
+      WAskBtnError: 'error',
+    };
+    for (const a of bools) {
+      for (const b of bools) {
+        for (const c of bools) {
+          expect(workspaceAskCanSend(a, b, c)).toBe(featMod.workspace_ask_can_send!(a, b, c));
+          expect(workspaceAskCommitAllowed(a, b, c)).toBe(featMod.workspace_ask_commit_allowed!(a, b, c));
+          const latestKind = c ? 'workspaceAskError' : b ? 'workspaceAsk' : undefined;
+          const bendBtn = featMod.workspace_ask_button_status!(a, b, c) as { $: string };
+          expect(workspaceAskButtonStatus(a, latestKind)).toBe(btnTagToStatus[bendBtn.$]);
+        }
+      }
+    }
   });
 });

@@ -1441,10 +1441,11 @@ export function validEndpointLimits(input: unknown, models: readonly string[]): 
 /** How many notifications one `POST /api/notifications/read` may name. */
 export const INBOX_READ_MAX = 500;
 
-/** Which notifications to mark read: `{ ids }`, `{ conversationId }`, `{ groupId }` or `{ all: true }`. */
+/** Which notifications to mark read: `{ ids }`, `{ conversationId }`, `{ groupId }`, `{ workspaceAsk: true }` or `{ all: true }`. */
 export function validateInboxRead(input: unknown): InboxReadRequest {
-  const u = (input ?? {}) as { ids?: unknown; conversationId?: unknown; groupId?: unknown; all?: unknown };
+  const u = (input ?? {}) as { ids?: unknown; conversationId?: unknown; groupId?: unknown; workspaceAsk?: unknown; all?: unknown };
   if (u.all === true) return { all: true };
+  if (u.workspaceAsk === true) return { workspaceAsk: true };
   if (typeof u.conversationId === 'string' && u.conversationId.length > 0 && u.conversationId.length <= 64)
     return { conversationId: u.conversationId };
   if (typeof u.groupId === 'string' && u.groupId.length > 0 && u.groupId.length <= 64) return { groupId: u.groupId };
@@ -1457,7 +1458,15 @@ export function validateInboxRead(input: unknown): InboxReadRequest {
   }
   bad(
     t().invalidField(
-      u.ids !== undefined ? 'ids' : u.conversationId !== undefined ? 'conversationId' : u.groupId !== undefined ? 'groupId' : 'all',
+      u.ids !== undefined
+        ? 'ids'
+        : u.conversationId !== undefined
+          ? 'conversationId'
+          : u.groupId !== undefined
+            ? 'groupId'
+            : u.workspaceAsk !== undefined
+              ? 'workspaceAsk'
+              : 'all',
     ),
   );
 }

@@ -380,3 +380,9 @@ export const authAlertUrl = () => '/#/settings/members';
 
 /** One notification per CLI provider+account sign-in expiry: a newer alert replaces the one before. */
 export const authAlertTag = (provider: string, account = '') => `relay-auth-${provider}${account ? `-${account}` : ''}`;
+
+/** Where a global Ask-the-Lead completion/error notification opens: the right-hand Ask Lead side panel. */
+export const workspaceAskUrl = () => '/#/ask-lead';
+
+/** One notification for global Ask-the-Lead: a newer answer replaces the one before. */
+export const workspaceAskTag = () => 'relay-workspace-ask';
