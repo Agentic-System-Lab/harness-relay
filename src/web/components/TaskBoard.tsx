@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  PROJECT_ASK_LIMITS,
   PROJECT_ASK_TARGET,
   PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
@@ -2172,7 +2173,7 @@ function MessageComposer({
             setPendingQuestion(value);
             setAskError(undefined);
             setText('');
-            const history: ProjectAskHistoryEntry[] = askEntries.map((entry) => ({
+            const history: ProjectAskHistoryEntry[] = askEntries.slice(-PROJECT_ASK_LIMITS.maxHistory).map((entry) => ({
               question: entry.question,
               answer: entry.answer,
             }));
@@ -2237,10 +2238,14 @@ function MessageComposer({
           rows={2}
           value={text}
           disabled={disabled}
-          maxLength={TASK_LIMITS.messageChars}
+          maxLength={targetKind === 'ask-lead' ? PROJECT_ASK_LIMITS.questionChars : TASK_LIMITS.messageChars}
           placeholder={targetKind === 'ask-lead' ? k.askProject.placeholder : k.messagePlaceholder}
           aria-label={targetKind === 'ask-lead' ? k.askProject.placeholder : k.messagePlaceholder}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (pickedTo === null && next.trim()) setPickedTo(to);
+            setText(next);
+          }}
         />
         <div className="task-form-actions">
           <button type="submit" className="primary" disabled={disabled || recipientGone || !text.trim()}>

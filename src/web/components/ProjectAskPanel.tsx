@@ -1,4 +1,5 @@
 import { Suspense, lazy, useState } from 'react';
+import { askRouteWakesTask } from '../../shared/projectAsk';
 import type { ProjectAskReply, ProjectAskSuggestedTask, TaskThread } from '../../shared/types';
 import { useT } from '../i18n';
 import { hashFor } from '../route';
@@ -31,7 +32,7 @@ export function ProjectAskPanel({
   asking: boolean;
   pendingQuestion?: string;
   error?: string;
-  threads: readonly Pick<TaskThread, 'id' | 'title'>[];
+  threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   onStop: () => void;
   onClear: () => void;
   onRoute: (task: ProjectAskSuggestedTask) => Promise<boolean>;
@@ -40,12 +41,15 @@ export function ProjectAskPanel({
   const k = t.taskGroup.askProject;
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [sentKeys, setSentKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [routeError, setRouteError] = useState<string | undefined>(undefined);
   if (!entries.length && !asking && !error) return null;
-  const liveIds = new Set(threads.map((th) => th.id));
+  const liveById = new Map(threads.map((th) => [th.id, th]));
 
   const sendRoute = async (key: string, task: ProjectAskSuggestedTask) => {
-    if (sendingKey || sentKeys.has(key)) return;
+    const live = liveById.get(task.threadId);
+    if (sendingKey || sentKeys.has(key) || !askRouteWakesTask(true, Boolean(live), live?.role === 'discovery')) return;
     setSendingKey(key);
+    setRouteError(undefined);
     try {
       const ok = await onRoute(task);
       if (ok) {
@@ -54,11 +58,15 @@ export function ProjectAskPanel({
           next.add(key);
           return next;
         });
+      } else {
+        setRouteError(t.taskGroup.failed(k.routeTo(task.title)));
       }
     } finally {
       setSendingKey(null);
     }
   };
+
+  const canClear = (entries.length > 0 || Boolean(error) || Boolean(routeError)) && !asking;
 
   return (
     <section className="project-ask-panel" aria-label={k.panelTitle}>
@@ -67,8 +75,15 @@ export function ProjectAskPanel({
           <h3>{k.panelTitle}</h3>
           <span className="task-tag">{k.readOnlyBadge}</span>
         </div>
-        {entries.length > 0 && !asking && (
-          <button type="button" className="ghost small-button" onClick={onClear}>
+        {canClear && (
+          <button
+            type="button"
+            className="ghost small-button"
+            onClick={() => {
+              setRouteError(undefined);
+              onClear();
+            }}
+          >
             {k.clear}
           </button>
         )}
@@ -95,16 +110,21 @@ export function ProjectAskPanel({
                       const key = `${entry.id}:${task.threadId}`;
                       const sent = sentKeys.has(key);
                       const busy = sendingKey === key;
-                      const gone = !liveIds.has(task.threadId);
+                      const live = liveById.get(task.threadId);
+                      const gone = !live;
                       return (
                         <li key={task.threadId} className="project-ask-route-item">
                           <div className="project-ask-route-head">
-                            <a className="task-inline-link" href={hashFor({ page: 'chat', id: task.threadId })}>
-                              <span className="task-link-text">{task.title}</span>
-                              <span className="task-link-icon" aria-hidden="true">
-                                <ArrowUpRightIcon size={13} />
-                              </span>
-                            </a>
+                            {gone ? (
+                              <span className="project-ask-route-gone">{task.title}</span>
+                            ) : (
+                              <a className="task-inline-link" href={hashFor({ page: 'chat', id: task.threadId })}>
+                                <span className="task-link-text">{task.title}</span>
+                                <span className="task-link-icon" aria-hidden="true">
+                                  <ArrowUpRightIcon size={13} />
+                                </span>
+                              </a>
+                            )}
                             {task.reason && <span className="muted small project-ask-route-reason">{task.reason}</span>}
                           </div>
                           <blockquote className="project-ask-followup small">{task.followUp}</blockquote>
@@ -148,9 +168,9 @@ export function ProjectAskPanel({
         </div>
       )}
 
-      {error && (
+      {(error || routeError) && (
         <p className="group-error project-ask-error" role="alert">
-          {error}
+          {error ?? routeError}
         </p>
       )}
     </section>

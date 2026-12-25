@@ -13,7 +13,7 @@ import type { OutputSchema } from './agents/types';
 import { dataBody } from './gateway';
 import { strictObject } from './planner';
 import { CHAT_TITLE_CHARS, type ThreadExcerptMessage } from './projectAdjustments';
-import { redactKeyFormats, redactSecrets } from './redact';
+import { redactKeyFormats, redactSecrets, redactValues } from './redact';
 
 /*
  * Read-only Ask-the-Project Q&A (`POST /api/groups/:id/task/ask`, `LeadDrafts.projectAsk()`):
@@ -69,8 +69,20 @@ function cut(s: string, max: number): string {
   return out;
 }
 
+/** Redacts secret patterns and any known folder `.env`/saved secret values. */
+function cleanText(text: string, knownSecretValues: readonly string[] = []): string {
+  const patterned = redactSecrets(text);
+  return knownSecretValues.length ? redactValues(patterned, knownSecretValues).text : patterned;
+}
+
+/** Redacts key formats and any known folder `.env`/saved secret values from lead output. */
+function cleanOutput(text: string, knownSecretValues: readonly string[] = []): string {
+  const formatted = redactKeyFormats(text).text;
+  return knownSecretValues.length ? redactValues(formatted, knownSecretValues).text : formatted;
+}
+
 /** Validates and bounds optional prior Q&A history sent by the client for follow-up context. */
-export function sanitizeAskHistory(input: unknown): ProjectAskHistoryEntry[] {
+export function sanitizeAskHistory(input: unknown, knownSecretValues: readonly string[] = []): ProjectAskHistoryEntry[] {
   if (!Array.isArray(input)) return [];
   const out: ProjectAskHistoryEntry[] = [];
   for (const raw of input.slice(-PROJECT_ASK_LIMITS.maxHistory)) {
@@ -80,8 +92,8 @@ export function sanitizeAskHistory(input: unknown): ProjectAskHistoryEntry[] {
     const a = typeof rec.answer === 'string' ? rec.answer.trim() : '';
     if (!q || !a) continue;
     out.push({
-      question: cut(redactSecrets(q), PROJECT_ASK_LIMITS.questionChars),
-      answer: cut(redactSecrets(a), PROJECT_ASK_LIMITS.historyAnswerChars),
+      question: cut(cleanText(q, knownSecretValues), PROJECT_ASK_LIMITS.questionChars),
+      answer: cut(cleanText(a, knownSecretValues), PROJECT_ASK_LIMITS.historyAnswerChars),
     });
   }
   return out;
@@ -92,21 +104,26 @@ export function projectAskContext(
   board: ProjectAskBoard,
   excerpts?: Readonly<Record<string, readonly ThreadExcerptMessage[]>>,
   brief?: string,
+  knownSecretValues: readonly string[] = [],
 ) {
   const shownThreads = board.threads.slice(-ASK_THREADS_LIMIT);
-  const titleOf = new Map(board.threads.map((th) => [th.id, th.title.slice(0, CHAT_TITLE_CHARS)]));
+  const titleOf = new Map(board.threads.map((th) => [th.id, cut(cleanText(th.title, knownSecretValues), CHAT_TITLE_CHARS)]));
   const trimmedBrief = (brief ?? board.brief)?.trim();
-  const briefText = trimmedBrief ? cut(redactSecrets(trimmedBrief), PROJECT_BRIEF_LIMITS.promptBriefChars) : undefined;
+  const briefText = trimmedBrief ? cut(cleanText(trimmedBrief, knownSecretValues), PROJECT_BRIEF_LIMITS.promptBriefChars) : undefined;
   return {
-    name: board.name,
-    goal: redactSecrets(board.goal),
+    name: cut(cleanText(board.name, knownSecretValues), CHAT_TITLE_CHARS),
+    goal: cleanText(board.goal, knownSecretValues),
     ...(briefText ? { brief: briefText } : {}),
     threads: shownThreads.map((th) => {
-      const recent = excerpts?.[th.id];
+      const rawRecent = excerpts?.[th.id];
+      const recent =
+        rawRecent?.length && knownSecretValues.length
+          ? rawRecent.map((e) => ({ from: e.from, text: redactValues(e.text, knownSecretValues).text }))
+          : rawRecent;
       return {
         id: th.id,
-        title: th.title.slice(0, CHAT_TITLE_CHARS),
-        purpose: th.purpose?.slice(0, TASK_LIMITS.purposeChars) ?? '',
+        title: titleOf.get(th.id)!,
+        purpose: th.purpose ? cut(cleanText(th.purpose, knownSecretValues), TASK_LIMITS.purposeChars) : '',
         ...(th.role ? { role: th.role } : {}),
         ...(th.finished !== undefined ? { finished: th.finished } : {}),
         ...(th.held ? { held: true } : {}),
@@ -117,16 +134,16 @@ export function projectAskContext(
     }),
     cards: board.cards.slice(-ASK_CARDS_LIMIT).map((card) => ({
       id: card.id,
-      title: redactSecrets(card.title),
+      title: cleanText(card.title, knownSecretValues),
       status: card.status,
       ...(card.threadId ? { thread: titleOf.get(card.threadId) ?? card.threadId } : {}),
-      ...(card.notes ? { notes: redactSecrets(card.notes) } : {}),
+      ...(card.notes ? { notes: cleanText(card.notes, knownSecretValues) } : {}),
       ...(card.evidence ? { evidence: card.evidence.kind } : {}),
     })),
     messages: board.messages.slice(-ASK_MESSAGES_LIMIT).map((msg) => ({
-      from: msg.from ? `${msg.from.title} (@${msg.from.name})` : 'user',
-      to: msg.toUser ? 'user' : (msg.to?.title ?? 'all'),
-      text: redactSecrets(msg.text),
+      from: msg.from ? `${titleOf.get(msg.from.threadId) ?? cleanText(msg.from.title, knownSecretValues)} (@${msg.from.name})` : 'user',
+      to: msg.toUser ? 'user' : msg.to ? (titleOf.get(msg.to.threadId) ?? cleanText(msg.to.title, knownSecretValues)) : 'all',
+      text: cleanText(msg.text, knownSecretValues),
       ...(msg.held ? { held: true } : {}),
     })),
   };
@@ -171,10 +188,11 @@ export function decideProjectAsk(
   raw: Record<string, unknown>,
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[],
   question: string,
+  knownSecretValues: readonly string[] = [],
 ): Omit<ProjectAskReply, 'meta'> {
   const rawAnswer = typeof raw.answer === 'string' ? raw.answer.trim() : '';
   if (!rawAnswer) throw new Error('The answer was empty.');
-  const answer = cut(redactKeyFormats(rawAnswer).text, PROJECT_ASK_LIMITS.answerChars);
+  const answer = cut(cleanOutput(rawAnswer, knownSecretValues), PROJECT_ASK_LIMITS.answerChars);
   const byId = new Map(threads.map((th) => [th.id, th]));
   const seen = new Set<string>();
   const suggestedTasks: ProjectAskSuggestedTask[] = [];
@@ -190,8 +208,8 @@ export function decideProjectAsk(
       seen.add(threadId);
       const rawReason = typeof rec.reason === 'string' ? rec.reason.replace(/\s+/g, ' ').trim() : '';
       const rawFollowUp = typeof rec.followUp === 'string' ? rec.followUp.trim() : '';
-      const reason = cut(redactKeyFormats(rawReason).text, PROJECT_ASK_LIMITS.reasonChars);
-      const followUp = cut(redactKeyFormats(rawFollowUp || question.trim()).text, PROJECT_ASK_LIMITS.followUpChars);
+      const reason = cut(cleanOutput(rawReason, knownSecretValues), PROJECT_ASK_LIMITS.reasonChars);
+      const followUp = cut(cleanOutput(rawFollowUp || question.trim(), knownSecretValues), PROJECT_ASK_LIMITS.followUpChars);
       suggestedTasks.push({
         threadId: thread!.id,
         title: thread!.title,

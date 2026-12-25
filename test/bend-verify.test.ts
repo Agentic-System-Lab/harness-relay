@@ -14,9 +14,10 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  askProjectWakesTask,
+  askRouteWakesTask,
   canRouteAskToTask,
   composerShowsIdleBroadcastHint,
+  composerSubmitWakesTask,
   defaultProjectMessageTarget,
 } from '../src/shared/projectAsk';
 import {
@@ -9052,13 +9053,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           projMod.composer_broadcast_idle_hint!({ $: targetToTag[target] }, anyTaskActive),
         );
       }
-    }
-    for (const confirmed of bools) {
-      expect(askProjectWakesTask(confirmed)).toBe(projMod.ask_project_wakes_task!(confirmed));
+      for (const recipientExists of bools) {
+        expect(composerSubmitWakesTask(target, recipientExists)).toBe(
+          projMod.composer_submit_wakes_task!({ $: targetToTag[target] }, recipientExists),
+        );
+      }
     }
     for (const exists of bools) {
       for (const isDiscovery of bools) {
         expect(canRouteAskToTask(exists, isDiscovery)).toBe(projMod.ask_route_target_allowed!(exists, isDiscovery));
+        for (const confirmed of bools) {
+          expect(askRouteWakesTask(confirmed, exists, isDiscovery)).toBe(projMod.ask_route_wakes_task!(confirmed, exists, isDiscovery));
+        }
       }
     }
   });

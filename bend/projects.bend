@@ -1484,10 +1484,14 @@ def composer_broadcast_idle_hint(target: MessageRecipientKind, any_task_active: 
     case _ _:
       False{}
 
-# Asking the project itself NEVER wakes any execution task; only an explicit user click
-# confirming a follow-up route to a suggested task may wake it.
-def ask_project_wakes_task(user_confirmed_route: Bool) -> Bool:
-  user_confirmed_route
+# Submitting the composer may wake a task ONLY when targeting a specific existing task:
+# asking the lead member (`TargetAskLead`) and broadcasting to all tasks (`TargetAllTasks`) NEVER wake any task.
+def composer_submit_wakes_task(target: MessageRecipientKind, recipient_exists: Bool) -> Bool:
+  match target recipient_exists:
+    case TargetNamedTask{} True{}:
+      True{}
+    case _ _:
+      False{}
 
 # Only an existing, non-discovery execution task in the same project may be suggested as a route target.
 def ask_route_target_allowed(exists: Bool, is_discovery: Bool) -> Bool:
@@ -1496,3 +1500,8 @@ def ask_route_target_allowed(exists: Bool, is_discovery: Bool) -> Bool:
       True{}
     case _ _:
       False{}
+
+# A follow-up route from Ask the Project wakes a task ONLY when the user explicitly confirms
+# AND the target is an existing, non-discovery execution task in the same project.
+def ask_route_wakes_task(user_confirmed: Bool, exists: Bool, is_discovery: Bool) -> Bool:
+  Bool.and(user_confirmed, ask_route_target_allowed(exists, is_discovery))

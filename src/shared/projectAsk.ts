@@ -2,8 +2,8 @@ import { PROJECT_ASK_TARGET, type ProjectMessageTargetKind } from './types';
 
 /*
  * Pure invariants for Ask the Project (read-only lead member Q&A & task routing on the project board).
- * Mirrors `default_message_target`, `composer_broadcast_idle_hint`, `ask_project_wakes_task`, and
- * `ask_route_target_allowed` in `bend/projects.bend`.
+ * Mirrors `default_message_target`, `composer_broadcast_idle_hint`, `composer_submit_wakes_task`,
+ * `ask_route_target_allowed`, and `ask_route_wakes_task` in `bend/projects.bend`.
  */
 
 /** Classifies a raw composer `<select>` value into its semantic recipient kind. */
@@ -34,13 +34,12 @@ export function composerShowsIdleBroadcastHint(target: ProjectMessageTargetKind,
 }
 
 /**
- * Whether an Ask-the-Project interaction may wake an execution task (`ask_project_wakes_task` in
- * `bend/projects.bend`): asking the project itself NEVER wakes any task; only an explicit user click
- * confirming a follow-up send to a specific suggested task may wake that task through the standard
- * named-message path.
+ * Whether submitting the project message composer may wake an execution task (`composer_submit_wakes_task` in
+ * `bend/projects.bend`): only a named message targeting an existing task wakes it; asking the lead member
+ * (`ask-lead`) and broadcasting to all tasks (`all-tasks`) NEVER wake any task.
  */
-export function askProjectWakesTask(userConfirmedRoute: boolean): boolean {
-  return userConfirmedRoute;
+export function composerSubmitWakesTask(target: ProjectMessageTargetKind, recipientExists: boolean): boolean {
+  return target === 'named-task' && recipientExists;
 }
 
 /**
@@ -50,4 +49,13 @@ export function askProjectWakesTask(userConfirmedRoute: boolean): boolean {
  */
 export function canRouteAskToTask(exists: boolean, isDiscovery: boolean): boolean {
   return exists && !isDiscovery;
+}
+
+/**
+ * Whether a suggested route from Ask the Project may wake an execution task (`ask_route_wakes_task` in
+ * `bend/projects.bend`): only when the user explicitly confirms sending to that task AND the target is an
+ * existing, non-discovery execution task in the same project.
+ */
+export function askRouteWakesTask(userConfirmed: boolean, exists: boolean, isDiscovery: boolean): boolean {
+  return userConfirmed && canRouteAskToTask(exists, isDiscovery);
 }

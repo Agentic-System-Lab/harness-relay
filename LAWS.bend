@@ -6487,6 +6487,14 @@ law active_project_composer_defaults_to_all_tasks:
   for has_tasks: Bool
   {Proj.default_message_target(has_tasks, True{}) == Proj.TargetAllTasks{} : Proj.MessageRecipientKind}
 
+law no_tasks_composer_defaults_to_all_tasks:
+  for any_active: Bool
+  {Proj.default_message_target(False{}, any_active) == Proj.TargetAllTasks{} : Proj.MessageRecipientKind}
+
+law default_target_never_triggers_idle_broadcast_hint:
+  for any_active: Bool
+  {Proj.composer_broadcast_idle_hint(Proj.default_message_target(True{}, any_active), any_active) == False{} : Bool}
+
 law idle_broadcast_always_shows_warning_hint:
   {Proj.composer_broadcast_idle_hint(Proj.TargetAllTasks{}, False{}) == True{} : Bool}
 
@@ -6502,8 +6510,19 @@ law named_task_never_shows_idle_broadcast_hint:
   for any_active: Bool
   {Proj.composer_broadcast_idle_hint(Proj.TargetNamedTask{}, any_active) == False{} : Bool}
 
-law ask_project_without_user_route_never_wakes_task:
-  {Proj.ask_project_wakes_task(False{}) == False{} : Bool}
+law ask_lead_submit_never_wakes_task:
+  for recipient_exists: Bool
+  {Proj.composer_submit_wakes_task(Proj.TargetAskLead{}, recipient_exists) == False{} : Bool}
+
+law all_tasks_submit_never_wakes_task:
+  for recipient_exists: Bool
+  {Proj.composer_submit_wakes_task(Proj.TargetAllTasks{}, recipient_exists) == False{} : Bool}
+
+law named_task_submit_requires_existing_target:
+  {Proj.composer_submit_wakes_task(Proj.TargetNamedTask{}, False{}) == False{} : Bool}
+
+law named_task_submit_existing_wakes_task:
+  {Proj.composer_submit_wakes_task(Proj.TargetNamedTask{}, True{}) == True{} : Bool}
 
 law ask_project_route_refuses_missing_task:
   for is_discovery: Bool
@@ -6515,3 +6534,21 @@ law ask_project_route_refuses_discovery_task:
 
 law ask_project_route_allows_existing_execution_task:
   {Proj.ask_route_target_allowed(True{}, False{}) == True{} : Bool}
+
+law ask_route_without_user_confirmation_never_wakes_task:
+  for exists: Bool
+  for is_discovery: Bool
+  {Proj.ask_route_wakes_task(False{}, exists, is_discovery) == False{} : Bool}
+
+law ask_route_missing_task_never_wakes_task:
+  for user_confirmed: Bool
+  for is_discovery: Bool
+  {Proj.ask_route_wakes_task(user_confirmed, False{}, is_discovery) == False{} : Bool}
+
+law ask_route_discovery_never_wakes_task:
+  for user_confirmed: Bool
+  for exists: Bool
+  {Proj.ask_route_wakes_task(user_confirmed, exists, True{}) == False{} : Bool}
+
+law ask_route_confirmed_execution_task_wakes:
+  {Proj.ask_route_wakes_task(True{}, True{}, False{}) == True{} : Bool}

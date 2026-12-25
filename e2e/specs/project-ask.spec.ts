@@ -143,11 +143,74 @@ test.describe('Ask the Project (read-only lead Q&A & task routing)', () => {
     await panel.getByRole('button', { name: 'Stop' }).click();
     await expect(panel).toHaveCount(0);
 
-    // Failed ask shows alert and restores the question text so nothing is lost.
+    // Failed ask shows alert, restores the question text so nothing is lost, and offers Clear to dismiss the error-only panel.
     await composer.getByRole('textbox').fill('Broken request e2e:askfail');
     await composer.getByRole('button', { name: 'Ask', exact: true }).click();
     await expect(panel.locator('.project-ask-error')).toBeVisible({ timeout: TURN_MS });
     await expect(composer.getByRole('textbox')).toHaveValue('Broken request e2e:askfail');
+    await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(panel).toHaveCount(0);
+  });
+
+  test('defaults to All tasks while a task is running, locks draft target while typing, clears Q&A history, and isolates answers across projects', async ({
+    page,
+    relay,
+  }) => {
+    const projectA = await createCompletedProject(relay, {
+      name: 'Project Alpha',
+      tasks: [{ title: 'Alpha Task', purpose: 'Own Alpha work' }],
+    });
+    const projectB = await createCompletedProject(relay, {
+      name: 'Project Beta',
+      tasks: [{ title: 'Beta Task', purpose: 'Own Beta work' }],
+    });
+
+    // Start a slow turn on Alpha Task so Project Alpha has an active task.
+    await relay.api(`/api/conversations/${projectA.ids['Alpha Task']!}/messages`, {
+      body: { text: 'Working slowly e2e:slow=4' },
+    });
+    await page.goto(`${relay.base}/#/task/${projectA.groupId}`);
+    const composer = page.locator('.task-composer');
+    const select = composer.getByRole('combobox');
+
+    // While a task is running, composer defaults to "All tasks" with NO idle-broadcast warning.
+    await expect(select).toHaveValue('');
+    await expect(composer.locator('.task-composer-hint.warn')).toHaveCount(0);
+
+    // Begin typing while active: once text is typed, the recipient locks to "All tasks" even after the task finishes!
+    await composer.getByRole('textbox').fill('Draft broadcast while running');
+    await expect
+      .poll(
+        async () =>
+          (await relay.api<Conversation>(`/api/conversations/${projectA.ids['Alpha Task']!}`)).messages.filter(
+            (m) => m.author.kind === 'agent' && m.status === 'done',
+          ).length,
+        { timeout: TURN_MS },
+      )
+      .toBeGreaterThanOrEqual(2);
+    // Still locked to "All tasks" (did NOT silently flip to __lead__ under the user's draft).
+    await expect(select).toHaveValue('');
+
+    // Switch to Ask the project, ask once, verify Clear removes answers and resets follow-up history to 0.
+    await select.selectOption('__lead__');
+    await composer.getByRole('textbox').fill('First Alpha question e2e:asknoroute');
+    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
+    const panel = page.locator('.project-ask-panel');
+    await expect(panel.locator('.project-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
+    await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(panel).toHaveCount(0);
+
+    // Subsequent ask after Clear starts fresh (no "prior Q&A turn" line).
+    await composer.getByRole('textbox').fill('Fresh Alpha question e2e:asknoroute');
+    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect(panel.locator('.project-ask-entry')).toHaveCount(1, { timeout: TURN_MS });
+    await expect(panel.locator('.project-ask-entry').first()).not.toContainText('prior Q&A');
+
+    // Switching to Project Beta clears Project Alpha's Q&A panel so answers never leak across projects.
+    await page.goto(`${relay.base}/#/task/${projectB.groupId}`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Project Beta' })).toBeVisible();
+    await expect(page.locator('.project-ask-panel')).toHaveCount(0);
+    await expect(page.locator('.task-composer').getByRole('combobox')).toHaveValue('__lead__');
   });
 
   test('renders cleanly without horizontal overflow across desktop, tablet, and narrow 320px viewports in en and zh-TW', async ({
@@ -204,11 +267,19 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     expect(selectBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
     await composer.getByRole('textbox').fill('Summarize auth work');
-    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
-    const routeBtn = page.locator('.project-ask-route-item button').first();
+    const submitBtn = composer.getByRole('button', { name: 'Ask', exact: true });
+    const submitBox = await submitBtn.boundingBox();
+    expect(submitBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await submitBtn.click();
+
+    const routeItem = page.locator('.project-ask-route-item').first();
+    const routeBtn = routeItem.getByRole('button');
+    const routeLink = routeItem.locator('.project-ask-route-head .task-inline-link');
     await expect(routeBtn).toBeVisible({ timeout: TURN_MS });
     const btnBox = await routeBtn.boundingBox();
     expect(btnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    const linkBox = await routeLink.boundingBox();
+    expect(linkBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);

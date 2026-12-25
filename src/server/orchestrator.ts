@@ -11273,7 +11273,11 @@ export class Orchestrator {
     const board = this.taskBoard(groupId);
     if (!board) throw new HttpError(409, t().notTaskGroup);
     const brief = this.store.projectBriefText(groupId);
-    return this.drafts.projectAsk(brief ? { ...board, brief } : board, question, history, signal);
+    const known = board.root ? await knownSecrets({ folders: [board.root], env: {}, saved: [] }) : [];
+    const cleanedHistory = known.length
+      ? history.map((h) => ({ question: redactValues(h.question, known).text, answer: redactValues(h.answer, known).text }))
+      : history;
+    return this.drafts.projectAsk(brief ? { ...board, brief } : board, question, cleanedHistory, signal, known);
   }
 
   /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */
