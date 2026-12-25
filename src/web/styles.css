@@ -16178,12 +16178,18 @@ mark.side-follow-up-mark:focus-visible {
 .side-follow-up-msg-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
+  min-height: 28px;
   flex-wrap: wrap;
 }
 
 .side-follow-up-msg-foot .msg-action {
   opacity: 1;
+}
+
+.side-follow-up-msg-foot .msg-meta {
+  margin-left: auto;
+  padding-left: 8px;
 }
 
 .side-follow-up-composer {
