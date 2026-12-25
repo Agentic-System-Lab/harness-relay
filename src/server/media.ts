@@ -156,9 +156,14 @@ function sameRepo(root: string, cwd: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-/** Whether `real`, inside `root`, is in a `.git` folder (matching `files.ts` across NTFS, HFS+ and 8.3 short names). */
+/** Lexical check for whether `path` inside `root` has a `.git` / hidden-Unicode segment (safe before confirming existence). */
+function inGitLexical(path: string, root: string): boolean {
+  return relative(root, path).split(sep).some(isGit);
+}
+
+/** Whether an existing `real` path inside `root` is in a `.git` folder (matching `files.ts` across NTFS, HFS+ and 8.3 short names). */
 function inGit(real: string, root: string): boolean {
-  return relative(root, real).split(sep).some(isGit) || hiddenNatively(root, real);
+  return inGitLexical(real, root) || hiddenNatively(root, real);
 }
 
 /**
@@ -215,10 +220,11 @@ export function downloadProblem(ref: string, roots: string[]): 'missing' | 'outs
   for (const root of roots) {
     try {
       const realRoot = realpathSync(root);
+      if (isProtectedRootLink(root, realRoot)) continue;
       const target = resolve(realRoot, ref);
       const base = inside(target, realRoot) ? realRoot : inside(target, resolve(root)) ? resolve(root) : undefined;
       if (!base) continue;
-      if (inGit(target, base)) return 'outside';
+      if (inGitLexical(target, base)) return 'outside';
       within = true;
       let real: string;
       try {
