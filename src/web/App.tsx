@@ -1125,6 +1125,7 @@ function RelayApp() {
               asking={leadAsking}
               pendingQuestion={leadAskPending}
               error={leadAskError}
+              hasReadyMember={providers.length ? providers.some((p) => providerState(p) === 'ok') : true}
               conversations={conversations}
               groups={groups}
               onAsk={(q) => void submitLeadAsk(q)}

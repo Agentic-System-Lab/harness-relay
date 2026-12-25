@@ -208,6 +208,38 @@ test.describe('Ask the Lead Member (global read-only workspace Q&A, voice input 
     await expect(input).toHaveValue('Break this e2e:askfail');
   });
 
+  test('shows an onboarding empty state with Add your first member and Guided tour when no members are ready', async ({ page, relay }) => {
+    await page.route('**/api/providers', async (route) => {
+      const resp = await route.fetch();
+      const list = (await resp.json()) as { installed: boolean; auth: { loggedIn: boolean | null } }[];
+      await route.fulfill({
+        response: resp,
+        json: list.map((p) => ({ ...p, installed: false, auth: { loggedIn: false } })),
+      });
+    });
+
+    await page.goto(relay.base);
+    await page.locator('.sidebar-actions .sidebar-action-lead').click();
+
+    const dialog = page.locator('.lead-ask-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.lead-ask-empty')).toBeVisible();
+    await expect(dialog.locator('.lead-ask-starter')).toHaveCount(0);
+    await expect(dialog.locator('.lead-ask-composer')).toHaveCount(0);
+
+    // Take the guided tour works right away without a member.
+    await dialog.getByRole('button', { name: 'Take the guided tour' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Reopen and click Add your first member -> routes directly to Settings → Members.
+    await page.locator('.sidebar-actions .sidebar-action-lead').click();
+    await dialog.getByRole('link', { name: 'Add your first member' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/#\/settings\/overview$/);
+  });
+
   test('renders cleanly without horizontal overflow across 320px, 390px, 768px, and 1280px in en & zh-TW (light & dark)', async ({
     page,
     relay,

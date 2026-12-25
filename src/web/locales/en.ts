@@ -275,6 +275,11 @@ export const en: Messages = {
       'How do I set up automations or connect apps?',
       'How do Projects, Focus reading, and voice input work?',
     ],
+    askLeadNoMembersTitle: 'Add your first member to ask the lead',
+    askLeadNoMembersBody:
+      'Ask the lead member runs read-only on your configured lead member. Add or sign in to a member in Settings, or take the guided tour to explore Harness Relay first.',
+    askLeadAddMember: 'Add your first member',
+    askLeadOpenTour: 'Take the guided tour',
     searchTitle: 'Search conversations',
     searchPlaceholder: 'Search conversations',
     clearSearch: 'Clear search',

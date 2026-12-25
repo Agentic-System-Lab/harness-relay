@@ -338,6 +338,11 @@ export const zhTW = {
       '怎麼設定自動任務或連接常用 App？',
       '專案、重點閱讀和語音輸入要怎麼用？',
     ] as readonly string[],
+    askLeadNoMembersTitle: '先加入第一位成員，就能快速問首席成員',
+    askLeadNoMembersBody:
+      '快速問首席成員需要至少一位已設定且可用的成員（唯讀、不改動檔案也不喚醒任務）。先到設定加入並登入成員，或先瀏覽功能導覽認識 Harness Relay。',
+    askLeadAddMember: '加入第一位成員',
+    askLeadOpenTour: '瀏覽功能導覽',
     searchTitle: '搜尋對話',
     searchPlaceholder: '搜尋對話內容',
     clearSearch: '清除搜尋',

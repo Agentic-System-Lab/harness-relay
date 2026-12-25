@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { WORKSPACE_ASK_LIMITS, type ConversationGroup, type ConversationSummary, type WorkspaceAskRoute } from '../../shared/types';
 import { useT } from '../i18n';
-import { revealItem, scrollToSection } from '../route';
+import { revealItem, scrollToSection, settingsHref } from '../route';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
 import { insertTranscript } from '../voice';
 import { resolveWorkspaceRoute, type WorkspaceAskEntry } from '../workspaceAsk';
@@ -43,6 +43,7 @@ export function LeadAskDialog({
   asking,
   pendingQuestion,
   error,
+  hasReadyMember = true,
   conversations,
   groups,
   onAsk,
@@ -60,6 +61,7 @@ export function LeadAskDialog({
   asking: boolean;
   pendingQuestion?: string;
   error?: string;
+  hasReadyMember?: boolean;
   conversations: readonly ConversationSummary[];
   groups: readonly ConversationGroup[];
   onAsk: (question: string) => void;
@@ -170,6 +172,7 @@ export function LeadAskDialog({
   };
 
   const canClear = (entries.length > 0 || Boolean(error) || Boolean(voiceError)) && !asking;
+  const noMembers = !hasReadyMember && entries.length === 0 && !asking;
 
   return (
     <DialogShell title={s.askLeadTitle} onClose={onClose} wide portal restoreFocus={restoreFocus} className="lead-ask-dialog">
@@ -191,7 +194,29 @@ export function LeadAskDialog({
       </div>
 
       <div ref={scroller} className="lead-ask-scroll">
-        {entries.length === 0 && !asking && (
+        {noMembers && (
+          <div className="lead-ask-empty">
+            <div className="lead-ask-empty-head">
+              <SparkleIcon size={18} />
+              <h3>{s.askLeadNoMembersTitle}</h3>
+            </div>
+            <p className="muted small">{s.askLeadNoMembersBody}</p>
+            <div className="lead-ask-empty-actions">
+              <a
+                className="primary lead-ask-empty-cta"
+                href={settingsHref('overview')}
+                onClick={(e) => handleLinkClick(e, { href: settingsHref('overview'), settingsSection: 'overview', gone: false })}
+              >
+                {s.askLeadAddMember}
+              </a>
+              <button type="button" className="ghost" onClick={() => handleActionClick('tour')}>
+                {s.askLeadOpenTour}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!noMembers && entries.length === 0 && !asking && (
           <div className="lead-ask-starters" role="group" aria-label={s.askLeadTitle}>
             {s.askLeadStarters.map((prompt) => (
               <button key={prompt} type="button" className="ghost lead-ask-starter" onClick={() => submit(prompt)}>
@@ -314,46 +339,48 @@ export function LeadAskDialog({
         </p>
       )}
 
-      <div className="lead-ask-composer">
-        <textarea
-          ref={box}
-          data-autofocus
-          rows={1}
-          value={draft}
-          maxLength={WORKSPACE_ASK_LIMITS.questionChars}
-          placeholder={entries.length > 0 ? s.askLeadFollowUpPlaceholder : s.askLeadPlaceholder}
-          aria-label={entries.length > 0 ? s.askLeadFollowUpPlaceholder : s.askLeadPlaceholder}
-          readOnly={asking}
-          aria-busy={asking}
-          onChange={(e) => {
-            setVoiceError('');
-            updateDraft(e.target.value);
-          }}
-          onKeyDown={onKeyDown}
-        />
-        <div className="lead-ask-composer-actions">
-          {!asking && (
-            <VoiceButton
-              onText={onVoiceText}
-              onError={setVoiceError}
-              onOpenSettings={() => {
-                restoreFocus.current = false;
-                onNavigated();
-                onClose();
-              }}
-            />
-          )}
-          {asking ? (
-            <button type="button" className="ghost small-button lead-ask-submit" onClick={onStop}>
-              {s.askLeadStop}
-            </button>
-          ) : (
-            <button type="button" className="primary small-button lead-ask-submit" disabled={!draft.trim()} onClick={() => submit()}>
-              {s.askLeadSend}
-            </button>
-          )}
+      {!noMembers && (
+        <div className="lead-ask-composer">
+          <textarea
+            ref={box}
+            data-autofocus
+            rows={1}
+            value={draft}
+            maxLength={WORKSPACE_ASK_LIMITS.questionChars}
+            placeholder={entries.length > 0 ? s.askLeadFollowUpPlaceholder : s.askLeadPlaceholder}
+            aria-label={entries.length > 0 ? s.askLeadFollowUpPlaceholder : s.askLeadPlaceholder}
+            readOnly={asking}
+            aria-busy={asking}
+            onChange={(e) => {
+              setVoiceError('');
+              updateDraft(e.target.value);
+            }}
+            onKeyDown={onKeyDown}
+          />
+          <div className="lead-ask-composer-actions">
+            {!asking && (
+              <VoiceButton
+                onText={onVoiceText}
+                onError={setVoiceError}
+                onOpenSettings={() => {
+                  restoreFocus.current = false;
+                  onNavigated();
+                  onClose();
+                }}
+              />
+            )}
+            {asking ? (
+              <button type="button" className="ghost small-button lead-ask-submit" onClick={onStop}>
+                {s.askLeadStop}
+              </button>
+            ) : (
+              <button type="button" className="primary small-button lead-ask-submit" disabled={!draft.trim()} onClick={() => submit()}>
+                {s.askLeadSend}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </DialogShell>
   );
 }

@@ -497,6 +497,58 @@
   display: inline-flex;
 }
 
+.lead-ask-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.lead-ask-empty-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+
+.lead-ask-empty-head > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.lead-ask-empty-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.lead-ask-empty p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.lead-ask-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.lead-ask-empty-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
 .lead-ask-working {
   display: flex;
   align-items: center;
@@ -893,6 +945,10 @@
   .lead-ask-composer textarea {
     min-height: 44px;
     padding: 10px 0;
+  }
+
+  .lead-ask-empty-actions > * {
+    min-height: 44px;
   }
 }
 
