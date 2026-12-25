@@ -45,6 +45,7 @@ src/
   shared/auth.ts           signing a browser in (server and UI): one-time codes (Crockford base 32), the link's #code= fragment, a browser's label, the key header
   shared/authAlert.ts      proactive sign-in expiry alert rules (server, proved in bend/budget_auth.bend): per-(provider, account) cooldown deduplication (`AuthAlertTracker`, `authAlertDecision`, `authStateAfterEvent`)
   shared/budget.ts         hierarchical soft budget limits (server and UI, proved in bend/budget_auth.bend): Conversation → Project → Schedule threshold evaluation (`checkBudgetHierarchy`), non-negative remaining USD and Claude `--max-budget-usd` retry tightening (`remainingBudgetUsd`, `effectiveClaudeBudgetUsd`)
+  shared/compaction.ts     pure tool-output compaction usage helpers (server and UI, proved in bend/cost_optimization.bend): display gate (`compactionRowShown`), cache-prefix stability (`compactionCacheStable`, `compactionCacheStatus`), conservative token-savings estimate (`estimateCompactionSavedTokens`), attempt merging (`mergeCompactionUsage`), and SQLite JSON validation (`parseCompactionUsage`)
   shared/share.ts          a shared page's placeholder links to the files that go along (written by the UI, filled in by the server), and sizes as the share limits count them
   shared/schedule.ts       when a schedule sends next: wall-clock times in a time zone, clock changes (server and UI); whether an automation, as it is now, takes an event sent to it, only the automation it came for (eventRefusal, EventFrom)
   shared/scheduleProposal.ts  a schedule an agent proposes in its reply: its <schedule> block taken out, read, hidden while it streams; made in a time zone (server and UI)
@@ -215,7 +216,7 @@ src/
     previewObserve.ts      read-only `preview_observe` gateway tool scoped to the current conversation's active preview (snapshot-bound status, logs, console errors, read-only probe, or static entrypoint diagnostics; masked and framed as data)
     workspaceIndex.ts      incremental in-memory `node:sqlite` workspace metadata index (`files`, `symbols`, `headings`) exposed as the read-only `workspace_index` gateway tool above the file-count threshold (`workspaceHasMinFiles`, `workspaceIndexGranted`; proved in `bend/cost_optimization.bend`)
     toolOutputCompact.ts   deterministic zero-cache-invalidation tool-output compaction (`BlockPatchStore`, cross-tool pointers across line-shifted file re-reads, test-log trimming, grep grouping, homogeneous JSON array summaries)
-    llmCostProxy.ts        loopback-only (`127.0.0.1`) HTTP interposition proxy for Anthropic Messages, OpenAI Chat Completions, and OpenAI Responses applying `BlockPatchStore` compaction and recording token usage & prefix stability
+    llmCostProxy.ts        loopback-only (`127.0.0.1`) HTTP interposition proxy for Anthropic Messages, OpenAI Chat Completions, and OpenAI Responses applying `BlockPatchStore` compaction, crediting 2xx-only `requestSavedChars` (`proxyCallCountsSavings`), computing per-attempt deltas (`diffProxyMetrics`), and recording token usage & prefix stability
     previewDocker.ts previewRuntime.ts previewDockerPackages.ts previewDockerWire.ts  a local Docker engine found; npm builds and Node.js backends in offline Linux containers
     previewDockerInstall.ts  installing Docker for container previews on request: what each platform runs (previewDockerInstallPlan), the installer held against changes until it starts
     previewContainer.ts previewCompose.ts previewTar.ts previewEngine.ts  a project with a Dockerfile or compose file previewed: its plan, its snapshot sent to docker build, the main service's terminal
@@ -337,7 +338,7 @@ src/
     delimited.ts           pure RFC 4180 CSV/TSV parser (with Unix literal-TSV fallback and truncation drop) and Files panel view-mode decisions (proved in bend/features.bend)
     briefFormat.ts         pure formatting-toolbar (`applyBriefFormat`) and stage-aware post-save routing (`briefSaveAction`) logic for `ProjectBriefDialog`
     projectMessages.ts     the board's messages: their rows, days, senders and recipients, and search (messageRows, searchMessages)
-    questionUsage.ts       Question usage's logic: a question's finished stages and the rows of their tokens and cost
+    questionUsage.ts       Question usage's logic: a question's finished stages, billable token/cost subtotals (`rowCountsInReportedSubtotal`, proved in bend/cost_optimization.bend), and per-turn token compaction savings (`totalEstimatedSavedTokens`)
     connectors.ts          the mail and calendar accounts' forms without React: the providers' usual servers, a new account's id, what a form saves
     publish.ts             Publish to the cloud's dialog logic: the app's name, its environment variables (from the compose file or added), what may be sent
     dialogs.css            the dialogs' styles (design §10.1, with components/DialogShell.tsx)

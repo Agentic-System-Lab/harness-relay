@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import { taskProgressDone } from '../shared/projectProgress';
 import { projectAskCanSend, projectAskCommitAllowed } from '../shared/projectAsk';
@@ -17,7 +18,7 @@ import {
 import type { AppPreviews } from './appPreviews';
 import { claudeProviderSwitch } from './agentEnv';
 import { claudeEndpointUrl, claudeUserSettings } from './agents/claude';
-import { proxyRouteEligible, type LlmCostProxy, type ProxyRouteHandle } from './llmCostProxy';
+import { diffProxyMetrics, proxyRouteEligible, type LlmCostProxy, type ProxyRouteHandle, type ProxyRouteMetrics } from './llmCostProxy';
 import { workspaceHasMinFiles, workspaceIndexGranted } from './workspaceIndex';
 import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
@@ -28,6 +29,7 @@ import type {
   BudgetUsage,
   CheckCommand,
   CheckOutcome,
+  CompactionUsage,
   DurableCheckpoint,
   DurableRunOrigin,
   DurableRunRecord,
@@ -14948,6 +14950,7 @@ export class Orchestrator {
     /** Active project threads whose `expect-reply="yes"` messages were delivered in this turn. */
     let taskExpectingReplies: { threadId: string; title: string }[] = [];
     let spent: ReportedUsage = {};
+    let compaction: CompactionUsage | undefined;
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
     // `recovery`: an attempt after one that failed (`turn()`'s loop), told it carries on or is sent again.
@@ -15338,6 +15341,7 @@ export class Orchestrator {
       // it changes; as it begins, what the turn's record was, as saved (its last attempt's, or the session a fresh retry
       // set aside).
       running = { before, given, partsBefore, saidSaved: false };
+      const attemptRoutes: Array<{ handle: ProxyRouteHandle; before: ProxyRouteMetrics }> = [];
       try {
         if (!memberCanSpeak(this.isPaused(agent.provider))) {
           throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)), false);
@@ -15358,6 +15362,12 @@ export class Orchestrator {
           const proxy = this.costProxy;
           const level = costOpt.costProxy;
           const routeFor = (upstream: string): ProxyRouteHandle => {
+            const trackRoute = (handle: ProxyRouteHandle): ProxyRouteHandle => {
+              if (!attemptRoutes.some((r) => r.handle === handle)) {
+                attemptRoutes.push({ handle, before: handle.metrics() });
+              }
+              return handle;
+            };
             const key = `${conv.id}\0${agent.id}\0${upstream}`;
             const existing = this.costProxyRoutes.get(key);
             if (existing && existing.level === level) {
@@ -15370,7 +15380,7 @@ export class Orchestrator {
                 // Refresh LRU position so active routes are not evicted.
                 this.costProxyRoutes.delete(key);
                 this.costProxyRoutes.set(key, existing);
-                return existing.handle;
+                return trackRoute(existing.handle);
               }
             }
             if (existing) {
@@ -15390,7 +15400,7 @@ export class Orchestrator {
             }
             const handle = proxy.createRoute(upstream, { level });
             this.costProxyRoutes.set(key, { handle, sessionId: state.sessionId, level });
-            return handle;
+            return trackRoute(handle);
           };
           const activeEndpoint = endpointModel(attemptBackends, model);
           if (proxyRouteEligible({ proxyReady, isCustomEndpoint: Boolean(activeEndpoint), isClaudeFirstParty: false })) {
@@ -15542,6 +15552,9 @@ export class Orchestrator {
         }
         throw err;
       } finally {
+        for (const { handle, before: routeBefore } of attemptRoutes) {
+          compaction = mergeCompactionUsage(compaction, diffProxyMetrics(routeBefore, handle.metrics()));
+        }
         this.activeTurns.delete(activeTurn);
         activeHeartbeat?.dispose();
         activeHeartbeat = undefined;
@@ -16082,7 +16095,13 @@ export class Orchestrator {
     } finally {
       // Never left sending, however the turn ended: what it held goes out (`doneSending()`).
       if (sending && !sending.done) this.doneSending(conv, msg, sending, false);
-      msg.meta = { ...msg.meta, durationMs: Date.now() - started, costUsd: spent.costUsd, ...withSubModelTokens(spent, subModel) };
+      msg.meta = {
+        ...msg.meta,
+        durationMs: Date.now() - started,
+        costUsd: spent.costUsd,
+        ...withSubModelTokens(spent, subModel),
+        ...(compaction ? { compaction } : {}),
+      };
       // The CLI is gone: requests it was still waiting on can no longer be answered, nor can new ones.
       turnOver = true;
       for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });

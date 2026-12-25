@@ -14,9 +14,18 @@ import { Store } from '../src/server/store';
 import { gzipSync } from 'node:zlib';
 import { BlockPatchStore, looksLikeErrorOutput, passJsonArray, passSearchGroup, passTestLog } from '../src/server/toolOutputCompact';
 import {
+  compactionCacheStatus,
+  compactionRowShown,
+  estimateCompactionSavedTokens,
+  mergeCompactionUsage,
+  parseCompactionUsage,
+} from '../src/shared/compaction';
+import {
   detectDialect,
+  diffProxyMetrics,
   extractUsageFromResponse,
   LlmCostProxy,
+  proxyCallCountsSavings,
   resolveProxyTargetUrl,
   rewriteRequestPayload,
 } from '../src/server/llmCostProxy';
@@ -546,5 +555,252 @@ describe('LlmCostProxy (Phase 2)', () => {
     const oaRes = rewriteRequestPayload('openai-chat', oaErr1, oaStore);
     expect(oaRes.compactedThisTurn).toBe(0);
     expect(JSON.stringify(oaRes.payload)).not.toContain('[same ');
+  });
+
+  it('tracks 2xx-only requestSavedChars across calls, computes non-overlapping turn deltas, and persists compaction metadata', async () => {
+    let statusCode = 200;
+    const upstream = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'msg_1',
+            type: 'message',
+            usage: { input_tokens: 500, output_tokens: 40 },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+    cleanup.push(() => new Promise<void>((r) => upstream.close(() => r())));
+    const upstreamPort = (upstream.address() as AddressInfo).port;
+
+    const proxy = new LlmCostProxy();
+    await proxy.start();
+    cleanup.push(() => proxy.stop());
+    const route = proxy.createRoute(`http://127.0.0.1:${upstreamPort}`, { level: 'medium' });
+
+    const bigFile = Array.from({ length: 60 }, (_, i) => `${i + 1}→export const field_${i} = "repeated_payload_${i}";`).join('\n');
+    const turn1Call1 = {
+      model: 'claude-sonnet-4',
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'Read', input: { file_path: 'src/a.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: bigFile }] },
+      ],
+    };
+    const turn1Call2 = {
+      model: 'claude-sonnet-4',
+      messages: [
+        ...turn1Call1.messages,
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'c2', name: 'Read', input: { file_path: 'src/a.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c2', content: bigFile }] },
+      ],
+    };
+
+    const t1Before = route.metrics();
+    await fetch(`${route.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(turn1Call1),
+    });
+    await fetch(`${route.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(turn1Call2),
+    });
+    const t1After = route.metrics();
+    const t1Delta = diffProxyMetrics(t1Before, t1After)!;
+    expect(t1Delta).toBeDefined();
+    expect(t1Delta.llmCalls).toBe(2);
+    expect(t1Delta.compactedBlocks).toBe(1);
+    expect(t1Delta.pointerHits).toBe(1);
+    expect(t1Delta.savedChars).toBeGreaterThan(2000);
+    expect(t1Delta.requestSavedChars).toBe(t1Delta.savedChars);
+    expect(t1Delta.prefixStableTurns).toBe(1);
+    expect(t1Delta.prefixDriftTurns).toBe(0);
+    expect(compactionRowShown(t1Delta)).toBe(true);
+    expect(compactionCacheStatus(t1Delta)).toBe('stable');
+    expect(estimateCompactionSavedTokens(t1Delta.requestSavedChars)).toBeGreaterThan(500);
+
+    // Turn 2: first a failed 429 request (must NOT credit requestSavedChars), then a 200 request reusing cached patch!
+    const t2Before = route.metrics();
+    const turn2Call = {
+      model: 'claude-sonnet-4',
+      messages: [
+        ...turn1Call2.messages,
+        { role: 'assistant', content: [{ type: 'text', text: 'Working...' }] },
+        { role: 'user', content: 'Continue' },
+      ],
+    };
+    statusCode = 429;
+    await fetch(`${route.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(turn2Call),
+    });
+    expect(diffProxyMetrics(t2Before, route.metrics())!.requestSavedChars).toBe(0);
+
+    statusCode = 200;
+    await fetch(`${route.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(turn2Call),
+    });
+    const t2Delta = diffProxyMetrics(t2Before, route.metrics())!;
+    expect(t2Delta.llmCalls).toBe(2);
+    // No NEW blocks compacted in Turn 2, yet Turn 1's cached patch saved chars on the 200 call!
+    expect(t2Delta.compactedBlocks).toBe(0);
+    expect(t2Delta.savedChars).toBe(0);
+    expect(t2Delta.requestSavedChars).toBe(t1Delta.savedChars);
+    expect(compactionRowShown(t2Delta)).toBe(true);
+
+    // Merging retry/repair attempts sums counters accurately.
+    const merged = mergeCompactionUsage(t1Delta, t2Delta)!;
+    expect(merged.llmCalls).toBe(4);
+    expect(merged.requestSavedChars).toBe(t1Delta.savedChars * 2);
+
+    // Pure helpers edge cases
+    expect(proxyCallCountsSavings({ isPassthrough: false, statusOk: true, hasSavedChars: true })).toBe(true);
+    expect(proxyCallCountsSavings({ isPassthrough: false, statusOk: false, hasSavedChars: true })).toBe(false);
+    expect(estimateCompactionSavedTokens(0)).toBe(0);
+    expect(estimateCompactionSavedTokens(-10)).toBe(0);
+    expect(estimateCompactionSavedTokens(Number.NaN)).toBe(0);
+    expect(estimateCompactionSavedTokens(1)).toBe(1);
+    expect(estimateCompactionSavedTokens(4000)).toBe(1000);
+    expect(compactionCacheStatus({ prefixStableTurns: 0, prefixDriftTurns: 0 })).toBe('none');
+    expect(compactionCacheStatus({ prefixStableTurns: 2, prefixDriftTurns: 1 })).toBe('drift');
+    expect(parseCompactionUsage(null)).toBeUndefined();
+    expect(parseCompactionUsage({ llmCalls: -1 })).toBeUndefined();
+    expect(parseCompactionUsage({ ...t1Delta, level: 'bogus' })?.level).toBeUndefined();
+
+    // SQLite persistence round-trip (schema migration #93) + malformed JSON resilience
+    const db = openDatabase(':memory:');
+    cleanup.push(async () => db.close());
+    const store = new Store(db);
+    const conv = {
+      id: 'c_compact',
+      title: 'Compaction test',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Claude', provider: 'claude' as const, role: 'Dev' }],
+      messages: [
+        {
+          id: 'm1',
+          author: { kind: 'agent' as const, agentId: 'a1' },
+          agentName: 'Claude',
+          provider: 'claude' as const,
+          createdAt: 1000,
+          status: 'done' as const,
+          parts: [{ type: 'text' as const, text: 'Done' }],
+          meta: { round: 1, inputTokens: 12_000, outputTokens: 500, costUsd: 0.05, compaction: t1Delta },
+        },
+      ],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4, cwd: '/tmp', permission: 'read-only' as const },
+      agentState: {},
+      worktrees: {},
+      allowRules: [],
+    };
+    store.create(conv);
+    store.saveMessage(conv.id, conv.messages[0]!, true);
+    const reloaded = new Store(db).get(conv.id)!;
+    expect(reloaded.messages[0]!.meta?.compaction).toEqual(t1Delta);
+
+    // Corrupted JSON in messages.compaction must be ignored cleanly rather than crashing load.
+    db.prepare('UPDATE messages SET compaction = ? WHERE id = ?').run('{bad json', 'm1');
+    const safeReload = new Store(db).get(conv.id)!;
+    expect(safeReload.messages[0]!.meta?.compaction).toBeUndefined();
+    expect(safeReload.messages[0]!.meta?.inputTokens).toBe(12_000);
+  });
+
+  it('isolates prefix stability across cache_control moves, auxiliary/subagent threads, and non-2xx/network errors (H1/M1)', async () => {
+    let statusCode = 200;
+    const upstream = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: 'msg_h1', type: 'message', usage: { input_tokens: 100, output_tokens: 20 } }));
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+    cleanup.push(() => new Promise<void>((r) => upstream.close(() => r())));
+    const port = (upstream.address() as AddressInfo).port;
+
+    const proxy = new LlmCostProxy();
+    await proxy.start();
+    cleanup.push(() => proxy.stop());
+    const route = proxy.createRoute(`http://127.0.0.1:${port}`, { level: 'medium' });
+
+    const post = (messages: unknown[]) =>
+      fetch(`${route.baseUrl}/v1/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-sonnet-4', messages }),
+      }).then((r) => r.text());
+
+    // 1) A 429 retry before the first 200 on the same prompt must NOT falsely credit prefixStableTurns.
+    const msg0WithCache = {
+      role: 'user',
+      content: [{ type: 'text', text: 'Main task prompt', cache_control: { type: 'ephemeral' } }],
+    };
+    statusCode = 429;
+    await post([msg0WithCache]);
+    statusCode = 200;
+    await post([msg0WithCache]);
+    expect(route.metrics().prefixStableTurns).toBe(0);
+    expect(route.metrics().prefixDriftTurns).toBe(0);
+
+    // 2) An unrelated 1-message auxiliary Haiku classifier call on the same route must NOT drift or overwrite the main baseline.
+    await post([{ role: 'user', content: 'Classify title for this chat' }]);
+    expect(route.metrics().prefixStableTurns).toBe(0);
+    expect(route.metrics().prefixDriftTurns).toBe(0);
+
+    // 3) Main Call 2 moves `cache_control` off messages[0] onto messages[2]: must count as STABLE (not drift!).
+    const msg0NoCache = { role: 'user', content: [{ type: 'text', text: 'Main task prompt' }] };
+    const msg1 = { role: 'assistant', content: [{ type: 'text', text: 'Inspecting files...' }] };
+    const msg2WithCache = {
+      role: 'user',
+      content: [{ type: 'text', text: 'Next step', cache_control: { type: 'ephemeral' } }],
+    };
+    await post([msg0NoCache, msg1, msg2WithCache]);
+    expect(route.metrics().prefixStableTurns).toBe(1);
+    expect(route.metrics().prefixDriftTurns).toBe(0);
+
+    // 4) An interleaved 2-turn subagent thread on the same route tracks its own baseline without drifting main.
+    const sub0 = { role: 'user', content: 'Subagent explore prompt' };
+    await post([sub0]);
+    await post([sub0, { role: 'assistant', content: 'Done exploring' }, { role: 'user', content: 'Summarize' }]);
+    expect(route.metrics().prefixStableTurns).toBe(2);
+    expect(route.metrics().prefixDriftTurns).toBe(0);
+
+    // 5) Genuine mid-history mutation on the main thread DOES increment prefixDriftTurns.
+    const msg1Mutated = { role: 'assistant', content: [{ type: 'text', text: 'REWRITTEN HISTORY' }] };
+    await post([msg0NoCache, msg1Mutated, msg2WithCache, { role: 'assistant', content: 'Ok' }]);
+    expect(route.metrics().prefixDriftTurns).toBe(1);
+
+    // 6) Network failure / unreachable upstream before any response: diffProxyMetrics returns undefined (never persists llmCalls: 0).
+    const deadServer = createServer(() => {});
+    await new Promise<void>((r) => deadServer.listen(0, '127.0.0.1', r));
+    const deadPort = (deadServer.address() as AddressInfo).port;
+    await new Promise<void>((r) => deadServer.close(() => r()));
+    const deadRoute = proxy.createRoute(`http://127.0.0.1:${deadPort}`, { level: 'medium' });
+    const bigFile = Array.from({ length: 50 }, (_, i) => `${i + 1}→export const k_${i} = "val_${i}";`).join('\n');
+    const beforeDead = deadRoute.metrics();
+    const deadRes = await fetch(`${deadRoute.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4',
+        messages: [
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'd1', name: 'Read', input: { file_path: 'a.ts' } }] },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'd1', content: bigFile }] },
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'd2', name: 'Read', input: { file_path: 'a.ts' } }] },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'd2', content: bigFile }] },
+        ],
+      }),
+    });
+    expect(deadRes.status).toBe(502);
+    expect(diffProxyMetrics(beforeDead, deadRoute.metrics())).toBeUndefined();
   });
 });

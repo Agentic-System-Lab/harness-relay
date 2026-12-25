@@ -39,9 +39,11 @@ import {
   memberOverviewState,
   memberStaysInOverview,
 } from '../src/shared/memberPause';
+import { compactionCacheStable, compactionRowShown } from '../src/shared/compaction';
 import { workspaceFileIndexable, workspaceIndexGranted, workspaceSqlAllowed } from '../src/server/workspaceIndex';
 import { compactionMayModify } from '../src/server/toolOutputCompact';
-import { proxyRequestAdmitted, proxyRouteEligible } from '../src/server/llmCostProxy';
+import { proxyCallCountsSavings, proxyRequestAdmitted, proxyRouteEligible } from '../src/server/llmCostProxy';
+import { rowCountsInReportedSubtotal } from '../src/web/questionUsage';
 import { assistantReadiness } from '../src/web/clis';
 import { readyProviders } from '../src/web/templates';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
@@ -9028,6 +9030,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             co.proxy_route_eligible!(proxyReady, isCustomEndpoint, isClaudeFirstParty),
           );
         }
+      }
+    }
+
+    for (const isPassthrough of [false, true]) {
+      for (const statusOk of [false, true]) {
+        for (const hasSavedChars of [false, true]) {
+          expect(proxyCallCountsSavings({ isPassthrough, statusOk, hasSavedChars })).toBe(
+            co.proxy_call_counts_savings!(isPassthrough, statusOk, hasSavedChars),
+          );
+        }
+      }
+    }
+
+    for (const hasCompaction of [false, true]) {
+      for (const hasSavedChars of [false, true]) {
+        const compaction = hasCompaction
+          ? {
+              llmCalls: 1,
+              compactedBlocks: 1,
+              pointerHits: 0,
+              savedChars: hasSavedChars ? 1000 : 0,
+              requestSavedChars: hasSavedChars ? 1000 : 0,
+              prefixStableTurns: 0,
+              prefixDriftTurns: 0,
+            }
+          : undefined;
+        expect(compactionRowShown(compaction)).toBe(co.compaction_row_shown!(hasCompaction, hasSavedChars));
+      }
+    }
+
+    for (const kind of ['planning', 'combined', 'modelCheck', 'member', 'review', 'decision', 'compaction'] as const) {
+      expect(rowCountsInReportedSubtotal({ kind })).toBe(co.row_counts_in_reported_subtotal!(kind === 'decision', kind === 'compaction'));
+    }
+
+    for (const hasStable of [false, true]) {
+      for (const hasDrift of [false, true]) {
+        expect(compactionCacheStable({ hasStable, hasDrift })).toBe(co.compaction_cache_stable!(hasStable, hasDrift));
       }
     }
   });

@@ -1860,6 +1860,15 @@ export const zhTW = {
       stop: '提早結束',
       continue: '繼續討論',
     } as Record<DecisionOutcome, string>,
+    compactionStage: (name: string) => `省 Token 優化 · @${name}`,
+    compactionBlocks: (n: number) => `壓縮 ${n} 處`,
+    compactionBlocksWithPointers: (blocks: number, pointers: number) => `壓縮 ${blocks} 處（${pointers} 次指標）`,
+    compactionCachedPatches: '沿用先前壓縮',
+    compactionCacheStable: '快取穩定',
+    compactionCacheDrift: (n: number) => `前綴變動 ${n} 次`,
+    compactionSaved: (tokens: string) => `省 ~${tokens}`,
+    compactionSubtotal: '估計節省輸入',
+    compactionSubtotalValue: (tokens: string) => `~${tokens}`,
   },
   message: {
     openImage: (name: string) => `開啟 ${name}`,
@@ -6711,7 +6720,7 @@ export const zhTW = {
       },
       {
         title: '客製化設定',
-        body: '在「設定 → 團隊」管理團隊範本；在「設定 → 工具」管理工具庫（MCP、skill、記憶、省 Token 優化、hook 與團隊檢查）；在「進階」即時調整團隊人數與逾時上限。',
+        body: '在「設定 → 團隊」管理團隊範本；在「設定 → 工具」管理工具庫（MCP、skill、記憶、省 Token 優化〔壓縮節省量會顯示於問題用量明細〕、hook 與團隊檢查）；在「進階」調整上限。',
         action: ['開啟工具庫', '開啟執行上限與環境參數'],
       },
       {

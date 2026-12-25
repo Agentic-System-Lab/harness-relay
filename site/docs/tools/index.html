@@ -916,7 +916,9 @@
                 Claude Code turns through a loopback-only <code>127.0.0.1</code> proxy. Each new tool output is compacted once
                 and frozen by content hash—replacing repeated or line-shifted file re-reads with cross-tool pointers, trimming
                 verbose passing test logs while keeping failures and summaries, grouping repeated <code>grep</code> paths, and
-                (in <b>Heavy</b> mode) summarizing large homogeneous JSON arrays. Error outputs are never modified.
+                (in <b>Heavy</b> mode) summarizing large homogeneous JSON arrays. Error outputs are never modified. Per-turn
+                savings, pointer hits and cache-prefix stability appear directly in
+                <a href="../first-chat/#question-usage"><b>Question usage</b></a> whenever a turn avoids tool-output characters.
               </li>
               <li>
                 <b>Read-only <code>workspace_index</code> SQLite tool</b> (default <b>On</b>, minimum 100 files, max 2048 KB per
@@ -927,6 +929,12 @@
                 files and protected paths.
               </li>
             </ul>
+            <p>
+              <b>Which tasks save the most tokens:</b> multi-turn edit → re-read → test debugging loops, large-repository
+              cross-file grep and symbol refactoring (100+ files), and long tool-heavy turns on default Claude Code or custom
+              endpoints where compacted outputs stay in context across many subsequent LLM calls. Single-turn chat or first-time
+              reads of unique files see little or no compaction by design.
+            </p>
           </section>
 
           <section id="hooks" aria-labelledby="hooks-title">
