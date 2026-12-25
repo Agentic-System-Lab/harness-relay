@@ -110,6 +110,25 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     await expect(secondReply).toContainText('built on 1 prior Q&A turn(s)', { timeout: TURN_MS });
     await expect(secondReply.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
 
+    // Edit & re-ask the second user question inline -> replaces its answer while keeping turn 1 as context.
+    const secondUser = panel.locator('.side-follow-up-msg.user').nth(1);
+    await secondUser.hover();
+    await secondUser.getByRole('button', { name: 'Edit' }).click();
+    const editBox = panel.locator('.side-follow-up-edit-box textarea');
+    await expect(editBox).toBeVisible();
+    // Pressing Escape inside the edit box cancels editing without closing the Ask Lead panel.
+    await editBox.press('Escape');
+    await expect(editBox).toBeHidden();
+    await expect(panel).toBeVisible();
+
+    await secondUser.hover();
+    await secondUser.getByRole('button', { name: 'Edit' }).click();
+    await expect(editBox).toBeVisible();
+    await editBox.fill('Any revised follow-up tips? e2e:asknoroute');
+    await panel.locator('.side-follow-up-edit-box').getByRole('button', { name: 'Send' }).click();
+    await expect(secondUser).toContainText('Any revised follow-up tips?');
+    await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('built on 1 prior Q&A turn(s)', { timeout: TURN_MS });
+
     // Click verified Project route on desktop -> navigates beside the open side panel.
     await firstReply.locator('.lead-ask-route-card').filter({ hasText: 'Q3 Launch' }).click();
     await expect(page).toHaveURL(new RegExp(`#/task/${projectGroup.id}/board$`));

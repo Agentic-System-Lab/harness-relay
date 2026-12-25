@@ -168,12 +168,14 @@ export function hasLinuxCudaRuntimeLibs(
   },
 ): boolean {
   const required = [`libcudart.so.${cudaMajor}`, `libcublas.so.${cudaMajor}`, 'libcudnn.so.9'];
-  const ld = opts.ldconfigOutput ?? '';
+  const lines = (opts.ldconfigOutput ?? '').split('\n');
   const dirs = opts.extraDirs ?? [];
   const hasFile = opts.checkFile ?? fileExists;
   return required.every((lib) => {
-    // Match exact library token in `ldconfig -p` output (e.g. "\tlibcudart.so.12 (libc6,x86-64) => ...")
-    if (ld.includes(`\t${lib} `) || ld.includes(` ${lib} `) || ld.startsWith(`${lib} `)) return true;
+    // Match exact library token at start of an `ldconfig -p` line and require x86-64 ABI when annotated.
+    if (lines.some((line) => line.trimStart().startsWith(`${lib} `) && (!line.includes('(') || line.includes('x86-64')))) {
+      return true;
+    }
     return dirs.some((dir) => hasFile(join(dir, lib)));
   });
 }
@@ -439,7 +441,7 @@ export class TtsService {
   private readonly brokenWorkers = new Set<string>();
   private localQueue: Promise<void> = Promise.resolve();
   private cachedHardware?: TtsHardwareInfo;
-  private cachedCudaLibs = new Map<12 | 13, boolean>();
+  private cachedCudaLibs = new Map<12 | 13, { ok: boolean; at: number }>();
 
   constructor(
     private readonly settings: SettingsStore,
@@ -498,7 +500,20 @@ export class TtsService {
   /** Detects GPU hardware once per service instance so local TTS can offer platform-appropriate accelerators. */
   private hardwareInfo(): TtsHardwareInfo {
     if (this.host.hardware) return this.host.hardware;
-    if (this.cachedHardware) return this.cachedHardware;
+    const cached = this.cachedHardware;
+    if (cached) {
+      if (cached.gpu === 'cuda' && cached.cudaMajor) {
+        // Re-evaluate CUDA runtime library readiness dynamically (respecting negative-cache TTL).
+        const resolved = this.resolveCudaMajorWithLibs(cached.cudaMajor);
+        return {
+          ...cached,
+          cudaMajor: resolved.major,
+          gpuLabel: `NVIDIA CUDA (${resolved.major}.x)`,
+          recommendedBackend: resolved.libsReady ? 'sherpa-cuda' : 'sherpa-cpu',
+        };
+      }
+      return cached;
+    }
     const { platform, arch, env } = this.host;
     const key = `${platform}-${arch}`;
     let info: TtsHardwareInfo;
@@ -513,7 +528,7 @@ export class TtsService {
     } else if (platform === 'linux' && platform === process.platform && arch === 'x64') {
       // Include /usr/lib/wsl/lib so NVIDIA CUDA on WSL2 is detected even in non-login shells.
       const smi = findOnPath('nvidia-smi', env, platform, ['/usr/lib/wsl/lib']);
-      let cudaMajor: 12 | 13 | undefined;
+      let driverMajor: 12 | 13 | undefined;
       let hasNvidia = false;
       if (smi) {
         try {
@@ -523,21 +538,29 @@ export class TtsService {
             const major = m ? Number(m[1]) : 0;
             if (major >= 12) {
               hasNvidia = true;
-              cudaMajor = major >= 13 ? 13 : 12;
+              driverMajor = major >= 13 ? 13 : 12;
             }
           }
         } catch {
           /* nvidia-smi probe unavailable */
         }
       }
-      if (hasNvidia && cudaMajor) {
-        const libsReady = this.hasLinuxCudaLibs(cudaMajor);
-        info = {
+      if (hasNvidia && driverMajor) {
+        // Remember the highest driver-supported CUDA major; resolveCudaMajorWithLibs picks 12 when a CUDA 13
+        // driver runs on a host with CUDA 12 Toolkit + cuDNN 9 installed.
+        this.cachedHardware = {
           platform: key,
           gpu: 'cuda',
-          gpuLabel: `NVIDIA CUDA (${cudaMajor}.x)`,
-          cudaMajor,
-          recommendedBackend: libsReady ? 'sherpa-cuda' : 'sherpa-cpu',
+          gpuLabel: `NVIDIA CUDA (${driverMajor}.x)`,
+          cudaMajor: driverMajor,
+          recommendedBackend: 'sherpa-cpu',
+        };
+        const resolved = this.resolveCudaMajorWithLibs(driverMajor);
+        return {
+          ...this.cachedHardware,
+          cudaMajor: resolved.major,
+          gpuLabel: `NVIDIA CUDA (${resolved.major}.x)`,
+          recommendedBackend: resolved.libsReady ? 'sherpa-cuda' : 'sherpa-cpu',
         };
       } else if (existsSync('/dev/kfd')) {
         info = { platform: key, gpu: 'rocm', gpuLabel: 'AMD ROCm (CPU TTS)', recommendedBackend: 'sherpa-cpu' };
@@ -549,6 +572,16 @@ export class TtsService {
     }
     this.cachedHardware = info;
     return info;
+  }
+
+  /**
+   * Resolves which CUDA major build to use for a driver supporting `driverMajor`:
+   * CUDA 13 drivers run CUDA 12 Toolkits natively, so when CUDA 13 libs are absent we also check CUDA 12.
+   */
+  private resolveCudaMajorWithLibs(driverMajor: 12 | 13): { major: 12 | 13; libsReady: boolean } {
+    if (this.hasLinuxCudaLibs(driverMajor)) return { major: driverMajor, libsReady: true };
+    if (driverMajor === 13 && this.hasLinuxCudaLibs(12)) return { major: 12, libsReady: true };
+    return { major: driverMajor, libsReady: false };
   }
 
   private get engineDir(): string {
@@ -602,10 +635,12 @@ export class TtsService {
 
   private hasLinuxCudaLibs(cudaMajor: 12 | 13): boolean {
     if (this.host.hasCudaLibs) return this.host.hasCudaLibs(cudaMajor);
+    const now = Date.now();
     const cached = this.cachedCudaLibs.get(cudaMajor);
-    if (cached !== undefined) return cached;
+    // Keep positive detections cached; expire negative detections after 30s so installing CUDA/cuDNN is picked up on refresh.
+    if (cached && (cached.ok || now - cached.at < 30_000)) return cached.ok;
     if (this.host.platform !== 'linux' || this.host.platform !== process.platform || this.host.arch !== 'x64') {
-      this.cachedCudaLibs.set(cudaMajor, false);
+      this.cachedCudaLibs.set(cudaMajor, { ok: false, at: now });
       return false;
     }
     let ldconfigOutput = '';
@@ -621,22 +656,22 @@ export class TtsService {
     const envDirs = (this.host.env.LD_LIBRARY_PATH ?? '').split(':').filter(Boolean);
     const extraDirs = [...envDirs, '/usr/local/cuda/lib64', `/usr/local/cuda-${cudaMajor}/lib64`, '/usr/lib/x86_64-linux-gnu'];
     const ok = hasLinuxCudaRuntimeLibs(cudaMajor, { ldconfigOutput, extraDirs });
-    this.cachedCudaLibs.set(cudaMajor, ok);
+    this.cachedCudaLibs.set(cudaMajor, { ok, at: now });
     return ok;
   }
 
   private cudaBuildForHost(): TtsSherpaBuild | undefined {
     const hw = this.hardwareInfo();
     if (this.host.platform !== 'linux' || this.host.arch !== 'x64' || hw.gpu !== 'cuda') return undefined;
-    return TTS_SHERPA_CUDA_BUILDS[hw.cudaMajor === 13 ? 13 : 12];
+    const { major } = this.resolveCudaMajorWithLibs(hw.cudaMajor === 13 ? 13 : 12);
+    return TTS_SHERPA_CUDA_BUILDS[major];
   }
 
   private localCudaEngine(): TtsLocalEngineInfo {
     const hw = this.hardwareInfo();
     const build = this.cudaBuildForHost();
     if (!build) return { installed: false, supported: false };
-    const major: 12 | 13 = hw.cudaMajor === 13 ? 13 : 12;
-    const hasLibs = this.hasLinuxCudaLibs(major);
+    const { major, libsReady: hasLibs } = this.resolveCudaMajorWithLibs(hw.cudaMajor === 13 ? 13 : 12);
     const base: TtsLocalEngineInfo = {
       installed: false,
       supported: hasLibs,
@@ -1508,9 +1543,21 @@ export class TtsService {
     } else if (this.host.platform === 'win32') {
       env.PATH = env.PATH ? `${libDir};${env.PATH}` : libDir;
     } else {
-      const wslLib = existsSync('/usr/lib/wsl/lib') ? '/usr/lib/wsl/lib' : '';
-      const parts = [libDir, wslLib, env.LD_LIBRARY_PATH ?? ''].filter(Boolean);
-      env.LD_LIBRARY_PATH = parts.join(':');
+      const hw = this.hardwareInfo();
+      const extraCudaDirs =
+        hw.gpu === 'cuda'
+          ? [
+              '/usr/lib/wsl/lib',
+              '/usr/local/cuda/lib64',
+              `/usr/local/cuda-${hw.cudaMajor === 13 ? 13 : 12}/lib64`,
+              '/usr/local/cuda-12/lib64',
+            ].filter((d) => existsSync(d))
+          : existsSync('/usr/lib/wsl/lib')
+            ? ['/usr/lib/wsl/lib']
+            : [];
+      const existing = (env.LD_LIBRARY_PATH ?? '').split(':').filter(Boolean);
+      const merged = [...new Set([libDir, ...extraCudaDirs, ...existing])];
+      env.LD_LIBRARY_PATH = merged.join(':');
     }
     return env;
   }

@@ -302,6 +302,30 @@ describe('Ask the Lead Member — pure invariants, route sync & client resolutio
     // Explicit server clear (empty messages) always wins.
     const cleared: WorkspaceAskThread = { leadProvider: 'claude', leadName: 'Claude Code', updatedAt: 10, messages: [] };
     expect(mergeWorkspaceAskThread(doneThread, cleared)).toEqual(cleared);
+
+    // After an edit truncates 4 messages -> 2 messages (newer updatedAt), a slower pre-edit 4-message GET
+    // snapshot with an older updatedAt must NOT resurrect the deleted turns.
+    const editedShort: WorkspaceAskThread = {
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      updatedAt: 500,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Edited Q1', status: 'done', createdAt: 500 },
+        { id: 'a1-new', seq: 2, role: 'agent', text: 'Streaming new', status: 'streaming', createdAt: 500 },
+      ],
+    };
+    const stalePreEditLong: WorkspaceAskThread = {
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      updatedAt: 400,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Old Q1', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: 'Old A1', status: 'done', createdAt: 101 },
+        { id: 'u2', seq: 3, role: 'user', text: 'Old Q2', status: 'done', createdAt: 200 },
+        { id: 'a2', seq: 4, role: 'agent', text: 'Old A2', status: 'done', createdAt: 201 },
+      ],
+    };
+    expect(mergeWorkspaceAskThread(editedShort, stalePreEditLong)).toBe(editedShort);
   });
 });
 
@@ -952,5 +976,154 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         )
         .run(),
     ).toThrow(/CHECK/i);
+  });
+
+  it('edits an earlier user question via PUT /api/workspace/ask/messages/:messageId, drops later turns, preserves prior history, and guards 400/404/409', async () => {
+    const app = makeApp();
+    const capturedPrompts: string[] = [];
+    const originalRunner = runners.claude;
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+        capturedPrompts.push(o.prompt);
+        const answer = capturedPrompts.length === 1 ? 'First answer' : capturedPrompts.length === 2 ? 'Second answer' : 'Edited answer';
+        const raw = JSON.stringify({ answer, routes: [] });
+        o.onEvent({ type: 'text', text: raw });
+        return { text: raw, structured: { answer, routes: [] } };
+      },
+    };
+    try {
+      const r1 = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Question one?' }),
+      });
+      expect(r1.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+
+      const r2 = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Question two?' }),
+      });
+      expect(r2.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+
+      const before = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      expect(before.messages).toHaveLength(4);
+      const q2Id = before.messages[2]!.id;
+      const a1Id = before.messages[1]!.id;
+
+      // Empty question -> 400; agent message or missing ID -> 404.
+      const badEmpty = await app.request(`/api/workspace/ask/messages/${q2Id}`, {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: '   ' }),
+      });
+      expect(badEmpty.status).toBe(400);
+      const badAgent = await app.request(`/api/workspace/ask/messages/${a1Id}`, {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Edit agent?' }),
+      });
+      expect(badAgent.status).toBe(404);
+      const badMissing = await app.request('/api/workspace/ask/messages/does-not-exist', {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Edit missing?' }),
+      });
+      expect(badMissing.status).toBe(404);
+
+      // Edit question 2 -> keeps turn 1 as history, updates question 2 text, replaces answer 2.
+      const editedRes = await app.request(`/api/workspace/ask/messages/${q2Id}`, {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Question two revised?' }),
+      });
+      expect(editedRes.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+
+      const after = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      expect(after.messages).toHaveLength(4);
+      expect(after.messages[0]!.text).toBe('Question one?');
+      expect(after.messages[1]!.text).toBe('First answer');
+      expect(after.messages[2]!.id).toBe(q2Id);
+      expect(after.messages[2]!.text).toBe('Question two revised?');
+      expect(after.messages[3]!.text).toBe('Edited answer');
+      expect(capturedPrompts[2]).toContain('Question one?');
+      expect(capturedPrompts[2]).toContain('First answer');
+      expect(capturedPrompts[2]).toContain('Question two revised?');
+
+      // Editing question 1 truncates turn 2 completely and marks prior unread workspaceAsk notifications read.
+      const q1Id = after.messages[0]!.id;
+      const edit1 = await app.request(`/api/workspace/ask/messages/${q1Id}`, {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Fresh start question?' }),
+      });
+      expect(edit1.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+      const truncated = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      expect(truncated.messages).toHaveLength(2);
+      expect(truncated.messages[0]!.text).toBe('Fresh start question?');
+      expect(truncated.updatedAt).toBeGreaterThan(after.updatedAt);
+
+      // Over-max-length question -> 400.
+      const tooLong = await app.request(`/api/workspace/ask/messages/${q1Id}`, {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'x'.repeat(WORKSPACE_ASK_LIMITS.questionChars + 1) }),
+      });
+      expect(tooLong.status).toBe(400);
+
+      // Paused lead -> 409.
+      settings.update('claude', { paused: true });
+      const pausedRes = await app.request(`/api/workspace/ask/messages/${q1Id}`, {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'While paused?' }),
+      });
+      expect(pausedRes.status).toBe(409);
+      settings.update('claude', { paused: false });
+
+      // Busy while streaming -> 409.
+      let releaseBusy!: () => void;
+      const busyGate = new Promise<void>((r) => {
+        releaseBusy = r;
+      });
+      let enteredBusy!: () => void;
+      const busyEntered = new Promise<void>((r) => {
+        enteredBusy = r;
+      });
+      runners.claude = {
+        provider: 'claude',
+        async run(o) {
+          if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+          enteredBusy();
+          await busyGate;
+          const raw = JSON.stringify({ answer: 'Unblocked', routes: [] });
+          o.onEvent({ type: 'text', text: raw });
+          return { text: raw, structured: { answer: 'Unblocked', routes: [] } };
+        },
+      };
+      const startBusy = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Hold stream open' }),
+      });
+      expect(startBusy.status).toBe(200);
+      await busyEntered;
+      const editWhileBusy = await app.request(`/api/workspace/ask/messages/${q1Id}`, {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Edit during stream?' }),
+      });
+      expect(editWhileBusy.status).toBe(409);
+      releaseBusy();
+      await orchestrator.workspaceAsksSettled();
+    } finally {
+      runners.claude = originalRunner;
+    }
   });
 });

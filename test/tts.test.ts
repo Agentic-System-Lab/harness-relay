@@ -1233,6 +1233,16 @@ describe('TtsService & /api/tts routes', () => {
     ].join('\n');
     expect(hasLinuxCudaRuntimeLibs(12, { ldconfigOutput: ldOk12 })).toBe(true);
     expect(hasLinuxCudaRuntimeLibs(13, { ldconfigOutput: ldOk12 })).toBe(false);
+    // Multiarch 32-bit-only ldconfig entry must not satisfy x86-64 requirement.
+    expect(
+      hasLinuxCudaRuntimeLibs(12, {
+        ldconfigOutput: [
+          '\tlibcudart.so.12 (libc6) => /usr/lib/i386-linux-gnu/libcudart.so.12',
+          '\tlibcublas.so.12 (libc6) => /usr/lib/i386-linux-gnu/libcublas.so.12',
+          '\tlibcudnn.so.9 (libc6) => /usr/lib/i386-linux-gnu/libcudnn.so.9',
+        ].join('\n'),
+      }),
+    ).toBe(false);
     expect(hasLinuxCudaRuntimeLibs(12, { ldconfigOutput: '\tlibcudart.so.12 (libc6,x86-64) => /x\n' })).toBe(false);
     expect(
       hasLinuxCudaRuntimeLibs(12, {
@@ -1242,6 +1252,28 @@ describe('TtsService & /api/tts routes', () => {
           p === '/opt/cuda/lib64/libcudart.so.12' || p === '/opt/cuda/lib64/libcublas.so.12' || p === '/opt/cuda/lib64/libcudnn.so.9',
       }),
     ).toBe(true);
+
+    // CUDA 13 driver + CUDA 12 Toolkit installed -> selects CUDA 12 build and enables sherpa-cuda cleanly.
+    const cuda13DriverWith12Libs = new TtsService(settings, {
+      dir: join(root, 'tts-cuda13-with-12-libs'),
+      platform: 'linux',
+      arch: 'x64',
+      hardware: {
+        platform: 'linux-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (13.x)',
+        cudaMajor: 13,
+        recommendedBackend: 'sherpa-cuda',
+      },
+      hasCudaLibs: (major) => major === 12,
+    });
+    cuda13DriverWith12Libs.update({ mode: 'local', localBackend: 'auto' });
+    const c13St = cuda13DriverWith12Libs.status();
+    expect(c13St.local.activeBackend).toBe('sherpa-cuda');
+    const c13Backend = c13St.local.backends.find((b) => b.id === 'sherpa-cuda');
+    expect(c13Backend?.supported).toBe(true);
+    expect(c13Backend?.downloadSize).toBe(TTS_SHERPA_CUDA_BUILDS[12].size);
+    cuda13DriverWith12Libs.shutdown();
 
     const wslNoLibsTts = new TtsService(settings, {
       dir: join(root, 'tts-wsl-no-cuda-libs'),

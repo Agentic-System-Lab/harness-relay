@@ -747,6 +747,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/workspace/ask` | `WorkspaceAskThread`：已持久化的全工作區「快速問首席成員」問答紀錄（含串流中的即時文字） |
 | `GET /api/workspace/ask/events` | Server-Sent Events 串流（`WorkspaceAskStreamEvent`），推送初始紀錄快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止／清除更新 |
 | `POST /api/workspace/ask` | `{ question }` → `WorkspaceAskThread`。立即寫入使用者提問與串流中回覆並在伺服器背景以嚴格唯讀、無工具且不掛載本機檔案模式（`dataOnly: true`）綜覽有界且遮罩機密的工作區快照，絕不修改狀態或喚醒任何對話與任務；完成或失敗時寫入最多 5 張經伺服器白名單驗證的站內導向卡（`chat`、`automation`、`project`、`settings`、`action`）並發送 `workspaceAsk`／`workspaceAskError` 收件匣與推播通知 |
+| `PUT /api/workspace/ask/messages/:messageId` | `{ question }` → `WorkspaceAskThread`。編輯「快速問首席成員」中較早的使用者問題，刪除該題原回覆與其後所有對話輪次，並啟動新一輪背景唯讀回答（串流中回 409，非使用者訊息回 404） |
 | `POST /api/workspace/ask/stop` | 停止背景進行中的快速問首席成員並回傳更新後的 `WorkspaceAskThread` |
 | `DELETE /api/workspace/ask` | 清除已保存的快速問首席成員紀錄（進行中回傳 409）並回傳空的 `WorkspaceAskThread` |
 | `PATCH /api/groups/:id/task/messages/:messageId` | `{ handled: true }` → `{ ok: true }`。將本專案一則傳給使用者的訊息標為已處理，重試保留原處理時間。找不到該訊息時回 404 |

@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   WORKSPACE_ASK_LIMITS,
   providerLabel,
   type ConversationGroup,
   type ConversationSummary,
+  type WorkspaceAskMessage,
   type WorkspaceAskRoute,
   type WorkspaceAskStreamEvent,
   type WorkspaceAskThread,
@@ -28,6 +29,7 @@ import {
   ClockIcon,
   CopyIcon,
   FollowUpIcon,
+  PencilIcon,
   PlusIcon,
   SettingsIcon,
   SparkleIcon,
@@ -264,13 +266,21 @@ export function LeadAskPanel({
   const leadProvider = thread?.leadProvider ?? 'claude';
   const providerTag = thread?.leadName || providerLabel(leadProvider);
 
-  // Auto-read newly completed Ask-the-Lead answers when Hands-free auto-read is enabled.
-  // Historical messages present on initial snapshot load are marked seen so opening the panel stays quiet.
+  // Auto-read newly completed Ask-the-Lead answers when Hands-free auto-read is enabled, and
+  // stop TTS / prune seen IDs whenever an edit, clear, or cross-tab SSE update removes a message.
   useEffect(() => {
     if (!thread) return;
+    const liveIds = new Set(thread.messages.map((m) => m.id));
+    const activeSource = ttsPlayer.getSnapshot().current?.sourceId;
+    if (activeSource?.startsWith('lead-ask:') && !liveIds.has(activeSource.slice('lead-ask:'.length))) {
+      ttsPlayer.stop();
+    }
     if (seenAnswersRef.current === null) {
       seenAnswersRef.current = new Set(thread.messages.filter((m) => m.role === 'agent' && m.status !== 'streaming').map((m) => m.id));
       return;
+    }
+    for (const id of [...seenAnswersRef.current]) {
+      if (!liveIds.has(id)) seenAnswersRef.current.delete(id);
     }
     for (const m of thread.messages) {
       if (m.role !== 'agent' || m.status !== 'done' || !m.text.trim()) continue;
@@ -337,6 +347,33 @@ export function LeadAskPanel({
       onUpdatedRef.current();
     } catch (e) {
       if (mountedRef.current) setError((e as Error).message);
+    } finally {
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
+    }
+  };
+
+  const editMessage = async (messageId: string, question: string): Promise<boolean> => {
+    const text = question.trim();
+    if (!text || busy || sendingRef.current || noMembers) return false;
+    sendingRef.current = true;
+    setError('');
+    setSending(true);
+    try {
+      const updated = await api.editWorkspaceAsk(messageId, text);
+      if (!mountedRef.current) return false;
+      hasThreadRef.current = true;
+      setThread((prev) => {
+        const merged = mergeWorkspaceAskThread(prev, updated);
+        wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+        return merged;
+      });
+      setLoadError('');
+      onUpdatedRef.current();
+      return true;
+    } catch (e) {
+      if (mountedRef.current) setError((e as Error).message);
+      return false;
     } finally {
       sendingRef.current = false;
       if (mountedRef.current) setSending(false);
@@ -486,16 +523,7 @@ export function LeadAskPanel({
           ) : (
             messages.map((m) =>
               m.role === 'user' ? (
-                <div key={m.id} className="side-follow-up-msg user">
-                  <div className="side-follow-up-bubble">
-                    <Markdown text={m.text} breaks />
-                  </div>
-                  {m.text && (
-                    <div className="msg-actions side-follow-up-user-actions">
-                      <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />
-                    </div>
-                  )}
-                </div>
+                <LeadAskUserMessage key={m.id} m={m} canEdit={!busy && !noMembers} onResend={editMessage} />
               ) : (
                 (() => {
                   const sourceId = `lead-ask:${m.id}`;
@@ -731,5 +759,114 @@ export function LeadAskPanel({
         )}
       </aside>
     </>
+  );
+}
+
+/** One user question inside the global Ask-the-Lead panel, with copy and inline edit-and-resend. */
+function LeadAskUserMessage({
+  m,
+  canEdit,
+  onResend,
+}: {
+  m: WorkspaceAskMessage;
+  canEdit: boolean;
+  onResend: (messageId: string, text: string) => Promise<boolean>;
+}) {
+  const { t } = useI18n();
+  const s = t.sideFollowUp;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  }, [draft]);
+
+  if (draft === null) {
+    return (
+      <div className="side-follow-up-msg user">
+        <div className="side-follow-up-bubble">
+          <Markdown text={m.text} breaks />
+        </div>
+        {(m.text || canEdit) && (
+          <div className="msg-actions side-follow-up-user-actions">
+            {m.text && <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />}
+            {canEdit && (
+              <button
+                type="button"
+                className="msg-action icon-action"
+                title={t.message.edit}
+                aria-label={t.message.edit}
+                onClick={() => setDraft(m.text)}
+              >
+                <PencilIcon size={16} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const ready = draft.trim().length > 0 && canEdit && !saving;
+  const submit = async () => {
+    if (!ready || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const ok = await onResend(m.id, draft);
+      if (ok) setDraft(null);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const onBoxKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e)) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+      if (!saving) setDraft(null);
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
+    if (enterSends(e, isTouchScreen())) {
+      e.preventDefault();
+      void submit();
+    }
+  };
+
+  return (
+    <div className="side-follow-up-msg user editing">
+      <div className="edit-box side-follow-up-edit-box" onKeyDown={onBoxKeyDown}>
+        <textarea
+          ref={ref}
+          value={draft}
+          maxLength={WORKSPACE_ASK_LIMITS.questionChars}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={onKeyDown}
+          rows={2}
+          autoFocus
+          aria-label={t.message.editLabel}
+        />
+        <div className="edit-foot">
+          <span className="muted small">{canEdit || saving ? s.resendNote : s.busyNote}</span>
+          <button type="button" className="ghost small-button" disabled={saving} onClick={() => setDraft(null)}>
+            {t.common.cancel}
+          </button>
+          <button type="button" className="primary small-button" disabled={!ready} onClick={() => void submit()}>
+            {saving ? t.common.sending : t.common.send}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -11560,8 +11560,42 @@ export class Orchestrator {
     }
     const appended = this.store.appendWorkspaceAskTurn({ question, leadProvider: lead.provider, leadName });
     if (!appended.ok) throw new HttpError(409, t().workspaceAskBusy);
+    return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice);
+  }
 
-    const { thread, agentMessageId } = appended;
+  /**
+   * Edits a previous user question in the global Ask-the-Lead thread, drops its answer and any later turns,
+   * and starts a fresh background read-only run (`PUT /api/workspace/ask/messages/:messageId`).
+   */
+  editWorkspaceAsk(
+    messageId: string,
+    question: string,
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+  ): WorkspaceAskThread {
+    const lead = this.settings.lead;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    const isStreaming = this.store.workspaceAskRunning();
+    if (!workspaceAskCanSend(isStreaming, leadPaused, this.closing)) {
+      if (this.closing) throw new HttpError(503, t().shuttingDown);
+      if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+      throw new HttpError(409, t().workspaceAskBusy);
+    }
+    const edited = this.store.editWorkspaceAskTurn({ messageId, question, leadProvider: lead.provider, leadName });
+    if (!edited.ok) {
+      if (edited.reason === 'notFound') throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(409, t().workspaceAskBusy);
+    }
+    return this.runWorkspaceAskTurn(question, edited.thread, edited.agentMessageId, leadName, voice);
+  }
+
+  private runWorkspaceAskTurn(
+    question: string,
+    thread: WorkspaceAskThread,
+    agentMessageId: string,
+    leadName: string,
+    voice: { mode: 'local' | 'cloud'; ready: boolean },
+  ): WorkspaceAskThread {
     const controller = new AbortController();
     const runState = { messageId: agentMessageId, abort: controller, streamingText: '' };
     this.workspaceAskRun = runState;

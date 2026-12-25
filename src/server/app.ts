@@ -3252,6 +3252,13 @@ export function createApp({
     return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }));
   });
 
+  app.put('/api/workspace/ask/messages/:messageId', async (c) => {
+    const b = await body<{ question?: unknown }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, true);
+    const v = voice.status();
+    return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
+  });
+
   app.post('/api/workspace/ask/stop', (c) => c.json(orchestrator.stopWorkspaceAsk()));
 
   app.delete('/api/workspace/ask', (c) => c.json(orchestrator.clearWorkspaceAsk()));

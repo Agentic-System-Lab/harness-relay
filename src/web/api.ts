@@ -777,6 +777,8 @@ export const api = {
     return res;
   },
   askWorkspace: (question: string) => request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question }),
+  editWorkspaceAsk: (messageId: string, question: string) =>
+    request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
   stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
   clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>
