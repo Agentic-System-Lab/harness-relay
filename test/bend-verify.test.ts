@@ -42,6 +42,7 @@ import {
   ttsMayAutoPlay,
   ttsPlaybackOnCapture,
   ttsSegmentSpoken,
+  ttsWarmupShouldRun,
 } from '../src/shared/speechScript';
 import { TtsService } from '../src/server/tts';
 import {
@@ -9327,6 +9328,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const layers = [
       ['act', 'LayerAct'],
       ['secret-act', 'LayerSecretAct'],
+      ['thinking', 'LayerThinking'],
       ['know', 'LayerKnow'],
       ['detail', 'LayerDetail'],
     ] as const;
@@ -9429,6 +9431,23 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    // 6. Local neural TTS warmup gate: tts_warmup_should_run
+    for (const [mode, mTag] of modes) {
+      for (const localReady of bools) {
+        for (const installing of bools) {
+          for (const alreadyWarming of bools) {
+            for (const warmFresh of bools) {
+              for (const force of bools) {
+                expect(ttsWarmupShouldRun({ mode, localReady, installing, alreadyWarming, warmFresh, force })).toBe(
+                  vo.tts_warmup_should_run!({ $: mTag }, localReady, installing, alreadyWarming, warmFresh, force),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Drive real production code (`extractMessageSpeech` & `TtsService`) to confirm invariants hold end-to-end.
     const spoken = extractMessageSpeech(
       {
@@ -9437,13 +9456,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         agentName: 'Claude',
         status: 'done',
         parts: [
+          { type: 'thinking', text: 'Internal private chain-of-thought reasoning.' },
           { type: 'text', text: 'Done.' },
           { type: 'secrets', id: 's1', folder: '/repo', asks: [{ name: 'SUPER_SECRET', label: 'Super Secret', status: 'waiting' }] },
         ],
       },
       { lang: 'en', depth: 'full' },
     );
-    expect(spoken.map((u) => u.text).join(' ')).not.toContain('SUPER_SECRET');
+    const spokenJoined = spoken.map((u) => u.text).join(' ');
+    expect(spokenJoined).not.toContain('SUPER_SECRET');
+    expect(spokenJoined).not.toContain('chain-of-thought');
 
     const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-tts-'));
     const db = openDatabase(join(tmp, 'relay.db'));

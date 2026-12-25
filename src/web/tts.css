@@ -233,6 +233,30 @@
   gap: 6px;
 }
 
+.tts-card .tts-rate-row button {
+  color: var(--muted);
+  transition:
+    background 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.tts-card .tts-rate-row button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.tts-card .tts-rate-row button.on,
+.tts-card .tts-rate-row button[aria-checked='true'],
+.tts-card .tts-rate-row button[aria-pressed='true'],
+.tts-card .tts-rate-row button.on:hover:not(:disabled),
+.tts-card .tts-rate-row button[aria-checked='true']:hover:not(:disabled),
+.tts-card .tts-rate-row button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--primary-contrast);
+  border-color: var(--primary);
+  font-weight: 650;
+}
+
 @media (max-width: 600px) {
   .tts-playback-strip {
     padding: 8px 12px;
@@ -253,6 +277,10 @@
   }
   .tts-strip-chip,
   .focus-digest-listen-btn {
+    min-height: 44px;
+  }
+  .tts-card .tts-rate-row button {
+    min-width: 44px;
     min-height: 44px;
   }
   .tts-card .tts-check {

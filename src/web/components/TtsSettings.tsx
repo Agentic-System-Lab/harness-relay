@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TTS_MODES, TTS_OPENAI_VOICES, TTS_RATES, TTS_SPEECH_DEPTHS, type TtsLocalModelId, type TtsStatus } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -8,13 +8,15 @@ import { useTtsSnapshot, useTtsStatus } from '../useTts';
 import { formatBytes } from '../util';
 import { SpeakerIcon, StopSquareIcon } from './icons';
 import { Loading } from './Loading';
+import { LogoSpinner } from './Logo';
 import { SectionTitle } from './SectionTitle';
 import '../tts.css';
 
-type TtsPill = 'ready' | 'installing' | 'needsModel' | 'needsConfig' | 'off';
+type TtsPill = 'ready' | 'warming' | 'installing' | 'needsModel' | 'needsConfig' | 'off';
 
 const PILL_CLASS: Record<TtsPill, string> = {
   ready: 'ok',
+  warming: 'warn',
   installing: 'warn',
   needsModel: 'warn',
   needsConfig: 'warn',
@@ -25,7 +27,7 @@ function ttsPill(status: TtsStatus): TtsPill {
   if (status.mode === 'browser') return 'ready';
   if (status.mode === 'cloud') return status.cloud.ready ? 'ready' : 'needsConfig';
   if (status.local.job?.state === 'running') return 'installing';
-  if (status.local.ready) return 'ready';
+  if (status.local.ready) return status.local.warmup?.state === 'warming' ? 'warming' : 'ready';
   if (status.local.engine.installed) return 'needsModel';
   return 'off';
 }
@@ -41,11 +43,26 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [cloudModel, setCloudModel] = useState('');
+  const warmedAttemptRef = useRef<string>('');
 
   useEffect(() => setCloudModel(status?.cloud.model ?? ''), [status?.cloud.model]);
   useEffect(() => {
     if (active) void refresh();
   }, [active, refreshKey, refresh]);
+
+  // Proactively warm up the local neural TTS model when opening Settings with local mode already selected.
+  useEffect(() => {
+    if (!active || !status) return;
+    if (status.mode !== 'local' || !status.local.ready || status.local.job?.state === 'running') return;
+    if (status.local.warmup?.state !== 'idle') return;
+    const key = `${status.local.model}:${status.local.engine.path ?? ''}`;
+    if (warmedAttemptRef.current === key) return;
+    warmedAttemptRef.current = key;
+    void api
+      .prepareTts()
+      .then((next) => setStatus(next))
+      .catch(() => undefined);
+  }, [active, status, setStatus]);
 
   const act = async (fn: () => Promise<TtsStatus>, ok?: string) => {
     setBusy(true);
@@ -175,6 +192,7 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                     <button
                       key={m}
                       type="button"
+                      aria-pressed={status.cloud.model === m}
                       className={`ghost small-button${status.cloud.model === m ? ' on' : ''}`}
                       disabled={busy}
                       onClick={() => {
@@ -242,6 +260,10 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                   const [name, desc] = tt.localModelInfo[m.id];
                   const selected = status.local.model === m.id;
                   const canAct = !status.local.provided && !installing && !busy;
+                  const warmup = selected && m.downloaded && status.local.engine.installed ? status.local.warmup : undefined;
+                  const warmingThis = warmup?.state === 'warming' && (!warmup.model || warmup.model === m.id);
+                  const warmedThis = warmup?.state === 'ready' && (!warmup.model || warmup.model === m.id) && warmup.ms !== undefined;
+                  const failedWarmupThis = warmup?.state === 'failed' && (!warmup.model || warmup.model === m.id);
                   const needBytes =
                     (m.downloaded ? 0 : m.size) + (!status.local.engine.installed ? (status.local.engine.downloadSize ?? 0) : 0);
                   return (
@@ -252,14 +274,41 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                           <span className="muted small">{formatBytes(m.size)}</span>
                           {m.recommended && <span className="pill">{t.voice.recommended}</span>}
                           {selected && m.downloaded && status.local.engine.installed && <span className="pill ok">{t.voice.inUse}</span>}
+                          {warmingThis && (
+                            <span className="pill warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <LogoSpinner size={12} />
+                              {tt.localWarming}
+                            </span>
+                          )}
+                          {warmedThis && <span className="pill ok">{tt.localWarmedUp(warmup.ms!)}</span>}
+                          {failedWarmupThis && (
+                            <span className="pill" style={{ color: 'var(--danger)' }}>
+                              {tt.localWarmupFailed}
+                            </span>
+                          )}
                           {!selected && m.downloaded && <span className="pill">{t.voice.downloaded}</span>}
                         </div>
                         <p className="muted small">{desc}</p>
+                        {failedWarmupThis && warmup.error && (
+                          <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                            {warmup.error}
+                          </p>
+                        )}
                       </div>
                       {!status.local.provided && (
                         <div className="voice-model-actions">
                           {m.downloaded && status.local.engine.installed ? (
                             <>
+                              {failedWarmupThis && (
+                                <button
+                                  type="button"
+                                  className="ghost small-button"
+                                  disabled={!canAct}
+                                  onClick={() => void act(() => api.prepareTts())}
+                                >
+                                  {tt.localWarmupRetry}
+                                </button>
+                              )}
                               {!selected && (
                                 <button
                                   type="button"
@@ -372,19 +421,22 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
         <span className="voice-label">{tt.rateLabel}</span>
         <div className="voice-value">
           <div className="tts-rate-row" role="radiogroup" aria-label={tt.rateLabel}>
-            {TTS_RATES.map((r) => (
-              <button
-                key={r}
-                type="button"
-                role="radio"
-                aria-checked={Math.abs(status.rate - r) < 0.05}
-                className={`ghost small-button${Math.abs(status.rate - r) < 0.05 ? ' on' : ''}`}
-                disabled={busy}
-                onClick={() => void act(() => api.updateTts({ rate: r }), tt.saved)}
-              >
-                {tt.strip.rate(r)}
-              </button>
-            ))}
+            {TTS_RATES.map((r) => {
+              const selected = Math.abs(status.rate - r) < 0.05;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`ghost small-button${selected ? ' on' : ''}`}
+                  disabled={busy}
+                  onClick={() => !selected && void act(() => api.updateTts({ rate: r }), tt.saved)}
+                >
+                  {tt.strip.rate(r)}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

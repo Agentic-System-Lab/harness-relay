@@ -6873,6 +6873,10 @@ law tts_secret_card_never_spoken:
   for depth: VoiceOut.SpeechDepth
   {VoiceOut.tts_segment_spoken(VoiceOut.LayerSecretAct{}, depth) == False{} : Bool}
 
+law tts_thinking_never_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerThinking{}, depth) == False{} : Bool}
+
 law tts_non_secret_act_always_spoken:
   for depth: VoiceOut.SpeechDepth
   {VoiceOut.tts_segment_spoken(VoiceOut.LayerAct{}, depth) == True{} : Bool}
@@ -6987,4 +6991,29 @@ law tts_briefing_never_calls_llm_unscrubbed:
 law tts_briefing_falls_back_without_model:
   for scrubbed: Bool
   {VoiceOut.tts_briefing_route(True{}, False{}, scrubbed) == VoiceOut.BriefingDigestFallback{} : VoiceOut.BriefingOutcome}
+
+law tts_warmup_only_in_local_when_ready:
+  for inst: Bool
+  for warming: Bool
+  for fresh: Bool
+  for force: Bool
+  {Bool.and(
+    Bool.and(
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsBrowser{}, True{}, inst, warming, fresh, force)),
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsCloud{}, True{}, inst, warming, fresh, force))
+    ),
+    Bool.and(
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, False{}, inst, warming, fresh, force)),
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, True{}, warming, fresh, force))
+    )
+  ) == True{} : Bool}
+
+law tts_warmup_skips_when_fresh_or_busy:
+  for warming: Bool
+  for fresh: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, False{}, True{}, fresh, False{})),
+    Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, False{}, warming, True{}, False{}))
+  ) == True{} : Bool}
+
 

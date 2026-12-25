@@ -133,7 +133,7 @@ class MeetingManager {
         this.session = null;
         this.convId = null;
         this.activeOpts = null;
-        ttsPlayer.setCaptureActive(false);
+        ttsPlayer.setCaptureActive(false, 'meeting');
         this.set({ hasVideoFrame: false, levels: { me: 0, them: 0 } });
         if (endedConv)
           void api
@@ -143,12 +143,12 @@ class MeetingManager {
         else void this.refreshActive();
       },
     });
-    ttsPlayer.setCaptureActive(true);
+    ttsPlayer.setCaptureActive(true, 'meeting');
     let started: Awaited<ReturnType<typeof capture.start>>;
     try {
       started = await capture.start();
     } catch (err) {
-      ttsPlayer.setCaptureActive(false);
+      ttsPlayer.setCaptureActive(false, 'meeting');
       throw err;
     }
     const { audioMode, hasScreen } = started;
@@ -165,7 +165,7 @@ class MeetingManager {
       this.syncFromMeeting(meeting);
       return meeting;
     } catch (err) {
-      ttsPlayer.setCaptureActive(false);
+      ttsPlayer.setCaptureActive(false, 'meeting');
       await capture.stop({ flush: false }).catch(() => undefined);
       throw err;
     }
@@ -218,7 +218,7 @@ class MeetingManager {
     this.session = null;
     this.convId = null;
     this.activeOpts = null;
-    ttsPlayer.setCaptureActive(false);
+    ttsPlayer.setCaptureActive(false, 'meeting');
     this.set({ hasVideoFrame: false, levels: { me: 0, them: 0 } });
     if (!s) return undefined;
     return s.stop(options);

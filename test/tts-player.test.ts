@@ -163,4 +163,174 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     expect(player.getSnapshot().depth).toBe('full');
     expect(player.getSnapshot().current?.sourceId).toBe('m-depth');
   });
+
+  it('announces provider and role name before reply content on playMessage and playText', () => {
+    const player = new TtsPlayer();
+    const msg: ChatMessage = {
+      id: 'm-role',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: '諧音冷梗手',
+      provider: 'claude',
+      createdAt: 1,
+      status: 'done',
+      parts: [{ type: 'text', text: '今天剛好是聖誕節，我先寫兩則笑話。' }],
+    };
+    player.playMessage(msg, { conversationId: 'c1', lang: 'zh-TW', roster: ['a1'] });
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0]!.text).toContain('這是由 Claude Code 扮演的角色，諧音冷梗手。');
+    expect(spoken[0]!.text).toContain('今天剛好是聖誕節');
+
+    player.playText({
+      sourceId: 'lead-ask:e2',
+      text: '目前沒有待處理項目。',
+      speakerKey: '__lead__',
+      speakerName: '首席成員',
+      provider: 'claude',
+      lang: 'zh-TW',
+    });
+    expect(spoken[1]!.text).toContain('這是由 Claude Code 扮演的角色，首席成員。');
+    expect(spoken[1]!.text).toContain('目前沒有待處理項目。');
+  });
+
+  it('tracks multi-source audio capture mutex independently for mic and meeting', () => {
+    const player = new TtsPlayer();
+    player.setAutoRead(true);
+    const msg: ChatMessage = {
+      id: 'm-cap',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Claude',
+      provider: 'claude',
+      createdAt: 1,
+      status: 'done',
+      parts: [{ type: 'text', text: 'Done.' }],
+    };
+
+    player.setCaptureActive(true, 'mic');
+    player.setCaptureActive(true, 'meeting');
+    // Releasing mic alone must NOT unblock auto-read while meeting is still capturing.
+    player.setCaptureActive(false, 'mic');
+    expect(player.enqueueAutoRead(msg, { conversationId: 'c1', lang: 'en' })).toBe(false);
+
+    // Releasing meeting clears the last capture source and allows auto-read again.
+    player.setCaptureActive(false, 'meeting');
+    expect(player.enqueueAutoRead(msg, { conversationId: 'c1', lang: 'en' })).toBe(true);
+  });
+
+  it('handles server-backed multi-chunk prefetch survival, fallback, playbackRate without double-speed, and object URL revocation', async () => {
+    const audios: FakeAudio[] = [];
+    const createdUrls: string[] = [];
+    const revokedUrls: string[] = [];
+    let urlSeq = 0;
+
+    class FakeAudio {
+      src: string;
+      playbackRate = 1;
+      paused = false;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(src: string) {
+        this.src = src;
+        audios.push(this);
+      }
+      play = vi.fn(async () => {
+        this.paused = false;
+      });
+      pause = vi.fn(() => {
+        this.paused = true;
+      });
+    }
+
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => {
+        const u = `blob:tts-${++urlSeq}`;
+        createdUrls.push(u);
+        return u;
+      }),
+      revokeObjectURL: vi.fn((u: string) => {
+        revokedUrls.push(u);
+      }),
+    });
+
+    const speakCalls: { text: string; rate?: number; roster?: string[]; aborted: boolean }[] = [];
+    let failSecondPrefetchOnce = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (String(input).includes('/api/tts/speak')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { text: string; rate?: number; roster?: string[] };
+          const rec = { text: body.text, rate: body.rate, roster: body.roster, aborted: false };
+          speakCalls.push(rec);
+          init?.signal?.addEventListener('abort', () => {
+            rec.aborted = true;
+          });
+          if (speakCalls.length === 2 && failSecondPrefetchOnce) {
+            failSecondPrefetchOnce = false;
+            return new Response(JSON.stringify({ error: 'transient prefetch hiccup' }), { status: 503 });
+          }
+          return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+
+    const player = new TtsPlayer();
+    player.syncStatus({
+      ready: true,
+      mode: 'cloud',
+      speechDepth: 'focus',
+      autoRead: false,
+      rate: 1.5,
+      distinctVoices: true,
+      speakerCue: false,
+      cloud: { ready: true, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
+      local: {
+        ready: false,
+        engine: { installed: false, supported: true },
+        models: [],
+        model: 'kokoro-int8-v1.1',
+        bin: '',
+        dir: '',
+        warmup: { state: 'idle' },
+      },
+      briefing: { model: '', available: [], ready: false },
+      platform: 'linux-x64',
+    });
+
+    const bigRoster = Array.from({ length: 40 }, (_, i) => `agent-${i}`);
+    const longText = `${'Sentence one is long enough to force splitting into multiple chunks cleanly. '.repeat(4)}Sentence two continues right after.`;
+    player.playText({
+      sourceId: 'cloud-multi',
+      text: longText,
+      speakerKey: 'agent-0',
+      speakerName: 'Claude',
+      provider: 'claude',
+      lang: 'en',
+      roster: bigRoster,
+    });
+
+    await vi.waitFor(() => expect(audios.length).toBe(1));
+    expect(player.getSnapshot().state).toBe('playing');
+    // Server synthesized at 1.5x -> HTMLAudioElement playbackRate MUST stay 1 (no rate² = 2.25x bug).
+    expect(audios[0]!.playbackRate).toBe(1);
+    // Roster passed to /api/tts/speak must be capped to 32 entries.
+    expect(speakCalls[0]!.roster?.length).toBe(32);
+    // Live speed change from 1.5x -> 1.75x adjusts playbackRate proportionally (1.75 / 1.5).
+    player.setRate(1.75);
+    expect(audios[0]!.playbackRate).toBeCloseTo(1.75 / 1.5, 2);
+
+    // Wait for chunk 2 prefetch attempt (which fails once), then finish chunk 1.
+    await vi.waitFor(() => expect(speakCalls.length).toBe(2));
+    audios[0]!.onended?.();
+
+    // Chunk 2 must transparently fall back to a fresh /api/tts/speak request and revoke chunk 1's URL.
+    await vi.waitFor(() => expect(audios.length).toBe(2));
+    expect(speakCalls.length).toBe(3);
+    expect(revokedUrls).toContain(createdUrls[0]);
+    expect(player.getSnapshot().state).toBe('playing');
+
+    player.stop();
+    expect(revokedUrls).toContain(createdUrls[1]);
+    expect(player.getSnapshot().state).toBe('idle');
+  });
 });

@@ -2248,6 +2248,8 @@ export function createApp({
 
   app.delete('/api/tts', (c) => c.json(tts.uninstall()));
 
+  app.post('/api/tts/prepare', (c) => c.json(tts.prepare()));
+
   app.post('/api/tts/speak', async (c) => {
     const input = validateTtsSpeak(await body<unknown>(c));
     const result = await tts.speak(input, c.req.raw.signal);

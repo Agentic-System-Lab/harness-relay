@@ -9144,6 +9144,9 @@ def Laws.non_workspace_draft_may_attach_project_files(has_cwds, is_sub):
 def Laws.tts_secret_card_never_spoken(depth):
   {==}
 
+def Laws.tts_thinking_never_spoken(depth):
+  {==}
+
 def Laws.tts_non_secret_act_always_spoken(depth):
   {==}
 
@@ -9266,4 +9269,29 @@ def Laws.tts_briefing_never_calls_llm_unscrubbed(ready):
 
 def Laws.tts_briefing_falls_back_without_model(scrubbed):
   {==}
+
+def Laws.tts_warmup_only_in_local_when_ready(inst, warming, fresh, force):
+  match inst warming fresh force:
+    case False{} _ _ True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} True{} _ False{}:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.tts_warmup_skips_when_fresh_or_busy(warming, fresh):
+  match warming fresh:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
 

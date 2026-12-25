@@ -1020,8 +1020,9 @@ Every request but `GET /api/auth`, `POST /api/auth/login`, `POST /api/oauth/call
 | `DELETE /api/voice` | deletes the downloaded models and engine (one installed with Homebrew stays) |
 | `POST /api/voice/prepare` | starts the local engine ahead of a transcription (no-op in cloud mode; sent when recording starts, and when a meeting note waits to start or resume); `{ diarization?: boolean }`: `true` also warms up multi-speaker diarization when it is on (not again within 10 minutes of the last warm-up) |
 | `POST /api/voice/transcribe` | `{ audio }` (base64 16 kHz mono 16-bit WAV, at most 120 s) → `{ text }` (409 when voice input is not set up; 503 when upstream transcription fails) |
-| `GET /api/tts` | → `TtsStatus`: engine mode (`browser` / `cloud` / `local`), playback preferences (`rate`, `depth`, `autoRead`, `distinctVoices`, `speakerCue`, `briefingModel`), cloud OpenAI-compatible backends, local `sherpa-onnx` + Kokoro v1.1 engine/model status, active install job, and oral briefing availability |
-| `PUT /api/tts/settings` | `{ mode?, rate?, depth?, autoRead?, distinctVoices?, speakerCue?, cloudBackend?, cloudModel?, cloudVoice?, localModel?, briefingModel? }` → `TtsStatus` |
+| `GET /api/tts` | → `TtsStatus`: engine mode (`browser` / `cloud` / `local`), playback preferences (`rate`, `speechDepth`, `autoRead`, `distinctVoices`, `speakerCue`, `briefingModel`), cloud OpenAI-compatible backends, local `sherpa-onnx` + Kokoro v1.1 engine/model/warmup status, active install job, and oral briefing availability |
+| `PUT /api/tts/settings` | `{ mode?, rate?, speechDepth?, autoRead?, distinctVoices?, speakerCue?, cloudBackend?, cloudModel?, cloudVoice?, localModel?, localBin?, briefingModel? }` → `TtsStatus` (triggers background model warmup when entering local mode or switching local model/binary) |
+| `POST /api/tts/prepare` | → `TtsStatus`: warms up the installed local `sherpa-onnx` + Kokoro v1.1 model in the background (single-flight, 10-minute freshness window) |
 | `POST /api/tts/install` | `{ model? }` → `TtsStatus`: downloads and verifies pinned `sherpa-onnx` v2.0.3 and Kokoro v1.1 model archives in the background (409 while another install runs or when `RELAY_VOICE_PROVIDED` is set) |
 | `DELETE /api/tts/install` | cancels a running local TTS install |
 | `DELETE /api/tts/models/:model` | deletes a downloaded Kokoro model |

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildRoundDigestScript } from '../../shared/speechScript';
 import { api } from '../api';
 import { asksForReview, type NeedsItem, type RoundDigest } from '../focus';
@@ -39,6 +39,18 @@ export function FocusDigest({
   const ttsSnap = useTtsSnapshot();
   const [briefingBusy, setBriefingBusy] = useState(false);
   const [briefingError, setBriefingError] = useState('');
+  const briefingAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    briefingAbortRef.current?.abort();
+    briefingAbortRef.current = null;
+    setBriefingBusy(false);
+    setBriefingError('');
+    return () => {
+      briefingAbortRef.current?.abort();
+      briefingAbortRef.current = null;
+    };
+  }, [convId]);
 
   const review = running ? undefined : digest.review;
   // One member's line says what its reply already shows above: the lines come with two or more.
@@ -76,6 +88,12 @@ export function FocusDigest({
   const briefingSourceId = `briefing:${convId ?? 'current'}`;
   const playingDigest = ttsSnap.current?.sourceId === digestSourceId && ttsSnap.state !== 'idle';
   const playingBriefing = ttsSnap.current?.sourceId === briefingSourceId && ttsSnap.state !== 'idle';
+  const digestScript = buildRoundDigestScript({
+    lang,
+    needs: items.map((item) => label(item)),
+    reviewSummary: review?.summary || (note ? t.focus.reviewNote[note] : undefined),
+    memberLines: lines.map((l) => ({ name: l.agent, text: l.text })),
+  });
 
   const onListenDigest = () => {
     setBriefingError('');
@@ -83,16 +101,10 @@ export function FocusDigest({
       ttsPlayer.stop();
       return;
     }
-    const script = buildRoundDigestScript({
-      lang,
-      needs: items.map((item) => label(item)),
-      reviewSummary: review?.summary,
-      memberLines: lines.map((l) => ({ name: l.agent, text: l.text })),
-    });
-    if (!script) return;
+    if (!digestScript) return;
     ttsPlayer.playText({
       sourceId: digestSourceId,
-      text: script,
+      text: digestScript,
       speakerKey: '__digest__',
       speakerName: t.tts.strip.digestSpeaker,
       lang,
@@ -110,9 +122,13 @@ export function FocusDigest({
       ttsPlayer.stop();
       return;
     }
+    briefingAbortRef.current?.abort();
+    const ac = new AbortController();
+    briefingAbortRef.current = ac;
     setBriefingBusy(true);
     try {
-      const res = await api.conversationBriefing(convId, { lang });
+      const res = await api.conversationBriefing(convId, { lang }, ac.signal);
+      if (ac.signal.aborted) return;
       ttsPlayer.playText({
         sourceId: briefingSourceId,
         text: res.script,
@@ -125,9 +141,13 @@ export function FocusDigest({
         alreadySpokenProse: true,
       });
     } catch (err) {
+      if (ac.signal.aborted) return;
       setBriefingError(t.tts.briefingError(err instanceof Error ? err.message : String(err)));
     } finally {
-      setBriefingBusy(false);
+      if (briefingAbortRef.current === ac) {
+        briefingAbortRef.current = null;
+        setBriefingBusy(false);
+      }
     }
   };
 
@@ -139,16 +159,18 @@ export function FocusDigest({
           <strong>{t.focus.digest}</strong>
         </span>
         <span className="focus-digest-actions">
-          <button
-            type="button"
-            className={`ghost small-button focus-digest-listen-btn${playingDigest ? ' tts-active' : ''}`}
-            title={playingDigest ? t.tts.stopListeningTitle : t.tts.listenDigestTitle}
-            aria-pressed={playingDigest}
-            onClick={onListenDigest}
-          >
-            {playingDigest ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
-            <span>{playingDigest ? t.tts.stopListening : t.tts.listenDigest}</span>
-          </button>
+          {Boolean(digestScript || playingDigest) && (
+            <button
+              type="button"
+              className={`ghost small-button focus-digest-listen-btn${playingDigest ? ' tts-active' : ''}`}
+              title={playingDigest ? t.tts.stopListeningTitle : t.tts.listenDigestTitle}
+              aria-pressed={playingDigest}
+              onClick={onListenDigest}
+            >
+              {playingDigest ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
+              <span>{playingDigest ? t.tts.stopListening : t.tts.listenDigest}</span>
+            </button>
+          )}
           {convId && !running && (
             <button
               type="button"

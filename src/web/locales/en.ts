@@ -3335,6 +3335,7 @@ export const en: Messages = {
     hint: 'Listen to member replies, round digests, and Lead Member answers. Code blocks, tables, and tool noise are translated into plain speech, and secret cards are never read aloud.',
     pill: {
       ready: 'Ready',
+      warming: 'Warming up',
       installing: 'Installing',
       needsModel: 'Model needed',
       needsConfig: 'Connection needed',
@@ -3428,6 +3429,10 @@ export const en: Messages = {
     localRemoved: 'Local voice output files removed',
     localProvided:
       'The voice output engine and models come with this installation and are used as they are: nothing is downloaded or removed here.',
+    localWarming: 'Warming up model…',
+    localWarmedUp: (ms) => (ms >= 1000 ? `Warmed up in ${(ms / 1000).toFixed(1)}s` : `Warmed up in ${ms} ms`),
+    localWarmupFailed: 'Warm-up failed',
+    localWarmupRetry: 'Warm up again',
     localSteps: {
       engine: 'Download sherpa-onnx TTS engine',
       model: (name) => `Download the ${name} model`,

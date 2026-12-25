@@ -535,7 +535,12 @@ function RelayApp() {
     void refreshProviderInfo();
     void api
       .tts()
-      .then((s) => ttsPlayer.syncStatus(s))
+      .then((s) => {
+        ttsPlayer.syncStatus(s);
+        if (s.mode === 'local' && s.local.ready && s.local.warmup?.state === 'idle' && s.local.job?.state !== 'running') {
+          void api.prepareTts().catch(() => undefined);
+        }
+      })
       .catch(() => undefined);
   }, [refreshConversations, refreshProviderInfo]);
 
@@ -960,6 +965,7 @@ function RelayApp() {
           <TtsPlaybackStrip
             currentChatId={route.page === 'chat' ? route.id : undefined}
             existingChatIds={existingChatIds}
+            suppressSourcePrefix={leadAskOpen ? 'lead-ask:' : undefined}
             onGoToMessage={(convId, messageId) => {
               if (route.page !== 'chat' || route.id !== convId) {
                 navigate({ page: 'chat', id: convId });

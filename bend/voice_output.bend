@@ -3,7 +3,7 @@ import Base
 # Formal model of Harness Relay's voice output (TTS), spoken layering, secret scrubbing,
 # local neural TTS install lifecycle, audio mutual exclusion, and oral round briefings.
 # Mirrors:
-#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackActionOnCapture`, `ttsInstallMayPublish`, `ttsBriefingAllowed`)
+#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackOnCapture`, `ttsInstallMayPublish`, `ttsBriefingRoute`)
 #   - `src/server/tts.ts` (`TtsService`)
 #   - `src/web/ttsPlayer.ts` (`TtsPlayer`)
 
@@ -21,18 +21,22 @@ type SpeechDepth is Data:
 type SpokenLayer is Data:
   LayerAct{}
   LayerSecretAct{}
+  LayerThinking{}
   LayerKnow{}
   LayerDetail{}
 
 # --- 2. Spoken segment layering ---------------------------------------------
 
-# Mirrors Focus Reading (`act` / `know` / `detail`) for spoken output, with one strict security rule:
-# a secret-input card (`LayerSecretAct`) NEVER has its secret values spoken in any depth.
+# Mirrors Focus Reading (`act` / `know` / `detail`) for spoken output, with two strict rules:
+# a secret-input card (`LayerSecretAct`) NEVER has its secret values spoken in any depth,
+# and raw reasoning traces (`LayerThinking`) are NEVER spoken in any depth.
 # Non-secret `act` cards and `know` segments are spoken in both `focus` and `full` depths.
-# `detail` segments (thinking, tool calls, routine approvals, to-do lists) are spoken only in `full` depth.
+# `detail` segments (intermediate progress text and short tool step summaries) are spoken only in `full` depth.
 def tts_segment_spoken(layer: SpokenLayer, depth: SpeechDepth) -> Bool:
   match layer depth:
     case LayerSecretAct{} _:
+      False{}
+    case LayerThinking{} _:
       False{}
     case LayerAct{} _:
       True{}
@@ -157,3 +161,27 @@ def tts_briefing_route(
       BriefingLlm{}
     case True{} _ _:
       BriefingDigestFallback{}
+
+# --- 7. Local neural TTS warmup gate ----------------------------------------
+
+# Background warmup of the local sherpa-onnx Kokoro model runs ONLY when:
+#   - engine mode is `TtsLocal`
+#   - local engine & chosen model are installed (`local_ready`)
+#   - no install/uninstall is running (`installing == False`)
+#   - either forced (`force == True`, e.g. right after install/model switch) OR not already warming and not recently warmed (`already_warming == False` and `warm_fresh == False`)
+def tts_warmup_should_run(
+  mode: TtsMode,
+  local_ready: Bool,
+  installing: Bool,
+  already_warming: Bool,
+  warm_fresh: Bool,
+  force: Bool
+) -> Bool:
+  match mode local_ready installing already_warming warm_fresh force:
+    case TtsLocal{} True{} False{} _ _ True{}:
+      True{}
+    case TtsLocal{} True{} False{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+

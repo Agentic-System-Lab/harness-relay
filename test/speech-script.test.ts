@@ -10,6 +10,8 @@ import {
   markdownToSpoken,
   messageHasSpeakableReply,
   scrubSecretsForSpeech,
+  formatSpeakerIntro,
+  KOKORO_EN_SPEAKER_IDS,
   splitIntoSpeechChunks,
   ttsBriefingRoute,
   ttsCloudMaySend,
@@ -18,6 +20,7 @@ import {
   ttsMayAutoPlay,
   ttsPlaybackOnCapture,
   ttsSegmentSpoken,
+  ttsWarmupShouldRun,
 } from '../src/shared/speechScript';
 import type { ChatMessage } from '../src/shared/types';
 
@@ -159,7 +162,32 @@ describe('speechScript — message layering & oral briefing context', () => {
     const fullCombined = fullUtterances.map((u) => u.text).join('\n');
     expect(fullCombined).toContain('Working on it now');
     expect(fullCombined).toContain('Ran Read');
+    expect(fullCombined).not.toContain('inspect the repository');
     expect(fullCombined).not.toContain('OPENAI_API_KEY');
+  });
+
+  it('scrubs truncated PEM keys, unclosed <secret> tags, URL passwords, and xai/glpat/npm/Basic tokens, and prevents nested HTML tag reconstruction', () => {
+    const truncatedPem = 'Before -----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234567890';
+    expect(containsLikelySecret(truncatedPem)).toBe(true);
+    expect(scrubSecretsForSpeech(truncatedPem, 'en')).toBe('Before (redacted secret)');
+
+    const unclosedSecret = 'Hello <secret name="TOKEN">super-secret-value';
+    expect(containsLikelySecret(unclosedSecret)).toBe(true);
+    expect(scrubSecretsForSpeech(unclosedSecret, 'en')).toBe('Hello ');
+
+    const tokens =
+      'xai-123456789012345678901234 glpat-abcdefghij1234567890 npm_12345678901234567890123456789012 Basic dXNlcjpwYXNzMTIzNDU2Nzg5MA== https://alice:superpass@db.example.com/app';
+    expect(containsLikelySecret(tokens)).toBe(true);
+    const scrubbed = scrubSecretsForSpeech(tokens, 'en');
+    expect(scrubbed).not.toContain('xai-1234');
+    expect(scrubbed).not.toContain('glpat-abcd');
+    expect(scrubbed).not.toContain('npm_1234');
+    expect(scrubbed).not.toContain('dXNlcjpwYXNz');
+    expect(scrubbed).not.toContain('superpass');
+
+    const nestedHtml = markdownToSpoken('<sc<script>ript>alert(1)</script><p>Hello</p><p>World</p>', 'en');
+    expect(nestedHtml).not.toContain('<script>');
+    expect(nestedHtml).toContain('Hello World');
   });
 
   it('treats [PASS]-only messages as non-speakable', () => {
@@ -218,5 +246,50 @@ describe('speechScript — message layering & oral briefing context', () => {
     );
     expect(ttsPlaybackOnCapture(true, true)).toBe('pause');
     expect(ttsBriefingRoute({ hasContent: true, modelReady: true, secretsScrubbed: false })).toBe('digest');
+    expect(
+      ttsWarmupShouldRun({ mode: 'local', localReady: true, installing: false, alreadyWarming: false, warmFresh: false, force: false }),
+    ).toBe(true);
+    expect(
+      ttsWarmupShouldRun({ mode: 'local', localReady: true, installing: false, alreadyWarming: false, warmFresh: true, force: false }),
+    ).toBe(false);
+    expect(
+      ttsWarmupShouldRun({ mode: 'local', localReady: true, installing: false, alreadyWarming: false, warmFresh: true, force: true }),
+    ).toBe(true);
+    expect(
+      ttsWarmupShouldRun({ mode: 'browser', localReady: true, installing: false, alreadyWarming: false, warmFresh: false, force: true }),
+    ).toBe(false);
+  });
+
+  it('formats speaker and role introductions cleanly in zh-TW and en and uses valid Kokoro v1.1 English speaker IDs', () => {
+    expect(formatSpeakerIntro({ speakerName: '諧音冷梗手', provider: 'claude', lang: 'zh-TW' })).toBe(
+      '這是由 Claude Code 扮演的角色，諧音冷梗手。',
+    );
+    expect(formatSpeakerIntro({ speakerName: 'Claude Code', provider: 'claude', lang: 'zh-TW' })).toBe('這是 Claude Code。');
+    expect(formatSpeakerIntro({ speakerName: 'PunMaster', provider: 'claude', lang: 'en' })).toBe(
+      'This is PunMaster, played by Claude Code.',
+    );
+    expect(formatSpeakerIntro({ speakerName: 'Claude Code', provider: 'claude', lang: 'en' })).toBe('This is Claude Code.');
+
+    const zhUtterances = extractMessageSpeech(
+      {
+        id: 'm-zh',
+        author: { kind: 'agent', agentId: 'a1' },
+        agentName: '諧音冷梗手',
+        provider: 'claude',
+        status: 'done',
+        parts: [
+          { type: 'thinking', text: "I'm working out two jokes in English." },
+          { type: 'text', text: '今天剛好是聖誕節，我先寫兩則笑話。' },
+        ],
+      },
+      { lang: 'zh-TW', depth: 'full' },
+    );
+    expect(zhUtterances).toHaveLength(1);
+    expect(zhUtterances[0]!.text).toContain('這是由 Claude Code 扮演的角色，諧音冷梗手。');
+    expect(zhUtterances[0]!.text).toContain('今天剛好是聖誕節');
+    expect(zhUtterances[0]!.text).not.toContain('working out two jokes');
+
+    // Official kokoro-multi-lang-v1_1 English speakers are 0..2 (af_maple, af_sol, bf_vale).
+    expect([...KOKORO_EN_SPEAKER_IDS]).toEqual([0, 1, 2]);
   });
 });

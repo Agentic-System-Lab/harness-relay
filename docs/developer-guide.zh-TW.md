@@ -1017,8 +1017,9 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `DELETE /api/voice` | 刪除下載的模型與引擎（Homebrew 安裝的會保留） |
 | `POST /api/voice/prepare` | 先啟動本機引擎，準備語音轉文字（雲端模式為空操作；開始錄音時、會議筆記等著開始或繼續時送出）；`{ diarization?: boolean }`：`true` 時若多人語者分離已開啟，也一併暖機（距上次暖機 10 分鐘內不再重跑） |
 | `POST /api/voice/transcribe` | `{ audio }`（base64 的 16 kHz 單聲道 16-bit WAV，最長 120 秒）→ `{ text }`（尚未設定語音輸入時 409；上游辨識失敗時 503） |
-| `GET /api/tts` | → `TtsStatus`：引擎模式（`browser` / `cloud` / `local`）、播放偏好（`rate`、`depth`、`autoRead`、`distinctVoices`、`speakerCue`、`briefingModel`）、雲端 OpenAI 相容連線、本機 `sherpa-onnx` + Kokoro v1.1 引擎與模型狀態、安裝工作與口語簡報可用性 |
-| `PUT /api/tts/settings` | `{ mode?, rate?, depth?, autoRead?, distinctVoices?, speakerCue?, cloudBackend?, cloudModel?, cloudVoice?, localModel?, briefingModel? }` → `TtsStatus` |
+| `GET /api/tts` | → `TtsStatus`：引擎模式（`browser` / `cloud` / `local`）、播放偏好（`rate`、`speechDepth`、`autoRead`、`distinctVoices`、`speakerCue`、`briefingModel`）、雲端 OpenAI 相容連線、本機 `sherpa-onnx` + Kokoro v1.1 引擎／模型／預熱狀態、安裝工作與口語簡報可用性 |
+| `PUT /api/tts/settings` | `{ mode?, rate?, speechDepth?, autoRead?, distinctVoices?, speakerCue?, cloudBackend?, cloudModel?, cloudVoice?, localModel?, localBin?, briefingModel? }` → `TtsStatus`（切至本機模式或更換本機模型／執行檔時自動觸發背景預熱） |
+| `POST /api/tts/prepare` | → `TtsStatus`：在背景預熱已安裝的本機 `sherpa-onnx` + Kokoro v1.1 模型（單飛執行、10 分鐘內不重複預熱） |
 | `POST /api/tts/install` | `{ model? }` → `TtsStatus`：在背景下載並以 SHA-256 驗證固定版本的 `sherpa-onnx` v2.0.3 與 Kokoro v1.1 模型（已有安裝執行中或設了 `RELAY_VOICE_PROVIDED` 時回 409） |
 | `DELETE /api/tts/install` | 取消進行中的本機語音輸出安裝 |
 | `DELETE /api/tts/models/:model` | 刪除已下載的 Kokoro 模型 |

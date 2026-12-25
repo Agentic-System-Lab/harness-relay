@@ -1827,11 +1827,12 @@ function PlanActivity({ msg }: { msg: ChatMessage }) {
 /** The lead agent's review of the team's replies (lead review): what to look at closely, and what to do next. */
 function ReviewCard({
   msg,
+  convId,
   onUseStep,
   leadReview,
   readNext,
   onReviewAgain,
-}: Pick<Props, 'msg' | 'onUseStep' | 'leadReview' | 'readNext' | 'onReviewAgain'>) {
+}: Pick<Props, 'msg' | 'convId' | 'onUseStep' | 'leadReview' | 'readNext' | 'onReviewAgain'>) {
   const { t, lang } = useI18n();
   const ttsSnap = useTtsSnapshot();
   const review = msg.review!;
@@ -1954,6 +1955,7 @@ function ReviewCard({
                   speakerName: t.tts.strip.leadSpeaker,
                   provider: review.lead.provider,
                   lang,
+                  conversationId: convId,
                   messageId: msg.id,
                 })
               }
@@ -2369,7 +2371,16 @@ export const MessageItem = memo(function MessageItem({
 
   if (msg.author.kind === 'system') {
     if (msg.review)
-      return <ReviewCard msg={msg} onUseStep={onUseStep} leadReview={leadReview} readNext={readNext} onReviewAgain={onReviewAgain} />;
+      return (
+        <ReviewCard
+          msg={msg}
+          convId={convId}
+          onUseStep={onUseStep}
+          leadReview={leadReview}
+          readNext={readNext}
+          onReviewAgain={onReviewAgain}
+        />
+      );
     if (msg.checks) {
       const none = async () => undefined;
       return (

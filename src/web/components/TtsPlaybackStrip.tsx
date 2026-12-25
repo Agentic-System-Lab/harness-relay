@@ -13,6 +13,8 @@ interface Props {
   existingChatIds?: Set<string>;
   onGoToMessage?: (convId: string, messageId?: string) => void;
   embedded?: boolean;
+  /** Suppresses the strip while another embedded strip owns playback for this source prefix (e.g. `lead-ask:`). */
+  suppressSourcePrefix?: string;
 }
 
 /**
@@ -21,7 +23,7 @@ interface Props {
  * Also supports `embedded` mode inside modal dialogs (such as Ask the Lead Member) so controls
  * stay directly reachable while the dialog scrim covers the app chrome.
  */
-export function TtsPlaybackStrip({ currentChatId, existingChatIds, onGoToMessage, embedded = false }: Props) {
+export function TtsPlaybackStrip({ currentChatId, existingChatIds, onGoToMessage, embedded = false, suppressSourcePrefix }: Props) {
   const t = useT();
   const s = t.tts.strip;
   const snap = useTtsSnapshot();
@@ -34,6 +36,7 @@ export function TtsPlaybackStrip({ currentChatId, existingChatIds, onGoToMessage
   }, [snap.current?.conversationId, existingChatIds]);
 
   if (snap.state === 'idle' || !snap.current) return null;
+  if (suppressSourcePrefix && snap.current.sourceId.startsWith(suppressSourcePrefix)) return null;
 
   const cur = snap.current;
   const speakerColor = cur.provider ? providerColor(cur.provider as Provider) : undefined;

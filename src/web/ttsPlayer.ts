@@ -2,6 +2,7 @@ import {
   assignSpeakerVoice,
   detectTextLang,
   extractMessageSpeech,
+  formatSpeakerIntro,
   markdownToSpoken,
   splitIntoSpeechChunks,
   ttsMayAutoPlay,
@@ -183,11 +184,13 @@ export class TtsPlayer {
   private history: TtsQueueItem[] = [];
   private error?: string;
   private lastSpeakerKey?: string;
-  private captureActive = false;
+  private captureSources = new Set<string>();
 
   private runToken = 0;
   private abort?: AbortController;
+  private prefetchAbort?: AbortController;
   private audioEl?: HTMLAudioElement;
+  private audioSynthesizedRate = 1;
   private activeObjectUrl?: string;
   private prefetch = new Map<string, Promise<Blob>>();
   private listeners = new Set<() => void>();
@@ -196,6 +199,10 @@ export class TtsPlayer {
 
   constructor() {
     this.snapshot = this.buildSnapshot();
+  }
+
+  private get captureActive(): boolean {
+    return this.captureSources.size > 0;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -216,13 +223,14 @@ export class TtsPlayer {
       speakerCue: status.speakerCue,
     };
     writeStoredPrefs(this.prefs);
-    if (this.audioEl) this.audioEl.playbackRate = this.prefs.rate;
+    if (this.audioEl) this.audioEl.playbackRate = Math.max(0.5, Math.min(2, this.prefs.rate / this.audioSynthesizedRate));
     this.emit();
   }
 
-  /** Updates capture state (voice input or meeting recording) and pauses active playback per `ttsPlaybackOnCapture`. */
-  setCaptureActive(active: boolean): void {
-    this.captureActive = active;
+  /** Updates capture state for a named source ('mic' | 'meeting') and pauses active playback per `ttsPlaybackOnCapture`. */
+  setCaptureActive(active: boolean, source = 'mic'): void {
+    if (active) this.captureSources.add(source);
+    else this.captureSources.delete(source);
     const isActive = this.state === 'playing' || this.state === 'loading';
     if (ttsPlaybackOnCapture(isActive, active) === 'pause') {
       this.pause();
@@ -303,12 +311,18 @@ export class TtsPlayer {
     messageId?: string;
     roster?: readonly string[];
     alreadySpokenProse?: boolean;
+    announceSpeaker?: boolean;
   }): void {
     if (this.isSpeakingSource(opts.sourceId)) {
       this.stop();
       return;
     }
-    const spoken = opts.alreadySpokenProse ? opts.text.trim() : markdownToSpoken(opts.text, opts.lang);
+    const baseSpoken = opts.alreadySpokenProse ? opts.text.trim() : markdownToSpoken(opts.text, opts.lang);
+    if (!baseSpoken) return;
+    const kind = opts.kind ?? 'answer';
+    const shouldAnnounce = opts.announceSpeaker ?? (!opts.alreadySpokenProse && kind === 'answer');
+    const intro = shouldAnnounce ? formatSpeakerIntro({ speakerName: opts.speakerName, provider: opts.provider, lang: opts.lang }) : '';
+    const spoken = intro ? `${intro}\n${baseSpoken}` : baseSpoken;
     const chunks = splitIntoSpeechChunks(spoken);
     if (chunks.length === 0) return;
     const item: TtsQueueItem = {
@@ -320,7 +334,7 @@ export class TtsPlayer {
       speakerKey: opts.speakerKey,
       speakerName: opts.speakerName,
       provider: opts.provider,
-      kind: opts.kind ?? 'answer',
+      kind,
       text: spoken,
       chunks,
       lang: opts.lang,
@@ -385,17 +399,26 @@ export class TtsPlayer {
   }
 
   /** Auto-reads a finished Lead Ask answer when hands-free auto-read is active. */
-  enqueueAutoReadText(opts: { sourceId: string; text: string; speakerKey: string; speakerName: string; lang: Lang }): boolean {
-    const spoken = markdownToSpoken(opts.text, opts.lang);
+  enqueueAutoReadText(opts: {
+    sourceId: string;
+    text: string;
+    speakerKey: string;
+    speakerName: string;
+    provider?: string;
+    lang: Lang;
+  }): boolean {
+    const baseSpoken = markdownToSpoken(opts.text, opts.lang);
     const allowed = ttsMayAutoPlay({
       autoRead: this.prefs.autoRead,
       fromAgent: true,
       finished: true,
-      notPassOnly: spoken.length > 0,
-      hasText: spoken.length > 0,
+      notPassOnly: baseSpoken.length > 0,
+      hasText: baseSpoken.length > 0,
       captureActive: this.captureActive,
     });
     if (!allowed) return false;
+    const intro = formatSpeakerIntro({ speakerName: opts.speakerName, provider: opts.provider, lang: opts.lang });
+    const spoken = intro ? `${intro}\n${baseSpoken}` : baseSpoken;
     const chunks = splitIntoSpeechChunks(spoken);
     if (chunks.length === 0) return false;
     const item: TtsQueueItem = {
@@ -403,6 +426,7 @@ export class TtsPlayer {
       sourceId: opts.sourceId,
       speakerKey: opts.speakerKey,
       speakerName: opts.speakerName,
+      provider: opts.provider,
       kind: 'answer',
       text: spoken,
       chunks,
@@ -527,7 +551,9 @@ export class TtsPlayer {
     const clamped = Math.max(0.5, Math.min(2, Math.round(rate * 100) / 100));
     this.prefs = { ...this.prefs, rate: clamped };
     writeStoredPrefs(this.prefs);
-    if (this.audioEl) this.audioEl.playbackRate = clamped;
+    if (this.audioEl) {
+      this.audioEl.playbackRate = Math.max(0.5, Math.min(2, clamped / this.audioSynthesizedRate));
+    }
     this.emit();
     void api.updateTts({ rate: clamped }).catch(() => undefined);
   }
@@ -672,23 +698,42 @@ export class TtsPlayer {
     this.abort = controller;
 
     const lang = detectTextLang(text, item.lang);
-    const fetchKey = `${item.id}:${this.chunkIndex}:${this.prefs.mode}:${this.prefs.rate}`;
+    const requestedRate = this.prefs.rate;
+    const roster = item.roster.slice(0, 32);
+    const fetchKey = `${item.id}:${this.chunkIndex}:${this.prefs.mode}:${requestedRate}`;
     const existing = this.prefetch.get(fetchKey);
     this.prefetch.delete(fetchKey);
 
     let blob: Blob;
     try {
-      blob = await (existing ??
-        api.speakTts(
+      if (existing) {
+        try {
+          blob = await existing;
+        } catch {
+          if (this.runToken !== token || controller.signal.aborted) return;
+          blob = await api.speakTts(
+            {
+              text,
+              speakerKey: item.speakerKey,
+              roster,
+              rate: requestedRate,
+              lang,
+            },
+            controller.signal,
+          );
+        }
+      } else {
+        blob = await api.speakTts(
           {
             text,
             speakerKey: item.speakerKey,
-            roster: [...item.roster],
-            rate: this.prefs.rate,
+            roster,
+            rate: requestedRate,
             lang,
           },
           controller.signal,
-        ));
+        );
+      }
     } catch (err) {
       if (this.runToken !== token || controller.signal.aborted) return;
       this.state = 'error';
@@ -698,25 +743,28 @@ export class TtsPlayer {
     }
     if (this.runToken !== token) return;
 
-    // Prefetch next chunk in parallel while this one plays for gapless listening.
+    // Prefetch next chunk in parallel using a dedicated AbortController that survives chunk transitions.
     const nextChunk = item.chunks[this.chunkIndex + 1];
     if (nextChunk) {
-      const nextKey = `${item.id}:${this.chunkIndex + 1}:${this.prefs.mode}:${this.prefs.rate}`;
+      const nextKey = `${item.id}:${this.chunkIndex + 1}:${this.prefs.mode}:${requestedRate}`;
       if (!this.prefetch.has(nextKey)) {
+        if (!this.prefetchAbort || this.prefetchAbort.signal.aborted) {
+          this.prefetchAbort = new AbortController();
+        }
         const nextPromise = api
           .speakTts(
             {
               text: nextChunk,
               speakerKey: item.speakerKey,
-              roster: [...item.roster],
-              rate: this.prefs.rate,
+              roster,
+              rate: requestedRate,
               lang: detectTextLang(nextChunk, item.lang),
             },
-            controller.signal,
+            this.prefetchAbort.signal,
           )
-          .catch(() => {
+          .catch((err) => {
             this.prefetch.delete(nextKey);
-            throw new Error('prefetch failed');
+            throw err;
           });
         nextPromise.catch(() => undefined);
         this.prefetch.set(nextKey, nextPromise);
@@ -727,7 +775,9 @@ export class TtsPlayer {
     const url = URL.createObjectURL(blob);
     this.activeObjectUrl = url;
     const audio = new Audio(url);
-    audio.playbackRate = this.prefs.rate;
+    // Server already synthesized audio at `requestedRate`; apply only any live delta if user changed rate mid-fetch.
+    this.audioSynthesizedRate = requestedRate;
+    audio.playbackRate = Math.max(0.5, Math.min(2, this.prefs.rate / requestedRate));
     this.audioEl = audio;
 
     audio.onended = () => {
@@ -775,7 +825,11 @@ export class TtsPlayer {
     this.clearKeepAlive();
     this.abort?.abort();
     this.abort = undefined;
-    if (clearPrefetch) this.prefetch.clear();
+    if (clearPrefetch) {
+      this.prefetchAbort?.abort();
+      this.prefetchAbort = undefined;
+      this.prefetch.clear();
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();

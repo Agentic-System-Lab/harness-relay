@@ -109,6 +109,7 @@ export function LeadAskDialog({
           text: entry.answer,
           speakerKey: '__lead__',
           speakerName: t.tts.strip.leadSpeaker,
+          provider: entry.provider,
           lang,
         });
       }
@@ -217,6 +218,7 @@ export function LeadAskDialog({
             className="ghost small-button lead-ask-clear"
             onClick={() => {
               setVoiceError('');
+              if (ttsSnap.current?.sourceId?.startsWith('lead-ask:')) ttsPlayer.stop();
               onClear();
             }}
           >
@@ -363,6 +365,7 @@ export function LeadAskDialog({
                               text: entry.answer,
                               speakerKey: '__lead__',
                               speakerName: t.tts.strip.leadSpeaker,
+                              provider: entry.provider,
                               lang,
                             })
                           }

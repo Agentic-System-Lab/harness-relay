@@ -86,11 +86,12 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await expect(strip).toContainText('Claude');
     await expect(firstReply).toHaveClass(/tts-speaking-highlight/);
 
-    // Verify code block and table were converted into spoken prose instead of raw code tokens.
+    // Verify speaker/role intro comes first and Markdown/table were converted into spoken prose instead of raw code tokens.
     const spoken = await page.evaluate(() => (window as unknown as { __ttsSpoken?: { text: string }[] }).__ttsSpoken ?? []);
     expect(spoken.length).toBeGreaterThan(0);
+    expect(spoken[0]!.text).toContain('This is Claude, played by Claude Code.');
     expect(spoken[0]!.text).toContain('Fake findings');
-    expect(spoken[0]!.text).toContain('JavaScript code block');
+    expect(spoken[0]!.text).toContain('table with 2 columns');
     expect(spoken[0]!.text).not.toContain('const answer = 42');
 
     // Cycle playback speed 1× → 1.25×
@@ -196,9 +197,10 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await expect(listenBtn).toBeVisible();
     await listenBtn.click();
 
-    // Embedded playback strip is directly usable inside the dialog
+    // Embedded playback strip is directly usable inside the dialog, and the duplicate top strip is suppressed.
     const dialogStrip = dialog.locator('.tts-playback-strip.embedded');
     await expect(dialogStrip).toBeVisible();
+    await expect(page.locator('.tts-playback-strip')).toHaveCount(1);
     await expect(dialogStrip).toContainText('Lead member');
     await expect(answer).toHaveClass(/tts-speaking-highlight/);
 
@@ -226,6 +228,15 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await expect(card).toBeVisible();
     await expect(card).toContainText('Voice output');
 
+    // Verify default 1× speed pill is clearly visually highlighted compared to unselected 1.5× pill
+    const rate1 = card.getByRole('radio', { name: '1×' });
+    const rate15 = card.getByRole('radio', { name: '1.5×' });
+    await expect(rate1).toHaveAttribute('aria-checked', 'true');
+    await expect(rate15).toHaveAttribute('aria-checked', 'false');
+    const bgBefore = await rate1.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const bgUnselected = await rate15.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(bgBefore).not.toBe(bgUnselected);
+
     // Test playback directly from Settings
     await card.getByRole('button', { name: 'Test voice' }).click();
     const strip = page.locator('.tts-playback-strip');
@@ -245,9 +256,13 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await card.getByRole('radio', { name: 'Local neural voice' }).click();
     await expect(card).toContainText('Kokoro v1.1');
 
-    // Switch back to System voice and persist speed 1.5×
+    // Switch back to System voice and persist speed 1.5× (active highlight moves to 1.5×)
     await card.getByRole('radio', { name: 'System voice' }).click();
-    await card.getByRole('radio', { name: '1.5×' }).click();
+    await rate15.click();
+    await expect(rate15).toHaveAttribute('aria-checked', 'true');
+    await expect(rate1).toHaveAttribute('aria-checked', 'false');
+    await expect(rate15).toHaveCSS('background-color', bgBefore);
+    await expect(rate1).toHaveCSS('background-color', bgUnselected);
     await page.reload();
     await expect(page.locator('#settings-tts').getByRole('radio', { name: '1.5×' })).toHaveAttribute('aria-checked', 'true');
 

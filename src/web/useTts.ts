@@ -28,10 +28,10 @@ export function useTtsStatus() {
     void refresh();
   }, [refresh]);
 
-  const busy = status?.local.job?.state === 'running';
+  const busy = status?.local.job?.state === 'running' || status?.local.warmup?.state === 'warming';
   useEffect(() => {
     if (!busy) return;
-    const timer = setInterval(() => void refresh(), 1000);
+    const timer = setInterval(() => void refresh(), 800);
     return () => clearInterval(timer);
   }, [busy, refresh]);
 

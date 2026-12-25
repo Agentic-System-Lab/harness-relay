@@ -301,5 +301,162 @@ describe('TtsService & /api/tts routes', () => {
     const brief = (await briefRes.json()) as { script: string; source: string };
     expect(brief.source).toBe('llm');
     expect(brief.script).toContain('voice output');
+
+    const prepRes = await app.request('/api/tts/prepare', {
+      method: 'POST',
+      headers: { ...HOST, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(prepRes.status).toBe(200);
+    expect((await prepRes.json()).local.warmup.state).toBe('idle');
+  });
+
+  it('warms up local neural TTS on mode/model switch, passes espeak-ng-data/dict/FST flags, deduplicates fresh warmups, and resets on delete/uninstall', async () => {
+    const ttsDir = join(root, 'tts-warmup');
+    const modelDir = join(ttsDir, 'models', 'kokoro-int8-multi-lang-v1_1');
+    mkdirSync(join(modelDir, 'espeak-ng-data'), { recursive: true });
+    mkdirSync(join(modelDir, 'dict'), { recursive: true });
+    writeFileSync(join(modelDir, 'model.int8.onnx'), 'onnx');
+    writeFileSync(join(modelDir, 'voices.bin'), 'voices');
+    writeFileSync(join(modelDir, 'tokens.txt'), 'tokens');
+    writeFileSync(join(modelDir, 'lexicon-us-en.txt'), 'en');
+    writeFileSync(join(modelDir, 'lexicon-zh.txt'), 'zh');
+    writeFileSync(join(modelDir, 'date-zh.fst'), 'fst');
+
+    const fakeBin = join(ttsDir, 'fake-sherpa-tts');
+    writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const calls: string[][] = [];
+    const tts = new TtsService(settings, {
+      dir: ttsDir,
+      run: async (opts) => {
+        const args = opts.args ?? [];
+        calls.push(args);
+        const outArg = args.find((a) => a.startsWith('--output-filename='));
+        if (outArg) writeFileSync(outArg.slice('--output-filename='.length), Buffer.from('RIFFxxxxWAVE'));
+        return {
+          code: 0,
+          signal: null,
+          stdout: '',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
+      },
+    });
+    tts.update({ localBin: fakeBin });
+
+    // Switching to local mode immediately triggers background warmup.
+    const switching = tts.update({ mode: 'local' });
+    expect(switching.local.warmup.state).toBe('warming');
+
+    await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
+    expect(tts.status().local.warmup.ms).toBeGreaterThanOrEqual(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.some((a) => a.startsWith('--kokoro-data-dir='))).toBe(true);
+    expect(calls[0]!.some((a) => a.startsWith('--kokoro-dict-dir='))).toBe(true);
+    expect(calls[0]!.some((a) => a.startsWith('--tts-rule-fsts='))).toBe(true);
+
+    // Calling prepare() again while fresh is a no-op (single-flight / 10-min freshness window).
+    tts.prepare();
+    expect(calls).toHaveLength(1);
+
+    // Forced prepare() re-runs warmup.
+    tts.prepare({ force: true });
+    await vi.waitFor(() => expect(calls.length).toBe(2));
+    await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
+
+    // Deleting the model resets warmup status and removes the directory.
+    const afterDelete = tts.deleteModel('kokoro-int8-v1.1');
+    expect(afterDelete.local.ready).toBe(false);
+    expect(afterDelete.local.warmup.state).toBe('idle');
+
+    // Uninstall cleans the root tts dir cleanly.
+    const afterUninstall = tts.uninstall();
+    expect(afterUninstall.local.warmup.state).toBe('idle');
+    tts.shutdown();
+  });
+
+  it('refuses loopback relay-port cloud endpoints, enforces LRU eviction & audio size cap, and rethrows aborted briefings', async () => {
+    const relayPort = Number(process.env.PORT || 8787);
+    settings.backends.putEndpoint('loopback-relay', {
+      name: 'Loopback Relay',
+      baseUrl: `http://127.0.0.1:${relayPort}/v1`,
+      models: ['tts-1'],
+    });
+    const sendSpy = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+    const ttsLoopback = new TtsService(settings, {
+      dir: join(root, 'tts-loopback'),
+      send: sendSpy,
+      net: { lookup: async () => ['127.0.0.1'] },
+    });
+    ttsLoopback.update({ mode: 'cloud', cloudBackend: 'loopback-relay', cloudModel: 'tts-1' });
+    await expect(ttsLoopback.speak({ text: 'Hello loopback' })).rejects.toThrow(/refused loopback relay port/i);
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    // Oversized cloud response (> 12 MB) is rejected by readLimitedBytes.
+    settings.backends.setApiKey('openai', 'sk-cap-test-key-1234567890123');
+    const ttsCap = new TtsService(settings, {
+      dir: join(root, 'tts-cap'),
+      send: async () => {
+        const bigChunk = new Uint8Array(4 * 1024 * 1024);
+        let n = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (n++ < 4) controller.enqueue(bigChunk);
+            else controller.close();
+          },
+        });
+        return new Response(stream, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+      },
+    });
+    ttsCap.update({ mode: 'cloud', cloudBackend: 'openai', cloudModel: 'tts-1' });
+    await expect(ttsCap.speak({ text: 'Oversized audio' })).rejects.toThrow(/exceeded 12 MB/i);
+
+    // LRU eviction: filling > 32 unique entries evicts the oldest entry.
+    let synthCount = 0;
+    const ttsLru = new TtsService(settings, {
+      dir: join(root, 'tts-lru'),
+      send: async () => {
+        synthCount++;
+        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+      },
+    });
+    ttsLru.update({ mode: 'cloud', cloudBackend: 'openai', cloudModel: 'tts-1' });
+    for (let i = 0; i < 34; i++) {
+      await ttsLru.speak({ text: `Unique sentence ${i}`, speakerKey: 'a1' });
+    }
+    expect(synthCount).toBe(34);
+    // Entry 0 was evicted -> re-synthesized; Entry 33 is still cached.
+    const latest = await ttsLru.speak({ text: 'Unique sentence 33', speakerKey: 'a1' });
+    expect(latest.cached).toBe(true);
+    const oldest = await ttsLru.speak({ text: 'Unique sentence 0', speakerKey: 'a1' });
+    expect(oldest.cached).toBe(false);
+
+    // Aborted briefing rethrows instead of silently returning digest fallback.
+    const ac = new AbortController();
+    ac.abort(new Error('aborted by client'));
+    const ttsAbort = new TtsService(settings, {
+      dir: join(root, 'tts-abort'),
+      askBriefing: async (_target, _req, sig) => {
+        if (sig?.aborted) throw new Error('aborted by client');
+        return { text: 'ok' };
+      },
+    });
+    const msgs: ChatMessage[] = [
+      { id: 'u1', author: { kind: 'user' }, createdAt: 1, status: 'done', parts: [{ type: 'text', text: 'Hi' }] },
+      {
+        id: 'a1',
+        author: { kind: 'agent', agentId: 'c' },
+        agentName: 'Claude',
+        createdAt: 2,
+        status: 'done',
+        parts: [{ type: 'text', text: 'Finished task.' }],
+      },
+    ];
+    await expect(ttsAbort.briefing('c1', msgs, 'en', ac.signal)).rejects.toThrow(/aborted/i);
   });
 });

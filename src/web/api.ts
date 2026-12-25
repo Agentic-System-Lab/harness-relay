@@ -1476,6 +1476,7 @@ export const api = {
   cancelTtsInstall: () => request<TtsStatus>('DELETE', '/api/tts/install'),
   deleteTtsModel: (model: TtsLocalModelId) => request<TtsStatus>('DELETE', `/api/tts/models/${encodeURIComponent(model)}`),
   uninstallTts: () => request<TtsStatus>('DELETE', '/api/tts'),
+  prepareTts: () => request<TtsStatus>('POST', '/api/tts/prepare'),
   speakTts: (b: { text: string; speakerKey?: string; roster?: string[]; rate?: number; lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
     requestBlob('/api/tts/speak', b, signal),
   conversationBriefing: (convId: string, b?: { lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>

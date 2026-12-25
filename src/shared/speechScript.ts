@@ -8,9 +8,11 @@ import { withoutProgressTail } from './tracking';
 import {
   TTS_MAX_CHARS,
   TTS_OPENAI_VOICES,
+  providerLabel,
   type ChatMessage,
   type Lang,
   type MessagePart,
+  type Provider,
   type TtsEngineMode,
   type TtsSpeechDepth,
 } from './types';
@@ -23,11 +25,11 @@ import { withoutGenerativeUiStreaming } from './ui';
 
 // --- 1. Formally verified gates (mirror `bend/voice_output.bend`) ------------
 
-export type SpokenLayer = 'act' | 'secret-act' | 'know' | 'detail';
+export type SpokenLayer = 'act' | 'secret-act' | 'thinking' | 'know' | 'detail';
 
 /** Mirrors `tts_segment_spoken` in `bend/voice_output.bend`. */
 export function ttsSegmentSpoken(layer: SpokenLayer, depth: TtsSpeechDepth): boolean {
-  if (layer === 'secret-act') return false;
+  if (layer === 'secret-act' || layer === 'thinking') return false;
   if (layer === 'act' || layer === 'know') return true;
   return depth === 'full';
 }
@@ -93,38 +95,151 @@ export function ttsBriefingRoute(o: { hasContent: boolean; modelReady: boolean; 
   return 'digest';
 }
 
+/** Mirrors `tts_warmup_should_run` in `bend/voice_output.bend`. */
+export function ttsWarmupShouldRun(o: {
+  mode: TtsEngineMode;
+  localReady: boolean;
+  installing: boolean;
+  alreadyWarming: boolean;
+  warmFresh: boolean;
+  force: boolean;
+}): boolean {
+  if (o.mode !== 'local' || !o.localReady || o.installing) return false;
+  return o.force || (!o.alreadyWarming && !o.warmFresh);
+}
+
 // --- 2. Secret detection & scrubbing -----------------------------------------
 
-/** Patterns that look like high-entropy API keys, tokens or PEM private keys. */
-const SECRET_PATTERNS: readonly RegExp[] = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{22,}\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{30,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bBearer\s+[A-Za-z0-9._-]{24,}\b/gi,
-];
+/** Linear-time scanner for PEM private keys (including truncated/unclosed blocks without an END line). */
+function findPemPrivateKeyEnd(text: string, start: number, privKeyIdx: number): number {
+  const nl = text.indexOf('\n', start);
+  const headerEnd = nl >= 0 ? nl : text.length;
+  if (privKeyIdx < 0 || privKeyIdx > headerEnd) return -1;
+  // Validate only uppercase ASCII, digits, and spaces between `-----BEGIN ` and `PRIVATE KEY-----`.
+  for (let i = start + 11; i < privKeyIdx; i++) {
+    const ch = text.charCodeAt(i);
+    if (!((ch >= 65 && ch <= 90) || (ch >= 48 && ch <= 57) || ch === 32)) return -1;
+  }
+  const afterHeader = privKeyIdx + 'PRIVATE KEY-----'.length;
+  const endMarker = text.indexOf('-----END ', afterHeader);
+  if (endMarker >= 0) {
+    const endKey = text.indexOf('PRIVATE KEY-----', endMarker + 9);
+    if (endKey >= 0) return endKey + 'PRIVATE KEY-----'.length;
+  }
+  // Truncated or streamed PEM block without footer: redact to end of text.
+  return text.length;
+}
 
-/** Returns true if `text` contains any unmasked credential-like pattern or raw `<secret>` tag. */
-export function containsLikelySecret(text: string): boolean {
-  if (/<secret\b/i.test(text)) return true;
-  for (const re of SECRET_PATTERNS) {
-    re.lastIndex = 0;
-    if (re.test(text)) return true;
+function containsPemPrivateKey(text: string): boolean {
+  let privKeyIdx = text.indexOf('PRIVATE KEY-----');
+  if (privKeyIdx < 0) return false;
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = text.indexOf('-----BEGIN ', pos);
+    if (idx < 0) return false;
+    while (privKeyIdx >= 0 && privKeyIdx < idx + 11) {
+      privKeyIdx = text.indexOf('PRIVATE KEY-----', privKeyIdx + 1);
+    }
+    if (privKeyIdx < 0) return false;
+    if (findPemPrivateKeyEnd(text, idx, privKeyIdx) >= 0) return true;
+    pos = idx + 11;
   }
   return false;
 }
 
-/** Replaces any secret-like patterns with a safe spoken placeholder. */
+function scrubPemPrivateKeys(text: string, placeholder: string): string {
+  if (!text.includes('-----BEGIN ')) return text;
+  let privKeyIdx = text.indexOf('PRIVATE KEY-----');
+  if (privKeyIdx < 0) return text;
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = text.indexOf('-----BEGIN ', pos);
+    if (idx < 0) {
+      out += text.slice(pos);
+      break;
+    }
+    while (privKeyIdx >= 0 && privKeyIdx < idx + 11) {
+      privKeyIdx = text.indexOf('PRIVATE KEY-----', privKeyIdx + 1);
+    }
+    if (privKeyIdx < 0) {
+      out += text.slice(pos);
+      break;
+    }
+    const end = findPemPrivateKeyEnd(text, idx, privKeyIdx);
+    if (end >= 0) {
+      out += text.slice(pos, idx) + placeholder;
+      pos = end;
+    } else {
+      out += text.slice(pos, idx + 11);
+      pos = idx + 11;
+    }
+  }
+  return out;
+}
+
+/** Linear-time removal of both closed `<secret ...>...</secret>` and unclosed `<secret ...>` tails. */
+function scrubSecretTags(text: string): string {
+  const lower = text.toLowerCase();
+  if (!lower.includes('<secret')) return text;
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = lower.indexOf('<secret', pos);
+    if (idx < 0) {
+      out += text.slice(pos);
+      break;
+    }
+    const nextCh = lower[idx + 7];
+    const boundary =
+      nextCh === undefined || nextCh === '>' || nextCh === '/' || nextCh === ' ' || nextCh === '\t' || nextCh === '\n' || nextCh === '\r';
+    if (!boundary) {
+      out += text.slice(pos, idx + 7);
+      pos = idx + 7;
+      continue;
+    }
+    out += text.slice(pos, idx);
+    const closeTag = lower.indexOf('</secret>', idx + 7);
+    if (closeTag >= 0) {
+      pos = closeTag + '</secret>'.length;
+    } else {
+      // Unclosed `<secret ...>` tag: drop to end so partial/streamed secret contents never leak.
+      pos = text.length;
+    }
+  }
+  return out;
+}
+
+/** High-entropy provider keys, auth headers, and URL passwords (aligned with `src/server/redact.ts`). */
+const KEY_TOKEN_RE =
+  /\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{20,})\b/g;
+const AUTH_HEADER_RE = /\b(?:Bearer|Basic)[ \t]+[A-Za-z0-9._~+/=-]{16,}/gi;
+const URL_PASSWORD_RE = /(\/\/[^/\s:@]+:)[^@\s/]+@/g;
+
+/** Returns true if `text` contains any unmasked credential-like pattern, PEM private key, or raw `<secret>` tag. */
+export function containsLikelySecret(text: string): boolean {
+  if (/<secret(?:[\s/>]|$)/i.test(text)) return true;
+  if (containsPemPrivateKey(text)) return true;
+  KEY_TOKEN_RE.lastIndex = 0;
+  if (KEY_TOKEN_RE.test(text)) return true;
+  AUTH_HEADER_RE.lastIndex = 0;
+  if (AUTH_HEADER_RE.test(text)) return true;
+  URL_PASSWORD_RE.lastIndex = 0;
+  if (URL_PASSWORD_RE.test(text)) return true;
+  return false;
+}
+
+/** Replaces any secret-like patterns with a safe spoken placeholder in linear O(N) time. */
 export function scrubSecretsForSpeech(text: string, lang: Lang): string {
   const placeholder = lang === 'zh-TW' ? '（已隱藏機密內容）' : '(redacted secret)';
-  let out = text.replace(/<secret\b[^>]*>[\s\S]*?<\/secret>/gi, '');
-  for (const re of SECRET_PATTERNS) {
-    re.lastIndex = 0;
-    out = out.replace(re, placeholder);
-  }
+  let out = scrubSecretTags(text);
+  out = scrubPemPrivateKeys(out, placeholder);
+  KEY_TOKEN_RE.lastIndex = 0;
+  out = out.replace(KEY_TOKEN_RE, placeholder);
+  AUTH_HEADER_RE.lastIndex = 0;
+  out = out.replace(AUTH_HEADER_RE, placeholder);
+  URL_PASSWORD_RE.lastIndex = 0;
+  out = out.replace(URL_PASSWORD_RE, `$1${placeholder}@`);
   return out;
 }
 
@@ -191,6 +306,132 @@ function describeCodeBlock(info: string, body: string, lang: Lang): string {
       : 'There is a code block here.';
 }
 
+/** Linear-time fenced code block replacement (handles both closed and unclosed trailing fences). */
+function replaceFencedCodeBlocks(text: string, lang: Lang): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    let lead = 0;
+    while (lead < line.length && lead < 3 && line[lead] === ' ') lead++;
+    const fenceCh = line[lead];
+    if (fenceCh === '`' || fenceCh === '~') {
+      let end = lead;
+      while (end < line.length && line[end] === fenceCh) end++;
+      const fenceLen = end - lead;
+      if (fenceLen >= 3) {
+        const info = line.slice(end);
+        // Backtick info strings cannot contain backticks in CommonMark.
+        if (fenceCh !== '`' || !info.includes('`')) {
+          const bodyLines: string[] = [];
+          i++;
+          while (i < lines.length) {
+            const cur = lines[i]!;
+            let cLead = 0;
+            while (cLead < cur.length && cLead < 3 && cur[cLead] === ' ') cLead++;
+            let cEnd = cLead;
+            while (cEnd < cur.length && cur[cEnd] === fenceCh) cEnd++;
+            if (cEnd - cLead >= fenceLen && cur.slice(cEnd).trim().length === 0) {
+              i++;
+              break;
+            }
+            bodyLines.push(cur);
+            i++;
+          }
+          out.push(describeCodeBlock(info, bodyLines.join('\n'), lang));
+          continue;
+        }
+      }
+    }
+    out.push(line);
+    i++;
+  }
+  return out.join('\n');
+}
+
+/** Linear-time display math replacement for `$$...$$` and `\[...\]` blocks. */
+function replaceDisplayMath(text: string, lang: Lang): string {
+  const mathNote = lang === 'zh-TW' ? '這裡附了一條數學式。' : 'There is a math equation here.';
+  let s = text;
+  if (s.includes('$$')) {
+    let out = '';
+    let pos = 0;
+    while (pos < s.length) {
+      const open = s.indexOf('$$', pos);
+      if (open < 0) {
+        out += s.slice(pos);
+        break;
+      }
+      const close = s.indexOf('$$', open + 2);
+      if (close < 0) {
+        out += s.slice(pos);
+        break;
+      }
+      out += `${s.slice(pos, open)}\n${mathNote}\n`;
+      pos = close + 2;
+    }
+    s = out;
+  }
+  if (s.includes('\\[') && s.includes('\\]')) {
+    const lines = s.split('\n');
+    const out: string[] = [];
+    let i = 0;
+    let noMoreClose = false;
+    while (i < lines.length) {
+      const line = lines[i]!;
+      const trimmed = line.trim();
+      if (!noMoreClose && trimmed.startsWith('\\[')) {
+        if (trimmed.endsWith('\\]') && trimmed.length >= 4) {
+          out.push(mathNote);
+          i++;
+          continue;
+        }
+        let close = -1;
+        for (let j = i + 1; j < lines.length; j++) {
+          if (lines[j]!.trim().endsWith('\\]')) {
+            close = j;
+            break;
+          }
+        }
+        if (close >= 0) {
+          out.push(mathNote);
+          i = close + 1;
+          continue;
+        }
+        noMoreClose = true;
+      }
+      out.push(line);
+      i++;
+    }
+    s = out.join('\n');
+  }
+  return s;
+}
+
+/** Linear-time Markdown table separator check (zero regex backtracking). */
+function isTableSeparatorLine(line: string): boolean {
+  let trimmed = line.trim();
+  if (!trimmed.includes('|') || !trimmed.includes('--')) return false;
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  const cells = trimmed.split('|');
+  if (cells.length < 2) return false;
+  for (const raw of cells) {
+    const cell = raw.trim();
+    if (cell.length < 2) return false;
+    let start = 0;
+    let end = cell.length;
+    if (cell[start] === ':') start++;
+    if (end > start && cell[end - 1] === ':') end--;
+    if (end - start < 2) return false;
+    for (let k = start; k < end; k++) {
+      if (cell[k] !== '-') return false;
+    }
+  }
+  return true;
+}
+
 /** Replaces Markdown pipe tables with a concise spoken summary. */
 function replaceMarkdownTables(text: string, lang: Lang): string {
   const lines = text.split('\n');
@@ -199,7 +440,7 @@ function replaceMarkdownTables(text: string, lang: Lang): string {
   while (i < lines.length) {
     const line = lines[i]!;
     const next = lines[i + 1];
-    if (line.includes('|') && next !== undefined && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(next)) {
+    if (line.includes('|') && next !== undefined && isTableSeparatorLine(next)) {
       const cols = line
         .trim()
         .replace(/^\|/, '')
@@ -226,6 +467,183 @@ function replaceMarkdownTables(text: string, lang: Lang): string {
   return out.join('\n');
 }
 
+/** Linear-time Markdown image & link replacement (`![alt](url)` and `[label](url)`). */
+function replaceMarkdownLinks(text: string, lang: Lang): string {
+  if (!text.includes('[')) return text;
+  let out = '';
+  let pos = 0;
+  let noCloseParenUntil = -1;
+  while (pos < text.length) {
+    const open = text.indexOf('[', pos);
+    if (open < 0) {
+      out += text.slice(pos);
+      break;
+    }
+    const isImage = open > pos && text[open - 1] === '!';
+    const startIdx = isImage ? open - 1 : open;
+    // Scan single-line label without nested `[` so repeated `[` stays strictly O(N).
+    let closeBracket = -1;
+    for (let i = open + 1; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '\n' || ch === '[') break;
+      if (ch === ']') {
+        closeBracket = i;
+        break;
+      }
+    }
+    if (closeBracket >= 0 && text[closeBracket + 1] === '(') {
+      const urlStart = closeBracket + 2;
+      let closeParen = -1;
+      if (urlStart >= noCloseParenUntil) {
+        let endIdx = text.length;
+        for (let j = urlStart; j < text.length; j++) {
+          const ch = text[j];
+          if (ch === '\n') {
+            endIdx = j;
+            break;
+          }
+          if (ch === ')') {
+            closeParen = j;
+            break;
+          }
+        }
+        if (closeParen < 0) noCloseParenUntil = endIdx + 1;
+      }
+      if (closeParen >= 0) {
+        const label = text.slice(open + 1, closeBracket);
+        if (isImage) {
+          out += text.slice(pos, startIdx) + (label.trim() ? label.trim() : lang === 'zh-TW' ? '圖片' : 'image');
+          pos = closeParen + 1;
+          continue;
+        }
+        if (label.length > 0) {
+          out += text.slice(pos, open) + label;
+          pos = closeParen + 1;
+          continue;
+        }
+      }
+    }
+    out += text.slice(pos, open + 1);
+    pos = open + 1;
+  }
+  return out;
+}
+
+/** Linear-time inline paired delimiter stripping (`**`, `__`, `~~`, `` ` ``) per line. */
+function stripInlineDelimiter(text: string, delim: string): string {
+  if (!text.includes(delim)) return text;
+  const lines = text.split('\n');
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]!;
+    if (!line.includes(delim)) continue;
+    let out = '';
+    let pos = 0;
+    while (pos < line.length) {
+      const open = line.indexOf(delim, pos);
+      if (open < 0) {
+        out += line.slice(pos);
+        break;
+      }
+      const close = line.indexOf(delim, open + delim.length);
+      if (close < 0) {
+        out += line.slice(pos);
+        break;
+      }
+      const inner = line.slice(open + delim.length, close);
+      if (inner.length === 0) {
+        out += line.slice(pos, open + delim.length);
+        pos = open + delim.length;
+        continue;
+      }
+      out += line.slice(pos, open) + inner;
+      pos = close + delim.length;
+    }
+    lines[li] = out;
+  }
+  return lines.join('\n');
+}
+
+/** Linear-time single-char emphasis stripping (`*word*` or `_word_`) respecting word boundaries. */
+function stripSingleEmphasis(text: string, mark: '*' | '_'): string {
+  if (!text.includes(mark)) return text;
+  const isWordChar = (ch: string | undefined): boolean => Boolean(ch && /[\p{L}\p{N}_]/u.test(ch));
+  const lines = text.split('\n');
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]!;
+    if (!line.includes(mark)) continue;
+    let out = '';
+    let pos = 0;
+    while (pos < line.length) {
+      const open = line.indexOf(mark, pos);
+      if (open < 0) {
+        out += line.slice(pos);
+        break;
+      }
+      const prev = open > 0 ? line[open - 1] : undefined;
+      const next = line[open + 1];
+      if (!next || /\s/.test(next) || next === mark || isWordChar(prev)) {
+        out += line.slice(pos, open + 1);
+        pos = open + 1;
+        continue;
+      }
+      const close = line.indexOf(mark, open + 1);
+      if (close < 0) {
+        out += line.slice(pos);
+        break;
+      }
+      const after = line[close + 1];
+      const beforeClose = line[close - 1];
+      if (isWordChar(after) || (beforeClose && /\s/.test(beforeClose))) {
+        out += line.slice(pos, open + 1);
+        pos = open + 1;
+        continue;
+      }
+      out += line.slice(pos, open) + line.slice(open + 1, close);
+      pos = close + 1;
+    }
+    lines[li] = out;
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Single-pass linear-time HTML tag stripper for spoken prose.
+ * Replaces any `<tag ...>` or `</tag>` with a space boundary (avoiding word gluing and preventing
+ * nested tag reconstruction such as `<sc<script>ript>` from forming `<script>`), with zero regex backtracking.
+ */
+function stripHtmlTagsForSpeech(text: string): string {
+  if (!text.includes('<')) return text;
+  const isAsciiLetter = (code: number) => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '<') {
+      let j = i + 1;
+      if (j < text.length && text[j] === '/') j++;
+      if (j < text.length && isAsciiLetter(text.charCodeAt(j))) {
+        // Scan forward until matching `>`, stopping if another `<` or newline appears.
+        let close = -1;
+        for (let k = j + 1; k < text.length; k++) {
+          const ch = text[k];
+          if (ch === '<' || ch === '\n') break;
+          if (ch === '>') {
+            close = k;
+            break;
+          }
+        }
+        if (close >= 0) {
+          out += ' ';
+          i = close + 1;
+          continue;
+        }
+      }
+    }
+    out += text[i]!;
+    i++;
+  }
+  return out;
+}
+
 /** Shortens bare URLs to their hostname so TTS never spells out query strings or hashes. */
 function shortenBareUrls(text: string): string {
   return text.replace(/https?:\/\/([^\s/)"'<>]+)(?:\/[^\s)"'<>]*)?/g, (_, host: string) => host.replace(/^www\./, ''));
@@ -247,14 +665,14 @@ export function stripRelayControlBlocks(markdown: string): string {
   s = withoutScheduleBlocks(s);
   s = withoutGenerativeUiStreaming(s).text;
   s = splitAsk(s).text;
-  s = s.replace(/^\s*\[PASS\]\s*$/gm, '');
+  s = s.replace(/^[ \t]*\[PASS\][ \t]*$/gm, '');
   return s;
 }
 
 /**
- * Converts technical Markdown into clean, natural spoken prose.
+ * Converts technical Markdown into clean, natural spoken prose in strictly linear O(N) time.
  * Replaces code blocks, tables, math, URLs, and deep paths with listener-friendly equivalents,
- * strips all internal relay blocks, and scrubs secret-like patterns.
+ * strips all internal relay blocks and HTML tags, and scrubs secret-like patterns.
  */
 export function markdownToSpoken(markdown: string, lang: Lang): string {
   if (!markdown.trim()) return '';
@@ -262,25 +680,16 @@ export function markdownToSpoken(markdown: string, lang: Lang): string {
   s = scrubSecretsForSpeech(s, lang);
 
   // Replace fenced code blocks first so their contents are never parsed as Markdown or tables.
-  s = s.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)^ {0,3}\1[ \t]*$/gm, (_m, _fence, info: string, body: string) => {
-    return `\n${describeCodeBlock(info, body, lang)}\n`;
-  });
-  // Unclosed trailing fence (e.g., partial stream or truncated reply)
-  s = s.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)\n([\s\S]*)$/gm, (_m, _fence, info: string, body: string) => {
-    return `\n${describeCodeBlock(info, body, lang)}\n`;
-  });
+  s = replaceFencedCodeBlocks(s, lang);
 
   // Display math blocks (`$$...$$` or `\[...\]`)
-  const mathNote = lang === 'zh-TW' ? '這裡附了一條數學式。' : 'There is a math equation here.';
-  s = s.replace(/\$\$[\s\S]*?\$\$/g, `\n${mathNote}\n`);
-  s = s.replace(/^\\\[[\s\S]*?\\\]$/gm, `\n${mathNote}\n`);
+  s = replaceDisplayMath(s, lang);
 
   // Tables
   s = replaceMarkdownTables(s, lang);
 
   // Images and links: keep readable label
-  s = s.replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, (_, alt: string) => (alt.trim() ? alt.trim() : lang === 'zh-TW' ? '圖片' : 'image'));
-  s = s.replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1');
+  s = replaceMarkdownLinks(s, lang);
 
   // Bare URLs and deep file paths
   s = shortenBareUrls(s);
@@ -296,15 +705,15 @@ export function markdownToSpoken(markdown: string, lang: Lang): string {
   s = s.replace(/^ {0,3}>[ \t]?/gm, '');
   s = s.replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '');
 
-  // Inline code, emphasis, strikethrough, HTML tags
-  s = s.replace(/`([^`\n]+)`/g, '$1');
+  // Inline code, emphasis, strikethrough, HTML tags (all linear-time)
+  s = stripInlineDelimiter(s, '`');
   s = s.replace(/`+/g, '');
-  s = s.replace(/~~([^\n~]+)~~/g, '$1');
-  s = s.replace(/\*\*([^\n*]+)\*\*/g, '$1');
-  s = s.replace(/(?<![\p{L}\p{N}_])__([^\n_]+)__(?![\p{L}\p{N}_])/gu, '$1');
-  s = s.replace(/(?<![\w*])\*([^\s*][^\n*]*?)\*(?![\w*])/g, '$1');
-  s = s.replace(/(?<![\p{L}\p{N}_])_([^\s_][^\n_]*?)_(?![\p{L}\p{N}_])/gu, '$1');
-  s = s.replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?>/g, '');
+  s = stripInlineDelimiter(s, '~~');
+  s = stripInlineDelimiter(s, '**');
+  s = stripInlineDelimiter(s, '__');
+  s = stripSingleEmphasis(s, '*');
+  s = stripSingleEmphasis(s, '_');
+  s = stripHtmlTagsForSpeech(s);
 
   // Final secret pass & whitespace normalization
   s = scrubSecretsForSpeech(s, lang);
@@ -375,11 +784,11 @@ export function splitIntoSpeechChunks(text: string, maxChars = 240): string[] {
 
 // --- 5. Deterministic multi-speaker voice assignment -------------------------
 
-/** Distinct Mandarin/bilingual Kokoro v1.1 speaker IDs (female & male zh + bilingual voices). */
+/** Distinct Mandarin/bilingual Kokoro v1.1 speaker IDs (female & male zh voices: zf_078..zm_031). */
 export const KOKORO_ZH_SPEAKER_IDS = [45, 50, 56, 61, 48, 53, 64, 70] as const;
 
-/** Distinct English Kokoro v1.1 speaker IDs (American & British female/male voices). */
-export const KOKORO_EN_SPEAKER_IDS = [0, 3, 11, 14, 17, 21, 25, 29] as const;
+/** Distinct English Kokoro v1.1 speaker IDs (`0=af_maple`, `1=af_sol`, `2=bf_vale`). */
+export const KOKORO_EN_SPEAKER_IDS = [0, 1, 2] as const;
 
 function stableHash(key: string): number {
   let h = 2166136261;
@@ -512,12 +921,8 @@ function summarizePartForSpeech(part: MessagePart, speakerName: string, lang: La
         text: lang === 'zh-TW' ? `背景工作「${part.name}」目前狀態：${part.status}。` : `Background job ${part.name} is ${part.status}.`,
       };
     case 'thinking':
-      return part.text.trim()
-        ? {
-            layer: 'detail',
-            text: markdownToSpoken(part.text, lang),
-          }
-        : undefined;
+      // Raw reasoning traces are never read aloud in any depth (`tts_thinking_never_spoken`).
+      return { layer: 'thinking', text: '' };
     case 'tool':
       return {
         layer: 'detail',
@@ -534,12 +939,29 @@ export type SpeakableMessage = Pick<
 >;
 
 /**
+ * Builds a concise spoken introduction naming which provider/member plays the role and the role's name
+ * before reading the reply body (e.g. "這是由 Claude Code 扮演的角色，諧音冷梗手。").
+ */
+export function formatSpeakerIntro(opts: { speakerName: string; provider?: string; lang: Lang }): string {
+  const cleanName = opts.speakerName.trim().replace(/^@+/, '');
+  const providerName = opts.provider?.trim() ? providerLabel(opts.provider.trim() as Provider) : '';
+  if (!cleanName && !providerName) return '';
+  const same = Boolean(cleanName && providerName && cleanName.toLowerCase() === providerName.toLowerCase());
+  if (opts.lang === 'zh-TW') {
+    if (providerName && cleanName && !same) return `這是由 ${providerName} 扮演的角色，${cleanName}。`;
+    return `這是 ${cleanName || providerName}。`;
+  }
+  if (providerName && cleanName && !same) return `This is ${cleanName}, played by ${providerName}.`;
+  return `This is ${cleanName || providerName}.`;
+}
+
+/**
  * Extracts spoken utterances from a single chat message, respecting Focus Reading's
  * `act` / `know` / `detail` layering and `ttsSegmentSpoken()` safety rules.
  */
 export function extractMessageSpeech(
   msg: SpeakableMessage,
-  opts: { lang: Lang; depth: TtsSpeechDepth; speakerName?: string; leadLabel?: string },
+  opts: { lang: Lang; depth: TtsSpeechDepth; speakerName?: string; leadLabel?: string; includeSpeakerIntro?: boolean },
 ): SpeechUtterance[] {
   const { lang, depth } = opts;
   const speakerName =
@@ -552,7 +974,7 @@ export function extractMessageSpeech(
           ? '你'
           : 'You');
   const speakerKey = msg.author.kind === 'agent' ? msg.author.agentId : msg.author.kind === 'system' ? '__lead__' : '__user__';
-  const provider = msg.provider;
+  const provider = msg.provider ?? msg.review?.lead?.provider;
 
   // Identify the reply's final answer text index (first text after last tool/thinking/plan, else last text).
   let lastWork = -1;
@@ -657,6 +1079,13 @@ export function extractMessageSpeech(
       kind: 'action',
       text: errText,
     });
+  }
+
+  if (opts.includeSpeakerIntro !== false && utterances.length > 0 && (msg.author.kind === 'agent' || Boolean(msg.review))) {
+    const intro = formatSpeakerIntro({ speakerName, provider, lang });
+    if (intro) {
+      utterances[0] = { ...utterances[0]!, text: `${intro}\n${utterances[0]!.text}` };
+    }
   }
 
   return utterances;

@@ -11638,7 +11638,7 @@ export class Orchestrator {
       customAcpCount: customList.length,
     };
 
-    return this.drafts.workspaceAsk(
+    const reply = await this.drafts.workspaceAsk(
       {
         conversations,
         groups,
@@ -11655,6 +11655,7 @@ export class Orchestrator {
       cleanedHistory,
       signal,
     );
+    return { ...reply, provider: lead.provider };
   }
 
   /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */

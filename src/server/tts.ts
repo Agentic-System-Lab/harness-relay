@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statfsSync } from 'node:fs';
+import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, statfsSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
@@ -16,6 +16,7 @@ import {
   ttsCloudMaySend,
   ttsInstallGate,
   ttsInstallMayPublish,
+  ttsWarmupShouldRun,
 } from '../shared/speechScript';
 import { SHERPA_RELEASE_TAG } from '../shared/toolVersions';
 import {
@@ -38,6 +39,8 @@ import {
   type TtsLocalModelId,
   type TtsSettingsUpdate,
   type TtsStatus,
+  type TtsWarmupState,
+  type TtsWarmupStatus,
 } from '../shared/types';
 import { API_BACKEND_HOST } from './backends';
 import { CONFIG } from './config';
@@ -59,7 +62,7 @@ import { expandPath } from './validate';
  *              over host-pinned, no-redirect `pinnedSend()` with server-side API keys and secret-scrubbing gates.
  *   - Phase 3: Optional local neural TTS (`mode: 'local'`) via pinned `k2-fsa/sherpa-onnx` (`sherpa-onnx-offline-tts`)
  *              and Kokoro v1.1 multi-lang (zh+en, 103 speakers) downloaded with SHA-256 verification; plus spoken
- *              oral round briefings (`POST /api/conversations/:id/briefing`) via `askSubModel()` with rule-based fallback.
+ *              oral round briefings (`POST /api/conversations/:id/briefing`) via `llmComplete()` with rule-based fallback.
  */
 
 export const TTS_SHERPA_TAG = SHERPA_RELEASE_TAG;
@@ -151,11 +154,21 @@ export const TTS_LOCAL_MODEL_SPECS: Record<TtsLocalModelId, TtsLocalModelSpec> =
 
 const SPARE_BYTES = 256 * 1024 * 1024;
 const SPEAK_TIMEOUT_MS = 60_000;
+const WARM_AGAIN_MS = 10 * 60_000;
+const WARMUP_TIMEOUT_MS = 45_000;
 const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 32;
 const MAX_CACHE_BYTES = 16 * 1024 * 1024;
 const MAX_BRIEFING_CACHE = 24;
 const LOG_MAX = 32_000;
+
+function dirExists(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 export interface TtsAudioResult {
   audio: Buffer;
@@ -315,6 +328,14 @@ export class TtsService {
   private readonly audioCache = new Map<string, CacheEntry>();
   private cacheBytes = 0;
   private readonly briefingCache = new Map<string, TtsBriefingResult>();
+  private warming?: Promise<void>;
+  private warmAbort?: AbortController;
+  private warmModel?: TtsLocalModelId;
+  private warmedAt = 0;
+  private warmedModel?: TtsLocalModelId;
+  private warmupMs?: number;
+  private warmupState: TtsWarmupState = 'idle';
+  private warmupError?: string;
 
   constructor(
     private readonly settings: SettingsStore,
@@ -451,6 +472,111 @@ export class TtsService {
     };
   }
 
+  private localWarmupStatus(): TtsWarmupStatus {
+    const model = this.settings.tts.localModel;
+    if (this.warmupState === 'warming' && this.warmModel === model) {
+      return { state: 'warming', model };
+    }
+    if (this.warmupState === 'ready' && this.warmedModel === model && this.hasModel(model)) {
+      return { state: 'ready', model, ...(this.warmupMs !== undefined ? { ms: this.warmupMs } : {}) };
+    }
+    if (this.warmupState === 'failed' && this.warmModel === model) {
+      return { state: 'failed', model, ...(this.warmupError ? { error: this.warmupError } : {}) };
+    }
+    return { state: 'idle' };
+  }
+
+  private resetWarmup(): void {
+    this.warmAbort?.abort();
+    this.warmAbort = undefined;
+    this.warming = undefined;
+    this.warmModel = undefined;
+    this.warmedAt = 0;
+    this.warmedModel = undefined;
+    this.warmupMs = undefined;
+    this.warmupState = 'idle';
+    this.warmupError = undefined;
+  }
+
+  /**
+   * Warms up the local `sherpa-onnx-offline-tts` binary and Kokoro ONNX model in the background by
+   * synthesizing a 1-token clip into a temporary file (loads shared libraries, voices, lexicons, and
+   * ONNX weights into OS cache so the first real utterance plays quickly).
+   */
+  prepare(opts: { force?: boolean } = {}): TtsStatus {
+    const s = this.settings.tts;
+    const engine = this.localEngine();
+    const modelId = s.localModel;
+    const localReady = Boolean(engine.installed && engine.path && this.hasModel(modelId));
+    const alreadyWarming = Boolean(this.warming && this.warmModel === modelId);
+    const warmFresh = Boolean(
+      this.warmupState === 'ready' && this.warmedModel === modelId && this.warmedAt && Date.now() - this.warmedAt < WARM_AGAIN_MS,
+    );
+    const shouldRun = ttsWarmupShouldRun({
+      mode: s.mode,
+      localReady,
+      installing: this.job?.state === 'running',
+      alreadyWarming,
+      warmFresh,
+      force: Boolean(opts.force),
+    });
+    if (!shouldRun || !engine.path) return this.status();
+
+    this.warmAbort?.abort();
+    const abort = new AbortController();
+    this.warmAbort = abort;
+    this.warmModel = modelId;
+    this.warmupState = 'warming';
+    this.warmupError = undefined;
+    this.warmupMs = undefined;
+    const binPath = engine.path;
+    const started = Date.now();
+
+    this.warming = (async () => {
+      const tmpRoot = relayTmpDir();
+      mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+      const tmpDir = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.tts));
+      const outFile = join(tmpDir, 'warmup.wav');
+      try {
+        const dir = this.modelDir(modelId);
+        const args = this.localTtsArgs(modelId, dir, 0, 1, outFile, 'ok');
+        const r = await this.host.run({
+          bin: binPath,
+          args,
+          env: this.localEngineEnv(binPath),
+          cwd: dir,
+          signal: abort.signal,
+          timeoutMs: WARMUP_TIMEOUT_MS,
+        });
+        if (abort.signal.aborted || this.warmAbort !== abort) return;
+        if (r.code === 0 && fileExists(outFile)) {
+          this.warmedAt = Date.now();
+          this.warmedModel = modelId;
+          this.warmupMs = Math.max(1, Date.now() - started);
+          this.warmupState = 'ready';
+          this.warmupError = undefined;
+        } else {
+          this.warmupState = 'failed';
+          this.warmupError = tail(r.stderr || r.stdout, 240) || `exit ${r.code}`;
+        }
+      } catch (err) {
+        if (!abort.signal.aborted && this.warmAbort === abort) {
+          this.warmupState = 'failed';
+          this.warmupError = (err as Error).message.slice(0, 240);
+        }
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true });
+        if (this.warmAbort === abort) {
+          this.warmAbort = undefined;
+          this.warming = undefined;
+          if (abort.signal.aborted && this.warmupState === 'warming') this.warmupState = 'idle';
+        }
+      }
+    })();
+
+    return this.status();
+  }
+
   status(): TtsStatus {
     const s = this.settings.tts;
     const cloud = this.cloudStatus();
@@ -481,6 +607,7 @@ export class TtsService {
         dir: this.host.dir,
         ...(this.host.provided ? { provided: true as const } : {}),
         job: this.job?.view(),
+        warmup: this.localWarmupStatus(),
       },
       briefing: this.briefingStatus(),
       platform: `${this.host.platform}-${this.host.arch}`,
@@ -504,6 +631,21 @@ export class TtsService {
       }
     }
     this.settings.setTts(next);
+    const after = this.settings.tts;
+    if (after.mode !== 'local') {
+      if (this.warming) {
+        this.warmAbort?.abort();
+        this.warmAbort = undefined;
+        this.warming = undefined;
+        if (this.warmupState === 'warming') this.warmupState = 'idle';
+      }
+    } else {
+      const switchedToLocal = before.mode !== 'local';
+      const changedLocalTarget = before.localModel !== after.localModel || before.localBin !== after.localBin;
+      if (switchedToLocal || changedLocalTarget) {
+        return this.prepare({ force: changedLocalTarget });
+      }
+    }
     return this.status();
   }
 
@@ -653,6 +795,33 @@ export class TtsService {
     return { ...entry, cached: false };
   }
 
+  private localTtsArgs(modelId: TtsLocalModelId, dir: string, sid: number, rate: number, outFile: string, text: string): string[] {
+    const spec = TTS_LOCAL_MODEL_SPECS[modelId];
+    const dataDir = join(dir, 'espeak-ng-data');
+    const dictDir = join(dir, 'dict');
+    const lexicons = ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((f) => join(dir, f)).filter((p) => fileExists(p));
+    const ruleFsts = ['date-zh.fst', 'number-zh.fst', 'phone-zh.fst'].map((f) => join(dir, f)).filter((p) => fileExists(p));
+    // sherpa-onnx Kokoro length_scale is inverse speed (larger = slower, smaller = faster).
+    const lengthScale = Math.max(0.45, Math.min(1.6, 1 / rate)).toFixed(2);
+    const threads = String(Math.max(1, Math.min(6, availableParallelism())));
+    const safeText = text.startsWith('-') ? ` ${text}` : text;
+    return [
+      `--kokoro-model=${join(dir, spec.modelFile)}`,
+      `--kokoro-voices=${join(dir, 'voices.bin')}`,
+      `--kokoro-tokens=${join(dir, 'tokens.txt')}`,
+      ...(dirExists(dataDir) ? [`--kokoro-data-dir=${dataDir}`] : []),
+      ...(dirExists(dictDir) ? [`--kokoro-dict-dir=${dictDir}`] : []),
+      ...(lexicons.length > 0 ? [`--kokoro-lexicon=${lexicons.join(',')}`] : []),
+      ...(ruleFsts.length > 0 ? [`--tts-rule-fsts=${ruleFsts.join(',')}`] : []),
+      `--kokoro-length-scale=${lengthScale}`,
+      `--num-threads=${threads}`,
+      `--sid=${sid}`,
+      `--output-filename=${outFile}`,
+      '--',
+      safeText,
+    ];
+  }
+
   private async speakLocal(
     text: string,
     speakerKey: string,
@@ -672,31 +841,13 @@ export class TtsService {
     const hit = this.getCached(keyHash);
     if (hit) return { ...hit, cached: true };
 
-    const spec = TTS_LOCAL_MODEL_SPECS[modelId];
     const dir = this.modelDir(modelId);
-    const lexicons = ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((f) => join(dir, f)).filter((p) => fileExists(p));
-
     const tmpRoot = relayTmpDir();
     mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
     const tmpDir = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.tts));
     const outFile = join(tmpDir, 'out.wav');
     try {
-      // sherpa-onnx Kokoro length_scale is inverse speed (larger = slower, smaller = faster).
-      const lengthScale = Math.max(0.45, Math.min(1.6, 1 / rate)).toFixed(2);
-      const threads = String(Math.max(1, Math.min(6, availableParallelism())));
-      const safeText = text.startsWith('-') ? ` ${text}` : text;
-      const args = [
-        `--kokoro-model=${join(dir, spec.modelFile)}`,
-        `--kokoro-voices=${join(dir, 'voices.bin')}`,
-        `--kokoro-tokens=${join(dir, 'tokens.txt')}`,
-        ...(lexicons.length > 0 ? [`--kokoro-lexicon=${lexicons.join(',')}`] : []),
-        `--kokoro-length-scale=${lengthScale}`,
-        `--num-threads=${threads}`,
-        `--sid=${sid}`,
-        `--output-filename=${outFile}`,
-        '--',
-        safeText,
-      ];
+      const args = this.localTtsArgs(modelId, dir, sid, rate, outFile, text);
       const env = this.localEngineEnv(engine.path);
       const r = await this.host.run({
         bin: engine.path,
@@ -713,6 +864,12 @@ export class TtsService {
       }
       const audio = readFileSync(outFile);
       if (audio.length === 0) throw new HttpError(503, t().ttsSpeakFailed('empty wav output'));
+      this.warmedAt = Date.now();
+      this.warmedModel = modelId;
+      if (this.warmupState !== 'warming') {
+        this.warmupState = 'ready';
+        this.warmupError = undefined;
+      }
       const entry: CacheEntry = { audio, contentType: 'audio/wav' };
       this.putCached(keyHash, entry);
       return { ...entry, cached: false };
@@ -781,7 +938,8 @@ export class TtsService {
         this.putBriefingCache(cacheKey, result);
         return result;
       }
-    } catch {
+    } catch (err) {
+      if (signal?.aborted) throw err;
       // Graceful fallback to deterministic rule-based digest so listening never breaks on transient LLM errors.
     }
 
@@ -851,6 +1009,7 @@ export class TtsService {
   deleteModel(id: TtsLocalModelId): TtsStatus {
     if (this.host.provided) throw new HttpError(409, t().ttsProvided);
     if (this.job?.state === 'running' && this.job.model === id) throw new HttpError(409, t().ttsModelBusy);
+    if (this.warmModel === id || this.warmedModel === id) this.resetWarmup();
     rmSync(this.modelDir(id), { recursive: true, force: true });
     rmSync(`${this.modelDir(id)}.tmp`, { recursive: true, force: true });
     return this.status();
@@ -859,6 +1018,7 @@ export class TtsService {
   uninstall(): TtsStatus {
     if (this.host.provided) throw new HttpError(409, t().ttsProvided);
     if (this.job?.state === 'running') throw new HttpError(409, t().ttsBusy);
+    this.resetWarmup();
     rmSync(this.host.dir, { recursive: true, force: true });
     this.job = undefined;
     return this.status();
@@ -866,6 +1026,7 @@ export class TtsService {
 
   shutdown(): void {
     if (this.job?.state === 'running') this.job.abort.abort();
+    this.warmAbort?.abort();
   }
 
   private async runInstallJob(job: TtsInstallJob, build: TtsSherpaBuild | undefined): Promise<void> {
@@ -879,6 +1040,7 @@ export class TtsService {
       }
       if (this.settings.tts.localModel !== job.model) this.settings.setTts({ localModel: job.model });
       job.finish('success');
+      if (this.settings.tts.mode === 'local') this.prepare({ force: true });
     } catch (err) {
       if (job.abort.signal.aborted) job.finish('cancelled', () => t().ttsCancelled);
       else job.finish('failed', err instanceof TtsError ? err.render : () => (err as Error).message);
@@ -896,10 +1058,10 @@ export class TtsService {
     const unpacked = join(dir, `${TTS_SHERPA_TAG}.tmp`);
     rmSync(unpacked, { recursive: true, force: true });
     mkdirSync(unpacked, { recursive: true });
-    job.append(`$ tar -xjf ${build.asset}\n`);
+    job.append(`$ tar -xf ${build.asset}\n`);
     const r = await this.host.run({
       bin: 'tar',
-      args: ['-xjf', archive, '-C', unpacked],
+      args: ['-xf', archive, '-C', unpacked],
       env: this.host.env,
       signal: job.abort.signal,
       timeoutMs: 5 * 60 * 1000,
@@ -952,10 +1114,10 @@ export class TtsService {
     const unpacked = join(this.modelsDir, `${spec.dirName}.tmp`);
     rmSync(unpacked, { recursive: true, force: true });
     mkdirSync(unpacked, { recursive: true });
-    job.append(`$ tar -xjf ${spec.asset}\n`);
+    job.append(`$ tar -xf ${spec.asset}\n`);
     const r = await this.host.run({
       bin: 'tar',
-      args: ['-xjf', archive, '-C', unpacked],
+      args: ['-xf', archive, '-C', unpacked],
       env: this.host.env,
       signal: job.abort.signal,
       timeoutMs: 10 * 60 * 1000,

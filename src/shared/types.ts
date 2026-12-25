@@ -5987,6 +5987,7 @@ export interface WorkspaceAskReply {
   question: string;
   answer: string;
   routes: WorkspaceAskRoute[];
+  provider?: Provider;
   meta?: MessageMeta;
 }
 /** Lifecycle state of a background project brief synthesis run. */
@@ -8359,6 +8360,15 @@ export interface TtsBriefingStatus {
   ready: boolean;
 }
 
+export type TtsWarmupState = 'idle' | 'warming' | 'ready' | 'failed';
+
+export interface TtsWarmupStatus {
+  state: TtsWarmupState;
+  model?: TtsLocalModelId;
+  ms?: number;
+  error?: string;
+}
+
 export interface TtsStatus {
   ready: boolean;
   mode: TtsEngineMode;
@@ -8377,6 +8387,7 @@ export interface TtsStatus {
     dir: string;
     provided?: true;
     job?: TtsJobView;
+    warmup: TtsWarmupStatus;
   };
   briefing: TtsBriefingStatus;
   platform: string;

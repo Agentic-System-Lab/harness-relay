@@ -3377,9 +3377,10 @@ export const zhTW = {
 
   tts: {
     title: '語音輸出',
-    hint: '用聽的理解成員回覆、本輪重點與首席成員的回答。程式碼、表格與工具過程會自動轉成口語說明，機密卡片絕不朗讀。',
+    hint: '用聽的理解成員回覆、本輪重點與首席成員的回答。程式碼、表格與工具過程會自動轉成口語說明，密鑰卡片絕不朗讀。',
     pill: {
       ready: '可使用',
+      warming: '預熱中',
       installing: '安裝中',
       needsModel: '需要下載模型',
       needsConfig: '需要設定連線',
@@ -3467,6 +3468,10 @@ export const zhTW = {
     localConfirmUninstall: '刪除所有已下載的本機語音輸出引擎與模型？',
     localRemoved: '已移除本機語音輸出檔案',
     localProvided: '語音輸出引擎與模型隨這次安裝附帶，直接使用；這裡不會下載或移除任何檔案。',
+    localWarming: '正在預熱模型…',
+    localWarmedUp: (ms: number) => (ms >= 1000 ? `已預熱 ${(ms / 1000).toFixed(1)} 秒` : `已預熱 ${ms} ms`),
+    localWarmupFailed: '預熱失敗',
+    localWarmupRetry: '重新預熱',
     localSteps: {
       engine: '下載 sherpa-onnx 語音引擎',
       model: (name: string) => `下載模型 ${name}`,
