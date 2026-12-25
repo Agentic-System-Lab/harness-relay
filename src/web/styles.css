@@ -17074,6 +17074,10 @@ mark.side-follow-up-mark:focus-visible {
   flex-shrink: 0;
 }
 
+.side-follow-up-avatar-btn {
+  align-self: center;
+}
+
 @media (hover: hover) {
   .msg-avatar-btn:hover .avatar-character {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--muted)) 38%, transparent);
@@ -17224,7 +17228,7 @@ mark.side-follow-up-mark:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: clamp(8px, 2dvh, 16px);
   padding-top: 4px;
 }
 
@@ -17233,13 +17237,13 @@ mark.side-follow-up-mark:focus-visible {
   position: relative;
   display: grid;
   place-items: center;
-  padding: 12px;
+  padding: clamp(4px, 1.5dvh, 12px);
 }
 
 .member-profile-aura {
   position: absolute;
-  width: clamp(112px, 27dvh, 166px);
-  height: clamp(112px, 27dvh, 166px);
+  width: clamp(68px, 22dvh, 166px);
+  height: clamp(68px, 22dvh, 166px);
   border-radius: 50%;
   background: radial-gradient(
     circle,
@@ -17254,8 +17258,8 @@ mark.side-follow-up-mark:focus-visible {
 .member-profile-stage .avatar.xl {
   position: relative;
   z-index: 1;
-  width: clamp(96px, 24dvh, 148px);
-  height: clamp(96px, 24dvh, 148px);
+  width: clamp(56px, 19dvh, 148px);
+  height: clamp(56px, 19dvh, 148px);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--accent, #000) 20%, transparent);
 }
 
@@ -17295,7 +17299,7 @@ mark.side-follow-up-mark:focus-visible {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: clamp(8px, 1.8dvh, 12px) 14px;
 }
 
 .member-profile-role h3 {

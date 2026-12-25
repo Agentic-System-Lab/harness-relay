@@ -715,8 +715,29 @@ async function load(src: string): Promise<HTMLImageElement | undefined> {
   }
 }
 
-/** The image as a data URL no larger than `step` allows: WebP, or JPEG where the browser cannot write WebP. */
-function encode(img: HTMLImageElement, step: { max: number; quality: number }): string {
+/**
+ * Reads a same-origin character avatar sprite directly as a `data:` URL so original WebP alpha
+ * transparency is preserved in both Chromium and WebKit/Safari (where `canvas.toDataURL('image/webp')`
+ * is unsupported and JPEG fallback would paint a solid white background behind transparent art).
+ */
+async function loadAvatarDataUrl(src: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(src, { credentials: 'same-origin' });
+    if (!res.ok) return undefined;
+    const blob = await res.blob();
+    if (!blob.size || (blob.type && !blob.type.startsWith('image/'))) return undefined;
+    const mime = blob.type || (src.endsWith('.webp') ? 'image/webp' : 'image/png');
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:${mime};base64,${btoa(bin)}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The image as a data URL no larger than `step` allows: WebP, or PNG (when preserving alpha) / JPEG otherwise. */
+function encode(img: HTMLImageElement, step: { max: number; quality: number }, preserveAlpha = false): string {
   const scale = Math.min(1, step.max / Math.max(img.naturalWidth, img.naturalHeight));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -725,6 +746,7 @@ function encode(img: HTMLImageElement, step: { max: number; quality: number }): 
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   const webp = canvas.toDataURL('image/webp', step.quality);
   if (webp.startsWith('data:image/webp')) return webp;
+  if (preserveAlpha) return canvas.toDataURL('image/png');
   // JPEG has no transparency: what was transparent becomes white, not black.
   ctx.globalCompositeOperation = 'destination-over';
   ctx.fillStyle = '#fff';
@@ -832,6 +854,9 @@ export async function sharePage(o: {
   // The images the page holds as data URLs (diagrams already are): left empty while the page is measured.
   const images = Array.from(page.querySelectorAll('img')).filter((img) => !img.getAttribute('src')?.startsWith('data:'));
   const sources = images.map((img) => img.src);
+  const avatarHosts = images.map((img) => img.closest<HTMLElement>('.avatar-character'));
+  const avatarInitials = avatarHosts.map((host) => host?.getAttribute('data-avatar-initials') ?? '');
+  page.querySelectorAll('[data-avatar-initials]').forEach((el) => el.removeAttribute('data-avatar-initials'));
   for (const img of images) {
     img.removeAttribute('loading');
     img.removeAttribute('srcset');
@@ -857,22 +882,72 @@ export async function sharePage(o: {
   const base = byteLength(doc(false));
   if (base > limit) throw new ShareTooLargeError(base + room);
 
+  // Deduplicate loads and encodings by unique URL; preserve WebP transparency for character avatars.
+  const avatarDirectCache = new Map<string, Promise<string | undefined>>();
+  const imageLoadCache = new Map<string, Promise<HTMLImageElement | undefined>>();
+  const getAvatarDirect = (src: string) => {
+    let p = avatarDirectCache.get(src);
+    if (!p) {
+      p = loadAvatarDataUrl(src);
+      avatarDirectCache.set(src, p);
+    }
+    return p;
+  };
+  const getLoadedImage = (src: string) => {
+    let p = imageLoadCache.get(src);
+    if (!p) {
+      p = load(src);
+      imageLoadCache.set(src, p);
+    }
+    return p;
+  };
+  const resolved = await Promise.all(
+    sources.map(async (src, i) => {
+      if (avatarHosts[i]) {
+        const direct = await getAvatarDirect(src);
+        if (direct) return { direct };
+      }
+      return { img: await getLoadedImage(src), preserveAlpha: Boolean(avatarHosts[i]) };
+    }),
+  );
+
   // The images first, as if there were no card; the card only in the room they leave (fitSharePage()).
-  const loaded = await Promise.all(sources.map(load));
   const encodedAt: (string | undefined)[][] = [];
   const fit = fitSharePage({
     base,
     card: drawn ? byteLength(doc(true)) - base : 0,
     steps: IMAGE_STEPS.length,
-    sizesAt: (step) => (encodedAt[step] = loaded.map((img) => (img ? encode(img, IMAGE_STEPS[step]!) : undefined))).map((e) => e?.length),
+    sizesAt: (step) => {
+      const stepCache = new Map<string, string | undefined>();
+      encodedAt[step] = resolved.map((item, i) => {
+        if ('direct' in item) return item.direct;
+        if (!item.img) return undefined;
+        const key = `${item.preserveAlpha ? 'a:' : ''}${sources[i]}`;
+        if (!stepCache.has(key)) stepCache.set(key, encode(item.img, IMAGE_STEPS[step]!, item.preserveAlpha));
+        return stepCache.get(key);
+      });
+      return encodedAt[step]!.map((e) => e?.length);
+    },
     limit,
   })!;
   const encoded = encodedAt[fit.step]!;
   let dropped = 0;
+  let userImages = 0;
   images.forEach((img, i) => {
     const data = encoded[i];
+    const avatarHost = avatarHosts[i];
+    if (!avatarHost) userImages++;
     if (fit.keep[i] && data) {
       img.setAttribute('src', data);
+    } else if (avatarHost) {
+      // Degrade an unavailable/evicted character sprite to a classic initial circle rather than a media-missing label.
+      avatarHost.classList.remove('avatar-character');
+      for (const cls of Array.from(avatarHost.classList)) {
+        if (cls.startsWith('avatar-anim-')) avatarHost.classList.remove(cls);
+      }
+      avatarHost.removeAttribute('data-avatar-species');
+      avatarHost.removeAttribute('data-avatar-outfit');
+      avatarHost.textContent = avatarInitials[i] || '?';
     } else {
       dropped++;
       img.replaceWith(placeholder(t.share.page.image(img.alt)));
@@ -880,5 +955,5 @@ export async function sharePage(o: {
   });
   const html = doc(fit.card);
   if (byteLength(html) > limit) throw new ShareTooLargeError(byteLength(html) + room);
-  return { html, shrunk: fit.step > 0 && images.length > dropped, dropped };
+  return { html, shrunk: fit.step > 0 && userImages > dropped, dropped };
 }

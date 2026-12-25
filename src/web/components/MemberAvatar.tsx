@@ -116,7 +116,9 @@ export function MemberProfileProvider({
       const resolved = target.providers ? target : providers ? { ...target, providers } : target;
       const id = memberProfileIdFor(resolved);
       const map = profilesRef.current;
-      if (!map.has(id) && map.size >= MAX_REGISTERED_PROFILES) {
+      if (map.has(id)) {
+        map.delete(id);
+      } else if (map.size >= MAX_REGISTERED_PROFILES) {
         const oldest = map.keys().next().value;
         if (oldest !== undefined) map.delete(oldest);
       }
@@ -204,6 +206,7 @@ export function MemberAvatar({
       className={`avatar avatar-character ${sizeClass} ${animClass} ${className}`.trim()}
       data-avatar-species={species}
       data-avatar-outfit={resolvedOutfit}
+      data-avatar-initials={initials(name)}
       aria-hidden="true"
     >
       <img src={src} alt="" draggable={false} decoding="async" onError={() => setBroken(true)} />

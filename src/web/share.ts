@@ -443,7 +443,7 @@ export function shareMemberProfileModal(view: MemberProfileView, o: { closeLabel
     `<div class="member-profile" style="--accent: ${escapeHtml(view.accent)}">` +
     '<div class="member-profile-stage">' +
     '<div class="member-profile-aura" aria-hidden="true"></div>' +
-    `<span class="avatar avatar-character xl avatar-anim-${escapeHtml(view.animation)}" data-avatar-species="${escapeHtml(view.species)}" data-avatar-outfit="${escapeHtml(view.outfit)}" aria-hidden="true">` +
+    `<span class="avatar avatar-character xl avatar-anim-${escapeHtml(view.animation)}" data-avatar-species="${escapeHtml(view.species)}" data-avatar-outfit="${escapeHtml(view.outfit)}" data-avatar-initials="${escapeHtml(initials(view.displayName.replace(/^@/, '')))}" aria-hidden="true">` +
     `<img src="${escapeHtml(view.avatarSrc)}" alt="" draggable="false" decoding="async">` +
     '</span>' +
     '</div>' +
@@ -493,7 +493,7 @@ export function shareSideFollowUpPanel(o: {
   const profile = o.memberProfile;
   const avatarHtml = profile
     ? `<a class="msg-avatar-btn side-follow-up-avatar-btn share-member-profile-link" href="#${escapeHtml(profile.id)}" aria-label="${escapeHtml(profile.inspectLabel)}">` +
-      `<span class="avatar avatar-character side-follow-up-avatar" data-avatar-species="${escapeHtml(profile.species)}" data-avatar-outfit="${escapeHtml(profile.outfit)}" aria-hidden="true">` +
+      `<span class="avatar avatar-character side-follow-up-avatar" data-avatar-species="${escapeHtml(profile.species)}" data-avatar-outfit="${escapeHtml(profile.outfit)}" data-avatar-initials="${escapeHtml(initials(thread.agentName))}" aria-hidden="true">` +
       `<img src="${escapeHtml(profile.avatarSrc)}" alt="" draggable="false" decoding="async">` +
       '</span></a>'
     : `<span class="avatar side-follow-up-avatar" aria-hidden="true">${escapeHtml(initials(thread.agentName))}</span>`;

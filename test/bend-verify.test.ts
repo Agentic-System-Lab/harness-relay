@@ -8532,8 +8532,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     const dialogsCss = readFileSync(join(process.cwd(), 'src/web/dialogs.css'), 'utf8');
     const stylesCss = readFileSync(join(process.cwd(), 'src/web/styles.css'), 'utf8');
+    const memberAvatarSrc = readFileSync(join(process.cwd(), 'src/web/components/MemberAvatar.tsx'), 'utf8');
+    const shareSrc = readFileSync(join(process.cwd(), 'src/web/share.ts'), 'utf8');
     expect(dialogsCss).toMatch(/\.member-profile-dialog\s+\.relay-dialog-body\s*\{[^}]*overflow:\s*hidden/);
+    expect(stylesCss).toMatch(/\.member-profile-stage\s*\{[^}]*flex:\s*none/);
+    expect(stylesCss).toMatch(/\.member-profile-meta\s*\{[^}]*flex:\s*none/);
+    expect(stylesCss).toMatch(/\.member-profile-role\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*hidden/);
+    expect(stylesCss).toMatch(/\.member-profile-role\s+h3\s*\{[^}]*flex:\s*none/);
     expect(stylesCss).toMatch(/\.member-profile-role-body\s*\{[^}]*overflow-y:\s*auto/);
+    expect(memberAvatarSrc).toContain('className="member-profile-role-body"');
+    expect(shareSrc).toContain('class="member-profile-role-body"');
   });
 
   it('cross-checks member pause invariants against bend/member_pause.bend', async () => {

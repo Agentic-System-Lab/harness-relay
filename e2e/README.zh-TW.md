@@ -1100,8 +1100,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 外觀語言為 `zh-TW` 時使用繁體中文角色名稱 | Claude Code、Codex、Grok | 在 `lang: 'zh-TW'` 下，內建範本回傳繁體中文角色名稱（`架構師`、`實作者`、`審查者`），對話成員依角色換裝，角色名片顯示中文名稱、著裝標籤（`架構規劃裝`）與物種名稱（`暖焰靈狐`）。 |
 | 在 320px、375px、768px 與 1280px 下的響應式版面 | Claude Code、Codex、Grok | 在 `320×640`、`375×812`、`768×1024` 與 `1280×800` 下，顯示角色圖案的對話沒有橫向溢位，開啟後的 `.member-profile-dialog` 也完整落在視窗範圍內。 |
 | 頭像固定於名稱旁、點擊不捲動畫面與名片標籤垂直置中 | Claude Code、Codex | 在多行回覆中 `.msg-avatar-btn` 固定貼齊左上 `.msg-head`（高度 `≤ 36px`、與標題頂端差距 `≤ 8px`），點擊頭像開關名片不會造成 `.messages` 的 `scrollTop` 跳動，且 `.member-profile-badges` 內所有標籤皆為 `inline-flex` 垂直置中且等高。 |
-| 各視窗寬度下僅角色定位內容垂直捲動 | Claude Code、Codex | 在 `320×640`、`375×812`、`768×1024` 與 `1280×800` 下以多段長角色說明開啟角色名片時，`.relay-dialog-body` 維持 `overflow-y: hidden` 不捲動，僅 `.member-profile-role-body` 允許垂直捲動（`scrollTop > 0`），標題列、角色立繪、標籤列與角色定位標題位置固定不變。 |
-| 分享頁點擊角色名稱、頭像與標題列膠囊開啟零腳本名片 | Claude Code、Codex | 在零腳本沙箱 `#share-frame` 檢視分享對話時，點擊成員角色名稱、回覆頭像或標題列成員膠囊皆會開啟 `.share-member-profile:target`，顯示內嵌 `data:` 角色圖檔、標籤與固定頂部＋僅 `.member-profile-role-body` 垂直捲動的版面（涵蓋 `320px`–`1280px`）；點關閉或遮罩皆不跳動捲動位置；於設定關閉成員卡通角色後分享則不產出任何名片對話框與連結。 |
+| 各視窗寬度下僅角色定位內容垂直捲動 | Claude Code、Codex | 在 `320×640`、`375×812`、`667×375`（橫向手機）、`768×1024` 與 `1280×800` 下以多段長角色說明開啟角色名片時，`.relay-dialog-body` 維持 `overflow-y: hidden` 不捲動，僅 `.member-profile-role-body` 保持可視高度（`≥ 40px`）並允許垂直捲動（`scrollTop > 0`），標題列、角色立繪、標籤列與角色定位標題位置固定不變。 |
+| 分享頁點擊角色名稱、頭像與標題列膠囊開啟零腳本名片 | Claude Code、Codex | 在零腳本沙箱 `#share-frame` 檢視分享對話時，點擊成員角色名稱、回覆頭像或標題列成員膠囊皆會開啟 `.share-member-profile:target`，顯示保留透明度的 `data:image/webp` 角色圖檔、標籤與固定頂部＋僅 `.member-profile-role-body` 垂直捲動的版面（涵蓋 `320×640`、`375×812`、`667×375`、`768×1024` 與 `1280×800`）；點關閉或遮罩皆無條件驗證不跳動捲動位置；於設定關閉成員卡通角色後分享則不產出任何名片對話框與連結。 |
 
 ## 使用導覽與主題
 

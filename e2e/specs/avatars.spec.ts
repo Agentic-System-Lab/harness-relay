@@ -255,6 +255,7 @@ test.describe('Member character avatars & role profiles', () => {
     for (const [width, height] of [
       [320, 640],
       [375, 812],
+      [667, 375],
       [768, 1024],
       [1280, 800],
     ] as const) {
@@ -290,6 +291,7 @@ test.describe('Member character avatars & role profiles', () => {
           bodyOverflowY: getComputedStyle(dialogBody).overflowY,
           bodyScrollDiff: dialogBody.scrollHeight - dialogBody.clientHeight,
           roleOverflowY: getComputedStyle(roleBody).overflowY,
+          roleClientHeight: roleBody.clientHeight,
           roleScrollable: roleBody.scrollHeight > roleBody.clientHeight + 20,
           roleScrollTop: roleBody.scrollTop,
           deltas: {
@@ -301,15 +303,16 @@ test.describe('Member character avatars & role profiles', () => {
         };
       });
 
-      expect(metrics.bodyOverflowY, `body overflow at ${width}px`).toBe('hidden');
-      expect(metrics.bodyScrollDiff, `body non-scrolling at ${width}px`).toBeLessThanOrEqual(1);
-      expect(metrics.roleOverflowY, `role body overflow at ${width}px`).toBe('auto');
-      expect(metrics.roleScrollable, `role body scrollable at ${width}px`).toBe(true);
-      expect(metrics.roleScrollTop, `role body scrolled at ${width}px`).toBeGreaterThan(0);
-      expect(metrics.deltas.head, `head fixed at ${width}px`).toBeLessThanOrEqual(1);
-      expect(metrics.deltas.stage, `stage fixed at ${width}px`).toBeLessThanOrEqual(1);
-      expect(metrics.deltas.meta, `meta fixed at ${width}px`).toBeLessThanOrEqual(1);
-      expect(metrics.deltas.roleHeading, `role heading fixed at ${width}px`).toBeLessThanOrEqual(1);
+      expect(metrics.bodyOverflowY, `body overflow at ${width}x${height}`).toBe('hidden');
+      expect(metrics.bodyScrollDiff, `body non-scrolling at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.roleOverflowY, `role body overflow at ${width}x${height}`).toBe('auto');
+      expect(metrics.roleClientHeight, `role body visible height at ${width}x${height}`).toBeGreaterThanOrEqual(40);
+      expect(metrics.roleScrollable, `role body scrollable at ${width}x${height}`).toBe(true);
+      expect(metrics.roleScrollTop, `role body scrolled at ${width}x${height}`).toBeGreaterThan(0);
+      expect(metrics.deltas.head, `head fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.stage, `stage fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.meta, `meta fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.roleHeading, `role heading fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
 
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
@@ -356,17 +359,18 @@ test.describe('Member character avatars & role profiles', () => {
     const shared = await openShared(context, fakeGithub(relay), shareUrl);
     await expect(shared.frame.locator('.msg-agent').first()).toBeVisible();
 
-    // Verify across mobile, tablet, and desktop viewports.
+    // Verify across portrait mobile, landscape mobile, tablet, and desktop viewports.
     for (const [width, height] of [
       [320, 640],
       [375, 812],
+      [667, 375],
       [768, 1024],
       [1280, 800],
     ] as const) {
       await shared.page.setViewportSize({ width, height });
 
       const pageOverflow = await shared.frame.locator('body').evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      expect(pageOverflow, `shared page overflow at ${width}px`).toBeLessThanOrEqual(1);
+      expect(pageOverflow, `shared page overflow at ${width}x${height}`).toBeLessThanOrEqual(1);
 
       // Clicking the member's role name opens the zero-JS :target profile modal.
       await shared.frame.locator('.msg-agent').first().locator('.msg-head .member-identity-btn').click();
@@ -375,12 +379,12 @@ test.describe('Member character avatars & role profiles', () => {
       const dialog = activeModal.locator('.member-profile-dialog');
       await expect(dialog.getByRole('heading', { name: '@Architect' })).toBeVisible();
 
-      // Portrait is embedded as a data: URL and loads cleanly under strict CSP.
+      // Portrait is embedded directly as a transparent WebP data: URL (no white JPEG background on WebKit) and loads under strict CSP.
       const spriteInfo = await dialog.locator('.member-profile-stage .avatar-character img').evaluate((img: HTMLImageElement) => ({
         src: img.getAttribute('src') ?? '',
         loaded: img.complete && img.naturalWidth > 0,
       }));
-      expect(spriteInfo.src.startsWith('data:image/')).toBe(true);
+      expect(spriteInfo.src.startsWith('data:image/webp;base64,')).toBe(true);
       expect(spriteInfo.loaded).toBe(true);
 
       // Badges and role description match Harness Relay's modal.
@@ -414,6 +418,7 @@ test.describe('Member character avatars & role profiles', () => {
           bodyOverflowY: getComputedStyle(dialogBody).overflowY,
           bodyScrollDiff: dialogBody.scrollHeight - dialogBody.clientHeight,
           roleOverflowY: getComputedStyle(roleBody).overflowY,
+          roleClientHeight: roleBody.clientHeight,
           roleScrollable: roleBody.scrollHeight > roleBody.clientHeight + 20,
           roleScrollTop: roleBody.scrollTop,
           deltas: {
@@ -425,16 +430,17 @@ test.describe('Member character avatars & role profiles', () => {
         };
       });
 
-      expect(metrics.fitsWidth, `shared modal fits ${width}px`).toBe(true);
-      expect(metrics.bodyOverflowY, `shared body overflow at ${width}px`).toBe('hidden');
-      expect(metrics.bodyScrollDiff, `shared body non-scrolling at ${width}px`).toBeLessThanOrEqual(1);
-      expect(metrics.roleOverflowY, `shared role overflow at ${width}px`).toBe('auto');
-      expect(metrics.roleScrollable, `shared role scrollable at ${width}px`).toBe(true);
-      expect(metrics.roleScrollTop, `shared role scrolled at ${width}px`).toBeGreaterThan(0);
-      expect(metrics.deltas.head, `shared head fixed at ${width}px`).toBeLessThanOrEqual(1);
-      expect(metrics.deltas.stage, `shared stage fixed at ${width}px`).toBeLessThanOrEqual(1);
-      expect(metrics.deltas.meta, `shared meta fixed at ${width}px`).toBeLessThanOrEqual(1);
-      expect(metrics.deltas.roleHeading, `shared role heading fixed at ${width}px`).toBeLessThanOrEqual(1);
+      expect(metrics.fitsWidth, `shared modal fits ${width}x${height}`).toBe(true);
+      expect(metrics.bodyOverflowY, `shared body overflow at ${width}x${height}`).toBe('hidden');
+      expect(metrics.bodyScrollDiff, `shared body non-scrolling at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.roleOverflowY, `shared role overflow at ${width}x${height}`).toBe('auto');
+      expect(metrics.roleClientHeight, `shared role visible height at ${width}x${height}`).toBeGreaterThanOrEqual(40);
+      expect(metrics.roleScrollable, `shared role scrollable at ${width}x${height}`).toBe(true);
+      expect(metrics.roleScrollTop, `shared role scrolled at ${width}x${height}`).toBeGreaterThan(0);
+      expect(metrics.deltas.head, `shared head fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.stage, `shared stage fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.meta, `shared meta fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.roleHeading, `shared role heading fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
 
       // Dismiss via Close link.
       await dialog.locator('.share-member-profile-close').click();
@@ -456,20 +462,25 @@ test.describe('Member character avatars & role profiles', () => {
     await shared.frame.locator('.share-member-profile:target .share-member-profile-close').click();
     await expect(shared.frame.locator('.share-member-profile:target')).toHaveCount(0);
 
-    // Opening and closing via avatar icon does not reset the shared page's scroll position.
+    // Opening and closing via avatar icon at a phone viewport does not reset the shared page's scroll position.
+    await shared.page.setViewportSize({ width: 375, height: 640 });
     const scroller = shared.frame.locator('.messages');
+    const secondAvatar = shared.frame.locator('.msg-agent').nth(1).locator('.msg-avatar-btn');
+    await secondAvatar.scrollIntoViewIfNeeded();
     const scrolledDown = await scroller.evaluate((el) => {
-      el.scrollTop = Math.min(240, el.scrollHeight - el.clientHeight);
+      if (el.scrollTop <= 20) el.scrollTop = Math.min(240, el.scrollHeight - el.clientHeight);
       return el.scrollTop;
     });
-    if (scrolledDown > 20) {
-      await shared.frame.locator('.msg-agent').nth(1).locator('.msg-avatar-btn').click();
-      await expect(shared.frame.locator('.share-member-profile:target')).toBeVisible();
-      await shared.frame.locator('.share-member-profile:target .share-member-profile-close').click();
-      await expect(shared.frame.locator('.share-member-profile:target')).toHaveCount(0);
-      const afterClose = await scroller.evaluate((el) => el.scrollTop);
-      expect(Math.abs(afterClose - scrolledDown)).toBeLessThanOrEqual(4);
-    }
+    expect(scrolledDown).toBeGreaterThan(20);
+    await secondAvatar.scrollIntoViewIfNeeded();
+    const scrollBefore = await scroller.evaluate((el) => el.scrollTop);
+    expect(scrollBefore).toBeGreaterThan(20);
+    await secondAvatar.click();
+    await expect(shared.frame.locator('.share-member-profile:target')).toBeVisible();
+    await shared.frame.locator('.share-member-profile:target .share-member-profile-close').click();
+    await expect(shared.frame.locator('.share-member-profile:target')).toHaveCount(0);
+    const afterClose = await scroller.evaluate((el) => el.scrollTop);
+    expect(Math.abs(afterClose - scrollBefore)).toBeLessThanOrEqual(2);
 
     await shared.page.close();
 
