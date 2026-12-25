@@ -2263,6 +2263,8 @@ export const ALERT_KINDS = [
   'adjustments',
   'brief',
   'briefError',
+  'workspaceAsk',
+  'workspaceAskError',
   'auth',
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
@@ -2327,6 +2329,17 @@ export interface ActiveBriefSynthesis {
   title: string;
 }
 
+/** An unread global Ask-the-Lead background reply/error notification, for `PageAlerts` and sidebar button indicators. */
+export interface InboxWorkspaceAsk {
+  /** The notification's id. */
+  id: string;
+  kind: 'workspaceAsk' | 'workspaceAskError';
+  /** The lead member label that answered (or failed). */
+  agent?: string;
+  /** Compact snippet of the answer or failure reason. */
+  text?: string;
+}
+
 /** What the bell shows without the list (`GET /api/notifications/summary`). */
 export interface InboxSummary {
   /** How many are unread. */
@@ -2345,6 +2358,10 @@ export interface InboxSummary {
   projectBriefs?: InboxProjectBrief[];
   /** In-progress background project brief syntheses (`state === 'synthesizing'`), newest first; absent: none. */
   briefSynthesizing?: ActiveBriefSynthesis[];
+  /** Unread global Ask-the-Lead completion/error notifications, newest first; absent: none. */
+  workspaceAsks?: InboxWorkspaceAsk[];
+  /** True while a global Ask-the-Lead background run is currently streaming. */
+  workspaceAskRunning?: boolean;
 }
 
 /** The suggestions the inbox has for the user that they have not seen yet. */
@@ -2360,7 +2377,8 @@ export interface InboxSuggestions {
  * Which notifications `POST /api/notifications/read` marks read: these, those of one conversation,
  * those of one project, or all of them (the suggestions the inbox shows too).
  */
-export type InboxReadRequest = { ids: string[] } | { conversationId: string } | { groupId: string } | { all: true };
+export type InboxReadRequest =
+  { ids: string[] } | { conversationId: string } | { groupId: string } | { workspaceAsk: true } | { all: true };
 
 // ---------- Suggestions to explore (Settings → Advanced → Labs) ----------
 
@@ -5989,6 +6007,33 @@ export interface WorkspaceAskReply {
   routes: WorkspaceAskRoute[];
   meta?: MessageMeta;
 }
+
+/** Status of a single persisted message inside global Ask-the-Lead background Q&A. */
+export type WorkspaceAskMessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
+
+/** One persisted turn (user question or lead member reply) in global Ask-the-Lead. */
+export interface WorkspaceAskMessage {
+  id: string;
+  seq: number;
+  role: 'user' | 'agent';
+  text: string;
+  status: WorkspaceAskMessageStatus;
+  error?: string;
+  routes?: WorkspaceAskRoute[];
+  createdAt: number;
+  meta?: MessageMeta;
+}
+
+/** Persisted global Ask-the-Lead Q&A thread (runs in the background; survives panel close and page reload). */
+export interface WorkspaceAskThread {
+  leadProvider: Provider;
+  leadName: string;
+  updatedAt: number;
+  messages: WorkspaceAskMessage[];
+}
+
+/** Live Server-Sent Events emitted by `GET /api/workspace/ask/events`. */
+export type WorkspaceAskStreamEvent = { type: 'thread'; thread: WorkspaceAskThread } | { type: 'delta'; messageId: string; text: string };
 /** Lifecycle state of a background project brief synthesis run. */
 export type ProjectBriefSynthesisState = 'synthesizing' | 'ready' | 'failed';
 

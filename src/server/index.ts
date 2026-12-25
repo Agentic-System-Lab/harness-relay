@@ -390,6 +390,7 @@ const alerts = new AlertWatcher({
     return plan?.version === version && suggestedAdjustments(plan).length > 0;
   },
   hasBriefSynthesis: (convId, version, kind) => briefHeldPushValid(store.briefSynthesis(convId), version, kind),
+  hasUnreadWorkspaceAsk: (notificationId) => store.hasUnreadWorkspaceAsk(notificationId),
   isAuthExpired: (provider, account) => Boolean(providers.runtimeExpiredInfo(provider, account)),
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.
@@ -414,6 +415,8 @@ orchestrator.onProjectAdjustments = (proposed) =>
   void alerts.announceProjectAdjustments(proposed).catch((err) => console.warn('[alerts] could not push project adjustments:', err));
 orchestrator.onProjectBrief = (ev) =>
   void alerts.announceProjectBrief(ev).catch((err) => console.warn('[alerts] could not push project brief synthesis:', err));
+orchestrator.onWorkspaceAsk = (ev) =>
+  void alerts.announceWorkspaceAsk(ev).catch((err) => console.warn('[alerts] could not push workspace ask:', err));
 // An automation that still waits for the user's answer a while after it asked: reminded as its question was.
 orchestrator.onReminder = (convId) => {
   try {

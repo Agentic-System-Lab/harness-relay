@@ -160,6 +160,138 @@ function cleanOutput(text: string, knownSecretValues: readonly string[] = []): s
   return knownSecretValues.length ? redactValues(formatted, knownSecretValues).text : formatted;
 }
 
+const STREAM_SECRET_PREFIXES = [
+  'sk-',
+  'ghp_',
+  'gho_',
+  'ghu_',
+  'ghs_',
+  'ghr_',
+  'github_pat_',
+  'xox',
+  'akia',
+  'aiza',
+  'glpat-',
+  'npm_',
+  'xai-',
+  'bearer',
+  'basic',
+  '-----begin',
+];
+
+/**
+ * Holds back a trailing incomplete token when the JSON `"answer"` string has not closed yet if it
+ * starts a known key-format prefix or matches a prefix of any known secret value, preventing partial
+ * secret prefixes from leaking across live SSE chunks before full-token redaction can trigger.
+ */
+function holdBackPartialSecret(text: string, knownSecretValues: readonly string[]): string {
+  // Check trailing token (from last whitespace or common delimiter) for partial key-format or known secret prefix.
+  const tokenMatch = /[^\s"'`<>()[\]{},;]+$/.exec(text);
+  if (!tokenMatch) return text;
+  const tail = tokenMatch[0];
+  const tailLower = tail.toLowerCase();
+  if (tail.length >= 2) {
+    for (const prefix of STREAM_SECRET_PREFIXES) {
+      if (tailLower.startsWith(prefix) || prefix.startsWith(tailLower)) {
+        return text.slice(0, tokenMatch.index);
+      }
+    }
+  }
+  if (knownSecretValues.length) {
+    for (const secret of knownSecretValues) {
+      if (!secret || secret.length < 4) continue;
+      // Check if the end of `text` matches a prefix (length >= 3) of `secret` (handles secrets with spaces/punctuation too).
+      const maxCheck = Math.min(secret.length - 1, text.length);
+      for (let len = maxCheck; len >= 3; len--) {
+        if (text.endsWith(secret.slice(0, len))) {
+          return text.slice(0, text.length - len);
+        }
+      }
+    }
+  }
+  return text;
+}
+
+/**
+ * Incrementally extracts and unescapes the `"answer"` string from a partially streamed JSON reply
+ * (`{"answer": "...", "routes": [...]}`), stopping cleanly before any incomplete escape sequence at
+ * the end of the buffer, holding back partial secret prefixes while unclosed, and redacting secret
+ * patterns/values before emitting. Linear O(N) scan.
+ */
+export function extractStreamingJsonAnswer(raw: string, knownSecretValues: readonly string[] = []): string {
+  const keyMatch = /"answer"\s*:\s*"/.exec(raw);
+  if (!keyMatch) return '';
+  let i = keyMatch.index + keyMatch[0].length;
+  let out = '';
+  let closed = false;
+  const max = WORKSPACE_ASK_LIMITS.answerChars;
+  while (i < raw.length && out.length < max) {
+    const ch = raw[i]!;
+    if (ch === '"') {
+      closed = true;
+      break;
+    }
+    if (ch !== '\\') {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (i + 1 >= raw.length) break;
+    const esc = raw[i + 1]!;
+    if (esc === 'n') {
+      out += '\n';
+      i += 2;
+    } else if (esc === 'r') {
+      out += '\r';
+      i += 2;
+    } else if (esc === 't') {
+      out += '\t';
+      i += 2;
+    } else if (esc === '"' || esc === '\\' || esc === '/') {
+      out += esc;
+      i += 2;
+    } else if (esc === 'b') {
+      out += '\b';
+      i += 2;
+    } else if (esc === 'f') {
+      out += '\f';
+      i += 2;
+    } else if (esc === 'u') {
+      if (i + 6 > raw.length) break;
+      const hex = raw.slice(i + 2, i + 6);
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+        i += 2;
+        continue;
+      }
+      const code = parseInt(hex, 16);
+      // Wait for the low surrogate before emitting a high surrogate so we never produce lone surrogates.
+      if (code >= 0xd800 && code <= 0xdbff) {
+        if (i + 12 > raw.length) break;
+        if (raw[i + 6] === '\\' && raw[i + 7] === 'u') {
+          const lowHex = raw.slice(i + 8, i + 12);
+          if (/^[0-9a-fA-F]{4}$/.test(lowHex)) {
+            const low = parseInt(lowHex, 16);
+            if (low >= 0xdc00 && low <= 0xdfff) {
+              out += String.fromCharCode(code, low);
+              i += 12;
+              continue;
+            }
+          }
+        }
+      }
+      out += String.fromCharCode(code);
+      i += 6;
+    } else {
+      out += esc;
+      i += 2;
+    }
+  }
+  if (!out) return '';
+  const cleaned = cleanOutput(out, knownSecretValues);
+  const safe = closed ? cleaned : holdBackPartialSecret(cleaned, knownSecretValues);
+  return safe ? cut(safe, max) : '';
+}
+
 const CJK_SPLIT =
   /請問|目前|現在|怎麼|如何|什麼|哪裡|哪些|哪個|可以|幫我|一下|告訴我|告訴|詳細資訊|詳細|資訊|內容|介紹|說明|所有|細節|進度|狀況|狀態|關於|有關|自動任務|專案|對話|任務|嗎|呢|了|的|在|和|與|跟|是|有|把|要|想|看|找|查/g;
 

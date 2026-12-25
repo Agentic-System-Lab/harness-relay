@@ -72,6 +72,7 @@ import {
   WORKSPACE_ASK_SCHEMA,
   buildWorkspaceAskPrompt,
   decideWorkspaceAsk,
+  extractStreamingJsonAnswer,
   workspaceAskContext,
   type WorkspaceAskSnapshotInput,
 } from './workspaceAsk';
@@ -133,6 +134,8 @@ interface DraftRun {
   ephemeralState?: boolean;
   /** Explicit permission override (defaults to `'read-only'`). */
   permission?: Permission;
+  /** Optional incremental raw text callback invoked as the lead CLI streams output. */
+  onText?: (rawSoFar: string) => void;
   /** Whether the draft starts with a fresh agent state (defaults to `true`). */
   freshState?: boolean;
   signal?: AbortSignal;
@@ -417,6 +420,7 @@ export class LeadDrafts {
     input: WorkspaceAskSnapshotInput,
     history: readonly WorkspaceAskHistoryEntry[] = [],
     signal?: AbortSignal,
+    onPartialAnswer?: (text: string) => void,
   ): Promise<WorkspaceAskReply> {
     const known = input.knownSecretValues ?? [];
     const ctx = workspaceAskContext(input);
@@ -426,6 +430,7 @@ export class LeadDrafts {
       hasProject: false,
       isSubModelCli: isSubModelCli(this.settings.lead.provider),
     });
+    let lastStreamed = '';
     const answer = await this.run({
       key: 'workspace-ask',
       dataOnly: policy.dataOnly,
@@ -436,6 +441,17 @@ export class LeadDrafts {
       systemPrompt: WORKSPACE_ASK_BRIEFING,
       outputSchema: WORKSPACE_ASK_SCHEMA,
       signal,
+      ...(onPartialAnswer
+        ? {
+            onText: (rawSoFar) => {
+              const partial = extractStreamingJsonAnswer(rawSoFar, known);
+              if (partial && partial !== lastStreamed) {
+                lastStreamed = partial;
+                onPartialAnswer(partial);
+              }
+            },
+          }
+        : {}),
     });
     return this.decide(() => ({
       ...decideWorkspaceAsk(answer.raw, { conversations: input.conversations, groups: input.groups }, input.question, known),
@@ -553,8 +569,13 @@ export class LeadDrafts {
         effort,
         signal,
         onEvent: (e) => {
-          if (e.type === 'text') reply += e.text;
-          else if (e.type === 'text_end') reply += '\n';
+          if (e.type === 'text') {
+            reply += e.text;
+            d.onText?.(reply);
+          } else if (e.type === 'text_end') {
+            reply += '\n';
+            d.onText?.(reply);
+          }
         },
       });
       if (signal.aborted) throw stopped();

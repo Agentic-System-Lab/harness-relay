@@ -155,4 +155,43 @@ describe('the notification inbox in the page', () => {
     expect(markedRead(items, { all: true })[2]).toBe(items[2]);
     expect(markedRead(items, {}).map((i) => i.read)).toEqual([false, false, true, false]);
   });
+
+  it('handles global Ask-the-Lead notifications across href, read payload, tone, line, markedRead, and summary diffs', () => {
+    expect(inboxHref({ kind: 'workspaceAsk' })).toBe('#/ask-lead');
+    expect(inboxHref({ kind: 'workspaceAskError' })).toBe('#/ask-lead');
+    expect(readPayloadFor({ id: 'w1', kind: 'workspaceAsk' })).toEqual({ workspaceAsk: true });
+    expect(readPayloadFor({ id: 'w2', kind: 'workspaceAskError' })).toEqual({ workspaceAsk: true });
+    expect(inboxTone('workspaceAsk')).toBe('done');
+    expect(inboxTone('workspaceAskError')).toBe('error');
+    expect(inboxLine({ kind: 'workspaceAsk', agent: 'Claude Code' }, en.notifications)).toBe('Claude Code answered your quick question');
+    expect(inboxLine({ kind: 'workspaceAskError', agent: 'Claude Code' }, zhTW.notifications)).toBe('Claude Code 沒能完成這次快速提問');
+
+    const askDone: InboxItem = { id: 'w1', title: 'Ask the lead member', kind: 'workspaceAsk', agent: 'Claude', createdAt: 1, read: false };
+    const askErr: InboxItem = {
+      id: 'w2',
+      title: 'Ask the lead member',
+      kind: 'workspaceAskError',
+      agent: 'Claude',
+      createdAt: 2,
+      read: false,
+    };
+    const chatItem = item('c1-n', 'c1');
+    expect(markedRead([askDone, askErr, chatItem], { workspaceAsk: true }).map((i) => i.read)).toEqual([true, true, false]);
+
+    expect(
+      sameSummary(
+        { unread: 1, unreadIn: [], workspaceAsks: [{ id: 'w1', kind: 'workspaceAsk', agent: 'Claude', text: 'Done' }] },
+        { unread: 1, unreadIn: [], workspaceAsks: [{ id: 'w1', kind: 'workspaceAsk', agent: 'Claude', text: 'Done' }] },
+      ),
+    ).toBe(true);
+    expect(
+      sameSummary(
+        { unread: 1, unreadIn: [], workspaceAsks: [{ id: 'w1', kind: 'workspaceAsk', agent: 'Claude', text: 'Done' }] },
+        { unread: 1, unreadIn: [], workspaceAsks: [{ id: 'w2', kind: 'workspaceAskError', agent: 'Claude', text: 'Err' }] },
+      ),
+    ).toBe(false);
+    expect(
+      sameSummary({ unread: 0, unreadIn: [], workspaceAskRunning: false }, { unread: 0, unreadIn: [], workspaceAskRunning: true }),
+    ).toBe(false);
+  });
 });

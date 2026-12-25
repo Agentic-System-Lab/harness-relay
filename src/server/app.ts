@@ -53,7 +53,6 @@ import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
-import { sanitizeWorkspaceAskHistory } from './workspaceAsk';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
@@ -3071,7 +3070,8 @@ export function createApp({
 
   /**
    * Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened), `{ groupId }` (its project
-   * was opened) or `{ all: true }`, which marks the suggestions the inbox shows seen too.
+   * was opened), `{ workspaceAsk: true }` (global Ask Lead panel was opened), or `{ all: true }`, which marks
+   * the suggestions the inbox shows seen too.
    */
   app.post('/api/notifications/read', async (c) => {
     const which = validateInboxRead(await body<unknown>(c));
@@ -3113,15 +3113,98 @@ export function createApp({
   // Conversations whose title or messages contain every word of `q`.
   app.get('/api/search', (c) => c.json(store.search(c.req.query('q') ?? '')));
 
-  // Global read-only Q&A against the entire Harness Relay workspace via the lead member:
-  // never touches host files, mutates state, or wakes any chat, automation, or project task.
-  app.post('/api/workspace/ask', async (c) => {
-    const b = await body<{ question?: unknown; history?: unknown }>(c);
-    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, true);
-    const history = sanitizeWorkspaceAskHistory(b.history);
-    const v = voice.status();
-    return c.json(await orchestrator.askWorkspace(question, history, { mode: v.mode, ready: v.ready }, c.req.raw.signal));
+  // Global read-only background Q&A against the entire Harness Relay workspace via the lead member:
+  // never touches host files, mutates workspace state, or wakes any chat, automation, or project task.
+  app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
+
+  app.get('/api/workspace/ask/events', (c) => {
+    c.header('cache-control', 'no-store');
+    const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
+    const SSE_MAX_QUEUE_EVENTS = 500;
+    return streamSSE(c, async (stream) => {
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const queue: string[] = [];
+      let queuedBytes = 0;
+      const notify = () => {
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const enqueue = (payload: string) => {
+        if (closed || stream.aborted) return;
+        const bytes = Buffer.byteLength(payload);
+        if (queue.length > 0 && (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES)) {
+          closed = true;
+          queue.length = 0;
+          queuedBytes = 0;
+          unsubscribe();
+          stream.abort();
+          notify();
+          return;
+        }
+        queue.push(payload);
+        queuedBytes += bytes;
+        notify();
+      };
+      const unsubscribe = orchestrator.subscribeWorkspaceAsk((ev) => {
+        if (closed) return;
+        enqueue(JSON.stringify(ev));
+      });
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      try {
+        const initial = JSON.stringify({ type: 'thread', thread: orchestrator.workspaceAskThread() });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: initial });
+        while (!stream.aborted && !closed) {
+          if (queue.length) {
+            const next = queue.shift()!;
+            queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(next));
+            await stream.writeSSE({ data: next });
+            continue;
+          }
+          let timedOut = false;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              timedOut = true;
+              resolve();
+            }, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          if (timedOut && !stream.aborted && !closed) {
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+      } finally {
+        closed = true;
+        unsubscribe();
+        unsubRevoke();
+        notify();
+      }
+    });
   });
+
+  app.post('/api/workspace/ask', async (c) => {
+    const b = await body<{ question?: unknown }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, true);
+    const v = voice.status();
+    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.post('/api/workspace/ask/stop', (c) => c.json(orchestrator.stopWorkspaceAsk()));
+
+  app.delete('/api/workspace/ask', (c) => c.json(orchestrator.clearWorkspaceAsk()));
 
   // The working directories the working directory box offers: the default one, then the conversations'
   // own, the most recently used first; only folders that still exist.
