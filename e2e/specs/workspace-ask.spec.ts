@@ -324,11 +324,16 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
       await expect(panel).toBeVisible();
       await expect(panel).toContainText(lang === 'zh-TW' ? '唯讀' : 'Read-only');
 
-      // Clear any previous iteration's history before clicking a starter chip.
+      // Wait for the persisted thread snapshot to load before checking whether to clear prior history.
+      await expect(panel.locator('.lead-ask-starter, .lead-ask-clear').first()).toBeVisible();
       const clearBtn = panel.locator('.lead-ask-clear');
-      if (await clearBtn.isVisible()) await clearBtn.click();
+      if (await clearBtn.isVisible()) {
+        await clearBtn.click();
+        await expect(panel.locator('.lead-ask-starter').first()).toBeVisible();
+      }
       await panel.locator('.lead-ask-starter').first().click();
       await expect(panel.locator('.lead-ask-route-card').first()).toBeVisible({ timeout: TURN_MS });
+      await expect(panel.locator('.side-follow-up-msg-foot').first()).toBeVisible({ timeout: TURN_MS });
 
       for (const vp of [
         { width: 1280, height: 800 },
