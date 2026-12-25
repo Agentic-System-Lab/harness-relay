@@ -176,23 +176,42 @@ test.describe('custom ACP harnesses', () => {
     await expect(addBtn).toBeEnabled();
     await addBtn.click();
 
-    // Connected harness appears in the list with its warning pill and expandable details.
-    const list = card.locator('.custom-acp-list');
-    await expect(list).toBeVisible();
-    await expect(list).toContainText('Minimal ACP');
-    await list.locator('details summary').click();
-    await expect(list).toContainText(enAcp.authBadge.own);
+    // Connected harness renders as a first-class built-in-style member card inside .provider-list!
+    const memberCard = page.locator('#settings-acp-minimal-acp');
+    await expect(memberCard).toBeVisible();
+    await expect(memberCard).toHaveClass(/provider-card/);
+    await expect(memberCard.locator('.provider-swatch')).toBeVisible();
+    await expect(memberCard.locator('.section-title')).toContainText('Minimal ACP');
+    await expect(memberCard).toContainText('v0.3.0');
+    await expect(memberCard).toContainText(enAcp.authBadge.own);
+    // Expand saved warnings disclosure inside the member card
+    await memberCard.locator('.custom-acp-saved-warnings summary').click();
+    await expect(memberCard.locator('.custom-acp-saved-warnings')).toContainText('Uses isolated Model connections');
 
-    // Also appears in Available members overview (ready list) and "+ Add a member" lists Custom ACP harnesses.
+    // Default model & effort disclosure matches built-in member cards (ModelPicker)
+    const defaultsDetails = memberCard.locator('details.sub', { hasText: en.settings.defaults });
+    await defaultsDetails.locator('summary').click();
+    await expect(defaultsDetails.getByRole('button', { name: en.common.save })).toBeVisible();
+
+    // Pause and resume directly from the member card header (same control as built-in members)
+    await memberCard.getByRole('button', { name: en.settings.assistants.pauseMember('Minimal ACP') }).click();
+    await expect(memberCard).toHaveClass(/paused/);
+    await expect(memberCard.locator('.paused-member-note')).toBeVisible();
+    await memberCard.getByRole('button', { name: en.settings.assistants.resumeMember('Minimal ACP') }).click();
+    await expect(memberCard).not.toHaveClass(/paused/);
+
+    // Also appears in Available members overview linking directly to #/settings/acp:minimal-acp
     const overview = page.locator('#settings-overview');
-    await expect(overview.getByRole('link', { name: /Minimal ACP/ })).toBeVisible();
+    const memberLink = overview.getByRole('link', { name: /Minimal ACP/ });
+    await expect(memberLink).toBeVisible();
+    await expect(memberLink).toHaveAttribute('href', '#/settings/acp:minimal-acp');
     await overview.getByRole('button', { name: en.settings.assistants.add }).click();
     await expect(overview.getByRole('link', { name: en.settings.assistants.connectMember(enAcp.title) })).toBeVisible();
 
     if (shotsDir) {
       await overview.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shotsDir, 'desktop-overview-add-member-en.png'), fullPage: false });
-      await card.scrollIntoViewIfNeeded();
+      await memberCard.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shotsDir, 'desktop-connected-en.png'), fullPage: false });
     }
 
@@ -234,27 +253,45 @@ test.describe('custom ACP harnesses', () => {
     await expect(card.locator('.custom-acp-result.warnings')).toBeVisible({ timeout: 15_000 });
     await card.getByRole('checkbox').check();
     await card.getByRole('button', { name: enAcp.addWithWarningsButton }).click();
-    await expect(card.locator('.custom-acp-list')).toContainText('Draft ACP');
+    const memberCard = page.locator('#settings-acp-draft-acp');
+    await expect(memberCard).toBeVisible();
+    await expect(memberCard.locator('.section-title')).toContainText('Draft ACP');
 
-    // Edit display name (command unchanged -> Save enabled without re-probing)
-    await card.getByRole('button', { name: enAcp.editButton }).click();
-    await card.getByLabel(enAcp.nameLabel).fill('Renamed ACP');
-    await card.getByRole('button', { name: en.common.save }).click();
-    await expect(card.locator('.custom-acp-list')).toContainText('Renamed ACP');
+    // Open Executable & ACP connection inside the member card and edit display name (command unchanged -> Save enabled without re-probing)
+    const connDetails = memberCard.locator('.custom-acp-conn-details');
+    await connDetails.locator('summary').click();
+    await connDetails.getByLabel(enAcp.nameLabel).fill('Renamed ACP');
+    await connDetails.getByRole('button', { name: en.common.save }).click();
+    await expect(memberCard.locator('.section-title')).toContainText('Renamed ACP');
 
     // Remove via confirmation dialog
-    await card.getByRole('button', { name: enAcp.removeLabel('Renamed ACP') }).click();
+    await connDetails.getByRole('button', { name: enAcp.removeLabel('Renamed ACP') }).click();
     const dialog = page.getByRole('dialog', { name: enAcp.removeTitle('Renamed ACP') });
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: enAcp.removeConfirm }).click();
-    await expect(card.locator('.custom-acp-list')).toHaveCount(0);
+    await expect(memberCard).toHaveCount(0);
     await expect(card.getByRole('button', { name: enAcp.addFirstButton })).toBeVisible();
   });
 
   test('responsive layout has zero horizontal overflow across 320px, 390px, 768px, and 1280px viewports', async ({ page, relay }) => {
     const noisy = writeScript(relay.root, 'resp-noisy', INCOMPATIBLE_POLLUTED_SCRIPT);
+    const minimal = writeScript(relay.root, 'resp-minimal', WARNINGS_ACP_SCRIPT);
     const shotsDir = process.env.E2E_CUSTOM_ACP_SHOTS_DIR;
     if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    // Pre-connect one custom ACP member via API so every viewport verifies both the built-in-style
+    // connected member card (#settings-acp-...) and the compatibility probe card.
+    const created = await relay.api<{ harness: { id: string } }>('/api/custom-acp', {
+      method: 'POST',
+      body: {
+        name: 'Qwen Code',
+        bin: process.execPath,
+        args: [minimal],
+        authMode: 'own',
+        acknowledgeWarnings: true,
+      },
+    });
+    expect(created.harness.id).toBe('qwen-code');
 
     const viewports = [
       { name: 'desktop-1280', width: 1280, height: 800 },
@@ -265,12 +302,28 @@ test.describe('custom ACP harnesses', () => {
 
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.goto(`${relay.base}/#/settings/custom-acp`);
+      await page.goto(`${relay.base}/#/settings/acp:qwen-code`);
       await page.reload();
+      const memberCard = page.locator('#settings-acp-qwen-code');
+      await expect(memberCard).toBeVisible();
+      await expect(memberCard).toHaveClass(/provider-card/);
+
+      const memberOverflow = await page.evaluate(() => ({
+        docScroll: document.documentElement.scrollWidth,
+        winInner: window.innerWidth,
+      }));
+      expect(memberOverflow.docScroll, `${vp.name} member card horizontal overflow`).toBeLessThanOrEqual(memberOverflow.winInner + 1);
+
+      if (shotsDir) {
+        await memberCard.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(shotsDir, `${vp.name}-member-card-en.png`), fullPage: false });
+      }
+
+      await page.goto(`${relay.base}/#/settings/custom-acp`);
       const card = page.locator('#settings-custom-acp');
       await expect(card).toBeVisible();
 
-      await card.getByRole('button', { name: enAcp.addFirstButton }).click();
+      await card.getByRole('button', { name: enAcp.addButton }).click();
       await card.getByLabel(enAcp.nameLabel).fill('Noisy CLI');
       await card.getByLabel(enAcp.binLabel).fill(process.execPath);
       await card.getByLabel(enAcp.argsLabel).fill(`"${noisy}"`);
@@ -300,21 +353,25 @@ test.describe('custom ACP harnesses', () => {
       localStorage.setItem('relay:theme', 'dark');
       localStorage.setItem('relay:lang', 'zh-TW');
     });
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${relay.base}/#/settings/custom-acp`);
-    await page.reload();
-    const zhCard = page.locator('#settings-custom-acp');
-    await expect(zhCard).toContainText(zhAcp.title);
-    await zhCard.getByRole('button', { name: zhAcp.addFirstButton }).click();
-    await zhCard.getByLabel(zhAcp.nameLabel).fill('Noisy CLI');
-    await zhCard.getByLabel(zhAcp.binLabel).fill(process.execPath);
-    await zhCard.getByLabel(zhAcp.argsLabel).fill(`"${noisy}"`);
-    await zhCard.getByRole('button', { name: zhAcp.testButton }).click();
-    await expect(zhCard.locator('.custom-acp-result.blocked')).toBeVisible({ timeout: 15_000 });
-    await expect(zhCard.locator('.custom-acp-result.blocked')).toContainText(zhAcp.emailButton);
-    if (shotsDir) {
-      await zhCard.locator('.custom-acp-result.blocked').scrollIntoViewIfNeeded();
-      await page.screenshot({ path: join(shotsDir, 'desktop-1280-dark-zhTW-blocked.png'), fullPage: false });
+    for (const vp of [
+      { name: 'desktop-1280', width: 1280, height: 800 },
+      { name: 'mobile-390', width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto(`${relay.base}/#/settings/acp:qwen-code`);
+      await page.reload();
+      const zhMember = page.locator('#settings-acp-qwen-code');
+      await expect(zhMember).toBeVisible();
+      await expect(zhMember).toContainText('Qwen Code');
+      const overflow = await page.evaluate(() => ({
+        docScroll: document.documentElement.scrollWidth,
+        winInner: window.innerWidth,
+      }));
+      expect(overflow.docScroll, `${vp.name} dark zh-TW overflow`).toBeLessThanOrEqual(overflow.winInner + 1);
+      if (shotsDir) {
+        await zhMember.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(shotsDir, `${vp.name}-dark-zhTW-member-card.png`), fullPage: false });
+      }
     }
   });
 });

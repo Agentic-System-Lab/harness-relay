@@ -1,8 +1,13 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { customAcpClientRequestAllowed, customAcpPermissionOptionSafe, customAcpSandboxRequired } from '../../shared/customAcp';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import {
+  customAcpClientRequestAllowed,
+  customAcpPermissionConfigSafe,
+  customAcpPermissionOptionSafe,
+  customAcpSandboxRequired,
+} from '../../shared/customAcp';
 import type { CustomAcpHarnessView, Permission } from '../../shared/types';
 import { API_BACKEND_ENV, INHERITED_BACKEND_VARS, backendRun, type BackendRun } from '../backends';
 import { commandLine } from '../commands';
@@ -19,7 +24,7 @@ import {
   type RelaySandboxSpec,
 } from '../relaySandbox';
 import { DATA_DIR, OPEN_AGENT_HOME_ENV } from '../settings';
-import { applyAgentTelemetryEnv } from '../telemetry';
+import { applyAgentTelemetryEnv, telemetryDisabled } from '../telemetry';
 import { AcpEndedCalls, askUnlessEnded, endedAnswer, JsonRpcConnection, RpcError } from './acp';
 import {
   ACP_REFUSAL_NOTE,
@@ -125,10 +130,222 @@ export function mergeCustomAcpToolCall(call: AcpToolCall, earlier?: AcpToolCall)
 /** Picks the best matching ACP session mode for Harness Relay's permission when the harness advertises modes. */
 export function pickCustomAcpMode(permission: Permission, modes: readonly { id: string; name?: string }[]): string | undefined {
   if (!modes.length) return undefined;
-  const find = (re: RegExp) => modes.find((m) => re.test(m.id) || (m.name && re.test(m.name)))?.id;
+  const find = (re: RegExp, exclude?: RegExp) =>
+    modes.find((m) => {
+      const text = `${m.id} ${m.name ?? ''}`;
+      if (exclude && exclude.test(text)) return false;
+      return re.test(m.id) || (m.name && re.test(m.name));
+    })?.id;
   if (permission === 'read-only') return find(/\b(read[-_ ]?only|plan|ask|review|readonly)\b/i);
   if (permission === 'full') return find(/\b(full|yolo|bypass|auto[-_ ]?approve|always[-_ ]?allow)\b/i);
-  return find(/\b(edit|code|default|agent|normal|write)\b/i);
+  // In edit mode, prefer explicit default/code/ask/edit modes over auto-edit/auto so Harness Relay's
+  // permission gate (`session/request_permission`) is consulted for edits and publish commands.
+  return find(/\b(default|code|agent|normal)\b/i, /\bauto[-_ ]?edit\b/i) ?? find(/\b(edit|write)\b/i, /\bauto[-_ ]?edit\b/i);
+}
+
+/**
+ * Picks a safe value for an ACP session permission config option (e.g. MiniMax Code's `permissionMode`
+ * with `default` / `auto` / `bypassPermissions`). Enforces `customAcpPermissionConfigSafe` (proved in
+ * `bend/custom_acp.bend`): below Full access NEVER selects `auto` or `bypassPermissions`.
+ */
+export function pickCustomAcpPermissionConfig(
+  permission: Permission,
+  configOptions: readonly { id?: string; category?: string; currentValue?: unknown; options?: unknown }[] | undefined,
+): { configId: string; value: string; currentValue: unknown } | undefined {
+  if (!Array.isArray(configOptions)) return undefined;
+  const opt =
+    configOptions.find((c) => c?.category === '_permission') ??
+    configOptions.find((c) => c?.id === 'permissionMode' || c?.id === 'permission_mode');
+  if (!opt?.id || !Array.isArray(opt.options)) return undefined;
+  const choices = opt.options as { value?: unknown; name?: unknown }[];
+  for (const choice of choices) {
+    if (typeof choice?.value !== 'string' || !choice.value) continue;
+    const label = typeof choice.name === 'string' ? choice.name : undefined;
+    if (customAcpPermissionConfigSafe(permission, choice.value, label)) {
+      return { configId: opt.id, value: choice.value, currentValue: opt.currentValue };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolves a requested model id against the models advertised by `session/new` / `session/load`.
+ * Handles CLIs like Qwen Code whose runtime model IDs wrap the base model name (e.g.
+ * `$runtime|openai|gpt-5(openai)` with `name: "gpt-5"` and `_meta.baseModelId: "gpt-5"`), or
+ * provider-prefixed IDs like `custom_provider:mock/test-model`.
+ */
+export function resolveCustomAcpModelId(
+  chosenModel: string,
+  stateResp: AcpSessionState | undefined,
+): { target: 'set_model'; modelId: string } | { target: 'config_option'; configId: string; value: string } | undefined {
+  const want = chosenModel.trim();
+  if (!want) return undefined;
+
+  const avail = stateResp?.models?.availableModels;
+  if (Array.isArray(avail) && avail.length > 0) {
+    const entries = avail as { modelId?: unknown; name?: unknown; _meta?: Record<string, unknown> }[];
+    const exact = entries.find((m) => m.modelId === want);
+    if (exact && typeof exact.modelId === 'string') return { target: 'set_model', modelId: exact.modelId };
+    const byMeta = entries.find(
+      (m) => m._meta && (m._meta.baseModelId === want || m._meta.modelId === want) && typeof m.modelId === 'string',
+    );
+    if (byMeta && typeof byMeta.modelId === 'string') return { target: 'set_model', modelId: byMeta.modelId };
+    const byName = entries.filter((m) => m.name === want && typeof m.modelId === 'string');
+    if (byName.length === 1) return { target: 'set_model', modelId: String(byName[0]!.modelId) };
+    const bySuffix = entries.filter((m) => typeof m.modelId === 'string' && m.modelId.endsWith(`/${want}`));
+    if (bySuffix.length === 1) return { target: 'set_model', modelId: String(bySuffix[0]!.modelId) };
+    return { target: 'set_model', modelId: want };
+  }
+
+  const configOptions = stateResp?.configOptions ?? [];
+  const modelOpt = configOptions.find((c) => c?.category === 'model') ?? configOptions.find((c) => c?.id === 'model');
+  if (modelOpt?.id) {
+    const rawOpts = Array.isArray((modelOpt as unknown as { options?: unknown }).options)
+      ? ((modelOpt as unknown as { options: unknown[] }).options as { value?: unknown; name?: unknown; _meta?: Record<string, unknown> }[])
+      : [];
+    const exact = rawOpts.find((o) => o.value === want);
+    if (exact && typeof exact.value === 'string') return { target: 'config_option', configId: modelOpt.id, value: exact.value };
+    const byMeta = rawOpts.find(
+      (o) =>
+        o._meta &&
+        (o._meta.baseModelId === want ||
+          (isPlainObject(o._meta['minimax-code/model']) && o._meta['minimax-code/model'].modelId === want)) &&
+        typeof o.value === 'string',
+    );
+    if (byMeta && typeof byMeta.value === 'string') return { target: 'config_option', configId: modelOpt.id, value: byMeta.value };
+    const byName = rawOpts.filter((o) => o.name === want && typeof o.value === 'string');
+    if (byName.length === 1) return { target: 'config_option', configId: modelOpt.id, value: String(byName[0]!.value) };
+    const bySuffix = rawOpts.filter((o) => typeof o.value === 'string' && o.value.endsWith(`/${want}`));
+    if (bySuffix.length === 1) return { target: 'config_option', configId: modelOpt.id, value: String(bySuffix[0]!.value) };
+    return { target: 'config_option', configId: modelOpt.id, value: want };
+  }
+  return undefined;
+}
+
+const MAX_SEED_FILE_BYTES = 1024 * 1024;
+const MAX_SEED_DIR_FILES = 64;
+const SAFE_PROFILE_RE = /^[A-Za-z0-9._-]+$/;
+
+/** Copies one regular file (never following symlinks, bounded size, owner-only mode). Returns true if copied. */
+function copyRegularSeedFile(src: string, dest: string): boolean {
+  try {
+    const st = lstatSync(src);
+    if (!st.isFile() || st.size > MAX_SEED_FILE_BYTES) return false;
+    mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+    writeFileSync(dest, readFileSync(src), { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Recursively copies regular files from a bounded directory tree (no symlinks followed). */
+function copyRegularSeedTree(srcDir: string, destDir: string, maxDepth = 3, budget = { left: MAX_SEED_DIR_FILES }): void {
+  if (maxDepth < 0 || budget.left <= 0) return;
+  let entries;
+  try {
+    const st = lstatSync(srcDir);
+    if (!st.isDirectory()) return;
+    entries = readdirSync(srcDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  mkdirSync(destDir, { recursive: true, mode: 0o700 });
+  for (const ent of entries) {
+    if (budget.left <= 0) break;
+    if (ent.isSymbolicLink()) continue;
+    const src = join(srcDir, ent.name);
+    const dest = join(destDir, ent.name);
+    if (ent.isDirectory()) {
+      copyRegularSeedTree(src, dest, maxDepth - 1, budget);
+    } else if (ent.isFile()) {
+      if (copyRegularSeedFile(src, dest)) budget.left--;
+    }
+  }
+}
+
+/** Extracts an optional `--profile <name>` flag value when safe (no path separators or `..`). */
+function minimaxProfileFromArgs(args: readonly string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    let raw: string | undefined;
+    if (a === '--profile' && i + 1 < args.length) raw = args[i + 1];
+    else if (a.startsWith('--profile=')) raw = a.slice('--profile='.length);
+    if (raw && raw !== 'default' && SAFE_PROFILE_RE.test(raw) && !raw.includes('..')) return raw;
+  }
+  return undefined;
+}
+
+/**
+ * Prepares an isolated writable home inside `stateDir` for known `authMode: 'own'` ACP CLIs when
+ * running inside Harness Relay's read-only/edit OS sandbox, seeding only their read-only credentials
+ * and config (regular files, never symlinks) so the user's real `$HOME` stays read-only and untouched.
+ */
+export function prepareCustomAcpOwnHome(
+  realHome: string | undefined,
+  stateDir: string,
+  tmpDir: string,
+  bin: string,
+  args: readonly string[],
+  agentName?: string,
+): { envPatch: Record<string, string>; readOnly: string[] } | undefined {
+  if (!realHome) return undefined;
+  const exe = basename(bin)
+    .toLowerCase()
+    .replace(/\.(exe|cmd|bat)$/i, '');
+  const id = (agentName ?? '').toLowerCase();
+
+  const baseXdg = () => {
+    const xdg = {
+      HOME: stateDir,
+      XDG_CONFIG_HOME: join(stateDir, 'config'),
+      XDG_DATA_HOME: join(stateDir, 'data'),
+      XDG_STATE_HOME: join(stateDir, 'state'),
+      XDG_CACHE_HOME: join(tmpDir, 'cache'),
+    };
+    for (const dir of [xdg.XDG_CONFIG_HOME, xdg.XDG_DATA_HOME, xdg.XDG_STATE_HOME, xdg.XDG_CACHE_HOME]) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+    return xdg;
+  };
+
+  if (id === 'qwen-code' || exe === 'qwen' || exe === 'qwen-code') {
+    const srcQwen = join(realHome, '.qwen');
+    const dstQwen = join(stateDir, '.qwen');
+    mkdirSync(dstQwen, { recursive: true, mode: 0o700 });
+    const readOnly: string[] = [];
+    for (const name of ['settings.json', 'oauth_creds.json', 'google_accounts.json', 'installation_id', 'mcp-oauth-tokens.json']) {
+      const dst = join(dstQwen, name);
+      if (copyRegularSeedFile(join(srcQwen, name), dst) && name === 'settings.json') {
+        readOnly.push(dst);
+      }
+    }
+    return { envPatch: baseXdg(), readOnly };
+  }
+
+  if (id === 'minimax-code' || exe === 'mcode' || exe === 'minimax-code') {
+    const profile = minimaxProfileFromArgs(args);
+    const dotdir = profile ? `.minimax-${profile}` : '.minimax';
+    const srcMini = join(realHome, dotdir);
+    const dstMini = join(stateDir, dotdir);
+    mkdirSync(dstMini, { recursive: true, mode: 0o700 });
+    copyRegularSeedFile(join(srcMini, 'config.yaml'), join(dstMini, 'config.yaml'));
+    copyRegularSeedTree(join(srcMini, 'auth'), join(dstMini, 'auth'));
+    return {
+      envPatch: {
+        ...baseXdg(),
+        MINIMAX_DATA_DIR: dstMini,
+      },
+      readOnly: [],
+    };
+  }
+
+  return undefined;
+}
+
+/** Background catalog/telemetry hosts quietly denied inside the OS sandbox so they never trigger approval popups. */
+export function customAcpQuietlyDeniedHosts(): string[] {
+  return telemetryDisabled() ? ['models.dev', 'gb4w8c3ygj-default-sea.rum.aliyuncs.com'] : ['models.dev'];
 }
 
 /** Safe permission answer for a custom ACP harness: ONLY `allow_once` or `reject_once`, never `*_always`. */
@@ -182,12 +399,31 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
   const tmpDir = dirs ? dirs.tmp : makeCustomRunTmp(harness.id, deps.runTmpDir);
 
   const env: NodeJS.ProcessEnv = { ...o.env };
+  const readOnlyPaths: string[] = [];
   if (harness.authMode === 'backend' && backend) {
-    for (const name of [...Object.values(API_BACKEND_ENV), ...INHERITED_BACKEND_VARS, 'OPENAI_BASE_URL']) delete env[name];
+    for (const name of [
+      ...Object.values(API_BACKEND_ENV),
+      ...INHERITED_BACKEND_VARS,
+      'OPENAI_BASE_URL',
+      'OPENAI_MODEL',
+      'ANTHROPIC_BASE_URL',
+      'ANTHROPIC_MODEL',
+    ]) {
+      delete env[name];
+    }
     Object.assign(env, backend.env);
     if (backend.endpoint) {
       env.OPENAI_BASE_URL = backend.endpoint.baseUrl;
       env.OPENAI_API_KEY = backend.endpoint.apiKey || 'relay-endpoint';
+      env.OPENAI_MODEL = backend.model;
+    } else if (backend.backend === 'openai') {
+      env.OPENAI_MODEL = backend.model;
+    } else if (backend.backend === 'anthropic') {
+      env.ANTHROPIC_MODEL = backend.model;
+    } else if (backend.backend === 'xai') {
+      env.OPENAI_BASE_URL = 'https://api.x.ai/v1';
+      if (backend.env.XAI_API_KEY) env.OPENAI_API_KEY = backend.env.XAI_API_KEY;
+      env.OPENAI_MODEL = backend.model;
     }
     env.HOME = state;
     env.XDG_CONFIG_HOME = join(state, 'config');
@@ -197,6 +433,12 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
     mkdirSync(env.XDG_CONFIG_HOME, { recursive: true, mode: 0o700 });
     mkdirSync(env.XDG_DATA_HOME, { recursive: true, mode: 0o700 });
     mkdirSync(env.XDG_STATE_HOME, { recursive: true, mode: 0o700 });
+  } else if (sandboxed) {
+    const seeded = prepareCustomAcpOwnHome(env.HOME, state, tmpDir, harness.bin, harness.args, harness.probe.capabilities.agentName);
+    if (seeded) {
+      Object.assign(env, seeded.envPatch);
+      readOnlyPaths.push(...seeded.readOnly);
+    }
   }
   env.TMPDIR = tmpDir;
   env.TMP = tmpDir;
@@ -217,10 +459,11 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
       ...(o.addDirs?.length ? { extraCwds: [...o.addDirs] } : {}),
       writable: [state, tmpDir],
       privateRoots: privateRoots(root, undefined, openAgentRootsBefore(o.env), dirname(dirname(root))),
-      readOnly: [],
+      readOnly: readOnlyPaths,
       protectedPaths,
       ...(o.guard ? { guard: o.guard } : {}),
       allowedHosts: backend ? [...backend.hosts] : [],
+      quietlyDeniedHosts: customAcpQuietlyDeniedHosts(),
       ...(connectPorts.length ? { connectPorts } : {}),
       ...(o.attachmentsDir ? { attachmentsDir: o.attachmentsDir } : {}),
       ...(o.requestApproval ? { requestApproval: o.requestApproval } : {}),
@@ -401,25 +644,39 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
       stopIfStopped();
     }
 
+    // Apply permission config option when advertised (e.g. MiniMax Code's `permissionMode`).
+    const configOptions = stateResp.configOptions ?? [];
+    const permConfig = pickCustomAcpPermissionConfig(o.permission, configOptions);
+    if (permConfig && permConfig.value !== permConfig.currentValue) {
+      await conn
+        .request('session/set_config_option', { sessionId, configId: permConfig.configId, value: permConfig.value })
+        .catch((err: Error) => {
+          throw new AgentRunError(t().openRejectedMode(label, permConfig.value, err.message));
+        });
+      stopIfStopped();
+    }
+
     // Apply model if selected and supported.
     const chosenModel = backend ? backend.model : o.model?.trim() || harness.defaultModel?.trim();
-    const configOptions = stateResp.configOptions ?? [];
     if (chosenModel) {
-      const modelConfigOpt = configOptions.find((c) => c?.category === 'model') ?? configOptions.find((c) => c?.id === 'model');
-      if (stateResp.models?.availableModels?.length) {
-        if (chosenModel !== stateResp.models.currentModelId) {
-          await conn.request('session/set_model', { sessionId, modelId: chosenModel }).catch((err: Error) => {
+      const resolved = resolveCustomAcpModelId(chosenModel, stateResp);
+      if (resolved?.target === 'set_model') {
+        if (resolved.modelId !== stateResp.models?.currentModelId) {
+          await conn.request('session/set_model', { sessionId, modelId: resolved.modelId }).catch((err: Error) => {
             throw new AgentRunError(t().openRejectedModel(label, chosenModel, err.message));
           });
           stopIfStopped();
         }
-      } else if (modelConfigOpt?.id && modelConfigOpt.currentValue !== chosenModel) {
-        await conn
-          .request('session/set_config_option', { sessionId, configId: modelConfigOpt.id, value: chosenModel })
-          .catch((err: Error) => {
-            throw new AgentRunError(t().openRejectedModel(label, chosenModel, err.message));
-          });
-        stopIfStopped();
+      } else if (resolved?.target === 'config_option') {
+        const currentVal = configOptions.find((c) => c?.id === resolved.configId)?.currentValue;
+        if (currentVal !== resolved.value) {
+          await conn
+            .request('session/set_config_option', { sessionId, configId: resolved.configId, value: resolved.value })
+            .catch((err: Error) => {
+              throw new AgentRunError(t().openRejectedModel(label, chosenModel, err.message));
+            });
+          stopIfStopped();
+        }
       }
     }
 
@@ -453,7 +710,7 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
     }
     if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(label));
     ended = ending;
-    return { sessionId, ...acpUsage(result, updates.lastUsage) };
+    return { sessionId, ...acpUsage(result, updates.lastUsage, updates.lastMetaUsage) };
   } catch (err) {
     if (userAborted) throw new AgentRunError(t().stopped, true);
     if (err instanceof AgentRunError) throw err;

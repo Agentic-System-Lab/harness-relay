@@ -11,6 +11,7 @@ import {
   SERVER_LIMIT_SPECS,
   isOpenProvider,
   type BuiltinProvider,
+  type CustomAcpHarnessView,
   type Provider,
   type ScenarioKitId,
 } from '../shared/types';
@@ -124,7 +125,7 @@ export function keywordList(words: string): string[] {
 }
 
 /** Everything Settings' search can find, in page order (the order results with the same score keep). */
-export function settingsEntries(t: Messages): SettingsEntry[] {
+export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnessView[] = []): SettingsEntry[] {
   const s = t.settings;
   const k = s.search.keywords;
   const cat = s.categories;
@@ -198,6 +199,18 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
         shared: keywordList(PROVIDER_WORDS[p]),
       });
     }
+  }
+  for (const h of customAcp) {
+    const usesBackend = h.authMode === 'backend';
+    entries.push({
+      id: h.provider,
+      section: h.provider,
+      title: h.name,
+      description: usesBackend ? s.search.hints.openAgent : s.search.hints.member,
+      where: [cat.members],
+      keywords: [h.bin, h.id, ...(h.probe.capabilities.agentName ? [h.probe.capabilities.agentName] : []), 'acp'],
+      shared: words(usesBackend ? 'openAgent' : 'member'),
+    });
   }
   card('custom-acp', s.customAcp.title, s.customAcp.hint, 'customAcp');
   card('backends', s.backends.title, s.backends.hint, 'backends');

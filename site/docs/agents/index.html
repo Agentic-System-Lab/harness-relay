@@ -448,7 +448,7 @@
           <p>
             Need a member to sit out for a while without signing out, deleting API keys, uninstalling its CLI or removing a
             custom ACP harness? Open <b>Settings → Members</b> and click <b>Pause</b> beside it in <b>Available members</b>
-            or in its member card header (or in its row under <b>Custom ACP harnesses</b>).
+            or in its member card header.
           </p>
           <ul>
             <li>
@@ -782,9 +782,11 @@
               </li>
             </ul>
             <p>
-              Below full access, custom ACP harnesses always run inside Harness Relay’s OS sandbox (fail-closed) and
-              never receive host <code>fs/*</code> / <code>terminal/*</code> access or permanent
-              <code>allow_always</code> rules.
+              Once connected, each custom ACP member gets its own built-in-style member card in <b>Settings → Members</b>
+              (with status badge, Pause/Resume, default model &amp; effort picker, and collapsible executable &amp;
+              connection settings). Below full access, custom ACP harnesses always run inside Harness Relay’s OS sandbox
+              (fail-closed) and never receive host <code>fs/*</code> / <code>terminal/*</code> access, auto/bypass
+              permission modes, or permanent <code>allow_always</code> rules.
             </p>
           </section>
         </details>

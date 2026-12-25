@@ -130,3 +130,26 @@ def custom_acp_edit_execute_allowed(has_command: Bool, is_publish: Bool) -> Bool
       True{}
     case _ _:
       False{}
+
+# --- 7. Session permission config option safety -----------------------------
+
+# Mirrors `customAcpPermissionConfigSafe()` in src/shared/customAcp.ts:
+# When an ACP harness exposes a permission config option (e.g. `permissionMode` with
+# Ask / Auto / Full access), below Full access Harness Relay ONLY selects Ask/default
+# and NEVER selects Auto or Bypass/Full-access; in Full access it ONLY selects Bypass.
+type PermConfigKind is Data:
+  PermCfgAsk{}
+  PermCfgAuto{}
+  PermCfgBypass{}
+  PermCfgOther{}
+
+def custom_acp_permission_config_safe(perm: CustomPermission, cfg: PermConfigKind) -> Bool:
+  match perm cfg:
+    case PermFull{} PermCfgBypass{}:
+      True{}
+    case PermReadOnly{} PermCfgAsk{}:
+      True{}
+    case PermEdit{} PermCfgAsk{}:
+      True{}
+    case _ _:
+      False{}

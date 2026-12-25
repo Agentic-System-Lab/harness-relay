@@ -111,7 +111,7 @@ import {
 } from '../util';
 import { AccountPicker } from './AccountPicker';
 import { BackendsCard } from './BackendsSettings';
-import { CustomAcpSettings } from './CustomAcpSettings';
+import { CustomAcpMemberCard, CustomAcpSettings } from './CustomAcpSettings';
 import { LabsCard } from './LabsSettings';
 import { LimitsCard } from './LimitsSettings';
 import { LongTermMemorySection } from './LongTermMemory';
@@ -441,8 +441,8 @@ export function SettingsPage({
    * under the reader (a wrong executable path, a sign-out: its card says why); those ＋ Add a member listed go
    * again when it closes.
    */
-  const shownBefore = useRef(new Set<BuiltinProvider>());
-  const shown = (p: BuiltinProvider) => {
+  const shownBefore = useRef(new Set<Provider>());
+  const shown = (p: Provider) => {
     if (memberStaysInOverview({ ready: ready.has(p), paused: paused.has(p) }) || section === p) shownBefore.current.add(p);
     return addOpen || shownBefore.current.has(p);
   };
@@ -471,7 +471,7 @@ export function SettingsPage({
   }, []);
 
   // The settings that match the search, of those the page shows now.
-  const entries = useMemo(() => settingsEntries(t), [t]);
+  const entries = useMemo(() => settingsEntries(t, settings?.customAcp), [t, settings?.customAcp]);
   const envShown = Boolean(settings?.providers.some((p) => !isOpenProvider(p.provider) && p.environment));
   const hits = useMemo(
     () => searchSettings(entries, query).filter((entry) => entryShown(entry, { settings: loaded, env: envShown })),
@@ -638,9 +638,25 @@ export function SettingsPage({
                     onDefaults={() => refreshProviders()}
                   />
                 ))}
+                {(settings?.customAcp ?? []).map((h) => (
+                  <CustomAcpMemberCard
+                    key={h.id}
+                    hidden={!shown(h.provider)}
+                    harness={h}
+                    status={providers.find((x) => x.provider === h.provider)}
+                    catalog={catalog.find((x) => x.provider === h.provider)}
+                    pauseBusy={pauseBusy === h.provider}
+                    onTogglePause={(next) => togglePause(h.provider, next)}
+                    onChanged={() => {
+                      void api.getSettings().then(setSettings, () => undefined);
+                      void cliChanged();
+                    }}
+                    onDefaults={() => refreshProviders()}
+                  />
+                ))}
               </div>
-              {/* User-connected custom ACP harnesses: hidden while Available members is still loading. */}
-              <div hidden={providers.length === 0 || (!addOpen && section !== 'custom-acp' && !settings?.customAcp?.length)}>
+              {/* Connect a new custom ACP harness: alongside other unadded members when "+ Add a member" is open or linked directly. */}
+              <div hidden={providers.length === 0 || (!addOpen && section !== 'custom-acp')}>
                 <CustomAcpSettings
                   harnesses={settings?.customAcp ?? []}
                   onChanged={() => {
@@ -1029,7 +1045,7 @@ function MembersOverview({
                 className={`settings-member-item${isPaused ? ' paused' : ''}`}
                 style={{ ['--accent' as string]: providerColor(s.provider) }}
               >
-                <a href={settingsHref('custom-acp')} onClick={go('custom-acp')} className="settings-member-row settings-member-link">
+                <a href={settingsHref(s.provider)} onClick={go(s.provider)} className="settings-member-row settings-member-link">
                   {avatarsOn ? (
                     <MemberAvatar provider={s.provider} name={label} outfit="default" size="sm" forceShow />
                   ) : (
@@ -1119,7 +1135,7 @@ function MembersOverview({
               {notReadyCustom.map((s) => {
                 const label = s.customAcp?.name || providerLabel(s.provider);
                 const needsBackend = s.installed && s.customAcp?.authMode === 'backend' && !s.auth.loggedIn;
-                const target: SettingsSection = needsBackend ? 'backends' : 'custom-acp';
+                const target: SettingsSection = needsBackend ? 'backends' : s.provider;
                 const reason = !s.installed ? a.executable : needsBackend ? a.backend : a.unknown;
                 return (
                   <li key={s.provider} className="settings-member-row" style={{ ['--accent' as string]: providerColor(s.provider) }}>
@@ -1271,7 +1287,7 @@ function LeadCard({
 
   const customProviders = providers.filter((p) => isCustomAcpProvider(p.provider));
   const leadName = providerLabel(lead.provider, providers);
-  const leadSection = isBuiltinProvider(lead.provider) ? lead.provider : ('custom-acp' as const);
+  const leadSection: SettingsSection = lead.provider;
   return (
     <section className="card" id={sectionId('lead')} style={{ ['--accent' as string]: providerColor(lead.provider) }}>
       <SectionTitle section="lead">✦ {t.settings.lead}</SectionTitle>

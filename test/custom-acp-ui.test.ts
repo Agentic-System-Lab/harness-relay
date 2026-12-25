@@ -12,9 +12,9 @@ import {
 import { REPORT_EMAIL } from '../src/web/report';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
-import { categoryOf, routeFromHash, settingsHref } from '../src/web/route';
+import { categoryOf, routeFromHash, sectionId, settingsHref } from '../src/web/route';
 import { settingsEntries } from '../src/web/settingsSearch';
-import type { CustomAcpProbeReport } from '../src/shared/types';
+import type { CustomAcpHarnessView, CustomAcpProbeReport } from '../src/shared/types';
 
 function sampleReport(overrides: Partial<CustomAcpProbeReport> = {}): CustomAcpProbeReport {
   return {
@@ -188,16 +188,43 @@ describe('customAcp web helpers', () => {
     expect(longPayload.fullText).toContain(longDetail);
   });
 
-  it('routes custom ACP providers and settings anchors and exposes them in Settings search', () => {
-    expect(settingsHref('acp:my-agent')).toBe('#/settings/custom-acp');
+  it('routes custom ACP providers to individual member cards and indexes them in Settings search', () => {
+    expect(settingsHref('acp:my-agent')).toBe('#/settings/acp:my-agent');
+    expect(sectionId('acp:my-agent')).toBe('settings-acp-my-agent');
+    expect(routeFromHash('#/settings/acp:my-agent')).toEqual({ page: 'settings', section: 'acp:my-agent' });
+    expect(categoryOf('acp:my-agent')).toBe('members');
+    // Invalid / reserved custom ACP slugs fall back to Settings root cleanly.
+    expect(routeFromHash('#/settings/acp:claude')).toEqual({ page: 'settings' });
+    expect(routeFromHash('#/settings/acp:bad slug!')).toEqual({ page: 'settings' });
     expect(routeFromHash('#/settings/custom-acp')).toEqual({ page: 'settings', section: 'custom-acp' });
 
-    const enMatch = settingsEntries(en).find((e) => e.id === 'custom-acp');
-    const zhMatch = settingsEntries(zhTW).find((e) => e.id === 'custom-acp');
-    expect(enMatch).toBeDefined();
-    expect(enMatch!.section).toBe('custom-acp');
-    expect(categoryOf(enMatch!.section)).toBe('members');
-    expect(zhMatch).toBeDefined();
-    expect(zhMatch!.section).toBe('custom-acp');
+    const sampleHarness: CustomAcpHarnessView = {
+      id: 'qwen-code',
+      provider: 'acp:qwen-code',
+      name: 'Qwen Code',
+      bin: 'qwen',
+      args: ['--acp'],
+      authMode: 'backend',
+      probe: sampleReport({ verdict: 'pass', checks: [] }),
+      warningsAcknowledged: false,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const enEntries = settingsEntries(en, [sampleHarness]);
+    const zhEntries = settingsEntries(zhTW, [sampleHarness]);
+    const enCustomCard = enEntries.find((e) => e.id === 'custom-acp');
+    const zhCustomCard = zhEntries.find((e) => e.id === 'custom-acp');
+    expect(enCustomCard?.section).toBe('custom-acp');
+    expect(categoryOf(enCustomCard!.section)).toBe('members');
+    expect(zhCustomCard?.section).toBe('custom-acp');
+
+    const enMember = enEntries.find((e) => e.id === 'acp:qwen-code');
+    const zhMember = zhEntries.find((e) => e.id === 'acp:qwen-code');
+    expect(enMember?.section).toBe('acp:qwen-code');
+    expect(enMember?.title).toBe('Qwen Code');
+    expect(categoryOf(enMember!.section)).toBe('members');
+    expect(zhMember?.section).toBe('acp:qwen-code');
+    expect(zhMember?.title).toBe('Qwen Code');
   });
 });

@@ -277,7 +277,7 @@ Harness Relay 會把啟動它的環境（shell 裡 export 的變數、codespace 
 2. 按 **執行自動檢查**。Harness Relay 會自動執行離線、不消耗 token 的握手檢查（`initialize`、`session/new`、關閉 stdin 退出）以及在 macOS/Linux 上的唯讀 OS 沙箱測試：
    - **阻擋新增（不符合必要 ACP 條件）：** 若找不到或無法直接啟動執行檔、stdin/stdout 上沒有使用純淨的 JSON-RPC 2.0、`initialize` 或 `session/new` 失敗，或在 Harness Relay 拒絕主機端 `fs/*`／`terminal/*` 回呼後崩潰，將不允許新增。畫面會列出每項失敗原因、具體修改建議，並提供 **一鍵寄信通知我們**（附 Gmail 與複製內容選項，不含金鑰或本機檔案）。
    - **警告但仍可新增（符合 ACP，但與安全或設計規範不同）：** 若通過必要 ACP 條件，但有與 Harness Relay 安全或設計不同的地方（無法在 OS 沙箱啟動、未宣告權限模式、使用自有環境憑證、曾嘗試呼叫主機 `fs/*`／`terminal/*`、未支援工作階段延續／選模型／HTTP MCP／圖片輸入，或關閉 stdin 後未正常結束），畫面會逐項列出差異並說明原因；確認了解後仍可新增並加入團隊使用。
-3. 在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕），且只會收到 `allow_once`／`reject_once` 權限回覆，絕不套用永久規則。
+3. 接上後，每位自訂 ACP 成員在 **設定 → 成員** 都有與內建成員一致的獨立成員卡片（`#/settings/acp:<slug>`），可直接在卡片上暫停／恢復、設定 **預設模型與思考程度**，以及展開 **執行檔與 ACP 連線** 進行編輯、重新檢查或移除。在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕），且只會收到 `allow_once`／`reject_once` 權限回覆與安全的詢問權限模式，絕不套用永久規則。
 
 ### 暫停與恢復成員
 

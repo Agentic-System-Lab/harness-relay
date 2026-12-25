@@ -919,9 +919,9 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | Scenario | CLI | What is checked |
 | --- | --- | --- |
 | Blocks an incompatible CLI with reasons, fix suggestions, no Add button, and a one-click email report | custom ACP | A CLI that pollutes stdout with non-JSON banners fails `jsonrpc-stdio`, shows its reason and fix suggestion, omits the Add button, and one-click email / Gmail / Copy actions include the structured diagnostic report. |
-| Warns on design/safety deviations, requires acknowledgement, adds the harness, and chats with it | custom ACP | A minimal ACP CLI triggers design/safety warnings, keeps **Add anyway** disabled until acknowledged, saves into the connected list with expandable warnings, and streams a real chat reply as an `acp:<slug>` member. |
-| Edits and removes a connected custom ACP harness with confirmation dialog | custom ACP | Renaming a saved harness without changing its command saves cleanly; removing asks via the confirmation dialog and clears the list. |
-| Responsive layout has zero horizontal overflow across 320px, 390px, 768px, and 1280px viewports | custom ACP | Verifies zero horizontal overflow across 1280px, 768px, 390px and 320px, ≥ 44px touch targets on narrow viewports, plus dark theme and Traditional Chinese localization. |
+| Warns on design/safety deviations, requires acknowledgement, adds the harness, and chats with it | custom ACP | A minimal ACP CLI triggers design/safety warnings, keeps **Add anyway** disabled until acknowledged, renders as an individual built-in-style `.provider-card` (`#settings-acp-<slug>`) with swatch, version, default model/effort picker, Pause/Resume, and Available members deep link (`#/settings/acp:<slug>`), and streams a real chat reply as an `acp:<slug>` member. |
+| Edits and removes a connected custom ACP harness with confirmation dialog | custom ACP | Opens the **Executable & ACP connection** disclosure inside the member's `.provider-card`, renames without changing the command, saves cleanly, and removes via the confirmation dialog. |
+| Responsive layout has zero horizontal overflow across 320px, 390px, 768px, and 1280px viewports | custom ACP | Verifies zero horizontal overflow and ≥ 44px touch targets across 1280px, 768px, 390px and 320px for both the compatibility probe form and connected built-in-style custom ACP member cards, plus dark theme and Traditional Chinese localization. |
 
 ## Local Ollama
 

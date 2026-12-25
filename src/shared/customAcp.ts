@@ -130,6 +130,42 @@ export function customAcpPermissionOptionSafe(kind: string): boolean {
   return kind === 'allow_once' || kind === 'reject_once';
 }
 
+/**
+ * Classifies an ACP session permission config option value (e.g. MiniMax Code's `permissionMode`:
+ * `default` / `auto` / `bypassPermissions`) into a coarse security kind for Bend verification.
+ */
+export type CustomAcpPermConfigKind = 'ask' | 'auto' | 'bypass' | 'other';
+
+export function classifyCustomAcpPermConfig(value: string, label?: string): CustomAcpPermConfigKind {
+  const combined = `${value} ${label ?? ''}`;
+  if (/\b(bypass|bypass[-_ ]?permissions|yolo|full|full[-_ ]?access|always[-_ ]?allow|auto[-_ ]?approve|dangerously)\b/i.test(combined)) {
+    return 'bypass';
+  }
+  if (/\b(ask|default|prompt|confirm|manual)\b/i.test(combined)) return 'ask';
+  if (/\b(auto|auto[-_ ]?edit|smart)\b/i.test(combined)) return 'auto';
+  return 'other';
+}
+
+/**
+ * Whether an ACP permission config option value is safe to select under Harness Relay's permission.
+ * Below Full access (`read-only` / `edit`), ONLY explicit ask/default modes are safe so the CLI asks
+ * Harness Relay over `session/request_permission` instead of silently bypassing or auto-approving.
+ * Mirrors `custom_acp_permission_config_safe` in `bend/custom_acp.bend`.
+ */
+export function customAcpPermissionConfigSafe(permission: Permission, value: string, label?: string): boolean {
+  const kind = classifyCustomAcpPermConfig(value, label);
+  if (permission === 'full') return kind === 'bypass';
+  return kind === 'ask';
+}
+
+/** Synthetic model id injected during offline `backend`-mode ACP probes (never a real model). */
+export const CUSTOM_ACP_PROBE_MODEL = 'relay-probe-model';
+
+/** True when an advertised model entry came solely from Harness Relay's synthetic backend probe placeholder. */
+export function isSyntheticProbeModel(id: string, label?: string): boolean {
+  return id.includes(CUSTOM_ACP_PROBE_MODEL) || Boolean(label && label.includes(CUSTOM_ACP_PROBE_MODEL));
+}
+
 /** Canonical fingerprint binding a server-verified probe to the exact executable, args, and auth mode. */
 export function customAcpFingerprint(bin: string, args: readonly string[], authMode: CustomAcpAuthMode): string {
   return JSON.stringify([bin.trim(), args.map((a) => a), authMode]);

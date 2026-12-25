@@ -1,9 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/server/app';
-import { customAcpRunner, answerCustomAcpPermission, pickCustomAcpMode } from '../src/server/agents/customAcp';
+import {
+  answerCustomAcpPermission,
+  customAcpRunner,
+  pickCustomAcpMode,
+  pickCustomAcpPermissionConfig,
+  prepareCustomAcpOwnHome,
+  resolveCustomAcpModelId,
+} from '../src/server/agents/customAcp';
 import { privateRoots } from '../src/server/agents/open';
 import { planSchema, revisionSchema } from '../src/server/planner';
 import { OPEN_AGENT_HOME_ENV } from '../src/server/settings';
@@ -1090,6 +1097,302 @@ rl.on('close', () => process.exit(0));
       expect(parsed.key).toBe('ep-secret-123');
       expect(parsed.leakedAnthropic).toBeNull();
       expect(parsed.xdgSet).toBe(true);
+    });
+
+    it('supports Qwen-style runtime env/model IDs, _meta.usage fallback, and strips synthetic probe models in backend mode', async () => {
+      const qwenLikeScript = writeFakeAcpScript(
+        root,
+        'qwen-like',
+        `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'qwen-code', version: '0.31.1' },
+        agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true }, promptCapabilities: { image: true } },
+      },
+    });
+  } else if (req.method === 'session/new') {
+    if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_MODEL) {
+      send({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'Authentication required' } });
+      return;
+    }
+    const m = process.env.OPENAI_MODEL;
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        sessionId: 'qwen-sess-1',
+        modes: {
+          currentModeId: 'auto',
+          availableModes: [
+            { id: 'plan', name: 'Plan' },
+            { id: 'auto-edit', name: 'Auto Edit' },
+            { id: 'default', name: 'Default' },
+            { id: 'yolo', name: 'YOLO' },
+          ],
+        },
+        models: {
+          currentModelId: '$runtime|openai|' + m + '(openai)',
+          availableModels: [{ modelId: '$runtime|openai|' + m + '(openai)', name: m, _meta: { baseModelId: m } }],
+        },
+      },
+    });
+  } else if (req.method === 'session/set_mode') {
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/set_model') {
+    // Would fail if Harness Relay tried to pass raw 'llama3' instead of recognizing the active runtime model id!
+    send({ jsonrpc: '2.0', id: req.id, error: { code: -32602, message: 'Model not found: ' + req.params.modelId } });
+  } else if (req.method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: req.params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Qwen reply for ' + process.env.OPENAI_MODEL } },
+      },
+    });
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: req.params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: '' },
+          _meta: { usage: { inputTokens: 21, outputTokens: 9, totalTokens: 30 } },
+        },
+      },
+    });
+    send({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+  }
+});
+rl.on('close', () => process.exit(0));
+`,
+      );
+
+      // 1. Automated backend-mode probe passes without real API keys and strips the synthetic placeholder model.
+      const report = await probeCustomAcpHarness(
+        { bin: process.execPath, args: [qwenLikeScript], authMode: 'backend' },
+        {
+          ...mockSandboxPassDeps(),
+          sandboxCommand: async (bin, args, env) =>
+            ({
+              bin,
+              args,
+              env,
+              failure: () => undefined,
+              dispose: async () => undefined,
+            }) as unknown as RelaySandboxCommand,
+        },
+      );
+      expect(report.verdict).toBe('pass');
+      expect(report.capabilities.sandboxOk).toBe(true);
+      expect(report.capabilities.models).toEqual([]);
+      expect(report.capabilities.defaultModel).toBeUndefined();
+
+      // 2. pickCustomAcpMode prefers 'default' over 'auto-edit' in edit mode.
+      expect(
+        pickCustomAcpMode('edit', [
+          { id: 'plan', name: 'Plan' },
+          { id: 'auto-edit', name: 'Auto Edit' },
+          { id: 'default', name: 'Default' },
+          { id: 'yolo', name: 'YOLO' },
+        ]),
+      ).toBe('default');
+
+      // 3. resolveCustomAcpModelId matches Qwen runtime IDs via _meta.baseModelId and MiniMax IDs via suffix.
+      expect(
+        resolveCustomAcpModelId('llama3', {
+          models: {
+            currentModelId: '$runtime|openai|llama3(openai)',
+            availableModels: [{ modelId: '$runtime|openai|llama3(openai)', name: 'llama3', _meta: { baseModelId: 'llama3' } } as any],
+          },
+        }),
+      ).toEqual({ target: 'set_model', modelId: '$runtime|openai|llama3(openai)' });
+      expect(
+        resolveCustomAcpModelId('test-model', {
+          models: {
+            currentModelId: 'minimax/MiniMax-M4',
+            availableModels: [{ modelId: 'custom_provider:mock/test-model', name: 'test-model' }],
+          },
+        }),
+      ).toEqual({ target: 'set_model', modelId: 'custom_provider:mock/test-model' });
+
+      // 4. Runtime turn injects OPENAI_MODEL, skips redundant set_model, and reads _meta.usage fallback.
+      const harness = makeHarness(qwenLikeScript, { authMode: 'backend', defaultModel: 'local/llama3' });
+      const runner = customAcpRunner(harness, { platform: 'darwin', runTmpDir: join(root, 'run-tmp') });
+      const events: AgentEvent[] = [];
+      const res = await runner.run({
+        bin: harness.bin,
+        prompt: 'Hi Qwen',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'full',
+        model: 'local/llama3',
+        backends: {
+          apis: {},
+          endpoints: [{ id: 'local', name: 'Local', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: 'k', models: ['llama3'] }],
+        },
+        env: { ...process.env },
+        signal: new AbortController().signal,
+        onEvent: (e) => events.push(e),
+      });
+      expect(
+        events
+          .filter((e) => e.type === 'text')
+          .map((e) => e.text)
+          .join(''),
+      ).toBe('Qwen reply for llama3');
+      expect(res.inputTokens).toBe(21);
+      expect(res.outputTokens).toBe(9);
+    });
+
+    it('applies MiniMax-style permissionMode configOption safely and seeds own-mode sandbox homes without following symlinks', async () => {
+      const mcodeLikeScript = writeFakeAcpScript(
+        root,
+        'mcode-like',
+        `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let permMode = 'auto';
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1, agentInfo: { name: 'minimax-code', version: '0.9.2' }, agentCapabilities: {} } });
+  } else if (req.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        sessionId: 'mvs-1',
+        modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] },
+        configOptions: [
+          {
+            id: 'permissionMode',
+            category: '_permission',
+            currentValue: permMode,
+            options: [
+              { value: 'default', name: 'Ask' },
+              { value: 'auto', name: 'Auto' },
+              { value: 'bypassPermissions', name: 'Full access' },
+            ],
+          },
+        ],
+      },
+    });
+  } else if (req.method === 'session/set_mode') {
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/set_config_option') {
+    if (req.params.configId === 'permissionMode') permMode = req.params.value;
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: req.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'permMode:' + permMode } } },
+    });
+    send({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+  }
+});
+rl.on('close', () => process.exit(0));
+`,
+      );
+
+      // 1. In read-only/edit, permissionMode is forced from 'auto' to 'default' (Ask); in full, to 'bypassPermissions'.
+      expect(
+        pickCustomAcpPermissionConfig('edit', [
+          {
+            id: 'permissionMode',
+            category: '_permission',
+            currentValue: 'auto',
+            options: [
+              { value: 'auto', name: 'Auto' },
+              { value: 'default', name: 'Ask' },
+            ],
+          },
+        ])?.value,
+      ).toBe('default');
+
+      const harness = makeHarness(mcodeLikeScript, { authMode: 'own' });
+      const runner = customAcpRunner(harness, {
+        platform: 'darwin',
+        runTmpDir: join(root, 'run-tmp'),
+        sandboxAvailable: async () => ({ ok: true }),
+        makeRunDirs: makeMockRunDirs,
+        sandboxCommand: mockSandboxCommand,
+      });
+
+      const roEvents: AgentEvent[] = [];
+      await runner.run({
+        bin: harness.bin,
+        prompt: 'Check perm',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'read-only',
+        env: { ...process.env },
+        signal: new AbortController().signal,
+        onEvent: (e) => roEvents.push(e),
+      });
+      expect(
+        roEvents
+          .filter((e) => e.type === 'text')
+          .map((e) => e.text)
+          .join(''),
+      ).toBe('permMode:default');
+
+      const fullEvents: AgentEvent[] = [];
+      await runner.run({
+        bin: harness.bin,
+        prompt: 'Check perm full',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'full',
+        env: { ...process.env },
+        signal: new AbortController().signal,
+        onEvent: (e) => fullEvents.push(e),
+      });
+      expect(
+        fullEvents
+          .filter((e) => e.type === 'text')
+          .map((e) => e.text)
+          .join(''),
+      ).toBe('permMode:bypassPermissions');
+
+      // 2. prepareCustomAcpOwnHome seeds .minimax (respecting --profile) and .qwen (marking settings.json read-only) while skipping symlinks.
+      const fakeHome = mkdtempSync(join(root, 'own-home-'));
+      const stateDir = mkdtempSync(join(root, 'own-state-'));
+      const tmpDir = mkdtempSync(join(root, 'own-tmp-'));
+      const secretOutside = join(root, 'outside-secret.txt');
+      writeFileSync(secretOutside, 'TOP_SECRET');
+      mkdirSync(join(fakeHome, '.minimax-work', 'auth'), { recursive: true });
+      writeFileSync(join(fakeHome, '.minimax-work', 'config.yaml'), 'defaultModel: minimax/MiniMax-M4\n');
+      writeFileSync(join(fakeHome, '.minimax-work', 'auth', 'token.json'), '{"ok":true}');
+      if (process.platform !== 'win32') {
+        symlinkSync(secretOutside, join(fakeHome, '.minimax-work', 'auth', 'evil-link.json'));
+      }
+      const seededMini = prepareCustomAcpOwnHome(fakeHome, stateDir, tmpDir, 'mcode', ['acp', '--profile', 'work'], 'minimax-code');
+      expect(seededMini?.envPatch.HOME).toBe(stateDir);
+      expect(seededMini?.envPatch.MINIMAX_DATA_DIR).toBe(join(stateDir, '.minimax-work'));
+      expect(readFileSync(join(stateDir, '.minimax-work', 'config.yaml'), 'utf8')).toContain('MiniMax-M4');
+      expect(readFileSync(join(stateDir, '.minimax-work', 'auth', 'token.json'), 'utf8')).toBe('{"ok":true}');
+      expect(existsSync(join(stateDir, '.minimax-work', 'auth', 'evil-link.json'))).toBe(false);
+
+      mkdirSync(join(fakeHome, '.qwen'), { recursive: true });
+      writeFileSync(join(fakeHome, '.qwen', 'settings.json'), '{"model":{"name":"qwen"}}');
+      const seededQwen = prepareCustomAcpOwnHome(fakeHome, stateDir, tmpDir, 'qwen', ['--acp'], 'qwen-code');
+      expect(seededQwen?.readOnly).toEqual([join(stateDir, '.qwen', 'settings.json')]);
+      expect(lstatSync(join(stateDir, '.qwen', 'settings.json')).isFile()).toBe(true);
     });
   });
 });

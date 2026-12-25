@@ -16820,8 +16820,22 @@ mark.side-follow-up-mark:focus-visible {
   flex: none;
 }
 .custom-acp-saved-warnings {
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
+  border-top: 0;
+  padding-top: 0;
+}
+.custom-acp-conn-details summary {
+  overflow-wrap: anywhere;
+}
+.custom-acp-conn-details .custom-acp-form {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.custom-acp-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 .custom-acp-form {
   display: flex;
@@ -16998,10 +17012,12 @@ mark.side-follow-up-mark:focus-visible {
 }
 @media (max-width: 600px), (pointer: coarse) {
   .custom-acp-card button,
+  .custom-acp-member-card .custom-acp-form button,
   .custom-acp-ack {
     min-height: 44px;
   }
-  .custom-acp-card .icon-button {
+  .custom-acp-card .icon-button,
+  .custom-acp-member-card .icon-button {
     min-width: 44px;
     min-height: 44px;
   }
