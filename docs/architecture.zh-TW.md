@@ -1369,16 +1369,16 @@ sequenceDiagram
 
 ## 語音輸出
 
-可選的文字轉語音與口語簡報（`src/shared/speechScript.ts`、`src/server/tts.ts`、`src/web/ttsPlayer.ts`、`src/web/components/TtsPlaybackStrip.tsx`、`src/web/components/TtsSettings.tsx`），於 **設定 → 進階 → 語音輸出** 進行設定。
+可選的文字轉語音與口語簡報（`src/shared/speechScript.ts`、`src/server/tts.ts`、`src/server/ttsWorker.ts`、`src/web/ttsPlayer.ts`、`src/web/components/TtsPlaybackStrip.tsx`、`src/web/components/TtsSettings.tsx`），於 **設定 → 進階 → 語音輸出** 進行設定。
 
 - **口語腳本與重點閱讀三層過濾（`src/shared/speechScript.ts`）**：絕不把原始 Markdown、程式碼符號或機密直接送給語音合成。`extractMessageSpeech()` 依 `speechDepth` 分級（`focus` 先念行動卡片、重點與摘要；`full` 念完整正文並附上簡短工具步驟摘要，仍絕不朗讀思考過程、工具原始輸出、密鑰卡片與原始程式碼／HTML／Mermaid 區塊），並在回覆開頭先以 `formatSpeakerIntro()` 說明由哪位成員扮演及角色名稱。`markdownToSpoken()` 以線性時間將程式碼區塊、表格、LaTeX 公式、網址與長檔案路徑改寫為自然的繁中／英文口語摘要，合成前再以 `scrubSecretsForSpeech()` 過濾疑似機密。
 - **三種語音合成引擎**：
   1. **系統語音（`mode: 'browser'`，預設）**：使用瀏覽器內建 Web Speech API（`window.speechSynthesis`），零下載、附 Chrome 長句保活與依成員固定的聲線／音高區分（`distinctVoices`）。
   2. **雲端模型（`mode: 'cloud'`）**：沿用 **設定 → 成員 → 模型連線** 的 OpenAI 相容供應商（`POST /api/tts/speak` → 上游 `/audio/speech`）。API key 僅留在伺服器端，透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫，疑似含機密文字一律回 `400` 拒絕，音訊以 `Cache-Control: no-store` 回傳，並依成員自動分配不同聲線（`alloy`、`ash`、`ballad`、`coral`、`echo`、`fable`、`nova`、`onyx`、`sage`、`shimmer`、`verse`）。
-  3. **本機神經語音（`mode: 'local'`）**：按需下載固定版本的 `sherpa-onnx-offline-tts` v2.0.3（跨平台預編譯 CPU 共享版支援 macOS arm64/x64、Linux x64/arm64 與 Windows x64/arm64，亦支援以 `localBin` 指定自編執行檔）與 Kokoro v1.1 中英雙語模型（103 種聲線，搭配 `--kokoro-data-dir`、`--kokoro-lexicon` 與 `--tts-rule-fsts`；`kokoro-int8-v1.1` 147 MB 或 `kokoro-v1.1` 365 MB），下載時核對固定大小與 SHA-256，支援背景安裝／取消／移除並尊重 `RELAY_VOICE_PROVIDED`，並於切至本機模式、切換模型、安裝完成或啟動時自動背景預熱模型（`POST /api/tts/prepare`，10 分鐘內不重複預熱），每次合成產生的暫存 `relay-tts-*` WAV 檔於回傳後立即刪除。
+  3. **本機神經語音（`mode: 'local'`）**：按需下載固定版本的 `sherpa-onnx` v2.0.3（跨平台預編譯 CPU 共享版支援 macOS arm64/x64、Linux x64/arm64 與 Windows x64/arm64，亦支援以 `localBin` 指定自編執行檔）與 Kokoro v1.1 中英雙語模型（103 種聲線，搭配 `--kokoro-lexicon` 與 `--tts-rule-fsts`；推薦完整精度 `kokoro-v1.1` 365 MB，在現代 CPU 與 Apple Silicon 上更快更穩，另提供精簡量化版 `kokoro-int8-v1.1` 147 MB），下載時核對固定大小與 SHA-256，支援背景安裝／取消／移除並尊重 `RELAY_VOICE_PROVIDED`。合成前先以 `normalizeForKokoro()` 正規化繁中括號與 `%` 等符號，並以漸進式分段（`ttsChunkLimits()`）縮短首字延遲。使用固定版本引擎時，由透過 `process.ts` 啟動、僅走 stdin/stdout 管道而不開 TCP 埠的常駐 C API 工作行程（`src/server/ttsWorker.ts` 透過 Python `ctypes` 呼叫 `libsherpa-onnx-c-api`）將模型與詞典常駐記憶體、依序排隊合成，閒置 10 分鐘自動釋放，且於 Harness Relay 重啟或異常中止時隨 stdin EOF／`killAll()` 立即退出不留孤兒行程；環境不支援或初始化失敗時自動無縫退回 `sherpa-onnx-offline-tts` CLI。背景預熱（`POST /api/tts/prepare`，10 分鐘內不重複）會預先暖熱常駐工作行程，逾時一律回傳明確的 HTTP 503 逾時訊息（不誤報 OOV 警告），每次產生的暫存 `relay-tts-*` WAV 檔於回傳後立即刪除。
 - **口語簡報（`POST /api/conversations/:id/briefing`）**：本輪重點卡片提供 **聽重點**（規則式本輪重點）與 **語音簡報**（已設定模型連線時由 `llmComplete()` 產生 30–60 秒口語播報並依輪次快取；未設定或改選規則摘要時自動退回規則式重點）。
 - **問首席成員與跨畫面接續播放**：`LeadAskDialog`（快速問首席成員）、`ProjectAskPanel`、`SideFollowUpPanel`、`MessageItem` 與 `ReviewCard` 均提供單鍵朗讀／停止；`LeadAskDialog` 內嵌 `TtsPlaybackStrip` 讓使用者在對話框內即可暫停／調整倍速／停止（開啟期間自動隱藏頂端重複朗讀列），關閉對話框後聲音會由頂端全域朗讀列無縫接續。開始語音輸入（`recorder.ts`）或會議錄音（`meetingManager.ts`）時會透過多來源 `setCaptureActive(true, source)` 自動暫停進行中的朗讀。
-- **形式化驗證（`bend/voice_output.bend`）**：於 `LAWS.bend` 與 `PROOF.bend` 證明 23 條不變量定律，涵蓋三層分段過濾（絕不朗讀思考過程、原始工具輸出或密鑰卡片）、雲端語音的主機／機密／金鑰閘門、本機安裝生命週期閘門（`RELAY_VOICE_PROVIDED`、checksum 與大小）、本機模型預熱閘門、自動朗讀閘門、錄音互斥與口語簡報退回規則。
+- **形式化驗證（`bend/voice_output.bend`）**：於 `LAWS.bend` 與 `PROOF.bend` 證明 27 條不變量定律，涵蓋三層分段過濾（絕不朗讀思考過程、原始工具輸出或密鑰卡片）、雲端語音的主機／機密／金鑰閘門、本機安裝生命週期閘門（`RELAY_VOICE_PROVIDED`、checksum 與大小）、本機模型預熱閘門、常駐 C API 工作行程 ABI／退回路由（`tts_local_exec_route`）、逾時與失敗分類（`tts_local_failure_kind`）、自動朗讀閘門、錄音互斥與口語簡報退回規則。
 
 ## 會議筆記
 

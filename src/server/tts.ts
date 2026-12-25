@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, statfsSync } from 'node:fs';
+import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statfsSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
@@ -11,11 +11,14 @@ import {
   buildOralBriefingContext,
   containsLikelySecret,
   detectTextLang,
+  normalizeForKokoro,
   scrubSecretsForSpeech,
   ttsBriefingRoute,
   ttsCloudMaySend,
   ttsInstallGate,
   ttsInstallMayPublish,
+  ttsLocalExecRoute,
+  ttsLocalFailureKind,
   ttsWarmupShouldRun,
 } from '../shared/speechScript';
 import { SHERPA_RELEASE_TAG } from '../shared/toolVersions';
@@ -53,6 +56,14 @@ import { runProcess, tail, type SpawnOptions, type SpawnResult } from './process
 import { relayTmpDir, RUN_TMP_PREFIXES, voiceFolder } from './protect';
 import { isLocalHost, localAddresses, relayPorts } from './relaySandbox';
 import type { SettingsStore } from './settings';
+import {
+  findPythonForTtsWorker,
+  LocalTtsWorker,
+  LocalWorkerError,
+  sherpaCApiLibPath,
+  WORKER_IDLE_MS,
+  type LocalTtsWorkerInit,
+} from './ttsWorker';
 import { expandPath } from './validate';
 
 /*
@@ -162,14 +173,6 @@ const MAX_CACHE_BYTES = 16 * 1024 * 1024;
 const MAX_BRIEFING_CACHE = 24;
 const LOG_MAX = 32_000;
 
-function dirExists(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 export interface TtsAudioResult {
   audio: Buffer;
   contentType: string;
@@ -200,6 +203,12 @@ export interface TtsHost {
   net: McpNet;
   send: typeof pinnedSend;
   askBriefing: (target: LlmTarget, req: LlmRequest, signal?: AbortSignal) => Promise<{ text: string }>;
+  /** Override Python 3 lookup for the resident C API worker (`null` disables worker, `undefined` auto-detects). */
+  pythonBin?: string | null;
+  /** Override resident worker idle timeout in milliseconds (primarily for tests). */
+  workerIdleMs?: number;
+  /** Override per-chunk synthesis timeout in milliseconds (primarily for tests). */
+  speakTimeoutMs?: number;
 }
 
 function defaultHost(): TtsHost {
@@ -336,12 +345,93 @@ export class TtsService {
   private warmupMs?: number;
   private warmupState: TtsWarmupState = 'idle';
   private warmupError?: string;
+  private readonly worker: LocalTtsWorker;
+  private readonly brokenWorkers = new Set<string>();
+  private localQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly settings: SettingsStore,
     host?: Partial<TtsHost>,
   ) {
     this.host = { ...defaultHost(), ...host };
+    this.worker = new LocalTtsWorker(this.host.run, this.host.workerIdleMs ?? WORKER_IDLE_MS);
+  }
+
+  /**
+   * Serializes local ONNX synthesis and warmup calls so concurrent chunks never fight over CPU cores.
+   * Aborted waiters reject immediately without blocking behind an active synthesis or starving later callers.
+   */
+  private enqueueLocal<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
+    if (signal?.aborted) return Promise.reject(new HttpError(503, t().ttsCancelled));
+    const prev = this.localQueue;
+    let release!: () => void;
+    this.localQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return new Promise<T>((resolve, reject) => {
+      let abortedEarly = false;
+      const onAbort = () => {
+        abortedEarly = true;
+        reject(new HttpError(503, t().ttsCancelled));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      void prev.then(async () => {
+        signal?.removeEventListener('abort', onAbort);
+        if (abortedEarly || signal?.aborted) {
+          release();
+          if (!abortedEarly) reject(new HttpError(503, t().ttsCancelled));
+          return;
+        }
+        try {
+          resolve(await fn());
+        } catch (err) {
+          reject(err);
+        } finally {
+          release();
+        }
+      });
+    });
+  }
+
+  private localWorkerInit(
+    engine: TtsLocalEngineInfo,
+    modelId: TtsLocalModelId,
+    dir: string,
+  ): { init?: LocalTtsWorkerInit; brokenKey: string } {
+    const binPath = engine.path ?? '';
+    const brokenKey = `${binPath}\0${modelId}`;
+    const libPath = binPath ? sherpaCApiLibPath(binPath, this.host.platform) : undefined;
+    const pythonBin =
+      this.host.pythonBin === null ? undefined : (this.host.pythonBin ?? findPythonForTtsWorker(this.host.env, this.host.platform));
+    const route = ttsLocalExecRoute({
+      relayEngine: engine.source === 'relay',
+      hasLib: Boolean(libPath),
+      hasPython: Boolean(pythonBin),
+      workerHealthy: !this.brokenWorkers.has(brokenKey),
+    });
+    if (route !== 'worker' || !binPath || !libPath || !pythonBin) {
+      return { brokenKey };
+    }
+    const spec = TTS_LOCAL_MODEL_SPECS[modelId];
+    const lexicons = ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((f) => join(dir, f)).filter((p) => fileExists(p));
+    const ruleFsts = ['date-zh.fst', 'number-zh.fst', 'phone-zh.fst'].map((f) => join(dir, f)).filter((p) => fileExists(p));
+    return {
+      brokenKey,
+      init: {
+        pythonBin,
+        libPath,
+        libDir: join(dirname(binPath), '..', 'lib'),
+        binDir: dirname(binPath),
+        cwd: dir,
+        env: this.localEngineEnv(binPath),
+        model: join(dir, spec.modelFile),
+        voices: join(dir, 'voices.bin'),
+        tokens: join(dir, 'tokens.txt'),
+        lexicon: lexicons.join(','),
+        ruleFsts: ruleFsts.join(','),
+        threads: Math.max(1, Math.min(6, availableParallelism())),
+      },
+    };
   }
 
   private get engineDir(): string {
@@ -496,12 +586,13 @@ export class TtsService {
     this.warmupMs = undefined;
     this.warmupState = 'idle';
     this.warmupError = undefined;
+    this.worker.stop();
   }
 
   /**
-   * Warms up the local `sherpa-onnx-offline-tts` binary and Kokoro ONNX model in the background by
-   * synthesizing a 1-token clip into a temporary file (loads shared libraries, voices, lexicons, and
-   * ONNX weights into OS cache so the first real utterance plays quickly).
+   * Warms up the local Kokoro engine in the background. When the resident C API worker is available,
+   * this keeps the ONNX session, voices, and lexicons hot in memory (zero reload overhead on real
+   * utterances); otherwise it runs a 1-token CLI clip to prime the OS page cache.
    */
   prepare(opts: { force?: boolean } = {}): TtsStatus {
     const s = this.settings.tts;
@@ -532,24 +623,16 @@ export class TtsService {
     const binPath = engine.path;
     const started = Date.now();
 
-    this.warming = (async () => {
+    this.warming = this.enqueueLocal(abort.signal, async () => {
       const tmpRoot = relayTmpDir();
       mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
       const tmpDir = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.tts));
       const outFile = join(tmpDir, 'warmup.wav');
       try {
         const dir = this.modelDir(modelId);
-        const args = this.localTtsArgs(modelId, dir, 0, 1, outFile, 'ok');
-        const r = await this.host.run({
-          bin: binPath,
-          args,
-          env: this.localEngineEnv(binPath),
-          cwd: dir,
-          signal: abort.signal,
-          timeoutMs: WARMUP_TIMEOUT_MS,
-        });
+        const ok = await this.synthesizeLocalToFile(engine, binPath, modelId, dir, 0, 1, outFile, 'ok', WARMUP_TIMEOUT_MS, abort.signal);
         if (abort.signal.aborted || this.warmAbort !== abort) return;
-        if (r.code === 0 && fileExists(outFile)) {
+        if (ok.ok) {
           this.warmedAt = Date.now();
           this.warmedModel = modelId;
           this.warmupMs = Math.max(1, Date.now() - started);
@@ -557,7 +640,7 @@ export class TtsService {
           this.warmupError = undefined;
         } else {
           this.warmupState = 'failed';
-          this.warmupError = tail(r.stderr || r.stdout, 240) || `exit ${r.code}`;
+          this.warmupError = ok.detail.slice(0, 240);
         }
       } catch (err) {
         if (!abort.signal.aborted && this.warmAbort === abort) {
@@ -572,7 +655,7 @@ export class TtsService {
           if (abort.signal.aborted && this.warmupState === 'warming') this.warmupState = 'idle';
         }
       }
-    })();
+    }).catch(() => undefined);
 
     return this.status();
   }
@@ -599,7 +682,7 @@ export class TtsService {
           id,
           size: TTS_LOCAL_MODEL_SPECS[id].size,
           downloaded: this.hasModel(id),
-          recommended: id === 'kokoro-int8-v1.1',
+          recommended: id === 'kokoro-v1.1',
           url: TTS_LOCAL_MODEL_SPECS[id].repoUrl,
         })),
         model: s.localModel,
@@ -639,10 +722,14 @@ export class TtsService {
         this.warming = undefined;
         if (this.warmupState === 'warming') this.warmupState = 'idle';
       }
+      this.worker.stop();
     } else {
       const switchedToLocal = before.mode !== 'local';
       const changedLocalTarget = before.localModel !== after.localModel || before.localBin !== after.localBin;
-      if (changedLocalTarget) this.resetWarmup();
+      if (changedLocalTarget) {
+        this.brokenWorkers.clear();
+        this.resetWarmup();
+      }
       if (switchedToLocal || changedLocalTarget) {
         return this.prepare({ force: changedLocalTarget });
       }
@@ -798,8 +885,6 @@ export class TtsService {
 
   private localTtsArgs(modelId: TtsLocalModelId, dir: string, sid: number, rate: number, outFile: string, text: string): string[] {
     const spec = TTS_LOCAL_MODEL_SPECS[modelId];
-    const dataDir = join(dir, 'espeak-ng-data');
-    const dictDir = join(dir, 'dict');
     const lexicons = ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((f) => join(dir, f)).filter((p) => fileExists(p));
     const ruleFsts = ['date-zh.fst', 'number-zh.fst', 'phone-zh.fst'].map((f) => join(dir, f)).filter((p) => fileExists(p));
     // sherpa-onnx Kokoro length_scale is inverse speed (larger = slower, smaller = faster).
@@ -810,8 +895,6 @@ export class TtsService {
       `--kokoro-model=${join(dir, spec.modelFile)}`,
       `--kokoro-voices=${join(dir, 'voices.bin')}`,
       `--kokoro-tokens=${join(dir, 'tokens.txt')}`,
-      ...(dirExists(dataDir) ? [`--kokoro-data-dir=${dataDir}`] : []),
-      ...(dirExists(dictDir) ? [`--kokoro-dict-dir=${dictDir}`] : []),
       ...(lexicons.length > 0 ? [`--kokoro-lexicon=${lexicons.join(',')}`] : []),
       ...(ruleFsts.length > 0 ? [`--tts-rule-fsts=${ruleFsts.join(',')}`] : []),
       `--kokoro-length-scale=${lengthScale}`,
@@ -821,6 +904,69 @@ export class TtsService {
       '--',
       safeText,
     ];
+  }
+
+  /**
+   * Synthesizes `text` into `outFile` using the resident C API worker when eligible, falling back
+   * transparently to the `sherpa-onnx-offline-tts` CLI if the worker is unavailable or fails startup.
+   */
+  private async synthesizeLocalToFile(
+    engine: TtsLocalEngineInfo,
+    binPath: string,
+    modelId: TtsLocalModelId,
+    dir: string,
+    sid: number,
+    rate: number,
+    outFile: string,
+    text: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ ok: true } | { ok: false; kind: 'cancelled' | 'timeout' | 'failed'; detail: string }> {
+    const { init, brokenKey } = this.localWorkerInit(engine, modelId, dir);
+    if (init) {
+      try {
+        await this.worker.speak(init, { text, sid, speed: rate, outFile }, { timeoutMs, signal });
+        if (fileExists(outFile)) return { ok: true };
+        return { ok: false, kind: 'failed', detail: 'worker produced no wav output' };
+      } catch (err) {
+        if (err instanceof LocalWorkerError) {
+          if (err.code === 'aborted') return { ok: false, kind: 'cancelled', detail: t().ttsCancelled };
+          if (err.code === 'timeout') return { ok: false, kind: 'timeout', detail: t().ttsTimedOut };
+          if (err.code === 'init-failed' || err.code === 'crashed') {
+            // Fall back to CLI for this engine/model rather than failing user playback.
+            this.brokenWorkers.add(brokenKey);
+            this.worker.stop();
+          } else {
+            return { ok: false, kind: 'failed', detail: err.message };
+          }
+        } else {
+          this.brokenWorkers.add(brokenKey);
+          this.worker.stop();
+        }
+      }
+    }
+
+    const args = this.localTtsArgs(modelId, dir, sid, rate, outFile, text);
+    const env = this.localEngineEnv(binPath);
+    const r = await this.host.run({
+      bin: binPath,
+      args,
+      env,
+      cwd: dir,
+      signal,
+      timeoutMs,
+    });
+    const outcome = ttsLocalFailureKind({
+      aborted: r.aborted,
+      timedOut: r.timedOut,
+      exitOk: r.code === 0,
+      hasOutput: fileExists(outFile),
+    });
+    if (outcome === 'ok') return { ok: true };
+    if (outcome === 'cancelled') return { ok: false, kind: 'cancelled', detail: t().ttsCancelled };
+    if (outcome === 'timeout') return { ok: false, kind: 'timeout', detail: t().ttsTimedOut };
+    const detail = tail(r.stderr || r.stdout, 400) || `exit ${r.code}`;
+    return { ok: false, kind: 'failed', detail };
   }
 
   private async speakLocal(
@@ -837,46 +983,55 @@ export class TtsService {
       throw new HttpError(503, t().ttsNotReady);
     }
     const effectiveLang = detectTextLang(text, lang);
+    const normalized = normalizeForKokoro(text, effectiveLang) || text;
     const sid = assignKokoroSpeakerId(speakerKey, roster, effectiveLang, this.settings.tts.distinctVoices);
-    const keyHash = this.cacheKey(['local', modelId, String(sid), rate.toFixed(2), text]);
+    const keyHash = this.cacheKey(['local', modelId, String(sid), rate.toFixed(2), normalized]);
     const hit = this.getCached(keyHash);
     if (hit) return { ...hit, cached: true };
 
+    const binPath = engine.path;
     const dir = this.modelDir(modelId);
-    const tmpRoot = relayTmpDir();
-    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
-    const tmpDir = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.tts));
-    const outFile = join(tmpDir, 'out.wav');
-    try {
-      const args = this.localTtsArgs(modelId, dir, sid, rate, outFile, text);
-      const env = this.localEngineEnv(engine.path);
-      const r = await this.host.run({
-        bin: engine.path,
-        args,
-        env,
-        cwd: dir,
-        signal,
-        timeoutMs: SPEAK_TIMEOUT_MS,
-      });
-      if (r.aborted) throw new HttpError(503, t().ttsCancelled);
-      if (r.code !== 0 || !fileExists(outFile)) {
-        const detail = tail(r.stderr || r.stdout, 400) || `exit ${r.code}`;
-        throw new HttpError(503, t().ttsSpeakFailed(detail));
+    return this.enqueueLocal(signal, async () => {
+      const hitAfterWait = this.getCached(keyHash);
+      if (hitAfterWait) return { ...hitAfterWait, cached: true };
+
+      const tmpRoot = relayTmpDir();
+      mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+      const tmpDir = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.tts));
+      const outFile = join(tmpDir, 'out.wav');
+      try {
+        const res = await this.synthesizeLocalToFile(
+          engine,
+          binPath,
+          modelId,
+          dir,
+          sid,
+          rate,
+          outFile,
+          normalized,
+          this.host.speakTimeoutMs ?? SPEAK_TIMEOUT_MS,
+          signal,
+        );
+        if (!res.ok) {
+          if (res.kind === 'cancelled') throw new HttpError(503, t().ttsCancelled);
+          if (res.kind === 'timeout') throw new HttpError(503, t().ttsTimedOut);
+          throw new HttpError(503, t().ttsSpeakFailed(res.detail));
+        }
+        const audio = readFileSync(outFile);
+        if (audio.length === 0) throw new HttpError(503, t().ttsSpeakFailed('empty wav output'));
+        this.warmedAt = Date.now();
+        this.warmedModel = modelId;
+        if (this.warmupState !== 'warming') {
+          this.warmupState = 'ready';
+          this.warmupError = undefined;
+        }
+        const entry: CacheEntry = { audio, contentType: 'audio/wav' };
+        this.putCached(keyHash, entry);
+        return { ...entry, cached: false };
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true });
       }
-      const audio = readFileSync(outFile);
-      if (audio.length === 0) throw new HttpError(503, t().ttsSpeakFailed('empty wav output'));
-      this.warmedAt = Date.now();
-      this.warmedModel = modelId;
-      if (this.warmupState !== 'warming') {
-        this.warmupState = 'ready';
-        this.warmupError = undefined;
-      }
-      const entry: CacheEntry = { audio, contentType: 'audio/wav' };
-      this.putCached(keyHash, entry);
-      return { ...entry, cached: false };
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
+    });
   }
 
   private localEngineEnv(binPath: string): NodeJS.ProcessEnv {
@@ -1011,6 +1166,8 @@ export class TtsService {
     if (this.host.provided) throw new HttpError(409, t().ttsProvided);
     if (this.job?.state === 'running' && this.job.model === id) throw new HttpError(409, t().ttsModelBusy);
     if (this.warmModel === id || this.warmedModel === id) this.resetWarmup();
+    if (this.settings.tts.localModel === id) this.worker.stop();
+    this.brokenWorkers.clear();
     rmSync(this.modelDir(id), { recursive: true, force: true });
     rmSync(`${this.modelDir(id)}.tmp`, { recursive: true, force: true });
     return this.status();
@@ -1019,6 +1176,7 @@ export class TtsService {
   uninstall(): TtsStatus {
     if (this.host.provided) throw new HttpError(409, t().ttsProvided);
     if (this.job?.state === 'running') throw new HttpError(409, t().ttsBusy);
+    this.brokenWorkers.clear();
     this.resetWarmup();
     rmSync(this.host.dir, { recursive: true, force: true });
     this.job = undefined;
@@ -1028,6 +1186,7 @@ export class TtsService {
   shutdown(): void {
     if (this.job?.state === 'running') this.job.abort.abort();
     this.warmAbort?.abort();
+    this.worker.stop();
   }
 
   private async runInstallJob(job: TtsInstallJob, build: TtsSherpaBuild | undefined): Promise<void> {
@@ -1039,6 +1198,7 @@ export class TtsService {
         else if (step === 'model') await this.installModel(job);
         else await this.checkInstalled(job);
       }
+      this.brokenWorkers.clear();
       if (this.settings.tts.localModel !== job.model) this.settings.setTts({ localModel: job.model });
       job.finish('success');
       if (this.settings.tts.mode === 'local') this.prepare({ force: true });

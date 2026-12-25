@@ -3413,11 +3413,14 @@ export const en: Messages = {
     localUnsupported: 'No prebuilt sherpa-onnx TTS package is available for this platform. Use System voice or Cloud model instead.',
     localModels: 'Local voice models',
     localModelInfo: {
+      'kokoro-v1.1': [
+        'Kokoro v1.1 (full precision)',
+        'Bilingual Chinese & English with multiple voices; faster on modern CPUs and Apple Silicon with highest fidelity (recommended)',
+      ],
       'kokoro-int8-v1.1': [
         'Kokoro v1.1 (quantized)',
-        'Bilingual Chinese & English with multiple voices; smaller download and fast on CPU (recommended)',
+        'Bilingual Chinese & English with smaller download size; may be slower on ARM64 CPUs',
       ],
-      'kokoro-v1.1': ['Kokoro v1.1 (full precision)', 'Bilingual Chinese & English with multiple voices; higher fidelity, larger download'],
     },
     localInstall: 'Download and install',
     localInstallSize: (size) => `Download and install (${size})`,

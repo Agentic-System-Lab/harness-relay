@@ -39,6 +39,8 @@ import {
   ttsCloudMaySend,
   ttsInstallGate,
   ttsInstallMayPublish,
+  ttsLocalExecRoute,
+  ttsLocalFailureKind,
   ttsMayAutoPlay,
   ttsPlaybackOnCapture,
   ttsSegmentSpoken,
@@ -9443,6 +9445,40 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 );
               }
             }
+          }
+        }
+      }
+    }
+
+    // 7. Local C API resident worker route gate: tts_local_exec_route
+    const execRouteTagMap: Record<string, ReturnType<typeof ttsLocalExecRoute>> = {
+      LocalWorker: 'worker',
+      LocalCli: 'cli',
+    };
+    for (const relayEngine of bools) {
+      for (const hasLib of bools) {
+        for (const hasPython of bools) {
+          for (const workerHealthy of bools) {
+            const bendRoute = vo.tts_local_exec_route!(relayEngine, hasLib, hasPython, workerHealthy) as { $: string };
+            expect(ttsLocalExecRoute({ relayEngine, hasLib, hasPython, workerHealthy })).toBe(execRouteTagMap[bendRoute.$]);
+          }
+        }
+      }
+    }
+
+    // 8. Local synthesis outcome classification: tts_local_failure_kind
+    const failureTagMap: Record<string, ReturnType<typeof ttsLocalFailureKind>> = {
+      LocalOk: 'ok',
+      LocalCancelled: 'cancelled',
+      LocalTimeout: 'timeout',
+      LocalFailed: 'failed',
+    };
+    for (const aborted of bools) {
+      for (const timedOut of bools) {
+        for (const exitOk of bools) {
+          for (const hasOutput of bools) {
+            const bendFailure = vo.tts_local_failure_kind!(aborted, timedOut, exitOk, hasOutput) as { $: string };
+            expect(ttsLocalFailureKind({ aborted, timedOut, exitOk, hasOutput })).toBe(failureTagMap[bendFailure.$]);
           }
         }
       }

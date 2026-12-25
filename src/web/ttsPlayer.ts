@@ -5,6 +5,7 @@ import {
   formatSpeakerIntro,
   markdownToSpoken,
   splitIntoSpeechChunks,
+  ttsChunkLimits,
   ttsMayAutoPlay,
   ttsPlaybackOnCapture,
   type SpeakableMessage,
@@ -247,6 +248,11 @@ export class TtsPlayer {
     return this.currentItem?.sourceId === sourceId && (this.state === 'playing' || this.state === 'loading' || this.state === 'paused');
   }
 
+  private chunkForCurrentMode(text: string, lang: Lang): string[] {
+    const { maxChars, firstMaxChars } = ttsChunkLimits(this.prefs.mode, text, lang);
+    return splitIntoSpeechChunks(text, maxChars, firstMaxChars);
+  }
+
   /** Plays a single chat message (clicking again while active stops it unless `forceRestart` is set). */
   playMessage(
     msg: SpeakableMessage,
@@ -277,7 +283,7 @@ export class TtsPlayer {
     const hasIntro = msg.author.kind === 'agent' || Boolean(msg.review);
     const items: TtsQueueItem[] = utterances
       .map((u, idx) => {
-        const chunks = splitIntoSpeechChunks(u.text);
+        const chunks = this.chunkForCurrentMode(u.text, opts.lang);
         return {
           id: `${u.id}:${Date.now()}`,
           sourceId: msg.id,
@@ -327,7 +333,7 @@ export class TtsPlayer {
     const shouldAnnounce = opts.announceSpeaker ?? (!opts.alreadySpokenProse && kind === 'answer');
     const intro = shouldAnnounce ? formatSpeakerIntro({ speakerName: opts.speakerName, provider: opts.provider, lang: opts.lang }) : '';
     const spoken = intro ? `${intro}\n${baseSpoken}` : baseSpoken;
-    const chunks = splitIntoSpeechChunks(spoken);
+    const chunks = this.chunkForCurrentMode(spoken, opts.lang);
     if (chunks.length === 0) return;
     const item: TtsQueueItem = {
       id: `${opts.sourceId}:${Date.now()}`,
@@ -388,7 +394,7 @@ export class TtsPlayer {
         provider: u.provider,
         kind: u.kind,
         text: u.text,
-        chunks: splitIntoSpeechChunks(u.text),
+        chunks: this.chunkForCurrentMode(u.text, opts.lang),
         lang: opts.lang,
         roster: opts.roster ?? [],
         sourceMessage: msg,
@@ -426,7 +432,7 @@ export class TtsPlayer {
     if (!allowed) return false;
     const intro = formatSpeakerIntro({ speakerName: opts.speakerName, provider: opts.provider, lang: opts.lang });
     const spoken = intro ? `${intro}\n${baseSpoken}` : baseSpoken;
-    const chunks = splitIntoSpeechChunks(spoken);
+    const chunks = this.chunkForCurrentMode(spoken, opts.lang);
     if (chunks.length === 0) return false;
     const item: TtsQueueItem = {
       id: `${opts.sourceId}:${Date.now()}`,

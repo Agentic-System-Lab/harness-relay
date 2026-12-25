@@ -9294,4 +9294,28 @@ def Laws.tts_warmup_skips_when_fresh_or_busy(warming, fresh):
     case True{} True{}:
       {==}
 
+def Laws.tts_worker_requires_relay_engine(has_lib, has_python, healthy):
+  {==}
+
+def Laws.tts_worker_falls_back_when_unhealthy_or_missing(a, b):
+  match a b:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.tts_timeout_never_generic_failure(exit_ok, has_output):
+  {==}
+
+def Laws.tts_ok_requires_exit_and_output(x):
+  match x:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
 

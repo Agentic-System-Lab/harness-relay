@@ -12,11 +12,15 @@ import {
   scrubSecretsForSpeech,
   formatSpeakerIntro,
   KOKORO_EN_SPEAKER_IDS,
+  normalizeForKokoro,
   splitIntoSpeechChunks,
   ttsBriefingRoute,
+  ttsChunkLimits,
   ttsCloudMaySend,
   ttsInstallGate,
   ttsInstallMayPublish,
+  ttsLocalExecRoute,
+  ttsLocalFailureKind,
   ttsMayAutoPlay,
   ttsPlaybackOnCapture,
   ttsSegmentSpoken,
@@ -104,6 +108,52 @@ describe('speechScript — chunking, language detection, and speaker mapping', (
       expect(c.length).toBeLessThanOrEqual(45);
     }
     expect(chunks.join('')).toContain('最後一句。');
+  });
+
+  it('supports progressive chunk sizing and language-aware limits for local vs browser modes', () => {
+    const zhLong =
+      '第一句是簡短開場白。第二句說明今天進度與測試結果，第三句補充風險評估與下一步計畫，第四句整理團隊待決事項與發佈時間表。第五句結尾。';
+    const localLimits = ttsChunkLimits('local', zhLong, 'zh-TW');
+    expect(localLimits).toEqual({ maxChars: 120, firstMaxChars: 65 });
+    const chunks = splitIntoSpeechChunks(zhLong, localLimits.maxChars, localLimits.firstMaxChars);
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    expect(chunks[0]!.length).toBeLessThanOrEqual(65);
+    for (let i = 1; i < chunks.length; i++) {
+      expect(chunks[i]!.length).toBeLessThanOrEqual(120);
+    }
+    expect(ttsChunkLimits('browser', zhLong, 'zh-TW')).toEqual({ maxChars: 240, firstMaxChars: 240 });
+    expect(ttsChunkLimits('local', 'This is an English paragraph for local synthesis.', 'en')).toEqual({
+      maxChars: 220,
+      firstMaxChars: 120,
+    });
+  });
+
+  it('normalizes Traditional Chinese brackets, percentages, ranges, and OOV symbols for Kokoro', () => {
+    const zh = normalizeForKokoro('測試「語音合成」進度 50%（約 10～20 秒），由 @claude & @codex 完成—很穩。', 'zh-TW');
+    expect(zh).not.toContain('「');
+    expect(zh).not.toContain('」');
+    expect(zh).not.toContain('%');
+    expect(zh).not.toContain('（');
+    expect(zh).not.toContain('@');
+    expect(zh).toContain('“語音合成”');
+    expect(zh).toContain('百分之50');
+    expect(zh).toContain('10到20');
+    expect(zh).toContain('claude和codex');
+
+    const en = normalizeForKokoro('Progress is 99.5% (10~20s) by @alice & @bob — done!', 'en');
+    expect(en).not.toContain('%');
+    expect(en).not.toContain('@');
+    expect(en).toContain('99.5 percent');
+    expect(en).toContain('10 to 20');
+    expect(en).toContain('alice and bob');
+
+    // Edge cases: empty string, all-OOV symbols, standalone `%`, spaced `/`, and email addresses.
+    expect(normalizeForKokoro('', 'zh-TW')).toBe('');
+    expect(normalizeForKokoro('### +++ ===', 'en')).toBe('');
+    expect(normalizeForKokoro('成長率 % 測試', 'zh-TW')).toContain('百分比');
+    expect(normalizeForKokoro('growth % test', 'en')).toContain('percent');
+    expect(normalizeForKokoro('alpha / beta', 'en')).toBe('alpha beta');
+    expect(normalizeForKokoro('Contact user@example.com or @claude', 'en')).toBe('Contact user@example.com or claude');
   });
 
   it('detects Chinese vs English text', () => {
@@ -269,6 +319,13 @@ describe('speechScript — message layering & oral briefing context', () => {
     expect(
       ttsWarmupShouldRun({ mode: 'browser', localReady: true, installing: false, alreadyWarming: false, warmFresh: false, force: true }),
     ).toBe(false);
+    expect(ttsLocalExecRoute({ relayEngine: true, hasLib: true, hasPython: true, workerHealthy: true })).toBe('worker');
+    expect(ttsLocalExecRoute({ relayEngine: false, hasLib: true, hasPython: true, workerHealthy: true })).toBe('cli');
+    expect(ttsLocalExecRoute({ relayEngine: true, hasLib: true, hasPython: true, workerHealthy: false })).toBe('cli');
+    expect(ttsLocalFailureKind({ aborted: false, timedOut: true, exitOk: false, hasOutput: false })).toBe('timeout');
+    expect(ttsLocalFailureKind({ aborted: true, timedOut: true, exitOk: false, hasOutput: false })).toBe('cancelled');
+    expect(ttsLocalFailureKind({ aborted: false, timedOut: false, exitOk: true, hasOutput: true })).toBe('ok');
+    expect(ttsLocalFailureKind({ aborted: false, timedOut: false, exitOk: true, hasOutput: false })).toBe('failed');
   });
 
   it('formats speaker and role introductions cleanly in zh-TW and en and uses valid Kokoro v1.1 English speaker IDs', () => {

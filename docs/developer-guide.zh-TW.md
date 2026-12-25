@@ -234,7 +234,8 @@ src/
     presets.ts             內建團隊範本（兩種語言）
     validate.ts            agent、設定、排程與模型來源的輸入驗證
     voice.ts               語音輸入：安裝 whisper.cpp 引擎與模型（固定版本、檢查 SHA-256）、引擎程序、語音轉文字
-    tts.ts                 語音輸出（TtsService）：設定持久化、透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫雲端 OpenAI 相容 `/audio/speech`、可選本機 `sherpa-onnx-offline-tts` + Kokoro v1.1（固定版本、SHA-256 驗證、暫存 WAV 即時清除）、有界 LRU 音訊快取，以及以 `llmComplete()` 產生並可退回規則摘要的第三階段口語簡報
+    tts.ts                 語音輸出（TtsService）：設定持久化、透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫雲端 OpenAI 相容 `/audio/speech`、可選本機 `sherpa-onnx` + Kokoro v1.1（固定版本、SHA-256 驗證、序列化常駐 C API 工作行程並可自動退回 CLI、OOV 符號正規化、明確逾時處理、暫存 WAV 即時清除）、有界 LRU 音訊快取，以及以 `llmComplete()` 產生並可退回規則摘要的第三階段口語簡報
+    ttsWorker.ts           常駐 stdin/stdout JSON-lines 本機語音工作行程，透過 Python `ctypes` 呼叫固定版 `sherpa-onnx` v2.0.3 的 `libsherpa-onnx-c-api`（由 `process.ts` 管理、不開 TCP 埠、閒置 10 分鐘退出、伺服器重啟或 stdin EOF 時乾淨結束不留殘留）
     meetings.ts            會議筆記（MeetingService）：伺服器上一次只錄一場，分頁不見時暫停，每個音訊串流依序交給 VoiceService 轉錄，存進 SQLite、經 SSE 送出；綁定所屬對話的 meeting_transcript 工具
     diarization.ts         會議筆記可選的本機多人語者區分（sherpa-onnx，模型固定版本並檢查 checksum，需要時才下載），一場會議各段之間的說話者只在記憶體裡對應
     cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（僅對需要的配方以 `--allow-scripts` 明確允許其安裝腳本，其餘一律停用腳本，並清除繼承的 `npm_config_*` 腳本與 prefix 覆寫；Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
@@ -306,7 +307,7 @@ src/
     voice.ts               語音輸入的純邏輯：WAV 編碼、靜音判斷、把辨識結果插入游標處、安裝進度
     recorder.ts            在瀏覽器錄音，解碼成 16 kHz 單聲道
     useVoice.ts            語音輸入狀態的 hook（安裝時輪詢）
-    ttsPlayer.ts           語音輸出單例播放控制器（`useSyncExternalStore`）：Web Speech API（`speechSynthesis` 含保活）、雲端／本機 `/api/tts/speak` 預抓串流、換人提示音、Media Session API、自動朗讀佇列與錄音互斥
+    ttsPlayer.ts           語音輸出單例播放控制器（`useSyncExternalStore`）：Web Speech API（`speechSynthesis` 含保活）、雲端／本機 `/api/tts/speak` 預抓串流、換成員提示音、Media Session API、自動朗讀佇列與錄音互斥
     useTts.ts              語音輸出狀態與播放 hook（`useTtsSnapshot`、`useTtsStatus`）
     tts.css                全域與對話框朗讀列、朗讀中回覆標示、本輪重點聽取列與語音輸出設定卡片的樣式
     clis.ts                從卡片安裝 CLI：卡片要顯示什麼（安裝、為何不能、安裝中、Harness Relay 裝的與移除）、安裝前檢查的狀態、已結束的安裝

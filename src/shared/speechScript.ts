@@ -108,6 +108,36 @@ export function ttsWarmupShouldRun(o: {
   return o.force || (!o.alreadyWarming && !o.warmFresh);
 }
 
+export type TtsLocalExecRoute = 'worker' | 'cli';
+
+/**
+ * Mirrors `tts_local_exec_route` in `bend/voice_output.bend`.
+ * Uses the resident C API worker only when running Harness Relay's pinned sherpa-onnx shared build
+ * (ABI-matched), its C API shared library and Python runtime exist, and the worker has not been
+ * marked unhealthy for the current engine/model; otherwise falls back cleanly to the CLI binary.
+ */
+export function ttsLocalExecRoute(o: {
+  relayEngine: boolean;
+  hasLib: boolean;
+  hasPython: boolean;
+  workerHealthy: boolean;
+}): TtsLocalExecRoute {
+  return o.relayEngine && o.hasLib && o.hasPython && o.workerHealthy ? 'worker' : 'cli';
+}
+
+export type TtsLocalFailureKind = 'ok' | 'cancelled' | 'timeout' | 'failed';
+
+/**
+ * Mirrors `tts_local_failure_kind` in `bend/voice_output.bend`.
+ * Ensures synthesis timeouts are never misreported as generic stderr output (such as benign OOV warnings).
+ */
+export function ttsLocalFailureKind(o: { aborted: boolean; timedOut: boolean; exitOk: boolean; hasOutput: boolean }): TtsLocalFailureKind {
+  if (o.aborted) return 'cancelled';
+  if (o.timedOut) return 'timeout';
+  if (o.exitOk && o.hasOutput) return 'ok';
+  return 'failed';
+}
+
 // --- 2. Secret detection & scrubbing -----------------------------------------
 
 /** Linear-time scanner for PEM private keys (including truncated/unclosed blocks without an END line). */
@@ -723,58 +753,200 @@ export function markdownToSpoken(markdown: string, lang: Lang): string {
     .join('\n');
 }
 
-// --- 4. Sentence chunker for low-latency streaming playback ------------------
+// --- 4. Sentence chunker & Kokoro text normalizer ----------------------------
 
-/** Splits prose into natural chunks up to `maxChars` so chunk 1 plays immediately while chunk 2 prefetches. */
-export function splitIntoSpeechChunks(text: string, maxChars = 240): string[] {
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+/** Linear-time scanner expanding `<num>%` and standalone `%` without regex backtracking on long digit runs. */
+function expandPercentagesForKokoro(text: string, isZh: boolean): string {
+  if (!text.includes('%')) return text;
+  let out = '';
+  let copied = 0;
+  let idx = text.indexOf('%');
+  while (idx >= 0) {
+    let start = idx;
+    let sawDot = false;
+    while (start > copied) {
+      const code = text.charCodeAt(start - 1);
+      if (isAsciiDigit(code)) {
+        start--;
+      } else if (code === 46 && !sawDot && start - 1 > copied && isAsciiDigit(text.charCodeAt(start - 2))) {
+        sawDot = true;
+        start--;
+      } else {
+        break;
+      }
+    }
+    if (start < idx) {
+      const num = text.slice(start, idx);
+      out += text.slice(copied, start) + (isZh ? `百分之${num}` : `${num} percent`);
+    } else {
+      out += text.slice(copied, idx) + (isZh ? '百分比' : 'percent');
+    }
+    copied = idx + 1;
+    idx = text.indexOf('%', copied);
+  }
+  return out + text.slice(copied);
+}
+
+/** Linear-time scanner expanding `<num>～<num>` / `<num>~<num>` ranges without regex backtracking. */
+function expandTildeRangesForKokoro(text: string, isZh: boolean): string {
+  if (!text.includes('～') && !text.includes('~')) return text;
+  const sep = isZh ? '到' : ' to ';
+  let out = '';
+  let copied = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== '～' && ch !== '~') continue;
+    let leftEnd = i;
+    if (leftEnd > copied && (text[leftEnd - 1] === ' ' || text[leftEnd - 1] === '\t')) leftEnd--;
+    let leftStart = leftEnd;
+    let leftDot = false;
+    while (leftStart > copied) {
+      const code = text.charCodeAt(leftStart - 1);
+      if (isAsciiDigit(code)) leftStart--;
+      else if (code === 46 && !leftDot && leftStart - 1 > copied && isAsciiDigit(text.charCodeAt(leftStart - 2))) {
+        leftDot = true;
+        leftStart--;
+      } else break;
+    }
+    let rightStart = i + 1;
+    if (rightStart < text.length && (text[rightStart] === ' ' || text[rightStart] === '\t')) rightStart++;
+    let rightEnd = rightStart;
+    let rightDot = false;
+    while (rightEnd < text.length) {
+      const code = text.charCodeAt(rightEnd);
+      if (isAsciiDigit(code)) rightEnd++;
+      else if (code === 46 && !rightDot && rightEnd + 1 < text.length && isAsciiDigit(text.charCodeAt(rightEnd + 1))) {
+        rightDot = true;
+        rightEnd++;
+      } else break;
+    }
+    if (leftStart < leftEnd && rightStart < rightEnd) {
+      out += text.slice(copied, leftStart) + text.slice(leftStart, leftEnd) + sep + text.slice(rightStart, rightEnd);
+      copied = rightEnd;
+      i = rightEnd - 1;
+    }
+  }
+  return out + text.slice(copied);
+}
+
+/**
+ * Normalizes punctuation and symbols that Kokoro v1.1's lexicon/tokens do not include
+ * (`「」『』《》【】（）—–·～~%@&#+=`) into speakable equivalents in strictly linear O(N) time,
+ * preventing OOV stderr noise and letting percentages/ranges be read aloud naturally.
+ */
+export function normalizeForKokoro(text: string, lang: Lang): string {
+  const isZh = lang === 'zh-TW';
+  let s = expandPercentagesForKokoro(text, isZh);
+  s = expandTildeRangesForKokoro(s, isZh);
+  // Collapse horizontal whitespace first in O(N) so multi-character space-padded operators stay O(N).
+  s = s.replace(/[ \t]+/g, ' ');
+  // Map Traditional Chinese brackets/quotes to ASCII/Western quotes present in Kokoro tokens.txt.
+  s = s.replace(/[「『《【]/g, '“');
+  s = s.replace(/[」』》】]/g, '”');
+  s = s.replace(/（/g, '(');
+  s = s.replace(/）/g, ')');
+  // Map dashes/tildes/middle dots and standalone symbols that trigger OOV warnings.
+  s = s.replace(/[—–～~]/g, isZh ? '，' : ', ');
+  s = s.replace(/(^|[\s(“(])@([A-Za-z0-9_.-]+)/g, '$1$2');
+  s = s.replace(/ ?& ?/g, isZh ? '和' : ' and ');
+  s = s.replace(/[·#+=]/g, ' ');
+  s = s.replaceAll(' / ', ' ');
+  return s
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * Computes universal progressive chunk character budgets by engine mode and text script.
+ * Server-backed modes (`local` / `cloud`) start with a shorter first chunk so audio begins quickly
+ * while the next chunk prefetches, and keep CJK chunks bounded (~15s first, ~28s subsequent) because
+ * each CJK character carries ~2.5x more spoken duration than a Latin character.
+ */
+export function ttsChunkLimits(mode: TtsEngineMode, text: string, lang: Lang): { maxChars: number; firstMaxChars: number } {
+  if (mode === 'browser') return { maxChars: 240, firstMaxChars: 240 };
+  const effective = detectTextLang(text, lang);
+  if (effective === 'zh-TW') return { maxChars: 120, firstMaxChars: 65 };
+  return { maxChars: 220, firstMaxChars: 120 };
+}
+
+function splitLongSegment(segment: string, cap: number): string[] {
+  const out: string[] = [];
+  const clauses = segment.split(/(?<=[，、,])\s*/);
+  let cur = '';
+  for (const c of clauses) {
+    if (!c) continue;
+    if (cur && cur.length + c.length + 1 > cap) {
+      out.push(cur.trim());
+      cur = c;
+    } else {
+      cur = cur ? `${cur} ${c}` : c;
+    }
+    while (cur.length > cap) {
+      out.push(cur.slice(0, cap).trim());
+      cur = cur.slice(cap).trim();
+    }
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/**
+ * Splits prose into natural chunks up to `maxChars` (with an optional tighter `firstMaxChars` budget
+ * for chunk 0 so speech begins immediately while chunk 1 prefetches).
+ */
+export function splitIntoSpeechChunks(text: string, maxChars = 120, firstMaxChars = maxChars): string[] {
   const limit = Math.max(40, Math.min(maxChars, TTS_MAX_CHARS));
+  const firstLimit = Math.max(40, Math.min(firstMaxChars, limit));
   const clean = text.trim();
   if (!clean) return [];
   const paragraphs = clean
     .split(/\n+/)
     .map((p) => p.trim())
     .filter(Boolean);
-  const sentences: string[] = [];
+  const rawSentences: string[] = [];
   for (const para of paragraphs) {
     // Split after CJK sentence-end punctuation or Latin sentence-end + whitespace.
     const parts = para.split(/(?<=[。！？；])|(?<=[.!?;])\s+/);
     for (const part of parts) {
       const s = part.trim();
-      if (!s) continue;
-      if (s.length <= limit) {
-        sentences.push(s);
-      } else {
-        // Long sentence without period: split on commas/clauses, then hard-split if still over limit.
-        const clauses = s.split(/(?<=[，、,])\s*/);
-        let cur = '';
-        for (const c of clauses) {
-          if (!c) continue;
-          if (cur && cur.length + c.length + 1 > limit) {
-            sentences.push(cur.trim());
-            cur = c;
-          } else {
-            cur = cur ? `${cur} ${c}` : c;
-          }
-          while (cur.length > limit) {
-            sentences.push(cur.slice(0, limit).trim());
-            cur = cur.slice(limit).trim();
-          }
-        }
-        if (cur.trim()) sentences.push(cur.trim());
-      }
+      if (s) rawSentences.push(s);
     }
   }
-  // Pack tiny adjacent sentences together up to `limit` for natural cadence without excessive API requests.
   const chunks: string[] = [];
   let buf = '';
-  for (const s of sentences) {
-    if (!buf) {
-      buf = s;
-    } else if (buf.length + s.length + 1 <= limit) {
-      buf = `${buf} ${s}`;
-    } else {
-      chunks.push(buf);
-      buf = s;
+  const activeLimit = () => (chunks.length === 0 ? firstLimit : limit);
+
+  for (const raw of rawSentences) {
+    const cap = activeLimit();
+    const pieces = raw.length <= cap ? [raw] : splitLongSegment(raw, cap);
+    for (const s of pieces) {
+      const curLimit = activeLimit();
+      if (!buf) {
+        if (s.length <= curLimit) {
+          buf = s;
+        } else {
+          const sub = splitLongSegment(s, curLimit);
+          for (const part of sub) {
+            if (!buf) buf = part;
+            else if (buf.length + part.length + 1 <= activeLimit()) buf = `${buf} ${part}`;
+            else {
+              chunks.push(buf);
+              buf = part;
+            }
+          }
+        }
+      } else if (buf.length + s.length + 1 <= curLimit) {
+        buf = `${buf} ${s}`;
+      } else {
+        chunks.push(buf);
+        buf = s;
+      }
     }
   }
   if (buf) chunks.push(buf);

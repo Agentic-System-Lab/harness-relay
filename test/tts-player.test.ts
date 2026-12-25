@@ -298,7 +298,7 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     });
 
     const bigRoster = Array.from({ length: 40 }, (_, i) => `agent-${i}`);
-    const longText = `${'Sentence one is long enough to force splitting into multiple chunks cleanly. '.repeat(4)}Sentence two continues right after.`;
+    const longText = `${'Sentence one is long enough to force splitting into multiple chunks cleanly. '.repeat(2)}Sentence two continues right after.`;
     player.playText({
       sourceId: 'cloud-multi',
       text: longText,
@@ -332,5 +332,77 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     player.stop();
     expect(revokedUrls).toContain(createdUrls[1]);
     expect(player.getSnapshot().state).toBe('idle');
+  });
+
+  it('uses progressive short-first chunking in local mode for Traditional Chinese prose', async () => {
+    const speakTexts: string[] = [];
+    vi.stubGlobal(
+      'Audio',
+      class {
+        src: string;
+        playbackRate = 1;
+        onended: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(src: string) {
+          this.src = src;
+        }
+        play = vi.fn(async () => undefined);
+        pause = vi.fn();
+      },
+    );
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:local-zh'),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (String(input).includes('/api/tts/speak')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { text: string };
+          speakTexts.push(body.text);
+          return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/wav' } });
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+
+    const player = new TtsPlayer();
+    player.syncStatus({
+      ready: true,
+      mode: 'local',
+      speechDepth: 'focus',
+      autoRead: false,
+      rate: 1,
+      distinctVoices: true,
+      speakerCue: false,
+      cloud: { ready: false, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
+      local: {
+        ready: true,
+        engine: { installed: true, supported: true },
+        models: [],
+        model: 'kokoro-v1.1',
+        bin: '',
+        dir: '',
+        warmup: { state: 'ready', ms: 1200 },
+      },
+      briefing: { model: '', available: [], ready: false },
+      platform: 'darwin-arm64',
+    });
+
+    const zhText =
+      '這是第一句重點摘要。這是第二句詳細說明，補充系統效能測試結果與量化模型在蘋果晶片上的延遲差異。這是第三句接著解釋常駐工作行程與重啟安全機制，確保服務不會留下殘留行程。';
+    player.playText({
+      sourceId: 'local-zh',
+      text: zhText,
+      speakerKey: 'a1',
+      speakerName: '講解員',
+      lang: 'zh-TW',
+      alreadySpokenProse: true,
+    });
+
+    await vi.waitFor(() => expect(speakTexts.length).toBeGreaterThanOrEqual(2));
+    expect(speakTexts[0]!.length).toBeLessThanOrEqual(65);
+    expect(speakTexts[1]!.length).toBeLessThanOrEqual(120);
+    player.stop();
   });
 });

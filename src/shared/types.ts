@@ -8268,7 +8268,7 @@ export const TTS_OPENAI_MODELS = ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'] as con
 
 export const TTS_OPENAI_VOICES = ['nova', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'sage', 'shimmer', 'verse'] as const;
 
-export const TTS_LOCAL_MODELS = ['kokoro-int8-v1.1', 'kokoro-v1.1'] as const;
+export const TTS_LOCAL_MODELS = ['kokoro-v1.1', 'kokoro-int8-v1.1'] as const;
 export type TtsLocalModelId = (typeof TTS_LOCAL_MODELS)[number];
 
 /** Maximum characters accepted per single server-side TTS synthesis request. */

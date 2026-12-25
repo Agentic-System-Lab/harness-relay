@@ -7016,4 +7016,33 @@ law tts_warmup_skips_when_fresh_or_busy:
     Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, False{}, warming, True{}, False{}))
   ) == True{} : Bool}
 
+law tts_worker_requires_relay_engine:
+  for has_lib: Bool
+  for has_python: Bool
+  for healthy: Bool
+  {VoiceOut.tts_local_exec_route(False{}, has_lib, has_python, healthy) == VoiceOut.LocalCli{} : VoiceOut.LocalExecRoute}
+
+law tts_worker_falls_back_when_unhealthy_or_missing:
+  for a: Bool
+  for b: Bool
+  {Bool.and(
+    Bool.and(
+      VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, False{}, a, b)),
+      VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, a, False{}, b))
+    ),
+    VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, a, b, False{}))
+  ) == True{} : Bool}
+
+law tts_timeout_never_generic_failure:
+  for exit_ok: Bool
+  for has_output: Bool
+  {VoiceOut.tts_local_failure_kind(False{}, True{}, exit_ok, has_output) == VoiceOut.LocalTimeout{} : VoiceOut.LocalFailureKind}
+
+law tts_ok_requires_exit_and_output:
+  for x: Bool
+  {Bool.and(
+    VoiceOut.is_local_failed(VoiceOut.tts_local_failure_kind(False{}, False{}, False{}, x)),
+    VoiceOut.is_local_failed(VoiceOut.tts_local_failure_kind(False{}, False{}, x, False{}))
+  ) == True{} : Bool}
+
 

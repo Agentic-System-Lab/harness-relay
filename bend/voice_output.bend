@@ -3,8 +3,8 @@ import Base
 # Formal model of Harness Relay's voice output (TTS), spoken layering, secret scrubbing,
 # local neural TTS install lifecycle, audio mutual exclusion, and oral round briefings.
 # Mirrors:
-#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackOnCapture`, `ttsInstallMayPublish`, `ttsBriefingRoute`)
-#   - `src/server/tts.ts` (`TtsService`)
+#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackOnCapture`, `ttsInstallMayPublish`, `ttsBriefingRoute`, `ttsWarmupShouldRun`, `ttsLocalExecRoute`, `ttsLocalFailureKind`)
+#   - `src/server/tts.ts` (`TtsService`) & `src/server/ttsWorker.ts` (`LocalTtsWorker`)
 #   - `src/web/ttsPlayer.ts` (`TtsPlayer`)
 
 # --- 1. Engine modes & speech depth -----------------------------------------
@@ -183,5 +183,67 @@ def tts_warmup_should_run(
     case TtsLocal{} True{} False{} False{} False{} False{}:
       True{}
     case _ _ _ _ _ _:
+      False{}
+
+# --- 8. Local C API resident worker route gate ------------------------------
+
+type LocalExecRoute is Data:
+  LocalWorker{}
+  LocalCli{}
+
+# Uses the resident C API worker ONLY when running Harness Relay's pinned sherpa-onnx shared build
+# (`relay_engine == True`, guaranteeing ABI compatibility), the C API shared library and Python
+# runtime exist, and the worker has not been marked unhealthy; otherwise falls back to the CLI binary.
+def tts_local_exec_route(
+  relay_engine: Bool,
+  has_lib: Bool,
+  has_python: Bool,
+  worker_healthy: Bool
+) -> LocalExecRoute:
+  match relay_engine has_lib has_python worker_healthy:
+    case True{} True{} True{} True{}:
+      LocalWorker{}
+    case _ _ _ _:
+      LocalCli{}
+
+def is_local_cli(r: LocalExecRoute) -> Bool:
+  match r:
+    case LocalCli{}:
+      True{}
+    case LocalWorker{}:
+      False{}
+
+# --- 9. Local synthesis outcome classification ------------------------------
+
+type LocalFailureKind is Data:
+  LocalOk{}
+  LocalCancelled{}
+  LocalTimeout{}
+  LocalFailed{}
+
+# Classifies local TTS subprocess/worker exit outcomes: cancellation takes precedence, timeouts
+# ALWAYS map to `LocalTimeout` (never misreported as generic stderr output like OOV warnings),
+# and `LocalOk` requires clean exit AND a produced output file.
+def tts_local_failure_kind(
+  aborted: Bool,
+  timed_out: Bool,
+  exit_ok: Bool,
+  has_output: Bool
+) -> LocalFailureKind:
+  match aborted timed_out exit_ok has_output:
+    case True{} _ _ _:
+      LocalCancelled{}
+    case False{} True{} _ _:
+      LocalTimeout{}
+    case False{} False{} True{} True{}:
+      LocalOk{}
+    case False{} False{} _ _:
+      LocalFailed{}
+
+def is_local_failed(k: LocalFailureKind) -> Bool:
+  match k:
+    case LocalFailed{}:
+      True{}
+    case _:
       False{}
 

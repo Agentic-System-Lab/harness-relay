@@ -63,12 +63,12 @@ export const PINNED_TOOL_SPECS: Record<PinnedTool, PinnedToolSpec> = {
     repo: 'k2-fsa/sherpa-onnx',
     checked: SHERPA_RELEASE_TAG,
     sourceFile:
-      'src/shared/toolVersions.ts (SHERPA_RELEASE_TAG), src/server/diarization.ts (SHERPA_BUILDS) & src/server/tts.ts (TTS_SHERPA_BUILDS)',
+      'src/shared/toolVersions.ts (SHERPA_RELEASE_TAG), src/server/diarization.ts (SHERPA_BUILDS), src/server/tts.ts (TTS_SHERPA_BUILDS) & src/server/ttsWorker.ts (TTS_WORKER_SCRIPT C ABI)',
     tagKind: 'semver',
     listReleases: true,
     upgradeChecklist: (latest, checked) => [
-      `1. Read sherpa-onnx's release notes since \`${checked}\` (https://github.com/k2-fsa/sherpa-onnx/releases/tag/${latest}) for changes to \`sherpa-onnx-offline-speaker-diarization\` flags/output format or \`sherpa-onnx-offline-tts\` Kokoro flags (\`--kokoro-model\`, \`--kokoro-voices\`, \`--kokoro-tokens\`, \`--kokoro-data-dir\`, \`--kokoro-dict-dir\`, \`--kokoro-lexicon\`, \`--tts-rule-fsts\`, \`--kokoro-length-scale\`, \`--num-threads\`, \`--sid\`, \`--output-filename\`).`,
-      `2. Update \`SHERPA_RELEASE_TAG\` in \`src/shared/toolVersions.ts\`, \`SHERPA_BUILDS\` in \`src/server/diarization.ts\`, and \`TTS_SHERPA_BUILDS\` in \`src/server/tts.ts\` (archive names, sizes, and SHA-256 checksums for all platforms).`,
+      `1. Read sherpa-onnx's release notes since \`${checked}\` (https://github.com/k2-fsa/sherpa-onnx/releases/tag/${latest}) for changes to \`sherpa-onnx-offline-speaker-diarization\` flags/output format, \`sherpa-onnx-offline-tts\` Kokoro flags (\`--kokoro-model\`, \`--kokoro-voices\`, \`--kokoro-tokens\`, \`--kokoro-lexicon\`, \`--tts-rule-fsts\`, \`--kokoro-length-scale\`, \`--num-threads\`, \`--sid\`, \`--output-filename\`), and \`include/sherpa-onnx/c-api/c-api.h\` \`SherpaOnnxOfflineTts*\` / \`SherpaOnnxGenerationConfig\` struct layouts mirrored in \`src/server/ttsWorker.ts\`.`,
+      `2. Update \`SHERPA_RELEASE_TAG\` in \`src/shared/toolVersions.ts\`, \`SHERPA_BUILDS\` in \`src/server/diarization.ts\`, \`TTS_SHERPA_BUILDS\` in \`src/server/tts.ts\` (archive names, sizes, and SHA-256 checksums for all platforms), and re-verify \`TTS_WORKER_SCRIPT\` ctypes structs in \`src/server/ttsWorker.ts\` against the new \`c-api.h\`.`,
       `3. Run \`npx tsx scripts/cli-check.ts tool sherpa --bin <path>\`, \`npx vitest test/diarization.test.ts\`, and \`npx vitest test/tts.test.ts\`.`,
     ],
   },

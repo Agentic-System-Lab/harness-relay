@@ -2535,13 +2535,13 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     const sherpaTtsHelp = SHERPA_TTS_REQUIRED_FLAGS.map((f) => `${f}=val`).join(' ');
     const sherpaTtsOk = evaluateSherpaTtsContract(sherpaTtsHelp);
     expect(sherpaTtsOk.checks.every((c) => c.ok)).toBe(true);
-    expect(sherpaTtsOk.results['tts:sherpa-onnx-offline-tts']).toContain('flag:--kokoro-data-dir=ok');
-    expect(sherpaTtsOk.results['tts:sherpa-onnx-offline-tts']).toContain('flag:--kokoro-dict-dir=ok');
+    expect(sherpaTtsOk.results['tts:sherpa-onnx-offline-tts']).toContain('flag:--kokoro-lexicon=ok');
+    expect(sherpaTtsOk.results['tts:sherpa-onnx-offline-tts']).toContain('flag:--tts-rule-fsts=ok');
     const sherpaMerged = evaluateToolContract('sherpa', undefined, sherpaHelp, sherpaTtsOk);
     expect(sherpaMerged.shape.flags).toContain('--kokoro-model');
     expect(sherpaMerged.shape.flags).toContain('--segmentation.pyannote-model');
     const sherpaTtsBroken = evaluateSherpaTtsContract('--kokoro-model=m --sid=0');
-    expect(sherpaTtsBroken.checks.some((c) => !c.ok && c.what.includes('--kokoro-dict-dir'))).toBe(true);
+    expect(sherpaTtsBroken.checks.some((c) => !c.ok && c.what.includes('--kokoro-lexicon'))).toBe(true);
 
     const ghOk = evaluateToolContract('gh', 'gh version 2.105.0 (2026-10-01)\n', 'Usage: gh --version\nCommands:\n  auth\n  api\n  gist');
     expect(ghOk.version).toBe('2.105.0');

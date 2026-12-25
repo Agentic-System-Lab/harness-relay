@@ -1263,7 +1263,7 @@ Listen to team replies, round summaries, and Ask the Lead Member answers instead
 - **Choose your voice engine** — in **Settings → Advanced → Voice output** pick:
   - **System voice** (default) — works immediately with your browser and OS voices, no download or API key needed.
   - **Cloud model** — reuses any OpenAI-compatible provider from **Settings → Members → Model connections** (`tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`, or a self-hosted OpenAI-compatible TTS server); API keys stay on the server and secret-like strings are never sent.
-  - **Local neural voice** — optionally downloads `sherpa-onnx` and **Kokoro v1.1** (Chinese + English, 103 voices; quantized ~147 MB or full ~365 MB, SHA-256 verified) so high-quality voices run offline on your computer.
+  - **Local neural voice** — optionally downloads `sherpa-onnx` and **Kokoro v1.1** (Chinese + English, 103 voices; full precision ~365 MB recommended for speed and fidelity, or compact quantized ~147 MB, SHA-256 verified) with a resident background worker (automatically restarted or cleaned up with Harness Relay, idle-freed after 10 minutes) so high-quality voices run fast and offline on your computer.
 
 ### Meeting notes
 

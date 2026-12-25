@@ -139,8 +139,6 @@ export const SHERPA_TTS_REQUIRED_FLAGS = [
   '--kokoro-model',
   '--kokoro-voices',
   '--kokoro-tokens',
-  '--kokoro-data-dir',
-  '--kokoro-dict-dir',
   '--kokoro-lexicon',
   '--tts-rule-fsts',
   '--kokoro-length-scale',

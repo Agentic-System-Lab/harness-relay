@@ -1,12 +1,16 @@
+import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ChildProcess } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
 import { Hub } from '../src/server/hub';
 import { Orchestrator } from '../src/server/orchestrator';
+import type { SpawnOptions, SpawnResult } from '../src/server/process';
 import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
@@ -126,6 +130,7 @@ describe('TtsService & /api/tts routes', () => {
       dir: ttsDir,
       platform: 'linux',
       arch: 'x64',
+      pythonBin: null,
       run: async (opts) => {
         capturedArgs = opts.args ?? [];
         const outArg = capturedArgs.find((a) => a.startsWith('--output-filename='));
@@ -146,14 +151,357 @@ describe('TtsService & /api/tts routes', () => {
     });
     tts.update({ mode: 'local', localModel: 'kokoro-int8-v1.1', rate: 1.25 });
     expect(tts.status().local.ready).toBe(true);
+    expect(tts.status().local.models.find((m) => m.id === 'kokoro-v1.1')?.recommended).toBe(true);
+    expect(tts.status().local.models.find((m) => m.id === 'kokoro-int8-v1.1')?.recommended).toBe(false);
 
-    const res = await tts.speak({ text: '你好，測試本機神經語音。', speakerKey: 'a1', roster: ['a1', 'a2'], lang: 'zh-TW' });
+    const res = await tts.speak({ text: '你好，「測試」進度 50%。', speakerKey: 'a1', roster: ['a1', 'a2'], lang: 'zh-TW' });
     expect(res.contentType).toBe('audio/wav');
     expect(res.audio.toString('ascii', 0, 4)).toBe('RIFF');
     expect(capturedArgs).toContain('--kokoro-length-scale=0.80');
     expect(capturedArgs.some((a) => a.startsWith('--sid='))).toBe(true);
+    // Kokoro text normalization converts Traditional brackets & `%` before synthesis.
+    expect(capturedArgs.at(-1)).toBe('你好，“測試”進度 百分之50。');
     // Ephemeral WAV file must be cleaned up after synthesis.
     expect(() => writeFileSync(capturedOutFile, 'check')).toThrow();
+  });
+
+  it('reports synthesis timeouts clearly instead of leaking benign OOV stderr warnings', async () => {
+    const ttsDir = join(root, 'tts-timeout');
+    const build = TTS_SHERPA_BUILDS['linux-x64']!;
+    const spec = TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'];
+    const binPath = join(ttsDir, 'engine', 'v2.0.3', build.bin);
+    const modelDir = join(ttsDir, 'models', spec.dirName);
+    mkdirSync(join(binPath, '..'), { recursive: true });
+    mkdirSync(modelDir, { recursive: true });
+    writeFileSync(binPath, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(modelDir, spec.modelFile), 'onnx');
+    writeFileSync(join(modelDir, 'voices.bin'), 'voices');
+    writeFileSync(join(modelDir, 'tokens.txt'), 'tokens');
+
+    const tts = new TtsService(settings, {
+      dir: ttsDir,
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: null,
+      run: async () => ({
+        code: null,
+        signal: 'SIGTERM',
+        stdout: 'sample=68034, progress=0.333333\n',
+        stdoutBytes: Buffer.alloc(0),
+        stdoutTruncated: false,
+        stdoutSize: 0,
+        stderr: "offline-tts-kokoro-impl.h:726 OOV character skipped: '「'\n",
+        timedOut: true,
+        aborted: false,
+      }),
+    });
+    tts.update({ mode: 'local', localModel: 'kokoro-v1.1' });
+
+    await expect(tts.speak({ text: '這是一個會逾時的長句子測試。', lang: 'zh-TW' })).rejects.toThrow(/timed out|逾時/i);
+    await expect(tts.speak({ text: '這是一個會逾時的長句子測試。', lang: 'zh-TW' })).rejects.not.toThrow(/OOV character skipped/);
+  });
+
+  it('reuses a resident stdio C API worker across utterances, serializes requests, shuts down cleanly, and falls back to CLI on init failure', async () => {
+    const ttsDir = join(root, 'tts-worker');
+    const build = TTS_SHERPA_BUILDS['linux-x64']!;
+    const spec = TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'];
+    const binPath = join(ttsDir, 'engine', 'v2.0.3', build.bin);
+    const libPath = join(ttsDir, 'engine', 'v2.0.3', build.libDir, 'libsherpa-onnx-c-api.so');
+    const modelDir = join(ttsDir, 'models', spec.dirName);
+    mkdirSync(join(binPath, '..'), { recursive: true });
+    mkdirSync(join(libPath, '..'), { recursive: true });
+    mkdirSync(modelDir, { recursive: true });
+    writeFileSync(binPath, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(libPath, 'elf');
+    writeFileSync(join(modelDir, spec.modelFile), 'onnx');
+    writeFileSync(join(modelDir, 'voices.bin'), 'voices');
+    writeFileSync(join(modelDir, 'tokens.txt'), 'tokens');
+
+    let workerSpawns = 0;
+    let workerQuits = 0;
+    let cliSpawns = 0;
+    let inFlightSpeaks = 0;
+    let maxConcurrentSpeaks = 0;
+    const workerReqSpeeds: number[] = [];
+    let failWorkerInit = false;
+
+    const tts = new TtsService(settings, {
+      dir: ttsDir,
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: '/usr/bin/python3',
+      workerIdleMs: 60_000,
+      run: async (opts) => {
+        if (opts.bin === '/usr/bin/python3') {
+          workerSpawns++;
+          const stdin = new PassThrough();
+          const fakeChild = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
+          return await new Promise((resolve) => {
+            let done = false;
+            const finish = (code: number | null, aborted = false) => {
+              if (done) return;
+              done = true;
+              resolve({
+                code,
+                signal: aborted ? 'SIGTERM' : null,
+                stdout: '',
+                stdoutBytes: Buffer.alloc(0),
+                stdoutTruncated: false,
+                stdoutSize: 0,
+                stderr: failWorkerInit ? 'ctypes load failed' : '',
+                timedOut: false,
+                aborted,
+              });
+            };
+            opts.signal?.addEventListener('abort', () => finish(null, true), { once: true });
+            opts.onSpawn?.(fakeChild);
+            let buf = '';
+            stdin.on('data', (chunk: Buffer) => {
+              buf += chunk.toString('utf8');
+              const lines = buf.split('\n');
+              buf = lines.pop() ?? '';
+              for (const line of lines) {
+                if (!line.trim()) continue;
+                const req = JSON.parse(line) as { op: string; id?: number; speed?: number; out?: string };
+                if (req.op === 'quit') {
+                  workerQuits++;
+                  finish(0);
+                } else if (req.op === 'init') {
+                  if (failWorkerInit) {
+                    opts.onLine?.(JSON.stringify({ ok: false, error: 'dlopen failed' }));
+                    finish(1);
+                  } else {
+                    opts.onLine?.(JSON.stringify({ ok: true, ready: true, sampleRate: 24000, numSpeakers: 103 }));
+                  }
+                } else if (req.op === 'speak') {
+                  inFlightSpeaks++;
+                  maxConcurrentSpeaks = Math.max(maxConcurrentSpeaks, inFlightSpeaks);
+                  workerReqSpeeds.push(req.speed ?? 1);
+                  setTimeout(() => {
+                    if (req.out) writeFileSync(req.out, Buffer.from('RIFF....WAVEfmt '));
+                    inFlightSpeaks--;
+                    opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 2400, sampleRate: 24000 }));
+                  }, 15);
+                }
+              }
+            });
+          });
+        }
+        // CLI fallback path
+        cliSpawns++;
+        const outArg = (opts.args ?? []).find((a) => a.startsWith('--output-filename='));
+        if (outArg) writeFileSync(outArg.slice('--output-filename='.length), Buffer.from('RIFF....WAVEfmt '));
+        return {
+          code: 0,
+          signal: null,
+          stdout: '',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
+      },
+    });
+
+    tts.update({ mode: 'local', localModel: 'kokoro-v1.1' });
+    await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
+    expect(workerSpawns).toBe(1);
+    expect(cliSpawns).toBe(0);
+
+    // Concurrent calls share the single resident worker and execute strictly serially (never fighting for CPU).
+    const [a, b] = await Promise.all([
+      tts.speak({ text: '第一段語音。', speakerKey: 'a1', rate: 1, lang: 'zh-TW' }),
+      tts.speak({ text: '第二段語音。', speakerKey: 'a1', rate: 1.5, lang: 'zh-TW' }),
+    ]);
+    expect(a.contentType).toBe('audio/wav');
+    expect(b.contentType).toBe('audio/wav');
+    expect(workerSpawns).toBe(1);
+    expect(maxConcurrentSpeaks).toBe(1);
+    expect(workerReqSpeeds).toEqual([1, 1, 1.5]); // warmup + chunk 1 + chunk 2
+
+    // Shutdown cleanly sends quit and stops the worker (simulating Harness Relay restart).
+    tts.shutdown();
+    expect(workerQuits).toBe(1);
+
+    // If worker initialization fails after restart, TtsService falls back seamlessly to CLI without error.
+    failWorkerInit = true;
+    const c = await tts.speak({ text: '第三段降級測試。', speakerKey: 'a1', rate: 1, lang: 'zh-TW' });
+    expect(c.contentType).toBe('audio/wav');
+    expect(workerSpawns).toBe(2);
+    expect(cliSpawns).toBe(1);
+
+    // Subsequent calls skip the broken worker and go directly to CLI until model/config changes.
+    const d = await tts.speak({ text: '第四段直接走命令列。', speakerKey: 'a1', rate: 1, lang: 'zh-TW' });
+    expect(d.contentType).toBe('audio/wav');
+    expect(workerSpawns).toBe(2);
+    expect(cliSpawns).toBe(2);
+  });
+
+  it('handles resident worker idle exit/respawn, mid-speak crash fallback, timeout recovery, queued/in-flight aborts, and custom localBin bypass', async () => {
+    const ttsDir = join(root, 'tts-worker-edge');
+    const build = TTS_SHERPA_BUILDS['linux-x64']!;
+    const spec = TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'];
+    const binPath = join(ttsDir, 'engine', 'v2.0.3', build.bin);
+    const libPath = join(ttsDir, 'engine', 'v2.0.3', build.libDir, 'libsherpa-onnx-c-api.so');
+    const modelDir = join(ttsDir, 'models', spec.dirName);
+    mkdirSync(join(binPath, '..'), { recursive: true });
+    mkdirSync(join(libPath, '..'), { recursive: true });
+    mkdirSync(modelDir, { recursive: true });
+    writeFileSync(binPath, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(libPath, 'elf');
+    writeFileSync(join(modelDir, spec.modelFile), 'onnx');
+    writeFileSync(join(modelDir, 'voices.bin'), 'voices');
+    writeFileSync(join(modelDir, 'tokens.txt'), 'tokens');
+
+    type WorkerBehavior = 'ok' | 'hang-speak' | 'crash-speak' | 'slow-speak';
+    let behavior: WorkerBehavior = 'ok';
+    let workerSpawns = 0;
+    let workerQuits = 0;
+    let cliSpawns = 0;
+    let lastInitMsg: Record<string, unknown> | undefined;
+
+    const makeRun =
+      () =>
+      async (opts: SpawnOptions): Promise<SpawnResult> => {
+        if (opts.bin === '/usr/bin/python3') {
+          workerSpawns++;
+          const stdin = new PassThrough();
+          const fakeChild = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
+          return await new Promise<SpawnResult>((resolve) => {
+            let done = false;
+            const finish = (code: number | null, aborted = false) => {
+              if (done) return;
+              done = true;
+              resolve({
+                code,
+                signal: aborted ? 'SIGTERM' : null,
+                stdout: '',
+                stdoutBytes: Buffer.alloc(0),
+                stdoutTruncated: false,
+                stdoutSize: 0,
+                stderr: '',
+                timedOut: false,
+                aborted,
+              });
+            };
+            opts.signal?.addEventListener('abort', () => finish(null, true), { once: true });
+            opts.onSpawn?.(fakeChild);
+            let buf = '';
+            stdin.on('data', (chunk: Buffer) => {
+              buf += chunk.toString('utf8');
+              const lines = buf.split('\n');
+              buf = lines.pop() ?? '';
+              for (const line of lines) {
+                if (!line.trim()) continue;
+                const req = JSON.parse(line) as Record<string, unknown>;
+                if (req.op === 'quit') {
+                  workerQuits++;
+                  finish(0);
+                } else if (req.op === 'init') {
+                  lastInitMsg = req;
+                  opts.onLine?.(JSON.stringify({ ok: true, ready: true, sampleRate: 24000, numSpeakers: 103 }));
+                } else if (req.op === 'speak') {
+                  const out = String(req.out ?? '');
+                  if (behavior === 'crash-speak') {
+                    finish(139);
+                  } else if (behavior === 'hang-speak') {
+                    // Intentionally never responds so timeout/abort triggers.
+                  } else if (behavior === 'slow-speak') {
+                    setTimeout(() => {
+                      if (!done && out) writeFileSync(out, Buffer.from('RIFF....WAVEfmt '));
+                      if (!done) opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 1200, sampleRate: 24000 }));
+                    }, 45);
+                  } else {
+                    if (out) writeFileSync(out, Buffer.from('RIFF....WAVEfmt '));
+                    opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 1200, sampleRate: 24000 }));
+                  }
+                }
+              }
+            });
+          });
+        }
+        cliSpawns++;
+        const outArg = (opts.args ?? []).find((a) => a.startsWith('--output-filename='));
+        if (outArg) writeFileSync(outArg.slice('--output-filename='.length), Buffer.from('RIFF....WAVEfmt '));
+        return {
+          code: 0,
+          signal: null,
+          stdout: '',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
+      };
+
+    // 1. Idle timeout exits worker cleanly and next speak transparently respawns it (and passes binDir).
+    const tts = new TtsService(settings, {
+      dir: ttsDir,
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: '/usr/bin/python3',
+      workerIdleMs: 40,
+      speakTimeoutMs: 120,
+      run: makeRun(),
+    });
+    tts.update({ mode: 'local', localModel: 'kokoro-v1.1' });
+    await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
+    expect(lastInitMsg?.binDir).toBe(join(ttsDir, 'engine', 'v2.0.3', build.bin, '..'));
+    await vi.waitFor(() => expect(workerQuits).toBeGreaterThanOrEqual(1));
+    const afterIdle = await tts.speak({ text: '閒置後自動重啟。', speakerKey: 'a1', lang: 'zh-TW' });
+    expect(afterIdle.contentType).toBe('audio/wav');
+    expect(workerSpawns).toBe(2);
+    expect(cliSpawns).toBe(0);
+
+    // 2. Worker synthesis timeout stops hung worker, returns timeout error (no CLI fallback), and does NOT poison brokenWorkers.
+    behavior = 'hang-speak';
+    await expect(tts.speak({ text: '會逾時的語句。', speakerKey: 'a1', lang: 'zh-TW' })).rejects.toThrow(/timed out|逾時/i);
+    expect(cliSpawns).toBe(0);
+    behavior = 'ok';
+    const recovered = await tts.speak({ text: '逾時後重新啟動成功。', speakerKey: 'a1', lang: 'zh-TW' });
+    expect(recovered.contentType).toBe('audio/wav');
+    expect(workerSpawns).toBe(3);
+    expect(cliSpawns).toBe(0);
+
+    // 3. Aborting a queued waiter rejects immediately without starving the following request; aborting in-flight stops worker without CLI fallback.
+    behavior = 'slow-speak';
+    const pFirst = tts.speak({ text: '第一段慢慢合成。', speakerKey: 'a1', lang: 'zh-TW' });
+    const queuedAc = new AbortController();
+    const pQueued = tts.speak({ text: '排隊中被取消。', speakerKey: 'a1', lang: 'zh-TW' }, queuedAc.signal);
+    const pThird = tts.speak({ text: '排在取消後面的段落。', speakerKey: 'a1', lang: 'zh-TW' });
+    queuedAc.abort();
+    await expect(pQueued).rejects.toThrow(/cancel|取消/i);
+    const [rFirst, rThird] = await Promise.all([pFirst, pThird]);
+    expect(rFirst.audio.length).toBeGreaterThan(0);
+    expect(rThird.audio.length).toBeGreaterThan(0);
+    expect(cliSpawns).toBe(0);
+
+    behavior = 'hang-speak';
+    const inFlightAc = new AbortController();
+    const pInFlight = tts.speak({ text: '執行中被取消。', speakerKey: 'a1', lang: 'zh-TW' }, inFlightAc.signal);
+    setTimeout(() => inFlightAc.abort(), 15);
+    await expect(pInFlight).rejects.toThrow(/cancel|取消/i);
+    expect(cliSpawns).toBe(0);
+
+    // 4. Worker crash mid-speak transparently falls back to CLI and pins brokenWorkers for that engine/model.
+    behavior = 'crash-speak';
+    const crashedFallback = await tts.speak({ text: '中途崩潰自動退回命令列。', speakerKey: 'a1', lang: 'zh-TW' });
+    expect(crashedFallback.contentType).toBe('audio/wav');
+    expect(cliSpawns).toBe(1);
+
+    // 5. Custom localBin bypasses resident C API worker even when C API lib & Python are present (ABI safety).
+    const spawnsBeforeCustom = workerSpawns;
+    const cliBeforeCustom = cliSpawns;
+    tts.update({ localBin: binPath });
+    const customRes = await tts.speak({ text: '### +++', speakerKey: 'a1', lang: 'en' });
+    expect(customRes.contentType).toBe('audio/wav');
+    expect(workerSpawns).toBe(spawnsBeforeCustom);
+    expect(cliSpawns).toBeGreaterThan(cliBeforeCustom);
+    tts.shutdown();
   });
 
   it('enforces local TTS install lifecycle gates (provided, checksum mismatch, uninstall)', async () => {
@@ -312,12 +660,12 @@ describe('TtsService & /api/tts routes', () => {
     expect((await prepRes.json()).local.warmup.state).toBe('idle');
   });
 
-  it('warms up local neural TTS on mode/model switch, passes espeak-ng-data/dict/FST flags, deduplicates fresh warmups, and resets on delete/uninstall', async () => {
+  it('warms up local neural TTS on mode/model switch, omits deprecated v2.0.3 flags, deduplicates fresh warmups, and resets on delete/uninstall', async () => {
     const ttsDir = join(root, 'tts-warmup');
-    const modelDir = join(ttsDir, 'models', 'kokoro-int8-multi-lang-v1_1');
+    const modelDir = join(ttsDir, 'models', 'kokoro-multi-lang-v1_1');
     mkdirSync(join(modelDir, 'espeak-ng-data'), { recursive: true });
     mkdirSync(join(modelDir, 'dict'), { recursive: true });
-    writeFileSync(join(modelDir, 'model.int8.onnx'), 'onnx');
+    writeFileSync(join(modelDir, 'model.onnx'), 'onnx');
     writeFileSync(join(modelDir, 'voices.bin'), 'voices');
     writeFileSync(join(modelDir, 'tokens.txt'), 'tokens');
     writeFileSync(join(modelDir, 'lexicon-us-en.txt'), 'en');
@@ -357,8 +705,10 @@ describe('TtsService & /api/tts routes', () => {
     await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
     expect(tts.status().local.warmup.ms).toBeGreaterThanOrEqual(1);
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.some((a) => a.startsWith('--kokoro-data-dir='))).toBe(true);
-    expect(calls[0]!.some((a) => a.startsWith('--kokoro-dict-dir='))).toBe(true);
+    // Deprecated sherpa-onnx >= v2.0.0 flags are omitted; lexicon & rule FSTs are preserved.
+    expect(calls[0]!.some((a) => a.startsWith('--kokoro-data-dir='))).toBe(false);
+    expect(calls[0]!.some((a) => a.startsWith('--kokoro-dict-dir='))).toBe(false);
+    expect(calls[0]!.some((a) => a.startsWith('--kokoro-lexicon='))).toBe(true);
     expect(calls[0]!.some((a) => a.startsWith('--tts-rule-fsts='))).toBe(true);
 
     // Calling prepare() again while fresh is a no-op (single-flight / 10-min freshness window).
@@ -378,7 +728,7 @@ describe('TtsService & /api/tts routes', () => {
     await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
 
     // Deleting the model resets warmup status and removes the directory.
-    const afterDelete = tts.deleteModel('kokoro-int8-v1.1');
+    const afterDelete = tts.deleteModel('kokoro-v1.1');
     expect(afterDelete.local.ready).toBe(false);
     expect(afterDelete.local.warmup.state).toBe('idle');
 
