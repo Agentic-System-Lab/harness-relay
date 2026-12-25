@@ -14,11 +14,15 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  askAdjustmentStartsReview,
   askRouteWakesTask,
   canRouteAskToTask,
   composerShowsIdleBroadcastHint,
   composerSubmitWakesTask,
   defaultProjectMessageTarget,
+  projectAskCanSend,
+  projectAskCommitAllowed,
+  taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
 import {
   classifyTaskProgress,
@@ -9105,6 +9109,81 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(askRouteWakesTask(confirmed, exists, isDiscovery)).toBe(projMod.ask_route_wakes_task!(confirmed, exists, isDiscovery));
         }
       }
+    }
+    for (const confirmed of bools) {
+      for (const hasSuggestion of bools) {
+        for (const busyOrRetry of bools) {
+          expect(askAdjustmentStartsReview(confirmed, hasSuggestion, busyOrRetry)).toBe(
+            projMod.ask_adjustment_starts_review!(confirmed, hasSuggestion, busyOrRetry),
+          );
+        }
+      }
+    }
+    for (const toUser of bools) {
+      for (const toLead of bools) {
+        for (const held of bools) {
+          for (const isSelf of bools) {
+            for (const isBroadcast of bools) {
+              for (const targetsThread of bools) {
+                expect(taskMessageVisibleToThread(toUser, toLead, held, isSelf, isBroadcast, targetsThread)).toBe(
+                  projMod.task_message_visible_to_thread!(toUser, toLead, held, isSelf, isBroadcast, targetsThread),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const isCurrentRun of bools) {
+      for (const notClosing of bools) {
+        for (const isProject of bools) {
+          for (const streaming of bools) {
+            expect(projectAskCommitAllowed(isCurrentRun, notClosing, isProject, streaming)).toBe(
+              projMod.project_ask_commit_allowed!(isCurrentRun, notClosing, isProject, streaming),
+            );
+          }
+        }
+      }
+    }
+    for (const exists of bools) {
+      for (const sameProject of bools) {
+        for (const streaming of bools) {
+          for (const paused of bools) {
+            for (const closing of bools) {
+              expect(projectAskCanSend(exists, sameProject, streaming, paused, closing)).toBe(
+                projMod.project_ask_can_send!(exists, sameProject, streaming, paused, closing),
+              );
+            }
+          }
+        }
+      }
+    }
+    // Cross-check real Store SQL isolation for `toLead` project messages against `task_message_visible_to_thread`.
+    const db = openDatabase(':memory:');
+    try {
+      const s = new Store(db);
+      s.createGroup({ id: 'p-ask', name: 'Ask Isolation' });
+      s.setTaskGroup('p-ask', true, 'Goal');
+      s.create({
+        id: 'c-exec',
+        title: 'Exec',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: '/tmp' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      });
+      s.moveToGroup('c-exec', 'p-ask');
+      s.createProjectAsk('p-ask', { question: 'Overview?', leadProvider: 'claude', leadName: 'Claude Code' });
+      const visible = s.taskMessagesFor('p-ask', 'c-exec', 0, 50);
+      expect(visible.total).toBe(0);
+      expect(s.taskWaiting('p-ask')).toEqual({});
+      expect(s.pendingTaskWake('c-exec')).toBeUndefined();
+      expect(projMod.task_message_visible_to_thread!(false, true, false, false, true, true)).toBe(false);
+    } finally {
+      db.close();
     }
   });
 });

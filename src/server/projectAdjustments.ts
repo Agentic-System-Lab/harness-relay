@@ -224,9 +224,9 @@ export function adjustmentContext(
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 40)
       .map(({ id, title, status, threadId, notes }) => ({ id, title, status, threadId, notes: notes?.slice(0, 400) })),
-    messages: board.messages.slice(-ADJUSTMENT_MESSAGES).map(({ from, to, toUser, text }) => ({
+    messages: board.messages.slice(-ADJUSTMENT_MESSAGES).map(({ from, to, toUser, toLead, text }) => ({
       from: from?.threadId ?? 'user',
-      to: toUser ? 'user' : (to?.threadId ?? 'all'),
+      to: toLead ? 'lead' : toUser ? 'user' : (to?.threadId ?? 'all'),
       text: text.slice(0, 600),
     })),
     ...(bidirectionalLinks.length ? { bidirectionalLinks } : {}),

@@ -46,7 +46,15 @@ import {
   taskThreads,
   type CardSort,
 } from '../src/web/taskGroups';
-import { messageDays, messageParties, messageRows, NO_THREAD, searchMessages } from '../src/web/projectMessages';
+import {
+  LEAD_RECIPIENT,
+  messageDays,
+  messageParties,
+  messageRows,
+  NO_THREAD,
+  searchMessages,
+  USER_RECIPIENT,
+} from '../src/web/projectMessages';
 import { snippetAround } from '../src/shared/search';
 import { segments, shownSegments } from '../src/web/chat';
 
@@ -493,8 +501,21 @@ describe('searching project messages', () => {
       text: 'Please review',
       from: { threadId: 'design-b', title: '設計', name: 'Claude' },
     },
+    {
+      id: '4',
+      seq: 4,
+      createdAt: received('2026-11-30T16:02:00Z'),
+      text: 'What is the overall status?',
+      toLead: true,
+      askId: 'ask-1',
+    },
   ];
-  const rows = messageRows(messages, (id) => (id === 'design-a' ? '設計' : undefined), { fromUser: '你', toAll: '所有對話', toMe: '我' });
+  const rows = messageRows(messages, (id) => (id === 'design-a' ? '設計' : undefined), {
+    fromUser: '你',
+    toAll: '所有對話',
+    toMe: '我',
+    toLead: '首席成員',
+  });
 
   it('matches literal substrings in bodies, current and former chats, member names and localized participants', () => {
     const matching = (query: string) => searchMessages(rows, [query], '', '').map((r) => r.message.id);
@@ -503,15 +524,16 @@ describe('searching project messages', () => {
     expect(matching('設計')).toEqual(['2', '3']);
     expect(matching('文件')).toEqual(['2']);
     expect(matching('@cLaUdE')).toEqual(['2', '3']);
-    expect(matching('你')).toEqual(['1']);
+    expect(matching('你')).toEqual(['1', '4']);
     expect(matching('所有對話')).toEqual(['1', '3']);
+    expect(matching('首席成員')).toEqual(['4']);
     expect(snippetAround('a'.repeat(200) + messages[0]!.text, ['c++  [v2]'], 20, true)).toContain('C++  [v2]');
     expect(snippetAround('a'.repeat(4000), ['a'], 120, true).length).toBe(121);
     const longPhrase = '交付'.repeat(90);
     expect(snippetAround('a'.repeat(100) + longPhrase + 'b'.repeat(100), [longPhrase], 120, true)).toContain(longPhrase);
   });
 
-  it('intersects filters by identity including the user and broadcast, even with duplicate chat titles', () => {
+  it('intersects filters by identity including the user, lead member, and broadcast, even with duplicate chat titles', () => {
     expect(messageParties(rows, 'from')).toEqual([
       { id: 'design-a', title: '設計 · design-a' },
       { id: 'design-b', title: '設計 · design-b' },
@@ -521,13 +543,15 @@ describe('searching project messages', () => {
     expect(searchMessages(rows, ['review'], 'design-b', 'docs')).toEqual([]);
     expect(searchMessages(rows, [], NO_THREAD, NO_THREAD)).toEqual([rows[0]]);
     expect(searchMessages(rows, [], '', NO_THREAD)).toEqual([rows[0], rows[2]]);
+    expect(searchMessages(rows, [], NO_THREAD, LEAD_RECIPIENT)).toEqual([rows[3]]);
+    expect(searchMessages(rows, [], '', USER_RECIPIENT)).toEqual([]);
   });
 
   it('divides the feed at local midnight while keeping arrival order', () => {
     const date = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'Asia/Taipei' });
     expect(messageDays(rows, date)).toEqual([
       { day: 'November 30, 2026', rows: [rows[0]] },
-      { day: 'December 1, 2026', rows: [rows[1], rows[2]] },
+      { day: 'December 1, 2026', rows: [rows[1], rows[2], rows[3]] },
     ]);
   });
 });

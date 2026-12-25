@@ -713,4 +713,94 @@ describe('LlmCostProxy (Phase 2)', () => {
     expect(safeReload.messages[0]!.meta?.compaction).toBeUndefined();
     expect(safeReload.messages[0]!.meta?.inputTokens).toBe(12_000);
   });
+
+  it('isolates prefix stability across cache_control moves, auxiliary/subagent threads, and non-2xx/network errors (H1/M1)', async () => {
+    let statusCode = 200;
+    const upstream = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: 'msg_h1', type: 'message', usage: { input_tokens: 100, output_tokens: 20 } }));
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+    cleanup.push(() => new Promise<void>((r) => upstream.close(() => r())));
+    const port = (upstream.address() as AddressInfo).port;
+
+    const proxy = new LlmCostProxy();
+    await proxy.start();
+    cleanup.push(() => proxy.stop());
+    const route = proxy.createRoute(`http://127.0.0.1:${port}`, { level: 'medium' });
+
+    const post = (messages: unknown[]) =>
+      fetch(`${route.baseUrl}/v1/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-sonnet-4', messages }),
+      }).then((r) => r.text());
+
+    // 1) A 429 retry before the first 200 on the same prompt must NOT falsely credit prefixStableTurns.
+    const msg0WithCache = {
+      role: 'user',
+      content: [{ type: 'text', text: 'Main task prompt', cache_control: { type: 'ephemeral' } }],
+    };
+    statusCode = 429;
+    await post([msg0WithCache]);
+    statusCode = 200;
+    await post([msg0WithCache]);
+    expect(route.metrics().prefixStableTurns).toBe(0);
+    expect(route.metrics().prefixDriftTurns).toBe(0);
+
+    // 2) An unrelated 1-message auxiliary Haiku classifier call on the same route must NOT drift or overwrite the main baseline.
+    await post([{ role: 'user', content: 'Classify title for this chat' }]);
+    expect(route.metrics().prefixStableTurns).toBe(0);
+    expect(route.metrics().prefixDriftTurns).toBe(0);
+
+    // 3) Main Call 2 moves `cache_control` off messages[0] onto messages[2]: must count as STABLE (not drift!).
+    const msg0NoCache = { role: 'user', content: [{ type: 'text', text: 'Main task prompt' }] };
+    const msg1 = { role: 'assistant', content: [{ type: 'text', text: 'Inspecting files...' }] };
+    const msg2WithCache = {
+      role: 'user',
+      content: [{ type: 'text', text: 'Next step', cache_control: { type: 'ephemeral' } }],
+    };
+    await post([msg0NoCache, msg1, msg2WithCache]);
+    expect(route.metrics().prefixStableTurns).toBe(1);
+    expect(route.metrics().prefixDriftTurns).toBe(0);
+
+    // 4) An interleaved 2-turn subagent thread on the same route tracks its own baseline without drifting main.
+    const sub0 = { role: 'user', content: 'Subagent explore prompt' };
+    await post([sub0]);
+    await post([sub0, { role: 'assistant', content: 'Done exploring' }, { role: 'user', content: 'Summarize' }]);
+    expect(route.metrics().prefixStableTurns).toBe(2);
+    expect(route.metrics().prefixDriftTurns).toBe(0);
+
+    // 5) Genuine mid-history mutation on the main thread DOES increment prefixDriftTurns.
+    const msg1Mutated = { role: 'assistant', content: [{ type: 'text', text: 'REWRITTEN HISTORY' }] };
+    await post([msg0NoCache, msg1Mutated, msg2WithCache, { role: 'assistant', content: 'Ok' }]);
+    expect(route.metrics().prefixDriftTurns).toBe(1);
+
+    // 6) Network failure / unreachable upstream before any response: diffProxyMetrics returns undefined (never persists llmCalls: 0).
+    const deadServer = createServer(() => {});
+    await new Promise<void>((r) => deadServer.listen(0, '127.0.0.1', r));
+    const deadPort = (deadServer.address() as AddressInfo).port;
+    await new Promise<void>((r) => deadServer.close(() => r()));
+    const deadRoute = proxy.createRoute(`http://127.0.0.1:${deadPort}`, { level: 'medium' });
+    const bigFile = Array.from({ length: 50 }, (_, i) => `${i + 1}→export const k_${i} = "val_${i}";`).join('\n');
+    const beforeDead = deadRoute.metrics();
+    const deadRes = await fetch(`${deadRoute.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4',
+        messages: [
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'd1', name: 'Read', input: { file_path: 'a.ts' } }] },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'd1', content: bigFile }] },
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'd2', name: 'Read', input: { file_path: 'a.ts' } }] },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'd2', content: bigFile }] },
+        ],
+      }),
+    });
+    expect(deadRes.status).toBe(502);
+    expect(diffProxyMetrics(beforeDead, deadRoute.metrics())).toBeUndefined();
+  });
 });

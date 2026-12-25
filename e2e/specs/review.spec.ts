@@ -701,13 +701,32 @@ test.describe('lead review', () => {
       await expect(footerRows.nth(1).locator('td').nth(1)).toHaveText('—');
       await expect(footerRows.nth(1).locator('td').nth(2)).toHaveText('—');
 
-      // Persists across reload and fits cleanly at 320px phone width with no page overflow.
-      await page.setViewportSize({ width: 320, height: 640 });
+      // Persists across reload and fits cleanly at 320px phone & 768px tablet widths with no page overflow.
+      await page.setViewportSize({ width: 768, height: 1024 });
       await page.reload();
       await breakdown.locator('summary').click();
       await expect(table.locator('tbody tr.question-usage-compaction-row')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      await expect(table.locator('tbody tr.question-usage-compaction-row')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
+
+      // Follow-up Turn 2 reuses the same session route: zero newly compacted blocks, yet cached patches still save input!
+      await relay.api(`/api/conversations/${created.id}/messages`, {
+        method: 'POST',
+        body: { text: 'Continue e2e:proxycompact=cached' },
+      });
+      await settled(relay, created.id);
+      await page.reload();
+      const turn2Breakdown = page.locator('.question-usage').nth(1);
+      await turn2Breakdown.locator('summary').click();
+      const turn2Table = turn2Breakdown.getByRole('table', { name: 'Question usage' });
+      await expect(turn2Table.locator('tbody th')).toHaveText([/@Claude/, 'Token compaction · @Claude · cached patches · cache stable']);
+      await expect(turn2Table.locator('tbody tr.question-usage-compaction-row td').nth(0)).toHaveText(/^~[\d,]+ saved$/);
+      await expect(turn2Table.locator('tfoot tr').nth(0).locator('td')).toHaveText(['120', '40', 'Unknown']);
+      await expect(turn2Table.locator('tfoot tr').nth(1).locator('th')).toHaveText('Estimated input saved');
     } finally {
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
@@ -843,6 +862,21 @@ test.describe('lead review in Chinese, on a narrow phone', () => {
       await expect(zhTable.locator('tfoot tr').nth(1).locator('th')).toHaveText('估計節省輸入');
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
+
+      // Turn 2 follow-up reusing cached patches in zh-TW dark theme.
+      await relay.api(`/api/conversations/${created.id}/messages`, {
+        method: 'POST',
+        body: { text: '繼續處理 e2e:proxycompact=cached' },
+      });
+      await settled(relay, created.id);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.reload();
+      const zhTurn2 = page.locator('.question-usage').nth(1);
+      await zhTurn2.locator('summary').click();
+      const zhTurn2Table = zhTurn2.getByRole('table', { name: '問題用量明細' });
+      await expect(zhTurn2Table.locator('tbody th')).toHaveText([/@Claude/, '省 Token 優化 · @Claude · 沿用先前壓縮 · 快取穩定']);
+      await expect(zhTurn2Table.locator('tbody tr.question-usage-compaction-row td').nth(0)).toHaveText(/^省 ~[\d,]+$/);
+      await expect(zhTurn2Table.locator('tfoot tr').nth(1).locator('th')).toHaveText('估計節省輸入');
     } finally {
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }

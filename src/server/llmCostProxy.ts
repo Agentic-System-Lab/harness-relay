@@ -96,8 +96,11 @@ interface ActiveRoute {
   upstream: string;
   level: CompactionLevel;
   store: BlockPatchStore;
-  /** Serialized message hashes from the previous turn to verify prefix stability across turns. */
-  lastMessageHashes: string[];
+  /**
+   * Serialized (`cache_control`-stripped) message hashes per conversation thread root (`messageHashes[0]`)
+   * from the previous successful 2xx call, isolating main turns from auxiliary/subagent threads on the same route.
+   */
+  prefixBaselines: Map<string, string[]>;
   prefixStableTurns: number;
   prefixDriftTurns: number;
   totalCalls: number;
@@ -110,6 +113,7 @@ interface ActiveRoute {
 }
 
 const MAX_RECORDED_CALLS = 200;
+const MAX_PREFIX_BASELINES = 16;
 const DEFAULT_MAX_BODY_BYTES = DEFAULT_COST_PROXY_MAX_BODY_MB * 1024 * 1024;
 const HOP_HEADERS = new Set([
   'host',
@@ -124,6 +128,24 @@ const HOP_HEADERS = new Set([
 
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 24);
+}
+
+/** Recursively omit Anthropic's ephemeral `cache_control` breakpoint keys so breakpoint moves do not look like prefix drift. */
+function stripCacheControl(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripCacheControl);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === 'cache_control') continue;
+      out[k] = stripCacheControl(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+function hashMessageForPrefix(message: unknown): string {
+  return sha256(JSON.stringify(stripCacheControl(message)));
 }
 
 function summarizeToolInput(name: string, input: unknown): string {
@@ -246,7 +268,7 @@ export function rewriteRequestPayload(
 
     const nextPayload =
       compactedThisTurn > 0 || nextMessages.some((m, i) => m !== messages[i]) ? { ...payload, messages: nextMessages } : payload;
-    const messageHashes = nextMessages.map((m) => sha256(JSON.stringify(m)));
+    const messageHashes = nextMessages.map(hashMessageForPrefix);
     return { payload: nextPayload, compactedThisTurn, savedCharsThisCall, messageHashes };
   }
 
@@ -293,7 +315,7 @@ export function rewriteRequestPayload(
     });
 
     const nextPayload = nextMessages.some((m, i) => m !== messages[i]) ? { ...payload, messages: nextMessages } : payload;
-    const messageHashes = nextMessages.map((m) => sha256(JSON.stringify(m)));
+    const messageHashes = nextMessages.map(hashMessageForPrefix);
     return { payload: nextPayload, compactedThisTurn, savedCharsThisCall, messageHashes };
   }
 
@@ -333,7 +355,7 @@ export function rewriteRequestPayload(
     });
 
     const nextPayload = nextItems.some((m, i) => m !== items[i]) ? { ...payload, input: nextItems } : payload;
-    const messageHashes = nextItems.map((m) => sha256(JSON.stringify(m)));
+    const messageHashes = nextItems.map(hashMessageForPrefix);
     return { payload: nextPayload, compactedThisTurn, savedCharsThisCall, messageHashes };
   }
 
@@ -475,7 +497,7 @@ export class LlmCostProxy {
       upstream: upstreamBaseUrl.replace(/\/+$/, ''),
       level,
       store: new BlockPatchStore(o),
-      lastMessageHashes: [],
+      prefixBaselines: new Map(),
       prefixStableTurns: 0,
       prefixDriftTurns: 0,
       totalCalls: 0,
@@ -583,7 +605,7 @@ export class LlmCostProxy {
     let model: string | undefined;
     let compactedThisTurn = 0;
     let savedCharsThisCall = 0;
-    let prefixStable: boolean | null = null;
+    let messageHashes: string[] = [];
     const reqEncoding = req.headers['content-encoding']?.trim().toLowerCase();
     const isCompressed = Boolean(reqEncoding && reqEncoding !== 'identity');
 
@@ -600,15 +622,7 @@ export class LlmCostProxy {
         const rewritten = rewriteRequestPayload(dialect, parsed, activeRoute.store);
         compactedThisTurn = rewritten.compactedThisTurn;
         savedCharsThisCall = rewritten.savedCharsThisCall;
-        if (rewritten.messageHashes.length > 0) {
-          prefixStable = checkPrefixStability(activeRoute.lastMessageHashes, rewritten.messageHashes);
-          if (prefixStable === true) activeRoute.prefixStableTurns++;
-          else if (prefixStable === false) activeRoute.prefixDriftTurns++;
-          // Only advance baseline hashes on main conversation turns (not short auxiliary/title calls)
-          if (rewritten.messageHashes.length >= activeRoute.lastMessageHashes.length) {
-            activeRoute.lastMessageHashes = rewritten.messageHashes;
-          }
-        }
+        messageHashes = rewritten.messageHashes;
         if (rewritten.payload !== parsed) {
           outBody = Buffer.from(JSON.stringify(rewritten.payload), 'utf8');
         }
@@ -762,13 +776,31 @@ export class LlmCostProxy {
               activeRoute.totalOutputTokens += usage.outputTokens;
               const statusOk = status >= 200 && status < 300;
               const countedSavedChars = proxyCallCountsSavings({
-                isPassthrough: false,
+                isPassthrough: (dialect as ProxyDialect) === 'passthrough',
                 statusOk,
                 hasSavedChars: savedCharsThisCall > 0,
               })
                 ? savedCharsThisCall
                 : 0;
               activeRoute.totalRequestSavedChars += countedSavedChars;
+              let prefixStable: boolean | null = null;
+              if (statusOk && messageHashes.length > 0) {
+                const rootKey = messageHashes[0]!;
+                const prev = activeRoute.prefixBaselines.get(rootKey);
+                if (prev) {
+                  prefixStable = checkPrefixStability(prev, messageHashes);
+                  if (prefixStable === true) activeRoute.prefixStableTurns++;
+                  else if (prefixStable === false) activeRoute.prefixDriftTurns++;
+                }
+                if (!prev || messageHashes.length >= prev.length) {
+                  activeRoute.prefixBaselines.delete(rootKey);
+                  activeRoute.prefixBaselines.set(rootKey, messageHashes);
+                  if (activeRoute.prefixBaselines.size > MAX_PREFIX_BASELINES) {
+                    const oldest = activeRoute.prefixBaselines.keys().next().value;
+                    if (oldest !== undefined) activeRoute.prefixBaselines.delete(oldest);
+                  }
+                }
+              }
               if (activeRoute.calls.length >= MAX_RECORDED_CALLS) activeRoute.calls.shift();
               activeRoute.calls.push({
                 index: activeRoute.totalCalls,
@@ -821,7 +853,7 @@ export function diffProxyMetrics(before: ProxyRouteMetrics, after: ProxyRouteMet
   const requestSavedChars = delta(after.requestSavedChars, before.requestSavedChars);
   const prefixStableTurns = delta(after.prefixStableTurns, before.prefixStableTurns);
   const prefixDriftTurns = delta(after.prefixDriftTurns, before.prefixDriftTurns);
-  if (llmCalls === 0 && compactedBlocks === 0 && requestSavedChars === 0) return undefined;
+  if (llmCalls === 0 && requestSavedChars === 0) return undefined;
   return {
     ...(after.level !== 'off' ? { level: after.level } : {}),
     llmCalls,
