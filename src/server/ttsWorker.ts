@@ -272,6 +272,10 @@ export class LocalTtsWorker {
     w.idleTimer.unref();
   }
 
+  isActive(): boolean {
+    return Boolean(this.active && !this.active.closed && this.active.ready);
+  }
+
   isRunningFor(init: LocalTtsWorkerInit): boolean {
     return Boolean(this.active && !this.active.closed && this.active.ready && this.active.key === this.workerKey(init));
   }
@@ -725,6 +729,10 @@ class QwenTtsWorkerBase {
       if (this.active === w && !w.pending) this.stop();
     }, this.idleMs);
     w.idleTimer.unref();
+  }
+
+  isActive(): boolean {
+    return Boolean(this.active && !this.active.closed && this.active.ready);
   }
 
   async ensureReady(init: QwenTtsWorkerInit, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<void> {

@@ -943,6 +943,8 @@ describe('TtsService & /api/tts routes', () => {
     const zhFastHit = await mlxTts.speak({ text: '測試蘋果晶片加速。', speakerKey: 'a1', roster: ['a1', 'a2'], rate: 1.5, lang: 'zh-TW' });
     expect(zhFastHit.cached).toBe(true);
     expect(zhFastHit.synthesizedRate).toBe(1);
+    // While the resident MLX worker is active, its own memory footprint is credited back (like Ollama's evictable bytes).
+    expect(mlxTts.status().local.backends.find((b) => b.id === 'mlx-metal')?.fit).toBe('fits');
 
     const cpuBuild = TTS_SHERPA_BUILDS['darwin-arm64']!;
     const cpuBin = join(mlxRoot, 'engine', 'v2.0.3', cpuBuild.bin);

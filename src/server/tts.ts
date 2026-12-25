@@ -595,16 +595,23 @@ export class TtsService {
       };
     }
     const mem = this.probeHostMemory();
+    // Mirror Ollama's `evictableOllamaBytes`: memory already held by our own active resident TTS worker
+    // is reusable/already-allocated for this model so warming up never causes the model to mark itself insufficient.
+    const cpuHeld = this.worker.isActive() ? TTS_LOCAL_MODEL_SPECS[this.settings.tts.localModel].requiredMemoryBytes : 0;
+    const mlxHeld = this.mlxWorker.isActive() ? TTS_MLX_REQUIRED_MEMORY_BYTES : 0;
+    const cudaHeld = this.cudaWorker.isActive() ? TTS_CUDA_REQUIRED_MEMORY_BYTES : 0;
     const ramAvailableBytes = computeEffectiveMemoryBudget({
       totalRamBytes: mem.totalRamBytes,
       availableRamBytes: mem.availableRamBytes,
       unifiedMemory: false,
+      evictableOllamaBytes: cpuHeld,
     });
     if (hw.gpu === 'metal') {
       const gpuAvailableBytes = computeEffectiveMemoryBudget({
         totalRamBytes: mem.totalRamBytes,
         availableRamBytes: mem.availableRamBytes,
         unifiedMemory: true,
+        evictableOllamaBytes: mlxHeld,
       });
       return { gpuTotalBytes: mem.totalRamBytes, gpuAvailableBytes, ramAvailableBytes };
     }
@@ -613,7 +620,7 @@ export class TtsService {
       const free = mem.gpuVramFreeBytes !== undefined && mem.gpuVramFreeBytes >= 0 ? mem.gpuVramFreeBytes : mem.gpuVramTotalBytes;
       return {
         gpuTotalBytes: mem.gpuVramTotalBytes,
-        gpuAvailableBytes: Math.min(mem.gpuVramTotalBytes, free),
+        gpuAvailableBytes: Math.min(mem.gpuVramTotalBytes, free + cudaHeld),
         ramAvailableBytes,
       };
     }
