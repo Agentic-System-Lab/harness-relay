@@ -654,10 +654,13 @@ async function shutdown(code = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   // Never hang on the way out (Node would wait for a stuck database read: `exitAfterRunDatabaseReads`).
+  // Allow enough time for drain (5s) + AgentsView flush (2s) + killAll grace (3s) to finish cleanly
+  // before forcing exit, so the listening socket is not released while agent process groups survive.
   setTimeout(() => {
+    void killAll().catch(() => {});
     if (runDatabaseReadsLeft()) process.kill(process.pid, 'SIGKILL');
     process.exit(1);
-  }, 10_000).unref();
+  }, 15_000).unref();
   // Keep holding the listening socket (returning 503 via `isShuttingDown`) until every agent process
   // group has exited (`killAll`), so a sandboxed command cannot squat the port during teardown.
   scheduler.stop();
@@ -688,7 +691,7 @@ async function shutdown(code = 0): Promise<void> {
   // Let stopped runs write their final state while the database is still open.
   await Promise.all([orchestrator.settled(5000), Promise.race([installsStopped, new Promise((r) => setTimeout(r, 5000))])]);
   // And give AgentsView the last turns (each request times out on its own).
-  await Promise.race([agentsView.idle(), new Promise((r) => setTimeout(r, 3000))]);
+  await Promise.race([agentsView.idle(), new Promise((r) => setTimeout(r, 2000))]);
   // SIGTERM, then SIGKILL every agent process group that is still around (including subprocesses).
   await killAll();
   // Every agent is gone: now it is safe to release the listening port.

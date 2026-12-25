@@ -171,7 +171,18 @@ import {
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
-import { fileInRoot, fileRoots, listFolder, mediaInRoot, previewFile, readPreview, zipPlan, type ZipPlan } from './files';
+import {
+  fileInRoot,
+  fileRoots,
+  isProtectedRootLink,
+  isSafeConfiguredRoot,
+  listFolder,
+  mediaInRoot,
+  previewFile,
+  readPreview,
+  zipPlan,
+  type ZipPlan,
+} from './files';
 import { fileKey, withheldFileKeys } from './db';
 import { createFolder, deletePath, rootReadOnly, saveText, uploadFile } from './fileEdit';
 import { zipStream } from './zip';
@@ -589,14 +600,22 @@ export function createApp({
     const origin = c.req.header('origin');
     if (origin?.startsWith('https://')) return true;
     const xfProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
-    const host = (c.req.header('host') ?? '').replace(/:\d+$/, '');
-    return xfProto === 'https' && extraHosts.includes(host);
+    const host = (c.req.header('host') ?? '').replace(/:\d+$/, '').toLowerCase();
+    return xfProto === 'https' && extraHosts.some((h) => h.toLowerCase() === host);
   }
 
-  /** Reads the session cookie, preferring the host-locked `__Host-` cookie on HTTPS requests. */
+  /**
+   * Reads the session cookie:
+   * - On HTTPS requests, strictly requires the host-locked `__Host-` cookie (blocks sibling-domain
+   *   `relay_session` cookie tossing).
+   * - On plain-HTTP requests (including behind reverse proxies that strip `X-Forwarded-Proto` on `GET`
+   *   after setting `__Host-relay_session` on `POST /api/auth/login`), checks `__Host-relay_session`
+   *   first (browsers only store/send `__Host-` over HTTPS per RFC 6265bis) before falling back to
+   *   `relay_session`.
+   */
   function sessionCookieOf(c: Context): string | undefined {
-    if (isHttpsRequest(c)) return getCookie(c, HOST_SESSION_COOKIE) ?? getCookie(c, SESSION_COOKIE);
-    return getCookie(c, SESSION_COOKIE);
+    if (isHttpsRequest(c)) return getCookie(c, HOST_SESSION_COOKIE);
+    return getCookie(c, HOST_SESSION_COOKIE) ?? getCookie(c, SESSION_COOKIE);
   }
 
   /** Subscribes `onRevoked` to fire if the current request's session is revoked while an SSE stream is open. */
@@ -753,7 +772,9 @@ export function createApp({
     if (!auth.revoke(id)) throw new HttpError(404, t().signInNoSession);
     if (id === sessions.get(c.req.raw)) {
       deleteCookie(c, SESSION_COOKIE, { path: '/api' });
-      if (isHttpsRequest(c)) deleteCookie(c, HOST_SESSION_COOKIE, { path: '/', secure: true });
+      if (isHttpsRequest(c) || getCookie(c, HOST_SESSION_COOKIE) !== undefined) {
+        deleteCookie(c, HOST_SESSION_COOKIE, { path: '/', secure: true });
+      }
     }
     return c.json({ ok: true });
   });
@@ -4591,7 +4612,7 @@ export function createApp({
     const id = c.req.param('id') ?? '';
     if (c.req.path.startsWith('/api/groups/')) {
       const root = getTaskGroup(id).task?.root;
-      if (!root) throw new HttpError(404, t().fileRootNotFound);
+      if (!root || !isSafeConfiguredRoot(root, [root])) throw new HttpError(404, t().fileRootNotFound);
       return [{ id: 'cwd', path: root }];
     }
     const conv = getConv(id);
@@ -4614,12 +4635,14 @@ export function createApp({
 
   filesGet('/files', (c) => {
     const { roots, root, path } = fileTarget(c);
+    const rawRoot = rootPath(roots, root);
     let canonicalRoot: string;
     try {
-      canonicalRoot = realpathSync.native(rootPath(roots, root));
+      canonicalRoot = realpathSync.native(rawRoot);
     } catch {
       throw new HttpError(404, t().fileRootNotFound);
     }
+    if (isProtectedRootLink(rawRoot, canonicalRoot)) throw new HttpError(404, t().fileRootNotFound);
     // A project's folder on its board is only read: files change from one of its chats.
     const readOnly = c.req.path.startsWith('/api/groups/')
       ? t().projectFilesReadOnly
@@ -4826,12 +4849,13 @@ export function createApp({
           if (bytesRead === 0) break;
           filled += bytesRead;
         }
+        headers['Content-Length'] = String(filled);
         return new Response(new Uint8Array(buf.buffer, buf.byteOffset, filled), { status, headers });
       }
-      handedOff = true;
       const stream = fh.createReadStream({ start, end, autoClose: true });
-      c.req.raw.signal?.addEventListener('abort', () => stream.destroy(), { once: true });
       const body = Readable.toWeb(stream) as ReadableStream;
+      handedOff = true;
+      c.req.raw.signal?.addEventListener('abort', () => stream.destroy(), { once: true });
       return new Response(body, { status, headers });
     } finally {
       if (!handedOff) await fh.close().catch(() => {});

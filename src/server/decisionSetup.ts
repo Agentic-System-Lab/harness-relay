@@ -274,7 +274,10 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-/** Follows redirects manually while requiring HTTPS on the initial URL and every redirect hop. */
+/** Trusted HTTPS hosts allowed when downloading standalone `ollaya` GitHub release assets. */
+const OLLAYA_ALLOWED_HOSTS = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
+
+/** Follows redirects manually while requiring HTTPS and an allowlisted GitHub release host on every hop. */
 export async function fetchOllayaHttpsOnly(url: string, signal: AbortSignal, fetchFn: typeof fetch = fetch): Promise<Response> {
   let current = url;
   const MAX_REDIRECTS = 5;
@@ -288,6 +291,9 @@ export async function fetchOllayaHttpsOnly(url: string, signal: AbortSignal, fet
     if (parsed.protocol !== 'https:') {
       throw new Error(hop === 0 ? 'ollaya download URL must use HTTPS' : 'ollaya download redirected off HTTPS');
     }
+    if (!OLLAYA_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) {
+      throw new Error(`ollaya download host is not allowed: ${parsed.hostname}`);
+    }
     const res = await fetchFn(current, { redirect: 'manual', signal });
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
@@ -296,9 +302,22 @@ export async function fetchOllayaHttpsOnly(url: string, signal: AbortSignal, fet
       current = new URL(loc, parsed).toString();
       continue;
     }
-    if (res.url && !res.url.startsWith('https://')) {
-      void res.body?.cancel().catch(() => undefined);
-      throw new Error('ollaya download redirected off HTTPS');
+    if (res.url) {
+      let finalUrl: URL;
+      try {
+        finalUrl = new URL(res.url);
+      } catch {
+        void res.body?.cancel().catch(() => undefined);
+        throw new Error('ollaya download returned invalid final URL');
+      }
+      if (finalUrl.protocol !== 'https:') {
+        void res.body?.cancel().catch(() => undefined);
+        throw new Error('ollaya download redirected off HTTPS');
+      }
+      if (!OLLAYA_ALLOWED_HOSTS.has(finalUrl.hostname.toLowerCase())) {
+        void res.body?.cancel().catch(() => undefined);
+        throw new Error(`ollaya download host is not allowed: ${finalUrl.hostname}`);
+      }
     }
     return res;
   }

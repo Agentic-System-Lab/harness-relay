@@ -13,7 +13,7 @@ import {
   type BigIntStats,
 } from 'node:fs';
 import { readdir, realpath, stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import {
   FILE_EDIT_LIMITS,
   FILE_LIMITS,
@@ -30,7 +30,7 @@ import { mediaType } from '../shared/media';
 import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
-import { isOutsideRel, protectedReads } from './protect';
+import { agentProtectedReads, isOutsideRel } from './protect';
 import { safeWorktreeDir, unignoredFiles } from './workspace';
 import type { ZipEntry } from './zip';
 
@@ -55,7 +55,7 @@ export function isProtectedRootLink(root: string, realRoot: string): boolean {
     return false;
   }
   if (!linked) return false;
-  for (const p of protectedReads()) {
+  for (const p of agentProtectedReads()) {
     let realP: string;
     try {
       realP = realpathSync(p);
@@ -72,28 +72,50 @@ export function isProtectedRootLink(root: string, realRoot: string): boolean {
 
 /**
  * Whether `path` is safe to expose as a file/media root alongside `allCwds`:
- * - If `path` is lexically nested inside another working directory `outer` of the same conversation,
- *   walks every component from `outer` down to `path` and rejects any symbolic link (closing the
- *   agent-controlled `mv docs docs.orig && ln -s <secret> docs` root swap).
- * - If `path` itself is a symlink whose target overlaps `protectedReads()`, rejects it.
+ * - If `path` is nested inside another working directory `outer` of the same conversation (checked
+ *   both lexically and against canonicalized parents so `/var` vs `/private/var` or case differences
+ *   never skip the walk), walks every component from `outer` down to `path` and rejects any symbolic
+ *   link (closing the agent-controlled `mv docs docs.orig && ln -s <secret> docs` root swap).
+ * - If `path` itself is a symlink whose target overlaps `agentProtectedReads()`, rejects it.
  */
 export function isSafeConfiguredRoot(path: string, allCwds: readonly string[]): boolean {
   const normPath = resolve(path);
-  for (const other of allCwds) {
-    const normOther = resolve(other);
-    if (normOther === normPath) continue;
-    const rel = relative(normOther, normPath);
-    if (rel && !isOutsideRel(rel)) {
-      let at = normOther;
-      for (const part of rel.split(sep).filter(Boolean)) {
-        at = join(at, part);
-        try {
-          if (lstatSync(at).isSymbolicLink()) return false;
-        } catch {
-          return false;
-        }
+  const canonParent = (() => {
+    try {
+      return join(realpathSync(dirname(normPath)), basename(normPath));
+    } catch {
+      return normPath;
+    }
+  })();
+  const walkIfNested = (outer: string, inner: string): boolean => {
+    const fold = (p: string) => (process.platform === 'darwin' || process.platform === 'win32' ? p.toLowerCase() : p);
+    if (fold(outer) === fold(inner)) return true;
+    const rel = relative(fold(outer), fold(inner));
+    if (!rel || isOutsideRel(rel)) return true;
+    // Re-compute relative with original casing for filesystem traversal.
+    const rawRel = relative(outer, inner);
+    const parts = (rawRel && !isOutsideRel(rawRel) ? rawRel : rel).split(sep).filter(Boolean);
+    let at = outer;
+    for (const part of parts) {
+      at = join(at, part);
+      try {
+        if (lstatSync(at).isSymbolicLink()) return false;
+      } catch {
+        return false;
       }
     }
+    return true;
+  };
+  for (const other of allCwds) {
+    const normOther = resolve(other);
+    if (!walkIfNested(normOther, normPath)) return false;
+    let realOther: string;
+    try {
+      realOther = realpathSync(normOther);
+    } catch {
+      continue;
+    }
+    if (!walkIfNested(realOther, canonParent)) return false;
   }
   try {
     if (isProtectedRootLink(path, realpathSync(path))) return false;

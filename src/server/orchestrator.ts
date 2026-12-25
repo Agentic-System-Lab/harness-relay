@@ -8613,7 +8613,11 @@ export class Orchestrator {
       // started it, which fails it as a run that failed (`abortStart()`), unless the server is stopping (the next start
       // decides).
       if (runId && !this.runs.has(convId) && !this.closing) {
-        this.store.durable.abortStart(runId);
+        try {
+          this.store.durable.abortStart(runId);
+        } catch (abortErr) {
+          console.error('[orchestrator] abortStart failed after start error:', (abortErr as Error).message);
+        }
       }
       if (lockRoots && !this.runs.has(convId)) this.unlockDirs(lockRoots, convId);
       this.designing.delete(convId);
@@ -9056,8 +9060,8 @@ export class Orchestrator {
     const run = this.runs.get(convId);
     const reserved = this.reserved.get(convId);
     const starting = this.starting.get(convId);
-    // Abort live work and claims BEFORE persisting to SQLite so an ENOSPC/EIO write failure still stops
-    // running CLIs immediately, while letting the persistence error propagate instead of falsely returning 200.
+    // Abort live work and claims BEFORE persisting Stop to SQLite so an ENOSPC/EIO write failure
+    // never leaves running CLIs alive; `stopHold()` logs and falls back to `durable.markStopped()`.
     run?.abort.abort();
     this.checking.get(convId)?.abort();
     const claims = this.claims.stop(convId);

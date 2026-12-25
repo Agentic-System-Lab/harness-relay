@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, Conversation } from '../src/shared/types';
 import { openDatabase, transaction } from '../src/server/db';
 import { DurableRunStore } from '../src/server/durableRuns';
@@ -300,6 +300,78 @@ describe('concurrency & state-machine audit regressions', () => {
       store.create(conv);
       expect(orch.startConfirmed(conv, false, undefined)).toBe(false);
       expect(orch.isRunning(conv.id)).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('M1 MC-1: stop() still aborts live run and attempts durable.markStopped fallback when saveStop throws SQLITE_FULL', () => {
+    const base = makeTemp('relay-m1-mc1-');
+    const db = openDatabase(join(base, 'relay.db'));
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const conv = mkConv('c1', base);
+      store.create(conv);
+      const run = store.durable.createRun({ conversationId: 'c1', origin: 'user', phase: 'turns' });
+      const ac = new AbortController();
+      // Attach a live in-memory run handle to simulate a turn in progress
+      (orch as unknown as { runs: Map<string, { abort: AbortController; done: Promise<void> }> }).runs.set('c1', {
+        abort: ac,
+        done: Promise.resolve(),
+      });
+      const saveSpy = vi.spyOn(store, 'saveStop').mockImplementation(() => {
+        throw new Error('SQLITE_FULL: database or disk is full');
+      });
+      const markSpy = vi.spyOn(store.durable, 'markStopped');
+      expect(() => orch.stop('c1')).not.toThrow();
+      expect(ac.signal.aborted).toBe(true);
+      expect(saveSpy).toHaveBeenCalled();
+      expect(markSpy).toHaveBeenCalledWith('c1');
+      expect(store.durable.getRun(run.id)?.checkpoint.stopped).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('M1 CR-D-1: Orchestrator.start() cleans up runs, designing, and directory locks even when both DB write and abortStart throw', async () => {
+    const base = makeTemp('relay-m1-crd1-live-');
+    const db = openDatabase(join(base, 'relay.db'));
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const conv = mkConv('c1', base, {
+        messages: [
+          {
+            id: 'm1',
+            author: { kind: 'user' },
+            createdAt: 1,
+            parts: [{ type: 'text', text: 'hello' }],
+            status: 'done',
+          },
+        ],
+      });
+      store.create(conv);
+      vi.spyOn(store.durable, 'createRun').mockImplementation(() => {
+        throw new Error('SQLITE_FULL: cannot create run');
+      });
+      vi.spyOn(store.durable, 'abortStart').mockImplementation(() => {
+        throw new Error('SQLITE_FULL: cannot abort start');
+      });
+      await expect(
+        (
+          orch as unknown as {
+            start: (conv: Conversation, posted: ChatMessage[], from: number) => Promise<void>;
+          }
+        ).start(conv, conv.messages, 1),
+      ).rejects.toThrow('SQLITE_FULL');
+      expect(orch.isRunning('c1')).toBe(false);
+      // No leaked directory locks: a second conversation in the same folder is not blocked
+      expect((orch as unknown as { dirLocks: Map<string, string> }).dirLocks.size).toBe(0);
     } finally {
       db.close();
     }

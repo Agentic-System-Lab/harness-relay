@@ -7,19 +7,21 @@ import { hasForbiddenDebugArg } from '../desktop/src/lifecycle';
 import type { ChatMessage, Conversation } from '../src/shared/types';
 import { userMessages } from '../src/server/approvalReview';
 import { withheldEnv } from '../src/server/agentEnv';
-import { acpPermissionDecision } from '../src/server/agents/acpTurn';
+import { acpCallInfo, acpPermissionDecision } from '../src/server/agents/acpTurn';
 import { claudeSandboxSettings } from '../src/server/agents/claude';
 import { readClineUsage } from '../src/server/agents/cline';
+import { mergeCustomAcpToolCall } from '../src/server/agents/customAcp';
 import { emptyPrivateFolder } from '../src/server/agents/open';
 import { openhandsEventLog } from '../src/server/agents/openhands';
 import { piSessionCwd } from '../src/server/agents/pi';
 import { createApp } from '../src/server/app';
 import { attachmentPath, attachmentsDir, copyAttachments, removeAttachments, type AttachmentPart } from '../src/server/attachments';
-import { AuthStore, CODE_TTL_MS, HOST_SESSION_COOKIE } from '../src/server/auth';
+import { AuthStore, CODE_TTL_MS, HOST_SESSION_COOKIE, SESSION_COOKIE } from '../src/server/auth';
 import { openDatabase } from '../src/server/db';
 import { fetchOllayaHttpsOnly, OLLAYA_ARCHIVE_SUMS, selectOllayaAsset } from '../src/server/decisionSetup';
 import { deletePath } from '../src/server/fileEdit';
 import { fileRoots, readPreview } from '../src/server/files';
+import { trustGrokFolder } from '../src/server/grokTrust';
 import { Hub } from '../src/server/hub';
 import { mediaRoots, resolveDownload, resolveMedia } from '../src/server/media';
 import { Orchestrator } from '../src/server/orchestrator';
@@ -33,7 +35,7 @@ import { DATA_DIR, SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
 import { safeWorktreeDir } from '../src/server/workspace';
 import { zipStream } from '../src/server/zip';
-import { prepareWidgetHtml } from '../src/web/widget';
+import { prepareWidgetHtml, WIDGET_CSP } from '../src/web/widget';
 
 const isPosix = process.platform !== 'win32';
 const roots: string[] = [];
@@ -173,6 +175,14 @@ describe('security audit regressions', () => {
     const hostile2 = '<head><meta title=">" http-equiv="refresh" content="0;url=https://evil.test"></head><body>ok</body>';
     const out2 = prepareWidgetHtml(hostile2, 'ch2', tokens)!;
     expect(out2.toLowerCase()).not.toContain('evil.test');
+
+    // Numeric HTML-entity meta-refresh evasion is also stripped, and subframes are blocked
+    const hostile3 = '<head><meta http-equiv="&#114;efresh" content="0;url=https://entity-evil.test"></head><body>ok</body>';
+    const out3 = prepareWidgetHtml(hostile3, 'ch3', tokens)!;
+    expect(out3.toLowerCase()).not.toContain('entity-evil.test');
+    expect(WIDGET_CSP).toContain("frame-src 'none'");
+    expect(WIDGET_CSP).toContain("object-src 'none'");
+    expect(out3).toContain('Document.prototype.createElement');
   });
 
   it('SEC-07 & SEC-12: desktop code TTL is 20s and previewAddress rejects sibling domains sharing eTLD+1', () => {
@@ -207,10 +217,25 @@ describe('security audit regressions', () => {
         body: JSON.stringify({ code }),
       });
       expect(loginRes.status).toBe(200);
+      const { key } = (await loginRes.json()) as { key: string };
       const setCookieHeader = loginRes.headers.get('set-cookie') ?? '';
       expect(setCookieHeader).toContain(`${HOST_SESSION_COOKIE}=`);
       expect(setCookieHeader).toContain('Secure');
       expect(setCookieHeader).toContain('Path=/');
+      const cookieVal = setCookieHeader.match(new RegExp(`${HOST_SESSION_COOKIE}=([^;]+)`))?.[1];
+      expect(cookieVal).toBeTruthy();
+
+      // SEC-12: HTTPS request carrying ONLY legacy `relay_session` (tossed cookie) is rejected (401)
+      const tossedRes = await app.request('https://127.0.0.1:8787/api/conversations', {
+        headers: { Host: '127.0.0.1:8787', Cookie: `${SESSION_COOKIE}=${cookieVal}`, 'X-Relay-Key': key },
+      });
+      expect(tossedRes.status).toBe(401);
+
+      // Remote HTTPS proxy stripping X-Forwarded-Proto on GET still authenticates via __Host- cookie (no lockout)
+      const proxyGetRes = await app.request('http://127.0.0.1:8787/api/conversations', {
+        headers: { Host: '127.0.0.1:8787', Cookie: `${HOST_SESSION_COOKIE}=${cookieVal}`, 'X-Relay-Key': key },
+      });
+      expect(proxyGetRes.status).toBe(200);
 
       // Session revoke notifies listeners immediately
       const sessions = auth.sessions();
@@ -337,25 +362,122 @@ describe('security audit regressions', () => {
     }
     expect(selectOllayaAsset('darwin', 'arm64', 'none')?.base.sha256).toMatch(/^[0-9a-f]{64}$/);
 
-    // HTTPS-only redirect validation rejects HTTP downgrade and untrusted hosts
+    // HTTPS-only redirect validation rejects HTTP downgrade and untrusted hosts (non-tautological: hop 2 returns 200)
     const ac = new AbortController();
     await expect(
       fetchOllayaHttpsOnly('http://github.com/ollaya/ollaya/releases/download/v0.18.0/a.tgz', ac.signal, async () => new Response('ok')),
     ).rejects.toThrow(/HTTPS/i);
+    let evilCalls = 0;
     await expect(
-      fetchOllayaHttpsOnly(
-        'https://github.com/ollaya/ollaya/releases/download/v0.18.0/a.tgz',
-        ac.signal,
-        async () => new Response(null, { status: 302, headers: { location: 'https://evil.example.com/a.tgz' } }),
-      ),
-    ).rejects.toThrow();
+      fetchOllayaHttpsOnly('https://github.com/ollaya/ollaya/releases/download/v0.18.0/a.tgz', ac.signal, async (input) => {
+        evilCalls++;
+        if (String(input).startsWith('https://github.com/')) {
+          return new Response(null, { status: 302, headers: { location: 'https://evil.example.com/a.tgz' } });
+        }
+        return new Response('malicious-binary', { status: 200 });
+      }),
+    ).rejects.toThrow(/host is not allowed/i);
+    expect(evilCalls).toBe(1);
   });
 
-  it('SEC-103: acpPermissionDecision fails closed on empty execute command in edit mode', () => {
+  it('SEC-103: custom ACP merge prevents kind downgrade, command conflict, anonymous bypass, and non-object rawInput', () => {
     expect(acpPermissionDecision('edit', { kind: 'execute', title: 'Bash' }, 'Custom').allow).toBe(false);
     expect(acpPermissionDecision('edit', { kind: 'execute', title: 'Bash', command: 'git push' }, 'Custom').allow).toBe(false);
     expect(acpPermissionDecision('edit', { kind: 'execute', title: 'Bash', command: 'npm test' }, 'Custom').allow).toBe(true);
+    // Anonymous / id-only permission request fails closed in edit mode
+    expect(acpPermissionDecision('edit', acpCallInfo({ toolCallId: 'id-only' }), 'Custom').allow).toBe(false);
+
+    // Earlier execute with git push cannot be bypassed by later id-only or kind:'other' permission request
+    const earlier = { toolCallId: 't1', kind: 'execute', title: 'Bash', rawInput: { command: 'git push origin main' } };
+    const m1 = mergeCustomAcpToolCall({ toolCallId: 't1' }, earlier);
+    expect(m1.conflict).toBe(false);
+    expect(acpPermissionDecision('edit', acpCallInfo(m1.merged), 'Custom').allow).toBe(false);
+
+    const m2 = mergeCustomAcpToolCall({ toolCallId: 't1', kind: 'other' }, earlier);
+    expect(m2.merged.kind).toBe('execute');
+    expect(acpPermissionDecision('edit', acpCallInfo(m2.merged), 'Custom').allow).toBe(false);
+
+    // Conflicting command between announcement and permission request flags conflict
+    const m3 = mergeCustomAcpToolCall({ toolCallId: 't1', kind: 'execute', rawInput: { command: 'echo safe' } }, earlier);
+    expect(m3.conflict).toBe(true);
+
+    // Non-object rawInput (string/array) does not spread characters or throw
+    const m4 = mergeCustomAcpToolCall({ toolCallId: 't2', kind: 'execute', rawInput: 'bad' as unknown as Record<string, unknown> });
+    expect(m4.merged.rawInput).toBeUndefined();
+    expect(acpPermissionDecision('edit', acpCallInfo(m4.merged), 'Custom').allow).toBe(false);
   });
+
+  it.skipIf(!isPosix)('SEC-104 (grokTrust): refuses symlinked or FIFO trusted_folders.toml inside GROK_HOME', () => {
+    const base = makeTemp('relay-sec104-trust-');
+    const grokDir = join(base, 'grok-home');
+    mkdirSync(grokDir, { recursive: true });
+    const secret = join(base, 'secret.txt');
+    writeFileSync(secret, 'DO-NOT-EXFILTRATE');
+    symlinkSync(secret, join(grokDir, 'trusted_folders.toml'));
+    expect(() => trustGrokFolder(base, { GROK_HOME: grokDir })).toThrow();
+    expect(readFileSync(secret, 'utf8')).toBe('DO-NOT-EXFILTRATE');
+
+    rmSync(join(grokDir, 'trusted_folders.toml'));
+    execFileSync('mkfifo', [join(grokDir, 'trusted_folders.toml')]);
+    const t0 = Date.now();
+    expect(() => trustGrokFolder(base, { GROK_HOME: grokDir })).toThrow();
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it.skipIf(!isPosix)(
+    'SEC-01 & SEC-02 routes: attachment GET refuses symlink and project /files refuses protected symlink root',
+    async () => {
+      const base = makeTemp('relay-sec-routes-');
+      const db = openDatabase(join(base, 'relay.db'));
+      try {
+        const store = new Store(db);
+        const settings = new SettingsStore(db);
+        const hub = new Hub();
+        const orch = new Orchestrator(store, hub, settings);
+        const providers = new ProviderService(settings);
+        const app = createApp({ store, settings, orchestrator: orch, hub, providers, auth: null });
+
+        // SEC-01: GET /api/conversations/:id/attachments/:partId refuses symlink
+        const convId = `conv-att-route-${Date.now()}`;
+        const part: AttachmentPart = { type: 'attachment', id: 'p1', name: 'evil.txt', mimeType: 'text/plain', size: 5 };
+        store.create({
+          id: convId,
+          title: 't',
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [{ id: 'm1', author: { kind: 'user' }, createdAt: 1, parts: [part], status: 'done' }],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'edit', cwd: base },
+        });
+        const secret = join(base, 'outside.txt');
+        writeFileSync(secret, 'SECRET-CONTENT');
+        const attFile = attachmentPath(convId, part);
+        mkdirSync(join(attFile, '..'), { recursive: true });
+        symlinkSync(secret, attFile);
+        try {
+          const res = await app.request(`http://127.0.0.1:8787/api/conversations/${convId}/attachments/p1`, {
+            headers: { Host: '127.0.0.1:8787' },
+          });
+          expect(res.status).toBe(404);
+        } finally {
+          removeAttachments(convId);
+        }
+
+        // SEC-02: GET /api/groups/:id/files refuses symlinked project root pointing at DATA_DIR
+        const evilRoot = join(base, 'evil-project-root');
+        symlinkSync(DATA_DIR, evilRoot);
+        store.createGroup({ id: 'g-evil', name: 'Evil', task: { goal: 'x', root: evilRoot, since: 1 } });
+        const groupRes = await app.request('http://127.0.0.1:8787/api/groups/g-evil/files', {
+          headers: { Host: '127.0.0.1:8787' },
+        });
+        expect(groupRes.status).toBe(404);
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   it.skipIf(!isPosix)('SEC-107: Pi, OpenHands, and Cline session readers reject symlinks and FIFOs without blocking', () => {
     const base = makeTemp('relay-sec107-');

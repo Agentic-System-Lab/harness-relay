@@ -8684,20 +8684,96 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 5. M3 MC-4 & M3 MC-2: send_out_delivers and send_out_checks_cycle match Store.releaseTaskMessages / releaseSending.
-    for (const deleted of bools) {
-      for (const sameGroup of bools) {
+    // 5. M3 MC-4 & M3 MC-2: send_out_delivers and send_out_checks_cycle cross-checked against real Store.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-sendout-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        store.createGroup({ id: 'proj', name: 'Proj', task: { goal: 'Ship', review: 'manual', since: 1 } });
+        store.createGroup({ id: 'other', name: 'Other' });
+        let n = 0;
+        for (const deleted of bools) {
+          for (const sameGroup of bools) {
+            for (const stillSending of bools) {
+              const fromId = `from-${n}`;
+              const toId = `to-${n}`;
+              n++;
+              for (const cid of [fromId, toId]) {
+                store.create({
+                  id: cid,
+                  title: cid,
+                  createdAt: 1,
+                  updatedAt: 1,
+                  agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+                  messages: [],
+                  agentState: {},
+                  worktrees: {},
+                  settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: dir },
+                });
+                store.moveToGroup(cid, 'proj');
+              }
+              const hold = stillSending ? store.holdSending(fromId) : undefined;
+              store.addTaskMessage('proj', {
+                from: { threadId: fromId, title: fromId, name: 'Alice' },
+                to: { threadId: toId, title: toId },
+                text: `msg-${n}`,
+                held: true,
+              });
+              if (deleted) store.delete(fromId);
+              else if (!sameGroup) store.moveToGroup(fromId, 'other');
+              store.releaseTaskMessages('proj', fromId);
+              const readable = store.taskMessagesFor('proj', toId, 0, 50).messages.some((m) => m.text === `msg-${n}`);
+              expect(readable, JSON.stringify({ deleted, sameGroup, stillSending })).toBe(
+                projMod.send_out_delivers!(deleted, sameGroup, stillSending),
+              );
+              if (hold) store.releaseSending(hold);
+            }
+          }
+        }
+        // Cross-check M3 MC-2: releasing a HELD_REVIEW expect-reply into HELD_SENDING vs HoldNone runs cycle detection.
         for (const stillSending of bools) {
-          expect(projMod.send_out_delivers!(deleted, sameGroup, stillSending)).toBe(!deleted && sameGroup && !stillSending);
+          const a = `cyc-a-${stillSending}`;
+          const b = `cyc-b-${stillSending}`;
+          for (const cid of [a, b]) {
+            store.create({
+              id: cid,
+              title: cid,
+              createdAt: 1,
+              updatedAt: 1,
+              agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+              messages: [],
+              agentState: {},
+              worktrees: {},
+              settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: dir },
+            });
+            store.moveToGroup(cid, 'proj');
+          }
+          store.addTaskMessage('proj', {
+            from: { threadId: b, title: b, name: 'Bob' },
+            to: { threadId: a, title: a },
+            text: 'wait-a',
+            expectReply: true,
+          });
+          const holdA = stillSending ? store.holdSending(a) : undefined;
+          store.addTaskMessage('proj', {
+            from: { threadId: a, title: a, name: 'Alice' },
+            to: { threadId: b, title: b },
+            text: 'wait-b',
+            expectReply: true,
+            held: true,
+          });
+          store.releaseTaskMessages('proj', a);
+          const sent = store.taskMessages('proj', 'all').find((m) => m.from?.threadId === a && m.to?.threadId === b);
+          const holdTag = stillSending ? 'HoldSending' : 'HoldNone';
+          expect(Boolean(sent?.replyCycle), holdTag).toBe(projMod.send_out_checks_cycle!(true, false, { $: holdTag }));
+          if (holdA) store.releaseSending(holdA);
         }
+      } finally {
+        db.close();
       }
-    }
-    for (const expectReply of bools) {
-      for (const resolved of bools) {
-        for (const holdTag of ['HoldNone', 'HoldSending', 'HoldReview'] as const) {
-          expect(projMod.send_out_checks_cycle!(expectReply, resolved, { $: holdTag })).toBe(expectReply && !resolved);
-        }
-      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -422,23 +422,34 @@ function safeRemoveAttachmentTree(target: string): void {
     renameSync(target, staged);
     rmSync(staged, { recursive: true, force: true });
   } catch {
-    rmSync(target, { recursive: true, force: true });
+    // Re-check lstat before any fallback removal so a symlink swapped in cannot be traversed.
+    try {
+      const cur = lstatSync(target);
+      if (cur.isSymbolicLink()) unlinkSync(target);
+      else rmSync(target, { recursive: true, force: true });
+    } catch {
+      /* gone or unremovable */
+    }
   }
 }
 
 export function removeAttachments(convId: string, parts?: AttachmentPart[]): void {
+  const root = attachmentsDir(convId);
   if (!parts) {
-    safeRemoveAttachmentTree(attachmentsDir(convId));
+    safeRemoveAttachmentTree(root);
     safeRemoveAttachmentTree(sideAttachmentsRoot(convId));
     return;
   }
-  for (const p of parts) safeRemoveAttachmentTree(join(attachmentsDir(convId), p.id));
+  if (!isRealDirectory(root)) return;
+  for (const p of parts) safeRemoveAttachmentTree(join(root, p.id));
 }
 
 export function removeSideAttachments(convId: string, threadId?: string, parts?: AttachmentPart[]): void {
   if (parts) {
     if (!threadId) return;
-    for (const p of parts) safeRemoveAttachmentTree(join(sideAttachmentsDir(convId, threadId), p.id));
+    const root = sideAttachmentsDir(convId, threadId);
+    if (!isRealDirectory(root)) return;
+    for (const p of parts) safeRemoveAttachmentTree(join(root, p.id));
     return;
   }
   safeRemoveAttachmentTree(threadId ? sideAttachmentsDir(convId, threadId) : sideAttachmentsRoot(convId));

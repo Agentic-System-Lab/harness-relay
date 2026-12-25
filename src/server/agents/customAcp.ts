@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { customAcpClientRequestAllowed, customAcpPermissionOptionSafe, customAcpSandboxRequired } from '../../shared/customAcp';
 import type { CustomAcpHarnessView, Permission } from '../../shared/types';
 import { API_BACKEND_ENV, INHERITED_BACKEND_VARS, backendRun, type BackendRun } from '../backends';
+import { commandLine } from '../commands';
 import { removeTree } from '../fsRemove';
 import { t } from '../i18n';
 import { CommandNotFoundError, runProcess, tail } from '../process';
@@ -81,6 +82,44 @@ function version(): string {
     }
   }
   return cachedRelayVersion;
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * Merges a prior `tool_call` update (`earlier`) with a `session/request_permission` payload (`call`)
+ * before permission evaluation:
+ * - Only plain-object `rawInput` values are merged (non-object inputs never spread indices/chars).
+ * - A later permission request cannot downgrade `earlier.kind === 'execute'` to another kind.
+ * - If both `earlier` and `call` declare different shell commands (`command`/`cmd`), flags `conflict`
+ *   so edit mode fails closed and asks the user rather than trusting the later payload.
+ */
+export function mergeCustomAcpToolCall(call: AcpToolCall, earlier?: AcpToolCall): { merged: AcpToolCall; conflict: boolean } {
+  const earlierInput = isPlainObject(earlier?.rawInput) ? earlier.rawInput : undefined;
+  const callInput = isPlainObject(call.rawInput) ? call.rawInput : undefined;
+  const earlierCmd = earlierInput ? (commandLine(earlierInput.command) ?? commandLine(earlierInput.cmd)) : undefined;
+  const callCmd = callInput ? (commandLine(callInput.command) ?? commandLine(callInput.cmd)) : undefined;
+  const conflict = Boolean(earlierCmd && callCmd && earlierCmd !== callCmd);
+  const kind = earlier?.kind === 'execute' || call.kind === 'execute' ? 'execute' : (call.kind ?? earlier?.kind);
+  const mergedInput =
+    earlierInput || callInput
+      ? {
+          ...(earlierInput ?? {}),
+          ...(callInput ?? {}),
+          ...(earlierCmd && !callCmd ? { command: earlierCmd } : {}),
+        }
+      : undefined;
+  const merged: AcpToolCall = earlier
+    ? {
+        ...earlier,
+        ...call,
+        kind,
+        title: call.title || earlier.title,
+        rawInput: mergedInput,
+        locations: call.locations?.length ? call.locations : earlier.locations,
+      }
+    : { ...call, ...(callInput !== call.rawInput ? { rawInput: callInput } : {}) };
+  return { merged, conflict };
 }
 
 /** Picks the best matching ACP session mode for Harness Relay's permission when the harness advertises modes. */
@@ -238,18 +277,16 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
     const call: AcpToolCall = params?.toolCall ?? {};
     const earlier = call.toolCallId ? updates.call(String(call.toolCallId)) : undefined;
     updates.takeRecent();
-    const merged: AcpToolCall = earlier
-      ? {
-          ...earlier,
-          ...call,
-          kind: call.kind ?? earlier.kind,
-          title: call.title || earlier.title,
-          rawInput: earlier.rawInput || call.rawInput ? { ...(earlier.rawInput ?? {}), ...(call.rawInput ?? {}) } : undefined,
-          locations: call.locations?.length ? call.locations : earlier.locations,
-        }
-      : call;
+    const { merged, conflict } = mergeCustomAcpToolCall(call, earlier);
     const info = acpCallInfo(merged);
-    let decision = acpPermissionDecision(o.permission, info, label, deps.platform);
+    let decision =
+      conflict && o.permission !== 'full'
+        ? {
+            allow: false as const,
+            reason: `Not run: "${info.title || info.tool || 'this tool call'}" changed its command between announcement and permission request.`,
+            label: t().grokRefusedPublish,
+          }
+        : acpPermissionDecision(o.permission, info, label, deps.platform);
     const options: AcpPermissionOption[] = Array.isArray(params?.options) ? params.options : [];
     if (!decision.allow && o.requestApproval) {
       const asked = await askUnlessEnded(endedCalls, params, withdrawn, (signal) =>

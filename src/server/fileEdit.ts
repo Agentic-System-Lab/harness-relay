@@ -485,14 +485,17 @@ function listedName(folder: string, name: string, st: BigIntStats): string | und
  * without following them, and partial failures leave the remaining subtree at its original path.
  */
 async function removeDirSafe(dir: string, expectedKey: string): Promise<void> {
-  let fh: Awaited<ReturnType<typeof open>> | undefined;
   const dirFlags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
   if (process.platform !== 'win32') {
-    fh = await open(dir, dirFlags);
-    const st = await fh.stat({ bigint: true });
-    if (!st.isDirectory() || fileKey(st) !== expectedKey) {
+    const fh = await open(dir, dirFlags);
+    try {
+      const st = await fh.stat({ bigint: true });
+      if (!st.isDirectory() || fileKey(st) !== expectedKey) {
+        throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
+      }
+    } finally {
+      // Close before recursing into subdirectories so deep trees never exhaust process FDs.
       await fh.close().catch(() => {});
-      throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
     }
   } else {
     const st = await lstat(dir, { bigint: true });
@@ -500,32 +503,38 @@ async function removeDirSafe(dir: string, expectedKey: string): Promise<void> {
       throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
     }
   }
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const child = join(dir, entry.name);
-      const cst = await lstat(child, { bigint: true });
-      if (cst.isSymbolicLink() || !cst.isDirectory()) {
-        // Re-verify parent identity before unlinking.
-        if (fh) {
-          const cur = await lstat(dir, { bigint: true });
-          if (cur.isSymbolicLink() || fileKey(cur) !== expectedKey) {
-            throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
-          }
-        }
-        await unlink(child);
-      } else {
-        await removeDirSafe(child, fileKey(cst));
-      }
+  const verifyDir = async () => {
+    const cur = await lstat(dir, { bigint: true });
+    if (cur.isSymbolicLink() || !cur.isDirectory() || fileKey(cur) !== expectedKey) {
+      throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
     }
-  } finally {
-    await fh?.close().catch(() => {});
+  };
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const child = join(dir, entry.name);
+    const cst = await lstat(child, { bigint: true });
+    if (cst.isSymbolicLink() || !cst.isDirectory()) {
+      await verifyDir();
+      await unlink(child);
+    } else {
+      await removeDirSafe(child, fileKey(cst));
+    }
   }
-  const cur = await lstat(dir, { bigint: true });
-  if (cur.isSymbolicLink() || !cur.isDirectory() || fileKey(cur) !== expectedKey) {
-    throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
+  await verifyDir();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rmdir(dir);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (process.platform === 'win32' && (code === 'EBUSY' || code === 'EPERM') && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+        await verifyDir();
+        continue;
+      }
+      throw err;
+    }
   }
-  await rmdir(dir);
 }
 
 export function deletePath(root: string, rel: unknown, hold: (folder: string) => () => void = () => () => {}): Promise<FileDeleted> {
