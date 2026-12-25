@@ -647,6 +647,7 @@ export function SettingsPage({
                     catalog={catalog.find((x) => x.provider === h.provider)}
                     pauseBusy={pauseBusy === h.provider}
                     onTogglePause={(next) => togglePause(h.provider, next)}
+                    onHarnesses={(harnesses) => setSettings((prev) => (prev ? { ...prev, customAcp: harnesses } : prev))}
                     onChanged={() => {
                       void api.getSettings().then(setSettings, () => undefined);
                       void cliChanged();

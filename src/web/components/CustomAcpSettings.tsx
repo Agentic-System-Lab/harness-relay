@@ -38,14 +38,21 @@ interface ProbeState {
   report: CustomAcpProbeReport;
 }
 
+let cachedAboutPromise: Promise<AboutInfo | null> | undefined;
+function loadAboutOnce(): Promise<AboutInfo | null> {
+  if (!cachedAboutPromise) {
+    cachedAboutPromise = api.about().catch(() => null);
+  }
+  return cachedAboutPromise;
+}
+
 function useAboutInfo(): AboutInfo | null | undefined {
   const [about, setAbout] = useState<AboutInfo | null>();
   useEffect(() => {
     let live = true;
-    api.about().then(
-      (a) => live && setAbout(a),
-      () => live && setAbout(null),
-    );
+    void loadAboutOnce().then((a) => {
+      if (live) setAbout(a);
+    });
     return () => {
       live = false;
     };
@@ -395,6 +402,7 @@ export function CustomAcpMemberCard({
   catalog,
   pauseBusy,
   onTogglePause,
+  onHarnesses,
   onChanged,
   onDefaults,
 }: {
@@ -404,6 +412,7 @@ export function CustomAcpMemberCard({
   catalog?: ProviderModels;
   pauseBusy: boolean;
   onTogglePause: (nextPaused: boolean) => Promise<void>;
+  onHarnesses?: (harnesses: CustomAcpHarnessView[]) => void;
   onChanged: () => void;
   onDefaults: () => Promise<void>;
 }) {
@@ -432,11 +441,12 @@ export function CustomAcpMemberCard({
   }, [savedModel, savedEffort]);
 
   // Executable & ACP connection edit / re-check state.
+  const savedArgsText = formatArgsInput(harness.args);
   const [connOpen, setConnOpen] = useState(false);
   const [draft, setDraft] = useState<CustomAcpDraft>(() => ({
     name: harness.name,
     bin: harness.bin,
-    argsText: formatArgsInput(harness.args),
+    argsText: savedArgsText,
     authMode: harness.authMode,
   }));
   const [probeState, setProbeState] = useState<ProbeState | null>(null);
@@ -451,10 +461,10 @@ export function CustomAcpMemberCard({
     setDraft({
       name: harness.name,
       bin: harness.bin,
-      argsText: formatArgsInput(harness.args),
+      argsText: savedArgsText,
       authMode: harness.authMode,
     });
-  }, [harness.name, harness.bin, harness.args, harness.authMode]);
+  }, [harness.name, harness.bin, savedArgsText, harness.authMode]);
 
   const problemText = (code: ReturnType<typeof customAcpDraftProblem>): string => {
     if (!code) return '';
@@ -484,9 +494,9 @@ export function CustomAcpMemberCard({
     setSavingDefaults(true);
     setDefaultsNote({ text: '' });
     try {
-      await api.customAcpUpdate(harness.id, { defaultModel: model, defaultEffort: effort });
+      const res = await api.customAcpUpdate(harness.id, { defaultModel: model, defaultEffort: effort });
+      onHarnesses?.(res.harnesses);
       await onDefaults();
-      onChanged();
       setDefaultsNote({ text: t.settings.saved });
     } catch (e) {
       setDefaultsNote({ text: (e as Error).message, error: true });

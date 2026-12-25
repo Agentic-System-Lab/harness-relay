@@ -6,12 +6,15 @@ import Base
 # 3. Fail-closed runtime OS sandbox requirement below Full access
 # 4. Refusal of host fs/* and terminal/* client RPC callbacks
 # 5. Strict once-only ACP permission options (never allow_always / reject_always)
+# 6. Safe ACP permission config option selection below Full access (never auto / bypass)
 #
 # Mirrors:
 #   - `src/shared/customAcp.ts` (`evaluateCustomAcpVerdict`, `canAdmitCustomAcp`,
-#     `customAcpSandboxRequired`, `customAcpClientRequestAllowed`, `customAcpPermissionOptionSafe`)
+#     `customAcpSandboxRequired`, `customAcpClientRequestAllowed`, `customAcpPermissionOptionSafe`,
+#     `customAcpPermissionConfigSafe`)
 #   - `src/server/app.ts` (`POST /api/custom-acp`, `PUT /api/custom-acp/:id`)
-#   - `src/server/agents/customAcp.ts` (`runCustomAcpTurn`, `answerCustomAcpPermission`)
+#   - `src/server/agents/customAcp.ts` (`runCustomAcpTurn`, `answerCustomAcpPermission`,
+#     `pickCustomAcpPermissionConfig`)
 
 # --- 1. Automated probe verdict classification ------------------------------
 

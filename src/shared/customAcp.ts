@@ -138,11 +138,15 @@ export type CustomAcpPermConfigKind = 'ask' | 'auto' | 'bypass' | 'other';
 
 export function classifyCustomAcpPermConfig(value: string, label?: string): CustomAcpPermConfigKind {
   const combined = `${value} ${label ?? ''}`;
-  if (/\b(bypass|bypass[-_ ]?permissions|yolo|full|full[-_ ]?access|always[-_ ]?allow|auto[-_ ]?approve|dangerously)\b/i.test(combined)) {
+  if (
+    /\b(bypass|bypass[-_ ]?permissions|yolo|full|full[-_ ]?access|always[-_ ]?allow|auto[-_ ]?approve|dangerously|dont[-_ ]?ask|don't\s+ask|never[-_ ]?ask|no[-_ ]?(?:ask|prompt|confirm)|skip[-_ ]?permissions|unrestricted)\b/i.test(
+      combined,
+    )
+  ) {
     return 'bypass';
   }
+  if (/\b(auto|auto[-_ ]?edit|auto[-_ ]?accept|accept[-_ ]?edits?|smart)\b/i.test(combined)) return 'auto';
   if (/\b(ask|default|prompt|confirm|manual)\b/i.test(combined)) return 'ask';
-  if (/\b(auto|auto[-_ ]?edit|smart)\b/i.test(combined)) return 'auto';
   return 'other';
 }
 

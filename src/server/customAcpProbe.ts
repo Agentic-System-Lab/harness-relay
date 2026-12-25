@@ -37,9 +37,9 @@ import {
  * Runs two offline, zero-token probes without calling `session/prompt`:
  * 1. Direct ACP handshake (`initialize` + `session/new` + clean stdin EOF shutdown), strictly refusing
  *    any incoming host `fs/*` / `terminal/*` client requests with JSON-RPC `-32601`.
- * 2. On macOS/Linux (when Harness Relay's own OS sandbox is available), a second `initialize` probe
- *    wrapped inside Harness Relay's read-only OS sandbox so users immediately know whether the harness
- *    works below Full access.
+ * 2. On macOS/Linux (when Harness Relay's own OS sandbox is available), a second `initialize` + `session/new`
+ *    probe wrapped inside Harness Relay's read-only OS sandbox so users immediately know whether the
+ *    harness works below Full access.
  */
 
 export interface CustomAcpProbeDeps {
@@ -222,6 +222,7 @@ function probeEnvFor(authMode: CustomAcpAuthMode, baseEnv: NodeJS.ProcessEnv, pr
     env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:1';
     env.ANTHROPIC_MODEL = CUSTOM_ACP_PROBE_MODEL;
     env.XAI_API_KEY = 'relay-probe-placeholder';
+    env.XAI_BASE_URL = 'http://127.0.0.1:1/v1';
     env.HOME = probeHome;
     env.XDG_CONFIG_HOME = join(probeHome, 'config');
     env.XDG_DATA_HOME = join(probeHome, 'data');
@@ -520,7 +521,7 @@ async function runSandboxProbe(
     cwd: probeCwd,
     env: wrapped.env,
     signal: stop.signal,
-    timeoutMs: deps.handshakeTimeoutMs + 2_000,
+    timeoutMs: deps.handshakeTimeoutMs * 2 + 2_000,
     keepStdinOpen: true,
     onSpawn: (c) => (child = c),
     onLine: conn.handleLine,

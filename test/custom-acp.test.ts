@@ -1199,17 +1199,48 @@ rl.on('close', () => process.exit(0));
       expect(report.capabilities.models).toEqual([]);
       expect(report.capabilities.defaultModel).toBeUndefined();
 
-      // 2. pickCustomAcpMode prefers 'default' over 'auto-edit' in edit mode.
+      // 2. pickCustomAcpMode prefers 'default' over 'auto-edit'/'acceptEdits'/'dontAsk' below full.
       expect(
         pickCustomAcpMode('edit', [
           { id: 'plan', name: 'Plan' },
           { id: 'auto-edit', name: 'Auto Edit' },
+          { id: 'acceptEdits', name: 'Accept edits' },
+          { id: 'dontAsk', name: "Don't ask" },
           { id: 'default', name: 'Default' },
           { id: 'yolo', name: 'YOLO' },
         ]),
       ).toBe('default');
+      expect(
+        pickCustomAcpMode('read-only', [
+          { id: 'dontAsk', name: "Don't ask" },
+          { id: 'never-ask', name: 'Never ask' },
+          { id: 'plan', name: 'Plan' },
+        ]),
+      ).toBe('plan');
+      expect(
+        pickCustomAcpMode('edit', [
+          { id: 'acceptEdits', name: 'Accept edits' },
+          { id: 'auto-edit', name: 'Auto edit' },
+        ]),
+      ).toBeUndefined();
 
-      // 3. resolveCustomAcpModelId matches Qwen runtime IDs via _meta.baseModelId and MiniMax IDs via suffix.
+      // 3. resolveCustomAcpModelId matches preferred exact id first (disambiguating multi-provider models),
+      //    Qwen runtime IDs via _meta.baseModelId, and MiniMax IDs via suffix.
+      expect(
+        resolveCustomAcpModelId(
+          'gpt-5',
+          {
+            models: {
+              currentModelId: 'openrouter/gpt-5',
+              availableModels: [
+                { modelId: 'openai/gpt-5', name: 'gpt-5' },
+                { modelId: 'openrouter/gpt-5', name: 'gpt-5' },
+              ],
+            },
+          },
+          'openai/gpt-5',
+        ),
+      ).toEqual({ target: 'set_model', modelId: 'openai/gpt-5' });
       expect(
         resolveCustomAcpModelId('llama3', {
           models: {
@@ -1309,7 +1340,8 @@ rl.on('close', () => process.exit(0));
 `,
       );
 
-      // 1. In read-only/edit, permissionMode is forced from 'auto' to 'default' (Ask); in full, to 'bypassPermissions'.
+      // 1. In read-only/edit, permissionMode is forced from 'auto' to 'default' (Ask) and never picks
+      //    bypass/negated-ask/auto options (including 'Auto (default)' or 'dontAsk'); in full, picks bypassPermissions.
       expect(
         pickCustomAcpPermissionConfig('edit', [
           {
@@ -1317,12 +1349,29 @@ rl.on('close', () => process.exit(0));
             category: '_permission',
             currentValue: 'auto',
             options: [
-              { value: 'auto', name: 'Auto' },
+              { value: 'auto', name: 'Auto (default)' },
+              { value: 'dontAsk', name: "Don't ask" },
+              { value: 'never-ask', name: 'Never ask' },
+              { value: 'acceptEdits', name: 'Accept edits' },
               { value: 'default', name: 'Ask' },
             ],
           },
         ])?.value,
       ).toBe('default');
+      expect(
+        pickCustomAcpPermissionConfig('read-only', [
+          {
+            id: 'permissionMode',
+            category: '_permission',
+            currentValue: 'auto',
+            options: [
+              { value: 'auto', name: 'Auto (default)' },
+              { value: 'dontAsk', name: "Don't ask" },
+              { value: 'acceptEdits', name: 'Accept edits' },
+            ],
+          },
+        ]),
+      ).toBeUndefined();
 
       const harness = makeHarness(mcodeLikeScript, { authMode: 'own' });
       const runner = customAcpRunner(harness, {
@@ -1384,12 +1433,66 @@ rl.on('close', () => process.exit(0));
       const seededMini = prepareCustomAcpOwnHome(fakeHome, stateDir, tmpDir, 'mcode', ['acp', '--profile', 'work'], 'minimax-code');
       expect(seededMini?.envPatch.HOME).toBe(stateDir);
       expect(seededMini?.envPatch.MINIMAX_DATA_DIR).toBe(join(stateDir, '.minimax-work'));
+      expect(seededMini?.readOnly).toEqual([join(stateDir, '.minimax-work', 'config.yaml')]);
       expect(readFileSync(join(stateDir, '.minimax-work', 'config.yaml'), 'utf8')).toContain('MiniMax-M4');
       expect(readFileSync(join(stateDir, '.minimax-work', 'auth', 'token.json'), 'utf8')).toBe('{"ok":true}');
       expect(existsSync(join(stateDir, '.minimax-work', 'auth', 'evil-link.json'))).toBe(false);
 
+      // 3. Even when $HOME/.qwen/settings.json is absent, settings.json is created empty and pinned read-only.
+      const emptyQwenHome = mkdtempSync(join(root, 'empty-qwen-home-'));
+      const emptyQwenState = mkdtempSync(join(root, 'empty-qwen-state-'));
+      const seededEmptyQwen = prepareCustomAcpOwnHome(emptyQwenHome, emptyQwenState, tmpDir, 'qwen', ['--acp'], 'qwen-code');
+      expect(seededEmptyQwen?.readOnly).toEqual([join(emptyQwenState, '.qwen', 'settings.json')]);
+      expect(readFileSync(join(emptyQwenState, '.qwen', 'settings.json'), 'utf8')).toBe('{}\n');
+
+      // 4. Destination symlink resistance: symlinks planted in a reused stateDir (dirs & files) are
+      //    replaced safely and NEVER write into outside canary targets.
       mkdirSync(join(fakeHome, '.qwen'), { recursive: true });
       writeFileSync(join(fakeHome, '.qwen', 'settings.json'), '{"model":{"name":"qwen"}}');
+      writeFileSync(join(fakeHome, '.qwen', 'oauth_creds.json'), '{"token":"seeded"}');
+      if (process.platform !== 'win32') {
+        const victimDir = mkdtempSync(join(root, 'victim-dir-'));
+        const victimFile = join(victimDir, 'canary.txt');
+        writeFileSync(victimFile, 'UNTOUCHED');
+        const poisonedState = mkdtempSync(join(root, 'poisoned-state-'));
+
+        // Plant directory symlinks at .qwen, .minimax-work, and config
+        symlinkSync(victimDir, join(poisonedState, '.qwen'));
+        symlinkSync(victimDir, join(poisonedState, '.minimax-work'));
+        symlinkSync(victimDir, join(poisonedState, 'config'));
+
+        const resQwen = prepareCustomAcpOwnHome(fakeHome, poisonedState, tmpDir, 'qwen', ['--acp'], 'qwen-code');
+        expect(resQwen?.readOnly).toEqual([join(poisonedState, '.qwen', 'settings.json')]);
+        expect(lstatSync(join(poisonedState, '.qwen')).isDirectory()).toBe(true);
+        expect(lstatSync(join(poisonedState, '.qwen')).isSymbolicLink()).toBe(false);
+        expect(lstatSync(join(poisonedState, 'config')).isSymbolicLink()).toBe(false);
+        expect(existsSync(join(victimDir, 'settings.json'))).toBe(false);
+        expect(existsSync(join(victimDir, 'oauth_creds.json'))).toBe(false);
+
+        const resMini = prepareCustomAcpOwnHome(fakeHome, poisonedState, tmpDir, 'mcode', ['acp', '--profile', 'work'], 'minimax-code');
+        expect(resMini?.envPatch.MINIMAX_DATA_DIR).toBe(join(poisonedState, '.minimax-work'));
+        expect(lstatSync(join(poisonedState, '.minimax-work')).isSymbolicLink()).toBe(false);
+        expect(existsSync(join(victimDir, 'config.yaml'))).toBe(false);
+        expect(existsSync(join(victimDir, 'auth'))).toBe(false);
+
+        // Now plant file symlinks + nested auth dir symlink inside real directories for a second turn
+        rmSync(join(poisonedState, '.qwen', 'oauth_creds.json'));
+        symlinkSync(victimFile, join(poisonedState, '.qwen', 'oauth_creds.json'));
+        rmSync(join(poisonedState, '.minimax-work', 'config.yaml'));
+        symlinkSync(victimFile, join(poisonedState, '.minimax-work', 'config.yaml'));
+        rmSync(join(poisonedState, '.minimax-work', 'auth'), { recursive: true, force: true });
+        symlinkSync(victimDir, join(poisonedState, '.minimax-work', 'auth'));
+
+        prepareCustomAcpOwnHome(fakeHome, poisonedState, tmpDir, 'qwen', ['--acp'], 'qwen-code');
+        prepareCustomAcpOwnHome(fakeHome, poisonedState, tmpDir, 'mcode', ['acp', '--profile', 'work'], 'minimax-code');
+
+        expect(readFileSync(victimFile, 'utf8')).toBe('UNTOUCHED');
+        expect(existsSync(join(victimDir, 'token.json'))).toBe(false);
+        expect(lstatSync(join(poisonedState, '.qwen', 'oauth_creds.json')).isSymbolicLink()).toBe(false);
+        expect(lstatSync(join(poisonedState, '.minimax-work', 'config.yaml')).isSymbolicLink()).toBe(false);
+        expect(lstatSync(join(poisonedState, '.minimax-work', 'auth')).isSymbolicLink()).toBe(false);
+      }
+
       const seededQwen = prepareCustomAcpOwnHome(fakeHome, stateDir, tmpDir, 'qwen', ['--acp'], 'qwen-code');
       expect(seededQwen?.readOnly).toEqual([join(stateDir, '.qwen', 'settings.json')]);
       expect(lstatSync(join(stateDir, '.qwen', 'settings.json')).isFile()).toBe(true);
