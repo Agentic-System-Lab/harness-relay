@@ -106,12 +106,13 @@ import { afterWslSetupCommand, migrationGate, rebootFailureOutcome, serverRuntim
 import {
   canAdmitCustomAcp,
   customAcpClientRequestAllowed,
+  customAcpPermissionConfigSafe,
   customAcpPermissionOptionSafe,
   customAcpSandboxRequired,
   evaluateCustomAcpVerdict,
   type CustomAcpProbeFacts,
 } from '../src/shared/customAcp';
-import { answerCustomAcpPermission } from '../src/server/agents/customAcp';
+import { answerCustomAcpPermission, pickCustomAcpPermissionConfig } from '../src/server/agents/customAcp';
 import {
   delimitedRecordEmitted,
   delimitedShowsSourceToggle,
@@ -7749,6 +7750,38 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(allowAns.outcome.outcome).toBe('cancelled');
         expect(denyAns.outcome.outcome).toBe('cancelled');
       }
+    }
+
+    // 6. Exhaustive check of `customAcpPermissionConfigSafe()` & `pickCustomAcpPermissionConfig()` against Bend.
+    const cfgKinds: Array<[string, string | undefined, string]> = [
+      ['default', 'Ask', 'PermCfgAsk'],
+      ['auto', 'Auto', 'PermCfgAuto'],
+      ['auto', 'Auto (default)', 'PermCfgAuto'],
+      ['acceptEdits', 'Accept edits', 'PermCfgAuto'],
+      ['bypassPermissions', 'Full access', 'PermCfgBypass'],
+      ['dontAsk', "Don't ask", 'PermCfgBypass'],
+      ['never-ask', 'Never ask', 'PermCfgBypass'],
+      ['custom-mode', 'Custom', 'PermCfgOther'],
+    ];
+    for (const [perm, permTag] of perms) {
+      for (const [val, label, cfgTag] of cfgKinds) {
+        const tsSafe = customAcpPermissionConfigSafe(perm, val, label);
+        const bendSafe = Boolean(customAcp.custom_acp_permission_config_safe!({ $: permTag }, { $: cfgTag }));
+        expect(tsSafe, `${perm} + ${val}`).toBe(bendSafe);
+      }
+      const picked = pickCustomAcpPermissionConfig(perm, [
+        {
+          id: 'permissionMode',
+          category: '_permission',
+          currentValue: 'auto',
+          options: [
+            { value: 'auto', name: 'Auto' },
+            { value: 'bypassPermissions', name: 'Full access' },
+            { value: 'default', name: 'Ask' },
+          ],
+        },
+      ]);
+      expect(picked?.value).toBe(perm === 'full' ? 'bypassPermissions' : 'default');
     }
   });
 

@@ -5556,6 +5556,22 @@ law custom_acp_never_selects_allow_always:
 law custom_acp_never_selects_reject_always:
   {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptRejectAlways{}) == False{} : Bool}
 
+# Below Full access, session permission config options NEVER select Auto or Bypass.
+law custom_acp_readonly_never_bypasses_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermReadOnly{}, CustomAcp.PermCfgBypass{}) == False{} : Bool}
+
+law custom_acp_readonly_never_auto_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermReadOnly{}, CustomAcp.PermCfgAuto{}) == False{} : Bool}
+
+law custom_acp_edit_never_bypasses_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermEdit{}, CustomAcp.PermCfgBypass{}) == False{} : Bool}
+
+law custom_acp_edit_never_auto_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermEdit{}, CustomAcp.PermCfgAuto{}) == False{} : Bool}
+
+law custom_acp_full_allows_bypass_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermFull{}, CustomAcp.PermCfgBypass{}) == True{} : Bool}
+
 # --- Delimited (CSV / TSV) file preview & Project-board HTML/App preview ----
 
 # Editing ALWAYS takes precedence over CSV/TSV table or source view, and hides the Preview/Source toggle.

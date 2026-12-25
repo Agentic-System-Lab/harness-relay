@@ -418,7 +418,7 @@
         <section id="pause-member" aria-labelledby="pause-member-title">
           <h2 id="pause-member-title">暫停或恢復成員</h2>
           <p>
-            想暫時讓某位成員休息，但不想登出帳號、刪除 API key、移除 CLI 程式或刪除自訂 ACP 成員？打開<b>設定 → 成員</b>，在<b>可用的成員</b>清單、該成員卡片標題列或<b>自訂 ACP 成員</b>項目中按一下<b>暫停</b>。
+            想暫時讓某位成員休息，但不想登出帳號、刪除 API key、移除 CLI 程式或刪除自訂 ACP 成員？打開<b>設定 → 成員</b>，在<b>可用的成員</b>清單或該成員卡片標題列中按一下<b>暫停</b>。
           </p>
           <ul>
             <li>
@@ -642,7 +642,7 @@
               </li>
             </ul>
             <p>
-              在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕執行），且永遠不會取得主機端 <code>fs/*</code>／<code>terminal/*</code> 存取或永久的 <code>allow_always</code> 規則。
+              接上後，每位自訂 ACP 成員在<b>設定 → 成員</b>都會顯示與內建成員一致的獨立成員卡片（含狀態膠囊、暫停／恢復、預設模型與思考程度選單，以及可展開的執行檔與連線設定）。在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕執行），且永遠不會取得主機端 <code>fs/*</code>／<code>terminal/*</code> 存取、自動繞過權限模式或永久的 <code>allow_always</code> 規則。
             </p>
           </section>
         </details>

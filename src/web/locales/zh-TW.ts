@@ -5962,6 +5962,10 @@ export const zhTW = {
       removeTitle: (name: string) => `要移除 ${name} 嗎？`,
       removeBody: (name: string) => `會移除「${name}」與它在 Harness Relay 內的隔離工作資料夾，不會刪掉你電腦上的程式檔。`,
       removeConfirm: '移除',
+      connectionSection: '執行檔與 ACP 連線',
+      binMissing: (bin: string) => `找不到執行檔「${bin}」，請確認它已安裝且在 PATH 內，或在下方修改路徑。`,
+      backendIntro: (name: string) => `${name} 使用下方「模型連線」的 API 金鑰或自訂端點。`,
+      maxReached: (max: number) => `已達到最多 ${max} 個自訂 ACP 成員的上限。`,
       teamWarningHint: (name: string, n: number) => `${name} 在新增時有 ${n} 項安全或設計警告。`,
       validation: {
         needName: '請輸入顯示名稱。',

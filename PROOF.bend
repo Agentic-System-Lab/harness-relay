@@ -7268,6 +7268,21 @@ def Laws.custom_acp_never_selects_allow_always():
 def Laws.custom_acp_never_selects_reject_always():
   {==}
 
+def Laws.custom_acp_readonly_never_bypasses_perm_config():
+  {==}
+
+def Laws.custom_acp_readonly_never_auto_perm_config():
+  {==}
+
+def Laws.custom_acp_edit_never_bypasses_perm_config():
+  {==}
+
+def Laws.custom_acp_edit_never_auto_perm_config():
+  {==}
+
+def Laws.custom_acp_full_allows_bypass_perm_config():
+  {==}
+
 def Laws.delimited_editing_always_wins(d, tx, em, p, s):
   {==}
 

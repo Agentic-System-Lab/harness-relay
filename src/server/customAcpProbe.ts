@@ -2,10 +2,17 @@ import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { customAcpClientRequestAllowed, evaluateCustomAcpVerdict, type CustomAcpProbeFacts } from '../shared/customAcp';
+import {
+  CUSTOM_ACP_PROBE_MODEL,
+  customAcpClientRequestAllowed,
+  evaluateCustomAcpVerdict,
+  isSyntheticProbeModel,
+  type CustomAcpProbeFacts,
+} from '../shared/customAcp';
 import type { CustomAcpAuthMode, CustomAcpCapabilitiesSummary, CustomAcpCheck, CustomAcpProbeReport, ModelOption } from '../shared/types';
 import { JsonRpcConnection, RpcError } from './agents/acp';
 import type { AcpInitialize, AcpSessionState } from './agents/acpTurn';
+import { customAcpQuietlyDeniedHosts, prepareCustomAcpOwnHome } from './agents/customAcp';
 import { RUN_TMP_DIR } from './agents/open';
 import { MODEL_KEY_VARS } from './agentEnv';
 import { API_BACKEND_ENV, INHERITED_BACKEND_VARS } from './backends';
@@ -30,9 +37,9 @@ import {
  * Runs two offline, zero-token probes without calling `session/prompt`:
  * 1. Direct ACP handshake (`initialize` + `session/new` + clean stdin EOF shutdown), strictly refusing
  *    any incoming host `fs/*` / `terminal/*` client requests with JSON-RPC `-32601`.
- * 2. On macOS/Linux (when Harness Relay's own OS sandbox is available), a second `initialize` probe
- *    wrapped inside Harness Relay's read-only OS sandbox so users immediately know whether the harness
- *    works below Full access.
+ * 2. On macOS/Linux (when Harness Relay's own OS sandbox is available), a second `initialize` + `session/new`
+ *    probe wrapped inside Harness Relay's read-only OS sandbox so users immediately know whether the
+ *    harness works below Full access.
  */
 
 export interface CustomAcpProbeDeps {
@@ -78,17 +85,28 @@ export function extractAcpSessionCapabilities(
   init: AcpInitialize | undefined,
   session: AcpSessionState | undefined,
   sandboxOk: boolean,
+  authMode?: CustomAcpAuthMode,
 ): CustomAcpCapabilitiesSummary {
   const caps = init?.agentCapabilities ?? {};
   const agentInfo = (init?.agentInfo && typeof init.agentInfo === 'object' ? init.agentInfo : undefined) as
     { name?: unknown; version?: unknown } | undefined;
-  const modes = Array.isArray(session?.modes?.availableModes)
+  const configOptions = Array.isArray(session?.configOptions) ? session.configOptions : [];
+  const rawModes = Array.isArray(session?.modes?.availableModes)
     ? session.modes.availableModes
         .filter((m): m is { id: string; name?: string } => Boolean(m && typeof m.id === 'string' && m.id.trim()))
         .map((m) => ({ id: m.id, ...(typeof m.name === 'string' && m.name ? { name: m.name } : {}) }))
     : [];
+  const permConfigOpt =
+    configOptions.find((c) => c?.category === '_permission') ??
+    configOptions.find((c) => c?.id === 'permissionMode' || c?.id === 'permission_mode');
+  const permConfigModes =
+    rawModes.length === 0 && permConfigOpt && Array.isArray((permConfigOpt as unknown as { options?: unknown }).options)
+      ? (permConfigOpt as unknown as { options: { value?: unknown; name?: unknown }[] }).options
+          .filter((o) => o && typeof o.value === 'string' && o.value.trim())
+          .map((o) => ({ id: String(o.value), ...(typeof o.name === 'string' && o.name ? { name: o.name } : {}) }))
+      : [];
+  const modes = rawModes.length > 0 ? rawModes : permConfigModes;
 
-  const configOptions = Array.isArray(session?.configOptions) ? session.configOptions : [];
   const modelOption = configOptions.find((c) => c?.category === 'model') ?? configOptions.find((c) => c?.id === 'model');
   const effortOption =
     configOptions.find((c) => c?.category === 'thought_level') ??
@@ -123,6 +141,11 @@ export function extractAcpSessionCapabilities(
     if (typeof modelOption.currentValue === 'string' && modelOption.currentValue.trim()) {
       defaultModel = modelOption.currentValue.trim();
     }
+  }
+
+  if (authMode === 'backend') {
+    models = models.filter((m) => !isSyntheticProbeModel(m.id, m.label));
+    if (defaultModel && isSyntheticProbeModel(defaultModel)) defaultModel = undefined;
   }
 
   let efforts: string[] = [];
@@ -180,7 +203,26 @@ interface DirectProbeResult {
 function probeEnvFor(authMode: CustomAcpAuthMode, baseEnv: NodeJS.ProcessEnv, probeHome: string, probeTmp: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...baseEnv };
   if (authMode === 'backend') {
-    for (const name of [...Object.values(API_BACKEND_ENV), ...INHERITED_BACKEND_VARS, 'OPENAI_BASE_URL']) delete env[name];
+    for (const name of [
+      ...Object.values(API_BACKEND_ENV),
+      ...INHERITED_BACKEND_VARS,
+      'OPENAI_BASE_URL',
+      'OPENAI_MODEL',
+      'ANTHROPIC_BASE_URL',
+      'ANTHROPIC_MODEL',
+    ]) {
+      delete env[name];
+    }
+    // Harmless offline placeholders (never real credentials) so CLIs requiring an API key & model env var
+    // during `session/new` (such as Qwen Code) can complete the zero-token ACP compatibility handshake.
+    env.OPENAI_API_KEY = 'relay-probe-placeholder';
+    env.OPENAI_BASE_URL = 'http://127.0.0.1:1/v1';
+    env.OPENAI_MODEL = CUSTOM_ACP_PROBE_MODEL;
+    env.ANTHROPIC_API_KEY = 'relay-probe-placeholder';
+    env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:1';
+    env.ANTHROPIC_MODEL = CUSTOM_ACP_PROBE_MODEL;
+    env.XAI_API_KEY = 'relay-probe-placeholder';
+    env.XAI_BASE_URL = 'http://127.0.0.1:1/v1';
     env.HOME = probeHome;
     env.XDG_CONFIG_HOME = join(probeHome, 'config');
     env.XDG_DATA_HOME = join(probeHome, 'data');
@@ -408,13 +450,14 @@ async function runDirectAcpProbe(
   };
 }
 
-/** Runs a quick `initialize` probe inside Harness Relay's own read-only OS sandbox (macOS/Linux). */
+/** Runs an `initialize` + `session/new` probe inside Harness Relay's own read-only OS sandbox (macOS/Linux). */
 async function runSandboxProbe(
   bin: string,
   args: readonly string[],
   authMode: CustomAcpAuthMode,
   probeCwd: string,
   probeHome: string,
+  agentName: string | undefined,
   deps: CustomAcpProbeDeps,
 ): Promise<{ ok: boolean; reason?: string }> {
   if (deps.platform === 'win32') {
@@ -436,6 +479,14 @@ async function runSandboxProbe(
   const sandboxHome = join(dirs.tmp, 'home');
   mkdirSync(sandboxHome, { recursive: true, mode: 0o700 });
   const env = probeEnvFor(authMode, deps.env, sandboxHome, dirs.tmp);
+  const readOnly: string[] = [];
+  if (authMode === 'own') {
+    const seeded = prepareCustomAcpOwnHome(env.HOME, sandboxHome, dirs.tmp, bin, args, agentName);
+    if (seeded) {
+      Object.assign(env, seeded.envPatch);
+      readOnly.push(...seeded.readOnly);
+    }
+  }
 
   let wrapped: Awaited<ReturnType<typeof sandboxCommand>> | undefined;
   try {
@@ -444,9 +495,10 @@ async function runSandboxProbe(
       cwd: probeCwd,
       writable: [sandboxHome, dirs.tmp],
       privateRoots: [probeHome],
-      readOnly: [],
+      readOnly,
       protectedPaths: protectedReads(),
       allowedHosts: [],
+      quietlyDeniedHosts: customAcpQuietlyDeniedHosts(),
       dirs,
     });
   } catch (err) {
@@ -469,7 +521,7 @@ async function runSandboxProbe(
     cwd: probeCwd,
     env: wrapped.env,
     signal: stop.signal,
-    timeoutMs: deps.handshakeTimeoutMs + 2_000,
+    timeoutMs: deps.handshakeTimeoutMs * 2 + 2_000,
     keepStdinOpen: true,
     onSpawn: (c) => (child = c),
     onLine: conn.handleLine,
@@ -487,29 +539,39 @@ async function runSandboxProbe(
   );
   exited.catch(() => undefined);
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const withTimeout = <T>(promise: Promise<T>, label: string): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout>;
+    return Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`sandbox ${label} timed out after ${deps.handshakeTimeoutMs}ms`)),
+          deps.handshakeTimeoutMs,
+        );
+        timer.unref();
+      }),
+    ]).finally(() => clearTimeout(timer!));
+  };
+
   try {
-    const raw = await Promise.race([
+    const raw = await withTimeout(
       conn.request('initialize', {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         clientInfo: { name: 'harness-relay', title: 'Harness Relay', version: relayVersion() },
       }),
-      new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`sandbox initialize timed out after ${deps.handshakeTimeoutMs}ms`)),
-          deps.handshakeTimeoutMs,
-        );
-        timer.unref();
-      }),
-    ]);
-    const ok = Boolean(raw && typeof raw === 'object' && typeof (raw as AcpInitialize).protocolVersion === 'number');
-    return ok ? { ok: true } : { ok: false, reason: 'invalid initialize response inside sandbox' };
+      'initialize',
+    );
+    const initOk = Boolean(raw && typeof raw === 'object' && typeof (raw as AcpInitialize).protocolVersion === 'number');
+    if (!initOk) return { ok: false, reason: 'invalid initialize response inside sandbox' };
+    const sess = (await withTimeout(conn.request('session/new', { cwd: probeCwd, mcpServers: [] }), 'session/new')) as
+      AcpSessionState | undefined;
+    const sessOk = Boolean(sess && typeof sess === 'object' && typeof sess.sessionId === 'string' && sess.sessionId.trim());
+    return sessOk ? { ok: true } : { ok: false, reason: 'session/new did not return sessionId inside sandbox' };
   } catch (err) {
     const reason = wrapped.failure() || (err instanceof Error ? err.message : String(err)) || tail(stderr);
     return { ok: false, reason };
   } finally {
-    if (timer) clearTimeout(timer);
     try {
       child?.stdin?.end();
     } catch {
@@ -554,12 +616,18 @@ export async function probeCustomAcpHarness(
     const directBlockersPassed =
       direct.binaryFound && direct.jsonrpcStdioOk && direct.initializeOk && direct.sessionNewOk && direct.noHostFsTerminalCrash;
 
+    const initAgentInfo =
+      direct.initResult?.agentInfo && typeof direct.initResult.agentInfo === 'object'
+        ? (direct.initResult.agentInfo as { name?: unknown })
+        : undefined;
+    const discoveredAgentName = typeof initAgentInfo?.name === 'string' ? initAgentInfo.name : undefined;
+
     // Only run the secondary OS sandbox probe if the harness actually passed basic ACP handshake.
     const sandbox = directBlockersPassed
-      ? await runSandboxProbe(bin, args, authMode, probeCwd, probeHome, deps)
+      ? await runSandboxProbe(bin, args, authMode, probeCwd, probeHome, discoveredAgentName, deps)
       : { ok: false, reason: undefined };
 
-    const capabilities = extractAcpSessionCapabilities(direct.initResult, direct.sessionResult, sandbox.ok);
+    const capabilities = extractAcpSessionCapabilities(direct.initResult, direct.sessionResult, sandbox.ok, authMode);
 
     const facts: CustomAcpProbeFacts = {
       binaryFound: direct.binaryFound,

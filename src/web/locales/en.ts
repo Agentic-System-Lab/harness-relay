@@ -6078,6 +6078,10 @@ export const en: Messages = {
       removeTitle: (name: string) => `Remove ${name}?`,
       removeBody: (name: string) => `Removes "${name}" and its isolated Harness Relay session folder. Your CLI binary is not touched.`,
       removeConfirm: 'Remove',
+      connectionSection: 'Executable & ACP connection',
+      binMissing: (bin: string) => `Executable "${bin}" was not found. Make sure it is installed on PATH or update its path below.`,
+      backendIntro: (name: string) => `${name} uses the API keys or custom endpoints from Model connections below.`,
+      maxReached: (max: number) => `Maximum of ${max} custom ACP harnesses reached.`,
       teamWarningHint: (name: string, n: number) => `${name} was added with ${n} design/safety ${n === 1 ? 'warning' : 'warnings'}.`,
       validation: {
         needName: 'Enter a display name for this harness.',

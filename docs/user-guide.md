@@ -277,13 +277,13 @@ Under **Settings → Members → Custom ACP harnesses**, you can connect any cus
 2. Click **Run compatibility check**. Harness Relay automatically runs an offline, zero-token handshake probe (`initialize`, `session/new`, stdin EOF shutdown) and, on macOS/Linux, a read-only OS sandbox probe:
    - **Blocked (not ACP-compatible):** If the executable cannot be started directly, does not speak clean JSON-RPC 2.0 on stdio, fails `initialize` or `session/new`, or crashes when Harness Relay refuses host `fs/*` / `terminal/*` callbacks, it cannot be added. Settings lists each failed check with the exact reason, detailed fix suggestions, and a one-click **Email us this report** button (with Gmail and Copy options; no API keys or local files included).
    - **Warnings (ACP-compatible with design or safety differences):** If all required ACP checks pass but the harness differs from Harness Relay's security or design expectations (failing the OS sandbox check, advertising no permission modes, using ambient credentials instead of Model connections, attempting host `fs/*` / `terminal/*` callbacks, lacking session resume/load, model selection, HTTP MCP, image input, or clean stdin EOF exit), Settings lists each difference and why it matters. Once you acknowledge the warnings, you can still add and use the harness in any team.
-3. Below full access, custom ACP harnesses always run inside Harness Relay's own OS sandbox (fail-closed) and only ever receive `allow_once` / `reject_once` permission answers.
+3. Once connected, each custom ACP member gets its own member card in **Settings → Members** (`#/settings/acp:<slug>`) matching built-in members—with status badge, Pause/Resume, **Default model and effort**, and **Executable & ACP connection** (for editing, re-checking, or removing). Below full access, custom ACP harnesses always run inside Harness Relay's own OS sandbox (fail-closed) and receive only `allow_once` / `reject_once` permission replies (and safe Ask/default permission modes).
 
 ### Pausing and resuming a member
 
 Any added member—built-in sign-in CLI, open-source agent, or custom ACP harness—can be paused without signing out or deleting it:
 
-- Click **Pause** beside the member in **Settings → Members → Available members** (or in the member's own card header / Custom ACP list).
+- Click **Pause** beside the member in **Settings → Members → Available members** (or in the member's own card header).
 - While paused, its sign-in, API keys, accounts, CLI installation, and conversation history stay intact, and it remains visible in **Available members** with a **Resume** button.
 - A paused member will **not participate in ongoing team discussions** (roundtable, parallel, relay, `@mentions`, hand-offs, retries, side follow-ups, or lead tasks) and **cannot be dispatched into new teams** (auto-team, templates, or manual team setup). Pausing mid-turn stops only that member's active turn while teammates continue.
 - Click **Resume** anytime to immediately restore the member to existing teams and new team assignments.

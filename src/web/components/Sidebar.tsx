@@ -262,7 +262,7 @@ export function Sidebar({
             ...customShown.map((p) => ({
               id: p.provider,
               label: providerLabel(p.provider, providers),
-              href: settingsHref('custom-acp'),
+              href: settingsHref(p.provider),
               p,
               state: providerState(p),
             })),

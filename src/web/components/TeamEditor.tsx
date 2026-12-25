@@ -8,7 +8,6 @@ import {
   catalogFor,
   cwdsOf,
   effectiveMemberPermission,
-  isBuiltinProvider,
   isCustomAcpProvider,
   isOpenProvider,
   inheritedEffort,
@@ -360,12 +359,12 @@ export function TeamEditor({
                     : multi && account
                       ? t.accounts.notLoggedIn(label, accountName(account, t))
                       : t.team.notLoggedIn(label)}{' '}
-            <a href={settingsHref(isBuiltinProvider(a.provider) ? a.provider : 'custom-acp')}>{t.team.goSettings}</a>
+            <a href={settingsHref(a.provider)}>{t.team.goSettings}</a>
           </p>
         )}
         {state === 'ok' && customWarnings > 0 && (
           <p className="warn-line">
-            {t.settings.customAcp.teamWarningHint(label, customWarnings)} <a href={settingsHref('custom-acp')}>{t.team.goSettings}</a>
+            {t.settings.customAcp.teamWarningHint(label, customWarnings)} <a href={settingsHref(a.provider)}>{t.team.goSettings}</a>
           </p>
         )}
       </>
