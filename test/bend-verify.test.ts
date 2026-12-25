@@ -8662,7 +8662,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 else {
                   const realSub = join(tmp, `dir-target-${caseIdx}`);
                   mkdirSync(realSub);
-                  symlinkSync(realSub, entryPath);
+                  symlinkSync(realSub, entryPath, process.platform === 'win32' ? 'junction' : 'dir');
                 }
               } else if (isFile) {
                 writeFileSync(entryPath, 'x');

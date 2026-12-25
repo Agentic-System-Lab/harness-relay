@@ -240,6 +240,25 @@ test('a project goal longer than 5 lines folds behind Show full goal and expands
       await expect(goalEl).toHaveClass(/task-goal-folded/);
     }
   }
+
+  // Borderline goal that wraps past 5 lines at 320px folds there, and unfolds automatically (hiding the toggle) when widened to 1280px.
+  const borderlineGoal =
+    'Coordinate the Q4 mobile redesign across design, frontend, backend, and QA teams so every dashboard card, filter bar, CSV export, keyboard shortcut, and accessibility landmark ships on time without regressions.';
+  const borderlineGroup = await relay.api<{ id: string }>('/api/groups', { method: 'POST', body: { name: 'Borderline Goal Project' } });
+  await relay.api(`/api/groups/${borderlineGroup.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: borderlineGoal, start: 'manual' },
+  });
+  await page.evaluate(() => localStorage.setItem('relay:lang', 'en'));
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`${relay.base}/#/task/${borderlineGroup.id}`);
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'Borderline Goal Project' })).toBeVisible();
+  await expect(page.locator('.task-goal-text')).toHaveClass(/task-goal-folded/);
+  await expect(page.getByRole('button', { name: en.taskGroup.showFullGoal, exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.locator('.task-goal-text')).not.toHaveClass(/task-goal-folded/);
+  await expect(page.locator('.task-goal-toggle')).toHaveCount(0);
 });
 
 test.describe('project goal fold on touch screen', () => {

@@ -5,7 +5,7 @@
  * replacement, and what they refuse: an agent's worktree, a folder where edit mode is refused, a run
  * writing in the folder (this chat's or another's), too much, a request that is not the UI's.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import {
   FILE_CHANGED,
   FILE_EDIT_LIMITS,
   FILE_EXISTS,
+  FILE_LIMITS,
   FOLDER_BUSY,
   type Conversation,
   type FileListing,
@@ -417,7 +418,7 @@ describe('uploading files', () => {
       expect(((await res.json()) as FileListing).previewable, `${sub}/${file}`).toBe(true);
     }
 
-    // Other HTML files, non-app source files, directories named Dockerfile, symlinks, symlinked folders, and node_modules are false.
+    // Other HTML files, non-app source files, directories named Dockerfile, symlinks, hardlinks, symlinked folders, and node_modules are false.
     mkdirSync(join(project, 'other-html'));
     writeFileSync(join(project, 'other-html', 'about.html'), '<h1>About</h1>');
     mkdirSync(join(project, 'go-only'));
@@ -425,14 +426,32 @@ describe('uploading files', () => {
     mkdirSync(join(project, 'dir-named-entry', 'Dockerfile'), { recursive: true });
     mkdirSync(join(project, 'symlink-entry'));
     symlinkSync(join(project, 'static-site', 'index.html'), join(project, 'symlink-entry', 'index.html'));
-    symlinkSync(join(project, 'static-site'), join(project, 'linked-site'));
+    mkdirSync(join(project, 'hardlink-entry'));
+    const hardSource = join(project, 'hardlink-source.html');
+    writeFileSync(hardSource, '<h1>Hardlinked</h1>');
+    linkSync(hardSource, join(project, 'hardlink-entry', 'index.html'));
+    symlinkSync(join(project, 'static-site'), join(project, 'linked-site'), process.platform === 'win32' ? 'junction' : 'dir');
     mkdirSync(join(project, 'node_modules'));
     writeFileSync(join(project, 'node_modules', 'package.json'), '{}');
-    for (const sub of ['other-html', 'go-only', 'dir-named-entry', 'symlink-entry', 'linked-site', 'node_modules']) {
+    for (const sub of ['other-html', 'go-only', 'dir-named-entry', 'symlink-entry', 'hardlink-entry', 'linked-site', 'node_modules']) {
       const res = await get(`/api/conversations/${conv.id}/files?path=${encodeURIComponent(sub)}`);
       expect(res.status).toBe(200);
       expect(((await res.json()) as FileListing).previewable, sub).toBe(false);
     }
+
+    // Truncated folders (> FILE_LIMITS.maxEntries) still report previewable: true when an eligible entry sits past the 2,000-entry cut.
+    const big = join(project, 'truncated-eligible');
+    mkdirSync(big);
+    for (let i = 0; i < FILE_LIMITS.maxEntries + 5; i++) {
+      writeFileSync(join(big, `a${String(i).padStart(4, '0')}.txt`), '');
+    }
+    writeFileSync(join(big, 'package.json'), '{}');
+    const bigRes = await get(`/api/conversations/${conv.id}/files?path=truncated-eligible`);
+    expect(bigRes.status).toBe(200);
+    const bigListing = (await bigRes.json()) as FileListing;
+    expect(bigListing.truncated).toBe(true);
+    expect(bigListing.entries.some((e) => e.name === 'package.json')).toBe(false);
+    expect(bigListing.previewable).toBe(true);
 
     // Project board /api/groups/:id/files reports the same previewable flag.
     const grpId = 'grp-previewable';

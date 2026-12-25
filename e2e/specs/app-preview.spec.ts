@@ -1031,9 +1031,12 @@ test.describe('container previews', () => {
     await expect(files.getByRole('button', { name: 'Preview app', exact: true })).toBeVisible();
     await files.getByRole('button', { name: 'Up one level' }).click();
 
-    // Entering `tool` (which has package.json) shows "Preview this folder" and still triggers the Dockerfile helper when unrunnable.
+    // Entering `tool` (which has package.json) shows "Preview this folder" even when the filter hides package.json, and still triggers the Dockerfile helper when unrunnable.
     await files.getByRole('button', { name: 'tool', exact: true }).click();
     await expect(previewFolderBtn).toBeVisible();
+    await files.getByRole('searchbox', { name: 'Filter this folder' }).fill('zzznomatch');
+    await expect(previewFolderBtn).toBeVisible();
+    await files.getByRole('searchbox', { name: 'Filter this folder' }).fill('');
     await previewFolderBtn.click();
     const panel = page.getByLabel('App preview', { exact: true });
     await expect(panel.getByRole('alert')).toContainText('package.json');

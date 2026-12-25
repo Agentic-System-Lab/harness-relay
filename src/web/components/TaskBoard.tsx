@@ -151,8 +151,9 @@ function ProjectGoal({ groupId, goal }: { groupId: string; goal: string }) {
       setCutPx(undefined);
       return;
     }
+    let live = true;
     const measure = () => {
-      if (!el.isConnected) return;
+      if (!live || !el.isConnected) return;
       const style = getComputedStyle(el);
       const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.75;
       const next = projectGoalExceedsLines(el.scrollHeight, lineHeight, PROJECT_GOAL_FOLD_LINES);
@@ -163,8 +164,14 @@ function ProjectGoal({ groupId, goal }: { groupId: string; goal: string }) {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [goal]);
+    void document.fonts?.ready.then(() => {
+      if (live) measure();
+    });
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [goal, k.goal]);
 
   const folds = projectGoalFolds(Boolean(goal), overflows, opened);
   const showToggle = projectGoalShowsToggle(Boolean(goal), overflows);
