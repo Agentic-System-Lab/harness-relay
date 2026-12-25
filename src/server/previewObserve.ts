@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { maskValues } from '../shared/handoffs';
-import { PREVIEW_RECIPES, cwdsOf, isAppEntry, type Conversation } from '../shared/types';
+import { FOLDER_PREVIEW_ENTRIES, cwdsOf, isAppEntry, type Conversation } from '../shared/types';
 import { sanitizePreviewProbePath, type AppPreviews, type PreviewObservation } from './appPreviews';
 import { dataAttr, dataBody, type GatewayTool } from './gateway';
 import { appProblems, detectPreviewTarget, type AppProblem } from './previewTarget';
@@ -22,7 +22,7 @@ export interface PreviewObserveDeps {
 export function conversationHasPreviewCandidate(conv: Conversation): boolean {
   if (conv.settings.checks?.previewApp) return true;
   for (const cwd of cwdsOf(conv.settings)) {
-    for (const entry of [...PREVIEW_RECIPES, 'package.json', 'index.html']) {
+    for (const entry of FOLDER_PREVIEW_ENTRIES) {
       try {
         if (existsSync(join(cwd, entry))) return true;
       } catch {

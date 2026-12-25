@@ -16,12 +16,14 @@ import {
   appProblems,
   changedPreviewTarget,
   detectPreviewTarget,
+  hasPreviewableFolderEntry,
   previewAddress,
   previewParent,
   previewTarget,
   projectPreviewOwner,
   projectPreviewRequestAllowed,
 } from './previewTarget';
+import { previewPrivatePath } from './previewFiles';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
 import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
@@ -4635,26 +4637,27 @@ export function createApp({
 
   filesGet('/files', (c) => {
     const { roots, root, path } = fileTarget(c);
-    const rawRoot = rootPath(roots, root);
+    const selected = roots.find((r) => r.id === root)!;
     let canonicalRoot: string;
     try {
-      canonicalRoot = realpathSync.native(rawRoot);
+      canonicalRoot = realpathSync.native(selected.path);
     } catch {
       throw new HttpError(404, t().fileRootNotFound);
     }
-    if (isProtectedRootLink(rawRoot, canonicalRoot)) throw new HttpError(404, t().fileRootNotFound);
+    if (isProtectedRootLink(selected.path, canonicalRoot)) throw new HttpError(404, t().fileRootNotFound);
+    const isGroup = c.req.path.startsWith('/api/groups/');
     // A project's folder on its board is only read: files change from one of its chats.
-    const readOnly = c.req.path.startsWith('/api/groups/')
-      ? t().projectFilesReadOnly
-      : rootReadOnly(
-          roots.find((r) => r.id === root)!,
-          agentFolderOptions(settings),
-        );
+    const readOnly = isGroup ? t().projectFilesReadOnly : rootReadOnly(selected, agentFolderOptions(settings));
+    const listed = listFolder(canonicalRoot, path);
+    const worktrees =
+      !isGroup && selected.agentId ? (getConv(c.req.param('id') ?? '').worktrees[selected.agentId] ?? []).map((w) => w.path) : [];
+    const previewable = hasPreviewableFolderEntry(canonicalRoot, listed.path, previewPrivatePath(settings, worktrees));
     return c.json({
       roots,
       root,
       canonicalRoot,
-      ...listFolder(canonicalRoot, path),
+      ...listed,
+      previewable,
       writable: !readOnly,
       ...(readOnly ? { readOnly } : {}),
     });

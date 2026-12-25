@@ -468,7 +468,8 @@ describe('security audit regressions', () => {
         // SEC-02: GET /api/groups/:id/files refuses symlinked project root pointing at DATA_DIR
         const evilRoot = join(base, 'evil-project-root');
         symlinkSync(DATA_DIR, evilRoot);
-        store.createGroup({ id: 'g-evil', name: 'Evil', task: { goal: 'x', root: evilRoot, since: 1 } });
+        store.createGroup({ id: 'g-evil', name: 'Evil' });
+        store.setTaskGroup('g-evil', true, 'x', 1, { root: evilRoot });
         const groupRes = await app.request('http://127.0.0.1:8787/api/groups/g-evil/files', {
           headers: { Host: '127.0.0.1:8787' },
         });

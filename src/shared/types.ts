@@ -1786,6 +1786,14 @@ export interface AppPreviewSession {
 /** The files a container preview starts from, in the order a folder is looked at: compose first, then a Dockerfile. */
 export const PREVIEW_RECIPES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml', 'Dockerfile'] as const;
 
+/** The files that let a folder be previewed directly with "Preview this folder", in the order `detectPreviewTarget` checks them. */
+export const FOLDER_PREVIEW_ENTRIES = [...PREVIEW_RECIPES, 'package.json', 'index.html'] as const;
+
+/** Whether `name` is one of the files that lets a folder be previewed directly (`FOLDER_PREVIEW_ENTRIES`). */
+export function isFolderPreviewEntry(name: string): boolean {
+  return (FOLDER_PREVIEW_ENTRIES as readonly string[]).includes(name);
+}
+
 /** The error code of a folder with no way to preview it: the panel offers to ask an agent for a Dockerfile. */
 export const PREVIEW_NO_RECIPE = 'preview-no-recipe';
 
@@ -2027,6 +2035,8 @@ export interface FileListing {
   entries: FileEntry[];
   /** The folder has more entries than are listed. */
   truncated: boolean;
+  /** The folder directly holds an eligible preview entry (`FOLDER_PREVIEW_ENTRIES`: `index.html`, `package.json`, `Dockerfile`, or compose file). */
+  previewable?: boolean;
   /** The Files panel may change files in this root (edit, new file, upload): never an agent's worktree. */
   writable?: boolean;
   /** Why it may not, when it is a working directory (one that holds Harness Relay, the home folder…). */

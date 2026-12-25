@@ -8282,6 +8282,152 @@ def Laws.paused_member_overview_is_paused(installed, too_old, usable):
 def Laws.active_ready_member_overview_is_ready():
   {==}
 
+def Laws.folder_preview_rejects_non_file(e, sym, safe):
+  match e:
+    case Sec.EntryCompose{}:
+      {==}
+    case Sec.EntryDockerfile{}:
+      {==}
+    case Sec.EntryPackageJson{}:
+      {==}
+    case Sec.EntryIndexHtml{}:
+      {==}
+    case Sec.EntryOtherHtml{}:
+      {==}
+    case Sec.EntryOther{}:
+      {==}
+
+def Laws.folder_preview_rejects_symlink(e, is_f, safe):
+  match e is_f:
+    case Sec.EntryCompose{} True{}:
+      {==}
+    case Sec.EntryCompose{} False{}:
+      {==}
+    case Sec.EntryDockerfile{} True{}:
+      {==}
+    case Sec.EntryDockerfile{} False{}:
+      {==}
+    case Sec.EntryPackageJson{} True{}:
+      {==}
+    case Sec.EntryPackageJson{} False{}:
+      {==}
+    case Sec.EntryIndexHtml{} True{}:
+      {==}
+    case Sec.EntryIndexHtml{} False{}:
+      {==}
+    case Sec.EntryOtherHtml{} _:
+      {==}
+    case Sec.EntryOther{} _:
+      {==}
+
+def Laws.folder_preview_rejects_unsafe_path(e, is_f, sym):
+  match e is_f sym:
+    case Sec.EntryCompose{} True{} False{}:
+      {==}
+    case Sec.EntryCompose{} True{} True{}:
+      {==}
+    case Sec.EntryCompose{} False{} _:
+      {==}
+    case Sec.EntryDockerfile{} True{} False{}:
+      {==}
+    case Sec.EntryDockerfile{} True{} True{}:
+      {==}
+    case Sec.EntryDockerfile{} False{} _:
+      {==}
+    case Sec.EntryPackageJson{} True{} False{}:
+      {==}
+    case Sec.EntryPackageJson{} True{} True{}:
+      {==}
+    case Sec.EntryPackageJson{} False{} _:
+      {==}
+    case Sec.EntryIndexHtml{} True{} False{}:
+      {==}
+    case Sec.EntryIndexHtml{} True{} True{}:
+      {==}
+    case Sec.EntryIndexHtml{} False{} _:
+      {==}
+    case Sec.EntryOtherHtml{} _ _:
+      {==}
+    case Sec.EntryOther{} _ _:
+      {==}
+
+def Laws.folder_preview_rejects_other_html(is_f, sym, safe):
+  {==}
+
+def Laws.folder_preview_rejects_other_file(is_f, sym, safe):
+  {==}
+
+def Laws.folder_preview_accepts_compose():
+  {==}
+
+def Laws.folder_preview_accepts_dockerfile():
+  {==}
+
+def Laws.folder_preview_accepts_package_json():
+  {==}
+
+def Laws.folder_preview_accepts_index_html():
+  {==}
+
+def Laws.preview_folder_button_hidden_without_preview(p):
+  {==}
+
+def Laws.preview_folder_button_hidden_for_ineligible_folder(h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_folder_button_shown_when_eligible():
+  {==}
+
+def Laws.project_goal_empty_never_folds(ex, op):
+  {==}
+
+def Laws.project_goal_within_lines_never_folds(g, op):
+  match g:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_goal_opened_never_folds(g, ex):
+  match g ex:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_goal_long_starts_folded():
+  {==}
+
+def Laws.project_goal_empty_hides_toggle(ex):
+  {==}
+
+def Laws.project_goal_within_lines_hides_toggle(g):
+  match g:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_goal_long_shows_toggle():
+  {==}
+
+def Laws.project_goal_folded_always_has_toggle(g, ex, op):
+  match g ex op:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
 def Laws.card_answer_never_authorizes():
   {==}
 

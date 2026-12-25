@@ -31,6 +31,7 @@ import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { agentProtectedReads, isOutsideRel } from './protect';
+import { DATA_DIR } from './settings';
 import { safeWorktreeDir, unignoredFiles } from './workspace';
 import type { ZipEntry } from './zip';
 
@@ -55,7 +56,7 @@ export function isProtectedRootLink(root: string, realRoot: string): boolean {
     return false;
   }
   if (!linked) return false;
-  for (const p of agentProtectedReads()) {
+  for (const p of [DATA_DIR, ...agentProtectedReads()]) {
     let realP: string;
     try {
       realP = realpathSync(p);

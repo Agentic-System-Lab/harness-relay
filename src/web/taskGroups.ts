@@ -441,3 +441,27 @@ export function forgetsMadeGroup(err: unknown): boolean {
   const e = err as { status?: unknown; code?: unknown } | null;
   return e?.status === 404 && e.code === undefined;
 }
+
+/** Maximum number of visible lines for a project's goal on the project page before folding behind "Show full goal". */
+export const PROJECT_GOAL_FOLD_LINES = 5;
+
+/**
+ * Whether a rendered project goal exceeds `maxLines` lines (with a small subpixel rounding tolerance
+ * so an exact 5-line goal stays unfolded).
+ */
+export function projectGoalExceedsLines(scrollHeight: number, lineHeight: number, maxLines = PROJECT_GOAL_FOLD_LINES): boolean {
+  if (!(scrollHeight > 0 && lineHeight > 0 && maxLines > 0)) return false;
+  const limit = lineHeight * maxLines;
+  const tolerance = Math.max(2, lineHeight * 0.25);
+  return scrollHeight > limit + tolerance;
+}
+
+/** Whether the project goal on the project page is currently folded (`bend/projects.bend`: `project_goal_folds`). */
+export function projectGoalFolds(hasGoal: boolean, overflows: boolean, opened: boolean): boolean {
+  return hasGoal && overflows && !opened;
+}
+
+/** Whether the project goal shows its "Show full goal" / "Show less" toggle (`bend/projects.bend`: `project_goal_shows_toggle`). */
+export function projectGoalShowsToggle(hasGoal: boolean, overflows: boolean): boolean {
+  return hasGoal && overflows;
+}

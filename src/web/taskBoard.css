@@ -552,12 +552,38 @@ a.group-board {
   }
 }
 
+.task-goal-box {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .task-goal-text {
   margin: 0;
   min-width: 0;
   line-height: 1.75;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.task-goal-text.task-goal-folded {
+  max-height: var(--goal-cut, calc(5 * 1.75em));
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+
+.task-goal-box > .task-goal-toggle {
+  align-self: flex-start;
+  margin: 4px 0 0;
+}
+
+@media (pointer: coarse) {
+  .task-goal-box > .task-goal-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+  }
 }
 
 .task-goal-label {

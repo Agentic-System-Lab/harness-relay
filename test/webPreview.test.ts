@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { mentionsInMarkdown, unknownMentions } from '../src/shared/mentions';
-import type { ChatMessage, MessageChanges } from '../src/shared/types';
+import { FOLDER_PREVIEW_ENTRIES, isFolderPreviewEntry, type ChatMessage, type MessageChanges } from '../src/shared/types';
 import {
   CHAT_MIN_WIDTH,
   DealtReplies,
@@ -11,6 +11,7 @@ import {
   bestPreviewPath,
   filePreviewTarget,
   finishedReplies,
+  hasFolderPreviewEntry,
   linkedFiles,
   localPage,
   locatePreviewFolder,
@@ -20,6 +21,7 @@ import {
   pickPreviewEditFile,
   previewAnnotationDraft,
   previewEditDraft,
+  previewShowsFolderButton,
   previewStep,
   previewSuggestion,
   previewWidth,
@@ -56,6 +58,32 @@ describe('app preview targets', () => {
     expect(filePreviewTarget('C:\\app\\docker-compose.yml')).toEqual({ mode: 'container', folder: 'C:/app', entry: 'docker-compose.yml' });
     expect(filePreviewTarget('api/Dockerfile.dev')).toBeUndefined();
     expect(filePreviewTarget('api/dockerfile')).toBeUndefined();
+  });
+
+  it('offers "Preview this folder" only when preview is available and the folder holds an eligible regular file', () => {
+    expect(FOLDER_PREVIEW_ENTRIES).toEqual([
+      'compose.yaml',
+      'compose.yml',
+      'docker-compose.yaml',
+      'docker-compose.yml',
+      'Dockerfile',
+      'package.json',
+      'index.html',
+    ]);
+    for (const name of FOLDER_PREVIEW_ENTRIES) {
+      expect(isFolderPreviewEntry(name)).toBe(true);
+      expect(hasFolderPreviewEntry([{ name, kind: 'file' }])).toBe(true);
+      expect(hasFolderPreviewEntry([{ name, kind: 'dir' }])).toBe(false);
+      expect(hasFolderPreviewEntry([{ name, kind: 'file', link: true }])).toBe(false);
+    }
+    for (const other of ['about.html', 'index.htm', 'main.go', 'README.md', 'Dockerfile.dev', 'dockerfile']) {
+      expect(isFolderPreviewEntry(other)).toBe(false);
+      expect(hasFolderPreviewEntry([{ name: other, kind: 'file' }])).toBe(false);
+    }
+    expect(previewShowsFolderButton(true, true)).toBe(true);
+    expect(previewShowsFolderButton(true, false)).toBe(false);
+    expect(previewShowsFolderButton(false, true)).toBe(false);
+    expect(previewShowsFolderButton(false, false)).toBe(false);
   });
 
   it('embeds only the returned HTTP(S) origin on a hostname separate from Relay', () => {

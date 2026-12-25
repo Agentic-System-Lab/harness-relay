@@ -356,19 +356,22 @@ describe('concurrency & state-machine audit regressions', () => {
         ],
       });
       store.create(conv);
-      vi.spyOn(store.durable, 'createRun').mockImplementation(() => {
-        throw new Error('SQLITE_FULL: cannot create run');
+      // Fail AFTER createRun() commits (so runId is non-empty), and also fail abortStart() inside catch:
+      // verify runs map, designing/reviewOnly, and directory locks are all cleaned up cleanly.
+      vi.spyOn(orch as unknown as { noteHumanInteraction: () => void }, 'noteHumanInteraction').mockImplementation(() => {
+        throw new Error('SQLITE_FULL: cannot record human interaction');
       });
-      vi.spyOn(store.durable, 'abortStart').mockImplementation(() => {
+      const abortSpy = vi.spyOn(store.durable, 'abortStart').mockImplementation(() => {
         throw new Error('SQLITE_FULL: cannot abort start');
       });
       await expect(
         (
           orch as unknown as {
-            start: (conv: Conversation, posted: ChatMessage[], from: number) => Promise<void>;
+            start: (conv: Conversation, text: string, opts: Record<string, unknown>) => Promise<void>;
           }
-        ).start(conv, conv.messages, 1),
+        ).start(conv, 'hello', {}),
       ).rejects.toThrow('SQLITE_FULL');
+      expect(abortSpy).toHaveBeenCalled();
       expect(orch.isRunning('c1')).toBe(false);
       // No leaked directory locks: a second conversation in the same folder is not blocked
       expect((orch as unknown as { dirLocks: Map<string, string> }).dirLocks.size).toBe(0);

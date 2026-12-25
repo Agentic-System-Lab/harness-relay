@@ -6153,6 +6153,96 @@ law paused_member_overview_is_paused:
 law active_ready_member_overview_is_ready:
   {MemberPause.member_overview_state(True{}, False{}, True{}, False{}) == MemberPause.OverviewReady{} : MemberPause.MemberOverviewState}
 
+# --- Folder preview eligibility & collapsible project home goal -------------
+
+law folder_preview_rejects_non_file:
+  for e: Sec.FolderPreviewEntry
+  for sym: Bool
+  for safe: Bool
+  {Sec.folder_entry_qualifies(e, False{}, sym, safe) == False{} : Bool}
+
+law folder_preview_rejects_symlink:
+  for e: Sec.FolderPreviewEntry
+  for is_f: Bool
+  for safe: Bool
+  {Sec.folder_entry_qualifies(e, is_f, True{}, safe) == False{} : Bool}
+
+law folder_preview_rejects_unsafe_path:
+  for e: Sec.FolderPreviewEntry
+  for is_f: Bool
+  for sym: Bool
+  {Sec.folder_entry_qualifies(e, is_f, sym, False{}) == False{} : Bool}
+
+law folder_preview_rejects_other_html:
+  for is_f: Bool
+  for sym: Bool
+  for safe: Bool
+  {Sec.folder_entry_qualifies(Sec.EntryOtherHtml{}, is_f, sym, safe) == False{} : Bool}
+
+law folder_preview_rejects_other_file:
+  for is_f: Bool
+  for sym: Bool
+  for safe: Bool
+  {Sec.folder_entry_qualifies(Sec.EntryOther{}, is_f, sym, safe) == False{} : Bool}
+
+law folder_preview_accepts_compose:
+  {Sec.folder_entry_qualifies(Sec.EntryCompose{}, True{}, False{}, True{}) == True{} : Bool}
+
+law folder_preview_accepts_dockerfile:
+  {Sec.folder_entry_qualifies(Sec.EntryDockerfile{}, True{}, False{}, True{}) == True{} : Bool}
+
+law folder_preview_accepts_package_json:
+  {Sec.folder_entry_qualifies(Sec.EntryPackageJson{}, True{}, False{}, True{}) == True{} : Bool}
+
+law folder_preview_accepts_index_html:
+  {Sec.folder_entry_qualifies(Sec.EntryIndexHtml{}, True{}, False{}, True{}) == True{} : Bool}
+
+law preview_folder_button_hidden_without_preview:
+  for p: Bool
+  {Sec.preview_shows_folder_button(False{}, p) == False{} : Bool}
+
+law preview_folder_button_hidden_for_ineligible_folder:
+  for h: Bool
+  {Sec.preview_shows_folder_button(h, False{}) == False{} : Bool}
+
+law preview_folder_button_shown_when_eligible:
+  {Sec.preview_shows_folder_button(True{}, True{}) == True{} : Bool}
+
+law project_goal_empty_never_folds:
+  for ex: Bool
+  for op: Bool
+  {Proj.project_goal_folds(False{}, ex, op) == False{} : Bool}
+
+law project_goal_within_lines_never_folds:
+  for g: Bool
+  for op: Bool
+  {Proj.project_goal_folds(g, False{}, op) == False{} : Bool}
+
+law project_goal_opened_never_folds:
+  for g: Bool
+  for ex: Bool
+  {Proj.project_goal_folds(g, ex, True{}) == False{} : Bool}
+
+law project_goal_long_starts_folded:
+  {Proj.project_goal_folds(True{}, True{}, False{}) == True{} : Bool}
+
+law project_goal_empty_hides_toggle:
+  for ex: Bool
+  {Proj.project_goal_shows_toggle(False{}, ex) == False{} : Bool}
+
+law project_goal_within_lines_hides_toggle:
+  for g: Bool
+  {Proj.project_goal_shows_toggle(g, False{}) == False{} : Bool}
+
+law project_goal_long_shows_toggle:
+  {Proj.project_goal_shows_toggle(True{}, True{}) == True{} : Bool}
+
+law project_goal_folded_always_has_toggle:
+  for g: Bool
+  for ex: Bool
+  for op: Bool
+  {Bool.or(Bool.not(Proj.project_goal_folds(g, ex, op)), Proj.project_goal_shows_toggle(g, ex)) == True{} : Bool}
+
 # --- Security & Concurrency Audit Invariants ---------------------------------
 
 law card_answer_never_authorizes:

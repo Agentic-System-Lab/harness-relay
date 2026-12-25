@@ -18,9 +18,13 @@ import { zhTW } from '../src/web/locales/zh-TW';
 import { hashFor, routeFromHash } from '../src/web/route';
 import { statusLabel } from '../src/web/util';
 import {
+  PROJECT_GOAL_FOLD_LINES,
   awaitsReview,
   forgetsMadeGroup,
   heldBy,
+  projectGoalExceedsLines,
+  projectGoalFolds,
+  projectGoalShowsToggle,
   projectGroupStep,
   boardCardsHeight,
   boardColumns,
@@ -610,5 +614,36 @@ describe('project overview automations & goal copy', () => {
     expect(normalizeProjectStart('clarify', true)).toBe('review');
     expect(normalizeProjectStart('auto', true)).toBe('review');
     expect(normalizeProjectStart('manual', true)).toBe('manual');
+  });
+
+  it('folds project home goals only past 5 lines and exposes bilingual Show full goal / collapse labels', () => {
+    expect(PROJECT_GOAL_FOLD_LINES).toBe(5);
+    const lh = 26.25; // 15px * 1.75
+    // 1 to 5 lines (including small subpixel rounding) do not fold.
+    expect(projectGoalExceedsLines(0, lh)).toBe(false);
+    expect(projectGoalExceedsLines(lh, lh)).toBe(false);
+    expect(projectGoalExceedsLines(lh * 5, lh)).toBe(false);
+    expect(projectGoalExceedsLines(lh * 5 + 2, lh)).toBe(false);
+    // 6+ lines exceed the 5-line threshold.
+    expect(projectGoalExceedsLines(lh * 6, lh)).toBe(true);
+    expect(projectGoalExceedsLines(lh * 10, lh)).toBe(true);
+    // Invalid dimensions never fold.
+    expect(projectGoalExceedsLines(200, 0)).toBe(false);
+    expect(projectGoalExceedsLines(200, lh, 0)).toBe(false);
+
+    // Folding & toggle visibility truth table.
+    expect(projectGoalFolds(false, true, false)).toBe(false);
+    expect(projectGoalFolds(true, false, false)).toBe(false);
+    expect(projectGoalFolds(true, true, false)).toBe(true);
+    expect(projectGoalFolds(true, true, true)).toBe(false);
+    expect(projectGoalShowsToggle(false, true)).toBe(false);
+    expect(projectGoalShowsToggle(true, false)).toBe(false);
+    expect(projectGoalShowsToggle(true, true)).toBe(true);
+
+    // Bilingual labels exist and match member-reply pattern.
+    expect(zhTW.taskGroup.showFullGoal).toBe('顯示完整目標');
+    expect(zhTW.taskGroup.collapseGoal).toBe('收合目標');
+    expect(en.taskGroup.showFullGoal).toBe('Show full goal');
+    expect(en.taskGroup.collapseGoal).toBe('Show less');
   });
 });

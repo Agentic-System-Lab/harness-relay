@@ -1449,3 +1449,15 @@ def is_progress_phase_active(p: ProjectProgressPhase) -> Bool:
       False{}
     case PhaseNoTasks{}:
       False{}
+
+# Collapsible project goal on the project home page (`projectGoalFolds()` and `projectGoalShowsToggle()` in
+# `src/web/taskGroups.ts`): folds past 5 lines behind "Show full goal", like folded member replies in chat.
+def project_goal_folds(has_goal: Bool, exceeds_lines: Bool, opened: Bool) -> Bool:
+  match has_goal exceeds_lines opened:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+def project_goal_shows_toggle(has_goal: Bool, exceeds_lines: Bool) -> Bool:
+  Bool.and(has_goal, exceeds_lines)
