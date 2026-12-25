@@ -386,7 +386,7 @@ export function ProjectAskPanel({
                   </div>
                   {m.text && (
                     <div className="msg-actions side-follow-up-user-actions">
-                      <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                      <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />
                     </div>
                   )}
                 </div>
@@ -487,7 +487,7 @@ export function ProjectAskPanel({
                     <div className="side-follow-up-msg-foot">
                       {m.text && (
                         <>
-                          <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                          <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />
                           {(() => {
                             const sourceId = `project-ask:${askId}:${m.id}`;
                             const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
@@ -509,7 +509,7 @@ export function ProjectAskPanel({
                                   })
                                 }
                               >
-                                {speaking ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
+                                {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
                               </button>
                             );
                           })()}

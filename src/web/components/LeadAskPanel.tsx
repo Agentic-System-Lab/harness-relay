@@ -492,7 +492,7 @@ export function LeadAskPanel({
                   </div>
                   {m.text && (
                     <div className="msg-actions side-follow-up-user-actions">
-                      <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                      <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />
                     </div>
                   )}
                 </div>
@@ -592,7 +592,7 @@ export function LeadAskPanel({
                         <div className="side-follow-up-msg-foot">
                           {m.text && (
                             <>
-                              <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                              <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />
                               <button
                                 type="button"
                                 className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
@@ -610,7 +610,7 @@ export function LeadAskPanel({
                                   })
                                 }
                               >
-                                {speaking ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
+                                {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
                               </button>
                             </>
                           )}

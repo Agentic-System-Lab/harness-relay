@@ -257,7 +257,7 @@ export function LeadAsk({
                       })
                     }
                   >
-                    {speaking ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
+                    {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
                   </button>
                 )}
               </div>
