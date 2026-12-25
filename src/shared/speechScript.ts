@@ -1098,13 +1098,16 @@ export function normalizeZhTwTermsForSpeech(text: string): string {
   return text.replace(ZH_TW_SPEECH_RE, (m) => ZH_TW_SPEECH_MAP.get(m) ?? m);
 }
 
-/** Built-in neutral multilingual speakers in `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (omits Beijing/Sichuan dialect presets). */
+/**
+ * Built-in neutral multilingual speakers for Qwen3-TTS preset voices (retained as a deterministic
+ * fallback identifier; GPU local synthesis uses Qwen3-TTS-12Hz-0.6B-Base zero-shot voice cloning).
+ */
 export const QWEN3_TTS_ZH_VOICES = ['Vivian', 'Serena', 'Uncle_Fu', 'Ryan', 'Aiden'] as const;
 
-/** Built-in English-primary CustomVoice speakers in `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (all support zh+en). */
+/** Built-in English-primary speakers for Qwen3-TTS fallback mapping. */
 export const QWEN3_TTS_EN_VOICES = ['Ryan', 'Aiden', 'Vivian', 'Serena', 'Uncle_Fu'] as const;
 
-/** Deterministically maps a speaker to a Qwen3-TTS 0.6B CustomVoice speaker name matching the detected language. */
+/** Deterministically maps a speaker to a Qwen3-TTS speaker name matching the detected language. */
 export function assignQwenTtsVoice(speakerKey: string, roster: readonly string[], lang: Lang, distinct: boolean): string {
   const pool = lang === 'zh-TW' ? QWEN3_TTS_ZH_VOICES : QWEN3_TTS_EN_VOICES;
   return assignSpeakerVoice(speakerKey, roster, pool, distinct, pool[0]);
@@ -1425,28 +1428,83 @@ export function createStreamSpeechCursor(): StreamSpeechCursor {
 const STREAM_CLOSERS = new Set(['」', '』', '”', '’', '）', ')', '》', '】', '"', "'"]);
 const STREAM_CJK_ENDS = new Set(['。', '！', '？', '；']);
 const STREAM_CJK_SOFT = new Set(['，', '、', '：']);
+const STREAM_CONTROL_TAGS = new Set(['secret', 'command', 'ui', 'steps', 'task', 'memory', 'schedule', 'handoff', 'progress']);
 
-function fencePrefix(trimmed: string): { ch: '`' | '~'; len: number } | undefined {
+function fencePrefix(trimmed: string): { ch: '`' | '~'; len: number; info: string } | undefined {
   const first = trimmed[0];
   if (first !== '`' && first !== '~') return undefined;
   let len = 0;
   while (len < trimmed.length && trimmed[len] === first) len++;
-  return len >= 3 ? { ch: first, len } : undefined;
+  if (len < 3) return undefined;
+  const info = trimmed.slice(len);
+  // CommonMark: backtick info strings cannot contain backticks (prevents inline ```foo``` false positives).
+  if (first === '`' && info.includes('`')) return undefined;
+  return { ch: first, len, info };
 }
 
 function isTableLikeLine(trimmed: string): boolean {
   return trimmed.startsWith('|') || (trimmed.endsWith('|') && trimmed.includes('|'));
 }
 
-function isListPrefix(line: string, dotOffsetInLine: number): boolean {
-  const before = line.slice(0, dotOffsetInLine).trimStart();
-  return /^\d+$/.test(before);
+/** O(1)-amortized check for a numbered list marker (`^\s*\d+\.`) on a single line; returns the `.` index in `slice` or -1. */
+function orderedListDotIndex(slice: string, lineStart: number, lineEnd: number): number {
+  let k = lineStart;
+  while (k < lineEnd && (slice[k] === ' ' || slice[k] === '\t')) k++;
+  const digitStart = k;
+  while (k < lineEnd && k - digitStart < 6 && slice[k]! >= '0' && slice[k]! <= '9') k++;
+  if (k > digitStart && k < lineEnd && slice[k] === '.') return k;
+  return -1;
+}
+
+/** Matches an opening or closing Relay XML control tag at `slice[idx]` (which must be `'<'`). */
+function scanControlTagAt(
+  slice: string,
+  idx: number,
+  limit: number,
+): { kind: 'open' | 'close' | 'self'; tag: string; end: number } | undefined {
+  let k = idx + 1;
+  if (k >= limit) return undefined;
+  const isClose = slice[k] === '/';
+  if (isClose) k++;
+  const nameStart = k;
+  while (k < limit && k - nameStart < 16) {
+    const c = slice.charCodeAt(k);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) k++;
+    else break;
+  }
+  if (k === nameStart) return undefined;
+  const tag = slice.slice(nameStart, k).toLowerCase();
+  if (!STREAM_CONTROL_TAGS.has(tag)) return undefined;
+  if (k < limit) {
+    const sep = slice[k]!;
+    if (sep !== '>' && sep !== '/' && sep !== ' ' && sep !== '\t' && sep !== '\n' && sep !== '\r') return undefined;
+  }
+  // Find the tag's closing `>` within a bounded header window (or hold as unclosed if incomplete).
+  const closeGt = slice.indexOf('>', k);
+  if (closeGt === -1 || closeGt >= limit) {
+    return { kind: isClose ? 'close' : 'open', tag, end: limit };
+  }
+  if (isClose) return { kind: 'close', tag, end: closeGt + 1 };
+  let beforeGt = closeGt - 1;
+  while (beforeGt >= k && (slice[beforeGt] === ' ' || slice[beforeGt] === '\t')) beforeGt--;
+  if (slice[beforeGt] === '/') return { kind: 'self', tag, end: closeGt + 1 };
+  return { kind: 'open', tag, end: closeGt + 1 };
+}
+
+function isPemBeginLine(trimmed: string): boolean {
+  return trimmed.startsWith('-----BEGIN ') && trimmed.includes('PRIVATE KEY-----');
+}
+
+function isPemEndLine(trimmed: string): boolean {
+  return trimmed.startsWith('-----END ') && trimmed.includes('PRIVATE KEY-----');
 }
 
 /**
  * Extracts newly completed, speakable sentence(s) from a streaming Markdown text buffer without
- * splitting inside unclosed fenced code blocks, Markdown tables, decimals, or partial `[PASS]` tokens.
- * Linear-time scan from `prevOffset` (invariant: `prevOffset` is always outside any fenced block).
+ * splitting inside unclosed fenced code blocks, Relay XML control tags (`<secret>`, `<command>`,
+ * `<ui>`, etc.), PEM private keys, display math (`$$` / `\[`), Markdown tables, or partial `[PASS]`
+ * tokens. Strictly O(N) linear-time scan from `prevOffset` (invariant: `prevOffset` is always
+ * outside any open block).
  */
 export function extractStreamingTextDelta(
   rawText: string,
@@ -1477,8 +1535,19 @@ export function extractStreamingTextDelta(
 
   let fenceChar: '`' | '~' | '' = '';
   let fenceLen = 0;
+  let openXmlTag = '';
+  let inPem = false;
+  let mathCloser: '$$' | '\\]' | '' = '';
   let inTable = false;
   let lastSafeBoundary = 0;
+  let nonWsSinceBoundary = 0;
+
+  const advanceBoundary = (next: number) => {
+    if (next > lastSafeBoundary) {
+      lastSafeBoundary = next;
+      nonWsSinceBoundary = 0;
+    }
+  };
 
   let pos = 0;
   while (pos < slice.length) {
@@ -1489,63 +1558,147 @@ export function extractStreamingTextDelta(
     const line = slice.slice(pos, lineEnd);
     const trimmed = line.trim();
 
+    // 1. Inside an unclosed fenced code block
     if (fenceChar) {
       if (hasNewline) {
         const fp = fencePrefix(trimmed);
         if (fp && fp.ch === fenceChar && fp.len >= fenceLen && trimmed.length === fp.len) {
           fenceChar = '';
           fenceLen = 0;
-          lastSafeBoundary = afterLine;
+          if (!openXmlTag && !inPem && !mathCloser) advanceBoundary(afterLine);
         }
       }
       pos = afterLine;
       continue;
     }
 
-    const openFence = fencePrefix(line.trimStart());
-    if (openFence) {
+    // 2. Inside an unclosed PEM private key block
+    if (inPem) {
+      if (hasNewline && isPemEndLine(trimmed)) {
+        inPem = false;
+        if (!openXmlTag && !mathCloser) advanceBoundary(afterLine);
+      }
+      pos = afterLine;
+      continue;
+    }
+    if (!openXmlTag && !mathCloser && isPemBeginLine(trimmed)) {
       if (inTable) {
         inTable = false;
-        if (pos > lastSafeBoundary) lastSafeBoundary = pos;
+        advanceBoundary(pos);
       }
-      fenceChar = openFence.ch;
-      fenceLen = openFence.len;
+      inPem = true;
       pos = afterLine;
       continue;
     }
 
-    if (isTableLikeLine(trimmed)) {
-      inTable = true;
-      pos = afterLine;
-      continue;
-    }
-    if (inTable) {
-      inTable = false;
-      if (pos > lastSafeBoundary) lastSafeBoundary = pos;
+    // 3. Fenced code block opener, pipe tables, blank lines & headings (only outside XML/math blocks)
+    if (!openXmlTag && !mathCloser) {
+      const openFence = fencePrefix(line.trimStart());
+      if (openFence) {
+        if (inTable) {
+          inTable = false;
+          advanceBoundary(pos);
+        }
+        fenceChar = openFence.ch;
+        fenceLen = openFence.len;
+        pos = afterLine;
+        continue;
+      }
+
+      if (isTableLikeLine(trimmed)) {
+        inTable = true;
+        pos = afterLine;
+        continue;
+      }
+      if (inTable) {
+        inTable = false;
+        advanceBoundary(pos);
+      }
+
+      if (trimmed === '') {
+        if (hasNewline && pos > 0) advanceBoundary(afterLine);
+        pos = afterLine;
+        continue;
+      }
+
+      if (hasNewline && trimmed.startsWith('#')) {
+        advanceBoundary(afterLine);
+        pos = afterLine;
+        continue;
+      }
     }
 
-    if (trimmed === '') {
-      if (hasNewline && pos > 0) lastSafeBoundary = afterLine;
-      pos = afterLine;
-      continue;
-    }
-
-    if (hasNewline && trimmed.startsWith('#')) {
-      lastSafeBoundary = afterLine;
-      pos = afterLine;
-      continue;
-    }
-
-    // Scan prose characters for safe sentence/clause endings.
+    // 4. Character scan on the current line (tracks XML control blocks, display math, and sentence endings in O(N)).
+    const listDot = !openXmlTag && !mathCloser ? orderedListDotIndex(slice, pos, lineEnd) : -1;
     for (let j = pos; j < lineEnd; j++) {
       const ch = slice[j]!;
+
+      // Inside an open Relay XML control tag (`<secret>...</secret>`, `<ui>...</ui>`, etc.)
+      if (openXmlTag) {
+        if (ch === '<' && slice[j + 1] === '/') {
+          const tagInfo = scanControlTagAt(slice, j, slice.length);
+          if (tagInfo && tagInfo.kind === 'close' && tagInfo.tag === openXmlTag && tagInfo.end <= slice.length) {
+            if (slice[tagInfo.end - 1] === '>') {
+              openXmlTag = '';
+              advanceBoundary(tagInfo.end);
+              j = tagInfo.end - 1;
+              continue;
+            }
+          }
+        }
+        continue;
+      }
+
+      // Inside display math (`$$...$$` or `\[...\]`)
+      if (mathCloser) {
+        if (mathCloser === '$$' && ch === '$' && j + 1 < lineEnd && slice[j + 1] === '$') {
+          mathCloser = '';
+          j++;
+          continue;
+        }
+        if (mathCloser === '\\]' && ch === '\\' && j + 1 < lineEnd && slice[j + 1] === ']') {
+          mathCloser = '';
+          j++;
+          continue;
+        }
+        continue;
+      }
+
+      // Check for Relay XML control tag opener
+      if (ch === '<') {
+        const tagInfo = scanControlTagAt(slice, j, slice.length);
+        if (tagInfo) {
+          if (tagInfo.kind === 'open') {
+            openXmlTag = tagInfo.tag;
+            j = Math.min(lineEnd, tagInfo.end) - 1;
+            continue;
+          }
+          if (tagInfo.kind === 'self') {
+            j = Math.min(lineEnd, tagInfo.end) - 1;
+            continue;
+          }
+        }
+      }
+
+      // Check for display math opener
+      if (ch === '$' && j + 1 < lineEnd && slice[j + 1] === '$') {
+        mathCloser = '$$';
+        j++;
+        continue;
+      }
+      if (ch === '\\' && j + 1 < lineEnd && slice[j + 1] === '[') {
+        mathCloser = '\\]';
+        j++;
+        continue;
+      }
+
+      if (ch !== ' ' && ch !== '\t' && ch !== '\r') nonWsSinceBoundary++;
+
       let isEnd = false;
       if (STREAM_CJK_ENDS.has(ch)) {
         isEnd = true;
       } else if ((ch === '.' || ch === '!' || ch === '?') && j + 1 < slice.length && /\s/.test(slice[j + 1]!)) {
-        const prevCh = j > pos ? slice[j - 1]! : '';
-        const isDecimalOrList = ch === '.' && ((prevCh >= '0' && prevCh <= '9') || isListPrefix(line, j - pos));
-        if (!isDecimalOrList) isEnd = true;
+        if (j !== listDot) isEnd = true;
       } else if (j - lastSafeBoundary >= softMax) {
         if (STREAM_CJK_SOFT.has(ch) || ((ch === ',' || ch === ';') && j + 1 < slice.length && slice[j + 1] === ' ')) {
           isEnd = true;
@@ -1553,12 +1706,12 @@ export function extractStreamingTextDelta(
       }
       if (isEnd) {
         let endIdx = j + 1;
-        while (endIdx < lineEnd && STREAM_CLOSERS.has(slice[endIdx]!)) endIdx++;
-        if (endIdx - lastSafeBoundary >= minChars || STREAM_CJK_ENDS.has(ch)) {
-          const nonWs = slice.slice(lastSafeBoundary, endIdx).replace(/\s+/g, '').length;
-          if (nonWs >= (STREAM_CJK_ENDS.has(ch) ? 4 : minChars)) {
-            lastSafeBoundary = endIdx;
-          }
+        while (endIdx < lineEnd && STREAM_CLOSERS.has(slice[endIdx]!)) {
+          nonWsSinceBoundary++;
+          endIdx++;
+        }
+        if (nonWsSinceBoundary >= (STREAM_CJK_ENDS.has(ch) ? 4 : minChars)) {
+          advanceBoundary(endIdx);
         }
         j = endIdx - 1;
       }

@@ -1530,6 +1530,7 @@ export class TtsService {
     }
     const cleanText = scrubSecretsForSpeech(rawText, lang);
     const spokenText = detectTextLang(cleanText, lang) === 'zh-TW' ? normalizeZhTwTermsForSpeech(cleanText) : cleanText;
+    if (spokenText.length > TTS_MAX_CHARS) throw new HttpError(400, t().ttsTextTooLong(TTS_MAX_CHARS));
     const rate = clampRate(input.rate ?? s.rate);
     const speakerKey = input.speakerKey?.trim() || '__default__';
     const roster = input.roster ?? [];
@@ -1906,7 +1907,8 @@ export class TtsService {
           this.warmupError = undefined;
         }
         const entry: CacheEntry = { audio, contentType: 'audio/wav', synthesizedRate };
-        this.putCached(keyHash, entry);
+        // Never store CPU fallback audio under a GPU cache key (which omits `rate` and would mask GPU recovery).
+        if (usedBackend === backend) this.putCached(keyHash, entry);
         return { ...entry, cached: false };
       } finally {
         rmSync(tmpDir, { recursive: true, force: true });
@@ -2101,12 +2103,15 @@ export class TtsService {
 
   deleteModel(id: TtsLocalModelId): TtsStatus {
     if (this.host.provided) throw new HttpError(409, t().ttsProvided);
-    if (this.job?.state === 'running' && this.job.model === id) throw new HttpError(409, t().ttsModelBusy);
+    if (this.job?.state === 'running' && this.job.backend === 'sherpa-cpu' && this.job.model === id)
+      throw new HttpError(409, t().ttsModelBusy);
     if ((this.warmModel === id && this.warmBackend === 'sherpa-cpu') || (this.warmedModel === id && this.warmedBackend === 'sherpa-cpu')) {
       this.resetWarmup();
     }
     if (this.settings.tts.localModel === id) this.worker.stop();
     this.brokenWorkers.clear();
+    this.audioCache.clear();
+    this.cacheBytes = 0;
     rmSync(this.modelDir(id), { recursive: true, force: true });
     rmSync(`${this.modelDir(id)}.tmp`, { recursive: true, force: true });
     return this.status();
@@ -2122,6 +2127,8 @@ export class TtsService {
       this.mlxWorker.stop();
       this.cudaWorker.stop();
     }
+    this.audioCache.clear();
+    this.cacheBytes = 0;
     const cacheDirName = hfHubCacheDirName(TTS_GPU_MODEL_SPECS[id].repoId);
     rmSync(this.mlxReadyFile(id), { force: true });
     rmSync(this.cudaReadyFile(id), { force: true });
@@ -2139,6 +2146,9 @@ export class TtsService {
     if (this.job?.state === 'running') throw new HttpError(409, t().ttsBusy);
     this.brokenWorkers.clear();
     this.resetWarmup();
+    this.audioCache.clear();
+    this.cacheBytes = 0;
+    this.settings.setTts({ localRefVoiceText: '' });
     rmSync(this.host.dir, { recursive: true, force: true });
     this.job = undefined;
     return this.status();

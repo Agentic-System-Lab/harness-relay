@@ -13862,6 +13862,12 @@ a.share-row-title:focus-visible .inline-link-icon {
   outline: none;
 }
 
+/* While any modal dialog is open above the workspace, background panel dividers cannot be hovered or dragged. */
+body:has(.modal-scrim) .app-preview-resize,
+body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
+  pointer-events: none;
+}
+
 /* While it is dragged, the page and the terminal must not take the pointer. */
 .resizing-preview {
   cursor: col-resize;

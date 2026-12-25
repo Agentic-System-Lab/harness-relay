@@ -229,7 +229,9 @@ export class TtsPlayer {
 
   /** Syncs settings loaded from GET /api/tts or PUT /api/tts/settings. */
   syncStatus(status: TtsStatus): void {
-    const nextVoiceKey = `${status.mode}:${status.local.activeBackend}:${status.local.model}:${status.distinctVoices ? 1 : 0}`;
+    const refSig = `${status.local.refVoice.source}:${status.local.refVoice.customBytes ?? 0}:${status.local.refVoice.text}`;
+    const cloudSig = `${status.cloud.backend}:${status.cloud.model}:${status.cloud.voice}`;
+    const nextVoiceKey = `${status.mode}:${status.local.activeBackend}:${status.local.model}:${status.local.gpuModel}:${refSig}:${cloudSig}:${status.distinctVoices ? 1 : 0}`;
     if (this.serverVoiceKey && this.serverVoiceKey !== nextVoiceKey) {
       this.prefetchAbort?.abort();
       this.prefetchAbort = undefined;
@@ -509,6 +511,16 @@ export class TtsPlayer {
     }
 
     if (existing) {
+      if (!this.prefs.streamRead) {
+        if (opts.done) {
+          existing.streaming = false;
+          if (existing === this.currentItem && this.waitingForStream) {
+            this.clearStreamWait();
+            if (this.state === 'loading' && !this.captureActive) this.advanceAfterItem();
+          }
+        }
+        return false;
+      }
       if (newChunks.length > 0) {
         existing.chunks.push(...newChunks);
         existing.text = existing.text ? `${existing.text}\n${newChunks.join('\n')}` : newChunks.join('\n');
@@ -517,7 +529,7 @@ export class TtsPlayer {
       if (opts.done) existing.streaming = false;
 
       if (existing === this.currentItem) {
-        if (this.waitingForStream) {
+        if (this.waitingForStream && this.state === 'loading' && !this.captureActive) {
           if (existing.chunks[this.chunkIndex]) {
             this.clearStreamWait();
             this.playCurrentChunk();
@@ -619,6 +631,7 @@ export class TtsPlayer {
 
   pause(): void {
     if (this.state !== 'playing' && this.state !== 'loading') return;
+    this.clearStreamWait();
     if (this.prefs.mode === 'browser' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.pause();
     }
@@ -733,9 +746,9 @@ export class TtsPlayer {
     this.prefs = { ...this.prefs, depth: next };
     writeStoredPrefs(this.prefs);
     void api.updateTts({ speechDepth: next }).catch(() => undefined);
-    // If currently reading a message, rebuild its spoken script at the new depth immediately.
+    // If currently reading a finished message, rebuild its spoken script at the new depth immediately.
     const item = this.currentItem;
-    if (item?.sourceMessage) {
+    if (item?.sourceMessage && !item.streaming) {
       this.playMessage(item.sourceMessage, {
         conversationId: item.conversationId,
         conversationTitle: item.conversationTitle,
@@ -761,13 +774,29 @@ export class TtsPlayer {
   setStreamRead(streamRead: boolean): void {
     this.prefs = { ...this.prefs, streamRead };
     writeStoredPrefs(this.prefs);
-    if (!streamRead && this.waitingForStream && this.currentItem) {
-      this.currentItem.streaming = false;
-      this.clearStreamWait();
-      this.advanceAfterItem();
-    } else {
-      this.emit();
+    if (!streamRead) {
+      if (this.currentItem?.streaming) {
+        this.dismissStream(this.currentItem.sourceId);
+        this.currentItem.streaming = false;
+      }
+      for (const q of this.queue) {
+        if (q.streaming) {
+          this.dismissStream(q.sourceId);
+          q.streaming = false;
+        }
+      }
+      if (this.waitingForStream && this.currentItem) {
+        this.clearStreamWait();
+        if (this.state === 'loading' && !this.captureActive) {
+          this.advanceAfterItem();
+        } else {
+          this.emit();
+        }
+        void api.updateTts({ streamRead }).catch(() => undefined);
+        return;
+      }
     }
+    this.emit();
     void api.updateTts({ streamRead }).catch(() => undefined);
   }
 

@@ -678,5 +678,63 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       }),
     ).toBe(false);
     expect(player.getSnapshot().state).toBe('idle');
+
+    // Pausing or starting audio capture while waitingForStream MUST NOT be resumed by incoming streamPush deltas.
+    player.streamPush({
+      sourceId: 'stream-m3',
+      speakerKey: 'a1',
+      speakerName: '建築師',
+      provider: 'claude',
+      lang: 'zh-TW',
+      segments: ['正在等待下一句話。'],
+      done: false,
+    });
+    const beforePauseAudio = audioInstances.length;
+    await vi.waitFor(() => expect(audioInstances.length).toBe(beforePauseAudio + 1));
+    audioInstances.at(-1)!.onended?.();
+    await vi.waitFor(() => expect(audioInstances.length).toBe(beforePauseAudio + 2));
+    audioInstances.at(-1)!.onended?.();
+    expect(player.getSnapshot().state).toBe('loading');
+    player.setCaptureActive(true, 'mic');
+    expect(player.getSnapshot().state).toBe('paused');
+    const audioCountWhilePaused = audioInstances.length;
+    player.streamPush({
+      sourceId: 'stream-m3',
+      speakerKey: 'a1',
+      speakerName: '建築師',
+      provider: 'claude',
+      lang: 'zh-TW',
+      segments: ['這句話在錄音期間不應自動恢復播放。'],
+      done: true,
+    });
+    expect(player.getSnapshot().state).toBe('paused');
+    expect(audioInstances.length).toBe(audioCountWhilePaused);
+    player.setCaptureActive(false, 'mic');
+    player.stop();
+
+    // Toggling streamRead OFF mid-stream prevents further sentences from appending into playback.
+    player.streamPush({
+      sourceId: 'stream-m4',
+      speakerKey: 'a1',
+      speakerName: '建築師',
+      provider: 'claude',
+      lang: 'zh-TW',
+      segments: ['第一句開始播放。'],
+      done: false,
+    });
+    await vi.waitFor(() => expect(player.getSnapshot().current?.sourceId).toBe('stream-m4'));
+    player.setStreamRead(false);
+    expect(
+      player.streamPush({
+        sourceId: 'stream-m4',
+        speakerKey: 'a1',
+        speakerName: '建築師',
+        provider: 'claude',
+        lang: 'zh-TW',
+        segments: ['關閉後不應再追加這一句。'],
+        done: true,
+      }),
+    ).toBe(false);
+    player.stop();
   });
 });

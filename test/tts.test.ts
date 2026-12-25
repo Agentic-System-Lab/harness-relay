@@ -1328,6 +1328,10 @@ describe('TtsService & /api/tts routes', () => {
     expect(fbRes.audio.toString('ascii', 0, 4)).toBe('RIFF');
     expect(fbRes.synthesizedRate).toBe(1.25);
     expect(fbSpawns).toContain(cudaFbPython);
+    // CPU fallback must NOT poison the GPU cache key (which omits rate).
+    const fbRes2 = await cudaFbTts.speak({ text: 'Fallback from CUDA OOM.', speakerKey: 'a1', rate: 1, lang: 'en' });
+    expect(fbRes2.cached).toBe(false);
+    expect(fbRes2.synthesizedRate).toBe(1);
     expect(fbSpawns).toContain(cpuBin);
     cudaFbTts.shutdown();
 

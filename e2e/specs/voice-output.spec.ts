@@ -246,6 +246,18 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await panelStrip.locator('button[aria-label="Resume"]').click();
     await expect(panelStrip.locator('button[aria-label="Pause"]')).toBeVisible();
 
+    // Opening VoiceSetupDialog from inside LeadAskPanel portals above the divider and disables background resize dragging
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const divider = page.locator('.main > .app-preview-resize');
+    await expect(divider).toBeVisible();
+    await panel.locator('button.mic-button').click();
+    const voiceDialog = page.locator('body > .modal-scrim .voice-dialog');
+    await expect(voiceDialog).toBeVisible();
+    await expect(divider).toHaveCSS('pointer-events', 'none');
+    await voiceDialog.getByRole('button', { name: 'Close' }).click();
+    await expect(voiceDialog).toBeHidden();
+    await expect(divider).toHaveCSS('pointer-events', 'auto');
+
     // Close the side panel while audio continues playing on the global playback strip
     await panel.locator('header').getByRole('button', { name: 'Close' }).click();
     await expect(panel).toBeHidden();

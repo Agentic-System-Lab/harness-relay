@@ -13,6 +13,7 @@ import { snippet } from '../src/shared/notify';
 import { splitSchedule } from '../src/shared/scheduleProposal';
 import {
   containsLikelySecret,
+  extractStreamingTextDelta,
   markdownToSpoken,
   normalizeForKokoro,
   normalizeZhTwTermsForSpeech,
@@ -95,6 +96,7 @@ const READERS: [name: string, read: Reader][] = [
   ['normalizeZhTwTermsForSpeech', (t) => normalizeZhTwTermsForSpeech(t)],
   ['scrubSecretsForSpeech', (t) => scrubSecretsForSpeech(t, 'en')],
   ['containsLikelySecret', (t) => containsLikelySecret(t)],
+  ['extractStreamingTextDelta', (t) => extractStreamingTextDelta(t, 0, { lang: 'en' })],
   ['splitIntoSpeechChunks', (t) => splitIntoSpeechChunks(t)],
   // The lead's answers.
   ['leadReply', (t) => leadReply(t)],

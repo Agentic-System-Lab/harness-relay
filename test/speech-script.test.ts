@@ -443,14 +443,44 @@ describe('speechScript — message layering & oral briefing context', () => {
     expect(d3.text).toContain('修改完成後測試全部通過。');
     expect(d3.text).not.toContain('const x = 1');
 
-    // Does not split on English decimal numbers like v1.2 or 3.14.
+    // Does not split on English decimal numbers like v1.2 or 3.14, but splits sentences ending in a digit.
     const enPartial = 'Version 1.2 improved throughput by 3.14x in our test';
     expect(extractStreamingTextDelta(enPartial, 0, { lang: 'en' })).toEqual({ text: '', nextOffset: 0 });
     const enDone = `${enPartial} suite. Next sentence`;
     const enDelta = extractStreamingTextDelta(enDone, 0, { lang: 'en' });
     expect(enDelta.text).toBe('Version 1.2 improved throughput by 3.14x in our test suite.');
 
-    // Respects focus vs full depth during streaming message extraction (never speaks thinking or secret cards).
+    const digitEnd = extractStreamingTextDelta('We shipped the release in 2026. Now testing next', 0, { lang: 'en' });
+    expect(digitEnd.text).toBe('We shipped the release in 2026.');
+
+    // Inline triple backticks are NOT misread as an unclosed code fence.
+    const inlineTicks = extractStreamingTextDelta('```foo``` 這個函式已經修好了。後續待辦', 0, { lang: 'zh-TW' });
+    expect(inlineTicks.text).toContain('已經修好了。');
+
+    // Unclosed Relay XML control blocks (<secret>, <command>, <ui>) MUST NOT advance past their opening tag and leak interior lines.
+    const secretChunk1 = '準備送出設定。\n<secret name="API_KEY">\n第一句機密說明。\n';
+    const secD1 = extractStreamingTextDelta(secretChunk1, 0, { lang: 'zh-TW' });
+    expect(secD1.text).toBe('準備送出設定。');
+    expect(secretChunk1.slice(secD1.nextOffset)).toContain('<secret');
+
+    const secretChunk2 = `${secretChunk1}第二句機密說明。\n</secret>\n已完成處理。`;
+    const secD2 = extractStreamingTextDelta(secretChunk2, secD1.nextOffset, { lang: 'zh-TW' });
+    expect(secD2.text).not.toContain('第一句機密說明');
+    expect(secD2.text).not.toContain('第二句機密說明');
+    expect(secD2.text).toContain('已完成處理。');
+
+    // Unclosed PEM private key with an internal blank line MUST NOT leak subsequent key lines.
+    const pemChunk1 = '憑證已更新。\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG\n\n';
+    const pemD1 = extractStreamingTextDelta(pemChunk1, 0, { lang: 'zh-TW' });
+    expect(pemD1.text).toBe('憑證已更新。');
+    expect(pemChunk1.slice(pemD1.nextOffset)).toContain('-----BEGIN PRIVATE KEY-----');
+
+    const pemChunk2 = `${pemChunk1}SUPERSECRETKEYBODYLINE\n-----END PRIVATE KEY-----\n完成部署。`;
+    const pemD2 = extractStreamingTextDelta(pemChunk2, pemD1.nextOffset, { lang: 'zh-TW' });
+    expect(pemD2.text).not.toContain('SUPERSECRETKEYBODYLINE');
+    expect(pemD2.text).toContain('完成部署。');
+
+    // Respects focus vs full depth during streaming message extraction (never speaks thinking or real secret cards).
     const focusCursor = createStreamSpeechCursor();
     const fullCursor = createStreamSpeechCursor();
     const streamingMsg: ChatMessage = {
@@ -465,13 +495,11 @@ describe('speechScript — message layering & oral briefing context', () => {
         { type: 'text', text: '第一步已完成。正在檢查' },
         { type: 'tool', id: 't1', name: 'read_file', status: 'done' },
         {
-          type: 'handoff',
-          id: 'h1',
-          kind: 'secret',
-          name: 'API_KEY',
-          reason: 'Need key',
-          status: 'pending',
-        } as unknown as ChatMessage['parts'][number],
+          type: 'secrets',
+          id: 's1',
+          folder: '/repo',
+          asks: [{ name: 'API_KEY', label: 'API Key', status: 'waiting' }],
+        },
       ],
     };
     const focusSegs = extractStreamingMessageDelta(streamingMsg, focusCursor, { lang: 'zh-TW', depth: 'focus' });

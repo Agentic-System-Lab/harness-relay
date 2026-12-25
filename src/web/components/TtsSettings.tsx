@@ -89,6 +89,7 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
   const recordStartRef = useRef<number>(0);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewObjectUrlRef = useRef<string | null>(null);
+  const previewLoadingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => setCloudModel(status?.cloud.model ?? ''), [status?.cloud.model]);
@@ -273,8 +274,11 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
       stopRefPreview();
       return;
     }
+    if (previewLoadingRef.current) return;
+    previewLoadingRef.current = true;
     setRefError('');
     try {
+      stopRefPreview();
       let url = stagedPreviewUrl;
       if (!url) {
         const blob = await api.ttsRefVoiceAudio();
@@ -290,6 +294,8 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
     } catch (e) {
       stopRefPreview();
       setRefError((e as Error).message);
+    } finally {
+      previewLoadingRef.current = false;
     }
   };
 
