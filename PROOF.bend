@@ -9007,3 +9007,41 @@ def Laws.project_ask_closing_blocks_followup(exists, same_project, streaming, pa
 
 def Laws.project_ask_valid_followup_can_send():
   {==}
+
+def Laws.workspace_ask_chat_route_requires_existing(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_automation_route_requires_existing_and_schedule(target_exists, is_proj, valid_set, valid_act):
+  match target_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_ask_automation_route_refuses_missing_chat(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_project_route_requires_project_group(target_exists, has_sched, valid_set, valid_act):
+  match target_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_ask_project_route_refuses_missing_group(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_settings_route_requires_allowlisted_target(target_exists, is_proj, has_sched, valid_act):
+  {==}
+
+def Laws.workspace_ask_action_route_requires_allowlisted_target(target_exists, is_proj, has_sched, valid_set):
+  {==}
+
+def Laws.workspace_ask_never_wakes_any_target(kind, clicked):
+  {==}
+
+def Laws.workspace_ask_never_uses_host_files():
+  {==}
+
+def Laws.workspace_ask_always_read_only():
+  {==}

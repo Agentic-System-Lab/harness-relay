@@ -25,7 +25,10 @@ import {
   type ScheduleUpdate,
   type TemplateDraftRequest,
   type TemplateRevision,
+  type WorkspaceAskHistoryEntry,
+  type WorkspaceAskReply,
 } from '../shared/types';
+import { workspaceAskPermission, workspaceAskUsesHostFiles } from '../shared/workspaceAsk';
 import { AgentRunError, runnerFor } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { CHECKS_BRIEFING, CHECKS_SCHEMA, buildChecksPrompt, decideChecks, type ChecksPlace, type ChecksVariant } from './checksDraft';
@@ -64,6 +67,14 @@ import {
   projectAskContext,
   type ProjectAskBoard,
 } from './projectAsk';
+import {
+  WORKSPACE_ASK_BRIEFING,
+  WORKSPACE_ASK_SCHEMA,
+  buildWorkspaceAskPrompt,
+  decideWorkspaceAsk,
+  workspaceAskContext,
+  type WorkspaceAskSnapshotInput,
+} from './workspaceAsk';
 import {
   PROJECT_BRIEF_BRIEFING,
   PROJECT_BRIEF_SCHEMA,
@@ -392,6 +403,34 @@ export class LeadDrafts {
       signal,
     });
     return this.decide(() => ({ ...decideProjectAsk(answer.raw, snapshot.threads, question, knownSecretValues), meta: answer.meta }));
+  }
+
+  /**
+   * Global read-only Q&A against the user's Harness Relay workspace via the lead member
+   * (`POST /api/workspace/ask`): data-only with zero host files attached; never mutates state or wakes tasks.
+   */
+  async workspaceAsk(
+    input: WorkspaceAskSnapshotInput,
+    history: readonly WorkspaceAskHistoryEntry[] = [],
+    signal?: AbortSignal,
+  ): Promise<WorkspaceAskReply> {
+    const known = input.knownSecretValues ?? [];
+    const ctx = workspaceAskContext(input);
+    const answer = await this.run({
+      key: 'workspace-ask',
+      dataOnly: true,
+      // Enforce the Bend-verified read-only, host-file-free invariants (`workspaceAskUsesHostFiles()` = false).
+      ...(workspaceAskUsesHostFiles() ? {} : { cwds: undefined, projectGroup: undefined }),
+      prompt: buildWorkspaceAskPrompt(ctx, input.question, history),
+      systemPrompt: WORKSPACE_ASK_BRIEFING,
+      outputSchema: WORKSPACE_ASK_SCHEMA,
+      signal,
+    });
+    void workspaceAskPermission();
+    return this.decide(() => ({
+      ...decideWorkspaceAsk(answer.raw, { conversations: input.conversations, groups: input.groups }, input.question, known),
+      meta: answer.meta,
+    }));
   }
 
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */

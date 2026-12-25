@@ -48,7 +48,7 @@ import {
 import { useBrowserSessions } from './browserSessions';
 import { PhoneLink } from './components/PhoneLink';
 import { providerState, Sidebar } from './components/Sidebar';
-import { MenuIcon, PanelIcon } from './components/icons';
+import { MenuIcon, PanelIcon, SparkleIcon } from './components/icons';
 import { useI18n, useT } from './i18n';
 import {
   OPEN_BRIEF,
@@ -87,6 +87,7 @@ import { useDialogsHeld, useDialogsOpen } from './components/useDialog';
 import { useSidebarDrawer } from './components/useSidebarDrawer';
 import { type ReportKind } from './report';
 import { markKitsSetupDone, pendingTour, readGuide, readKitsSetupDone, shouldOfferKitSetup } from './tour';
+import { toWorkspaceAskHistory, type WorkspaceAskEntry } from './workspaceAsk';
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
@@ -97,6 +98,7 @@ const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialo
 const WithheldEnvDialog = lazyPart(() => import('./components/WithheldEnvDialog').then((m) => m.WithheldEnvDialog));
 const BranchDialog = lazyPart(() => import('./components/BranchDialog').then((m) => m.BranchDialog));
 const InboxDialog = lazyPart(() => import('./components/InboxDialog').then((m) => m.InboxDialog));
+const LeadAskDialog = lazyPart(() => import('./components/LeadAskDialog').then((m) => m.LeadAskDialog));
 
 type SeenMap = Record<string, number>;
 const SEEN_KEY = 'relay:seen';
@@ -229,6 +231,60 @@ function RelayApp() {
   }, []);
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
+  // Global read-only Ask the Lead Member dialog state (kept across route jumps until cleared).
+  const [leadAskOpen, setLeadAskOpen] = useState(false);
+  const [leadAskDraft, setLeadAskDraft] = useState('');
+  const [leadAskEntries, setLeadAskEntries] = useState<WorkspaceAskEntry[]>([]);
+  const [leadAsking, setLeadAsking] = useState(false);
+  const [leadAskPending, setLeadAskPending] = useState<string | undefined>(undefined);
+  const [leadAskError, setLeadAskError] = useState<string | undefined>(undefined);
+  const leadAskAbort = useRef<AbortController | null>(null);
+  const leadAskEntriesRef = useRef(leadAskEntries);
+  leadAskEntriesRef.current = leadAskEntries;
+  useEffect(() => () => leadAskAbort.current?.abort(), []);
+  const stopLeadAsk = useCallback(() => {
+    leadAskAbort.current?.abort();
+    leadAskAbort.current = null;
+    setLeadAsking(false);
+    setLeadAskPending(undefined);
+  }, []);
+  const submitLeadAsk = useCallback(async (question: string) => {
+    const clean = question.trim();
+    if (!clean) return;
+    leadAskAbort.current?.abort();
+    const ctrl = new AbortController();
+    leadAskAbort.current = ctrl;
+    setLeadAskDraft('');
+    setLeadAskError(undefined);
+    setLeadAskPending(clean);
+    setLeadAsking(true);
+    try {
+      const history = toWorkspaceAskHistory(leadAskEntriesRef.current);
+      const reply = await api.askWorkspace(clean, history, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      const entry: WorkspaceAskEntry = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        ...reply,
+      };
+      setLeadAskEntries((prev) => [...prev, entry]);
+    } catch (e) {
+      if (!ctrl.signal.aborted) {
+        setLeadAskError((e as Error).message);
+        setLeadAskDraft(clean);
+      }
+    } finally {
+      if (leadAskAbort.current === ctrl) {
+        leadAskAbort.current = null;
+        setLeadAsking(false);
+        setLeadAskPending(undefined);
+      }
+    }
+  }, []);
+  const clearLeadAsk = useCallback(() => {
+    if (leadAsking) return;
+    setLeadAskEntries([]);
+    setLeadAskError(undefined);
+  }, [leadAsking]);
   const openTour = () => {
     setTourAsk(false);
     setTourOpen(true);
@@ -838,6 +894,7 @@ function RelayApp() {
           onOpenInbox={() => setInboxOpen(true)}
           onHome={() => setSidebarOpen(false)}
           onOpenReport={() => openReport()}
+          onOpenLeadAsk={() => setLeadAskOpen(true)}
           newGroupToken={newGroupToken}
           onNewMeeting={() => void startNewMeeting()}
           route={route}
@@ -900,6 +957,16 @@ function RelayApp() {
                   <PanelIcon />
                 </button>
                 <InboxButton unread={unreadInbox} onOpen={() => setInboxOpen(true)} />
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => setLeadAskOpen(true)}
+                  aria-haspopup="dialog"
+                  aria-label={t.sidebar.askLeadTitle}
+                  title={t.sidebar.askLeadTitle}
+                >
+                  <SparkleIcon size={17} />
+                </button>
               </div>
             )}
             {route.page === 'home' && (
@@ -1028,6 +1095,27 @@ function RelayApp() {
               onClose={() => setInboxOpen(false)}
               onChanged={refreshConversations}
               onOpened={() => setSidebarOpen(false)}
+            />
+          </Deferred>
+        )}
+        {leadAskOpen && (
+          <Deferred onClose={() => setLeadAskOpen(false)}>
+            <LeadAskDialog
+              entries={leadAskEntries}
+              draft={leadAskDraft}
+              onDraft={setLeadAskDraft}
+              asking={leadAsking}
+              pendingQuestion={leadAskPending}
+              error={leadAskError}
+              conversations={conversations}
+              groups={groups}
+              onAsk={(q) => void submitLeadAsk(q)}
+              onStop={stopLeadAsk}
+              onClear={clearLeadAsk}
+              onOpenInbox={() => setInboxOpen(true)}
+              onOpenTour={openTour}
+              onNavigated={() => setSidebarOpen(false)}
+              onClose={() => setLeadAskOpen(false)}
             />
           </Deferred>
         )}

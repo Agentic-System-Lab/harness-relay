@@ -41,6 +41,7 @@ src/
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   shared/projectProgress.ts 階層式專案進度模型（以執行任務為主骨架、未完成任務的卡片採有界子進度，嚴格避免假 100%，對應 `bend/projects.bend`）
   shared/projectAsk.ts     「詢問整個專案」純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛、唯讀任務推薦條件與明確啟動專案調整檢視守衛（對應 `bend/projects.bend`）
+  shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機檔案與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
   shared/authAlert.ts      登入失效主動提醒規則（伺服器，在 bend/budget_auth.bend 中證明）：依（provider, account）冷卻去重（`AuthAlertTracker`、`authAlertDecision`、`authStateAfterEvent`）
@@ -102,6 +103,7 @@ src/
     projectPlan.ts         首席成員為專案規劃的對話：它讀什麼（目標附件、完整規格、專案資料夾、現有對話的節錄）、假設與待釐清問題，每個規劃的對話可以手動編輯（editPlannedThread）
     adjustmentReviews.ts projectAdjustments.ts  首席成員對專案任務的調整建議：有版本、只套用使用者勾選的、在同一個交易裡完成
     projectAsk.ts          「詢問整個專案」首席成員唯讀問答（`POST /api/groups/:id/task/ask`）：有界遮罩專案脈絡、提示詞、接續問答歷史清理與驗證後的執行任務推薦
+    workspaceAsk.ts        全工作區「快速問首席成員」唯讀問答（`POST /api/workspace/ask`）：有界且已遮罩機密的工作區快照（對話、自動任務、專案、收件匣、功能設定）、中英文查詢斷詞、提示詞與即時伺服器驗證導向過濾
     projectSecrets.ts redact.ts  專案訊息與卡片要遮掉的：各家格式的金鑰（redactKeyFormats），以及對話知道是密鑰的值（knownSecrets）
     projectFolders.ts      專案資料夾：讓專案資料夾成為 repository 的頂層（projectRoot）、過濾機密檔案後的快照（projectHead）、移進來的對話把檔案複製到團隊的 worktree，失敗時復原
     projectInputs.ts       附在專案目標上的檔案，為一次執行複製到它自己的資料夾，放在成員自己的位置（伺服器執行期間不變），沙箱裡不讓它讀其他成員與其他執行的；啟動時移除之前伺服器留下的副本
@@ -338,12 +340,13 @@ src/
     delimited.ts           純函式 RFC 4180 CSV／TSV 解析器（含 Unix TSV 退回與截斷末列捨棄）及「檔案」面板檢視模式邏輯（已於 bend/features.bend 證明）
     briefFormat.ts         `ProjectBriefDialog` 友善排版工具列（`applyBriefFormat`）與依專案階段決定儲存後接續動作（`briefSaveAction`）的純函式邏輯
     projectMessages.ts     看板的訊息：列、日期、寄件與收件對象，以及搜尋（messageRows、searchMessages）
+    workspaceAsk.ts        `LeadAskDialog` 的純用戶端導向解析（`resolveWorkspaceRoute`）與有界接續問答歷史整理（`toWorkspaceAskHistory`）
     questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段、可計費的 token 與費用小計（`rowCountsInReportedSubtotal`，於 bend/cost_optimization.bend 證明），以及每回合工具壓縮節省估算（`totalEstimatedSavedTokens`）
     connectors.ts          郵件與行事曆帳號表單的非 React 部分：各服務常用的伺服器、新帳號的 id、表單要儲存什麼
     publish.ts             發布到雲端對話框的邏輯：app 名稱、它的環境變數（來自 compose 檔或自行加入）、哪些可以送出
     dialogs.css            對話框的樣式（設計規範 §10.1，搭配 components/DialogShell.tsx）
     flows.css generativeUi.css meetings.css toolLibrary.css   建立流程、互動式回覆、會議筆記與工具庫分頁的樣式
-    components/            Sidebar（新對話與它旁邊的 ▾ 選單；新群組覆蓋整個新對話按鈕）、SidebarGroups（各段：已釘選、專案、群組、對話；拖放；每一列的 ⋯ 選單）、MenuButton（▾ 與 ⋯ 的選單）、SidebarSearch（搜尋對話框：開啟即分區列出正在進行中、需要你回覆、新回覆的對話，並支援全文搜尋）、
+    components/            Sidebar（新對話與它旁邊的 ▾ 選單；新群組覆蓋整個新對話按鈕；搜尋與問首席成員動作列）、SidebarGroups（各段：已釘選、專案、群組、對話；拖放；每一列的 ⋯ 選單）、MenuButton（▾ 與 ⋯ 的選單）、SidebarSearch（搜尋對話框：開啟即分區列出正在進行中、需要你回覆、新回覆的對話，並支援全文搜尋）、LeadAskDialog（全工作區唯讀「快速問首席成員」對話框，支援文字與語音輸入、保留追問紀錄與經驗證的站內導向卡）、
                            Home（app 打開時有動畫的 logo 與標語）、NewChat、TemplateEditor（範本對話框）、TeamEditor、TeamReviser（團隊設定的
                            「請首席 agent 調整」）、LeadAsk（團隊設定、範本編輯器、團隊檢查和排程表單共用的首席 agent 輸入框）、
                            GroupOrganizer（側邊欄的「整理群組」）、ModelPicker、CliPicker（選 CLI：可水平捲動的一排）、ChatView、
@@ -734,6 +737,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/groups/:id/task/ask` | `{ question, threadId? }` → `ProjectAskStartResponse`（`{ thread, message? }`）。在背景啟動首席成員嚴格唯讀問答（`dataOnly: true`），綜覽專案目標、規格、各任務摘要、看板卡片、近期訊息與專案資料夾，絕不喚醒任何任務；未指定 `threadId` 時同步在 `task_messages` 記錄一則對執行任務不可見的「你 → 首席成員」訊息（`to_lead = 1`），指定 `threadId` 時在同一串問答中接續追問 |
 | `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄、狀態、用量統計、最多 3 個經伺服器驗證的非需求釐清執行任務推薦，以及選填的 `suggestedAdjustment` 專案調整建議），供右側回答面板顯示（不屬此專案時回 404） |
 | `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`，回傳更新後的 `ProjectAskThread` |
+| `POST /api/workspace/ask` | `{ question, history? }` → `WorkspaceAskReply`。讓首席成員以嚴格唯讀、無工具且不掛載本機檔案模式（`dataOnly: true`）綜覽有界且遮罩機密的工作區快照（對話、自動任務、專案、通知收件匣、功能設定與內建使用說明），絕不修改狀態或喚醒任何對話與任務；回傳 Markdown 回答與最多 5 張經伺服器白名單驗證的站內導向卡（`chat`、`automation`、`project`、`settings`、`action`） |
 | `PATCH /api/groups/:id/task/messages/:messageId` | `{ handled: true }` → `{ ok: true }`。將本專案一則傳給使用者的訊息標為已處理，重試保留原處理時間。找不到該訊息時回 404 |
 | `GET /api/groups/:id/files…` | 看板上的專案資料夾，讀法和對話的檔案一樣（`…/files`、`…/files/preview`、`…/files/raw`、`…/files/download`、`…/files/zip/check`、`…/files/zip`，`root=cwd`，專案資料夾是唯一的根）：只能讀（`writable: false`，`readOnly` 說明要從專案的對話修改檔案）；沒有資料夾的專案回 404，一般群組回 409 |
 | `POST /api/conversations/:id/task-review` | `{}` → `{ ok: true }`：使用者確認專案任務完成的結果（它的 `task-review` 交還）：說明改寫成已確認，保留給其他任務的訊息送出（指名的會讓那個任務開始），等它的任務開始。沒有這個對話回 404，沒在等審核或正在執行時回 409 |

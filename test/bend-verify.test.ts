@@ -24,6 +24,8 @@ import {
   projectAskCommitAllowed,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
+import { canRouteWorkspaceAsk, workspaceAskPermission, workspaceAskUsesHostFiles, workspaceAskWakesAny } from '../src/shared/workspaceAsk';
+import { decideWorkspaceAsk } from '../src/server/workspaceAsk';
 import {
   classifyTaskProgress,
   computeProjectProgress,
@@ -9185,5 +9187,77 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } finally {
       db.close();
     }
+  });
+
+  it('features.bend matches global Ask the Lead Member routing allowlist, no-wake, no-host-files, and read-only gates', async () => {
+    const featMod = await load('features');
+    const bools = [false, true] as const;
+    const kinds = [
+      ['chat', 'WRouteChat'],
+      ['automation', 'WRouteAutomation'],
+      ['project', 'WRouteProject'],
+      ['settings', 'WRouteSettings'],
+      ['action', 'WRouteAction'],
+    ] as const;
+
+    expect(workspaceAskUsesHostFiles()).toBe(featMod.workspace_ask_uses_host_files!());
+    expect(workspaceAskPermission()).toBe((featMod.workspace_ask_permission!() as { $: string }).$ === 'ReadOnly' ? 'read-only' : 'other');
+
+    for (const [kind, tag] of kinds) {
+      for (const clicked of bools) {
+        expect(workspaceAskWakesAny(kind, clicked)).toBe(featMod.workspace_ask_wakes_any!({ $: tag }, clicked));
+      }
+      for (const targetExists of bools) {
+        for (const isProject of bools) {
+          for (const hasSchedule of bools) {
+            for (const validSettings of bools) {
+              for (const validAction of bools) {
+                expect(canRouteWorkspaceAsk(kind, { targetExists, isProject, hasSchedule, validSettings, validAction })).toBe(
+                  featMod.workspace_ask_route_allowed!({ $: tag }, targetExists, isProject, hasSchedule, validSettings, validAction),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Drive real `decideWorkspaceAsk()` to verify the Bend route gate matches actual server filtering.
+    const live = {
+      conversations: [
+        { id: 'c1', title: 'Chat 1' },
+        { id: 'a1', title: 'Auto 1', schedule: { enabled: true } },
+      ],
+      groups: [
+        { id: 'p1', name: 'Proj 1', task: { goal: 'Ship', since: 1 } },
+        { id: 'g1', name: 'Plain 1' },
+      ],
+    };
+    const decided = decideWorkspaceAsk(
+      {
+        answer: 'Checked.',
+        routes: [
+          { kind: 'chat', target: 'c1', section: '', label: 'x', reason: 'ok' },
+          { kind: 'chat', target: 'missing', section: '', label: 'x', reason: 'no' },
+          { kind: 'automation', target: 'c1', section: '', label: 'x', reason: 'no schedule' },
+          { kind: 'automation', target: 'a1', section: '', label: 'x', reason: 'ok' },
+          { kind: 'project', target: 'g1', section: '', label: 'x', reason: 'not project' },
+          { kind: 'project', target: 'p1', section: 'board', label: 'x', reason: 'ok' },
+          { kind: 'settings', target: 'https://evil.test', section: '', label: 'x', reason: 'no' },
+          { kind: 'settings', target: 'voice', section: '', label: 'x', reason: 'ok' },
+          { kind: 'action', target: 'bad', section: '', label: 'x', reason: 'no' },
+          { kind: 'action', target: 'inbox', section: '', label: 'x', reason: 'ok' },
+        ],
+      },
+      live,
+      'Check',
+    );
+    expect(decided.routes.map((r) => `${r.kind}:${r.target}`)).toEqual([
+      'chat:c1',
+      'automation:a1',
+      'project:p1',
+      'settings:voice',
+      'action:inbox',
+    ]);
   });
 });

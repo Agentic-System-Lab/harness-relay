@@ -98,6 +98,8 @@ import type {
   ProjectBriefSynthesis,
   StepsPart,
   TaskUndone,
+  WorkspaceAskHistoryEntry,
+  WorkspaceAskReply,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
 import {
@@ -279,6 +281,12 @@ import {
 } from './taskGroups';
 import { handBackNote, handBackOf, handBackReason, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
 import { knownSecrets } from './projectSecrets';
+import {
+  extractQueryTokens,
+  selectHighlightConversationIds,
+  type WorkspaceProjectBoardStats,
+  type WorkspaceSetupSnapshot,
+} from './workspaceAsk';
 import {
   defaultFixedCommandDeps,
   dropPin,
@@ -11475,6 +11483,136 @@ export class Orchestrator {
   /** Waits for all in-flight background Ask-the-Project jobs to settle (tests & graceful teardown). */
   async projectAsksSettled(): Promise<void> {
     await Promise.allSettled([...this.projectAskJobs]);
+  }
+
+  /**
+   * Global read-only Q&A against the entire Harness Relay workspace via the lead member
+   * (`POST /api/workspace/ask`): synthesizes across conversations, automations, projects,
+   * inbox notifications, and setup capabilities without touching disk, mutating state, or
+   * waking any conversation, automation, or project task.
+   */
+  async askWorkspace(
+    question: string,
+    history: readonly WorkspaceAskHistoryEntry[] = [],
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+    signal?: AbortSignal,
+  ): Promise<WorkspaceAskReply> {
+    const conversations = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.isSorting(id),
+    );
+    const groups = this.listGroups();
+    const notifications = this.store.notifications();
+
+    // Fast bounded search: try full question first, then up to 2 distinctive tokens so natural-language
+    // questions still discover relevant older conversations in huge sidebars.
+    const seenHits = new Set<string>();
+    const searchHits: ReturnType<Store['search']> = [];
+    const addHits = (hits: ReturnType<Store['search']>) => {
+      for (const h of hits) {
+        if (searchHits.length >= 15 || seenHits.has(h.id)) continue;
+        seenHits.add(h.id);
+        searchHits.push(h);
+      }
+    };
+    addHits(this.store.search(question, 10));
+    if (searchHits.length < 10) {
+      for (const tok of extractQueryTokens(question).slice(0, 2)) {
+        addHits(this.store.search(tok, 8));
+        if (searchHits.length >= 15) break;
+      }
+    }
+
+    // Read recent excerpts for at most 12 high-signal conversations (matched, active/waiting, recent).
+    const highlightIds = selectHighlightConversationIds(conversations, searchHits, question, 12);
+    const excerpts = highlightIds.length ? this.store.threadExcerpts(highlightIds) : {};
+
+    // Lightweight card-status summaries for top question-matching / active / recent projects (capped at 10).
+    const projectBoards: Record<string, WorkspaceProjectBoardStats> = {};
+    const tokens = extractQueryTokens(question);
+    const convsByGroup = new Map<string, typeof conversations>();
+    for (const c of conversations) {
+      if (!c.groupId) continue;
+      const list = convsByGroup.get(c.groupId);
+      if (list) list.push(c);
+      else convsByGroup.set(c.groupId, [c]);
+    }
+    const projectGroups = groups
+      .filter((g) => Boolean(g.task))
+      .map((g) => {
+        const threads = convsByGroup.get(g.id) ?? [];
+        const hay = `${g.name} ${g.task?.goal ?? ''}`.toLowerCase();
+        const matched = tokens.some((tok) => hay.includes(tok)) || threads.some((th) => seenHits.has(th.id));
+        const active = threads.some((th) => th.running || th.waiting || th.confirmTeam || th.asking || th.blocked || th.handedBack);
+        const updated = threads.reduce((m, th) => Math.max(m, th.updatedAt), g.task?.since ?? 0);
+        return { g, matched, active, updated };
+      })
+      .sort((a, b) => {
+        if (a.matched !== b.matched) return a.matched ? -1 : 1;
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        return b.updated - a.updated;
+      })
+      .slice(0, 10)
+      .map((x) => x.g);
+    for (const g of projectGroups) {
+      const board = this.store.taskBoard(g.id);
+      if (!board) continue;
+      let todo = 0;
+      let doing = 0;
+      let blocked = 0;
+      let done = 0;
+      for (const card of board.cards) {
+        if (card.status === 'todo') todo++;
+        else if (card.status === 'doing') doing++;
+        else if (card.status === 'blocked') blocked++;
+        else if (card.status === 'done') done++;
+      }
+      const pendingUserMessages = board.pendingForUser.length;
+      const hasAdjustmentProposal = board.adjustmentPlan?.state === 'proposed';
+      projectBoards[g.id] = {
+        todo,
+        doing,
+        blocked,
+        done,
+        ...(pendingUserMessages ? { pendingUserMessages } : {}),
+        ...(hasAdjustmentProposal ? { hasAdjustmentProposal: true } : {}),
+      };
+    }
+
+    const customList = this.settings.customAcp.list();
+    const lead = this.settings.lead;
+    const readyApps = this.settings.relayConnectionReady();
+    const costOpt = this.settings.costOptimization();
+    const setup: WorkspaceSetupSnapshot = {
+      lead: `${providerLabel(lead.provider, customList)}${lead.model ? ` (${lead.model})` : ''}`,
+      focusReading: this.settings.focusReading,
+      longTermMemory: this.memory.config.enabled,
+      suggestions: this.suggestions.view().settings.enabled,
+      costOptimization: costOpt.costProxy !== 'off' || costOpt.workspaceIndex,
+      voiceMode: voice.mode,
+      voiceReady: voice.ready,
+      connectedApps: Object.entries(readyApps)
+        .filter(([, ready]) => Boolean(ready))
+        .map(([name]) => name),
+      pausedProviders: PROVIDERS.filter((p) => this.settings.isProviderPaused(p)).map((p) => providerLabel(p, customList)),
+      customAcpCount: customList.length,
+    };
+
+    return this.drafts.workspaceAsk(
+      {
+        conversations,
+        groups,
+        notifications,
+        searchHits,
+        excerpts,
+        projectBoards,
+        setup,
+        question,
+      },
+      history,
+      signal,
+    );
   }
 
   /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */

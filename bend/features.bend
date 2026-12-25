@@ -1208,6 +1208,57 @@ def resolve_seasonal(
             case SolarNone{}:
               SeasonNone{}
 
+# Global Ask the Lead Member (`POST /api/workspace/ask`, `src/shared/workspaceAsk.ts`, `src/server/workspaceAsk.ts`):
+# Strictly read-only, toolless/data-only workspace Q&A and verified internal routing across conversations,
+# automations, projects, settings, and built-in actions.
+type WorkspaceRouteKind is Data:
+  WRouteChat{}
+  WRouteAutomation{}
+  WRouteProject{}
+  WRouteSettings{}
+  WRouteAction{}
+
+# Mirrors `canRouteWorkspaceAsk()` in `src/shared/workspaceAsk.ts`:
+# every suggested route MUST pass live server existence / allowlist checks; hallucinated IDs,
+# unscheduled chats tagged as automations, non-project groups tagged as projects, and unknown
+# settings/action targets are ALWAYS rejected.
+def workspace_ask_route_allowed(
+  kind: WorkspaceRouteKind,
+  target_exists: Bool,
+  is_project: Bool,
+  has_schedule: Bool,
+  valid_settings: Bool,
+  valid_action: Bool
+) -> Bool:
+  match kind:
+    case WRouteChat{}:
+      target_exists
+    case WRouteAutomation{}:
+      Bool.and(target_exists, has_schedule)
+    case WRouteProject{}:
+      Bool.and(target_exists, is_project)
+    case WRouteSettings{}:
+      valid_settings
+    case WRouteAction{}:
+      valid_action
+
+# Mirrors `workspaceAskWakesAny()` in `src/shared/workspaceAsk.ts`:
+# neither asking the lead member across the workspace nor clicking a suggested navigation route
+# ever wakes or starts any conversation, automation, or project task.
+def workspace_ask_wakes_any(kind: WorkspaceRouteKind, user_clicked: Bool) -> Bool:
+  False{}
+
+# Mirrors `workspaceAskUsesHostFiles()` in `src/shared/workspaceAsk.ts`:
+# workspace Q&A never attaches host working directories or file-read tools.
+def workspace_ask_uses_host_files() -> Bool:
+  False{}
+
+# Mirrors `workspaceAskPermission()` in `src/shared/workspaceAsk.ts`:
+# workspace Q&A always runs at read-only permission.
+def workspace_ask_permission() -> P.Permission:
+  P.ReadOnly{}
+
+
 
 
 

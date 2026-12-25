@@ -462,6 +462,106 @@ function projectAskReply(prompt) {
   return { text: json({ answer, suggestedTasks, suggestedAdjustment }), slow };
 }
 
+/** Global read-only Q&A against the entire workspace (`POST /api/workspace/ask`). */
+function workspaceAskReply(prompt) {
+  const ws = JSON.parse(tag(prompt, 'workspace_data'));
+  const question = tag(prompt, 'user_question');
+  const prevRaw = tag(prompt, 'previous_qa');
+  let prevCount = 0;
+  if (prevRaw) {
+    try {
+      const parsed = JSON.parse(prevRaw);
+      if (Array.isArray(parsed)) prevCount = parsed.length;
+    } catch {
+      /* ignore */
+    }
+  }
+  const d = directivesIn(question);
+  const slow = slowMs(d.slowask);
+  if (d.askfail) return { text: 'Not valid JSON for workspace ask.', slow };
+  const zh = /[\u4e00-\u9fff]/.test(question);
+  const cleanQ = withoutDirectives(question) || question.trim();
+  const counts = ws.counts || { conversations: 0, automations: 0, projects: 0, needsAttention: 0 };
+  const firstProject = (ws.projects || [])[0];
+  const firstAuto = (ws.automations || [])[0];
+  const firstPlainChat = (ws.conversations || []).find((c) => !c.automation);
+
+  const answer = zh
+    ? [
+        '### 工作區總覽與進度',
+        '',
+        `- **對話數**：${counts.conversations} 個（${counts.needsAttention} 個需要你留意）`,
+        `- **專案數**：${counts.projects} 個${firstProject ? `（包含「${firstProject.name}」）` : ''}`,
+        `- **自動任務**：${counts.automations} 個${firstAuto ? `（包含「${firstAuto.title}」）` : ''}`,
+        ...(prevCount > 0 ? [`- **接續對話**：已參考先前 ${prevCount} 輪問答`] : []),
+        '',
+        `針對你的問題「${cleanQ}」，以上為唯讀彙整，沒有喚醒任何任務或對話；可以直接點下方入口查看細節。`,
+      ].join('\n')
+    : [
+        '### Workspace Overview',
+        '',
+        `- **Conversations**: ${counts.conversations} (${counts.needsAttention} needing attention)`,
+        `- **Projects**: ${counts.projects}${firstProject ? ` (including “${firstProject.name}”)` : ''}`,
+        `- **Automations**: ${counts.automations}${firstAuto ? ` (including “${firstAuto.title}”)` : ''}`,
+        ...(prevCount > 0 ? [`- **Follow-up context**: built on ${prevCount} prior Q&A turn(s)`] : []),
+        '',
+        `Answered “${cleanQ}” in read-only mode without waking any chat or task. Jump straight to the destinations below for full details.`,
+      ].join('\n');
+
+  const routes = [];
+  if (!d.asknoroute) {
+    if (d.askbadroute) {
+      routes.push({ kind: 'chat', target: 'nonexistent-chat', section: '', label: 'Ghost Chat', reason: 'Should be filtered' });
+      routes.push({ kind: 'settings', target: 'https://evil.example', section: '', label: 'Evil Link', reason: 'Should be filtered' });
+      if (firstPlainChat) {
+        routes.push({ kind: 'automation', target: firstPlainChat.id, section: '', label: 'Unscheduled', reason: 'Should be filtered' });
+      }
+    }
+    if (firstProject) {
+      routes.push({
+        kind: 'project',
+        target: firstProject.id,
+        section: 'board',
+        label: firstProject.name,
+        reason: zh ? '查看專案看板與各子任務進度。' : 'Inspect project board cards and subtask progress.',
+      });
+    }
+    if (firstAuto) {
+      routes.push({
+        kind: 'automation',
+        target: firstAuto.id,
+        section: '',
+        label: firstAuto.title,
+        reason: zh ? '檢查這個自動任務的排程與最近執行結果。' : 'Check this automation’s schedule and latest run.',
+      });
+    }
+    if (firstPlainChat) {
+      routes.push({
+        kind: 'chat',
+        target: firstPlainChat.id,
+        section: '',
+        label: firstPlainChat.title,
+        reason: zh ? '打開這個對話查看完整討論紀錄。' : 'Open this conversation for full details.',
+      });
+    }
+    routes.push({
+      kind: 'settings',
+      target: 'apps/mail',
+      section: '',
+      label: zh ? '郵件設定' : 'Mail settings',
+      reason: zh ? '在這裡連接郵件或設定常用 App。' : 'Connect Mail and common apps here.',
+    });
+    routes.push({
+      kind: 'action',
+      target: 'inbox',
+      section: '',
+      label: zh ? '通知收件匣' : 'Notification inbox',
+      reason: zh ? '集中查看等待你處理的事項與提醒。' : 'Review everything waiting for your attention.',
+    });
+  }
+  return { text: json({ answer, routes }), slow };
+}
+
 /** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */
 function adjustmentReply(prompt) {
   const project = JSON.parse(tag(prompt, 'project_data'));
@@ -711,6 +811,10 @@ function repairReply(prompt) {
 }
 
 function plan(prompt, turn) {
+  if (/^Answer this question about Harness Relay or the user's workspace/.test(prompt)) {
+    const reply = workspaceAskReply(prompt);
+    return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
+  }
   if (/^Answer this question about a project in Harness Relay\./.test(prompt)) {
     const reply = projectAskReply(prompt);
     return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
