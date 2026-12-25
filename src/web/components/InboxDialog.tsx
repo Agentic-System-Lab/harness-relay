@@ -140,7 +140,8 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
       .readNotifications(readPayloadFor(item))
       .catch(() => undefined)
       .finally(onChanged);
-    if (item.kind === 'workspaceAsk' || item.kind === 'workspaceAskError') {
+    const opensElsewhere = e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
+    if ((item.kind === 'workspaceAsk' || item.kind === 'workspaceAskError') && !opensElsewhere) {
       e.preventDefault();
       window.dispatchEvent(new Event(OPEN_LEAD_ASK));
     } else if (item.groupId && location.hash === inboxHref(item)) {

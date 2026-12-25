@@ -11615,8 +11615,9 @@ export class Orchestrator {
         if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
         this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
         const detail = snippet(reply.answer);
+        const notificationId = randomUUID();
         this.store.addNotification({
-          id: randomUUID(),
+          id: notificationId,
           workspaceAsk: true,
           kind: 'workspaceAsk',
           agent: leadName,
@@ -11624,6 +11625,7 @@ export class Orchestrator {
           createdAt: Date.now(),
         });
         this.onWorkspaceAsk?.({
+          notificationId,
           messageId: agentMessageId,
           kind: 'workspaceAsk',
           agent: leadName,
@@ -11642,8 +11644,9 @@ export class Orchestrator {
         if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
         this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
         const shortErr = snippet(detail);
+        const notificationId = randomUUID();
         this.store.addNotification({
-          id: randomUUID(),
+          id: notificationId,
           workspaceAsk: true,
           kind: 'workspaceAskError',
           agent: leadName,
@@ -11651,6 +11654,7 @@ export class Orchestrator {
           createdAt: Date.now(),
         });
         this.onWorkspaceAsk?.({
+          notificationId,
           messageId: agentMessageId,
           kind: 'workspaceAskError',
           agent: leadName,
@@ -11670,6 +11674,7 @@ export class Orchestrator {
   /** Stops an in-flight background global Ask-the-Lead run and returns the updated thread (`POST /api/workspace/ask/stop`). */
   stopWorkspaceAsk(): WorkspaceAskThread {
     let partialText: string | undefined;
+    const hadActive = Boolean(this.workspaceAskRun) || this.store.workspaceAskRunning();
     if (this.workspaceAskRun) {
       const active = this.workspaceAskRun;
       partialText = active.streamingText || undefined;
@@ -11677,7 +11682,7 @@ export class Orchestrator {
       active.abort.abort();
     }
     const thread = this.store.stopWorkspaceAsk(this.workspaceAskFallbackLead(), Date.now(), partialText);
-    this.emitWorkspaceAsk({ type: 'thread', thread });
+    if (hadActive) this.emitWorkspaceAsk({ type: 'thread', thread });
     return thread;
   }
 

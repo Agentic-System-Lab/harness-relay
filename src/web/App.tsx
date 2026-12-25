@@ -544,19 +544,30 @@ function RelayApp() {
   const workspaceAskSyncSignal = `${inbox.workspaceAskRunning ? '1' : '0'}:${workspaceAskNoticeKey}`;
   const leadAskStatus = workspaceAskButtonStatus(Boolean(inbox.workspaceAskRunning), inbox.workspaceAsks?.[0]?.kind);
 
-  // Mark global Ask-the-Lead notifications read automatically while the side panel is open and focused.
+  // Mark global Ask-the-Lead notifications read automatically while the side panel is open and focused,
+  // including when returning window focus or tab visibility while the panel is already open.
   const markingLeadAsk = useRef(false);
   useEffect(() => {
-    if (!leadAskOpen || !inbox.workspaceAsks?.length || markingLeadAsk.current) return;
-    if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
-    markingLeadAsk.current = true;
-    api
-      .readNotifications({ workspaceAsk: true })
-      .catch(() => undefined)
-      .finally(() => {
-        markingLeadAsk.current = false;
-        refreshConversations();
-      });
+    if (!leadAskOpen || !inbox.workspaceAsks?.length) return;
+    const markIfFocused = () => {
+      if (markingLeadAsk.current) return;
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      markingLeadAsk.current = true;
+      api
+        .readNotifications({ workspaceAsk: true })
+        .catch(() => undefined)
+        .finally(() => {
+          markingLeadAsk.current = false;
+          refreshConversations();
+        });
+    };
+    markIfFocused();
+    window.addEventListener('focus', markIfFocused);
+    document.addEventListener('visibilitychange', markIfFocused);
+    return () => {
+      window.removeEventListener('focus', markIfFocused);
+      document.removeEventListener('visibilitychange', markIfFocused);
+    };
   }, [leadAskOpen, workspaceAskNoticeKey, inbox.workspaceAsks?.length, refreshConversations]);
 
   // Poll slightly faster while a global Ask-the-Lead run is working in the background so the

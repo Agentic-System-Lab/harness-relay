@@ -263,7 +263,6 @@ export const en: Messages = {
     askLeadStop: 'Stop',
     askLeadClear: 'Clear',
     askLeadAsking: 'The lead member is checking your workspace…',
-    askLeadYou: 'You',
     askLeadRoutesTitle: 'Go straight here for details',
     askLeadRouteGone: 'No longer available',
     askLeadRouteKinds: {

@@ -44,6 +44,7 @@ export interface ProjectBriefAlertEvent {
 
 /** A completed or failed background global Ask-the-Lead run, for push notifications. */
 export interface WorkspaceAskAlertEvent {
+  notificationId: string;
   messageId: string;
   kind: 'workspaceAsk' | 'workspaceAskError';
   agent?: string;
@@ -103,6 +104,8 @@ export interface AlertWatcherDeps {
   hasAdjustments?: (groupId: string, version: string) => boolean;
   /** Whether a held background project brief synthesis outcome is still current (`flush()`). */
   hasBriefSynthesis?: (convId: string, version: string, kind: 'brief' | 'briefError') => boolean;
+  /** Whether a held/deferred global Ask-the-Lead notification is still unread (`flush()`). */
+  hasUnreadWorkspaceAsk?: (notificationId: string) => boolean;
   /** Whether a held auth-expiry push is still expired (`flush()`); cleared accounts drop stale pushes. */
   isAuthExpired?: (provider: Provider, account: string) => boolean;
   /** Optional batching window (ms) for coalescing non-urgent push bursts across ticks (0: coalesce within each tick/flush). */
@@ -122,6 +125,8 @@ interface Held {
   version?: string;
   /** For `brief` / `briefError`: the discovery chat checked before a held push goes out. */
   briefConvId?: string;
+  /** For `workspaceAsk` / `workspaceAskError`: the notification id checked before a held/deferred push goes out. */
+  workspaceAskNotificationId?: string;
   /** For `auth`: the CLI provider and account checked before a held push goes out. */
   provider?: Provider;
   account?: string;
@@ -431,6 +436,7 @@ export class AlertWatcher {
         payload: workspaceAskPayload(ev, sub),
         kind: ev.kind,
         convId: WORKSPACE_ASK_TOPIC,
+        workspaceAskNotificationId: ev.notificationId,
         at: this.now(),
       };
       if (this.inFront(sub.sessionId)) this.held.push(held);
@@ -509,6 +515,10 @@ export class AlertWatcher {
           valid =
             !this.deps.hasBriefSynthesis ||
             (h.briefConvId !== undefined && h.version !== undefined && this.deps.hasBriefSynthesis(h.briefConvId, h.version, h.kind));
+        } else if (h.kind === 'workspaceAsk' || h.kind === 'workspaceAskError') {
+          valid =
+            !this.deps.hasUnreadWorkspaceAsk ||
+            (h.workspaceAskNotificationId !== undefined && this.deps.hasUnreadWorkspaceAsk(h.workspaceAskNotificationId));
         } else if (h.kind === 'auth') {
           valid = !this.deps.isAuthExpired || (h.provider !== undefined && this.deps.isAuthExpired(h.provider, h.account ?? ''));
         } else {
@@ -532,6 +542,13 @@ export class AlertWatcher {
           (current.briefConvId === undefined ||
             current.version === undefined ||
             !this.deps.hasBriefSynthesis(current.briefConvId, current.version, current.kind))
+        ) {
+          continue;
+        }
+        if (
+          (current.kind === 'workspaceAsk' || current.kind === 'workspaceAskError') &&
+          this.deps.hasUnreadWorkspaceAsk &&
+          (current.workspaceAskNotificationId === undefined || !this.deps.hasUnreadWorkspaceAsk(current.workspaceAskNotificationId))
         ) {
           continue;
         }

@@ -6802,6 +6802,19 @@ export class Store {
     );
   }
 
+  /** Whether a specific global Ask-the-Lead notification is still unread (invalidates stale held/deferred pushes). */
+  hasUnreadWorkspaceAsk(notificationId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM notifications
+           WHERE id = ? AND read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL
+             AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+        )
+        .get(notificationId),
+    );
+  }
+
   /** Removes every notification. */
   clearNotifications(): void {
     this.db.prepare('DELETE FROM notifications').run();

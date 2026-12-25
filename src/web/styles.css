@@ -13814,6 +13814,11 @@ a.share-row-title:focus-visible .inline-link-icon {
   padding-inline-end: var(--preview-w);
 }
 
+/* Avoid reserving --preview-w twice when a chat/project side panel is also open beneath LeadAskPanel. */
+.main.lead-ask-open :is(.chat, .task-page).previewing {
+  margin-inline-end: 0;
+}
+
 .main.lead-ask-open > .home-phone-corner {
   right: calc(var(--preview-w) + 14px);
 }

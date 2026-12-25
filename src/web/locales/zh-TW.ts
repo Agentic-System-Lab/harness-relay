@@ -326,7 +326,6 @@ export const zhTW = {
     askLeadStop: '停止',
     askLeadClear: '清除紀錄',
     askLeadAsking: '首席成員正在查看你的工作區與進度…',
-    askLeadYou: '你',
     askLeadRoutesTitle: '可以直接前往這些地方看細節',
     askLeadRouteGone: '這個項目已經不存在',
     askLeadRouteKinds: {

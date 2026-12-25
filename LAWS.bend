@@ -6894,20 +6894,23 @@ law workspace_ask_stopped_message_never_commits:
   for not_closing: Bool
   {Feat.workspace_ask_commit_allowed(is_current, not_closing, False{}) == False{} : Bool}
 
+law workspace_ask_closing_never_commits:
+  for is_current: Bool
+  for msg_streaming: Bool
+  {Feat.workspace_ask_commit_allowed(is_current, False{}, msg_streaming) == False{} : Bool}
+
 law workspace_ask_active_streaming_commits:
   {Feat.workspace_ask_commit_allowed(True{}, True{}, True{}) == True{} : Bool}
 
 law workspace_ask_button_running_dominates:
-  for unread: Bool
-  for err: Bool
-  {Feat.workspace_ask_button_status(True{}, unread, err) == Feat.WAskBtnRunning{} : Feat.WorkspaceAskButtonState}
+  for latest: Feat.WorkspaceAskLatestUnread
+  {Feat.workspace_ask_button_status(True{}, latest) == Feat.WAskBtnRunning{} : Feat.WorkspaceAskButtonState}
 
 law workspace_ask_button_unread_when_idle_with_reply:
-  {Feat.workspace_ask_button_status(False{}, True{}, False{}) == Feat.WAskBtnUnread{} : Feat.WorkspaceAskButtonState}
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadReply{}) == Feat.WAskBtnUnread{} : Feat.WorkspaceAskButtonState}
 
 law workspace_ask_button_error_when_idle_with_error:
-  for unread: Bool
-  {Feat.workspace_ask_button_status(False{}, unread, True{}) == Feat.WAskBtnError{} : Feat.WorkspaceAskButtonState}
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadError{}) == Feat.WAskBtnError{} : Feat.WorkspaceAskButtonState}
 
 law workspace_ask_button_idle_when_clean:
-  {Feat.workspace_ask_button_status(False{}, False{}, False{}) == Feat.WAskBtnIdle{} : Feat.WorkspaceAskButtonState}
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadNone{}) == Feat.WAskBtnIdle{} : Feat.WorkspaceAskButtonState}

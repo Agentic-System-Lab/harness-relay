@@ -9172,21 +9172,24 @@ def Laws.workspace_ask_stopped_message_never_commits(is_current, not_closing):
     case False{} _:
       {==}
 
+def Laws.workspace_ask_closing_never_commits(is_current, msg_streaming):
+  match is_current:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.workspace_ask_active_streaming_commits():
   {==}
 
-def Laws.workspace_ask_button_running_dominates(unread, err):
+def Laws.workspace_ask_button_running_dominates(latest):
   {==}
 
 def Laws.workspace_ask_button_unread_when_idle_with_reply():
   {==}
 
-def Laws.workspace_ask_button_error_when_idle_with_error(unread):
-  match unread:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
+def Laws.workspace_ask_button_error_when_idle_with_error():
+  {==}
 
 def Laws.workspace_ask_button_idle_when_clean():
   {==}

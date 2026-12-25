@@ -8,7 +8,7 @@ import {
   type WorkspaceAskStreamEvent,
   type WorkspaceAskThread,
 } from '../../shared/types';
-import { api } from '../api';
+import { ApiError, api } from '../api';
 import { sseMessages } from '../appPreview';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { useT } from '../i18n';
@@ -16,7 +16,7 @@ import { revealItem, scrollToSection, settingsHref } from '../route';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from '../sideFollowUp';
 import { providerColor } from '../util';
 import { insertTranscript } from '../voice';
-import { resolveWorkspaceRoute } from '../workspaceAsk';
+import { mergeWorkspaceAskThread, resolveWorkspaceRoute } from '../workspaceAsk';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
 import { ArrowUpRightIcon, BellIcon, BoardIcon, ClockIcon, CopyIcon, FollowUpIcon, PlusIcon, SettingsIcon, SparkleIcon } from './icons';
@@ -103,7 +103,9 @@ export function LeadAskPanel({
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState('');
   const sendingRef = useRef(false);
-  const reqGenRef = useRef(0);
+  const mountedRef = useRef(true);
+  const hasThreadRef = useRef(false);
+  const syncGenRef = useRef(0);
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
   const draftRef = useRef(draft);
@@ -111,6 +113,13 @@ export function LeadAskPanel({
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
   const wasStreamingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const messages = thread?.messages ?? [];
   const streaming = messages.some((m) => m.status === 'streaming');
@@ -123,14 +132,16 @@ export function LeadAskPanel({
   }, [hasReadyMember]);
 
   // Stream live updates (initial snapshot, incremental answer text deltas, and completion/error/stop/clear)
-  // over authenticated SSE while the panel is open, reconnecting automatically if the stream drops.
+  // over authenticated SSE while the panel is open, reconnecting with backoff on transient drops.
   useEffect(() => {
     let alive = true;
     const controller = new AbortController();
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
 
     const applyEvent = (ev: WorkspaceAskStreamEvent) => {
       if (ev.type === 'thread') {
+        hasThreadRef.current = true;
         const stillStreaming = ev.thread.messages.some((m) => m.status === 'streaming');
         const ended = wasStreamingRef.current && !stillStreaming;
         wasStreamingRef.current = stillStreaming;
@@ -151,6 +162,7 @@ export function LeadAskPanel({
     const connect = async () => {
       try {
         const res = await api.workspaceAskEvents(controller.signal);
+        retries = 0;
         const reader = res.body?.getReader();
         if (!reader) {
           const loaded = await api.workspaceAskThread(controller.signal);
@@ -177,13 +189,13 @@ export function LeadAskPanel({
         }
       } catch (err) {
         if (!alive || controller.signal.aborted) return;
-        setThread((cur) => {
-          if (cur === undefined) setLoadError(err instanceof Error ? err.message : String(err));
-          return cur;
-        });
+        if (!hasThreadRef.current) setLoadError(err instanceof Error ? err.message : String(err));
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+        retries += 1;
       }
       if (alive && !controller.signal.aborted) {
-        reconnectTimer = setTimeout(() => void connect(), ASK_POLL_MS);
+        const delay = retries <= 1 ? ASK_POLL_MS : retries === 2 ? 2000 : 5000;
+        reconnectTimer = setTimeout(() => void connect(), delay);
       }
     };
 
@@ -198,15 +210,19 @@ export function LeadAskPanel({
   // Refresh snapshot when external InboxSummary signals a state change (backup if SSE was reconnecting).
   useEffect(() => {
     if (!syncSignal) return;
-    const gen = ++reqGenRef.current;
+    const gen = ++syncGenRef.current;
     const controller = new AbortController();
     api
       .workspaceAskThread(controller.signal)
       .then((loaded) => {
-        if (controller.signal.aborted || reqGenRef.current !== gen) return;
-        setThread(loaded);
+        if (controller.signal.aborted || syncGenRef.current !== gen) return;
+        hasThreadRef.current = true;
+        setThread((prev) => {
+          const merged = mergeWorkspaceAskThread(prev, loaded);
+          wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+          return merged;
+        });
         setLoadError('');
-        wasStreamingRef.current = loaded.messages.some((m) => m.status === 'streaming');
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -264,64 +280,62 @@ export function LeadAskPanel({
   const submit = async (question = draft) => {
     const text = question.trim();
     if (!text || busy || sendingRef.current || noMembers) return;
-    const gen = ++reqGenRef.current;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
       const updated = await api.askWorkspace(text);
-      if (reqGenRef.current !== gen) return;
-      setThread(updated);
+      if (!mountedRef.current) return;
+      hasThreadRef.current = true;
+      setThread((prev) => {
+        const merged = mergeWorkspaceAskThread(prev, updated);
+        wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+        return merged;
+      });
       setLoadError('');
-      wasStreamingRef.current = updated.messages.some((m) => m.status === 'streaming');
       setDraft('');
       onUpdatedRef.current();
     } catch (e) {
-      if (reqGenRef.current !== gen) return;
-      setError((e as Error).message);
+      if (mountedRef.current) setError((e as Error).message);
     } finally {
-      if (reqGenRef.current === gen) {
-        sendingRef.current = false;
-        setSending(false);
-      }
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
     }
   };
 
   const stop = async () => {
     if (stopping) return;
-    const gen = ++reqGenRef.current;
     setStopping(true);
     setError('');
     try {
       const updated = await api.stopWorkspaceAsk();
-      if (reqGenRef.current !== gen) return;
+      if (!mountedRef.current) return;
+      hasThreadRef.current = true;
       setThread(updated);
       wasStreamingRef.current = false;
       onUpdatedRef.current();
     } catch (e) {
-      if (reqGenRef.current !== gen) return;
-      setError((e as Error).message);
+      if (mountedRef.current) setError((e as Error).message);
     } finally {
-      if (reqGenRef.current === gen) setStopping(false);
+      if (mountedRef.current) setStopping(false);
     }
   };
 
   const clear = async () => {
     if (busy) return;
-    const gen = ++reqGenRef.current;
     setClearing(true);
     setError('');
     try {
       const updated = await api.clearWorkspaceAsk();
-      if (reqGenRef.current !== gen) return;
+      if (!mountedRef.current) return;
+      hasThreadRef.current = true;
       setThread(updated);
       wasStreamingRef.current = false;
       onUpdatedRef.current();
     } catch (e) {
-      if (reqGenRef.current !== gen) return;
-      setError((e as Error).message);
+      if (mountedRef.current) setError((e as Error).message);
     } finally {
-      if (reqGenRef.current === gen) setClearing(false);
+      if (mountedRef.current) setClearing(false);
     }
   };
 

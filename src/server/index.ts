@@ -390,6 +390,7 @@ const alerts = new AlertWatcher({
     return plan?.version === version && suggestedAdjustments(plan).length > 0;
   },
   hasBriefSynthesis: (convId, version, kind) => briefHeldPushValid(store.briefSynthesis(convId), version, kind),
+  hasUnreadWorkspaceAsk: (notificationId) => store.hasUnreadWorkspaceAsk(notificationId),
   isAuthExpired: (provider, account) => Boolean(providers.runtimeExpiredInfo(provider, account)),
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.

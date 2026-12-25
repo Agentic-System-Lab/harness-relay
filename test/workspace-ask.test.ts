@@ -25,7 +25,7 @@ import {
   type WorkspaceAskThread,
 } from '../src/shared/types';
 import { APPS_ITEMS, LIBRARY_ITEMS, SETTINGS_SECTIONS } from '../src/web/route';
-import { resolveWorkspaceRoute, toWorkspaceAskHistory } from '../src/web/workspaceAsk';
+import { mergeWorkspaceAskThread, resolveWorkspaceRoute } from '../src/web/workspaceAsk';
 import {
   WORKSPACE_ASK_BRIEFING,
   buildWorkspaceAskPrompt,
@@ -41,7 +41,7 @@ import { createApp } from '../src/server/app';
 import { HandoffStore } from '../src/server/handoffs';
 import { ProviderService } from '../src/server/providers';
 import type { SecretStore } from '../src/server/secrets';
-import { Hub, calls, db, fake, orchestrator, project, settings, store } from './orchestrator-harness';
+import { AgentRunError, Hub, calls, db, fake, orchestrator, project, runners, settings, store } from './orchestrator-harness';
 
 const BASE_SETUP: WorkspaceSetupSnapshot = {
   lead: 'Claude Code',
@@ -243,21 +243,70 @@ describe('Ask the Lead Member — pure invariants, route sync & client resolutio
       href: '#/schedule',
       gone: false,
     });
+  });
 
-    const entries = Array.from({ length: 10 }, (_, i) => ({
-      id: `e${i}`,
-      question: `Q${i}`,
-      answer: `A${i}`,
-      routes: [],
-    }));
-    const hist = toWorkspaceAskHistory(entries);
-    expect(hist).toHaveLength(WORKSPACE_ASK_LIMITS.maxHistory);
-    expect(hist[0]!.question).toBe('Q4');
+  it('merges workspace ask snapshots monotonically without regressing terminal states or shortening live streamed text', () => {
+    const base: WorkspaceAskThread = {
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      updatedAt: 200,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Hi', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: 'Longer streamed answer', status: 'streaming', createdAt: 101 },
+      ],
+    };
+    // Initial snapshot when prev is undefined.
+    expect(mergeWorkspaceAskThread(undefined, base)).toEqual(base);
+
+    // Slower POST response with empty streaming text must not shorten live SSE text.
+    const slowerPost: WorkspaceAskThread = {
+      ...base,
+      updatedAt: 150,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Hi', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: '', status: 'streaming', createdAt: 101 },
+      ],
+    };
+    expect(mergeWorkspaceAskThread(base, slowerPost)).toBe(base);
+
+    // Same updatedAt but shorter streaming text keeps the longer live delta.
+    const sameTimeShorter: WorkspaceAskThread = {
+      ...base,
+      updatedAt: 200,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Hi', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: 'Longer', status: 'streaming', createdAt: 101 },
+      ],
+    };
+    expect(mergeWorkspaceAskThread(base, sameTimeShorter).messages[1]!.text).toBe('Longer streamed answer');
+
+    // Terminal message must never regress back to streaming.
+    const doneThread: WorkspaceAskThread = {
+      ...base,
+      updatedAt: 300,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Hi', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: 'Final answer', status: 'done', createdAt: 101 },
+      ],
+    };
+    const staleStreaming: WorkspaceAskThread = {
+      ...base,
+      updatedAt: 305,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Hi', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: 'Halfway', status: 'streaming', createdAt: 101 },
+      ],
+    };
+    expect(mergeWorkspaceAskThread(doneThread, staleStreaming).messages[1]).toEqual(doneThread.messages[1]);
+
+    // Explicit server clear (empty messages) always wins.
+    const cleared: WorkspaceAskThread = { leadProvider: 'claude', leadName: 'Claude Code', updatedAt: 10, messages: [] };
+    expect(mergeWorkspaceAskThread(doneThread, cleared)).toEqual(cleared);
   });
 });
 
 describe('Ask the Lead Member — context builder, secret redaction, performance & validation', () => {
-  it('extracts and redacts streaming JSON answer text incrementally without emitting broken escapes or secrets', () => {
+  it('extracts and redacts streaming JSON answer text incrementally without emitting broken escapes or partial secrets', () => {
     expect(extractStreamingJsonAnswer('')).toBe('');
     expect(extractStreamingJsonAnswer('{"ans')).toBe('');
     expect(extractStreamingJsonAnswer('```json\n{"answer": "Hello\\nWorld')).toBe('Hello\nWorld');
@@ -268,7 +317,12 @@ describe('Ask the Lead Member — context builder, secret redaction, performance
     // Surrogate pair waits for low surrogate before emitting emoji.
     expect(extractStreamingJsonAnswer('{"answer": "Hi \\uD83D')).toBe('Hi ');
     expect(extractStreamingJsonAnswer('{"answer": "Hi \\uD83D\\uDE00!')).toBe('Hi 😀!');
-    // Stops at closing quote before routes and redacts known/pattern secrets.
+    // Holds back partial secret prefixes across chunks while JSON string is still unclosed.
+    expect(extractStreamingJsonAnswer('{"answer": "Token sk-ant-api')).toBe('Token ');
+    expect(extractStreamingJsonAnswer('{"answer": "Token ghp_12345')).toBe('Token ');
+    expect(extractStreamingJsonAnswer('{"answer": "Token github_pat_abc')).toBe('Token ');
+    expect(extractStreamingJsonAnswer('{"answer": "Password MySecr', ['MySecretVal'])).toBe('Password ');
+    // Once closed, full tokens are redacted cleanly.
     expect(
       extractStreamingJsonAnswer('{"answer": "Secret sk-ant-api03-abcdefghijklmnopqrstuv & MySecretVal", "routes": []}', ['MySecretVal']),
     ).not.toContain('MySecretVal');
@@ -479,8 +533,8 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     });
     store.moveToGroup('chat-launch', 'p-launch');
 
-    const pushed: { kind: string; detail?: string }[] = [];
-    orchestrator.onWorkspaceAsk = (ev) => pushed.push({ kind: ev.kind, detail: ev.detail });
+    const pushed: { notificationId: string; kind: string; detail?: string }[] = [];
+    orchestrator.onWorkspaceAsk = (ev) => pushed.push({ notificationId: ev.notificationId, kind: ev.kind, detail: ev.detail });
 
     const app = makeApp();
     const post = (body: unknown) =>
@@ -550,6 +604,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     // Completion recorded an unread inbox notification and fired onWorkspaceAsk push callback.
     expect(pushed).toHaveLength(1);
     expect(pushed[0]!.kind).toBe('workspaceAsk');
+    expect(store.hasUnreadWorkspaceAsk(pushed[0]!.notificationId)).toBe(true);
     const summaryAfter = await getSummary();
     expect(summaryAfter.workspaceAskRunning).toBeUndefined();
     expect(summaryAfter.workspaceAsks).toHaveLength(1);
@@ -563,6 +618,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       body: JSON.stringify({ workspaceAsk: true }),
     });
     expect(markRes.status).toBe(200);
+    expect(store.hasUnreadWorkspaceAsk(pushed[0]!.notificationId)).toBe(false);
     const summaryRead = await getSummary();
     expect(summaryRead.workspaceAsks).toBeUndefined();
     expect(summaryRead.unread).toBe(0);
@@ -790,5 +846,111 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     } finally {
       unsub();
     }
+  });
+
+  it('preserves partial streamed text when stopped mid-stream and aborts cleanly on orchestrator.stopAll()', async () => {
+    const app = makeApp();
+    const originalRunner = runners.claude;
+    let startedResolve!: () => void;
+    let started = new Promise<void>((r) => {
+      startedResolve = r;
+    });
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+        o.onEvent({ type: 'text', text: '{"answer": "Partial live text already streamed' });
+        startedResolve();
+        await new Promise<void>((r) => o.signal?.addEventListener('abort', () => r(), { once: true }));
+        throw new AgentRunError('stopped', true);
+      },
+    };
+    try {
+      const startRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Stream then stop' }),
+      });
+      expect(startRes.status).toBe(200);
+      await started;
+      // Give the microtask/listener a tick to persist/hold the partial answer.
+      await new Promise((r) => setTimeout(r, 10));
+
+      const stopRes = await app.request('/api/workspace/ask/stop', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json' },
+      });
+      expect(stopRes.status).toBe(200);
+      const stoppedThread = (await stopRes.json()) as WorkspaceAskThread;
+      const last = stoppedThread.messages.at(-1)!;
+      expect(last.status).toBe('aborted');
+      expect(last.text).toBe('Partial live text already streamed');
+      await orchestrator.workspaceAsksSettled();
+
+      // Now verify orchestrator.stopAll() aborts an active workspace ask cleanly without committing during shutdown,
+      // and startup recovery transitions the interrupted streaming row to error.
+      started = new Promise<void>((r) => {
+        startedResolve = r;
+      });
+      const secondRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Shutdown abort' }),
+      });
+      expect(secondRes.status).toBe(200);
+      await started;
+      expect(store.workspaceAskRunning()).toBe(true);
+      orchestrator.stopAll();
+      await orchestrator.workspaceAsksSettled();
+      // Shutdown never commits as 'done'; next startup recovery transitions the interrupted row to 'error'.
+      expect(store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' }).messages.at(-1)!.status).toBe('streaming');
+      store.recoverTaskPlans();
+      expect(store.workspaceAskRunning()).toBe(false);
+      expect(store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' }).messages.at(-1)!.status).toBe('error');
+    } finally {
+      runners.claude = originalRunner;
+    }
+  });
+
+  it('recovers interrupted streaming workspace_ask_messages on startup idempotently and enforces notifications v95 CHECK constraint', () => {
+    const fallback = { provider: 'claude' as const, name: 'Claude Code' };
+    // Seed a streaming row left over from a previous server crash/restart.
+    store.appendWorkspaceAskTurn({
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      question: 'Interrupted question',
+      now: 1_700_000_000_000,
+    });
+    const before = store.workspaceAskThread(fallback);
+    expect(before.messages[1]!.status).toBe('streaming');
+
+    store.recoverTaskPlans();
+    const afterFirst = store.workspaceAskThread(fallback);
+    expect(afterFirst.messages[1]!.status).toBe('error');
+    expect(afterFirst.messages[1]!.error).toBeTruthy();
+    expect(afterFirst.updatedAt).toBeGreaterThanOrEqual(before.updatedAt);
+
+    // Second recovery is a no-op (idempotent).
+    const tsAfterFirst = afterFirst.updatedAt;
+    store.recoverTaskPlans();
+    expect(store.workspaceAskThread(fallback).updatedAt).toBe(tsAfterFirst);
+
+    // v95 CHECK constraint on `notifications`: accepts global workspaceAsk/workspaceAskError and rejects NULL/NULL for other kinds.
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO notifications (id, conversation_id, group_id, kind, agent, text, created_at, read_at)
+           VALUES ('n-ok', NULL, NULL, 'workspaceAsk', 'Claude', 'Done', 10, NULL)`,
+        )
+        .run(),
+    ).not.toThrow();
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO notifications (id, conversation_id, group_id, kind, agent, text, created_at, read_at)
+           VALUES ('n-bad', NULL, NULL, 'done', 'Claude', 'Invalid', 10, NULL)`,
+        )
+        .run(),
+    ).toThrow(/CHECK/i);
   });
 });

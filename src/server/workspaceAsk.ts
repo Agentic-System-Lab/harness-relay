@@ -160,20 +160,77 @@ function cleanOutput(text: string, knownSecretValues: readonly string[] = []): s
   return knownSecretValues.length ? redactValues(formatted, knownSecretValues).text : formatted;
 }
 
+const STREAM_SECRET_PREFIXES = [
+  'sk-',
+  'ghp_',
+  'gho_',
+  'ghu_',
+  'ghs_',
+  'ghr_',
+  'github_pat_',
+  'xox',
+  'akia',
+  'aiza',
+  'glpat-',
+  'npm_',
+  'xai-',
+  'bearer',
+  'basic',
+  '-----begin',
+];
+
+/**
+ * Holds back a trailing incomplete token when the JSON `"answer"` string has not closed yet if it
+ * starts a known key-format prefix or matches a prefix of any known secret value, preventing partial
+ * secret prefixes from leaking across live SSE chunks before full-token redaction can trigger.
+ */
+function holdBackPartialSecret(text: string, knownSecretValues: readonly string[]): string {
+  // Check trailing token (from last whitespace or common delimiter) for partial key-format or known secret prefix.
+  const tokenMatch = /[^\s"'`<>()[\]{},;]+$/.exec(text);
+  if (!tokenMatch) return text;
+  const tail = tokenMatch[0];
+  const tailLower = tail.toLowerCase();
+  if (tail.length >= 2) {
+    for (const prefix of STREAM_SECRET_PREFIXES) {
+      if (tailLower.startsWith(prefix) || prefix.startsWith(tailLower)) {
+        return text.slice(0, tokenMatch.index);
+      }
+    }
+  }
+  if (knownSecretValues.length) {
+    for (const secret of knownSecretValues) {
+      if (!secret || secret.length < 4) continue;
+      // Check if the end of `text` matches a prefix (length >= 3) of `secret` (handles secrets with spaces/punctuation too).
+      const maxCheck = Math.min(secret.length - 1, text.length);
+      for (let len = maxCheck; len >= 3; len--) {
+        if (text.endsWith(secret.slice(0, len))) {
+          return text.slice(0, text.length - len);
+        }
+      }
+    }
+  }
+  return text;
+}
+
 /**
  * Incrementally extracts and unescapes the `"answer"` string from a partially streamed JSON reply
  * (`{"answer": "...", "routes": [...]}`), stopping cleanly before any incomplete escape sequence at
- * the end of the buffer and redacting secret patterns/values before emitting. Linear O(N) scan.
+ * the end of the buffer, holding back partial secret prefixes while unclosed, and redacting secret
+ * patterns/values before emitting. Linear O(N) scan.
  */
 export function extractStreamingJsonAnswer(raw: string, knownSecretValues: readonly string[] = []): string {
   const keyMatch = /"answer"\s*:\s*"/.exec(raw);
   if (!keyMatch) return '';
   let i = keyMatch.index + keyMatch[0].length;
   let out = '';
+  let closed = false;
   const max = WORKSPACE_ASK_LIMITS.answerChars;
   while (i < raw.length && out.length < max) {
     const ch = raw[i]!;
-    if (ch === '"') break;
+    if (ch === '"') {
+      closed = true;
+      break;
+    }
     if (ch !== '\\') {
       out += ch;
       i += 1;
@@ -229,7 +286,10 @@ export function extractStreamingJsonAnswer(raw: string, knownSecretValues: reado
       i += 2;
     }
   }
-  return out ? cut(cleanOutput(out, knownSecretValues), max) : '';
+  if (!out) return '';
+  const cleaned = cleanOutput(out, knownSecretValues);
+  const safe = closed ? cleaned : holdBackPartialSecret(cleaned, knownSecretValues);
+  return safe ? cut(safe, max) : '';
 }
 
 const CJK_SPLIT =

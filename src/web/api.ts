@@ -740,13 +740,17 @@ export const api = {
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
   workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
   /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
-  workspaceAskEvents: async (signal: AbortSignal): Promise<Response> => {
+  workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {
+    const key = readKey();
     const res = await fetch('/api/workspace/ask/events', {
-      headers: headers(false, readKey()),
+      headers: headers(false, key),
       signal,
     });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (res.status === 401 && (await signedOut(err.code, key, { resent }))) {
+        return api.workspaceAskEvents(signal, true);
+      }
       throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
     }
     return res;

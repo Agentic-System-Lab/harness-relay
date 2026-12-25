@@ -3070,7 +3070,8 @@ export function createApp({
 
   /**
    * Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened), `{ groupId }` (its project
-   * was opened) or `{ all: true }`, which marks the suggestions the inbox shows seen too.
+   * was opened), `{ workspaceAsk: true }` (global Ask Lead panel was opened), or `{ all: true }`, which marks
+   * the suggestions the inbox shows seen too.
    */
   app.post('/api/notifications/read', async (c) => {
     const which = validateInboxRead(await body<unknown>(c));
@@ -3117,6 +3118,7 @@ export function createApp({
   app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
 
   app.get('/api/workspace/ask/events', (c) => {
+    c.header('cache-control', 'no-store');
     const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
     const SSE_MAX_QUEUE_EVENTS = 500;
     return streamSSE(c, async (stream) => {

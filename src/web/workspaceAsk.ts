@@ -1,11 +1,4 @@
-import type {
-  ConversationGroup,
-  ConversationSummary,
-  WorkspaceAskHistoryEntry,
-  WorkspaceAskReply,
-  WorkspaceAskRoute,
-} from '../shared/types';
-import { WORKSPACE_ASK_LIMITS } from '../shared/types';
+import type { ConversationGroup, ConversationSummary, WorkspaceAskRoute, WorkspaceAskThread } from '../shared/types';
 import {
   isValidWorkspaceActionTarget,
   isValidWorkspaceProjectSection,
@@ -13,10 +6,6 @@ import {
   workspaceAskRouteEffect,
 } from '../shared/workspaceAsk';
 import { hashFor, itemHref, settingsHref, type SettingsItem, type SettingsSection } from './route';
-
-export interface WorkspaceAskEntry extends WorkspaceAskReply {
-  id: string;
-}
 
 export interface ResolvedWorkspaceRoute {
   href?: string;
@@ -26,12 +15,35 @@ export interface ResolvedWorkspaceRoute {
   gone: boolean;
 }
 
-/** Converts kept Q&A entries into the bounded history payload sent with follow-up questions. */
-export function toWorkspaceAskHistory(entries: readonly WorkspaceAskEntry[]): WorkspaceAskHistoryEntry[] {
-  return entries.slice(-WORKSPACE_ASK_LIMITS.maxHistory).map((e) => ({
-    question: e.question,
-    answer: e.answer,
-  }));
+/**
+ * Monotonically merges an HTTP `WorkspaceAskThread` snapshot into the current client state so a
+ * slower HTTP response (from `POST /api/workspace/ask` or a `syncSignal` refresh) can never
+ * overwrite newer live SSE text deltas or regress a completed/stopped/errored message back to
+ * `'streaming'`.
+ */
+export function mergeWorkspaceAskThread(prev: WorkspaceAskThread | undefined, next: WorkspaceAskThread): WorkspaceAskThread {
+  if (!prev) return next;
+  // Explicit clear on the server (empty thread with no messages) always wins.
+  if (next.messages.length === 0) return next;
+  // Ignore clearly stale snapshots from before our latest known update unless they bring new messages.
+  if (next.updatedAt < prev.updatedAt && next.messages.length <= prev.messages.length) return prev;
+  const prevById = new Map(prev.messages.map((m) => [m.id, m]));
+  const merged = next.messages.map((m) => {
+    const old = prevById.get(m.id);
+    if (!old) return m;
+    // Never regress a terminal message back to streaming.
+    if (old.status !== 'streaming' && m.status === 'streaming') return old;
+    // Never shorten live streamed text for the same streaming message.
+    if (old.status === 'streaming' && m.status === 'streaming' && old.text.length > m.text.length) {
+      return { ...m, text: old.text };
+    }
+    return m;
+  });
+  return {
+    ...next,
+    updatedAt: Math.max(prev.updatedAt, next.updatedAt),
+    messages: merged,
+  };
 }
 
 /**

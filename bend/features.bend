@@ -1232,6 +1232,11 @@ type WorkspaceAskRunPolicy is Data:
     toolless: Bool
   }
 
+type WorkspaceAskLatestUnread is Data:
+  WAskUnreadNone{}
+  WAskUnreadReply{}
+  WAskUnreadError{}
+
 type WorkspaceAskButtonState is Data:
   WAskBtnIdle{}
   WAskBtnRunning{}
@@ -1405,20 +1410,20 @@ def workspace_ask_commit_allowed(
       False{}
 
 # Mirrors `workspaceAskButtonStatus()` in `src/shared/workspaceAsk.ts`:
-# running always dominates; otherwise an unread error takes precedence over an unread reply, else idle.
+# running always dominates; otherwise the newest unread notification kind (`workspaceAsks[0]?.kind`)
+# determines whether the button shows unread reply, error, or idle.
 def workspace_ask_button_status(
   running: Bool,
-  has_unread_reply: Bool,
-  has_unread_error: Bool
+  latest_unread: WorkspaceAskLatestUnread
 ) -> WorkspaceAskButtonState:
-  match running has_unread_reply has_unread_error:
-    case True{} _ _:
+  match running latest_unread:
+    case True{} _:
       WAskBtnRunning{}
-    case False{} _ True{}:
+    case False{} WAskUnreadError{}:
       WAskBtnError{}
-    case False{} True{} False{}:
+    case False{} WAskUnreadReply{}:
       WAskBtnUnread{}
-    case False{} False{} False{}:
+    case False{} WAskUnreadNone{}:
       WAskBtnIdle{}
 
 
