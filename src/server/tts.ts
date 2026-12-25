@@ -187,9 +187,9 @@ const MLX_AUDIO_PACKAGES = [
   'pip',
 ] as const;
 const MLX_PREFETCH_SCRIPT =
-  'import sys; from huggingface_hub import snapshot_download; from mlx_audio.tts.utils import load_model; snap = snapshot_download(sys.argv[1], revision=sys.argv[2]); load_model(snap); print("ok")';
+  'import sys; from mlx_audio.tts.utils import load_model; load_model(sys.argv[1], revision=sys.argv[2]); print("ok")';
 const MLX_OFFLINE_PROBE_SCRIPT =
-  'import sys, wave, mlx_audio, misaki; from huggingface_hub import snapshot_download; from mlx_audio.tts.utils import load_model; snap = snapshot_download(sys.argv[1], revision=sys.argv[2], local_files_only=True); load_model(snap); print("ok")';
+  'import sys, wave, mlx_audio, misaki; from mlx_audio.tts.utils import load_model; load_model(sys.argv[1], revision=sys.argv[2]); print("ok")';
 
 export interface TtsLocalModelSpec {
   asset: string;
@@ -485,7 +485,8 @@ export class TtsService {
         recommendedBackend: hasMlxPython ? 'mlx-metal' : 'sherpa-cpu',
       };
     } else if (platform === 'linux' && platform === process.platform && arch === 'x64') {
-      const smi = findOnPath('nvidia-smi', env, platform);
+      // Include /usr/lib/wsl/lib so NVIDIA CUDA on WSL2 is detected even in non-login shells.
+      const smi = findOnPath('nvidia-smi', env, platform, ['/usr/lib/wsl/lib']);
       let cudaMajor: 12 | 13 | undefined;
       let hasNvidia = false;
       if (smi) {
@@ -1445,7 +1446,9 @@ export class TtsService {
     } else if (this.host.platform === 'win32') {
       env.PATH = env.PATH ? `${libDir};${env.PATH}` : libDir;
     } else {
-      env.LD_LIBRARY_PATH = env.LD_LIBRARY_PATH ? `${libDir}:${env.LD_LIBRARY_PATH}` : libDir;
+      const wslLib = existsSync('/usr/lib/wsl/lib') ? '/usr/lib/wsl/lib' : '';
+      const parts = [libDir, wslLib, env.LD_LIBRARY_PATH ?? ''].filter(Boolean);
+      env.LD_LIBRARY_PATH = parts.join(':');
     }
     return env;
   }
