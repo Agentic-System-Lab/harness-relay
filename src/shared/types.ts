@@ -8303,7 +8303,7 @@ export interface VoiceSettingsUpdate {
 
 // --- Voice output (text-to-speech & spoken round briefings) -----------------------------------
 
-export const TTS_MODES = ['browser', 'cloud', 'local'] as const;
+export const TTS_MODES = ['browser', 'local', 'cloud'] as const;
 export type TtsEngineMode = (typeof TTS_MODES)[number];
 
 export const TTS_SPEECH_DEPTHS = ['focus', 'full'] as const;
@@ -8316,17 +8316,26 @@ export const TTS_OPENAI_VOICES = ['nova', 'alloy', 'ash', 'ballad', 'coral', 'ec
 export const TTS_LOCAL_MODELS = ['kokoro-v1.1', 'kokoro-int8-v1.1'] as const;
 export type TtsLocalModelId = (typeof TTS_LOCAL_MODELS)[number];
 
-export const TTS_LOCAL_BACKENDS = ['auto', 'sherpa-cpu', 'sherpa-cuda', 'mlx-metal'] as const;
+export const TTS_LOCAL_BACKENDS = ['auto', 'sherpa-cpu', 'qwen-cuda', 'mlx-metal'] as const;
 export type TtsLocalBackendPref = (typeof TTS_LOCAL_BACKENDS)[number];
 export type TtsLocalBackendId = Exclude<TtsLocalBackendPref, 'auto'>;
 
 export type TtsGpuKind = 'metal' | 'cuda' | 'rocm' | 'none';
+export type TtsCudaWheelTag = 'cu128' | 'cu126' | 'cu124' | 'cu121';
+export type TtsMemoryFit = OllamaMemoryFit;
 
 export interface TtsHardwareInfo {
   platform: string;
   gpu: TtsGpuKind;
   gpuLabel: string;
   cudaMajor?: 12 | 13;
+  cudaWheelTag?: TtsCudaWheelTag;
+  /** Total GPU VRAM (CUDA) or unified memory (Apple Silicon) in bytes, when available. */
+  gpuMemoryTotalBytes?: number;
+  /** Effective available GPU VRAM (CUDA) or unified Metal budget (Apple Silicon) in bytes. */
+  gpuMemoryAvailableBytes?: number;
+  /** Effective available host RAM budget in bytes (for CPU models). */
+  ramAvailableBytes?: number;
   recommendedBackend: TtsLocalBackendId;
 }
 
@@ -8336,6 +8345,12 @@ export interface TtsLocalBackendInfo {
   supported: boolean;
   recommended: boolean;
   downloadSize?: number;
+  /** Estimated runtime GPU/RAM memory needed by this backend's model in bytes. */
+  requiredMemoryBytes?: number;
+  /** Effective GPU/RAM memory budget relevant to this backend in bytes. */
+  availableMemoryBytes?: number;
+  /** Memory fit assessment matching Ollama's `fits | tight | insufficient | unknown` scale. */
+  fit?: TtsMemoryFit;
   problem?: string;
 }
 
@@ -8387,6 +8402,10 @@ export interface TtsLocalModelInfo {
   downloaded: boolean;
   recommended: boolean;
   url: string;
+  /** Estimated runtime RAM needed in bytes. */
+  requiredMemoryBytes?: number;
+  /** Memory fit assessment against host RAM budget. */
+  fit?: TtsMemoryFit;
 }
 
 export interface TtsLocalEngineInfo {

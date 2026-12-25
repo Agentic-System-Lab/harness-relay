@@ -11,15 +11,16 @@ import {
   statfsSync,
   writeFileSync,
 } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, freemem, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { computeEffectiveMemoryBudget, evaluateMemoryFit } from '../shared/ollama';
 import {
   assignCloudVoice,
   assignKokoroSpeakerId,
-  assignMlxKokoroVoice,
+  assignQwenTtsVoice,
   buildOralBriefingContext,
   containsLikelySecret,
   detectTextLang,
@@ -49,6 +50,7 @@ import {
   type TtsBriefingStatus,
   type TtsCloudBackend,
   type TtsCloudStatus,
+  type TtsCudaWheelTag,
   type TtsHardwareInfo,
   type TtsJobStep,
   type TtsJobView,
@@ -56,6 +58,7 @@ import {
   type TtsLocalBackendInfo,
   type TtsLocalEngineInfo,
   type TtsLocalModelId,
+  type TtsMemoryFit,
   type TtsSettingsUpdate,
   type TtsStatus,
   type TtsWarmupState,
@@ -68,19 +71,24 @@ import { fileExists, findOnPath } from './executable';
 import { currentLang, t } from './i18n';
 import { llmComplete, llmTarget, type LlmRequest, type LlmTarget } from './llmQuery';
 import { pinnedSend, resolveAddresses, SYSTEM_NET, type McpNet } from './oauth/net';
+import { parseLinuxMemAvailable, parseMacVmStat } from './ollama';
 import { runProcess, runSync, tail, type SpawnOptions, type SpawnResult } from './process';
 import { relayTmpDir, RUN_TMP_PREFIXES, voiceFolder } from './protect';
 import { isLocalHost, localAddresses, relayPorts } from './relaySandbox';
 import type { SettingsStore } from './settings';
 import {
+  CUDA_QWEN_MODEL_ID,
+  CUDA_QWEN_MODEL_REVISION,
+  CudaTtsWorker,
   findPythonForTtsWorker,
   LocalTtsWorker,
   LocalWorkerError,
-  MLX_KOKORO_MODEL_ID,
-  MLX_KOKORO_MODEL_REVISION,
+  MLX_QWEN_MODEL_ID,
+  MLX_QWEN_MODEL_REVISION,
   MlxTtsWorker,
   sherpaCApiLibPath,
   WORKER_IDLE_MS,
+  type CudaTtsWorkerInit,
   type LocalTtsWorkerInit,
   type MlxTtsWorkerInit,
 } from './ttsWorker';
@@ -155,66 +163,70 @@ export const TTS_SHERPA_BUILDS: Record<string, TtsSherpaBuild> = {
   },
 };
 
-/**
- * Checks whether Linux/WSL2 user-space CUDA Runtime + cuBLAS + cuDNN 9 shared libraries required by
- * `sherpa-onnx` v2.0.3 GPU builds are present via `ldconfig -p` output or library directories.
- */
-export function hasLinuxCudaRuntimeLibs(
-  cudaMajor: 12 | 13,
-  opts: {
-    ldconfigOutput?: string;
-    extraDirs?: readonly string[];
-    checkFile?: (path: string) => boolean;
-  },
-): boolean {
-  const required = [`libcudart.so.${cudaMajor}`, `libcublas.so.${cudaMajor}`, 'libcudnn.so.9'];
-  const lines = (opts.ldconfigOutput ?? '').split('\n');
-  const dirs = opts.extraDirs ?? [];
-  const hasFile = opts.checkFile ?? fileExists;
-  return required.every((lib) => {
-    // Match exact library token at start of an `ldconfig -p` line and require x86-64 ABI when annotated.
-    if (lines.some((line) => line.trimStart().startsWith(`${lib} `) && (!line.includes('(') || line.includes('x86-64')))) {
-      return true;
-    }
-    return dirs.some((dir) => hasFile(join(dir, lib)));
-  });
+/** Parses `CUDA Version: <major>.<minor>` from `nvidia-smi` output. */
+export function parseNvidiaSmiCudaVersion(stdout: string): { major: number; minor: number } | undefined {
+  const m = /CUDA Version:\s*(\d+)(?:\.(\d+))?/i.exec(stdout);
+  if (!m) return undefined;
+  const major = Number(m[1]);
+  const minor = m[2] ? Number(m[2]) : 0;
+  if (!Number.isFinite(major) || major < 12) return undefined;
+  return { major, minor: Number.isFinite(minor) ? minor : 0 };
 }
 
-/** Pinned official `sherpa-onnx` v2.0.3 Linux x64 NVIDIA CUDA GPU shared archives. */
-export const TTS_SHERPA_CUDA_BUILDS: Record<12 | 13, TtsSherpaBuild> = {
-  12: {
-    asset: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2`,
-    size: 396_153_128,
-    sha256: '240afaa2788151d03be43da257c90c95400f298b8bc81e6934534cb97a25b483',
-    bin: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu/bin/sherpa-onnx-offline-tts`,
-    libDir: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu/lib`,
-  },
-  13: {
-    asset: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2`,
-    size: 256_661_723,
-    sha256: '2518e9d013436fcde8468c2e05f6d6e87e489b2d81de86bb57c6b2de7798bd55',
-    bin: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu/bin/sherpa-onnx-offline-tts`,
-    libDir: `sherpa-onnx-${TTS_SHERPA_TAG}-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu/lib`,
-  },
-};
+/** Maps a driver's max supported CUDA version to the newest compatible PyTorch CUDA wheel index tag. */
+export function resolveCudaWheelTag(major: number, minor = 0): TtsCudaWheelTag | undefined {
+  if (major >= 13 || (major === 12 && minor >= 8)) return 'cu128';
+  if (major === 12 && minor >= 6) return 'cu126';
+  if (major === 12 && minor >= 4) return 'cu124';
+  if (major === 12 && minor >= 1) return 'cu121';
+  return undefined;
+}
 
-/** Estimated disk footprint for isolated Apple Silicon MLX Metal venv (~540 MB) + Kokoro-82M-bf16 weights (~360 MB). */
-export const TTS_MLX_ESTIMATED_BYTES = 900 * 1024 * 1024;
+/** Parses `nvidia-smi --query-gpu=memory.total,memory.free --format=csv,noheader,nounits` for primary GPU (`cuda:0`, MiB). */
+export function parseNvidiaPrimaryGpuMemory(stdout: string): { totalBytes: number; freeBytes: number } | undefined {
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(',').map((s) => Number(s.trim()));
+    if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1]) && parts[0]! > 0 && parts[1]! >= 0) {
+      return {
+        totalBytes: Math.round(parts[0]! * 1024 * 1024),
+        freeBytes: Math.round(parts[1]! * 1024 * 1024),
+      };
+    }
+  }
+  return undefined;
+}
+
+const GIB = 1024 ** 3;
+
+/** Estimated runtime unified memory needed for Qwen3-TTS 0.6B 8-bit on Apple Silicon Metal (~2.8 GiB). */
+export const TTS_MLX_REQUIRED_MEMORY_BYTES = Math.round(2.8 * GIB);
+
+/** Estimated runtime GPU VRAM needed for Qwen3-TTS 0.6B bf16/fp16 on NVIDIA CUDA (~3.5 GiB). */
+export const TTS_CUDA_REQUIRED_MEMORY_BYTES = Math.round(3.5 * GIB);
+
+/** Estimated disk footprint for Apple Silicon MLX Metal venv (~540 MB) + Qwen3-TTS 0.6B 8-bit weights (~1.88 GB). */
 const TTS_MLX_VENV_BYTES = 540 * 1024 * 1024;
-const TTS_MLX_WEIGHTS_BYTES = 360 * 1024 * 1024;
-const MLX_AUDIO_PACKAGES = [
-  'mlx-audio==0.6.13',
-  'misaki[zh]==0.9.4',
-  'espeakng-loader',
-  'phonemizer-fork',
-  'num2words',
-  'spacy',
-  'pip',
-] as const;
-const MLX_PREFETCH_SCRIPT =
-  'import sys; from mlx_audio.tts.utils import load_model; load_model(sys.argv[1], revision=sys.argv[2]); print("ok")';
+const TTS_MLX_WEIGHTS_BYTES = 1_975_000_000;
+export const TTS_MLX_ESTIMATED_BYTES = TTS_MLX_VENV_BYTES + TTS_MLX_WEIGHTS_BYTES;
+const MLX_AUDIO_PACKAGES = ['mlx-audio==0.6.13', 'pip'] as const;
+const MLX_READY_MARKER = `${MLX_QWEN_MODEL_ID}@${MLX_QWEN_MODEL_REVISION}`;
+
+/** Estimated disk footprint for NVIDIA CUDA PyTorch + qwen-tts venv (~2.7 GB) + Qwen3-TTS 0.6B weights (~2.38 GB). */
+const TTS_CUDA_VENV_BYTES = 2_900_000_000;
+const TTS_CUDA_WEIGHTS_BYTES = 2_500_000_000;
+export const TTS_CUDA_ESTIMATED_BYTES = TTS_CUDA_VENV_BYTES + TTS_CUDA_WEIGHTS_BYTES;
+const CUDA_TORCH_PACKAGES = ['torch', 'torchaudio'] as const;
+const CUDA_QWEN_PACKAGES = ['qwen-tts==0.1.1'] as const;
+const CUDA_READY_MARKER = `${CUDA_QWEN_MODEL_ID}@${CUDA_QWEN_MODEL_REVISION}`;
+
+const HF_PREFETCH_SCRIPT =
+  'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2]); print("ok")';
 const MLX_OFFLINE_PROBE_SCRIPT =
-  'import sys, wave, mlx_audio, misaki; from mlx_audio.tts.utils import load_model; load_model(sys.argv[1], revision=sys.argv[2]); print("ok")';
+  'import sys, wave, mlx_audio; from mlx_audio.tts.utils import load_model; load_model(sys.argv[1], revision=sys.argv[2]); print("ok")';
+const CUDA_OFFLINE_PROBE_SCRIPT =
+  'import sys, wave, torch; from qwen_tts import Qwen3TTSModel; assert torch.cuda.is_available(), "CUDA GPU unavailable"; Qwen3TTSModel.from_pretrained(sys.argv[1], revision=sys.argv[2], device_map="cuda:0", dtype=(torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16), attn_implementation="sdpa", local_files_only=True); print("ok")';
 
 export interface TtsLocalModelSpec {
   asset: string;
@@ -223,6 +235,7 @@ export interface TtsLocalModelSpec {
   dirName: string;
   modelFile: string;
   repoUrl: string;
+  requiredMemoryBytes: number;
 }
 
 export const TTS_LOCAL_MODEL_SPECS: Record<TtsLocalModelId, TtsLocalModelSpec> = {
@@ -233,6 +246,7 @@ export const TTS_LOCAL_MODEL_SPECS: Record<TtsLocalModelId, TtsLocalModelSpec> =
     dirName: 'kokoro-int8-multi-lang-v1_1',
     modelFile: 'model.int8.onnx',
     repoUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models',
+    requiredMemoryBytes: Math.round(0.6 * GIB),
   },
   'kokoro-v1.1': {
     asset: 'kokoro-multi-lang-v1_1.tar.bz2',
@@ -241,13 +255,14 @@ export const TTS_LOCAL_MODEL_SPECS: Record<TtsLocalModelId, TtsLocalModelSpec> =
     dirName: 'kokoro-multi-lang-v1_1',
     modelFile: 'model.onnx',
     repoUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models',
+    requiredMemoryBytes: Math.round(1.0 * GIB),
   },
 };
 
 const SPARE_BYTES = 256 * 1024 * 1024;
-const SPEAK_TIMEOUT_MS = 60_000;
+const SPEAK_TIMEOUT_MS = 90_000;
 const WARM_AGAIN_MS = 10 * 60_000;
-const WARMUP_TIMEOUT_MS = 45_000;
+const WARMUP_TIMEOUT_MS = 90_000;
 const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 32;
 const MAX_CACHE_BYTES = 16 * 1024 * 1024;
@@ -258,6 +273,8 @@ export interface TtsAudioResult {
   audio: Buffer;
   contentType: string;
   cached: boolean;
+  /** Playback rate baked into `audio` (1 for Qwen3-TTS GPU backends so the browser applies `playbackRate`). */
+  synthesizedRate: number;
 }
 
 export interface TtsSpeakInput {
@@ -267,6 +284,14 @@ export interface TtsSpeakInput {
   rate?: number;
   lang?: Lang;
   fromSecretCard?: boolean;
+}
+
+export interface TtsMemoryProbe {
+  totalRamBytes: number;
+  availableRamBytes: number;
+  unifiedMemory: boolean;
+  gpuVramTotalBytes?: number;
+  gpuVramFreeBytes?: number;
 }
 
 /** Injectable host boundaries for offline testing. */
@@ -284,14 +309,14 @@ export interface TtsHost {
   net: McpNet;
   send: typeof pinnedSend;
   askBriefing: (target: LlmTarget, req: LlmRequest, signal?: AbortSignal) => Promise<{ text: string }>;
-  /** Override Python 3 lookup for the resident C API / MLX worker (`null` disables, `undefined` auto-detects). */
+  /** Override Python 3 lookup for the resident C API / GPU workers (`null` disables, `undefined` auto-detects). */
   pythonBin?: string | null;
-  /** Override `uv` lookup for isolated MLX venv creation (`null` disables `uv` and uses `python3 -m venv`). */
+  /** Override `uv` lookup for isolated GPU venv creation (`null` disables `uv` and uses `python3 -m venv`). */
   uvBin?: string | null;
   /** Override detected platform/GPU hardware info (primarily for deterministic offline tests). */
   hardware?: TtsHardwareInfo;
-  /** Override Linux/WSL2 user-space CUDA/cuDNN library probe (primarily for deterministic offline tests). */
-  hasCudaLibs?: (cudaMajor: 12 | 13) => boolean;
+  /** Override host RAM / GPU VRAM probing (primarily for deterministic offline tests). */
+  probeMemory?: () => TtsMemoryProbe;
   /** Override resident worker idle timeout in milliseconds (primarily for tests). */
   workerIdleMs?: number;
   /** Override per-chunk synthesis timeout in milliseconds (primarily for tests). */
@@ -407,6 +432,7 @@ class TtsInstallJob {
 interface CacheEntry {
   audio: Buffer;
   contentType: string;
+  synthesizedRate: number;
 }
 
 const DEFAULT_BRIEFING_MODELS: Record<'openai' | 'anthropic' | 'xai', string> = {
@@ -438,10 +464,11 @@ export class TtsService {
   private warmupError?: string;
   private readonly worker: LocalTtsWorker;
   private readonly mlxWorker: MlxTtsWorker;
+  private readonly cudaWorker: CudaTtsWorker;
   private readonly brokenWorkers = new Set<string>();
   private localQueue: Promise<void> = Promise.resolve();
   private cachedHardware?: TtsHardwareInfo;
-  private cachedCudaLibs = new Map<12 | 13, { ok: boolean; at: number }>();
+  private cachedMemory?: { probe: TtsMemoryProbe; at: number };
 
   constructor(
     private readonly settings: SettingsStore,
@@ -451,6 +478,7 @@ export class TtsService {
     const idleMs = this.host.workerIdleMs ?? WORKER_IDLE_MS;
     this.worker = new LocalTtsWorker(this.host.run, idleMs);
     this.mlxWorker = new MlxTtsWorker(this.host.run, idleMs);
+    this.cudaWorker = new CudaTtsWorker(this.host.run, idleMs);
   }
 
   /**
@@ -497,99 +525,179 @@ export class TtsService {
     return this.host.uvBin === null ? undefined : (this.host.uvBin ?? findOnPath('uv', this.host.env, this.host.platform));
   }
 
-  /** Detects GPU hardware once per service instance so local TTS can offer platform-appropriate accelerators. */
-  private hardwareInfo(): TtsHardwareInfo {
-    if (this.host.hardware) return this.host.hardware;
-    const cached = this.cachedHardware;
-    if (cached) {
-      if (cached.gpu === 'cuda' && cached.cudaMajor) {
-        // Re-evaluate CUDA runtime library readiness dynamically (respecting negative-cache TTL).
-        const resolved = this.resolveCudaMajorWithLibs(cached.cudaMajor);
-        return {
-          ...cached,
-          cudaMajor: resolved.major,
-          gpuLabel: `NVIDIA CUDA (${resolved.major}.x)`,
-          recommendedBackend: resolved.libsReady ? 'sherpa-cuda' : 'sherpa-cpu',
-        };
-      }
-      return cached;
-    }
+  /** Probes host RAM and GPU VRAM (cached briefly, mirroring Ollama's host memory detection). */
+  private probeHostMemory(): TtsMemoryProbe {
+    if (this.host.probeMemory) return this.host.probeMemory();
+    const now = Date.now();
+    if (this.cachedMemory && now - this.cachedMemory.at < 10_000) return this.cachedMemory.probe;
     const { platform, arch, env } = this.host;
-    const key = `${platform}-${arch}`;
-    let info: TtsHardwareInfo;
-    if (platform === 'darwin' && arch === 'arm64') {
-      const hasMlxPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
-      info = {
-        platform: key,
-        gpu: 'metal',
-        gpuLabel: 'Apple Silicon (Metal / MLX)',
-        recommendedBackend: hasMlxPython ? 'mlx-metal' : 'sherpa-cpu',
-      };
-    } else if (platform === 'linux' && platform === process.platform && arch === 'x64') {
-      // Include /usr/lib/wsl/lib so NVIDIA CUDA on WSL2 is detected even in non-login shells.
-      const smi = findOnPath('nvidia-smi', env, platform, ['/usr/lib/wsl/lib']);
-      let driverMajor: 12 | 13 | undefined;
-      let hasNvidia = false;
+    const sameHost = platform === process.platform;
+    const totalRamBytes = totalmem();
+    let availableRamBytes = freemem();
+    const unifiedMemory = platform === 'darwin' && arch === 'arm64';
+    if (sameHost && platform === 'darwin') {
+      try {
+        const r = runSync('/usr/bin/vm_stat', [], { timeoutMs: 2000, env });
+        if (r.status === 0 && r.stdout) {
+          const parsed = parseMacVmStat(r.stdout);
+          if (parsed !== undefined) availableRamBytes = Math.min(totalRamBytes, parsed);
+        }
+      } catch {
+        /* fallback to freemem */
+      }
+    } else if (sameHost && platform === 'linux') {
+      try {
+        const parsed = parseLinuxMemAvailable(readFileSync('/proc/meminfo', 'utf8'));
+        if (parsed !== undefined) availableRamBytes = Math.min(totalRamBytes, parsed);
+      } catch {
+        /* fallback to freemem */
+      }
+    }
+    let gpuVramTotalBytes: number | undefined;
+    let gpuVramFreeBytes: number | undefined;
+    if (sameHost && (platform === 'linux' || platform === 'win32')) {
+      const smi = findOnPath('nvidia-smi', env, platform, platform === 'linux' ? ['/usr/lib/wsl/lib'] : undefined);
       if (smi) {
         try {
-          const r = runSync(smi, [], { timeoutMs: 2500, env });
+          const r = runSync(smi, ['--query-gpu=memory.total,memory.free', '--format=csv,noheader,nounits'], { timeoutMs: 2500, env });
           if (r.status === 0 && r.stdout) {
-            const m = /CUDA Version:\s*(\d+)/i.exec(r.stdout);
-            const major = m ? Number(m[1]) : 0;
-            if (major >= 12) {
-              hasNvidia = true;
-              driverMajor = major >= 13 ? 13 : 12;
+            const parsed = parseNvidiaPrimaryGpuMemory(r.stdout);
+            if (parsed) {
+              gpuVramTotalBytes = parsed.totalBytes;
+              gpuVramFreeBytes = parsed.freeBytes;
             }
           }
         } catch {
-          /* nvidia-smi probe unavailable */
+          /* nvidia-smi memory query unavailable */
         }
       }
-      if (hasNvidia && driverMajor) {
-        // Remember the highest driver-supported CUDA major; resolveCudaMajorWithLibs picks 12 when a CUDA 13
-        // driver runs on a host with CUDA 12 Toolkit + cuDNN 9 installed.
-        this.cachedHardware = {
-          platform: key,
-          gpu: 'cuda',
-          gpuLabel: `NVIDIA CUDA (${driverMajor}.x)`,
-          cudaMajor: driverMajor,
-          recommendedBackend: 'sherpa-cpu',
-        };
-        const resolved = this.resolveCudaMajorWithLibs(driverMajor);
-        return {
-          ...this.cachedHardware,
-          cudaMajor: resolved.major,
-          gpuLabel: `NVIDIA CUDA (${resolved.major}.x)`,
-          recommendedBackend: resolved.libsReady ? 'sherpa-cuda' : 'sherpa-cpu',
-        };
-      } else if (existsSync('/dev/kfd')) {
-        info = { platform: key, gpu: 'rocm', gpuLabel: 'AMD ROCm (CPU TTS)', recommendedBackend: 'sherpa-cpu' };
-      } else {
-        info = { platform: key, gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' };
-      }
-    } else {
-      info = { platform: key, gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' };
     }
-    this.cachedHardware = info;
-    return info;
+    const probe: TtsMemoryProbe = {
+      totalRamBytes,
+      availableRamBytes,
+      unifiedMemory,
+      ...(gpuVramTotalBytes !== undefined ? { gpuVramTotalBytes, gpuVramFreeBytes } : {}),
+    };
+    this.cachedMemory = { probe, at: now };
+    return probe;
   }
 
-  /**
-   * Resolves which CUDA major build to use for a driver supporting `driverMajor`:
-   * CUDA 13 drivers run CUDA 12 Toolkits natively, so when CUDA 13 libs are absent we also check CUDA 12.
-   */
-  private resolveCudaMajorWithLibs(driverMajor: 12 | 13): { major: 12 | 13; libsReady: boolean } {
-    if (this.hasLinuxCudaLibs(driverMajor)) return { major: driverMajor, libsReady: true };
-    if (driverMajor === 13 && this.hasLinuxCudaLibs(12)) return { major: 12, libsReady: true };
-    return { major: driverMajor, libsReady: false };
+  private effectiveMemoryBudgets(hw: TtsHardwareInfo): {
+    gpuTotalBytes?: number;
+    gpuAvailableBytes?: number;
+    ramAvailableBytes: number;
+  } {
+    if (this.host.hardware && !this.host.probeMemory && (hw.gpuMemoryAvailableBytes !== undefined || hw.ramAvailableBytes !== undefined)) {
+      return {
+        gpuTotalBytes: hw.gpuMemoryTotalBytes,
+        gpuAvailableBytes: hw.gpuMemoryAvailableBytes,
+        ramAvailableBytes: hw.ramAvailableBytes ?? computeEffectiveMemoryBudget({ ...this.probeHostMemory(), unifiedMemory: false }),
+      };
+    }
+    const mem = this.probeHostMemory();
+    const ramAvailableBytes = computeEffectiveMemoryBudget({
+      totalRamBytes: mem.totalRamBytes,
+      availableRamBytes: mem.availableRamBytes,
+      unifiedMemory: false,
+    });
+    if (hw.gpu === 'metal') {
+      const gpuAvailableBytes = computeEffectiveMemoryBudget({
+        totalRamBytes: mem.totalRamBytes,
+        availableRamBytes: mem.availableRamBytes,
+        unifiedMemory: true,
+      });
+      return { gpuTotalBytes: mem.totalRamBytes, gpuAvailableBytes, ramAvailableBytes };
+    }
+    if (hw.gpu === 'cuda' && mem.gpuVramTotalBytes && mem.gpuVramTotalBytes > 0) {
+      // PyTorch CUDA loads Qwen3-TTS strictly onto cuda:0 VRAM (no CPU RAM layer offload).
+      const free = mem.gpuVramFreeBytes !== undefined && mem.gpuVramFreeBytes >= 0 ? mem.gpuVramFreeBytes : mem.gpuVramTotalBytes;
+      return {
+        gpuTotalBytes: mem.gpuVramTotalBytes,
+        gpuAvailableBytes: Math.min(mem.gpuVramTotalBytes, free),
+        ramAvailableBytes,
+      };
+    }
+    return {
+      gpuTotalBytes: hw.gpuMemoryTotalBytes,
+      gpuAvailableBytes: hw.gpuMemoryAvailableBytes,
+      ramAvailableBytes,
+    };
+  }
+
+  /** Detects GPU hardware once per service instance and enriches it with live GPU/RAM memory budgets. */
+  private hardwareInfo(): TtsHardwareInfo {
+    let base: TtsHardwareInfo;
+    if (this.host.hardware) {
+      base = this.host.hardware;
+    } else if (this.cachedHardware) {
+      base = this.cachedHardware;
+    } else {
+      const { platform, arch, env } = this.host;
+      const key = `${platform}-${arch}`;
+      const hasGpuPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+      if (platform === 'darwin' && arch === 'arm64') {
+        base = {
+          platform: key,
+          gpu: 'metal',
+          gpuLabel: 'Apple Silicon (Metal / MLX)',
+          recommendedBackend: hasGpuPython ? 'mlx-metal' : 'sherpa-cpu',
+        };
+      } else if ((platform === 'linux' || platform === 'win32') && platform === process.platform && arch === 'x64') {
+        // Include /usr/lib/wsl/lib on Linux so NVIDIA CUDA on WSL2 is detected even in non-login shells.
+        const smi = findOnPath('nvidia-smi', env, platform, platform === 'linux' ? ['/usr/lib/wsl/lib'] : undefined);
+        let cudaVer: { major: number; minor: number } | undefined;
+        if (smi) {
+          try {
+            const r = runSync(smi, [], { timeoutMs: 2500, env });
+            if (r.status === 0 && r.stdout) cudaVer = parseNvidiaSmiCudaVersion(r.stdout);
+          } catch {
+            /* nvidia-smi probe unavailable */
+          }
+        }
+        const wheelTag = cudaVer ? resolveCudaWheelTag(cudaVer.major, cudaVer.minor) : undefined;
+        if (cudaVer && wheelTag) {
+          const major: 12 | 13 = cudaVer.major >= 13 ? 13 : 12;
+          base = {
+            platform: key,
+            gpu: 'cuda',
+            gpuLabel: `NVIDIA CUDA (${major}.x)`,
+            cudaMajor: major,
+            cudaWheelTag: wheelTag,
+            recommendedBackend: hasGpuPython ? 'qwen-cuda' : 'sherpa-cpu',
+          };
+        } else if (platform === 'linux' && existsSync('/dev/kfd')) {
+          base = { platform: key, gpu: 'rocm', gpuLabel: 'AMD ROCm (CPU TTS)', recommendedBackend: 'sherpa-cpu' };
+        } else {
+          base = { platform: key, gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' };
+        }
+      } else {
+        base = { platform: key, gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' };
+      }
+      this.cachedHardware = base;
+    }
+
+    const budgets = this.effectiveMemoryBudgets(base);
+    let recommendedBackend = base.recommendedBackend;
+    if (recommendedBackend === 'mlx-metal' && budgets.gpuAvailableBytes !== undefined) {
+      if (evaluateMemoryFit(TTS_MLX_REQUIRED_MEMORY_BYTES, budgets.gpuAvailableBytes) === 'insufficient') {
+        recommendedBackend = 'sherpa-cpu';
+      }
+    } else if (recommendedBackend === 'qwen-cuda' && budgets.gpuAvailableBytes !== undefined) {
+      if (evaluateMemoryFit(TTS_CUDA_REQUIRED_MEMORY_BYTES, budgets.gpuAvailableBytes) === 'insufficient') {
+        recommendedBackend = 'sherpa-cpu';
+      }
+    }
+    return {
+      ...base,
+      recommendedBackend,
+      ...(budgets.gpuTotalBytes !== undefined ? { gpuMemoryTotalBytes: budgets.gpuTotalBytes } : {}),
+      ...(budgets.gpuAvailableBytes !== undefined ? { gpuMemoryAvailableBytes: budgets.gpuAvailableBytes } : {}),
+      ramAvailableBytes: budgets.ramAvailableBytes,
+    };
   }
 
   private get engineDir(): string {
     return join(this.host.dir, 'engine', TTS_SHERPA_TAG);
-  }
-
-  private get cudaEngineDir(): string {
-    return join(this.host.dir, 'engine', `${TTS_SHERPA_TAG}-cuda`);
   }
 
   private get mlxDir(): string {
@@ -613,78 +721,92 @@ export class TtsService {
   }
 
   private hasMlxInstalled(): boolean {
-    return fileExists(this.mlxPython) && fileExists(this.mlxReadyFile);
+    if (!fileExists(this.mlxPython) || !fileExists(this.mlxReadyFile)) return false;
+    try {
+      return readFileSync(this.mlxReadyFile, 'utf8').trim() === MLX_READY_MARKER;
+    } catch {
+      return false;
+    }
+  }
+
+  private get cudaDir(): string {
+    return join(this.host.dir, 'cuda');
+  }
+
+  private get cudaPython(): string {
+    return this.host.platform === 'win32'
+      ? join(this.cudaDir, 'venv', 'Scripts', 'python.exe')
+      : join(this.cudaDir, 'venv', 'bin', 'python');
+  }
+
+  private get cudaCacheDir(): string {
+    return join(this.cudaDir, 'cache');
+  }
+
+  private get cudaReadyFile(): string {
+    return join(this.cudaDir, '.ready');
+  }
+
+  private get cudaVenvReadyFile(): string {
+    return join(this.cudaDir, '.venv-ready');
+  }
+
+  private hasCudaInstalled(): boolean {
+    if (!fileExists(this.cudaPython) || !fileExists(this.cudaReadyFile)) return false;
+    try {
+      return readFileSync(this.cudaReadyFile, 'utf8').trim() === CUDA_READY_MARKER;
+    } catch {
+      return false;
+    }
+  }
+
+  private gpuOfflineEnv(cacheDir: string): NodeJS.ProcessEnv {
+    return {
+      ...this.host.env,
+      HF_HOME: cacheDir,
+      HF_HUB_OFFLINE: '1',
+      HF_HUB_DISABLE_TELEMETRY: '1',
+      GRADIO_ANALYTICS_ENABLED: 'False',
+      DO_NOT_TRACK: '1',
+      TOKENIZERS_PARALLELISM: 'false',
+    };
+  }
+
+  private gpuInstallEnv(cacheDir?: string): NodeJS.ProcessEnv {
+    return {
+      ...this.host.env,
+      ...(cacheDir ? { HF_HOME: cacheDir } : {}),
+      HF_HUB_DISABLE_TELEMETRY: '1',
+      GRADIO_ANALYTICS_ENABLED: 'False',
+      DO_NOT_TRACK: '1',
+      PIP_DISABLE_PIP_VERSION_CHECK: '1',
+      TOKENIZERS_PARALLELISM: 'false',
+    };
   }
 
   private mlxWorkerInit(): MlxTtsWorkerInit {
-    const env: NodeJS.ProcessEnv = {
-      ...this.host.env,
-      HF_HOME: this.mlxCacheDir,
-      HF_HUB_OFFLINE: '1',
-      HF_HUB_DISABLE_TELEMETRY: '1',
-      TOKENIZERS_PARALLELISM: 'false',
-    };
     return {
       pythonBin: this.mlxPython,
       cwd: this.mlxDir,
-      env,
-      model: MLX_KOKORO_MODEL_ID,
-      revision: MLX_KOKORO_MODEL_REVISION,
+      env: this.gpuOfflineEnv(this.mlxCacheDir),
+      model: MLX_QWEN_MODEL_ID,
+      revision: MLX_QWEN_MODEL_REVISION,
     };
   }
 
-  private hasLinuxCudaLibs(cudaMajor: 12 | 13): boolean {
-    if (this.host.hasCudaLibs) return this.host.hasCudaLibs(cudaMajor);
-    const now = Date.now();
-    const cached = this.cachedCudaLibs.get(cudaMajor);
-    // Keep positive detections cached; expire negative detections after 30s so installing CUDA/cuDNN is picked up on refresh.
-    if (cached && (cached.ok || now - cached.at < 30_000)) return cached.ok;
-    if (this.host.platform !== 'linux' || this.host.platform !== process.platform || this.host.arch !== 'x64') {
-      this.cachedCudaLibs.set(cudaMajor, { ok: false, at: now });
-      return false;
-    }
-    let ldconfigOutput = '';
-    const ldconfigBin = findOnPath('ldconfig', this.host.env, 'linux', ['/sbin', '/usr/sbin']);
-    if (ldconfigBin) {
-      try {
-        const r = runSync(ldconfigBin, ['-p'], { timeoutMs: 2000, env: this.host.env });
-        if (r.status === 0 && r.stdout) ldconfigOutput = r.stdout;
-      } catch {
-        /* ldconfig unavailable */
-      }
-    }
-    const envDirs = (this.host.env.LD_LIBRARY_PATH ?? '').split(':').filter(Boolean);
-    const extraDirs = [...envDirs, '/usr/local/cuda/lib64', `/usr/local/cuda-${cudaMajor}/lib64`, '/usr/lib/x86_64-linux-gnu'];
-    const ok = hasLinuxCudaRuntimeLibs(cudaMajor, { ldconfigOutput, extraDirs });
-    this.cachedCudaLibs.set(cudaMajor, { ok, at: now });
-    return ok;
-  }
-
-  private cudaBuildForHost(): TtsSherpaBuild | undefined {
-    const hw = this.hardwareInfo();
-    if (this.host.platform !== 'linux' || this.host.arch !== 'x64' || hw.gpu !== 'cuda') return undefined;
-    const { major } = this.resolveCudaMajorWithLibs(hw.cudaMajor === 13 ? 13 : 12);
-    return TTS_SHERPA_CUDA_BUILDS[major];
-  }
-
-  private localCudaEngine(): TtsLocalEngineInfo {
-    const hw = this.hardwareInfo();
-    const build = this.cudaBuildForHost();
-    if (!build) return { installed: false, supported: false };
-    const { major, libsReady: hasLibs } = this.resolveCudaMajorWithLibs(hw.cudaMajor === 13 ? 13 : 12);
-    const base: TtsLocalEngineInfo = {
-      installed: false,
-      supported: hasLibs,
-      downloadSize: build.size,
-      ...(!hasLibs ? { problem: t().ttsCudaLibsMissing(major) } : {}),
+  private cudaWorkerInit(): CudaTtsWorkerInit {
+    return {
+      pythonBin: this.cudaPython,
+      cwd: this.cudaDir,
+      env: this.gpuOfflineEnv(this.cudaCacheDir),
+      model: CUDA_QWEN_MODEL_ID,
+      revision: CUDA_QWEN_MODEL_REVISION,
     };
-    for (const candidate of [build, TTS_SHERPA_CUDA_BUILDS[12], TTS_SHERPA_CUDA_BUILDS[13]]) {
-      const relayBin = join(this.cudaEngineDir, candidate.bin);
-      if (fileExists(relayBin)) {
-        return { ...base, installed: true, path: relayBin, source: 'relay', version: `${TTS_SHERPA_TAG}-cuda` };
-      }
-    }
-    return base;
+  }
+
+  private hasCudaHardware(): boolean {
+    const hw = this.hardwareInfo();
+    return (this.host.platform === 'linux' || this.host.platform === 'win32') && this.host.arch === 'x64' && hw.gpu === 'cuda';
   }
 
   private localWorkerInit(
@@ -730,61 +852,76 @@ export class TtsService {
   }
 
   private activeBackend(): TtsLocalBackendId {
-    const hw = this.hardwareInfo();
     const cpuEngine = this.localEngine();
-    const cudaEngine = this.localCudaEngine();
     const hasModel = this.hasModel(this.settings.tts.localModel);
-    const hasMlxPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+    const hasGpuPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+    const cudaInstalled = this.hasCudaInstalled();
     return ttsSelectLocalBackend({
       pref: this.settings.tts.localBackend,
       isAppleSilicon: this.host.platform === 'darwin' && this.host.arch === 'arm64',
-      hasLinuxCuda:
-        hw.gpu === 'cuda' && this.host.platform === 'linux' && this.host.arch === 'x64' && (cudaEngine.installed || cudaEngine.supported),
+      hasLinuxCuda: this.hasCudaHardware() && (cudaInstalled || hasGpuPython),
       mlxInstalled: this.hasMlxInstalled(),
-      cudaInstalled: cudaEngine.installed && hasModel,
+      cudaInstalled,
       cpuInstalled: cpuEngine.installed && hasModel,
-      hasMlxPython,
+      hasMlxPython: hasGpuPython,
     });
   }
 
   private isBackendReady(backend: TtsLocalBackendId, modelId: TtsLocalModelId): boolean {
     if (backend === 'mlx-metal') return this.hasMlxInstalled();
-    if (backend === 'sherpa-cuda') return this.localCudaEngine().installed && this.hasModel(modelId);
+    if (backend === 'qwen-cuda') return this.hasCudaInstalled();
     return this.localEngine().installed && this.hasModel(modelId);
   }
 
   private localBackendsStatus(): TtsLocalBackendInfo[] {
     const hw = this.hardwareInfo();
     const cpuEngine = this.localEngine();
-    const cudaEngine = this.localCudaEngine();
-    const hasMlxPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+    const hasGpuPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
     const out: TtsLocalBackendInfo[] = [];
     if (this.host.platform === 'darwin' && this.host.arch === 'arm64') {
+      const mlxInstalled = this.hasMlxInstalled();
+      const avail = hw.gpuMemoryAvailableBytes;
+      const fit: TtsMemoryFit = avail !== undefined ? evaluateMemoryFit(TTS_MLX_REQUIRED_MEMORY_BYTES, avail) : 'unknown';
       out.push({
         id: 'mlx-metal',
-        installed: this.hasMlxInstalled(),
-        supported: this.hasMlxInstalled() || hasMlxPython,
-        recommended: hw.recommendedBackend === 'mlx-metal',
+        installed: mlxInstalled,
+        supported: mlxInstalled || hasGpuPython,
+        recommended: hw.recommendedBackend === 'mlx-metal' && fit !== 'insufficient',
         downloadSize: TTS_MLX_ESTIMATED_BYTES,
-        ...(!hasMlxPython && !this.hasMlxInstalled() ? { problem: t().ttsMlxPythonRequired } : {}),
+        requiredMemoryBytes: TTS_MLX_REQUIRED_MEMORY_BYTES,
+        ...(avail !== undefined ? { availableMemoryBytes: avail } : {}),
+        fit,
+        ...(!hasGpuPython && !mlxInstalled ? { problem: t().ttsMlxPythonRequired } : {}),
       });
     }
-    if (this.host.platform === 'linux' && this.host.arch === 'x64' && hw.gpu === 'cuda') {
+    if (this.hasCudaHardware()) {
+      const cudaInstalled = this.hasCudaInstalled();
+      const avail = hw.gpuMemoryAvailableBytes;
+      const fit: TtsMemoryFit = avail !== undefined ? evaluateMemoryFit(TTS_CUDA_REQUIRED_MEMORY_BYTES, avail) : 'unknown';
       out.push({
-        id: 'sherpa-cuda',
-        installed: cudaEngine.installed,
-        supported: cudaEngine.installed || cudaEngine.supported,
-        recommended: hw.recommendedBackend === 'sherpa-cuda' && (cudaEngine.installed || cudaEngine.supported),
-        ...(cudaEngine.downloadSize ? { downloadSize: cudaEngine.downloadSize } : {}),
-        ...(cudaEngine.problem && !cudaEngine.installed ? { problem: cudaEngine.problem } : {}),
+        id: 'qwen-cuda',
+        installed: cudaInstalled,
+        supported: cudaInstalled || hasGpuPython,
+        recommended: hw.recommendedBackend === 'qwen-cuda' && (cudaInstalled || hasGpuPython) && fit !== 'insufficient',
+        downloadSize: TTS_CUDA_ESTIMATED_BYTES,
+        requiredMemoryBytes: TTS_CUDA_REQUIRED_MEMORY_BYTES,
+        ...(avail !== undefined ? { availableMemoryBytes: avail } : {}),
+        fit,
+        ...(!hasGpuPython && !cudaInstalled ? { problem: t().ttsCudaPythonRequired } : {}),
       });
     }
+    const cpuReq = TTS_LOCAL_MODEL_SPECS[this.settings.tts.localModel].requiredMemoryBytes;
+    const cpuAvail = hw.ramAvailableBytes;
+    const cpuFit: TtsMemoryFit = cpuAvail !== undefined ? evaluateMemoryFit(cpuReq, cpuAvail) : 'unknown';
     out.push({
       id: 'sherpa-cpu',
       installed: cpuEngine.installed,
       supported: cpuEngine.installed || cpuEngine.supported,
       recommended: hw.recommendedBackend === 'sherpa-cpu',
       ...(cpuEngine.downloadSize ? { downloadSize: cpuEngine.downloadSize } : {}),
+      requiredMemoryBytes: cpuReq,
+      ...(cpuAvail !== undefined ? { availableMemoryBytes: cpuAvail } : {}),
+      fit: cpuFit,
       ...(cpuEngine.problem ? { problem: cpuEngine.problem } : {}),
     });
     return out;
@@ -917,7 +1054,8 @@ export class TtsService {
   private localWarmupStatus(): TtsWarmupStatus {
     const model = this.settings.tts.localModel;
     const backend = this.activeBackend();
-    const targetMatch = (m?: TtsLocalModelId, b?: TtsLocalBackendId) => b === backend && (backend === 'mlx-metal' || m === model);
+    const isGpu = backend === 'mlx-metal' || backend === 'qwen-cuda';
+    const targetMatch = (m?: TtsLocalModelId, b?: TtsLocalBackendId) => b === backend && (isGpu || m === model);
     if (this.warmupState === 'warming' && targetMatch(this.warmModel, this.warmBackend)) {
       return { state: 'warming', model, backend };
     }
@@ -944,19 +1082,21 @@ export class TtsService {
     this.warmupError = undefined;
     this.worker.stop();
     this.mlxWorker.stop();
+    this.cudaWorker.stop();
   }
 
   /**
-   * Warms up the active local Kokoro backend in the background (resident MLX Metal GPU worker,
-   * CUDA/CPU C API worker, or CLI page-cache warmup).
+   * Warms up the active local backend in the background (resident MLX/CUDA Qwen3-TTS 0.6B GPU worker,
+   * or CPU sherpa-onnx C API worker / CLI page-cache warmup).
    */
   prepare(opts: { force?: boolean } = {}): TtsStatus {
     const s = this.settings.tts;
     const modelId = s.localModel;
     const backend = this.activeBackend();
+    const isGpu = backend === 'mlx-metal' || backend === 'qwen-cuda';
     const localReady = this.isBackendReady(backend, modelId);
-    const sameWarmTarget = this.warmBackend === backend && (backend === 'mlx-metal' || this.warmModel === modelId);
-    const sameWarmedTarget = this.warmedBackend === backend && (backend === 'mlx-metal' || this.warmedModel === modelId);
+    const sameWarmTarget = this.warmBackend === backend && (isGpu || this.warmModel === modelId);
+    const sameWarmedTarget = this.warmedBackend === backend && (isGpu || this.warmedModel === modelId);
     const alreadyWarming = Boolean(this.warming && sameWarmTarget);
     const warmFresh = Boolean(
       this.warmupState === 'ready' && sameWarmedTarget && this.warmedAt && Date.now() - this.warmedAt < WARM_AGAIN_MS,
@@ -971,8 +1111,8 @@ export class TtsService {
     });
     if (!shouldRun) return this.status();
 
-    const engine = backend === 'sherpa-cuda' ? this.localCudaEngine() : this.localEngine();
-    if (backend !== 'mlx-metal' && !engine.path) return this.status();
+    const engine = this.localEngine();
+    if (!isGpu && !engine.path) return this.status();
 
     this.warmAbort?.abort();
     const abort = new AbortController();
@@ -992,19 +1132,19 @@ export class TtsService {
       try {
         let ok: { ok: true } | { ok: false; detail: string };
         if (backend === 'mlx-metal') {
-          const mlxInit = this.mlxWorkerInit();
-          // Prime both Chinese ('z') and English ('a') Kokoro pipelines once so first real utterances hit ~0.05-0.07 RTF.
           await this.mlxWorker.speak(
-            mlxInit,
-            { text: '好', voice: 'zf_xiaobei', langCode: 'z', speed: 1, outFile },
-            { timeoutMs: WARMUP_TIMEOUT_MS, signal: abort.signal },
-          );
-          await this.mlxWorker.speak(
-            mlxInit,
-            { text: 'ok', voice: 'af_heart', langCode: 'a', speed: 1, outFile },
+            this.mlxWorkerInit(),
+            { text: '好', voice: 'Vivian', language: 'Chinese', outFile },
             { timeoutMs: WARMUP_TIMEOUT_MS, signal: abort.signal },
           );
           ok = fileExists(outFile) ? { ok: true } : { ok: false, detail: 'mlx warmup produced no audio' };
+        } else if (backend === 'qwen-cuda') {
+          await this.cudaWorker.speak(
+            this.cudaWorkerInit(),
+            { text: '好', voice: 'Vivian', language: 'Chinese', outFile },
+            { timeoutMs: WARMUP_TIMEOUT_MS, signal: abort.signal },
+          );
+          ok = fileExists(outFile) ? { ok: true } : { ok: false, detail: 'cuda warmup produced no audio' };
         } else {
           const dir = this.modelDir(modelId);
           ok = await this.synthesizeLocalToFile(
@@ -1018,7 +1158,7 @@ export class TtsService {
             'ok',
             WARMUP_TIMEOUT_MS,
             abort.signal,
-            backend === 'sherpa-cuda' ? 'cuda' : 'cpu',
+            'cpu',
           );
         }
         if (abort.signal.aborted || this.warmAbort !== abort) return;
@@ -1056,7 +1196,7 @@ export class TtsService {
     const cloud = this.cloudStatus();
     const hardware = this.hardwareInfo();
     const activeBackend = this.activeBackend();
-    const engine = activeBackend === 'sherpa-cuda' ? this.localCudaEngine() : this.localEngine();
+    const engine = this.localEngine();
     const localReady = this.isBackendReady(activeBackend, s.localModel);
     const ready = s.mode === 'browser' ? true : s.mode === 'cloud' ? cloud.ready : localReady;
     return {
@@ -1075,13 +1215,20 @@ export class TtsService {
         hardware,
         backends: this.localBackendsStatus(),
         engine,
-        models: TTS_LOCAL_MODELS.map((id) => ({
-          id,
-          size: TTS_LOCAL_MODEL_SPECS[id].size,
-          downloaded: this.hasModel(id),
-          recommended: id === 'kokoro-v1.1',
-          url: TTS_LOCAL_MODEL_SPECS[id].repoUrl,
-        })),
+        models: TTS_LOCAL_MODELS.map((id) => {
+          const spec = TTS_LOCAL_MODEL_SPECS[id];
+          const fit: TtsMemoryFit =
+            hardware.ramAvailableBytes !== undefined ? evaluateMemoryFit(spec.requiredMemoryBytes, hardware.ramAvailableBytes) : 'unknown';
+          return {
+            id,
+            size: spec.size,
+            downloaded: this.hasModel(id),
+            recommended: id === 'kokoro-v1.1',
+            url: spec.repoUrl,
+            requiredMemoryBytes: spec.requiredMemoryBytes,
+            fit,
+          };
+        }),
         model: s.localModel,
         bin: s.localBin,
         dir: this.host.dir,
@@ -1121,6 +1268,7 @@ export class TtsService {
       }
       this.worker.stop();
       this.mlxWorker.stop();
+      this.cudaWorker.stop();
     } else {
       const switchedToLocal = before.mode !== 'local';
       const changedLocalTarget =
@@ -1277,7 +1425,7 @@ export class TtsService {
     const rawCt = res.headers.get('content-type');
     const contentType = rawCt && /^audio\//i.test(rawCt) ? rawCt.split(';')[0]!.trim() : 'audio/mpeg';
     if (body.length === 0) throw new HttpError(503, t().ttsSpeakFailed('empty audio response'));
-    const entry: CacheEntry = { audio: body, contentType };
+    const entry: CacheEntry = { audio: body, contentType, synthesizedRate: rate };
     this.putCached(keyHash, entry);
     return { ...entry, cached: false };
   }
@@ -1413,15 +1561,17 @@ export class TtsService {
       throw new HttpError(503, t().ttsNotReady);
     }
     const effectiveLang = detectTextLang(text, lang);
-    const normalized = normalizeForKokoro(text, effectiveLang) || text;
+    const isGpu = backend === 'mlx-metal' || backend === 'qwen-cuda';
+    const normalized = isGpu ? text : normalizeForKokoro(text, effectiveLang) || text;
     const sid = assignKokoroSpeakerId(speakerKey, roster, effectiveLang, this.settings.tts.distinctVoices);
-    const mlxVoice = assignMlxKokoroVoice(speakerKey, roster, effectiveLang, this.settings.tts.distinctVoices);
+    const qwenVoice = assignQwenTtsVoice(speakerKey, roster, effectiveLang, this.settings.tts.distinctVoices);
+    const qwenLang: 'Chinese' | 'English' = effectiveLang === 'zh-TW' ? 'Chinese' : 'English';
     const keyHash = this.cacheKey([
       'local',
       backend,
-      backend === 'mlx-metal' ? MLX_KOKORO_MODEL_ID : modelId,
-      backend === 'mlx-metal' ? mlxVoice : String(sid),
-      rate.toFixed(2),
+      backend === 'mlx-metal' ? MLX_QWEN_MODEL_ID : backend === 'qwen-cuda' ? CUDA_QWEN_MODEL_ID : modelId,
+      isGpu ? qwenVoice : String(sid),
+      isGpu ? '1.00' : rate.toFixed(2),
       normalized,
     ]);
     const hit = this.getCached(keyHash);
@@ -1439,14 +1589,23 @@ export class TtsService {
       try {
         let res: { ok: true } | { ok: false; kind: 'cancelled' | 'timeout' | 'failed'; detail: string };
         let usedBackend: TtsLocalBackendId = backend;
-        if (backend === 'mlx-metal') {
+        let synthesizedRate = isGpu ? 1 : rate;
+        if (backend === 'mlx-metal' || backend === 'qwen-cuda') {
           try {
-            await this.mlxWorker.speak(
-              this.mlxWorkerInit(),
-              { text: normalized, voice: mlxVoice, langCode: effectiveLang === 'zh-TW' ? 'z' : 'a', speed: rate, outFile },
-              { timeoutMs, signal },
-            );
-            res = fileExists(outFile) ? { ok: true } : { ok: false, kind: 'failed', detail: 'mlx worker produced no wav output' };
+            if (backend === 'mlx-metal') {
+              await this.mlxWorker.speak(
+                this.mlxWorkerInit(),
+                { text: normalized, voice: qwenVoice, language: qwenLang, outFile },
+                { timeoutMs, signal },
+              );
+            } else {
+              await this.cudaWorker.speak(
+                this.cudaWorkerInit(),
+                { text: normalized, voice: qwenVoice, language: qwenLang, outFile },
+                { timeoutMs, signal },
+              );
+            }
+            res = fileExists(outFile) ? { ok: true } : { ok: false, kind: 'failed', detail: `${backend} worker produced no wav output` };
           } catch (err) {
             if (err instanceof LocalWorkerError && err.code === 'aborted') {
               res = { ok: false, kind: 'cancelled', detail: t().ttsCancelled };
@@ -1457,6 +1616,8 @@ export class TtsService {
               const cpuEngine = this.localEngine();
               if (cpuEngine.installed && cpuEngine.path && this.hasModel(modelId)) {
                 usedBackend = 'sherpa-cpu';
+                synthesizedRate = rate;
+                const cpuText = normalizeForKokoro(text, effectiveLang) || text;
                 res = await this.synthesizeLocalToFile(
                   cpuEngine,
                   cpuEngine.path,
@@ -1465,7 +1626,7 @@ export class TtsService {
                   sid,
                   rate,
                   outFile,
-                  normalized,
+                  cpuText,
                   timeoutMs,
                   signal,
                   'cpu',
@@ -1476,7 +1637,7 @@ export class TtsService {
             }
           }
         } else {
-          const engine = backend === 'sherpa-cuda' ? this.localCudaEngine() : this.localEngine();
+          const engine = this.localEngine();
           if (!engine.installed || !engine.path) throw new HttpError(503, t().ttsNotReady);
           res = await this.synthesizeLocalToFile(
             engine,
@@ -1489,27 +1650,8 @@ export class TtsService {
             normalized,
             timeoutMs,
             signal,
-            backend === 'sherpa-cuda' ? 'cuda' : 'cpu',
+            'cpu',
           );
-          if (!res.ok && res.kind === 'failed' && backend === 'sherpa-cuda') {
-            const cpuEngine = this.localEngine();
-            if (cpuEngine.installed && cpuEngine.path && this.hasModel(modelId)) {
-              usedBackend = 'sherpa-cpu';
-              res = await this.synthesizeLocalToFile(
-                cpuEngine,
-                cpuEngine.path,
-                modelId,
-                this.modelDir(modelId),
-                sid,
-                rate,
-                outFile,
-                normalized,
-                timeoutMs,
-                signal,
-                'cpu',
-              );
-            }
-          }
         }
 
         if (!res.ok) {
@@ -1526,7 +1668,7 @@ export class TtsService {
           this.warmupState = 'ready';
           this.warmupError = undefined;
         }
-        const entry: CacheEntry = { audio, contentType: 'audio/wav' };
+        const entry: CacheEntry = { audio, contentType: 'audio/wav', synthesizedRate };
         this.putCached(keyHash, entry);
         return { ...entry, cached: false };
       } finally {
@@ -1634,12 +1776,15 @@ export class TtsService {
   install(model: TtsLocalModelId, requestedBackend?: TtsLocalBackendId): TtsStatus {
     const backend = requestedBackend ?? this.activeBackend();
     const isMlx = backend === 'mlx-metal';
-    const isCuda = backend === 'sherpa-cuda';
-    const hasMlxPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
-    const engine = isCuda ? this.localCudaEngine() : this.localEngine();
+    const isCuda = backend === 'qwen-cuda';
+    const isGpu = isMlx || isCuda;
+    const hasGpuPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
+    const engine = this.localEngine();
     const supported = isMlx
-      ? this.host.platform === 'darwin' && this.host.arch === 'arm64' && (this.hasMlxInstalled() || hasMlxPython)
-      : engine.installed || engine.supported;
+      ? this.host.platform === 'darwin' && this.host.arch === 'arm64' && (this.hasMlxInstalled() || hasGpuPython)
+      : isCuda
+        ? this.hasCudaHardware() && (this.hasCudaInstalled() || hasGpuPython)
+        : engine.installed || engine.supported;
     const gate = ttsInstallGate({
       provided: this.host.provided,
       busy: this.job?.state === 'running',
@@ -1647,12 +1792,27 @@ export class TtsService {
     });
     if (gate === 'refuse-provided') throw new HttpError(409, t().ttsProvided);
     if (gate === 'refuse-busy') throw new HttpError(409, t().ttsBusy);
-    if (!isMlx && !engine.installed && engine.problem) throw new HttpError(400, engine.problem);
+    if (isMlx && !supported && this.host.platform === 'darwin' && this.host.arch === 'arm64') {
+      throw new HttpError(400, t().ttsMlxPythonRequired);
+    }
+    if (isCuda && !supported && this.hasCudaHardware()) {
+      throw new HttpError(400, t().ttsCudaPythonRequired);
+    }
+    if (!isGpu && !engine.installed && engine.problem) throw new HttpError(400, engine.problem);
     if (gate === 'refuse-unsupported') {
       throw new HttpError(400, t().ttsUnsupportedPlatform(`${this.host.platform}-${this.host.arch}`));
     }
+    // Preflight GPU memory check (matching Ollama): refuse installing GPU Qwen3-TTS when available VRAM/unified memory is insufficient.
+    if (isGpu) {
+      const hw = this.hardwareInfo();
+      const reqMem = isMlx ? TTS_MLX_REQUIRED_MEMORY_BYTES : TTS_CUDA_REQUIRED_MEMORY_BYTES;
+      const availMem = hw.gpuMemoryAvailableBytes;
+      if (availMem !== undefined && evaluateMemoryFit(reqMem, availMem) === 'insufficient') {
+        throw new HttpError(400, t().ttsInsufficientMemory(formatSize(reqMem), formatSize(availMem)));
+      }
+    }
 
-    const build = isMlx ? undefined : isCuda ? this.cudaBuildForHost() : TTS_SHERPA_BUILDS[`${this.host.platform}-${this.host.arch}`];
+    const build = isGpu ? undefined : TTS_SHERPA_BUILDS[`${this.host.platform}-${this.host.arch}`];
     const spec = TTS_LOCAL_MODEL_SPECS[model];
     const steps: TtsJobStep[] = [];
     let need = 0;
@@ -1663,6 +1823,13 @@ export class TtsService {
       }
       steps.push('model', 'check');
       need += TTS_MLX_WEIGHTS_BYTES;
+    } else if (isCuda) {
+      if (!fileExists(this.cudaPython) || !fileExists(this.cudaVenvReadyFile)) {
+        steps.push('engine');
+        need += TTS_CUDA_VENV_BYTES;
+      }
+      steps.push('model', 'check');
+      need += TTS_CUDA_WEIGHTS_BYTES;
     } else {
       if (!engine.installed) {
         if (!build) throw new HttpError(400, t().ttsUnsupportedPlatform(`${this.host.platform}-${this.host.arch}`));
@@ -1696,7 +1863,7 @@ export class TtsService {
   deleteModel(id: TtsLocalModelId): TtsStatus {
     if (this.host.provided) throw new HttpError(409, t().ttsProvided);
     if (this.job?.state === 'running' && this.job.model === id) throw new HttpError(409, t().ttsModelBusy);
-    if ((this.warmModel === id && this.warmBackend !== 'mlx-metal') || (this.warmedModel === id && this.warmedBackend !== 'mlx-metal')) {
+    if ((this.warmModel === id && this.warmBackend === 'sherpa-cpu') || (this.warmedModel === id && this.warmedBackend === 'sherpa-cpu')) {
       this.resetWarmup();
     }
     if (this.settings.tts.localModel === id) this.worker.stop();
@@ -1721,6 +1888,7 @@ export class TtsService {
     this.warmAbort?.abort();
     this.worker.stop();
     this.mlxWorker.stop();
+    this.cudaWorker.stop();
   }
 
   private async runInstallJob(job: TtsInstallJob, build: TtsSherpaBuild | undefined): Promise<void> {
@@ -1732,15 +1900,19 @@ export class TtsService {
           if (step === 'engine') await this.installMlxEngine(job);
           else if (step === 'model') await this.installMlxModel(job);
           else await this.checkMlxInstalled(job);
+        } else if (job.backend === 'qwen-cuda') {
+          if (step === 'engine') await this.installCudaEngine(job);
+          else if (step === 'model') await this.installCudaModel(job);
+          else await this.checkCudaInstalled(job);
         } else {
-          if (step === 'engine') await this.installEngine(job, build!, job.backend === 'sherpa-cuda' ? this.cudaEngineDir : this.engineDir);
+          if (step === 'engine') await this.installEngine(job, build!, this.engineDir);
           else if (step === 'model') await this.installModel(job);
           else await this.checkInstalled(job);
         }
       }
       this.brokenWorkers.clear();
       const patch: Partial<TtsSettingsUpdate> = {};
-      if (job.backend !== 'mlx-metal' && this.settings.tts.localModel !== job.model) patch.localModel = job.model;
+      if (job.backend === 'sherpa-cpu' && this.settings.tts.localModel !== job.model) patch.localModel = job.model;
       // Preserve 'auto' (which already selects an installed GPU backend via ttsSelectLocalBackend).
       if (this.settings.tts.localBackend !== 'auto' && this.settings.tts.localBackend !== job.backend) {
         patch.localBackend = job.backend;
@@ -1751,6 +1923,49 @@ export class TtsService {
     } catch (err) {
       if (job.abort.signal.aborted) job.finish('cancelled', () => t().ttsCancelled);
       else job.finish('failed', err instanceof TtsError ? err.render : () => (err as Error).message);
+    }
+  }
+
+  private async createPythonVenv(
+    job: TtsInstallJob,
+    venvDir: string,
+    uvBin: string | undefined,
+    pythonBin: string | undefined,
+  ): Promise<void> {
+    const env = this.gpuInstallEnv();
+    if (uvBin) {
+      job.append(`$ uv venv ${venvDir}\n`);
+      const v = await this.host.run({
+        bin: uvBin,
+        args: ['venv', '--python', '3.12', venvDir],
+        env,
+        signal: job.abort.signal,
+        timeoutMs: 2 * 60 * 1000,
+      });
+      if (v.aborted) throw new Error('aborted');
+      if (v.code !== 0) {
+        // Retry with default Python if 3.12 isn't available locally.
+        const v2 = await this.host.run({
+          bin: uvBin,
+          args: ['venv', venvDir],
+          env,
+          signal: job.abort.signal,
+          timeoutMs: 2 * 60 * 1000,
+        });
+        if (v2.aborted) throw new Error('aborted');
+        if (v2.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(v2.stderr || v2.stdout, 400) || `uv venv exit ${v2.code}`));
+      }
+    } else {
+      job.append(`$ ${pythonBin} -m venv ${venvDir}\n`);
+      const v = await this.host.run({
+        bin: pythonBin!,
+        args: ['-m', 'venv', venvDir],
+        env,
+        signal: job.abort.signal,
+        timeoutMs: 2 * 60 * 1000,
+      });
+      if (v.aborted) throw new Error('aborted');
+      if (v.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(v.stderr || v.stdout, 400) || `venv exit ${v.code}`));
     }
   }
 
@@ -1765,75 +1980,35 @@ export class TtsService {
     rmSync(venvDir, { recursive: true, force: true });
     rmSync(this.mlxVenvReadyFile, { force: true });
     rmSync(this.mlxReadyFile, { force: true });
+    const env = this.gpuInstallEnv();
     try {
+      await this.createPythonVenv(job, venvDir, uvBin, pythonBin);
       if (uvBin) {
-        job.append(`$ uv venv ${venvDir}\n`);
-        const v = await this.host.run({
-          bin: uvBin,
-          args: ['venv', '--python', '3.12', venvDir],
-          env: this.host.env,
-          signal: job.abort.signal,
-          timeoutMs: 2 * 60 * 1000,
-        });
-        if (v.aborted) throw new Error('aborted');
-        if (v.code !== 0) {
-          // Retry with default Python if 3.12 isn't available locally.
-          const v2 = await this.host.run({
-            bin: uvBin,
-            args: ['venv', venvDir],
-            env: this.host.env,
-            signal: job.abort.signal,
-            timeoutMs: 2 * 60 * 1000,
-          });
-          if (v2.aborted) throw new Error('aborted');
-          if (v2.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(v2.stderr || v2.stdout, 400) || `uv venv exit ${v2.code}`));
-        }
         job.append(`$ uv pip install ${MLX_AUDIO_PACKAGES.join(' ')}\n`);
         const ins = await this.host.run({
           bin: uvBin,
           args: ['pip', 'install', '--python', this.mlxPython, ...MLX_AUDIO_PACKAGES],
-          env: this.host.env,
+          env,
           signal: job.abort.signal,
           timeoutMs: 10 * 60 * 1000,
         });
         if (ins.aborted) throw new Error('aborted');
         if (ins.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(ins.stderr || ins.stdout, 400) || `uv pip exit ${ins.code}`));
       } else {
-        job.append(`$ ${pythonBin} -m venv ${venvDir}\n`);
-        const v = await this.host.run({
-          bin: pythonBin!,
-          args: ['-m', 'venv', venvDir],
-          env: this.host.env,
-          signal: job.abort.signal,
-          timeoutMs: 2 * 60 * 1000,
-        });
-        if (v.aborted) throw new Error('aborted');
-        if (v.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(v.stderr || v.stdout, 400) || `venv exit ${v.code}`));
         job.append(`$ pip install ${MLX_AUDIO_PACKAGES.join(' ')}\n`);
         const ins = await this.host.run({
           bin: this.mlxPython,
           args: ['-m', 'pip', 'install', '--upgrade', ...MLX_AUDIO_PACKAGES],
-          env: this.host.env,
+          env,
           signal: job.abort.signal,
           timeoutMs: 10 * 60 * 1000,
         });
         if (ins.aborted) throw new Error('aborted');
         if (ins.code !== 0) throw new TtsError(() => t().ttsEngineBroken(tail(ins.stderr || ins.stdout, 400) || `pip exit ${ins.code}`));
       }
-      // Pre-install spaCy English model so English utterances never download packages at synthesis time.
-      job.append('$ python -m spacy download en_core_web_sm\n');
-      const sp = await this.host.run({
-        bin: this.mlxPython,
-        args: ['-m', 'spacy', 'download', 'en_core_web_sm'],
-        env: this.host.env,
-        signal: job.abort.signal,
-        timeoutMs: 5 * 60 * 1000,
-      });
-      if (sp.aborted) throw new Error('aborted');
-      if (sp.code !== 0) job.append(`(optional en_core_web_sm skipped: ${tail(sp.stderr || sp.stdout, 160)})\n`);
       writeFileSync(this.mlxVenvReadyFile, `${MLX_AUDIO_PACKAGES.join('\n')}\n`);
     } catch (err) {
-      // Remove any half-built venv so retries re-run the engine step cleanly and no 600 MB orphan remains.
+      // Remove any half-built venv so retries re-run the engine step cleanly and no orphan remains.
       rmSync(venvDir, { recursive: true, force: true });
       rmSync(this.mlxVenvReadyFile, { force: true });
       throw err;
@@ -1842,18 +2017,18 @@ export class TtsService {
 
   private async installMlxModel(job: TtsInstallJob): Promise<void> {
     mkdirSync(this.mlxCacheDir, { recursive: true });
-    job.append(`$ prefetch ${MLX_KOKORO_MODEL_ID}@${MLX_KOKORO_MODEL_REVISION}\n`);
+    job.append(`$ prefetch ${MLX_QWEN_MODEL_ID}@${MLX_QWEN_MODEL_REVISION}\n`);
     const r = await this.host.run({
       bin: this.mlxPython,
-      args: ['-u', '-X', 'utf8', '-c', MLX_PREFETCH_SCRIPT, MLX_KOKORO_MODEL_ID, MLX_KOKORO_MODEL_REVISION],
-      env: { ...this.host.env, HF_HOME: this.mlxCacheDir, HF_HUB_DISABLE_TELEMETRY: '1', TOKENIZERS_PARALLELISM: 'false' },
+      args: ['-u', '-X', 'utf8', '-c', HF_PREFETCH_SCRIPT, MLX_QWEN_MODEL_ID, MLX_QWEN_MODEL_REVISION],
+      env: this.gpuInstallEnv(this.mlxCacheDir),
       cwd: this.mlxDir,
       signal: job.abort.signal,
-      timeoutMs: 10 * 60 * 1000,
+      timeoutMs: 20 * 60 * 1000,
     });
     if (r.aborted) throw new Error('aborted');
     if (r.code !== 0) {
-      throw new TtsError(() => t().ttsDownloadFailed(MLX_KOKORO_MODEL_ID, tail(r.stderr || r.stdout, 400) || `exit ${r.code}`));
+      throw new TtsError(() => t().ttsDownloadFailed(MLX_QWEN_MODEL_ID, tail(r.stderr || r.stdout, 400) || `exit ${r.code}`));
     }
   }
 
@@ -1861,17 +2036,11 @@ export class TtsService {
     const extractOk = fileExists(this.mlxPython) && fileExists(this.mlxVenvReadyFile);
     const probe = await this.host.run({
       bin: this.mlxPython,
-      args: ['-u', '-X', 'utf8', '-c', MLX_OFFLINE_PROBE_SCRIPT, MLX_KOKORO_MODEL_ID, MLX_KOKORO_MODEL_REVISION],
-      env: {
-        ...this.host.env,
-        HF_HOME: this.mlxCacheDir,
-        HF_HUB_OFFLINE: '1',
-        HF_HUB_DISABLE_TELEMETRY: '1',
-        TOKENIZERS_PARALLELISM: 'false',
-      },
+      args: ['-u', '-X', 'utf8', '-c', MLX_OFFLINE_PROBE_SCRIPT, MLX_QWEN_MODEL_ID, MLX_QWEN_MODEL_REVISION],
+      env: this.gpuOfflineEnv(this.mlxCacheDir),
       cwd: this.mlxDir,
       signal: job.abort.signal,
-      timeoutMs: 60_000,
+      timeoutMs: 90_000,
     });
     const probeOk = !probe.aborted && probe.code === 0;
     const mayPublish = ttsInstallMayPublish({
@@ -1885,7 +2054,125 @@ export class TtsService {
       rmSync(this.mlxReadyFile, { force: true });
       throw new TtsError(() => t().ttsEngineBroken(tail(probe.stderr || probe.stdout, 400) || `exit ${probe.code}`));
     }
-    writeFileSync(this.mlxReadyFile, `${MLX_KOKORO_MODEL_ID}@${MLX_KOKORO_MODEL_REVISION}\n`);
+    writeFileSync(this.mlxReadyFile, `${MLX_READY_MARKER}\n`);
+  }
+
+  private async installCudaEngine(job: TtsInstallJob): Promise<void> {
+    mkdirSync(this.cudaDir, { recursive: true });
+    const venvDir = join(this.cudaDir, 'venv');
+    const uvBin = this.resolveUvBin();
+    const pythonBin = this.resolvePythonBin();
+    if (!uvBin && !pythonBin) {
+      throw new TtsError(() => t().ttsEngineBroken(t().ttsCudaPythonRequired));
+    }
+    const hw = this.hardwareInfo();
+    const wheelTag = hw.cudaWheelTag ?? (hw.cudaMajor === 13 ? 'cu128' : 'cu126');
+    const torchIndex = `https://download.pytorch.org/whl/${wheelTag}`;
+    rmSync(venvDir, { recursive: true, force: true });
+    rmSync(this.cudaVenvReadyFile, { force: true });
+    rmSync(this.cudaReadyFile, { force: true });
+    const env = this.gpuInstallEnv();
+    try {
+      await this.createPythonVenv(job, venvDir, uvBin, pythonBin);
+      if (uvBin) {
+        job.append(`$ uv pip install --index-url ${torchIndex} ${CUDA_TORCH_PACKAGES.join(' ')}\n`);
+        const tIns = await this.host.run({
+          bin: uvBin,
+          args: ['pip', 'install', '--python', this.cudaPython, '--index-url', torchIndex, ...CUDA_TORCH_PACKAGES],
+          env,
+          signal: job.abort.signal,
+          timeoutMs: 20 * 60 * 1000,
+        });
+        if (tIns.aborted) throw new Error('aborted');
+        if (tIns.code !== 0) {
+          throw new TtsError(() => t().ttsEngineBroken(tail(tIns.stderr || tIns.stdout, 400) || `uv pip torch exit ${tIns.code}`));
+        }
+        job.append(`$ uv pip install ${CUDA_QWEN_PACKAGES.join(' ')}\n`);
+        const qIns = await this.host.run({
+          bin: uvBin,
+          args: ['pip', 'install', '--python', this.cudaPython, ...CUDA_QWEN_PACKAGES],
+          env,
+          signal: job.abort.signal,
+          timeoutMs: 10 * 60 * 1000,
+        });
+        if (qIns.aborted) throw new Error('aborted');
+        if (qIns.code !== 0) {
+          throw new TtsError(() => t().ttsEngineBroken(tail(qIns.stderr || qIns.stdout, 400) || `uv pip qwen-tts exit ${qIns.code}`));
+        }
+      } else {
+        job.append(`$ pip install --index-url ${torchIndex} ${CUDA_TORCH_PACKAGES.join(' ')}\n`);
+        const tIns = await this.host.run({
+          bin: this.cudaPython,
+          args: ['-m', 'pip', 'install', '--index-url', torchIndex, ...CUDA_TORCH_PACKAGES],
+          env,
+          signal: job.abort.signal,
+          timeoutMs: 20 * 60 * 1000,
+        });
+        if (tIns.aborted) throw new Error('aborted');
+        if (tIns.code !== 0) {
+          throw new TtsError(() => t().ttsEngineBroken(tail(tIns.stderr || tIns.stdout, 400) || `pip torch exit ${tIns.code}`));
+        }
+        job.append(`$ pip install ${CUDA_QWEN_PACKAGES.join(' ')}\n`);
+        const qIns = await this.host.run({
+          bin: this.cudaPython,
+          args: ['-m', 'pip', 'install', ...CUDA_QWEN_PACKAGES],
+          env,
+          signal: job.abort.signal,
+          timeoutMs: 10 * 60 * 1000,
+        });
+        if (qIns.aborted) throw new Error('aborted');
+        if (qIns.code !== 0) {
+          throw new TtsError(() => t().ttsEngineBroken(tail(qIns.stderr || qIns.stdout, 400) || `pip qwen-tts exit ${qIns.code}`));
+        }
+      }
+      writeFileSync(this.cudaVenvReadyFile, `${wheelTag}\n${CUDA_QWEN_PACKAGES.join('\n')}\n`);
+    } catch (err) {
+      rmSync(venvDir, { recursive: true, force: true });
+      rmSync(this.cudaVenvReadyFile, { force: true });
+      throw err;
+    }
+  }
+
+  private async installCudaModel(job: TtsInstallJob): Promise<void> {
+    mkdirSync(this.cudaCacheDir, { recursive: true });
+    job.append(`$ prefetch ${CUDA_QWEN_MODEL_ID}@${CUDA_QWEN_MODEL_REVISION}\n`);
+    const r = await this.host.run({
+      bin: this.cudaPython,
+      args: ['-u', '-X', 'utf8', '-c', HF_PREFETCH_SCRIPT, CUDA_QWEN_MODEL_ID, CUDA_QWEN_MODEL_REVISION],
+      env: this.gpuInstallEnv(this.cudaCacheDir),
+      cwd: this.cudaDir,
+      signal: job.abort.signal,
+      timeoutMs: 25 * 60 * 1000,
+    });
+    if (r.aborted) throw new Error('aborted');
+    if (r.code !== 0) {
+      throw new TtsError(() => t().ttsDownloadFailed(CUDA_QWEN_MODEL_ID, tail(r.stderr || r.stdout, 400) || `exit ${r.code}`));
+    }
+  }
+
+  private async checkCudaInstalled(job: TtsInstallJob): Promise<void> {
+    const extractOk = fileExists(this.cudaPython) && fileExists(this.cudaVenvReadyFile);
+    const probe = await this.host.run({
+      bin: this.cudaPython,
+      args: ['-u', '-X', 'utf8', '-c', CUDA_OFFLINE_PROBE_SCRIPT, CUDA_QWEN_MODEL_ID, CUDA_QWEN_MODEL_REVISION],
+      env: this.gpuOfflineEnv(this.cudaCacheDir),
+      cwd: this.cudaDir,
+      signal: job.abort.signal,
+      timeoutMs: 120_000,
+    });
+    const probeOk = !probe.aborted && probe.code === 0;
+    const mayPublish = ttsInstallMayPublish({
+      downloadOk: extractOk,
+      sha256Ok: extractOk,
+      extractOk,
+      probeOk,
+      notCancelled: !job.abort.signal.aborted,
+    });
+    if (!mayPublish) {
+      rmSync(this.cudaReadyFile, { force: true });
+      throw new TtsError(() => t().ttsEngineBroken(tail(probe.stderr || probe.stdout, 400) || `exit ${probe.code}`));
+    }
+    writeFileSync(this.cudaReadyFile, `${CUDA_READY_MARKER}\n`);
   }
 
   private async installEngine(job: TtsInstallJob, build: TtsSherpaBuild, targetDir: string): Promise<void> {
@@ -1993,7 +2280,7 @@ export class TtsService {
   }
 
   private async checkInstalled(job: TtsInstallJob): Promise<void> {
-    const engine = job.backend === 'sherpa-cuda' ? this.localCudaEngine() : this.localEngine();
+    const engine = this.localEngine();
     if (!engine.installed || !engine.path) throw new TtsError(() => engine.problem ?? t().ttsNotReady);
     if (!this.hasModel(job.model)) throw new TtsError(() => t().ttsNotReady);
     job.append(`$ ${engine.path} --help\n`);

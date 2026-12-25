@@ -544,10 +544,11 @@ export function validTtsModel(value: unknown): TtsLocalModelId {
 }
 
 export function validTtsBackend(value: unknown): TtsLocalBackendId {
-  if (typeof value !== 'string' || value === 'auto' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(value)) {
+  const normalized = value === 'sherpa-cuda' ? 'qwen-cuda' : value;
+  if (typeof normalized !== 'string' || normalized === 'auto' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(normalized)) {
     bad(t().invalidField('backend'));
   }
-  return value as TtsLocalBackendId;
+  return normalized as TtsLocalBackendId;
 }
 
 /** A voice output (TTS) settings update. */
@@ -586,10 +587,11 @@ export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
   if (cloudVoice !== undefined) out.cloudVoice = cloudVoice.trim();
   if (u.localModel !== undefined) out.localModel = validTtsModel(u.localModel);
   if (u.localBackend !== undefined) {
-    if (typeof u.localBackend !== 'string' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(u.localBackend)) {
+    const normalized = u.localBackend === 'sherpa-cuda' ? 'qwen-cuda' : u.localBackend;
+    if (typeof normalized !== 'string' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(normalized)) {
       bad(t().invalidField('localBackend'));
     }
-    out.localBackend = u.localBackend as TtsLocalBackendPref;
+    out.localBackend = normalized as TtsLocalBackendPref;
   }
   const localBin = optionalString(u.localBin, 'localBin', 4096);
   if (localBin !== undefined) out.localBin = localBin.trim();

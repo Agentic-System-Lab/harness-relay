@@ -676,9 +676,12 @@ export class SettingsStore {
           localModel: (TTS_LOCAL_MODELS as readonly string[]).includes(tv.localModel as string)
             ? (tv.localModel as TtsLocalModelId)
             : TTS_LOCAL_MODELS[0],
-          localBackend: (TTS_LOCAL_BACKENDS as readonly string[]).includes(tv.localBackend as string)
-            ? (tv.localBackend as TtsLocalBackendPref)
-            : 'auto',
+          localBackend:
+            (tv.localBackend as string) === 'sherpa-cuda'
+              ? 'qwen-cuda'
+              : (TTS_LOCAL_BACKENDS as readonly string[]).includes(tv.localBackend as string)
+                ? (tv.localBackend as TtsLocalBackendPref)
+                : 'auto',
           localBin: typeof tv.localBin === 'string' ? tv.localBin : '',
           briefingModel: typeof tv.briefingModel === 'string' ? tv.briefingModel.trim() : '',
         };

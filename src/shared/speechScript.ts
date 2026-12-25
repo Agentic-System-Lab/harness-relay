@@ -158,13 +158,13 @@ export function ttsSelectLocalBackend(o: {
   if (o.pref === 'mlx-metal') {
     return o.isAppleSilicon && (o.mlxInstalled || o.hasMlxPython) ? 'mlx-metal' : 'sherpa-cpu';
   }
-  if (o.pref === 'sherpa-cuda') {
-    return o.hasLinuxCuda ? 'sherpa-cuda' : 'sherpa-cpu';
+  if (o.pref === 'qwen-cuda') {
+    return o.hasLinuxCuda ? 'qwen-cuda' : 'sherpa-cpu';
   }
   if (o.isAppleSilicon && o.mlxInstalled) return 'mlx-metal';
-  if (o.hasLinuxCuda && o.cudaInstalled) return 'sherpa-cuda';
+  if (o.hasLinuxCuda && o.cudaInstalled) return 'qwen-cuda';
   if (o.cpuInstalled) return 'sherpa-cpu';
-  if (o.hasLinuxCuda) return 'sherpa-cuda';
+  if (o.hasLinuxCuda) return 'qwen-cuda';
   if (o.isAppleSilicon && o.hasMlxPython) return 'mlx-metal';
   return 'sherpa-cpu';
 }
@@ -992,24 +992,15 @@ export const KOKORO_ZH_SPEAKER_IDS = [45, 50, 56, 61, 48, 53, 64, 70] as const;
 /** Distinct English Kokoro v1.1 speaker IDs (`0=af_maple`, `1=af_sol`, `2=bf_vale`). */
 export const KOKORO_EN_SPEAKER_IDS = [0, 1, 2] as const;
 
-/** Official Mandarin voices bundled in `mlx-community/Kokoro-82M-bf16` (`.safetensors`). */
-export const MLX_KOKORO_ZH_VOICES = [
-  'zf_xiaobei',
-  'zf_xiaoni',
-  'zf_xiaoxiao',
-  'zf_xiaoyi',
-  'zm_yunjian',
-  'zm_yunxi',
-  'zm_yunxia',
-  'zm_yunyang',
-] as const;
+/** Built-in Chinese-primary CustomVoice speakers in `Qwen3-TTS-12Hz-0.6B-CustomVoice` (all support zh+en). */
+export const QWEN3_TTS_ZH_VOICES = ['Vivian', 'Serena', 'Uncle_Fu', 'Dylan', 'Eric'] as const;
 
-/** Official English voices bundled in `mlx-community/Kokoro-82M-bf16` (`.safetensors`). */
-export const MLX_KOKORO_EN_VOICES = ['af_heart', 'af_bella', 'af_nova', 'am_adam', 'am_michael', 'bf_emma'] as const;
+/** Built-in English-primary CustomVoice speakers in `Qwen3-TTS-12Hz-0.6B-CustomVoice` (all support zh+en). */
+export const QWEN3_TTS_EN_VOICES = ['Ryan', 'Aiden', 'Vivian', 'Serena', 'Uncle_Fu'] as const;
 
-/** Deterministically maps a speaker to an MLX Kokoro voice name matching the detected language. */
-export function assignMlxKokoroVoice(speakerKey: string, roster: readonly string[], lang: Lang, distinct: boolean): string {
-  const pool = lang === 'zh-TW' ? MLX_KOKORO_ZH_VOICES : MLX_KOKORO_EN_VOICES;
+/** Deterministically maps a speaker to a Qwen3-TTS 0.6B CustomVoice speaker name matching the detected language. */
+export function assignQwenTtsVoice(speakerKey: string, roster: readonly string[], lang: Lang, distinct: boolean): string {
+  const pool = lang === 'zh-TW' ? QWEN3_TTS_ZH_VOICES : QWEN3_TTS_EN_VOICES;
   return assignSpeakerVoice(speakerKey, roster, pool, distinct, pool[0]);
 }
 

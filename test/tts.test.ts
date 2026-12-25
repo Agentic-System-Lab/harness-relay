@@ -14,7 +14,18 @@ import type { SpawnOptions, SpawnResult } from '../src/server/process';
 import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
-import { hasLinuxCudaRuntimeLibs, TTS_LOCAL_MODEL_SPECS, TTS_SHERPA_BUILDS, TTS_SHERPA_CUDA_BUILDS, TtsService } from '../src/server/tts';
+import {
+  parseNvidiaPrimaryGpuMemory,
+  parseNvidiaSmiCudaVersion,
+  resolveCudaWheelTag,
+  TTS_CUDA_ESTIMATED_BYTES,
+  TTS_CUDA_REQUIRED_MEMORY_BYTES,
+  TTS_LOCAL_MODEL_SPECS,
+  TTS_MLX_REQUIRED_MEMORY_BYTES,
+  TTS_SHERPA_BUILDS,
+  TtsService,
+} from '../src/server/tts';
+import { CUDA_QWEN_MODEL_ID, CUDA_QWEN_MODEL_REVISION, MLX_QWEN_MODEL_ID, MLX_QWEN_MODEL_REVISION } from '../src/server/ttsWorker';
 import type { ChatMessage } from '../src/shared/types';
 
 function makeTempDir(prefix: string): string {
@@ -818,11 +829,12 @@ describe('TtsService & /api/tts routes', () => {
     await expect(ttsAbort.briefing('c1', msgs, 'en', ac.signal)).rejects.toThrow(/aborted/i);
   });
 
-  it('differentiates local inference backends by platform and GPU (Apple Silicon MLX Metal, Linux NVIDIA CUDA, and CPU fallback)', async () => {
+  it('differentiates local inference backends by platform and GPU (Apple Silicon MLX Qwen3-TTS 0.6B, NVIDIA CUDA Qwen3-TTS 0.6B, and CPU Kokoro fallback)', async () => {
     const mlxRoot = join(root, 'tts-mlx');
     const mlxPython = join(mlxRoot, 'mlx', 'venv', 'bin', 'python');
     const mlxSpawns: string[] = [];
-    const mlxSpeakReqs: Array<{ langCode: string; voice: string; speed: number }> = [];
+    const mlxSpeakReqs: Array<{ language: string; voice: string }> = [];
+    let mlxInitModel: unknown;
     let mlxQuits = 0;
     let failMlxSpeak = false;
 
@@ -832,6 +844,7 @@ describe('TtsService & /api/tts routes', () => {
       arch: 'arm64',
       uvBin: '/usr/local/bin/uv',
       pythonBin: '/usr/bin/python3',
+      probeMemory: () => ({ totalRamBytes: 32 * 1024 ** 3, availableRamBytes: 24 * 1024 ** 3, unifiedMemory: true }),
       run: async (opts): Promise<SpawnResult> => {
         mlxSpawns.push(opts.bin);
         if (opts.bin === '/usr/local/bin/uv' && opts.args[0] === 'venv') {
@@ -872,15 +885,15 @@ describe('TtsService & /api/tts routes', () => {
                   mlxQuits++;
                   finish(0);
                 } else if (req.op === 'init') {
+                  mlxInitModel = req.model;
                   opts.onLine?.(JSON.stringify({ ok: true, ready: true, sampleRate: 24000 }));
                 } else if (req.op === 'speak') {
                   if (failMlxSpeak) {
                     opts.onLine?.(JSON.stringify({ ok: false, id: req.id, error: 'metal oom' }));
                   } else {
                     mlxSpeakReqs.push({
-                      langCode: String(req.langCode),
+                      language: String(req.language),
                       voice: String(req.voice),
-                      speed: Number(req.speed),
                     });
                     if (req.out) writeFileSync(String(req.out), Buffer.from('RIFF....WAVEfmt '));
                     opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 2400, sampleRate: 24000 }));
@@ -916,12 +929,20 @@ describe('TtsService & /api/tts routes', () => {
     await vi.waitFor(() => expect(mlxTts.status().local.job?.state).toBe('success'));
     await vi.waitFor(() => expect(mlxTts.status().local.warmup.state).toBe('ready'));
     expect(mlxTts.status().local.activeBackend).toBe('mlx-metal');
-    expect(mlxSpeakReqs.map((r) => r.langCode)).toEqual(['z', 'a']);
+    expect(mlxInitModel).toBe(MLX_QWEN_MODEL_ID);
+    expect(mlxSpeakReqs.map((r) => r.language)).toEqual(['Chinese']);
 
     const zhOut = await mlxTts.speak({ text: '測試蘋果晶片加速。', speakerKey: 'a1', roster: ['a1', 'a2'], rate: 1.25, lang: 'zh-TW' });
     expect(zhOut.audio.toString('ascii', 0, 4)).toBe('RIFF');
-    expect(mlxSpeakReqs.at(-1)?.langCode).toBe('z');
-    expect(mlxSpeakReqs.at(-1)?.voice).toMatch(/^z[fm]_/);
+    // Qwen3-TTS synthesizes at 1.0x so the browser applies exact playbackRate (1.25x) and caches across rates.
+    expect(zhOut.synthesizedRate).toBe(1);
+    expect(mlxSpeakReqs.at(-1)?.language).toBe('Chinese');
+    expect(['Vivian', 'Serena', 'Uncle_Fu', 'Dylan', 'Eric']).toContain(mlxSpeakReqs.at(-1)?.voice);
+
+    // Changing rate reuses the cached Qwen3-TTS audio instead of re-synthesizing.
+    const zhFastHit = await mlxTts.speak({ text: '測試蘋果晶片加速。', speakerKey: 'a1', roster: ['a1', 'a2'], rate: 1.5, lang: 'zh-TW' });
+    expect(zhFastHit.cached).toBe(true);
+    expect(zhFastHit.synthesizedRate).toBe(1);
 
     const cpuBuild = TTS_SHERPA_BUILDS['darwin-arm64']!;
     const cpuBin = join(mlxRoot, 'engine', 'v2.0.3', cpuBuild.bin);
@@ -934,8 +955,9 @@ describe('TtsService & /api/tts routes', () => {
     writeFileSync(join(modelDir, 'tokens.txt'), 'tokens');
 
     failMlxSpeak = true;
-    const fallbackOut = await mlxTts.speak({ text: '失敗時自動退回中央處理器。', speakerKey: 'a1', lang: 'zh-TW' });
+    const fallbackOut = await mlxTts.speak({ text: '失敗時自動退回中央處理器。', speakerKey: 'a1', rate: 1.25, lang: 'zh-TW' });
     expect(fallbackOut.audio.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(fallbackOut.synthesizedRate).toBe(1.25);
     expect(mlxSpawns).toContain(cpuBin);
 
     mlxTts.update({ localBackend: 'sherpa-cpu' });
@@ -943,86 +965,125 @@ describe('TtsService & /api/tts routes', () => {
     expect(mlxQuits).toBeGreaterThanOrEqual(1);
     mlxTts.shutdown();
 
-    // Linux x64 + NVIDIA CUDA GPU: selects sherpa-cuda and passes provider='cuda'
+    // Linux/Windows x64 + NVIDIA CUDA GPU: installs isolated PyTorch CUDA + qwen-tts venv and runs Qwen3-TTS 0.6B offline.
     const cudaRoot = join(root, 'tts-cuda');
-    const cudaBuild = TTS_SHERPA_CUDA_BUILDS[12];
-    const cudaBin = join(cudaRoot, 'engine', 'v2.0.3-cuda', cudaBuild.bin);
-    const cudaLib = join(cudaRoot, 'engine', 'v2.0.3-cuda', cudaBuild.libDir, 'libsherpa-onnx-c-api.so');
-    const cudaModelDir = join(cudaRoot, 'models', TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'].dirName);
-    mkdirSync(join(cudaBin, '..'), { recursive: true });
-    mkdirSync(join(cudaLib, '..'), { recursive: true });
-    mkdirSync(cudaModelDir, { recursive: true });
-    writeFileSync(cudaBin, '#!/bin/sh\n', { mode: 0o755 });
-    writeFileSync(cudaLib, 'elf');
-    writeFileSync(join(cudaModelDir, 'model.onnx'), 'onnx');
-    writeFileSync(join(cudaModelDir, 'voices.bin'), 'voices');
-    writeFileSync(join(cudaModelDir, 'tokens.txt'), 'tokens');
+    const cudaPython = join(cudaRoot, 'cuda', 'venv', 'bin', 'python');
+    let cudaInitModel: unknown;
+    let cudaInitRev: unknown;
+    let cudaTorchIndexArg: string | undefined;
+    const cudaWorkerEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+    const cudaSpeakReqs: Array<{ language: string; voice: string }> = [];
 
-    let capturedProvider: unknown;
     const cudaTts = new TtsService(settings, {
       dir: cudaRoot,
       platform: 'linux',
       arch: 'x64',
+      uvBin: '/usr/local/bin/uv',
       pythonBin: '/usr/bin/python3',
       hardware: {
         platform: 'linux-x64',
         gpu: 'cuda',
         gpuLabel: 'NVIDIA CUDA (12.x)',
         cudaMajor: 12,
-        recommendedBackend: 'sherpa-cuda',
+        cudaWheelTag: 'cu128',
+        recommendedBackend: 'qwen-cuda',
       },
+      probeMemory: () => ({
+        totalRamBytes: 32 * 1024 ** 3,
+        availableRamBytes: 24 * 1024 ** 3,
+        unifiedMemory: false,
+        gpuVramTotalBytes: 16 * 1024 ** 3,
+        gpuVramFreeBytes: 12 * 1024 ** 3,
+      }),
       run: async (opts): Promise<SpawnResult> => {
-        const stdin = new PassThrough();
-        const fakeChild = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
-        return await new Promise<SpawnResult>((resolve) => {
-          let done = false;
-          const finish = (code: number | null, aborted = false) => {
-            if (done) return;
-            done = true;
-            resolve({
-              code,
-              signal: aborted ? 'SIGTERM' : null,
-              stdout: '',
-              stdoutBytes: Buffer.alloc(0),
-              stdoutTruncated: false,
-              stdoutSize: 0,
-              stderr: '',
-              timedOut: false,
-              aborted,
-            });
-          };
-          opts.signal?.addEventListener('abort', () => finish(null, true), { once: true });
-          opts.onSpawn?.(fakeChild);
-          let buf = '';
-          stdin.on('data', (chunk: Buffer) => {
-            buf += chunk.toString('utf8');
-            const lines = buf.split('\n');
-            buf = lines.pop() ?? '';
-            for (const line of lines) {
-              if (!line.trim()) continue;
-              const req = JSON.parse(line) as Record<string, unknown>;
-              if (req.op === 'quit') finish(0);
-              else if (req.op === 'init') {
-                capturedProvider = req.provider;
-                opts.onLine?.(JSON.stringify({ ok: true, ready: true, provider: 'cuda', sampleRate: 24000, numSpeakers: 103 }));
-              } else if (req.op === 'speak') {
-                if (req.out) writeFileSync(String(req.out), Buffer.from('RIFF....WAVEfmt '));
-                opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 2400, sampleRate: 24000 }));
+        if (opts.bin === '/usr/local/bin/uv' && opts.args[0] === 'venv') {
+          mkdirSync(join(cudaRoot, 'cuda', 'venv', 'bin'), { recursive: true });
+          writeFileSync(cudaPython, '#!/bin/sh\n', { mode: 0o755 });
+        }
+        if (opts.bin === '/usr/local/bin/uv' && opts.args[0] === 'pip') {
+          const idx = opts.args.indexOf('--index-url');
+          if (idx >= 0) cudaTorchIndexArg = opts.args[idx + 1];
+        }
+        if (opts.bin === cudaPython && opts.keepStdinOpen) {
+          cudaWorkerEnvs.push(opts.env);
+          const stdin = new PassThrough();
+          const fakeChild = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
+          return await new Promise<SpawnResult>((resolve) => {
+            let done = false;
+            const finish = (code: number | null, aborted = false) => {
+              if (done) return;
+              done = true;
+              resolve({
+                code,
+                signal: aborted ? 'SIGTERM' : null,
+                stdout: '',
+                stdoutBytes: Buffer.alloc(0),
+                stdoutTruncated: false,
+                stdoutSize: 0,
+                stderr: '',
+                timedOut: false,
+                aborted,
+              });
+            };
+            opts.signal?.addEventListener('abort', () => finish(null, true), { once: true });
+            opts.onSpawn?.(fakeChild);
+            let buf = '';
+            stdin.on('data', (chunk: Buffer) => {
+              buf += chunk.toString('utf8');
+              const lines = buf.split('\n');
+              buf = lines.pop() ?? '';
+              for (const line of lines) {
+                if (!line.trim()) continue;
+                const req = JSON.parse(line) as Record<string, unknown>;
+                if (req.op === 'quit') finish(0);
+                else if (req.op === 'init') {
+                  cudaInitModel = req.model;
+                  cudaInitRev = req.revision;
+                  opts.onLine?.(JSON.stringify({ ok: true, ready: true, device: 'cuda:0' }));
+                } else if (req.op === 'speak') {
+                  cudaSpeakReqs.push({ language: String(req.language), voice: String(req.voice) });
+                  if (req.out) writeFileSync(String(req.out), Buffer.from('RIFF....WAVEfmt '));
+                  opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 2400, sampleRate: 24000 }));
+                }
               }
-            }
+            });
           });
-        });
+        }
+        return {
+          code: 0,
+          signal: null,
+          stdout: 'ok\n',
+          stdoutBytes: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
       },
     });
-    cudaTts.update({ mode: 'local', localBackend: 'auto', localModel: 'kokoro-v1.1' });
-    expect(cudaTts.status().local.activeBackend).toBe('sherpa-cuda');
-    const cudaRes = await cudaTts.speak({ text: 'CUDA GPU acceleration test.', speakerKey: 'a1', lang: 'en' });
+    cudaTts.update({ mode: 'local', localBackend: 'auto' });
+    cudaTts.install('kokoro-v1.1', 'qwen-cuda');
+    await vi.waitFor(() => expect(cudaTts.status().local.job?.state).toBe('success'));
+    await vi.waitFor(() => expect(cudaTts.status().local.warmup.state).toBe('ready'));
+    expect(cudaTts.status().local.activeBackend).toBe('qwen-cuda');
+    expect(cudaTorchIndexArg).toBe('https://download.pytorch.org/whl/cu128');
+    expect(cudaInitModel).toBe(CUDA_QWEN_MODEL_ID);
+    expect(cudaInitRev).toBe(CUDA_QWEN_MODEL_REVISION);
+    expect(cudaWorkerEnvs[0]?.HF_HUB_OFFLINE).toBe('1');
+    expect(cudaWorkerEnvs[0]?.HF_HUB_DISABLE_TELEMETRY).toBe('1');
+    expect(cudaWorkerEnvs[0]?.GRADIO_ANALYTICS_ENABLED).toBe('False');
+    expect(cudaWorkerEnvs[0]?.DO_NOT_TRACK).toBe('1');
+
+    const cudaRes = await cudaTts.speak({ text: 'CUDA GPU acceleration test.', speakerKey: 'a1', rate: 1.5, lang: 'en' });
     expect(cudaRes.audio.toString('ascii', 0, 4)).toBe('RIFF');
-    expect(capturedProvider).toBe('cuda');
+    expect(cudaRes.synthesizedRate).toBe(1);
+    expect(cudaSpeakReqs.at(-1)?.language).toBe('English');
+    expect(['Ryan', 'Aiden', 'Vivian', 'Serena', 'Uncle_Fu']).toContain(cudaSpeakReqs.at(-1)?.voice);
     cudaTts.shutdown();
   });
 
-  it('recovers cleanly from mid-pip MLX install failure, enforces offline MLX env & RELAY_VOICE_PROVIDED, validates backend inputs, and falls back CUDA CLI to CPU', async () => {
+  it('recovers cleanly from mid-pip MLX install failure, enforces offline GPU env & RELAY_VOICE_PROVIDED, validates backend inputs, and maps CUDA driver versions', async () => {
     // 1. Mid-pip failure removes broken venv so retry re-runs engine step and succeeds (and preserves 'auto' preference).
     const retryRoot = join(root, 'tts-mlx-retry');
     const retryPython = join(retryRoot, 'mlx', 'venv', 'bin', 'python');
@@ -1034,6 +1095,7 @@ describe('TtsService & /api/tts routes', () => {
       arch: 'arm64',
       uvBin: '/usr/local/bin/uv',
       pythonBin: '/usr/bin/python3',
+      probeMemory: () => ({ totalRamBytes: 32 * 1024 ** 3, availableRamBytes: 24 * 1024 ** 3, unifiedMemory: true }),
       run: async (opts): Promise<SpawnResult> => {
         if (opts.bin === '/usr/local/bin/uv' && opts.args[0] === 'venv') {
           mkdirSync(join(retryRoot, 'mlx', 'venv', 'bin'), { recursive: true });
@@ -1126,6 +1188,12 @@ describe('TtsService & /api/tts routes', () => {
     // Runtime worker runs strictly offline with telemetry disabled.
     expect(workerEnvs[0]?.HF_HUB_OFFLINE).toBe('1');
     expect(workerEnvs[0]?.HF_HUB_DISABLE_TELEMETRY).toBe('1');
+    expect(workerEnvs[0]?.DO_NOT_TRACK).toBe('1');
+    // Stale Kokoro .ready marker is not treated as installed Qwen3-TTS 0.6B.
+    writeFileSync(join(retryRoot, 'mlx', '.ready'), 'mlx-community/Kokoro-82M-bf16@old\n');
+    expect(retryTts.status().local.ready).toBe(false);
+    writeFileSync(join(retryRoot, 'mlx', '.ready'), `${MLX_QWEN_MODEL_ID}@${MLX_QWEN_MODEL_REVISION}\n`);
+    expect(retryTts.status().local.ready).toBe(true);
     retryTts.shutdown();
 
     // 2. RELAY_VOICE_PROVIDED refuses MLX and CUDA installs.
@@ -1139,7 +1207,8 @@ describe('TtsService & /api/tts routes', () => {
     expect(() => providedTts.install('kokoro-v1.1', 'mlx-metal')).toThrow(/RELAY_VOICE_PROVIDED/);
     providedTts.shutdown();
 
-    // 3. HTTP routes reject invalid localBackend and backend values (including backend: 'auto' on /install).
+    // 3. HTTP routes reject invalid localBackend and backend values (including backend: 'auto' on /install),
+    // and accept legacy 'sherpa-cuda' migrated to 'qwen-cuda'.
     const hub = new Hub();
     const providers = new ProviderService(settings);
     const orchestrator = new Orchestrator(store, hub, settings);
@@ -1158,23 +1227,34 @@ describe('TtsService & /api/tts routes', () => {
       body: JSON.stringify({ backend: 'auto' }),
     });
     expect(badInstall.status).toBe(400);
+    const legacyCuda = await httpApp.request('/api/tts/settings', {
+      method: 'PUT',
+      headers: HOST,
+      body: JSON.stringify({ localBackend: 'sherpa-cuda' }),
+    });
+    expect(legacyCuda.status).toBe(200);
+    expect(((await legacyCuda.json()) as { local: { backend: string } }).local.backend).toBe('qwen-cuda');
     httpTts.shutdown();
 
-    // 4. CUDA CLI failure falls back transparently to --provider=cpu.
-    const cudaCliRoot = join(root, 'tts-cuda-cli-fallback');
-    const cudaBuild = TTS_SHERPA_CUDA_BUILDS[12];
-    const cudaBin = join(cudaCliRoot, 'engine', 'v2.0.3-cuda', cudaBuild.bin);
-    const cudaModelDir = join(cudaCliRoot, 'models', TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'].dirName);
-    mkdirSync(join(cudaBin, '..'), { recursive: true });
-    mkdirSync(cudaModelDir, { recursive: true });
-    writeFileSync(cudaBin, '#!/bin/sh\n', { mode: 0o755 });
-    writeFileSync(join(cudaModelDir, 'model.onnx'), 'onnx');
-    writeFileSync(join(cudaModelDir, 'voices.bin'), 'voices');
-    writeFileSync(join(cudaModelDir, 'tokens.txt'), 'tokens');
+    // 4. CUDA worker runtime failure falls back transparently to installed CPU sherpa-onnx.
+    const cudaFbRoot = join(root, 'tts-cuda-cpu-fallback');
+    const cudaFbPython = join(cudaFbRoot, 'cuda', 'venv', 'bin', 'python');
+    mkdirSync(join(cudaFbRoot, 'cuda', 'venv', 'bin'), { recursive: true });
+    writeFileSync(cudaFbPython, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(cudaFbRoot, 'cuda', '.ready'), `${CUDA_QWEN_MODEL_ID}@${CUDA_QWEN_MODEL_REVISION}\n`);
+    const cpuBuild = TTS_SHERPA_BUILDS['linux-x64']!;
+    const cpuBin = join(cudaFbRoot, 'engine', 'v2.0.3', cpuBuild.bin);
+    const cpuModelDir = join(cudaFbRoot, 'models', TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'].dirName);
+    mkdirSync(join(cpuBin, '..'), { recursive: true });
+    mkdirSync(cpuModelDir, { recursive: true });
+    writeFileSync(cpuBin, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(cpuModelDir, 'model.onnx'), 'onnx');
+    writeFileSync(join(cpuModelDir, 'voices.bin'), 'voices');
+    writeFileSync(join(cpuModelDir, 'tokens.txt'), 'tokens');
 
-    const cliProviders: string[] = [];
-    const cudaCliTts = new TtsService(settings, {
-      dir: cudaCliRoot,
+    const fbSpawns: string[] = [];
+    const cudaFbTts = new TtsService(settings, {
+      dir: cudaFbRoot,
       platform: 'linux',
       arch: 'x64',
       pythonBin: null,
@@ -1183,12 +1263,19 @@ describe('TtsService & /api/tts routes', () => {
         gpu: 'cuda',
         gpuLabel: 'NVIDIA CUDA (12.x)',
         cudaMajor: 12,
-        recommendedBackend: 'sherpa-cuda',
+        cudaWheelTag: 'cu128',
+        recommendedBackend: 'qwen-cuda',
       },
+      probeMemory: () => ({
+        totalRamBytes: 32 * 1024 ** 3,
+        availableRamBytes: 24 * 1024 ** 3,
+        unifiedMemory: false,
+        gpuVramTotalBytes: 16 * 1024 ** 3,
+        gpuVramFreeBytes: 12 * 1024 ** 3,
+      }),
       run: async (opts): Promise<SpawnResult> => {
-        const provArg = opts.args.find((a) => a.startsWith('--provider=')) ?? '';
-        cliProviders.push(provArg);
-        if (provArg === '--provider=cuda') {
+        fbSpawns.push(opts.bin);
+        if (opts.bin === cudaFbPython && opts.keepStdinOpen) {
           return {
             code: 1,
             signal: null,
@@ -1196,7 +1283,7 @@ describe('TtsService & /api/tts routes', () => {
             stdoutBytes: Buffer.alloc(0),
             stdoutTruncated: false,
             stdoutSize: 0,
-            stderr: 'libcublasLt.so.12: cannot open shared object file',
+            stderr: 'CUDA out of memory',
             timedOut: false,
             aborted: false,
           };
@@ -1216,86 +1303,187 @@ describe('TtsService & /api/tts routes', () => {
         };
       },
     });
-    cudaCliTts.update({ mode: 'local', localBackend: 'sherpa-cuda', localModel: 'kokoro-v1.1' });
-    const fbRes = await cudaCliTts.speak({ text: 'Fallback from missing CUDA lib.', speakerKey: 'a1', lang: 'en' });
+    cudaFbTts.update({ mode: 'local', localBackend: 'qwen-cuda', localModel: 'kokoro-v1.1' });
+    const fbRes = await cudaFbTts.speak({ text: 'Fallback from CUDA OOM.', speakerKey: 'a1', rate: 1.25, lang: 'en' });
     expect(fbRes.audio.toString('ascii', 0, 4)).toBe('RIFF');
-    expect(cliProviders).toContain('--provider=cuda');
-    // CPU fallback omits --provider=cuda (sherpa-onnx defaults to CPU).
-    expect(cliProviders).toContain('');
-    cudaCliTts.shutdown();
+    expect(fbRes.synthesizedRate).toBe(1.25);
+    expect(fbSpawns).toContain(cudaFbPython);
+    expect(fbSpawns).toContain(cpuBin);
+    cudaFbTts.shutdown();
 
-    // 5. Linux/WSL2 CUDA runtime library detection: driver-only hosts (e.g., fresh WSL2 without CUDA Toolkit/cuDNN)
-    // stay on CPU with a clear localized problem message and refuse downloading the 396 MB CUDA build.
-    const ldOk12 = [
-      '\tlibcudart.so.12 (libc6,x86-64) => /usr/local/cuda/lib64/libcudart.so.12',
-      '\tlibcublas.so.12 (libc6,x86-64) => /usr/local/cuda/lib64/libcublas.so.12',
-      '\tlibcudnn.so.9 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libcudnn.so.9',
-    ].join('\n');
-    expect(hasLinuxCudaRuntimeLibs(12, { ldconfigOutput: ldOk12 })).toBe(true);
-    expect(hasLinuxCudaRuntimeLibs(13, { ldconfigOutput: ldOk12 })).toBe(false);
-    // Multiarch 32-bit-only ldconfig entry must not satisfy x86-64 requirement.
-    expect(
-      hasLinuxCudaRuntimeLibs(12, {
-        ldconfigOutput: [
-          '\tlibcudart.so.12 (libc6) => /usr/lib/i386-linux-gnu/libcudart.so.12',
-          '\tlibcublas.so.12 (libc6) => /usr/lib/i386-linux-gnu/libcublas.so.12',
-          '\tlibcudnn.so.9 (libc6) => /usr/lib/i386-linux-gnu/libcudnn.so.9',
-        ].join('\n'),
-      }),
-    ).toBe(false);
-    expect(hasLinuxCudaRuntimeLibs(12, { ldconfigOutput: '\tlibcudart.so.12 (libc6,x86-64) => /x\n' })).toBe(false);
-    expect(
-      hasLinuxCudaRuntimeLibs(12, {
-        ldconfigOutput: '',
-        extraDirs: ['/opt/cuda/lib64'],
-        checkFile: (p) =>
-          p === '/opt/cuda/lib64/libcudart.so.12' || p === '/opt/cuda/lib64/libcublas.so.12' || p === '/opt/cuda/lib64/libcudnn.so.9',
-      }),
-    ).toBe(true);
-
-    // CUDA 13 driver + CUDA 12 Toolkit installed -> selects CUDA 12 build and enables sherpa-cuda cleanly.
-    const cuda13DriverWith12Libs = new TtsService(settings, {
-      dir: join(root, 'tts-cuda13-with-12-libs'),
-      platform: 'linux',
-      arch: 'x64',
-      hardware: {
-        platform: 'linux-x64',
-        gpu: 'cuda',
-        gpuLabel: 'NVIDIA CUDA (13.x)',
-        cudaMajor: 13,
-        recommendedBackend: 'sherpa-cuda',
-      },
-      hasCudaLibs: (major) => major === 12,
+    // 5. Cross-platform nvidia-smi CUDA version parsing & PyTorch wheel selection (Linux/WSL2 + Windows x64).
+    expect(parseNvidiaSmiCudaVersion('| NVIDIA-SMI 570.12  Driver Version: 570.12  CUDA Version: 12.8 |')).toEqual({
+      major: 12,
+      minor: 8,
     });
-    cuda13DriverWith12Libs.update({ mode: 'local', localBackend: 'auto' });
-    const c13St = cuda13DriverWith12Libs.status();
-    expect(c13St.local.activeBackend).toBe('sherpa-cuda');
-    const c13Backend = c13St.local.backends.find((b) => b.id === 'sherpa-cuda');
-    expect(c13Backend?.supported).toBe(true);
-    expect(c13Backend?.downloadSize).toBe(TTS_SHERPA_CUDA_BUILDS[12].size);
-    cuda13DriverWith12Libs.shutdown();
+    expect(parseNvidiaSmiCudaVersion('| NVIDIA-SMI 580.00  CUDA Version: 13.0 |')).toEqual({ major: 13, minor: 0 });
+    expect(parseNvidiaSmiCudaVersion('| NVIDIA-SMI 470.00  CUDA Version: 11.4 |')).toBeUndefined();
+    expect(resolveCudaWheelTag(13, 0)).toBe('cu128');
+    expect(resolveCudaWheelTag(12, 8)).toBe('cu128');
+    expect(resolveCudaWheelTag(12, 6)).toBe('cu126');
+    expect(resolveCudaWheelTag(12, 4)).toBe('cu124');
+    expect(resolveCudaWheelTag(12, 1)).toBe('cu121');
+    expect(resolveCudaWheelTag(11, 8)).toBeUndefined();
 
-    const wslNoLibsTts = new TtsService(settings, {
-      dir: join(root, 'tts-wsl-no-cuda-libs'),
+    // Windows x64 NVIDIA CUDA GPU: supported when Python/uv is present, uses Scripts/python.exe, refuses when Python missing.
+    const winCudaTts = new TtsService(settings, {
+      dir: join(root, 'tts-win-cuda'),
+      platform: 'win32',
+      arch: 'x64',
+      pythonBin: 'C:\\Python312\\python.exe',
+      uvBin: null,
+      hardware: {
+        platform: 'win32-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        cudaWheelTag: 'cu128',
+        recommendedBackend: 'qwen-cuda',
+      },
+    });
+    winCudaTts.update({ mode: 'local', localBackend: 'auto' });
+    const winSt = winCudaTts.status();
+    expect(winSt.local.activeBackend).toBe('qwen-cuda');
+    const winBackend = winSt.local.backends.find((b) => b.id === 'qwen-cuda');
+    expect(winBackend?.supported).toBe(true);
+    expect(winBackend?.downloadSize).toBe(TTS_CUDA_ESTIMATED_BYTES);
+    winCudaTts.shutdown();
+
+    const cudaNoPythonTts = new TtsService(settings, {
+      dir: join(root, 'tts-cuda-no-python'),
       platform: 'linux',
       arch: 'x64',
+      pythonBin: null,
+      uvBin: null,
       hardware: {
         platform: 'linux-x64',
         gpu: 'cuda',
         gpuLabel: 'NVIDIA CUDA (12.x)',
         cudaMajor: 12,
+        cudaWheelTag: 'cu128',
         recommendedBackend: 'sherpa-cpu',
       },
-      hasCudaLibs: () => false,
     });
-    wslNoLibsTts.update({ mode: 'local', localBackend: 'auto' });
-    const wslStatus = wslNoLibsTts.status();
-    expect(wslStatus.local.activeBackend).toBe('sherpa-cpu');
-    const cudaInfo = wslStatus.local.backends.find((b) => b.id === 'sherpa-cuda');
-    expect(cudaInfo?.supported).toBe(false);
-    expect(cudaInfo?.recommended).toBe(false);
-    expect(cudaInfo?.problem).toMatch(/CUDA 12\.x.*cuDNN 9/i);
-    expect(() => wslNoLibsTts.install('kokoro-v1.1', 'sherpa-cuda')).toThrow(/CUDA 12\.x.*cuDNN 9/i);
-    wslNoLibsTts.shutdown();
+    cudaNoPythonTts.update({ mode: 'local', localBackend: 'auto' });
+    const noPyStatus = cudaNoPythonTts.status();
+    expect(noPyStatus.local.activeBackend).toBe('sherpa-cpu');
+    const noPyCuda = noPyStatus.local.backends.find((b) => b.id === 'qwen-cuda');
+    expect(noPyCuda?.supported).toBe(false);
+    expect(noPyCuda?.problem).toMatch(/Python 3|uv/i);
+    expect(() => cudaNoPythonTts.install('kokoro-v1.1', 'qwen-cuda')).toThrow(/Python 3|uv/i);
+    cudaNoPythonTts.shutdown();
+
+    // 6. GPU/RAM memory-fit detection (mirrors Ollama's fits / tight / insufficient badges & preflight gate).
+    expect(parseNvidiaPrimaryGpuMemory('16384, 12288\n8192, 4096\n')).toEqual({
+      totalBytes: 16384 * 1024 * 1024,
+      freeBytes: 12288 * 1024 * 1024,
+    });
+    expect(parseNvidiaPrimaryGpuMemory('not valid\n')).toBeUndefined();
+
+    const gib = 1024 ** 3;
+    // NVIDIA GPU with 12 GB free VRAM -> fits; 4 GB free VRAM (3.5 / 4 = 87.5% > 85%) -> tight; 2 GB free VRAM -> insufficient.
+    const cudaFitsTts = new TtsService(settings, {
+      dir: join(root, 'tts-cuda-mem-fits'),
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: '/usr/bin/python3',
+      hardware: {
+        platform: 'linux-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        cudaWheelTag: 'cu128',
+        recommendedBackend: 'qwen-cuda',
+      },
+      probeMemory: () => ({
+        totalRamBytes: 32 * gib,
+        availableRamBytes: 24 * gib,
+        unifiedMemory: false,
+        gpuVramTotalBytes: 16 * gib,
+        gpuVramFreeBytes: 12 * gib,
+      }),
+    });
+    const cudaFitsSt = cudaFitsTts.status();
+    const cudaFitsInfo = cudaFitsSt.local.backends.find((b) => b.id === 'qwen-cuda');
+    expect(cudaFitsInfo?.fit).toBe('fits');
+    expect(cudaFitsInfo?.requiredMemoryBytes).toBe(TTS_CUDA_REQUIRED_MEMORY_BYTES);
+    expect(cudaFitsInfo?.availableMemoryBytes).toBe(12 * gib);
+    expect(cudaFitsSt.local.hardware.gpuMemoryTotalBytes).toBe(16 * gib);
+    expect(cudaFitsSt.local.hardware.gpuMemoryAvailableBytes).toBe(12 * gib);
+    expect(cudaFitsSt.local.models.every((m) => m.fit === 'fits')).toBe(true);
+    cudaFitsTts.shutdown();
+
+    const cudaTightTts = new TtsService(settings, {
+      dir: join(root, 'tts-cuda-mem-tight'),
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: '/usr/bin/python3',
+      hardware: {
+        platform: 'linux-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        cudaWheelTag: 'cu128',
+        recommendedBackend: 'qwen-cuda',
+      },
+      probeMemory: () => ({
+        totalRamBytes: 16 * gib,
+        availableRamBytes: 10 * gib,
+        unifiedMemory: false,
+        gpuVramTotalBytes: 6 * gib,
+        gpuVramFreeBytes: 4 * gib,
+      }),
+    });
+    expect(cudaTightTts.status().local.backends.find((b) => b.id === 'qwen-cuda')?.fit).toBe('tight');
+    cudaTightTts.shutdown();
+
+    const cudaLowTts = new TtsService(settings, {
+      dir: join(root, 'tts-cuda-mem-low'),
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: '/usr/bin/python3',
+      hardware: {
+        platform: 'linux-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        cudaWheelTag: 'cu128',
+        recommendedBackend: 'qwen-cuda',
+      },
+      probeMemory: () => ({
+        totalRamBytes: 16 * gib,
+        availableRamBytes: 10 * gib,
+        unifiedMemory: false,
+        gpuVramTotalBytes: 4 * gib,
+        gpuVramFreeBytes: 2 * gib,
+      }),
+    });
+    const cudaLowSt = cudaLowTts.status();
+    const cudaLowInfo = cudaLowSt.local.backends.find((b) => b.id === 'qwen-cuda');
+    expect(cudaLowInfo?.fit).toBe('insufficient');
+    expect(cudaLowInfo?.recommended).toBe(false);
+    expect(cudaLowSt.local.hardware.recommendedBackend).toBe('sherpa-cpu');
+    expect(() => cudaLowTts.install('kokoro-v1.1', 'qwen-cuda')).toThrow(/memory|記憶體/i);
+    cudaLowTts.shutdown();
+
+    // Apple Silicon unified memory: 8 GB Mac with only 3 GB free (< 2.8 GB after OS headroom) -> insufficient; 24 GB Mac -> fits.
+    const mlxLowTts = new TtsService(settings, {
+      dir: join(root, 'tts-mlx-mem-low'),
+      platform: 'darwin',
+      arch: 'arm64',
+      pythonBin: '/usr/bin/python3',
+      probeMemory: () => ({
+        totalRamBytes: 8 * gib,
+        availableRamBytes: 3 * gib,
+        unifiedMemory: true,
+      }),
+    });
+    const mlxLowSt = mlxLowTts.status();
+    const mlxLowInfo = mlxLowSt.local.backends.find((b) => b.id === 'mlx-metal');
+    expect(mlxLowInfo?.fit).toBe('insufficient');
+    expect(mlxLowInfo?.requiredMemoryBytes).toBe(TTS_MLX_REQUIRED_MEMORY_BYTES);
+    expect(mlxLowSt.local.hardware.recommendedBackend).toBe('sherpa-cpu');
+    expect(() => mlxLowTts.install('kokoro-v1.1', 'mlx-metal')).toThrow(/memory|記憶體/i);
+    mlxLowTts.shutdown();
   });
 });

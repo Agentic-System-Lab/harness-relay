@@ -2144,8 +2144,9 @@ const zhTW = {
   ttsExtractFailed: (detail: string) => `解壓縮語音輸出套件失敗：${detail}`,
   ttsEngineBroken: (detail: string) => `本機語音引擎無法執行：${detail}`,
   ttsMlxPythonRequired: '需要本機已安裝 Python 3 或 uv 才能建立 Apple Silicon MLX 環境。',
-  ttsCudaLibsMissing: (major: number) =>
-    `偵測到 NVIDIA GPU，但尚未安裝 CUDA ${major}.x 與 cuDNN 9 執行期函式庫（libcudart.so.${major}、libcublas.so.${major}、libcudnn.so.9）；請先在 Linux／WSL2 安裝後即可啟用 GPU 加速，或直接使用 CPU。`,
+  ttsCudaPythonRequired: '需要本機已安裝 Python 3 或 uv 才能建立 NVIDIA CUDA Qwen3-TTS 環境。',
+  ttsInsufficientMemory: (need: string, avail: string) =>
+    `GPU／系統可用記憶體不足（此模型約需 ${need}，目前可用約 ${avail}）。請釋放記憶體或改用 CPU（Kokoro v1.1）。`,
   ttsSpeakFailed: (detail: string) => `語音合成失敗：${detail}`,
   ttsTimedOut: '本機語音合成逾時，請稍後再試，或在設定中改用「Kokoro v1.1（完整精度）」以加快速度。',
   ttsTextEmpty: '沒有可朗讀的內容。',
@@ -4332,8 +4333,9 @@ const en: ServerMessages = {
   ttsExtractFailed: (detail) => `Unpacking voice output package failed: ${detail}`,
   ttsEngineBroken: (detail) => `The local voice engine does not run: ${detail}`,
   ttsMlxPythonRequired: 'Python 3 or uv is required to set up Apple Silicon MLX.',
-  ttsCudaLibsMissing: (major) =>
-    `NVIDIA GPU detected, but CUDA ${major}.x and cuDNN 9 runtime libraries (libcudart.so.${major}, libcublas.so.${major}, libcudnn.so.9) were not found. Install them in Linux/WSL2 to enable GPU acceleration, or use CPU.`,
+  ttsCudaPythonRequired: 'Python 3 or uv is required to set up NVIDIA CUDA Qwen3-TTS.',
+  ttsInsufficientMemory: (need, avail) =>
+    `Not enough GPU/system memory for this model (needs ~${need}, ~${avail} available). Free memory or switch to CPU (Kokoro v1.1).`,
   ttsSpeakFailed: (detail) => `Speech synthesis failed: ${detail}`,
   ttsTimedOut: 'Local speech synthesis timed out. Try again or switch to Kokoro v1.1 (full precision) in Settings for faster synthesis.',
   ttsTextEmpty: 'Nothing to read aloud.',

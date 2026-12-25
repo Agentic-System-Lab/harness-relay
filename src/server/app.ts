@@ -2262,6 +2262,7 @@ export function createApp({
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'X-TTS-Cache': result.cached ? 'hit' : 'miss',
+        'X-TTS-Synthesized-Rate': String(result.synthesizedRate),
       },
     });
   });

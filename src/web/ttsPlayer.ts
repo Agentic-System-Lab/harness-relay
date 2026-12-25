@@ -195,7 +195,7 @@ export class TtsPlayer {
   private audioEl?: HTMLAudioElement;
   private audioSynthesizedRate = 1;
   private activeObjectUrl?: string;
-  private prefetch = new Map<string, Promise<Blob>>();
+  private prefetch = new Map<string, Promise<{ blob: Blob; synthesizedRate?: number }>>();
   private serverVoiceKey = '';
   private listeners = new Set<() => void>();
   private snapshot: TtsPlayerSnapshot;
@@ -791,9 +791,9 @@ export class TtsPlayer {
     // on two HTTP sockets and delay time-to-first-audio.
     if (existing) scheduleNextPrefetch();
 
-    let blob: Blob;
+    let fetched: { blob: Blob; synthesizedRate?: number };
     try {
-      blob = await curPromise;
+      fetched = await curPromise;
     } catch (err) {
       if (this.runToken !== token || controller.signal.aborted) return;
       this.prefetchAbort?.abort();
@@ -808,12 +808,13 @@ export class TtsPlayer {
     if (!existing) scheduleNextPrefetch();
 
     this.revokeObjectUrl();
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(fetched.blob);
     this.activeObjectUrl = url;
     const audio = new Audio(url);
-    // Server already synthesized audio at `requestedRate`; apply only any live delta if user changed rate mid-fetch.
-    this.audioSynthesizedRate = requestedRate;
-    audio.playbackRate = Math.max(0.5, Math.min(2, this.prefs.rate / requestedRate));
+    // Server reports the rate baked into `blob` (1 for Qwen3-TTS GPU, `requestedRate` for Kokoro/cloud).
+    const synthRate = fetched.synthesizedRate ?? requestedRate;
+    this.audioSynthesizedRate = synthRate;
+    audio.playbackRate = Math.max(0.5, Math.min(2, this.prefs.rate / synthRate));
     this.audioEl = audio;
 
     audio.onended = () => {

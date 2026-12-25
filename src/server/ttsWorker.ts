@@ -6,8 +6,8 @@ import { tail, type SpawnOptions, type SpawnResult } from './process';
 /** Idle duration before the resident local TTS worker exits to release model RAM (mirrors `voice.ts`). */
 export const WORKER_IDLE_MS = 10 * 60 * 1000;
 
-/** Startup budget for loading Kokoro weights, voices, lexicons, and OpenFST rules into memory. */
-export const WORKER_INIT_TIMEOUT_MS = 45_000;
+/** Startup budget for loading local neural TTS weights into memory. */
+export const WORKER_INIT_TIMEOUT_MS = 90_000;
 
 /**
  * Fixed, static Python 3 stdio JSON-lines worker wrapping `sherpa-onnx` v2.0.3's `libsherpa-onnx-c-api`.
@@ -511,18 +511,26 @@ export class LocalTtsWorker {
   }
 }
 
-/** Pinned official `mlx-community` Kokoro-82M bf16 model (includes Mandarin `zf_*`/`zm_*` & English voices). */
-export const MLX_KOKORO_MODEL_ID = 'mlx-community/Kokoro-82M-bf16';
-/** Pinned immutable Hugging Face commit SHA for `mlx-community/Kokoro-82M-bf16` (ensures offline reproducibility). */
-export const MLX_KOKORO_MODEL_REVISION = 'a71e4d38b236d968966a2002c4c895dbd12b1c3c';
+/** Pinned official `mlx-community` Qwen3-TTS 0.6B CustomVoice 8-bit model (pure `.safetensors`, zh+en multi-speaker). */
+export const MLX_QWEN_MODEL_ID = 'mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit';
+/** Pinned immutable Hugging Face commit SHA for `mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit` (offline reproducibility). */
+export const MLX_QWEN_MODEL_REVISION = '049ef77fe8816b536193c0c25f9a214d17921282';
+
+/** Pinned official Qwen3-TTS 0.6B CustomVoice model for NVIDIA CUDA GPU (pure `.safetensors`, zh+en multi-speaker). */
+export const CUDA_QWEN_MODEL_ID = 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice';
+/** Pinned immutable Hugging Face commit SHA for `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (offline reproducibility). */
+export const CUDA_QWEN_MODEL_REVISION = '85e237c12c027371202489a0ec509ded67b5e4b5';
 
 /**
- * Fixed, static Python 3 stdio JSON-lines worker wrapping Apple Silicon Metal GPU `mlx-audio` Kokoro TTS.
- * Uses the exact same zero-port, stdin-EOF teardown, fd 1 -> fd 2 redirection, and stdlib `wave` output
- * guarantees as `TTS_WORKER_SCRIPT`.
+ * Fixed, static Python 3 stdio JSON-lines worker wrapping Apple Silicon Metal GPU `mlx-audio` Qwen3-TTS 0.6B.
+ * Uses zero-port stdio JSON-lines, stdin-EOF teardown, fd 1 -> fd 2 redirection, offline Hugging Face env,
+ * and stdlib `wave` output (zero `trust_remote_code`, zero `espeak-ng`).
  */
 export const MLX_TTS_WORKER_SCRIPT = [
-  'import atexit, json, os, shutil, signal, sys, tempfile, wave',
+  'import json, os, signal, sys, wave',
+  'os.environ.setdefault("HF_HUB_OFFLINE", "1")',
+  'os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")',
+  'os.environ.setdefault("DO_NOT_TRACK", "1")',
   'proto_fd = os.dup(1)',
   'os.dup2(2, 1)',
   'proto = os.fdopen(proto_fd, "w", buffering=1, encoding="utf-8")',
@@ -535,21 +543,6 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))',
   '    import numpy as np',
   '    from mlx_audio.tts.utils import load_model',
-  '    # espeak-ng C buffer N_PATH_HOME is 160 bytes; mirror espeak-ng-data into a short temp dir when',
-  '    # the resolved UTF-8 byte length is long (e.g., Desktop/worktree or CJK paths) so English phonemization never fails.',
-  '    try:',
-  '        import espeakng_loader, misaki.espeak',
-  '        from phonemizer.backend.espeak.wrapper import EspeakWrapper',
-  '        espk_dp = os.path.realpath(espeakng_loader.get_data_path())',
-  '        if len(espk_dp.encode("utf-8")) >= 140:',
-  '            base_tmp = "/tmp" if len(tempfile.gettempdir().encode("utf-8")) >= 100 and os.path.isdir("/tmp") else None',
-  '            espk_tmp = tempfile.mkdtemp(prefix="espk-", dir=base_tmp)',
-  '            atexit.register(shutil.rmtree, espk_tmp, True)',
-  '            short_dp = os.path.join(espk_tmp, "espeak-ng-data")',
-  '            shutil.copytree(espk_dp, short_dp)',
-  '            EspeakWrapper.set_data_path(short_dp)',
-  '    except Exception:',
-  '        pass',
   '    for raw in sys.stdin.buffer:',
   '        line = raw.decode("utf-8").strip()',
   '        if not line:',
@@ -559,7 +552,7 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '        if op == "quit":',
   '            break',
   '        if op == "init":',
-  '            model_id = req.get("model") or "mlx-community/Kokoro-82M-bf16"',
+  '            model_id = req.get("model") or "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"',
   '            rev = req.get("revision") or None',
   '            model = load_model(model_id, revision=rev) if rev else load_model(model_id)',
   '            default_sr = int(getattr(model, "sample_rate", 24000))',
@@ -574,13 +567,12 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '                send({"ok": False, "id": rid, "error": "empty text"})',
   '                continue',
   '            try:',
-  '                voice = req.get("voice") or "zf_xiaobei"',
-  '                lang_code = req.get("langCode") or "z"',
-  '                speed = float(req.get("speed", 1.0))',
+  '                voice = req.get("voice") or "Vivian"',
+  '                language = req.get("language") or "Chinese"',
   '                out_path = req["out"]',
   '                chunks = []',
   '                sr = default_sr',
-  '                for res in model.generate(text=text_val, voice=voice, speed=speed, lang_code=lang_code):',
+  '                for res in model.generate_custom_voice(text=text_val, speaker=voice, language=language):',
   '                    arr = np.asarray(res.audio, dtype=np.float32).reshape(-1)',
   '                    if arr.size > 0:',
   '                        chunks.append(arr)',
@@ -607,7 +599,90 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '        pass',
 ].join('\n');
 
-export interface MlxTtsWorkerInit {
+/**
+ * Fixed, static Python 3 stdio JSON-lines worker wrapping NVIDIA CUDA PyTorch `qwen-tts` Qwen3-TTS 0.6B.
+ * Runs strictly offline (`local_files_only=True`, `HF_HUB_OFFLINE=1`, telemetry disabled) with zero `trust_remote_code`.
+ */
+export const CUDA_TTS_WORKER_SCRIPT = [
+  'import json, os, signal, sys, wave',
+  'os.environ.setdefault("HF_HUB_OFFLINE", "1")',
+  'os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")',
+  'os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")',
+  'os.environ.setdefault("DO_NOT_TRACK", "1")',
+  'proto_fd = os.dup(1)',
+  'os.dup2(2, 1)',
+  'proto = os.fdopen(proto_fd, "w", buffering=1, encoding="utf-8")',
+  'def send(obj):',
+  '    proto.write(json.dumps(obj, ensure_ascii=False) + "\\n")',
+  '    proto.flush()',
+  'model = None',
+  'try:',
+  '    if hasattr(signal, "SIGTERM"):',
+  '        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))',
+  '    import numpy as np',
+  '    import torch',
+  '    from qwen_tts import Qwen3TTSModel',
+  '    for raw in sys.stdin.buffer:',
+  '        line = raw.decode("utf-8").strip()',
+  '        if not line:',
+  '            continue',
+  '        req = json.loads(line)',
+  '        op = req.get("op")',
+  '        if op == "quit":',
+  '            break',
+  '        if op == "init":',
+  '            if not torch.cuda.is_available():',
+  '                send({"ok": False, "error": "CUDA GPU is not available in PyTorch"})',
+  '                break',
+  '            model_id = req.get("model") or "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"',
+  '            rev = req.get("revision") or None',
+  '            dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16',
+  '            kwargs = {"device_map": "cuda:0", "dtype": dtype, "attn_implementation": "sdpa", "local_files_only": True}',
+  '            if rev:',
+  '                kwargs["revision"] = rev',
+  '            model = Qwen3TTSModel.from_pretrained(model_id, **kwargs)',
+  '            send({"ok": True, "ready": True, "device": "cuda:0"})',
+  '        elif op == "speak":',
+  '            rid = req.get("id")',
+  '            if model is None:',
+  '                send({"ok": False, "id": rid, "error": "cuda worker not initialized"})',
+  '                continue',
+  '            text_val = req.get("text") or ""',
+  '            if not text_val:',
+  '                send({"ok": False, "id": rid, "error": "empty text"})',
+  '                continue',
+  '            try:',
+  '                voice = req.get("voice") or "Vivian"',
+  '                language = req.get("language") or "Chinese"',
+  '                out_path = req["out"]',
+  '                with torch.inference_mode():',
+  '                    wavs, sr = model.generate_custom_voice(text=text_val, language=language, speaker=voice)',
+  '                if not wavs or len(wavs) == 0:',
+  '                    send({"ok": False, "id": rid, "error": "empty generated audio"})',
+  '                    continue',
+  '                pcm = np.asarray(wavs[0], dtype=np.float32).reshape(-1)',
+  '                if pcm.size == 0:',
+  '                    send({"ok": False, "id": rid, "error": "empty generated audio"})',
+  '                    continue',
+  '                pcm16 = (np.clip(pcm, -1.0, 1.0) * 32767.0).astype("<i2")',
+  '                with wave.open(out_path, "wb") as wf:',
+  '                    wf.setnchannels(1)',
+  '                    wf.setsampwidth(2)',
+  '                    wf.setframerate(int(sr))',
+  '                    wf.writeframes(pcm16.tobytes())',
+  '                send({"ok": True, "id": rid, "samples": int(pcm16.size), "sampleRate": int(sr)})',
+  '            except Exception as exc:',
+  '                send({"ok": False, "id": rid, "error": str(exc)})',
+  '        else:',
+  '            send({"ok": False, "error": f"unknown op: {op}"})',
+  'except Exception as exc:',
+  '    try:',
+  '        send({"ok": False, "error": str(exc)})',
+  '    except Exception:',
+  '        pass',
+].join('\n');
+
+export interface QwenTtsWorkerInit {
   pythonBin: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -615,25 +690,31 @@ export interface MlxTtsWorkerInit {
   revision?: string;
 }
 
-export interface MlxTtsWorkerSpeak {
+export interface QwenTtsWorkerSpeak {
   text: string;
   voice: string;
-  langCode: 'z' | 'a';
-  speed: number;
+  language: 'Chinese' | 'English';
   outFile: string;
 }
 
-/** Resident stdio JSON-lines worker for Apple Silicon Metal GPU (`mlx-audio` Kokoro). */
-export class MlxTtsWorker {
+export type MlxTtsWorkerInit = QwenTtsWorkerInit;
+export type MlxTtsWorkerSpeak = QwenTtsWorkerSpeak;
+export type CudaTtsWorkerInit = QwenTtsWorkerInit;
+export type CudaTtsWorkerSpeak = QwenTtsWorkerSpeak;
+
+/** Resident stdio JSON-lines worker for GPU Qwen3-TTS 0.6B (`mlx-audio` Metal or `qwen-tts` CUDA). */
+class QwenTtsWorkerBase {
   private active?: ActiveWorker;
   private reqSeq = 0;
 
   constructor(
     private readonly run: (opts: SpawnOptions) => Promise<SpawnResult>,
+    private readonly script: string,
+    private readonly label: string,
     private readonly idleMs = WORKER_IDLE_MS,
   ) {}
 
-  private workerKey(init: MlxTtsWorkerInit): string {
+  private workerKey(init: QwenTtsWorkerInit): string {
     return `${init.pythonBin}\0${init.model}\0${init.revision ?? ''}`;
   }
 
@@ -646,7 +727,7 @@ export class MlxTtsWorker {
     w.idleTimer.unref();
   }
 
-  async ensureReady(init: MlxTtsWorkerInit, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<void> {
+  async ensureReady(init: QwenTtsWorkerInit, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<void> {
     if (opts.signal?.aborted) throw new LocalWorkerError('aborted', 'aborted');
     const key = this.workerKey(init);
     if (this.active && !this.active.closed && this.active.ready && this.active.key === key) {
@@ -668,7 +749,7 @@ export class MlxTtsWorker {
 
     const runPromise = this.run({
       bin: init.pythonBin,
-      args: ['-u', '-X', 'utf8', '-c', MLX_TTS_WORKER_SCRIPT],
+      args: ['-u', '-X', 'utf8', '-c', this.script],
       cwd: init.cwd,
       env: init.env,
       keepStdinOpen: true,
@@ -736,7 +817,7 @@ export class MlxTtsWorker {
         'init-failed',
       );
       if (res.ok !== true) {
-        const err = typeof res.error === 'string' ? res.error : 'mlx worker init failed';
+        const err = typeof res.error === 'string' ? res.error : `${this.label} worker init failed`;
         throw new LocalWorkerError('init-failed', err);
       }
       w.ready = true;
@@ -751,7 +832,7 @@ export class MlxTtsWorker {
     }
   }
 
-  async speak(init: MlxTtsWorkerInit, req: MlxTtsWorkerSpeak, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<void> {
+  async speak(init: QwenTtsWorkerInit, req: QwenTtsWorkerSpeak, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<void> {
     const started = Date.now();
     await this.ensureReady(init, { timeoutMs: Math.min(opts.timeoutMs, WORKER_INIT_TIMEOUT_MS), signal: opts.signal });
     const remainingMs = opts.timeoutMs - (Date.now() - started);
@@ -760,7 +841,7 @@ export class MlxTtsWorker {
     }
     const w = this.active;
     if (!w || w.closed || !w.ready) {
-      throw new LocalWorkerError('crashed', 'mlx TTS worker not running');
+      throw new LocalWorkerError('crashed', `${this.label} TTS worker not running`);
     }
     const id = ++this.reqSeq;
     const res = await this.roundTrip(
@@ -770,8 +851,7 @@ export class MlxTtsWorker {
         id,
         text: req.text,
         voice: req.voice,
-        langCode: req.langCode,
-        speed: req.speed,
+        language: req.language,
         out: req.outFile,
       },
       id,
@@ -780,7 +860,7 @@ export class MlxTtsWorker {
       'failed',
     );
     if (res.ok !== true) {
-      const detail = typeof res.error === 'string' ? res.error : 'mlx TTS generation failed';
+      const detail = typeof res.error === 'string' ? res.error : `${this.label} TTS generation failed`;
       throw new LocalWorkerError('failed', detail);
     }
     this.bumpIdle(w);
@@ -864,5 +944,19 @@ export class MlxTtsWorker {
       /* already closed */
     }
     w.abort.abort();
+  }
+}
+
+/** Resident stdio JSON-lines worker for Apple Silicon Metal GPU (`mlx-audio` Qwen3-TTS 0.6B). */
+export class MlxTtsWorker extends QwenTtsWorkerBase {
+  constructor(run: (opts: SpawnOptions) => Promise<SpawnResult>, idleMs = WORKER_IDLE_MS) {
+    super(run, MLX_TTS_WORKER_SCRIPT, 'mlx', idleMs);
+  }
+}
+
+/** Resident stdio JSON-lines worker for NVIDIA CUDA GPU (`qwen-tts` PyTorch Qwen3-TTS 0.6B). */
+export class CudaTtsWorker extends QwenTtsWorkerBase {
+  constructor(run: (opts: SpawnOptions) => Promise<SpawnResult>, idleMs = WORKER_IDLE_MS) {
+    super(run, CUDA_TTS_WORKER_SCRIPT, 'cuda', idleMs);
   }
 }

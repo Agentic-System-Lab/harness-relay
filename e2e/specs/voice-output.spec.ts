@@ -283,6 +283,10 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
       expect(overflow, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
     }
 
+    // Verify Voice engine segmented order: System voice | Local neural voice | Cloud model (Cloud rightmost)
+    const modeRadios = card.getByRole('radiogroup', { name: 'Voice engine' }).getByRole('radio');
+    await expect(modeRadios).toHaveText(['System voice', 'Local neural voice', 'Cloud model']);
+
     // Switch engine modes and verify UI sections
     await card.getByRole('radio', { name: 'Cloud model' }).click();
     await expect(card).toContainText('Speech synthesis model');
@@ -290,7 +294,8 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await card.getByRole('radio', { name: 'Local neural voice' }).click();
     await expect(card).toContainText('Inference backend');
     await expect(card).toContainText('Detected hardware:');
-    await expect(card).toContainText('Kokoro');
+    await expect(card).toContainText(/Qwen3-TTS 0\.6B|Kokoro/);
+    await expect(card.locator('.ollama-fit').first()).toBeVisible();
 
     // Verify Local neural voice backend selector & cards never overflow horizontally across 320px..1280px
     for (const width of [320, 390, 768, 1280]) {

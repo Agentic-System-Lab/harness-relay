@@ -31,12 +31,16 @@ const PILL_CLASS: Record<TtsPill, string> = {
   off: '',
 };
 
+function isGpuLocalBackend(backend: TtsStatus['local']['activeBackend']): boolean {
+  return backend === 'mlx-metal' || backend === 'qwen-cuda';
+}
+
 function ttsPill(status: TtsStatus): TtsPill {
   if (status.mode === 'browser') return 'ready';
   if (status.mode === 'cloud') return status.cloud.ready ? 'ready' : 'needsConfig';
   if (status.local.job?.state === 'running') return 'installing';
   if (status.local.ready) return status.local.warmup?.state === 'warming' ? 'warming' : 'ready';
-  if (status.local.activeBackend !== 'mlx-metal' && status.local.engine.installed) return 'needsModel';
+  if (!isGpuLocalBackend(status.local.activeBackend) && status.local.engine.installed) return 'needsModel';
   return 'off';
 }
 
@@ -272,6 +276,25 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
               </div>
               <p className="muted small" style={{ marginTop: 6 }}>
                 {tt.localHardwareDetected(status.local.hardware.gpuLabel, tt.localBackends[status.local.activeBackend])}
+                {(() => {
+                  const hw = status.local.hardware;
+                  if (status.local.activeBackend === 'qwen-cuda' && hw.gpuMemoryAvailableBytes !== undefined) {
+                    return ` · ${tt.localGpuMemorySummary(
+                      formatBytes(hw.gpuMemoryAvailableBytes),
+                      hw.gpuMemoryTotalBytes ? formatBytes(hw.gpuMemoryTotalBytes) : undefined,
+                    )}`;
+                  }
+                  if (status.local.activeBackend === 'mlx-metal' && hw.gpuMemoryAvailableBytes !== undefined) {
+                    return ` · ${tt.localUnifiedMemorySummary(
+                      formatBytes(hw.gpuMemoryAvailableBytes),
+                      hw.gpuMemoryTotalBytes ? formatBytes(hw.gpuMemoryTotalBytes) : undefined,
+                    )}`;
+                  }
+                  if (hw.ramAvailableBytes !== undefined) {
+                    return ` · ${tt.localRamSummary(formatBytes(hw.ramAvailableBytes))}`;
+                  }
+                  return '';
+                })()}
               </p>
               {status.local.backends
                 .filter((b) => !b.supported && !b.installed && b.problem)
@@ -283,26 +306,39 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
             </div>
           </div>
 
-          {status.local.activeBackend === 'mlx-metal' ? (
+          {isGpuLocalBackend(status.local.activeBackend) ? (
             <div className="voice-row">
               <span className="voice-label">{tt.localModels}</span>
               <div className="voice-value">
                 {(() => {
-                  const mlxInfo = status.local.backends.find((b) => b.id === 'mlx-metal');
-                  const installed = Boolean(mlxInfo?.installed);
+                  const gpuBackend = status.local.activeBackend;
+                  const gpuInfo = status.local.backends.find((b) => b.id === gpuBackend);
+                  const installed = Boolean(gpuInfo?.installed);
                   const canAct = !status.local.provided && !installing && !busy;
                   const warmup = installed ? status.local.warmup : undefined;
-                  const warmingThis = warmup?.state === 'warming' && warmup.backend === 'mlx-metal';
-                  const warmedThis = warmup?.state === 'ready' && warmup.backend === 'mlx-metal' && warmup.ms !== undefined;
-                  const failedWarmupThis = warmup?.state === 'failed' && warmup.backend === 'mlx-metal';
+                  const warmingThis = warmup?.state === 'warming' && warmup.backend === gpuBackend;
+                  const warmedThis = warmup?.state === 'ready' && warmup.backend === gpuBackend && warmup.ms !== undefined;
+                  const failedWarmupThis = warmup?.state === 'failed' && warmup.backend === gpuBackend;
+                  const modelTitle = gpuBackend === 'mlx-metal' ? tt.localMlxModelTitle : tt.localCudaModelTitle;
+                  const modelDesc = gpuBackend === 'mlx-metal' ? tt.localMlxModelDesc : tt.localCudaModelDesc;
+                  const fit = gpuInfo?.fit;
+                  const insufficient = fit === 'insufficient';
                   return (
                     <ul className="voice-models">
                       <li className="voice-model selected">
                         <div className="voice-model-copy">
                           <div className="voice-model-head">
-                            <strong>{tt.localMlxModelTitle}</strong>
-                            {mlxInfo?.downloadSize && <span className="muted small">{formatBytes(mlxInfo.downloadSize)}</span>}
-                            {mlxInfo?.recommended && <span className="pill">{t.voice.recommended}</span>}
+                            <strong>{modelTitle}</strong>
+                            {gpuInfo?.downloadSize && <span className="muted small">{formatBytes(gpuInfo.downloadSize)}</span>}
+                            {gpuInfo?.requiredMemoryBytes && (
+                              <span className="muted small">
+                                {gpuBackend === 'qwen-cuda'
+                                  ? tt.localNeedVram(formatBytes(gpuInfo.requiredMemoryBytes))
+                                  : tt.localNeedMemory(formatBytes(gpuInfo.requiredMemoryBytes))}
+                              </span>
+                            )}
+                            {fit && fit !== 'unknown' && <span className={`ollama-fit ${fit}`}>{t.settings.backends.ollama.fit[fit]}</span>}
+                            {gpuInfo?.recommended && <span className="pill">{t.voice.recommended}</span>}
                             {installed && <span className="pill ok">{t.voice.inUse}</span>}
                             {warmingThis && (
                               <span className="pill warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -317,10 +353,18 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                               </span>
                             )}
                           </div>
-                          <p className="muted small">{tt.localMlxModelDesc}</p>
-                          {mlxInfo?.problem && !installed && (
+                          <p className="muted small">{modelDesc}</p>
+                          {insufficient && !installed && gpuInfo?.requiredMemoryBytes && gpuInfo.availableMemoryBytes !== undefined && (
+                            <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                              {tt.localMemoryInsufficient(
+                                formatBytes(gpuInfo.requiredMemoryBytes),
+                                formatBytes(gpuInfo.availableMemoryBytes),
+                              )}
+                            </p>
+                          )}
+                          {gpuInfo?.problem && !installed && (
                             <p className="small" style={{ color: 'var(--warn)', marginTop: 4 }}>
-                              {mlxInfo.problem}
+                              {gpuInfo.problem}
                             </p>
                           )}
                           {failedWarmupThis && warmup.error && (
@@ -342,14 +386,14 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                                   {tt.localWarmupRetry}
                                 </button>
                               )
-                            ) : mlxInfo?.supported ? (
+                            ) : gpuInfo?.supported ? (
                               <button
                                 type="button"
                                 className="primary small-button"
-                                disabled={!canAct}
-                                onClick={() => void act(() => api.installTts(status.local.model, 'mlx-metal'))}
+                                disabled={!canAct || insufficient}
+                                onClick={() => void act(() => api.installTts(status.local.model, gpuBackend))}
                               >
-                                {mlxInfo.downloadSize ? tt.localInstallSize(formatBytes(mlxInfo.downloadSize)) : tt.localInstall}
+                                {gpuInfo.downloadSize ? tt.localInstallSize(formatBytes(gpuInfo.downloadSize)) : tt.localInstall}
                               </button>
                             ) : null}
                           </div>
@@ -408,6 +452,12 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                             <div className="voice-model-head">
                               <strong>{name}</strong>
                               <span className="muted small">{formatBytes(m.size)}</span>
+                              {m.requiredMemoryBytes && (
+                                <span className="muted small">{tt.localNeedMemory(formatBytes(m.requiredMemoryBytes))}</span>
+                              )}
+                              {m.fit && m.fit !== 'unknown' && (
+                                <span className={`ollama-fit ${m.fit}`}>{t.settings.backends.ollama.fit[m.fit]}</span>
+                              )}
                               {m.recommended && <span className="pill">{t.voice.recommended}</span>}
                               {selected && m.downloaded && status.local.engine.installed && (
                                 <span className="pill ok">{t.voice.inUse}</span>
@@ -473,7 +523,7 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                                 <button
                                   type="button"
                                   className="primary small-button"
-                                  disabled={!canAct}
+                                  disabled={!canAct || m.fit === 'insufficient'}
                                   onClick={() => void act(() => api.installTts(m.id as TtsLocalModelId, status.local.activeBackend))}
                                 >
                                   {needBytes > 0 ? tt.localInstallSize(formatBytes(needBytes)) : tt.localInstall}
@@ -500,10 +550,18 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                       <span className="small" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         {installing && !job.total && <LogoSpinner size={12} />}
                         {job.step === 'model'
-                          ? tt.localSteps.model(job.backend === 'mlx-metal' ? tt.localMlxModelTitle : tt.localModelInfo[job.model][0])
+                          ? tt.localSteps.model(
+                              job.backend === 'mlx-metal'
+                                ? tt.localMlxModelTitle
+                                : job.backend === 'qwen-cuda'
+                                  ? tt.localCudaModelTitle
+                                  : tt.localModelInfo[job.model][0],
+                            )
                           : job.step === 'engine' && job.backend === 'mlx-metal'
                             ? tt.localSteps.mlxEngine
-                            : tt.localSteps[job.step]}
+                            : job.step === 'engine' && job.backend === 'qwen-cuda'
+                              ? tt.localSteps.cudaEngine
+                              : tt.localSteps[job.step]}
                         {job.total && job.received !== undefined
                           ? ` (${Math.min(100, Math.round((job.received / job.total) * 100))}%)`
                           : ''}

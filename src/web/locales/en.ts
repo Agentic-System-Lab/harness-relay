@@ -3392,7 +3392,7 @@ export const en: Messages = {
       cloud:
         'Synthesizes natural speech via OpenAI or any compatible /audio/speech endpoint in Model connections; keys stay on the server.',
       local:
-        'Runs Kokoro neural speech offline on this computer — with optional Apple Silicon Metal (MLX) or Linux NVIDIA CUDA GPU acceleration, or universal CPU (sherpa-onnx).',
+        'Runs neural speech offline on this computer — Qwen3-TTS 0.6B on Apple Silicon (MLX) or NVIDIA CUDA GPUs, or lightweight Kokoro v1.1 on universal CPU (sherpa-onnx).',
     },
     depthLabel: 'Default reading depth',
     depths: {
@@ -3417,13 +3417,23 @@ export const en: Messages = {
     localBackends: {
       auto: 'Auto',
       'mlx-metal': 'Apple Silicon GPU (MLX)',
-      'sherpa-cuda': 'NVIDIA GPU (CUDA)',
+      'qwen-cuda': 'NVIDIA GPU (CUDA)',
       'sherpa-cpu': 'CPU (sherpa-onnx)',
     },
     localHardwareDetected: (gpu, active) => `Detected hardware: ${gpu} · Active backend: ${active}`,
-    localMlxModelTitle: 'Kokoro 82M (MLX Metal GPU)',
+    localGpuMemorySummary: (avail, total) => (total ? `~${avail} / ${total} GPU VRAM free` : `~${avail} GPU VRAM available`),
+    localUnifiedMemorySummary: (avail, total) => (total ? `~${avail} / ${total} unified memory available` : `~${avail} memory available`),
+    localRamSummary: (avail) => `~${avail} RAM available`,
+    localNeedMemory: (mem) => `~${mem} RAM`,
+    localNeedVram: (mem) => `~${mem} VRAM`,
+    localMemoryInsufficient: (need, avail) =>
+      `Not enough GPU memory for this model (needs ~${need}, ~${avail} available). Free memory or switch to CPU (sherpa-onnx).`,
+    localMlxModelTitle: 'Qwen3-TTS 0.6B (MLX Metal GPU)',
     localMlxModelDesc:
-      'Runs natively on Apple Silicon GPU in an isolated local venv (~5–10× faster than CPU, bilingual Chinese & English voices)',
+      'High-naturalness bilingual Chinese & English multi-speaker speech (CustomVoice 8-bit safetensors) running natively on Apple Silicon GPU with telemetry disabled',
+    localCudaModelTitle: 'Qwen3-TTS 0.6B (NVIDIA CUDA GPU)',
+    localCudaModelDesc:
+      'High-naturalness bilingual Chinese & English multi-speaker speech (CustomVoice safetensors) running offline in an isolated PyTorch CUDA venv with telemetry disabled',
     localEngineMissing: (size) => `Not installed; installing downloads the official sherpa-onnx package from GitHub (${size}).`,
     localUnsupported: 'No prebuilt sherpa-onnx TTS package is available for this platform. Use System voice or Cloud model instead.',
     localModels: 'Local voice models',
@@ -3454,6 +3464,7 @@ export const en: Messages = {
     localSteps: {
       engine: 'Download sherpa-onnx TTS engine',
       mlxEngine: 'Set up Python environment for Apple Silicon GPU (MLX)',
+      cudaEngine: 'Set up Python PyTorch CUDA environment for Qwen3-TTS',
       model: (name) => `Download the ${name} model`,
       check: 'Verify speech engine',
     },

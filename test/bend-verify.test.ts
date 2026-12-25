@@ -9531,15 +9531,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
 
     // 9. Platform & GPU differentiated local backend selection: tts_select_local_backend (all 256 states)
-    const backendPrefs: Array<['auto' | 'sherpa-cpu' | 'sherpa-cuda' | 'mlx-metal', string]> = [
+    const backendPrefs: Array<['auto' | 'sherpa-cpu' | 'qwen-cuda' | 'mlx-metal', string]> = [
       ['auto', 'BackendAuto'],
       ['sherpa-cpu', 'BackendCpuPref'],
-      ['sherpa-cuda', 'BackendCudaPref'],
+      ['qwen-cuda', 'BackendCudaPref'],
       ['mlx-metal', 'BackendMlxPref'],
     ];
     const backendTagMap: Record<string, ReturnType<typeof ttsSelectLocalBackend>> = {
       BackendCpu: 'sherpa-cpu',
-      BackendCuda: 'sherpa-cuda',
+      BackendCuda: 'qwen-cuda',
       BackendMlx: 'mlx-metal',
     };
     for (const [pref, pTag] of backendPrefs) {

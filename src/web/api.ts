@@ -310,7 +310,12 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   return data as T;
 }
 
-async function requestBlob(path: string, body: unknown, signal?: AbortSignal, o: Sending = {}): Promise<Blob> {
+async function requestTtsAudio(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+  o: Sending = {},
+): Promise<{ blob: Blob; synthesizedRate?: number }> {
   const key = readKey();
   const res = await fetch(path, {
     method: 'POST',
@@ -320,10 +325,12 @@ async function requestBlob(path: string, body: unknown, signal?: AbortSignal, o:
   });
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-    if (res.status === 401 && (await signedOut(data.code, key, o))) return requestBlob(path, body, signal, { ...o, resent: true });
+    if (res.status === 401 && (await signedOut(data.code, key, o))) return requestTtsAudio(path, body, signal, { ...o, resent: true });
     throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, data.code);
   }
-  return res.blob();
+  const rawRate = Number(res.headers.get('X-TTS-Synthesized-Rate'));
+  const synthesizedRate = Number.isFinite(rawRate) && rawRate >= 0.5 && rawRate <= 2 ? rawRate : undefined;
+  return { blob: await res.blob(), synthesizedRate };
 }
 
 // An uncertain delivery retains its ID across retries and reloads. Only the digest
@@ -1499,7 +1506,7 @@ export const api = {
   uninstallTts: () => request<TtsStatus>('DELETE', '/api/tts'),
   prepareTts: () => request<TtsStatus>('POST', '/api/tts/prepare'),
   speakTts: (b: { text: string; speakerKey?: string; roster?: string[]; rate?: number; lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
-    requestBlob('/api/tts/speak', b, signal),
+    requestTtsAudio('/api/tts/speak', b, signal),
   conversationBriefing: (convId: string, b?: { lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
     request<TtsBriefingResult>('POST', `/api/conversations/${encodeURIComponent(convId)}/briefing`, b ?? {}, signal),
 

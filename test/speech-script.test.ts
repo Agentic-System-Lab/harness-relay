@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assignCloudVoice,
   assignKokoroSpeakerId,
-  assignMlxKokoroVoice,
+  assignQwenTtsVoice,
   buildOralBriefingContext,
   buildRoundDigestScript,
   containsLikelySecret,
@@ -177,11 +177,11 @@ describe('speechScript — chunking, language detection, and speaker mapping', (
     expect(k1).not.toBe(k2);
     expect(assignKokoroSpeakerId('a2', roster, 'zh-TW', false)).toBe(k1);
 
-    const m1 = assignMlxKokoroVoice('a1', roster, 'zh-TW', true);
-    const m2 = assignMlxKokoroVoice('a2', roster, 'zh-TW', true);
-    expect(m1).toMatch(/^z[fm]_/);
+    const m1 = assignQwenTtsVoice('a1', roster, 'zh-TW', true);
+    const m2 = assignQwenTtsVoice('a2', roster, 'zh-TW', true);
+    expect(['Vivian', 'Serena', 'Uncle_Fu', 'Dylan', 'Eric']).toContain(m1);
     expect(m1).not.toBe(m2);
-    expect(assignMlxKokoroVoice('a1', roster, 'en', true)).toMatch(/^[ab][fm]_/);
+    expect(['Ryan', 'Aiden', 'Vivian', 'Serena', 'Uncle_Fu']).toContain(assignQwenTtsVoice('a1', roster, 'en', true));
   });
 });
 
