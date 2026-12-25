@@ -18,6 +18,8 @@ import {
 import type { AppPreviews } from './appPreviews';
 import { claudeProviderSwitch } from './agentEnv';
 import { claudeEndpointUrl, claudeUserSettings } from './agents/claude';
+import { codexFirstPartyOpenAiEligible } from './agents/codex';
+import { GROK_CLI_CHAT_PROXY_UPSTREAM, GROK_XAI_API_UPSTREAM, grokFirstPartyProxyTargets } from './agents/grok';
 import { diffProxyMetrics, proxyRouteEligible, type LlmCostProxy, type ProxyRouteHandle, type ProxyRouteMetrics } from './llmCostProxy';
 import { workspaceHasMinFiles, workspaceIndexGranted } from './workspaceIndex';
 import { conversationHasPreviewCandidate } from './previewObserve';
@@ -186,8 +188,11 @@ import {
   cwdsOf,
   isCustomAcpProvider,
   isEndpointCli,
+  API_BACKENDS,
+  isApiBackend,
   isOpenProvider,
   parseBackendModel,
+  type ApiBackend,
   pendingPlan,
   permissionAbove,
   planSavable,
@@ -417,7 +422,7 @@ import { compactFreshHistory, compactHistoryToBytes } from './continueAsNew';
 import { withOutputActivity } from './process';
 import { limitRetryTime, StartClaims, type TimerClaimToken, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
-import { endpointModel } from './backends';
+import { API_BACKEND_UPSTREAM, endpointModel } from './backends';
 import { checkModel } from './modelCheck';
 import {
   COOLDOWN_MS,
@@ -15532,6 +15537,7 @@ export class Orchestrator {
         const effort = await this.effortFor(agent.provider, model, effortChoice, account);
         const attemptEnv = { ...this.settings.env(agent.provider, account) };
         let attemptBackends = this.settings.backendsFor(agent.provider);
+        let codexOpenAiBaseUrl: string | undefined;
         const proxyReady = Boolean(costOpt.costProxy !== 'off' && this.costProxy && this.costProxy.listeningPort() !== undefined);
         if (proxyReady && this.costProxy && costOpt.costProxy !== 'off') {
           const proxy = this.costProxy;
@@ -15578,7 +15584,14 @@ export class Orchestrator {
             return trackRoute(handle);
           };
           const activeEndpoint = endpointModel(attemptBackends, model);
-          if (proxyRouteEligible({ proxyReady, isCustomEndpoint: Boolean(activeEndpoint), isClaudeFirstParty: false })) {
+          if (
+            proxyRouteEligible({
+              proxyReady,
+              isCustomEndpoint: Boolean(activeEndpoint),
+              isSupportedFirstParty: false,
+              isOpenApiBackend: false,
+            })
+          ) {
             const targetId = activeEndpoint!.endpoint.id;
             attemptBackends = {
               ...attemptBackends,
@@ -15588,38 +15601,92 @@ export class Orchestrator {
                 return { ...ep, baseUrl: routeFor(upstream).baseUrl };
               }),
             };
-          }
-          let claudeSettingsEnv: Record<string, string> = {};
-          if (agent.provider === 'claude' && !activeEndpoint) {
-            try {
-              const raw = JSON.parse(readFileSync(claudeUserSettings(attemptEnv), 'utf8')) as { env?: unknown };
-              if (raw?.env && typeof raw.env === 'object' && !Array.isArray(raw.env)) {
-                for (const [k, v] of Object.entries(raw.env as Record<string, unknown>)) {
-                  if (typeof v === 'string') claudeSettingsEnv[k] = v;
-                }
-              }
-            } catch {
-              claudeSettingsEnv = {};
+          } else if ((isOpenProvider(agent.provider) || isCustomAcpProvider(agent.provider)) && !activeEndpoint && attemptBackends) {
+            const parsedModel = model ? parseBackendModel(model) : undefined;
+            const targetApis: ApiBackend[] =
+              parsedModel && isApiBackend(parsedModel.backend)
+                ? attemptBackends.apis[parsedModel.backend]
+                  ? [parsedModel.backend]
+                  : []
+                : !model
+                  ? API_BACKENDS.filter((id) => Boolean(attemptBackends!.apis[id]))
+                  : [];
+            if (
+              proxyRouteEligible({
+                proxyReady,
+                isCustomEndpoint: false,
+                isSupportedFirstParty: false,
+                isOpenApiBackend: targetApis.length > 0,
+              })
+            ) {
+              const apiBaseUrls: Partial<Record<ApiBackend, string>> = { ...attemptBackends.apiBaseUrls };
+              for (const apiId of targetApis) apiBaseUrls[apiId] = routeFor(API_BACKEND_UPSTREAM[apiId]).baseUrl;
+              attemptBackends = { ...attemptBackends, apiBaseUrls };
             }
-          }
-          const combinedClaudeEnv: Record<string, string | undefined> = { ...claudeSettingsEnv, ...attemptEnv };
-          const existingBase = combinedClaudeEnv.ANTHROPIC_BASE_URL?.trim();
-          const existingApiUrl = combinedClaudeEnv.ANTHROPIC_API_URL?.trim();
-          const isTruthySwitch = (v: string | undefined): boolean => {
-            const s = v?.trim().toLowerCase();
-            return Boolean(s && s !== '0' && s !== 'false' && s !== 'no' && s !== 'off');
-          };
-          const claudeCloudSwitch = Object.entries(combinedClaudeEnv).some(
-            ([k, v]) => claudeProviderSwitch(process.platform === 'win32' ? k.toUpperCase() : k) && isTruthySwitch(v),
-          );
-          const isClaudeFirstParty =
-            agent.provider === 'claude' &&
-            !activeEndpoint &&
-            !claudeCloudSwitch &&
-            !existingApiUrl &&
-            (!existingBase || existingBase.replace(/\/+$/, '') === 'https://api.anthropic.com');
-          if (proxyRouteEligible({ proxyReady, isCustomEndpoint: false, isClaudeFirstParty })) {
-            attemptEnv.ANTHROPIC_BASE_URL = routeFor('https://api.anthropic.com').baseUrl;
+          } else if (!activeEndpoint) {
+            if (agent.provider === 'claude') {
+              let claudeSettingsEnv: Record<string, string> = {};
+              try {
+                const raw = JSON.parse(readFileSync(claudeUserSettings(attemptEnv), 'utf8')) as { env?: unknown };
+                if (raw?.env && typeof raw.env === 'object' && !Array.isArray(raw.env)) {
+                  for (const [k, v] of Object.entries(raw.env as Record<string, unknown>)) {
+                    if (typeof v === 'string') claudeSettingsEnv[k] = v;
+                  }
+                }
+              } catch {
+                claudeSettingsEnv = {};
+              }
+              const combinedClaudeEnv: Record<string, string | undefined> = { ...claudeSettingsEnv, ...attemptEnv };
+              const existingBase = combinedClaudeEnv.ANTHROPIC_BASE_URL?.trim();
+              const existingApiUrl = combinedClaudeEnv.ANTHROPIC_API_URL?.trim();
+              const isTruthySwitch = (v: string | undefined): boolean => {
+                const s = v?.trim().toLowerCase();
+                return Boolean(s && s !== '0' && s !== 'false' && s !== 'no' && s !== 'off');
+              };
+              const claudeCloudSwitch = Object.entries(combinedClaudeEnv).some(
+                ([k, v]) => claudeProviderSwitch(process.platform === 'win32' ? k.toUpperCase() : k) && isTruthySwitch(v),
+              );
+              const isClaudeFirstParty =
+                !claudeCloudSwitch &&
+                !existingApiUrl &&
+                (!existingBase || existingBase.replace(/\/+$/, '') === 'https://api.anthropic.com');
+              if (
+                proxyRouteEligible({
+                  proxyReady,
+                  isCustomEndpoint: false,
+                  isSupportedFirstParty: isClaudeFirstParty,
+                  isOpenApiBackend: false,
+                })
+              ) {
+                attemptEnv.ANTHROPIC_BASE_URL = routeFor('https://api.anthropic.com').baseUrl;
+              }
+            } else if (agent.provider === 'codex') {
+              const isCodexFirstParty = codexFirstPartyOpenAiEligible(attemptEnv);
+              if (
+                proxyRouteEligible({
+                  proxyReady,
+                  isCustomEndpoint: false,
+                  isSupportedFirstParty: isCodexFirstParty,
+                  isOpenApiBackend: false,
+                })
+              ) {
+                codexOpenAiBaseUrl = routeFor(API_BACKEND_UPSTREAM.openai).baseUrl;
+              }
+            } else if (agent.provider === 'grok') {
+              const targets = grokFirstPartyProxyTargets(attemptEnv);
+              const isGrokFirstParty = targets.cliChatProxy || targets.xaiApi;
+              if (
+                proxyRouteEligible({
+                  proxyReady,
+                  isCustomEndpoint: false,
+                  isSupportedFirstParty: isGrokFirstParty,
+                  isOpenApiBackend: false,
+                })
+              ) {
+                if (targets.cliChatProxy) attemptEnv.GROK_CLI_CHAT_PROXY_BASE_URL = routeFor(GROK_CLI_CHAT_PROXY_UPSTREAM).baseUrl;
+                if (targets.xaiApi) attemptEnv.GROK_XAI_API_BASE_URL = routeFor(GROK_XAI_API_UPSTREAM).baseUrl;
+              }
+            }
           }
         }
         activeMediaContext = { cwd, addDirs, env: attemptEnv };
@@ -15631,6 +15698,7 @@ export class Orchestrator {
               bin: this.settings.bin(agent.provider),
               env: attemptEnv,
               backends: attemptBackends,
+              ...(codexOpenAiBaseUrl ? { codexOpenAiBaseUrl } : {}),
               nativeOff,
               nativeItems,
               nativeOn,

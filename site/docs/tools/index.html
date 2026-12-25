@@ -912,29 +912,55 @@
             </p>
             <ul>
               <li>
-                <b>Local tool-output compaction proxy</b> (default <b>Medium</b>): routes custom model endpoints and default
-                Claude Code turns through a loopback-only <code>127.0.0.1</code> proxy. Each new tool output is compacted once
-                and frozen by content hash—replacing repeated or line-shifted file re-reads with cross-tool pointers, trimming
-                verbose passing test logs while keeping failures and summaries, grouping repeated <code>grep</code> paths, and
-                (in <b>Heavy</b> mode) summarizing large homogeneous JSON arrays. Error outputs are never modified. Per-turn
-                savings, pointer hits and cache-prefix stability appear directly in
+                <b>Local tool-output compaction proxy</b> (default <b>Medium</b>): routes eligible model traffic through a
+                loopback-only <code>127.0.0.1</code> proxy (rejecting WebSocket upgrades with <code>426</code> so clients like
+                Codex fall back cleanly to HTTP SSE). Each new tool output is compacted once and frozen by content hash—replacing
+                repeated or line-shifted file re-reads (including JSON-wrapped reads such as Cline’s <code>read_files</code>)
+                with cross-tool pointers, trimming verbose passing test logs while keeping failures and summaries, grouping
+                repeated <code>grep</code> paths, and (in <b>Heavy</b> mode) summarizing large homogeneous JSON arrays. Error
+                outputs are never modified. Per-turn savings, pointer hits and cache-prefix stability appear directly in
                 <a href="../first-chat/#question-usage"><b>Question usage</b></a> whenever a turn avoids tool-output characters.
               </li>
               <li>
-                <b>Read-only <code>workspace_index</code> SQLite tool</b> (default <b>On</b>, minimum 100 files, max 2048 KB per
+                <b>Read-only <code>workspace_index</code> SQLite tool</b> (default <b>On</b>, minimum 10 files, max 2048 KB per
                 file, max 10,000 files): builds an incremental in-memory SQLite index of workspace <code>files</code>,
                 <code>symbols</code> (TS/JS, Python, Go, Rust) and <code>headings</code> (Markdown/JSON/metadata) for fast
-                single-call cross-file lookups and counts on larger folders, while staying detached on small folders so they pay
-                zero extra schema tokens. Enforces read-only <code>SELECT</code> queries and skips symlinks, <code>.env</code>/key
-                files and protected paths.
+                single-call cross-file lookups and counts on workspaces above the file threshold, while staying detached on tiny
+                folders so they pay zero extra schema tokens. Works across <b>all</b> CLIs with Harness Relay gateway access
+                (including Antigravity, Codex ChatGPT OAuth, GitHub Copilot, Muse Code, and custom ACP harnesses). Enforces
+                read-only <code>SELECT</code> queries and skips symlinks, <code>.env</code>/key files and protected paths.
               </li>
             </ul>
-            <p>
-              <b>Which tasks save the most tokens:</b> multi-turn edit → re-read → test debugging loops, large-repository
-              cross-file grep and symbol refactoring (100+ files), and long tool-heavy turns on default Claude Code or custom
-              endpoints where compacted outputs stay in context across many subsequent LLM calls. Single-turn chat or first-time
-              reads of unique files see little or no compaction by design.
-            </p>
+            <p><b>Supported agents and limitations:</b></p>
+            <ul>
+              <li>
+                <b>Routed through the local compaction proxy</b>: all custom model endpoints (vLLM, Ollama, LM Studio,
+                OpenAI-compatible servers) on every endpoint-capable CLI (Claude Code, Codex, Grok, Copilot BYOK, all five open
+                agents, and custom ACP harnesses in <code>backend</code> auth mode); all five open agents (OpenCode, Goose, Cline,
+                OpenHands, Pi) and <code>backend</code>-mode custom ACP harnesses using OpenAI, Anthropic, or xAI API keys;
+                first-party <b>Claude Code</b> (Anthropic OAuth or API key; skipped on Bedrock/Vertex or custom
+                <code>ANTHROPIC_BASE_URL</code>); first-party <b>Codex</b> on OpenAI API keys (via <code>openai_base_url</code>;
+                skipped on custom <code>config.toml</code> providers/URLs); and first-party <b>Grok</b> (<code>grok login</code>
+                and <code>XAI_API_KEY</code>; skipped on custom overrides).
+              </li>
+              <li>
+                <b>Not routed through the proxy (stays direct)</b>:
+                <b>Codex with ChatGPT OAuth sign-in</b> (uses <code>chatgpt.com/backend-api/</code>, which bundles account, cloud
+                skills, plugins, and connectors alongside responses); <b>Antigravity</b> (uses Google’s proprietary Cloud Code /
+                Gemini protocol rather than OpenAI/Anthropic JSON, and Google’s consumer login policy requires unmodified direct
+                connections); <b>first-party GitHub Copilot</b> (uses GitHub’s managed Copilot API with no first-party base URL
+                override—only BYOK custom endpoints use the proxy); <b>Muse Code</b> (uses Meta’s dedicated Model API and
+                catalog); and <b>custom ACP harnesses in <code>own</code> auth mode</b> (such as Qwen Code or MiniMax Code native
+                logins, which manage their own credentials and private endpoints).
+              </li>
+              <li>
+                <b>Where it saves the most</b>: multi-turn edit → re-read → test/grep coding loops, cross-file grep and symbol
+                refactoring (10+ files), and long tool-heavy turns on supported routes where compacted outputs stay in context
+                across many subsequent LLM calls (10–44% fewer cumulative tool-output characters with prompt-cache prefixes
+                preserved). Single-turn chat, first-time reads of unique files, or PDF/image-heavy conversations have little
+                redundant text output to compact, though <code>workspace_index</code> and on-demand tool loading still apply.
+              </li>
+            </ul>
           </section>
 
           <section id="hooks" aria-labelledby="hooks-title">

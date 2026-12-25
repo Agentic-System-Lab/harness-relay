@@ -32,11 +32,18 @@ export function proxyRequestAdmitted(o: { loopbackHost: boolean; hasOrigin: bool
 
 /**
  * Pure route eligibility rule (mirrored in `bend/cost_optimization.bend`):
- * routes traffic through the cost proxy ONLY when the proxy is listening and the target is either
- * a user-configured custom endpoint or Claude Code's default first-party Anthropic upstream.
+ * routes traffic through the cost proxy ONLY when the proxy is listening and the target is a
+ * user-configured custom endpoint, a supported first-party CLI upstream (Claude Code Anthropic,
+ * Codex OpenAI API-key, or Grok first-party), or an open agent's configured API backend
+ * (`openai`, `anthropic`, `xai`).
  */
-export function proxyRouteEligible(o: { proxyReady: boolean; isCustomEndpoint: boolean; isClaudeFirstParty: boolean }): boolean {
-  return o.proxyReady && (o.isCustomEndpoint || o.isClaudeFirstParty);
+export function proxyRouteEligible(o: {
+  proxyReady: boolean;
+  isCustomEndpoint: boolean;
+  isSupportedFirstParty: boolean;
+  isOpenApiBackend: boolean;
+}): boolean {
+  return o.proxyReady && (o.isCustomEndpoint || o.isSupportedFirstParty || o.isOpenApiBackend);
 }
 
 /**
@@ -162,7 +169,7 @@ function summarizeToolInput(name: string, input: unknown): string {
 }
 
 export function detectDialect(pathname: string): ProxyDialect {
-  if (/\/v1\/messages\/?$/.test(pathname)) return 'anthropic';
+  if (/\/(?:v1\/)?messages\/?$/.test(pathname)) return 'anthropic';
   if (/\/chat\/completions\/?$/.test(pathname)) return 'openai-chat';
   if (/\/responses\/?$/.test(pathname)) return 'openai-responses';
   return 'passthrough';
@@ -310,6 +317,28 @@ export function rewriteRequestPayload(
           if (!res.cached) compactedThisTurn++;
           return { ...msg, content: res.text };
         }
+      } else if (Array.isArray(msg.content)) {
+        const parts = msg.content as Array<Record<string, unknown>>;
+        const callIsError = parts.some((p) => p?.type === 'text' && typeof p.text === 'string' && looksLikeErrorOutput(p.text));
+        let partChanged = false;
+        const nextParts = parts.map((part, idx) => {
+          if (part?.type !== 'text' || typeof part.text !== 'string') return part;
+          const partId = `${callId}#${idx}`;
+          const res = store.compactBlock(partId, part.text, {
+            label,
+            isError: callIsError,
+            visibleCallIds,
+          });
+          visibleCallIds.add(partId);
+          if (res.changed) {
+            partChanged = true;
+            if (res.savedChars > 0) savedCharsThisCall += res.savedChars;
+            if (!res.cached) compactedThisTurn++;
+            return { ...part, text: res.text };
+          }
+          return part;
+        });
+        if (partChanged) return { ...msg, content: nextParts };
       }
       return msg;
     });
@@ -324,32 +353,71 @@ export function rewriteRequestPayload(
     const items = payload.input as Array<Record<string, unknown>>;
 
     for (const item of items) {
-      if (item?.type === 'function_call' && typeof item.call_id === 'string' && typeof item.name === 'string') {
+      if (
+        (item?.type === 'function_call' || item?.type === 'custom_tool_call') &&
+        typeof item.call_id === 'string' &&
+        typeof item.name === 'string'
+      ) {
         let parsedArgs: unknown;
+        const rawArgs = item.arguments ?? item.input;
         try {
-          parsedArgs = typeof item.arguments === 'string' ? JSON.parse(item.arguments) : item.arguments;
+          parsedArgs = typeof rawArgs === 'string' ? JSON.parse(rawArgs) : rawArgs;
         } catch {
           parsedArgs = undefined;
         }
         toolLabels.set(item.call_id, summarizeToolInput(item.name, parsedArgs));
+      } else if (item?.type === 'local_shell_call' && typeof item.call_id === 'string') {
+        const action = item.action as { command?: unknown } | undefined;
+        const cmd = Array.isArray(action?.command) ? action.command.join(' ') : action?.command;
+        toolLabels.set(item.call_id, summarizeToolInput('shell', cmd ? { cmd } : undefined));
       }
     }
 
     const visibleCallIds = new Set<string>();
     const nextItems = items.map((item) => {
-      if (item?.type !== 'function_call_output' || typeof item.output !== 'string') return item;
+      if (item?.type !== 'function_call_output' && item?.type !== 'custom_tool_call_output' && item?.type !== 'local_shell_call_output') {
+        return item;
+      }
       const callId = typeof item.call_id === 'string' ? item.call_id : '';
       const label = toolLabels.get(callId) ?? '';
-      const res = store.compactBlock(callId, item.output, {
-        label,
-        isError: looksLikeErrorOutput(item.output),
-        visibleCallIds,
-      });
-      visibleCallIds.add(callId);
-      if (res.changed) {
-        if (res.savedChars > 0) savedCharsThisCall += res.savedChars;
-        if (!res.cached) compactedThisTurn++;
-        return { ...item, output: res.text };
+      if (typeof item.output === 'string') {
+        const res = store.compactBlock(callId, item.output, {
+          label,
+          isError: looksLikeErrorOutput(item.output),
+          visibleCallIds,
+        });
+        visibleCallIds.add(callId);
+        if (res.changed) {
+          if (res.savedChars > 0) savedCharsThisCall += res.savedChars;
+          if (!res.cached) compactedThisTurn++;
+          return { ...item, output: res.text };
+        }
+        return item;
+      }
+      if (Array.isArray(item.output)) {
+        const parts = item.output as Array<Record<string, unknown>>;
+        const callIsError = parts.some(
+          (p) => (p?.type === 'input_text' || p?.type === 'text') && typeof p.text === 'string' && looksLikeErrorOutput(p.text),
+        );
+        let partChanged = false;
+        const nextParts = parts.map((part, idx) => {
+          if ((part?.type !== 'input_text' && part?.type !== 'text') || typeof part.text !== 'string') return part;
+          const partId = `${callId}#${idx}`;
+          const res = store.compactBlock(partId, part.text, {
+            label,
+            isError: callIsError,
+            visibleCallIds,
+          });
+          visibleCallIds.add(partId);
+          if (res.changed) {
+            partChanged = true;
+            if (res.savedChars > 0) savedCharsThisCall += res.savedChars;
+            if (!res.cached) compactedThisTurn++;
+            return { ...part, text: res.text };
+          }
+          return part;
+        });
+        if (partChanged) return { ...item, output: nextParts };
       }
       return item;
     });
@@ -466,6 +534,29 @@ export class LlmCostProxy {
           res.destroy();
         }
       });
+    });
+    server.on('clientError', (_err, socket) => {
+      if (!socket.destroyed) socket.destroy();
+    });
+    // Reject WebSocket upgrade attempts (e.g. Codex probing `/responses` over WS) with 426 so
+    // clients immediately fall back to standard HTTP SSE where payload compaction applies.
+    server.on('upgrade', (req, socket) => {
+      socket.on('error', () => {
+        if (!socket.destroyed) socket.destroy();
+      });
+      const port = this.port;
+      const host = req.headers.host?.toLowerCase();
+      const loopbackHost = Boolean(port && (host === `127.0.0.1:${port}` || host === `localhost:${port}`));
+      const hasOrigin = req.headers.origin !== undefined;
+      const rawUrl = req.url ?? '/';
+      const match = /^\/r\/([A-Za-z0-9_-]{16,64})(\/.*)?$/.exec(rawUrl);
+      const knownRoute = Boolean(match && this.routes.has(match[1]!));
+      if (!proxyRequestAdmitted({ loopbackHost, hasOrigin, knownRoute })) {
+        const status = !loopbackHost || hasOrigin ? '403 Forbidden' : '404 Not Found';
+        socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+        return;
+      }
+      socket.end('HTTP/1.1 426 Upgrade Required\r\nUpgrade: HTTP/1.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

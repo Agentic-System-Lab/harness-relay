@@ -514,11 +514,13 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
       env.OPENAI_API_KEY = backend.endpoint.apiKey || 'relay-endpoint';
       env.OPENAI_MODEL = backend.model;
     } else if (backend.backend === 'openai') {
+      if (backend.apiBaseUrl) env.OPENAI_BASE_URL = backend.apiBaseUrl;
       env.OPENAI_MODEL = backend.model;
     } else if (backend.backend === 'anthropic') {
+      if (backend.apiBaseUrl) env.ANTHROPIC_BASE_URL = backend.apiBaseUrl;
       env.ANTHROPIC_MODEL = backend.model;
     } else if (backend.backend === 'xai') {
-      env.OPENAI_BASE_URL = 'https://api.x.ai/v1';
+      env.OPENAI_BASE_URL = backend.apiBaseUrl ?? 'https://api.x.ai/v1';
       if (backend.env.XAI_API_KEY) env.OPENAI_API_KEY = backend.env.XAI_API_KEY;
       env.OPENAI_MODEL = backend.model;
     }

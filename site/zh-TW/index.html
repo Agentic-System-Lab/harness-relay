@@ -3154,7 +3154,7 @@
                   </summary>
                   <ul class="more">
                     <li><b><a href="docs/tools/#interactive-replies">互動式回覆與互動畫面</a></b>所有十一種程式的成員都能回傳原生圖表、方案比較矩陣、可排序表格、零腳本即時試算器、決策卡，以及可在對話旁側邊面板檢視的零連網視覺畫布、SVG 與 Mermaid 圖表，支援版本歷史、即時編輯、圈選提問標記成員與自動同步；在工具庫中預設開啟。</li>
-                    <li><b><a href="docs/tools/#token-cost-optimization">省 Token 優化</a></b>透過本機工具輸出壓縮代理（跨工具重複讀檔指標、精簡通過測試紀錄、grep 路徑分組）搭配大型工作區的唯讀 SQLite workspace_index 查詢，在不破壞 Prompt Cache 的前提下自動削減重複輸入 token，並於問題用量明細直接呈現每回合節省量；在工具庫中預設開啟。</li>
+                    <li><b><a href="docs/tools/#token-cost-optimization">省 Token 優化</a></b>透過本機工具輸出壓縮代理（涵蓋自訂端點、使用 API 金鑰的開源 agent 與客製化 ACP、Claude Code、Codex API 金鑰與 Grok，支援跨工具重複讀檔指標、精簡通過測試紀錄、grep 路徑分組）搭配工作區唯讀 SQLite workspace_index 查詢（預設 10 檔以上），在不破壞 Prompt Cache 的前提下自動削減重複輸入 token，並於問題用量明細直接呈現每回合節省量；在工具庫中預設開啟。</li>
                     <li><b><a href="docs/first-chat/#follow-up">追問一位成員</a></b>點回覆下方的追問圖示，或選取回覆中的一段文字，就能在右側面板私下追問該成員，不會進入主對話也不會讓其他成員看到；問過的按鈕會顯示次數，選取過的文字會有底色標記，點開就能看歷史（分享頁也看得到）。也可以在主輸入框直接追問上一題提到的線索。</li>
                     <li><b><a href="docs/first-chat/#pick-skill">用 / 挑技能</a></b>打 / 列出成員的技能，選一個就直接交給該成員、不經首席成員組隊，選多個則由首席成員組隊、分配給成員；新對話、新自動任務與新專案也有這份清單。內建的 harness-relay-doctor 會帶你拿掉各程式不必要載入的設定，讓每回合用更少 token。</li>
                     <li><b>複製、編輯與重試</b>把一則訊息或整段對話複製成 Markdown；編輯自己的訊息或重試某則回覆，團隊就從那裡重新回答。</li>

@@ -44,7 +44,7 @@ describe('server configuration from the environment', () => {
       headlessWindows: false,
       telemetry: false,
       workspaceIndex: true,
-      workspaceIndexMinFiles: 100,
+      workspaceIndexMinFiles: 10,
       workspaceIndexMaxFileKb: 2048,
       workspaceIndexMaxFiles: 10_000,
       workspaceIndexMaxRows: 100,
@@ -527,7 +527,7 @@ describe('server configuration from the environment', () => {
     expect(CONFIG.runCode).toBe(false);
     expect(CONFIG.rlmModel).toBeUndefined();
     expect(CONFIG.workspaceIndex).toBe(false);
-    expect(CONFIG.workspaceIndexMinFiles).toBe(100);
+    expect(CONFIG.workspaceIndexMinFiles).toBe(10);
     expect(CONFIG.workspaceIndexMaxFileKb).toBe(2048);
     expect(CONFIG.workspaceIndexMaxFiles).toBe(10_000);
     expect(CONFIG.workspaceIndexMaxRows).toBe(100);
@@ -575,7 +575,7 @@ describe('server configuration from the environment', () => {
     expect(bad.problems).toHaveLength(8);
     expect(bad.config.costProxy).toBe('medium');
     expect(bad.config.workspaceIndex).toBe(false);
-    expect(bad.config.workspaceIndexMinFiles).toBe(100);
+    expect(bad.config.workspaceIndexMinFiles).toBe(10);
     expect(bad.config.workspaceIndexMaxFileKb).toBe(2048);
     expect(bad.config.workspaceIndexMaxFiles).toBe(10_000);
     expect(bad.config.workspaceIndexMaxRows).toBe(100);

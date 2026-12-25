@@ -6445,8 +6445,9 @@ law proxy_never_admits_unknown_route:
 
 law proxy_route_never_eligible_when_not_ready:
   for custom: Bool
-  for claude: Bool
-  {CostOpt.proxy_route_eligible(False{}, custom, claude) == False{} : Bool}
+  for first_party: Bool
+  for open_api: Bool
+  {CostOpt.proxy_route_eligible(False{}, custom, first_party, open_api) == False{} : Bool}
 
 law workspace_index_skip_dir_never_indexed:
   for sym: Bool
@@ -6476,7 +6477,17 @@ law workspace_sql_overlong_always_rejected:
 
 law proxy_route_neither_target_never_eligible:
   for ready: Bool
-  {CostOpt.proxy_route_eligible(ready, False{}, False{}) == False{} : Bool}
+  {CostOpt.proxy_route_eligible(ready, False{}, False{}, False{}) == False{} : Bool}
+
+law proxy_route_open_api_backend_eligible_when_ready:
+  for custom: Bool
+  for first_party: Bool
+  {CostOpt.proxy_route_eligible(True{}, custom, first_party, True{}) == True{} : Bool}
+
+law proxy_route_supported_first_party_eligible_when_ready:
+  for custom: Bool
+  for open_api: Bool
+  {CostOpt.proxy_route_eligible(True{}, custom, True{}, open_api) == True{} : Bool}
 
 law proxy_passthrough_never_counts_savings:
   for ok: Bool

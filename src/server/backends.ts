@@ -45,6 +45,17 @@ export const API_BACKEND_HOST: Record<ApiBackend, string> = {
 };
 
 /**
+ * Canonical upstream base URLs for API backends when routed through the loopback cost proxy.
+ * Uses `/v1` on Anthropic too so both `/messages` (OpenCode/Cline) and `/v1/messages` (Goose/Pi/OpenHands,
+ * deduplicated by `resolveProxyTargetUrl`) reach `https://api.anthropic.com/v1/messages`.
+ */
+export const API_BACKEND_UPSTREAM: Record<ApiBackend, string> = {
+  openai: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com/v1',
+  xai: 'https://api.x.ai/v1',
+};
+
+/**
  * Variables the server may have inherited from the user's shell that would hand an open agent another
  * model provider's key, a sign-in, or another address for one: taken out of the open agents'
  * environment, which gets only the run's own backend (`BackendRun.env`). The well-known model APIs'
@@ -746,6 +757,8 @@ export interface BackendRun {
   env: Record<string, string>;
   /** The endpoint, when the model is on one: its base URL and key. */
   endpoint?: RunEndpoint;
+  /** Optional loopback proxy base URL overriding the canonical API host for an API backend. */
+  apiBaseUrl?: string;
   /** The hosts this run must reach ("host" or "host:port"): its model's backend. */
   hosts: string[];
   /**
@@ -785,13 +798,16 @@ export function backendRun(
   if (isApiBackend(parsed.backend)) {
     if (!b.apis[parsed.backend]) throw new AgentRunError(t().openBackendMissing(cli, API_BACKEND_LABEL[parsed.backend], id));
     const keys = own(parsed.backend);
+    const apiBaseUrl = b.apiBaseUrls?.[parsed.backend]?.trim() || undefined;
+    const host = apiBaseUrl ? urlHost(apiBaseUrl) : API_BACKEND_HOST[parsed.backend];
     return {
       id,
       backend: parsed.backend,
       kind: parsed.backend,
       model: parsed.model,
       env: backendEnv(keys),
-      hosts: [API_BACKEND_HOST[parsed.backend]],
+      ...(apiBaseUrl ? { apiBaseUrl } : {}),
+      hosts: host ? [host] : [],
       backends: keys,
     };
   }

@@ -203,16 +203,17 @@ export function clineMcpSettings(servers: McpServerSpec[] = [], cwd?: string): {
   return { mcpServers: out };
 }
 
-/** Its provider settings for the run: the provider, the model and, for an endpoint, its base URL (never a key). */
+/** Its provider settings for the run: the provider, the model and its base URL when overridden (never a key). */
 export function clineProviderSettings(run: BackendRun, now = new Date()): Record<string, unknown> {
   const provider = CLINE_PROVIDER[run.kind];
+  const baseUrl = run.endpoint?.baseUrl ?? run.apiBaseUrl;
   return {
     version: 1,
     lastUsedProvider: provider,
     modes: {},
     providers: {
       [provider]: {
-        settings: { provider, model: run.model, ...(run.endpoint ? { baseUrl: run.endpoint.baseUrl } : {}) },
+        settings: { provider, model: run.model, ...(baseUrl ? { baseUrl } : {}) },
         updatedAt: now.toISOString(),
         tokenSource: 'manual',
       },
@@ -538,7 +539,11 @@ function rpcText(err: unknown): string {
  * A prompt Cline failed, in words the user can act on: the key, the model, the reasoning effort it sent (`effort`,
  * `clineEffort()`), the endpoint, or Cline's own reason.
  */
-export function clineError(err: unknown, run: Pick<BackendRun, 'kind' | 'backend' | 'model' | 'endpoint'>, effort?: string): AgentRunError {
+export function clineError(
+  err: unknown,
+  run: Pick<BackendRun, 'kind' | 'backend' | 'model' | 'endpoint' | 'apiBaseUrl'>,
+  effort?: string,
+): AgentRunError {
   const detail = rpcText(err);
   const where = run.endpoint?.name || run.backend;
   const code = err instanceof RpcError ? err.code : undefined;
