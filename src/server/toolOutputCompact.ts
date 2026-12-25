@@ -247,8 +247,23 @@ export function passJsonArray(text: string): { text: string; changed: boolean } 
   return { text: next, changed: true };
 }
 
+const ERROR_OUTPUT_RE =
+  /(?:^|\n)\s*(?:Exit code:\s*[1-9]\d*|Command exited with code\s+[1-9]\d*|Traceback \(most recent call last\):|(?:Error|TypeError|SyntaxError|ReferenceError|RangeError|AssertionError|AggregateError|UnhandledPromiseRejection|FATAL|CRITICAL|panic):\s|fatal:\s|error\[E\d+\]:|npm (?:ERR!|error)\b)/;
+
+/**
+ * Conservative error-output detector for wire dialects without an explicit `is_error` flag
+ * (OpenAI Chat Completions and OpenAI Responses). Inspects only the opening lines so normal
+ * source code mentioning error classes later in a file is not misclassified.
+ */
+export function looksLikeErrorOutput(text: string): boolean {
+  if (!text) return false;
+  const head = text.split('\n', 12).join('\n');
+  return ERROR_OUTPUT_RE.test(head);
+}
+
 interface StoredOutput {
   outputNum: number;
+  callId: string;
   label: string;
   canonLines: string[];
 }
@@ -261,7 +276,13 @@ interface PatchEntry {
   passes: string[];
   pointerHits: number;
   pointerLinesSaved: number;
+  /** Earlier tool call IDs referenced by cross-tool pointers in `text`. */
+  referencedCallIds: string[];
 }
+
+const MAX_STORED_PATCHES = 4_000;
+const MAX_STORED_OUTPUTS = 2_000;
+const MAX_INDEXED_LINE_KEYS = 100_000;
 
 /**
  * Per-session Block-Hash Patch Store + Cross-tool Pointer Index.
@@ -299,21 +320,48 @@ export class BlockPatchStore {
   /**
    * Compact a tool output block or return its frozen patch if already seen in an earlier turn.
    * `isError` outputs are never modified (recorded as identity patches).
+   *
+   * When `o.visibleCallIds` is provided (all tool call IDs actually present earlier in the current
+   * request's `messages`/`input`), cross-tool pointers are restricted to those visible outputs so
+   * subagents and post-compaction turns never receive dangling pointers to unseen history.
    */
-  compactBlock(toolCallId: string, originalText: string, o: { label?: string; isError?: boolean } = {}): CompactBlockResult {
+  compactBlock(
+    toolCallId: string,
+    originalText: string,
+    o: { label?: string; isError?: boolean; visibleCallIds?: ReadonlySet<string> } = {},
+  ): CompactBlockResult {
     const key = hashText([toolCallId, originalText]);
     const existing = this.patches.get(key);
+    const visible = o.visibleCallIds;
     if (existing) {
+      const refsVisible = !visible || existing.referencedCallIds.every((id) => visible.has(id));
+      if (refsVisible) {
+        return {
+          text: existing.text,
+          changed: existing.changed,
+          cached: true,
+          rawChars: existing.rawChars,
+          compactedChars: existing.compactedChars,
+          savedChars: existing.rawChars - existing.compactedChars,
+          passes: existing.passes,
+          pointerHits: existing.pointerHits,
+          pointerLinesSaved: existing.pointerLinesSaved,
+        };
+      }
+      // Subagent or post-compaction fallback: earlier referenced output is absent from this request.
+      // Re-compact safely against only `visible` without mutating the primary frozen patch entry.
+      const fallback = this.runPasses(originalText, visible);
+      const changed = fallback.text !== originalText;
       return {
-        text: existing.text,
-        changed: existing.changed,
-        cached: true,
-        rawChars: existing.rawChars,
-        compactedChars: existing.compactedChars,
-        savedChars: existing.rawChars - existing.compactedChars,
-        passes: existing.passes,
-        pointerHits: existing.pointerHits,
-        pointerLinesSaved: existing.pointerLinesSaved,
+        text: fallback.text,
+        changed,
+        cached: false,
+        rawChars: originalText.length,
+        compactedChars: fallback.text.length,
+        savedChars: originalText.length - fallback.text.length,
+        passes: fallback.passes,
+        pointerHits: fallback.pointerHits,
+        pointerLinesSaved: fallback.pointerLinesSaved,
       };
     }
 
@@ -336,17 +384,65 @@ export class BlockPatchStore {
         passes: [],
         pointerHits: 0,
         pointerLinesSaved: 0,
+        referencedCallIds: [],
       };
-      this.patches.set(key, entry);
+      this.storePatch(key, entry);
       this.compactedChars += rawChars;
-      if (!o.isError && rawChars >= 80) this.indexOutput(originalText, o.label ?? '');
+      if (!o.isError && rawChars >= 80) this.indexOutput(toolCallId, originalText, o.label ?? '');
       return { ...entry, cached: false, savedChars: 0 };
     }
 
+    const { text, passes, pointerHits, pointerLinesSaved, referencedCallIds } = this.runPasses(originalText, visible);
+
+    // Index the final visible text so later outputs can point to it (never indexing pointer lines).
+    this.indexOutput(toolCallId, text, o.label ?? '');
+
+    const changed = text !== originalText;
+    const compactedChars = text.length;
+    this.compactedChars += compactedChars;
+    if (changed) {
+      this.compactedBlocks++;
+      this.pointerHits += pointerHits;
+      this.pointerLinesSaved += pointerLinesSaved;
+      for (const p of passes) this.passCounts[p] = (this.passCounts[p] ?? 0) + 1;
+    }
+
+    const entry: PatchEntry = {
+      text,
+      changed,
+      rawChars,
+      compactedChars,
+      passes,
+      pointerHits,
+      pointerLinesSaved,
+      referencedCallIds,
+    };
+    this.storePatch(key, entry);
+
+    return {
+      ...entry,
+      cached: false,
+      savedChars: rawChars - compactedChars,
+    };
+  }
+
+  private storePatch(key: string, entry: PatchEntry): void {
+    if (this.patches.size >= MAX_STORED_PATCHES) {
+      const oldest = this.patches.keys().next().value;
+      if (oldest !== undefined) this.patches.delete(oldest);
+    }
+    this.patches.set(key, entry);
+  }
+
+  private runPasses(
+    originalText: string,
+    visibleCallIds?: ReadonlySet<string>,
+  ): { text: string; passes: string[]; pointerHits: number; pointerLinesSaved: number; referencedCallIds: string[] } {
     let text = originalText;
     const passes: string[] = [];
     let pointerHits = 0;
     let pointerLinesSaved = 0;
+    let referencedCallIds: string[] = [];
 
     // Pass 1: Cleanup (light, medium, heavy)
     const c1 = passCleanup(text);
@@ -356,12 +452,13 @@ export class BlockPatchStore {
     }
 
     // Pass 2: Cross-tool Pointers (light, medium, heavy)
-    const ptr = this.applyCrossToolPointers(text);
+    const ptr = this.applyCrossToolPointers(text, visibleCallIds);
     if (ptr.changed) {
       text = ptr.text;
       passes.push('cross_tool_pointers');
       pointerHits = ptr.hits;
       pointerLinesSaved = ptr.linesSaved;
+      referencedCallIds = ptr.referencedCallIds;
     }
 
     // Pass 3 & 4: Test Log & Search Grouping (medium, heavy)
@@ -387,46 +484,22 @@ export class BlockPatchStore {
       }
     }
 
-    // Index the final visible text so later outputs can point to it (never indexing pointer lines).
-    this.indexOutput(text, o.label ?? '');
-
-    const changed = text !== originalText;
-    const compactedChars = text.length;
-    this.compactedChars += compactedChars;
-    if (changed) {
-      this.compactedBlocks++;
-      this.pointerHits += pointerHits;
-      this.pointerLinesSaved += pointerLinesSaved;
-      for (const p of passes) this.passCounts[p] = (this.passCounts[p] ?? 0) + 1;
-    }
-
-    const entry: PatchEntry = {
-      text,
-      changed,
-      rawChars,
-      compactedChars,
-      passes,
-      pointerHits,
-      pointerLinesSaved,
-    };
-    this.patches.set(key, entry);
-
-    return {
-      ...entry,
-      cached: false,
-      savedChars: rawChars - compactedChars,
-    };
+    return { text, passes, pointerHits, pointerLinesSaved, referencedCallIds };
   }
 
-  /** Replace contiguous line spans that already appeared in earlier outputs with compact pointers. */
-  private applyCrossToolPointers(text: string): { text: string; changed: boolean; hits: number; linesSaved: number } {
-    if (!this.outputs.length) return { text, changed: false, hits: 0, linesSaved: 0 };
+  /** Replace contiguous line spans that already appeared in earlier visible outputs with compact pointers. */
+  private applyCrossToolPointers(
+    text: string,
+    visibleCallIds?: ReadonlySet<string>,
+  ): { text: string; changed: boolean; hits: number; linesSaved: number; referencedCallIds: string[] } {
+    if (!this.outputs.length) return { text, changed: false, hits: 0, linesSaved: 0, referencedCallIds: [] };
 
     const rawLines = text.split('\n');
-    if (rawLines.length < this.minPointerLines) return { text, changed: false, hits: 0, linesSaved: 0 };
+    if (rawLines.length < this.minPointerLines) return { text, changed: false, hits: 0, linesSaved: 0, referencedCallIds: [] };
     const canonLines = rawLines.map(canonicalLineForMatch);
 
     const out: string[] = [];
+    const referenced = new Set<string>();
     let i = 0;
     let hits = 0;
     let linesSaved = 0;
@@ -450,7 +523,9 @@ export class BlockPatchStore {
         const startScan = Math.max(0, candidates.length - 24);
         for (let c = candidates.length - 1; c >= startScan; c--) {
           const cand = candidates[c]!;
-          const prior = this.outputs[cand.outIdx]!;
+          const prior = this.outputs[cand.outIdx];
+          if (!prior) continue;
+          if (visibleCallIds && !visibleCallIds.has(prior.callId)) continue;
           let len = 1;
           while (
             i + len < rawLines.length &&
@@ -475,6 +550,7 @@ export class BlockPatchStore {
         const marker = `[same ${bestLen} lines as output #${prior.outputNum}${label}, lines ${bestStartLine + 1}-${bestStartLine + bestLen}]`;
         if (replacedChars >= this.minPointerChars && marker.length + 60 < replacedChars) {
           out.push(marker);
+          referenced.add(prior.callId);
           hits++;
           linesSaved += bestLen;
           i += bestLen;
@@ -486,21 +562,23 @@ export class BlockPatchStore {
       i++;
     }
 
-    if (hits === 0) return { text, changed: false, hits: 0, linesSaved: 0 };
-    return { text: out.join('\n'), changed: true, hits, linesSaved };
+    if (hits === 0) return { text, changed: false, hits: 0, linesSaved: 0, referencedCallIds: [] };
+    return { text: out.join('\n'), changed: true, hits, linesSaved, referencedCallIds: [...referenced] };
   }
 
-  private indexOutput(text: string, label: string): void {
+  private indexOutput(callId: string, text: string, label: string): void {
+    if (this.outputs.length >= MAX_STORED_OUTPUTS) return;
     const outIdx = this.outputs.length;
     const outputNum = outIdx + 1;
     const canonLines = text.split('\n').map(canonicalLineForMatch);
-    this.outputs.push({ outputNum, label, canonLines });
+    this.outputs.push({ outputNum, callId, label, canonLines });
 
     for (let lineIdx = 0; lineIdx < canonLines.length; lineIdx++) {
       const cl = canonLines[lineIdx]!;
       if (cl.length < 2 || POINTER_LINE_RE.test(cl)) continue;
       let list = this.lineIndex.get(cl);
       if (!list) {
+        if (this.lineIndex.size >= MAX_INDEXED_LINE_KEYS) continue;
         list = [];
         this.lineIndex.set(cl, list);
       }

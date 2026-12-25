@@ -327,7 +327,7 @@ type BriefingTools = Pick<AgentTools, 'memory' | 'skills' | 'leftOut'> & {
   meeting?: boolean;
   /** Read-only `preview_observe` tool is granted for this conversation's app preview. */
   preview?: boolean;
-  /** Read-only `workspace_index` SQLite metadata tool is granted (`RELAY_WORKSPACE_INDEX=on`). */
+  /** Read-only `workspace_index` SQLite metadata tool is granted (default on above the file threshold). */
   workspaceIndex?: boolean;
   /**
    * Long-term memory, when it is on: the pinned notes, loaded with every conversation they hold in,

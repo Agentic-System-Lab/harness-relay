@@ -6398,3 +6398,33 @@ law proxy_route_never_eligible_when_not_ready:
   for custom: Bool
   for claude: Bool
   {CostOpt.proxy_route_eligible(False{}, custom, claude) == False{} : Bool}
+
+law workspace_index_skip_dir_never_indexed:
+  for sym: Bool
+  for sens: Bool
+  for size: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(sym, sens, True{}, size, prot) == False{} : Bool}
+
+law workspace_index_oversized_never_indexed:
+  for sym: Bool
+  for sens: Bool
+  for skip: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(sym, sens, skip, False{}, prot) == False{} : Bool}
+
+law workspace_sql_non_select_always_rejected:
+  for single: Bool
+  for wr: Bool
+  for within: Bool
+  {CostOpt.workspace_sql_allowed(False{}, single, wr, within) == False{} : Bool}
+
+law workspace_sql_overlong_always_rejected:
+  for sel: Bool
+  for single: Bool
+  for wr: Bool
+  {CostOpt.workspace_sql_allowed(sel, single, wr, False{}) == False{} : Bool}
+
+law proxy_route_neither_target_never_eligible:
+  for ready: Bool
+  {CostOpt.proxy_route_eligible(ready, False{}, False{}) == False{} : Bool}

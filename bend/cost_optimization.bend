@@ -8,8 +8,9 @@ import Base
 # --- Phase 1: Workspace Metadata Index --------------------------------------
 
 # `workspaceIndexGranted()` in src/server/workspaceIndex.ts:
-# Granted ONLY when opted in (`RELAY_WORKSPACE_INDEX=on`), the workspace meets the minimum file
-# threshold (`RELAY_WORKSPACE_INDEX_MIN_FILES`), and the gateway is available.
+# Granted ONLY when enabled (on by default; toggled in Settings → Tools → Tool library or
+# `RELAY_WORKSPACE_INDEX`), the workspace meets the minimum file threshold
+# (`RELAY_WORKSPACE_INDEX_MIN_FILES`), and the gateway is available.
 def workspace_index_granted(
   enabled: Bool,
   file_count_meets_min: Bool,

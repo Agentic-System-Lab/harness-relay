@@ -629,7 +629,8 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
  * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
  * Settings → Tools → Tool library has them on and the member may edit files), `meeting` (local meeting
  * notes transcript tool), `preview` (read-only observation of this conversation's app preview), and
- * `workspace` (read-only SQLite workspace metadata index, opted in via `RELAY_WORKSPACE_INDEX=on`).
+ * `workspace` (read-only SQLite workspace metadata index, on by default via Settings → Tools → Tool library
+ * or `RELAY_WORKSPACE_INDEX=off`).
  */
 export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace';
 

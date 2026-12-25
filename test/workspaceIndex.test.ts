@@ -214,4 +214,63 @@ describe('workspaceIndex (Phase 1)', () => {
       idx.close();
     }
   });
+
+  it('blocks comment-quote SQL smuggling, recursive CTEs, load_extension, sensitive configs, binary overwrites, and per-turn denials', async () => {
+    // SQL injection / DoS hardening
+    expect(() => assertReadOnlySql("WITH x AS (SELECT 1) /* ' */ DELETE FROM files -- '")).toThrow();
+    expect(() => assertReadOnlySql("SELECT 1 -- '\n; DROP TABLE files -- '")).toThrow();
+    expect(() => assertReadOnlySql("SELECT load_extension('/tmp/x.so')")).toThrow();
+    expect(() => assertReadOnlySql('WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM r) SELECT * FROM r')).toThrow();
+    expect(() => assertReadOnlySql('SELECT 1 /* unclosed comment')).toThrow();
+
+    // Sensitive filenames + redacted config values
+    expect(isSensitiveFile('secrets.yaml')).toBe(true);
+    expect(isSensitiveFile('auth.json')).toBe(true);
+    expect(isSensitiveFile('.npmrc')).toBe(true);
+    expect(isSensitiveFile('service-account.json')).toBe(true);
+
+    const cfgJson = JSON.stringify({ title: 'App', api_key: 'sk-super-secret-value', password: 'hunter2' });
+    const h = extractHeadings('.json', [cfgJson], cfgJson);
+    expect(h.headings.find((x) => x.title === 'api_key')?.preview).toBe('[redacted]');
+    expect(h.headings.find((x) => x.title === 'password')?.preview).toBe('[redacted]');
+
+    // Text -> binary overwrite removes stale SQLite rows + per-turn extraProtectedPaths excludes denied dirs
+    const root = makeTmpDir();
+    const deniedDir = join(root, 'other-worktree');
+    mkdirSync(deniedDir, { recursive: true });
+    writeFileSync(join(root, 'mod.ts'), 'export function liveFn() {}\n');
+    writeFileSync(join(deniedDir, 'other.ts'), 'export function hiddenFn() {}\n');
+
+    const reg = new WorkspaceIndexRegistry();
+    const tool = workspaceIndexTool(reg);
+    try {
+      const idx = reg.forRoot(root);
+      expect(idx.query('SELECT path FROM files ORDER BY path').rows.map((r) => r.path)).toEqual(['mod.ts', 'other-worktree/other.ts']);
+
+      // Overwrite mod.ts with binary bytes (contains NUL byte) -> stale rows must disappear
+      writeFileSync(join(root, 'mod.ts'), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+      expect(idx.query("SELECT path FROM files WHERE path = 'mod.ts'").rows).toEqual([]);
+      expect(idx.query("SELECT name FROM symbols WHERE name = 'liveFn'").rows).toEqual([]);
+
+      // Per-turn protectedPaths via GatewayContext hides other-worktree
+      const res = await tool.run!(
+        { sql: 'SELECT path FROM files ORDER BY path' },
+        {
+          convId: 'c1',
+          agentId: 'a1',
+          agentName: 'Builder',
+          messageId: 'm1',
+          cwd: root,
+          protectedPaths: [deniedDir],
+          permission: 'edit',
+          unattended: false,
+          signal: new AbortController().signal,
+        },
+      );
+      expect(res.isError).toBeFalsy();
+      expect((JSON.parse(res.text) as { rows: unknown[] }).rows).toEqual([]);
+    } finally {
+      reg.closeAll();
+    }
+  });
 });

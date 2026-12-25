@@ -612,7 +612,7 @@ await gateway
       err instanceof GatewaySocketPathError ? `${err.message}.` : err,
     ),
   );
-void costProxy.start().catch((err: unknown) => console.error('[server] could not start LLM cost proxy:', err));
+await costProxy.start().catch((err: unknown) => console.error('[server] could not start LLM cost proxy:', err));
 
 const port = apiPort();
 const host = process.env.HOST ?? DEFAULT_HOST;

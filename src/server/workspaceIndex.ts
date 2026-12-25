@@ -55,7 +55,7 @@ export { DEFAULT_WORKSPACE_INDEX_MIN_FILES };
 
 /**
  * Pure decision gate (mirrored in `bend/cost_optimization.bend`):
- * `workspace_index` is granted to a turn ONLY when opted in, the gateway is active, and the workspace
+ * `workspace_index` is granted to a turn ONLY when enabled, the gateway is active, and the workspace
  * meets the minimum file threshold.
  */
 export function workspaceIndexGranted(o: { enabled: boolean; fileCountMeetsMin: boolean; hasGateway: boolean }): boolean {
@@ -89,11 +89,14 @@ export function workspaceSqlAllowed(o: {
   return o.startsSelectOrWith && o.singleStatement && !o.hasWriteKeyword && o.withinLength;
 }
 
+const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
+const MAX_PRESCAN_ENTRIES = 20_000;
+
 function isUnderProtected(fullPath: string, protectedRoots: readonly string[]): boolean {
   if (!protectedRoots.length) return false;
-  const resolved = resolve(fullPath);
+  const resolved = CASE_INSENSITIVE_FS ? resolve(fullPath).toLowerCase() : resolve(fullPath);
   for (const p of protectedRoots) {
-    const base = resolve(p);
+    const base = CASE_INSENSITIVE_FS ? resolve(p).toLowerCase() : resolve(p);
     if (resolved === base || resolved.startsWith(base + sep)) return true;
   }
   return false;
@@ -101,7 +104,7 @@ function isUnderProtected(fullPath: string, protectedRoots: readonly string[]): 
 
 /**
  * Fast early-exit check for whether `root` contains at least `minFiles` indexable files.
- * Stops walking immediately once the threshold is reached (typically < 2ms).
+ * Stops walking immediately once the threshold or pre-scan entry budget is reached (typically < 2ms).
  */
 export function workspaceHasMinFiles(
   root: string,
@@ -119,8 +122,10 @@ export function workspaceHasMinFiles(
   }
   const prot = protectedPaths.map((p) => resolve(realPath(p)));
   let count = 0;
+  let visited = 0;
 
   const walk = (dir: string): boolean => {
+    if (visited >= MAX_PRESCAN_ENTRIES) return false;
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -128,6 +133,7 @@ export function workspaceHasMinFiles(
       return false;
     }
     for (const entry of entries) {
+      if (++visited > MAX_PRESCAN_ENTRIES) return false;
       if (entry.isSymbolicLink()) continue;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
@@ -166,9 +172,19 @@ export function workspaceHasMinFiles(
 export function isSensitiveFile(name: string): boolean {
   const lower = name.toLowerCase();
   if (lower === '.env' || lower.startsWith('.env.')) return true;
+  if (lower === '.npmrc' || lower === '.netrc' || lower === '.pypirc' || lower === 'auth.json') return true;
   if (lower.endsWith('.pem') || lower.endsWith('.key') || lower.endsWith('.p12') || lower.endsWith('.pfx')) return true;
   if (lower.endsWith('.db') || lower.endsWith('.sqlite') || lower.endsWith('.sqlite3')) return true;
-  if (lower === 'id_rsa' || lower === 'id_ed25519' || lower.includes('credentials') || lower.includes('secrets.key')) return true;
+  if (
+    lower === 'id_rsa' ||
+    lower === 'id_ed25519' ||
+    lower.includes('credential') ||
+    lower.includes('secret') ||
+    lower.includes('service-account') ||
+    lower.includes('service_account')
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -302,6 +318,8 @@ export function extractSymbols(ext: string, lines: readonly string[]): IndexedSy
   return out;
 }
 
+const SECRET_KEY_RE = /(?:^|[_-])(?:secret|token|password|passwd|api_?key|private_?key|access_?key|auth|credential)s?(?:$|[_-])/i;
+
 /** Extract structured headings, metadata keys, and section previews from docs, logs, and config files. */
 export function extractHeadings(ext: string, lines: readonly string[], rawText: string): { summary: string; headings: IndexedHeading[] } {
   const headings: IndexedHeading[] = [];
@@ -329,8 +347,9 @@ export function extractHeadings(ext: string, lines: readonly string[], rawText: 
         const titleKeys = ['title', 'name', 'document', 'subject', 'service', 'id', 'description', 'summary'];
         const summaryParts: string[] = [];
         for (const [k, v] of entries.slice(0, 40)) {
-          const valPreview =
-            typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+          const valPreview = SECRET_KEY_RE.test(k)
+            ? '[redacted]'
+            : typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
               ? clip(String(v), 120)
               : Array.isArray(v)
                 ? `[array(${v.length})]`
@@ -379,9 +398,9 @@ export function extractHeadings(ext: string, lines: readonly string[], rawText: 
         if (!summary) summary = `[${title}]`;
       } else if (i < 25 && (m = kvRe.exec(line))) {
         const key = m[1]!.trim();
-        const val = clip(m[2]!, 120);
+        const val = SECRET_KEY_RE.test(key) ? '[redacted]' : clip(m[2]!, 120);
         headings.push({ level: 2, line: i + 1, title: key, preview: val });
-        if (keyMetaParts.length < 4) keyMetaParts.push(`${key}: ${val}`);
+        if (keyMetaParts.length < 4 && val !== '[redacted]') keyMetaParts.push(`${key}: ${val}`);
       }
       if (headings.length >= 120) break;
     }
@@ -402,25 +421,31 @@ export function extractHeadings(ext: string, lines: readonly string[], rawText: 
   return { summary, headings };
 }
 
+const FORBIDDEN_SQL_RE =
+  /\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|LOAD_EXTENSION|RECURSIVE)\b/i;
+
 /** Validate that a SQL query is strictly a single read-only SELECT / WITH statement. */
 export function assertReadOnlySql(sql: string): string {
   const trimmed = sql.trim().replace(/;+\s*$/, '');
   if (!trimmed) throw new Error('SQL query must not be empty.');
   const withinLength = trimmed.length <= 4000;
-  // Strip single-line and block comments before checking statement head and semicolons.
-  const withoutStrings = trimmed.replace(/'(?:''|[^'])*'/g, "''").replace(/"(?:""|[^"])*"/g, '""');
-  const stripped = withoutStrings
-    .replace(/--[^\n]*/g, ' ')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+  // Lex string literals and SQL comments in a single pass so comments cannot open quotes
+  // and quotes cannot open comments. Reject unterminated block comments or quotes.
+  const stripped = trimmed
+    .replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\//g, (tok) =>
+      tok.startsWith("'") ? "''" : tok.startsWith('"') ? '""' : ' ',
+    )
     .trim();
-  const singleStatement = !stripped.includes(';');
+  const withoutCleanLiterals = stripped.replace(/''/g, '').replace(/""/g, '');
+  const hasUnterminated = stripped.includes('/*') || withoutCleanLiterals.includes("'") || withoutCleanLiterals.includes('"');
+  const singleStatement = !stripped.includes(';') && !hasUnterminated;
   const startsSelectOrWith = /^(?:SELECT|WITH)\b/i.test(stripped);
-  const hasWriteKeyword = /\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX)\b/i.test(stripped);
+  const hasWriteKeyword = FORBIDDEN_SQL_RE.test(stripped);
   if (!workspaceSqlAllowed({ startsSelectOrWith, singleStatement, hasWriteKeyword, withinLength })) {
     if (!withinLength) throw new Error('SQL query is too long (max 4000 chars).');
-    if (!singleStatement) throw new Error('Only a single SQL SELECT statement is allowed.');
+    if (!singleStatement) throw new Error('Only a single well-formed SQL SELECT statement is allowed.');
     if (!startsSelectOrWith) throw new Error('Only read-only SELECT (or WITH ... SELECT) statements are allowed.');
-    throw new Error('Write or administrative SQL keywords are not permitted.');
+    throw new Error('Write, recursive, or administrative SQL keywords are not permitted.');
   }
   return trimmed;
 }
@@ -493,10 +518,10 @@ export class WorkspaceMetadataIndex {
   }
 
   /** Incrementally scan the workspace directory, updating only added/modified/deleted files. */
-  refresh(): WorkspaceIndexStats {
+  refresh(extraProtectedPaths: readonly string[] = []): WorkspaceIndexStats {
     const t0 = performance.now();
     const seen = new Map<string, { full: string; mtimeMs: number; size: number }>();
-    const prot = this.protectedPaths().map((p) => resolve(realPath(p)));
+    const prot = [...this.protectedPaths(), ...extraProtectedPaths].map((p) => resolve(realPath(p)));
     const realRoot = realPath(this.root);
     const live = this.limits?.();
     const maxFiles = live?.maxFiles ?? this.maxFiles;
@@ -582,6 +607,9 @@ export class WorkspaceMetadataIndex {
           continue;
         }
         if (isBinary(buf)) {
+          delFile.run(rel);
+          delSym.run(rel);
+          delHead.run(rel);
           this.known.set(rel, { mtimeMs: info.mtimeMs, size: info.size });
           continue;
         }
@@ -635,20 +663,20 @@ export class WorkspaceMetadataIndex {
   }
 
   /** Execute a read-only SQL SELECT query after incrementally refreshing the index. */
-  query(sql: string, o: { maxRows?: number; maxChars?: number } = {}): WorkspaceQueryResult {
+  query(sql: string, o: { maxRows?: number; maxChars?: number; extraProtectedPaths?: readonly string[] } = {}): WorkspaceQueryResult {
     const clean = assertReadOnlySql(sql);
-    const stats = this.refresh();
+    const stats = this.refresh(o.extraProtectedPaths);
     const maxRows = Math.min(Math.max(o.maxRows ?? DEFAULT_MAX_ROWS, 1), 500);
     const maxChars = Math.min(Math.max(o.maxChars ?? DEFAULT_MAX_CHARS, 500), 64_000);
 
     this.db.exec('PRAGMA query_only = ON');
     try {
       const stmt = this.db.prepare(clean);
-      const all = stmt.all() as Record<string, unknown>[];
       const rows: Record<string, unknown>[] = [];
       let truncated = false;
       let chars = 2;
-      for (const row of all) {
+      for (const rawRow of stmt.iterate()) {
+        const row = rawRow as Record<string, unknown>;
         if (rows.length >= maxRows) {
           truncated = true;
           break;
@@ -769,6 +797,7 @@ export function workspaceIndexTool(
         const res = registry.forRoot(ctx.cwd).query(sql, {
           ...(maxRows !== undefined ? { maxRows } : {}),
           ...(maxChars !== undefined ? { maxChars } : {}),
+          ...(ctx.protectedPaths?.length ? { extraProtectedPaths: ctx.protectedPaths } : {}),
         });
         const payload = {
           rows: res.rows,

@@ -8602,3 +8602,44 @@ def Laws.proxy_never_admits_unknown_route(loopback, has_origin):
 
 def Laws.proxy_route_never_eligible_when_not_ready(custom, claude):
   {==}
+
+def Laws.workspace_index_skip_dir_never_indexed(sym, sens, size, prot):
+  match sym sens:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.workspace_index_oversized_never_indexed(sym, sens, skip, prot):
+  match sym sens skip:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.workspace_sql_non_select_always_rejected(single, wr, within):
+  {==}
+
+def Laws.workspace_sql_overlong_always_rejected(sel, single, wr):
+  match sel single wr:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.proxy_route_neither_target_never_eligible(ready):
+  match ready:
+    case True{}:
+      {==}
+    case False{}:
+      {==}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CostOptimizationSettingsView, CostProxyLevel } from '../../shared/types';
+import type { CostOptimizationSettingsView, CostOptimizationUpdate, CostProxyLevel } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { LibraryCategory } from './ToolsSettings';
@@ -48,41 +48,41 @@ export function CostOptimizationSection() {
   const minParsed = parseIntField(minFiles, 0, 100_000);
   const maxKbParsed = parseIntField(maxFileKb, 64, 20_480);
   const maxFilesParsed = parseIntField(maxFiles, 100, 200_000);
-  const allValid = minParsed.valid && maxKbParsed.valid && maxFilesParsed.valid;
+  const fieldError = !indexOn
+    ? ''
+    : !minParsed.valid
+      ? c.minFilesError
+      : !maxKbParsed.valid
+        ? c.maxFileKbError
+        : !maxFilesParsed.valid
+          ? c.maxFilesError
+          : '';
+  const allValid = !fieldError;
   const desiredProxy: CostProxyLevel = proxyOn ? level : 'off';
-  const changed =
-    Boolean(view) &&
-    (desiredProxy !== view!.costProxy ||
-      indexOn !== view!.workspaceIndex ||
-      (minParsed.valid && minParsed.n !== view!.workspaceIndexMinFiles) ||
-      (maxKbParsed.valid && maxKbParsed.n !== view!.workspaceIndexMaxFileKb) ||
-      (maxFilesParsed.valid && maxFilesParsed.n !== view!.workspaceIndexMaxFiles));
+  const proxyChanged = Boolean(view) && desiredProxy !== view!.costProxy;
+  const indexToggleChanged = Boolean(view) && indexOn !== view!.workspaceIndex;
+  const minChanged = Boolean(view) && indexOn && minParsed.valid && minParsed.n !== view!.workspaceIndexMinFiles;
+  const maxKbChanged = Boolean(view) && indexOn && maxKbParsed.valid && maxKbParsed.n !== view!.workspaceIndexMaxFileKb;
+  const maxFilesChanged = Boolean(view) && indexOn && maxFilesParsed.valid && maxFilesParsed.n !== view!.workspaceIndexMaxFiles;
+  const changed = proxyChanged || indexToggleChanged || minChanged || maxKbChanged || maxFilesChanged;
 
   const save = async () => {
-    if (!minParsed.valid) {
-      setError(c.minFilesError);
+    if (fieldError) {
+      setError(fieldError);
       return;
     }
-    if (!maxKbParsed.valid) {
-      setError(c.maxFileKbError);
-      return;
-    }
-    if (!maxFilesParsed.valid) {
-      setError(c.maxFilesError);
-      return;
-    }
+    const patch: CostOptimizationUpdate = {};
+    if (proxyChanged) patch.costProxy = desiredProxy;
+    if (indexToggleChanged) patch.workspaceIndex = indexOn;
+    if (minChanged) patch.workspaceIndexMinFiles = minParsed.n;
+    if (maxKbChanged) patch.workspaceIndexMaxFileKb = maxKbParsed.n;
+    if (maxFilesChanged) patch.workspaceIndexMaxFiles = maxFilesParsed.n;
+    if (!Object.keys(patch).length) return;
+
     setBusy(true);
     setError('');
     try {
-      show(
-        await api.updateCostOptimizationSettings({
-          costProxy: desiredProxy,
-          workspaceIndex: indexOn,
-          workspaceIndexMinFiles: minParsed.n,
-          workspaceIndexMaxFileKb: maxKbParsed.n,
-          workspaceIndexMaxFiles: maxFilesParsed.n,
-        }),
-      );
+      show(await api.updateCostOptimizationSettings(patch));
       setDone(true);
     } catch (e) {
       setError((e as Error).message);
@@ -111,7 +111,7 @@ export function CostOptimizationSection() {
       </label>
 
       {proxyOn && (
-        <div className="field-row">
+        <div className="field">
           <label className="small" htmlFor="cost-opt-level">
             {c.levelLabel}
           </label>
@@ -140,6 +140,7 @@ export function CostOptimizationSection() {
           disabled={!view || busy}
           onChange={(e) => {
             setIndexOn(e.target.checked);
+            setError('');
             setDone(false);
           }}
         />
@@ -148,7 +149,7 @@ export function CostOptimizationSection() {
 
       {indexOn && (
         <>
-          <div className="field-row">
+          <div className="field">
             <label className="small" htmlFor="cost-opt-min-files">
               {c.minFilesLabel}
             </label>
@@ -162,12 +163,13 @@ export function CostOptimizationSection() {
               disabled={!view || busy}
               onChange={(e) => {
                 setMinFiles(e.target.value);
+                setError('');
                 setDone(false);
               }}
             />
             <span className="muted small">{c.minFilesHint}</span>
           </div>
-          <div className="field-row">
+          <div className="field">
             <label className="small" htmlFor="cost-opt-max-file-kb">
               {c.maxFileKbLabel}
             </label>
@@ -181,12 +183,13 @@ export function CostOptimizationSection() {
               disabled={!view || busy}
               onChange={(e) => {
                 setMaxFileKb(e.target.value);
+                setError('');
                 setDone(false);
               }}
             />
             <span className="muted small">{c.maxFileKbHint}</span>
           </div>
-          <div className="field-row">
+          <div className="field">
             <label className="small" htmlFor="cost-opt-max-files">
               {c.maxFilesLabel}
             </label>
@@ -200,6 +203,7 @@ export function CostOptimizationSection() {
               disabled={!view || busy}
               onChange={(e) => {
                 setMaxFiles(e.target.value);
+                setError('');
                 setDone(false);
               }}
             />
@@ -227,7 +231,7 @@ export function CostOptimizationSection() {
         </div>
       </div>
 
-      {error && <p className="error-line">{error}</p>}
+      {(fieldError || error) && <p className="error-line">{fieldError || error}</p>}
       <div className="button-row">
         <span className="muted small" role="status">
           {done && !changed ? t.tools.saved : ''}

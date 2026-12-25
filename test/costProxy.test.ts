@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,8 +11,15 @@ import { Orchestrator } from '../src/server/orchestrator';
 import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
-import { BlockPatchStore, passJsonArray, passSearchGroup, passTestLog } from '../src/server/toolOutputCompact';
-import { extractUsageFromResponse, LlmCostProxy, rewriteRequestPayload } from '../src/server/llmCostProxy';
+import { gzipSync } from 'node:zlib';
+import { BlockPatchStore, looksLikeErrorOutput, passJsonArray, passSearchGroup, passTestLog } from '../src/server/toolOutputCompact';
+import {
+  detectDialect,
+  extractUsageFromResponse,
+  LlmCostProxy,
+  resolveProxyTargetUrl,
+  rewriteRequestPayload,
+} from '../src/server/llmCostProxy';
 
 const cleanup: Array<() => Promise<void>> = [];
 
@@ -369,5 +376,175 @@ describe('LlmCostProxy (Phase 2)', () => {
     expect(badMaxFiles.status).toBe(400);
     const empty = await app.request('/api/cost-optimization/settings', put({}));
     expect(empty.status).toBe(400);
+  });
+
+  it('deduplicates /v1 on custom endpoints, rejects path traversal, and keeps count_tokens passthrough', async () => {
+    expect(detectDialect('/v1/messages')).toBe('anthropic');
+    expect(detectDialect('/v1/messages/count_tokens')).toBe('passthrough');
+    expect(detectDialect('/v1/chat/completions')).toBe('openai-chat');
+    expect(detectDialect('/v1/responses')).toBe('openai-responses');
+
+    expect(resolveProxyTargetUrl('http://localhost:11434/v1', '/v1/messages')).toBe('http://localhost:11434/v1/messages');
+    expect(resolveProxyTargetUrl('http://localhost:11434', '/v1/messages')).toBe('http://localhost:11434/v1/messages');
+    expect(resolveProxyTargetUrl('http://localhost:11434/v1', '/../admin')).toBeUndefined();
+    expect(resolveProxyTargetUrl('http://localhost:11434/v1', '/%2e%2e/admin')).toBeUndefined();
+
+    const seenPaths: string[] = [];
+    const seenEncodings: Array<string | undefined> = [];
+    let dropStream = false;
+    const upstream: Server = createServer((req, res) => {
+      seenPaths.push(req.url ?? '');
+      seenEncodings.push(req.headers['content-encoding']);
+      req.resume();
+      req.on('end', () => {
+        if (dropStream) {
+          dropStream = false;
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write('event: message_start\ndata: {}\n\n');
+          res.socket?.destroy();
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+    cleanup.push(() => new Promise<void>((r) => upstream.close(() => r())));
+    const upPort = (upstream.address() as AddressInfo).port;
+
+    const proxy = new LlmCostProxy();
+    await proxy.start();
+    cleanup.push(() => proxy.stop());
+    const route = proxy.createRoute(`http://127.0.0.1:${upPort}/v1`, { level: 'medium' });
+
+    // 1. /v1 upstream + /v1/messages must NOT become /v1/v1/messages
+    const r1 = await fetch(`${route.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen', messages: [] }),
+    });
+    expect(r1.status).toBe(200);
+    expect(seenPaths[0]).toBe('/v1/messages');
+
+    // 2. count_tokens is passthrough and does NOT increment llmCalls
+    const r2 = await fetch(`${route.baseUrl}/v1/messages/count_tokens`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen', messages: [] }),
+    });
+    expect(r2.status).toBe(200);
+    expect(route.metrics().llmCalls).toBe(1);
+
+    // 3. Raw path traversal rejected with 400 (httpRequest avoids WHATWG URL client-side normalization)
+    const traversalStatus = await new Promise<number>((resolve, reject) => {
+      const parsed = new URL(route.baseUrl);
+      const req = httpRequest(
+        { hostname: '127.0.0.1', port: parsed.port, path: `${parsed.pathname}/%2e%2e/secret`, method: 'GET' },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(traversalStatus).toBe(400);
+
+    // 4. Compressed request preserves Content-Encoding untouched
+    const gz = gzipSync(Buffer.from(JSON.stringify({ model: 'qwen', messages: [] })));
+    const r4 = await fetch(`${route.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
+      body: gz,
+    });
+    expect(r4.status).toBe(200);
+    expect(seenEncodings[seenEncodings.length - 1]).toBe('gzip');
+
+    // 5. Mid-stream upstream socket reset does not crash the proxy; subsequent request succeeds
+    dropStream = true;
+    await fetch(`${route.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen', messages: [] }),
+    }).catch(() => undefined);
+
+    const r5 = await fetch(`${route.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen', messages: [] }),
+    });
+    expect(r5.status).toBe(200);
+  });
+
+  it('prevents cross-tool pointers from blinding subagents or post-compaction turns, and preserves OpenAI error outputs', () => {
+    const bigFile = Array.from({ length: 45 }, (_, i) => `${i + 1}→export const line_${i} = "payload_${i}";`).join('\n');
+    const store = new BlockPatchStore({ level: 'medium' });
+
+    // Main conversation Turn 1 reads bigFile
+    const mainTurn1 = {
+      model: 'claude-opus-5-6',
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'main-1', name: 'Read', input: { file_path: 'big.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'main-1', content: bigFile }] },
+      ],
+    };
+    rewriteRequestPayload('anthropic', mainTurn1, store);
+
+    // Subagent on the same route has an independent messages array WITHOUT main-1 -> must receive FULL file
+    const subagentReq = {
+      model: 'claude-opus-5-6',
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'sub-1', name: 'Read', input: { file_path: 'big.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'sub-1', content: bigFile }] },
+      ],
+    };
+    const subRes = rewriteRequestPayload('anthropic', subagentReq, store);
+    expect(JSON.stringify(subRes.payload)).not.toContain('[same ');
+    expect(JSON.stringify(subRes.payload)).toContain('export const line_0');
+
+    // Main conversation Turn 2 WITH main-1 still present -> DOES get pointer
+    const mainTurn2 = {
+      model: 'claude-opus-5-6',
+      messages: [
+        ...mainTurn1.messages,
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'main-2', name: 'Read', input: { file_path: 'big.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'main-2', content: bigFile }] },
+      ],
+    };
+    const m2Res = rewriteRequestPayload('anthropic', mainTurn2, store);
+    expect(JSON.stringify(m2Res.payload)).toContain('[same 45 lines as output #1');
+
+    // Post-compaction Turn 3: main-1 was evicted from messages -> main-2 re-read must NOT return dangling pointer
+    const postCompactTurn = {
+      model: 'claude-opus-5-6',
+      messages: [
+        { role: 'user', content: 'Summary of earlier work' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'main-2', name: 'Read', input: { file_path: 'big.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'main-2', content: bigFile }] },
+      ],
+    };
+    const m3Res = rewriteRequestPayload('anthropic', postCompactTurn, store);
+    expect(JSON.stringify(m3Res.payload)).not.toContain('[same ');
+    expect(JSON.stringify(m3Res.payload)).toContain('export const line_0');
+
+    // OpenAI error output protection (no explicit is_error boolean)
+    const traceback = `Traceback (most recent call last):\n${Array.from({ length: 30 }, (_, i) => `  File "app.py", line ${i + 1}, in fn\n    raise ValueError("bad ${i}")`).join('\n')}`;
+    expect(looksLikeErrorOutput(traceback)).toBe(true);
+    expect(looksLikeErrorOutput('Exit code: 1\nFAIL src/a.test.ts')).toBe(true);
+    expect(looksLikeErrorOutput(bigFile)).toBe(false);
+
+    const oaStore = new BlockPatchStore({ level: 'medium' });
+    const oaErr1 = {
+      model: 'gpt-6.3-astra',
+      messages: [
+        { role: 'assistant', tool_calls: [{ id: 'e1', type: 'function', function: { name: 'Bash', arguments: '{"cmd":"pytest"}' } }] },
+        { role: 'tool', tool_call_id: 'e1', content: traceback },
+        { role: 'assistant', tool_calls: [{ id: 'e2', type: 'function', function: { name: 'Bash', arguments: '{"cmd":"pytest"}' } }] },
+        { role: 'tool', tool_call_id: 'e2', content: traceback },
+      ],
+    };
+    const oaRes = rewriteRequestPayload('openai-chat', oaErr1, oaStore);
+    expect(oaRes.compactedThisTurn).toBe(0);
+    expect(JSON.stringify(oaRes.payload)).not.toContain('[same ');
   });
 });

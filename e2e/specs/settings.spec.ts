@@ -1009,3 +1009,51 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
   await expect(code).toBeChecked();
   await expect(off).not.toBeChecked();
 });
+
+test('Token cost optimization validates inputs, saves only changed fields, and keeps choices after reload', async ({ page, relay }) => {
+  await page.goto(relay.base + '/#/settings/tools/cost');
+  const row = page
+    .locator('#settings-tools .library-category')
+    .and(page.getByRole('group', { name: 'Token cost optimization', exact: true }));
+  await expect(row).toHaveAttribute('open', '');
+
+  const proxyCheck = row.getByLabel(/Compact repeated tool outputs/);
+  const indexCheck = row.getByLabel(/Provide the read-only workspace_index/);
+  const save = row.getByRole('button', { name: 'Save', exact: true });
+
+  // E2E harness starts with RELAY_COST_PROXY=off & RELAY_WORKSPACE_INDEX=off -> both checkboxes unchecked.
+  await expect(proxyCheck).not.toBeChecked();
+  await expect(indexCheck).not.toBeChecked();
+  await expect(save).toBeDisabled();
+
+  // Enable both, validate out-of-range inline error, fix it, save, and verify persistence after reload.
+  await proxyCheck.check();
+  await row.getByLabel('Compaction level').selectOption('heavy');
+  await indexCheck.check();
+
+  const maxKb = row.getByLabel('Max file size (KB)');
+  await maxKb.fill('10');
+  await expect(row.getByText(/between 64 and 20,480 KB/)).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  // Unchecking workspace index while an invalid number was typed must not leave Save stuck disabled.
+  await indexCheck.uncheck();
+  await expect(save).toBeEnabled();
+
+  await indexCheck.check();
+  await row.getByLabel('Minimum files').fill('150');
+  await maxKb.fill('4096');
+  await row.getByLabel('Max indexed files').fill('25000');
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(row.getByRole('status')).toHaveText('Saved');
+
+  await page.reload();
+  await expect(row).toHaveAttribute('open', '');
+  await expect(proxyCheck).toBeChecked();
+  await expect(row.getByLabel('Compaction level')).toHaveValue('heavy');
+  await expect(indexCheck).toBeChecked();
+  await expect(row.getByLabel('Minimum files')).toHaveValue('150');
+  await expect(row.getByLabel('Max file size (KB)')).toHaveValue('4096');
+  await expect(row.getByLabel('Max indexed files')).toHaveValue('25000');
+});

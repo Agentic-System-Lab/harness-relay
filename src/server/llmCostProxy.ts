@@ -1,8 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { DEFAULT_COST_PROXY_MAX_BODY_MB } from '../shared/types';
-import { BlockPatchStore, type CompactionLevel, type CompactionOptions, type PatchStoreStats } from './toolOutputCompact';
+import {
+  BlockPatchStore,
+  looksLikeErrorOutput,
+  type CompactionLevel,
+  type CompactionOptions,
+  type PatchStoreStats,
+} from './toolOutputCompact';
 
 /**
  * Phase 2 (Loopback LLM Interposition Proxy):
@@ -80,9 +87,15 @@ interface ActiveRoute {
   lastMessageHashes: string[];
   prefixStableTurns: number;
   prefixDriftTurns: number;
+  totalCalls: number;
+  totalInputTokens: number;
+  totalCacheCreationTokens: number;
+  totalCacheReadTokens: number;
+  totalOutputTokens: number;
   calls: LlmCallRecord[];
 }
 
+const MAX_RECORDED_CALLS = 200;
 const DEFAULT_MAX_BODY_BYTES = DEFAULT_COST_PROXY_MAX_BODY_MB * 1024 * 1024;
 const HOP_HEADERS = new Set([
   'host',
@@ -90,7 +103,6 @@ const HOP_HEADERS = new Set([
   'keep-alive',
   'transfer-encoding',
   'content-length',
-  'content-encoding',
   'accept-encoding',
   'proxy-connection',
   'upgrade',
@@ -114,10 +126,34 @@ function summarizeToolInput(name: string, input: unknown): string {
 }
 
 export function detectDialect(pathname: string): ProxyDialect {
-  if (/\/v1\/messages\b/.test(pathname)) return 'anthropic';
-  if (/\/v1\/chat\/completions\b/.test(pathname) || /\/chat\/completions\b/.test(pathname)) return 'openai-chat';
-  if (/\/v1\/responses\b/.test(pathname) || /\/responses\b/.test(pathname)) return 'openai-responses';
+  if (/\/v1\/messages\/?$/.test(pathname)) return 'anthropic';
+  if (/\/chat\/completions\/?$/.test(pathname)) return 'openai-chat';
+  if (/\/responses\/?$/.test(pathname)) return 'openai-responses';
   return 'passthrough';
+}
+
+/**
+ * Safely resolve an incoming proxy sub-path against a pinned upstream base URL.
+ * Rejects path-traversal segments (`..`) and deduplicates a `/v1` segment when the pinned
+ * upstream already ends in `/v1` (e.g., Ollama/vLLM/LM Studio endpoints with Claude Code).
+ */
+export function resolveProxyTargetUrl(upstream: string, restPath: string): string | undefined {
+  const qIdx = restPath.indexOf('?');
+  const rawPathname = qIdx >= 0 ? restPath.slice(0, qIdx) : restPath;
+  const query = qIdx >= 0 ? restPath.slice(qIdx) : '';
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawPathname);
+  } catch {
+    return undefined;
+  }
+  const segments = decoded.split('/');
+  if (segments.some((s) => s === '..' || s.includes('\\'))) return undefined;
+  let normalizedPath = rawPathname.startsWith('/') ? rawPathname : `/${rawPathname}`;
+  if (/\/v1$/i.test(upstream) && /^\/v1(?:\/|$)/i.test(normalizedPath)) {
+    normalizedPath = normalizedPath.slice(3) || '/';
+  }
+  return `${upstream}${normalizedPath}${query}`;
 }
 
 /**
@@ -145,7 +181,9 @@ export function rewriteRequestPayload(
       }
     }
 
-    // Second pass: compact tool_result blocks via BlockPatchStore (mutating only text fields).
+    // Second pass: compact tool_result blocks via BlockPatchStore, restricting pointers to earlier
+    // tool outputs actually visible in THIS request's messages (protects subagents & post-compaction).
+    const visibleCallIds = new Set<string>();
     const nextMessages = messages.map((msg) => {
       if (!Array.isArray(msg.content)) return msg;
       let msgChanged = false;
@@ -156,7 +194,8 @@ export function rewriteRequestPayload(
         const label = toolLabels.get(toolUseId) ?? '';
 
         if (typeof block.content === 'string') {
-          const res = store.compactBlock(toolUseId, block.content, { label, isError });
+          const res = store.compactBlock(toolUseId, block.content, { label, isError, visibleCallIds });
+          visibleCallIds.add(toolUseId);
           if (res.changed) {
             msgChanged = true;
             if (!res.cached) compactedThisTurn++;
@@ -168,7 +207,9 @@ export function rewriteRequestPayload(
           let partChanged = false;
           const nextParts = (block.content as Array<Record<string, unknown>>).map((part, idx) => {
             if (part?.type !== 'text' || typeof part.text !== 'string') return part;
-            const res = store.compactBlock(`${toolUseId}#${idx}`, part.text, { label, isError });
+            const partId = `${toolUseId}#${idx}`;
+            const res = store.compactBlock(partId, part.text, { label, isError, visibleCallIds });
+            visibleCallIds.add(partId);
             if (res.changed) {
               partChanged = true;
               if (!res.cached) compactedThisTurn++;
@@ -213,12 +254,18 @@ export function rewriteRequestPayload(
       }
     }
 
+    const visibleCallIds = new Set<string>();
     const nextMessages = messages.map((msg) => {
       if (msg.role !== 'tool') return msg;
       const callId = typeof msg.tool_call_id === 'string' ? msg.tool_call_id : '';
       const label = toolLabels.get(callId) ?? '';
       if (typeof msg.content === 'string') {
-        const res = store.compactBlock(callId, msg.content, { label });
+        const res = store.compactBlock(callId, msg.content, {
+          label,
+          isError: looksLikeErrorOutput(msg.content),
+          visibleCallIds,
+        });
+        visibleCallIds.add(callId);
         if (res.changed) {
           if (!res.cached) compactedThisTurn++;
           return { ...msg, content: res.text };
@@ -248,11 +295,17 @@ export function rewriteRequestPayload(
       }
     }
 
+    const visibleCallIds = new Set<string>();
     const nextItems = items.map((item) => {
       if (item?.type !== 'function_call_output' || typeof item.output !== 'string') return item;
       const callId = typeof item.call_id === 'string' ? item.call_id : '';
       const label = toolLabels.get(callId) ?? '';
-      const res = store.compactBlock(callId, item.output, { label });
+      const res = store.compactBlock(callId, item.output, {
+        label,
+        isError: looksLikeErrorOutput(item.output),
+        visibleCallIds,
+      });
+      visibleCallIds.add(callId);
       if (res.changed) {
         if (!res.cached) compactedThisTurn++;
         return { ...item, output: res.text };
@@ -358,7 +411,16 @@ export class LlmCostProxy {
 
   async start(): Promise<number> {
     if (this.port !== undefined) return this.port;
-    const server = createServer((req, res) => void this.handle(req, res));
+    const server = createServer((req, res) => {
+      void this.handle(req, res).catch(() => {
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Proxy error' }));
+        } else if (!res.destroyed) {
+          res.destroy();
+        }
+      });
+    });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', () => {
@@ -392,6 +454,11 @@ export class LlmCostProxy {
       lastMessageHashes: [],
       prefixStableTurns: 0,
       prefixDriftTurns: 0,
+      totalCalls: 0,
+      totalInputTokens: 0,
+      totalCacheCreationTokens: 0,
+      totalCacheReadTokens: 0,
+      totalOutputTokens: 0,
       calls: [],
     };
     this.routes.set(id, route);
@@ -416,25 +483,15 @@ export class LlmCostProxy {
   }
 
   private metricsOf(r: ActiveRoute): ProxyRouteMetrics {
-    let inputTokens = 0;
-    let cacheCreationTokens = 0;
-    let cacheReadTokens = 0;
-    let outputTokens = 0;
-    for (const c of r.calls) {
-      inputTokens += c.inputTokens;
-      cacheCreationTokens += c.cacheCreationTokens;
-      cacheReadTokens += c.cacheReadTokens;
-      outputTokens += c.outputTokens;
-    }
     return {
       routeId: r.id,
       upstream: r.upstream,
       level: r.level,
-      llmCalls: r.calls.length,
-      inputTokens,
-      cacheCreationTokens,
-      cacheReadTokens,
-      outputTokens,
+      llmCalls: r.totalCalls,
+      inputTokens: r.totalInputTokens,
+      cacheCreationTokens: r.totalCacheCreationTokens,
+      cacheReadTokens: r.totalCacheReadTokens,
+      outputTokens: r.totalOutputTokens,
       prefixStableTurns: r.prefixStableTurns,
       prefixDriftTurns: r.prefixDriftTurns,
       patchStats: r.store.stats(),
@@ -444,7 +501,7 @@ export class LlmCostProxy {
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const port = this.port;
-    const host = req.headers.host;
+    const host = req.headers.host?.toLowerCase();
     const loopbackHost = Boolean(port && (host === `127.0.0.1:${port}` || host === `localhost:${port}`));
     const hasOrigin = req.headers.origin !== undefined;
     const rawUrl = req.url ?? '/';
@@ -468,6 +525,12 @@ export class LlmCostProxy {
     }
     const activeRoute = route!;
     const restPath = match![2] || '/';
+    const targetUrl = resolveProxyTargetUrl(activeRoute.upstream, restPath);
+    if (!targetUrl) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid proxy path' }));
+      return;
+    }
     const pathname = restPath.split('?')[0]!;
     const dialect = detectDialect(pathname);
 
@@ -494,9 +557,12 @@ export class LlmCostProxy {
     let model: string | undefined;
     let compactedThisTurn = 0;
     let prefixStable: boolean | null = null;
+    const reqEncoding = req.headers['content-encoding']?.trim().toLowerCase();
+    const isCompressed = Boolean(reqEncoding && reqEncoding !== 'identity');
 
     if (
       dialect !== 'passthrough' &&
+      !isCompressed &&
       req.method === 'POST' &&
       rawBody.length > 0 &&
       /application\/json/i.test(req.headers['content-type'] ?? '')
@@ -529,74 +595,123 @@ export class LlmCostProxy {
       if (v === undefined) continue;
       const lower = k.toLowerCase();
       if (HOP_HEADERS.has(lower)) continue;
+      if (lower === 'content-encoding' && outBody !== rawBody) continue;
       forwardHeaders[lower] = Array.isArray(v) ? v.join(', ') : v;
     }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      forwardHeaders['content-length'] = String(outBody.length);
+    }
 
-    const targetUrl = `${activeRoute.upstream}${restPath}`;
+    const parsedTarget = new URL(targetUrl);
+    const requester = parsedTarget.protocol === 'https:' ? httpsRequest : httpRequest;
     const t0 = performance.now();
+    const ac = new AbortController();
+    const onClientClose = () => {
+      if (!res.writableEnded) ac.abort();
+    };
+    req.on('close', onClientClose);
+    res.on('close', onClientClose);
 
-    let upstream: Response;
-    try {
-      upstream = await fetch(targetUrl, {
-        method: req.method,
-        headers: forwardHeaders,
-        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(outBody),
-        redirect: 'manual',
-      });
-    } catch (err) {
-      res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: `Upstream request failed: ${(err as Error).message}` }));
-      return;
-    }
+    await new Promise<void>((resolveDone) => {
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        req.off('close', onClientClose);
+        res.off('close', onClientClose);
+        resolveDone();
+      };
 
-    const resHeaders: Record<string, string> = {};
-    upstream.headers.forEach((v, k) => {
-      const lower = k.toLowerCase();
-      if (!['content-encoding', 'transfer-encoding', 'content-length', 'connection'].includes(lower)) {
-        resHeaders[lower] = v;
-      }
-    });
-
-    res.writeHead(upstream.status, resHeaders);
-    const contentType = upstream.headers.get('content-type') ?? '';
-    const collected: Buffer[] = [];
-    let collectedLen = 0;
-    const COLLECT_CAP = 4 * 1024 * 1024;
-
-    if (upstream.body) {
-      const reader = upstream.body.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const buf = Buffer.from(value);
-          res.write(buf);
-          if (collectedLen < COLLECT_CAP) {
-            collected.push(buf);
-            collectedLen += buf.length;
+      const upstreamReq = requester(
+        parsedTarget,
+        {
+          method: req.method,
+          headers: forwardHeaders,
+          signal: ac.signal,
+        },
+        (upstreamRes) => {
+          const resHeaders: Record<string, string> = {};
+          for (const [k, v] of Object.entries(upstreamRes.headers)) {
+            if (v === undefined) continue;
+            const lower = k.toLowerCase();
+            if (['transfer-encoding', 'content-length', 'connection'].includes(lower)) continue;
+            resHeaders[lower] = Array.isArray(v) ? v.join(', ') : v;
           }
-        }
-      } finally {
-        reader.releaseLock();
-      }
-    }
-    res.end();
+          const status = upstreamRes.statusCode ?? 502;
+          if (!res.headersSent && !res.destroyed) res.writeHead(status, resHeaders);
 
-    if (dialect !== 'passthrough') {
-      const usage = extractUsageFromResponse(contentType, Buffer.concat(collected).toString('utf8'));
-      activeRoute.calls.push({
-        index: activeRoute.calls.length + 1,
-        dialect,
-        path: pathname,
-        ...(model ? { model } : {}),
-        status: upstream.status,
-        durationMs: Math.round(performance.now() - t0),
-        requestBytesBefore: rawBody.length,
-        requestBytesAfter: outBody.length,
-        toolBlocksCompactedThisTurn: compactedThisTurn,
-        prefixStable,
-        ...usage,
+          const contentType = String(upstreamRes.headers['content-type'] ?? '');
+          const resEncoding = String(upstreamRes.headers['content-encoding'] ?? '').toLowerCase();
+          const collected: Buffer[] = [];
+          let collectedLen = 0;
+          const COLLECT_CAP = 4 * 1024 * 1024;
+
+          upstreamRes.on('data', (chunk: Buffer | string) => {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            if (res.destroyed) {
+              upstreamRes.destroy();
+              return;
+            }
+            if (!res.write(buf)) {
+              upstreamRes.pause();
+              res.once('drain', () => {
+                if (!upstreamRes.destroyed) upstreamRes.resume();
+              });
+            }
+            if (!resEncoding && collectedLen < COLLECT_CAP) {
+              collected.push(buf);
+              collectedLen += buf.length;
+            }
+          });
+
+          upstreamRes.on('error', () => {
+            if (!res.destroyed) res.destroy();
+            done();
+          });
+
+          upstreamRes.on('end', () => {
+            if (!res.writableEnded && !res.destroyed) res.end();
+            if (dialect !== 'passthrough') {
+              const usage = resEncoding ? emptyUsage() : extractUsageFromResponse(contentType, Buffer.concat(collected).toString('utf8'));
+              activeRoute.totalCalls++;
+              activeRoute.totalInputTokens += usage.inputTokens;
+              activeRoute.totalCacheCreationTokens += usage.cacheCreationTokens;
+              activeRoute.totalCacheReadTokens += usage.cacheReadTokens;
+              activeRoute.totalOutputTokens += usage.outputTokens;
+              if (activeRoute.calls.length >= MAX_RECORDED_CALLS) activeRoute.calls.shift();
+              activeRoute.calls.push({
+                index: activeRoute.totalCalls,
+                dialect,
+                path: pathname,
+                ...(model ? { model } : {}),
+                status,
+                durationMs: Math.round(performance.now() - t0),
+                requestBytesBefore: rawBody.length,
+                requestBytesAfter: outBody.length,
+                toolBlocksCompactedThisTurn: compactedThisTurn,
+                prefixStable,
+                ...usage,
+              });
+            }
+            done();
+          });
+        },
+      );
+
+      upstreamReq.on('error', (err) => {
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: `Upstream request failed: ${err.message}` }));
+        } else if (!res.destroyed) {
+          res.destroy();
+        }
+        done();
       });
-    }
+
+      if (req.method !== 'GET' && req.method !== 'HEAD' && outBody.length > 0) {
+        upstreamReq.write(outBody);
+      }
+      upstreamReq.end();
+    });
   }
 }
