@@ -49,9 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 93 takes away: its columns, indexes, and tables, which cannot be added twice. */
-const UNDO_SCHEMA_93 =
-  'DROP INDEX IF EXISTS task_messages_ask; ALTER TABLE task_messages DROP COLUMN to_lead; ALTER TABLE task_messages DROP COLUMN ask_id; DROP INDEX IF EXISTS project_ask_messages_by_thread; DROP INDEX IF EXISTS project_ask_messages_by_group; DROP TABLE IF EXISTS project_ask_messages; DROP INDEX IF EXISTS project_ask_threads_by_group; DROP INDEX IF EXISTS project_ask_threads_by_message; DROP TABLE IF EXISTS project_ask_threads;';
+/** What a rewind to before schema 94 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_94 = 'ALTER TABLE messages DROP COLUMN compaction;';
+/** What a rewind to before schema 93 takes away: its columns, indexes, and tables, and what came after (94), which cannot be added twice. */
+const UNDO_SCHEMA_93 = `${UNDO_SCHEMA_94} DROP INDEX IF EXISTS task_messages_ask; ALTER TABLE task_messages DROP COLUMN to_lead; ALTER TABLE task_messages DROP COLUMN ask_id; DROP INDEX IF EXISTS project_ask_messages_by_thread; DROP INDEX IF EXISTS project_ask_messages_by_group; DROP TABLE IF EXISTS project_ask_messages; DROP INDEX IF EXISTS project_ask_threads_by_group; DROP INDEX IF EXISTS project_ask_threads_by_message; DROP TABLE IF EXISTS project_ask_threads;`;
 /** What a rewind to before schema 92 takes away: its indexes, and what came after (93), dropped before earlier columns are dropped. */
 const UNDO_SCHEMA_92 = `${UNDO_SCHEMA_93} DROP INDEX IF EXISTS conversations_by_group; DROP INDEX IF EXISTS conversations_by_updated; DROP INDEX IF EXISTS messages_conv_author_seq; DROP INDEX IF EXISTS messages_with_plan; DROP INDEX IF EXISTS notifications_unread; DROP INDEX IF EXISTS schedules_by_made; DROP INDEX IF EXISTS schedules_by_last_chat; DROP INDEX IF EXISTS task_cards_by_conversation; DROP INDEX IF EXISTS cli_sessions_by_created; DROP INDEX IF EXISTS outbox_by_status;`;
 /** What a rewind to before schema 91 takes away: its columns, and what came after (92), which cannot be added twice. */
@@ -5033,5 +5034,52 @@ describe('Store schedules', () => {
     again.deleteGroup('g93');
     expect(db.prepare('SELECT COUNT(*) AS n FROM project_ask_threads WHERE group_id = ?').get('g93')).toEqual({ n: 0 });
     expect(db.prepare('SELECT COUNT(*) AS n FROM project_ask_messages WHERE group_id = ?').get('g93')).toEqual({ n: 0 });
+  });
+
+  it('migrates schema 93 to 94 adding messages.compaction without disturbing pre-existing rows', () => {
+    db.exec(`${UNDO_SCHEMA_94} PRAGMA user_version = 93;`);
+    const beforeCols = (db.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name);
+    expect(beforeCols).not.toContain('compaction');
+
+    db.prepare(
+      `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, cwd, permission) VALUES ('c93', 'Old chat', 100, 100, 'roundtable', 1, 4, '/tmp', 'read-only')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at, status, passed, input_tokens, output_tokens)
+       VALUES ('m_old', 'c93', 0, 'agent', 'a1', 'Claude', 'claude', 100, 'done', 0, 500, 50)`,
+    ).run();
+
+    const upgraded = new Store(reopen());
+    const afterCols = (db.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name);
+    expect(afterCols).toContain('compaction');
+    const oldConv = upgraded.get('c93')!;
+    expect(oldConv.messages[0]!.meta?.inputTokens).toBe(500);
+    expect(oldConv.messages[0]!.meta?.compaction).toBeUndefined();
+
+    // New messages persist compaction metrics across database reopen.
+    const compaction = {
+      level: 'medium' as const,
+      llmCalls: 3,
+      compactedBlocks: 2,
+      pointerHits: 1,
+      savedChars: 6_000,
+      requestSavedChars: 12_000,
+      prefixStableTurns: 2,
+      prefixDriftTurns: 0,
+    };
+    const nextMsg: ChatMessage = {
+      id: 'm_new',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Claude',
+      provider: 'claude',
+      createdAt: 200,
+      status: 'done',
+      parts: [{ type: 'text', text: 'Compacted reply' }],
+      meta: { round: 2, inputTokens: 1200, outputTokens: 80, compaction },
+    };
+    oldConv.messages.push(nextMsg);
+    upgraded.saveMessage('c93', nextMsg, true);
+    const reloaded = new Store(reopen()).get('c93')!;
+    expect(reloaded.messages[1]!.meta?.compaction).toEqual(compaction);
   });
 });

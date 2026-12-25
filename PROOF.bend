@@ -8728,6 +8728,66 @@ def Laws.proxy_route_supported_first_party_eligible_when_ready(custom, open_api)
     case False{} False{}:
       {==}
 
+def Laws.proxy_passthrough_never_counts_savings(ok, saved):
+  {==}
+
+def Laws.proxy_failed_status_never_counts_savings(pass, saved):
+  match pass:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.proxy_zero_saved_never_counts_savings(pass, ok):
+  match pass ok:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.proxy_ok_call_with_savings_counts():
+  {==}
+
+def Laws.missing_compaction_never_shows_row(saved):
+  {==}
+
+def Laws.zero_compaction_savings_never_shows_row(has):
+  match has:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.positive_compaction_savings_shows_row():
+  {==}
+
+def Laws.decision_row_never_alters_reported_subtotal(is_compaction):
+  {==}
+
+def Laws.compaction_row_never_alters_reported_subtotal(is_decision):
+  match is_decision:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.billable_row_counts_in_reported_subtotal():
+  {==}
+
+def Laws.cache_drift_never_claims_stable(has_stable):
+  match has_stable:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.zero_stable_turns_never_claims_stable(has_drift):
+  {==}
+
+def Laws.stable_without_drift_claims_stable():
+  {==}
 # --- Ask the Project (read-only lead Q&A & task routing) --------------------
 
 def Laws.project_composer_always_defaults_to_ask_lead(has_tasks, any_active):

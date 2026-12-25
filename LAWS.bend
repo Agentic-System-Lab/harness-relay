@@ -6489,6 +6489,57 @@ law proxy_route_supported_first_party_eligible_when_ready:
   for open_api: Bool
   {CostOpt.proxy_route_eligible(True{}, custom, True{}, open_api) == True{} : Bool}
 
+law proxy_passthrough_never_counts_savings:
+  for ok: Bool
+  for saved: Bool
+  {CostOpt.proxy_call_counts_savings(True{}, ok, saved) == False{} : Bool}
+
+law proxy_failed_status_never_counts_savings:
+  for pass: Bool
+  for saved: Bool
+  {CostOpt.proxy_call_counts_savings(pass, False{}, saved) == False{} : Bool}
+
+law proxy_zero_saved_never_counts_savings:
+  for pass: Bool
+  for ok: Bool
+  {CostOpt.proxy_call_counts_savings(pass, ok, False{}) == False{} : Bool}
+
+law proxy_ok_call_with_savings_counts:
+  {CostOpt.proxy_call_counts_savings(False{}, True{}, True{}) == True{} : Bool}
+
+law missing_compaction_never_shows_row:
+  for saved: Bool
+  {CostOpt.compaction_row_shown(False{}, saved) == False{} : Bool}
+
+law zero_compaction_savings_never_shows_row:
+  for has: Bool
+  {CostOpt.compaction_row_shown(has, False{}) == False{} : Bool}
+
+law positive_compaction_savings_shows_row:
+  {CostOpt.compaction_row_shown(True{}, True{}) == True{} : Bool}
+
+law decision_row_never_alters_reported_subtotal:
+  for is_compaction: Bool
+  {CostOpt.row_counts_in_reported_subtotal(True{}, is_compaction) == False{} : Bool}
+
+law compaction_row_never_alters_reported_subtotal:
+  for is_decision: Bool
+  {CostOpt.row_counts_in_reported_subtotal(is_decision, True{}) == False{} : Bool}
+
+law billable_row_counts_in_reported_subtotal:
+  {CostOpt.row_counts_in_reported_subtotal(False{}, False{}) == True{} : Bool}
+
+law cache_drift_never_claims_stable:
+  for has_stable: Bool
+  {CostOpt.compaction_cache_stable(has_stable, True{}) == False{} : Bool}
+
+law zero_stable_turns_never_claims_stable:
+  for has_drift: Bool
+  {CostOpt.compaction_cache_stable(False{}, has_drift) == False{} : Bool}
+
+law stable_without_drift_claims_stable:
+  {CostOpt.compaction_cache_stable(True{}, False{}) == True{} : Bool}
+
 # --- Ask the Project (read-only lead Q&A & task routing) --------------------
 
 law project_composer_always_defaults_to_ask_lead:

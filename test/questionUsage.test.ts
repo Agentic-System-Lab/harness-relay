@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage, DecisionUsage } from '../src/shared/types';
-import { formatDecisionPercent, questionUsage, reportedSubtotal, usageRows } from '../src/web/questionUsage';
+import {
+  formatDecisionPercent,
+  questionUsage,
+  reportedSubtotal,
+  rowCountsInReportedSubtotal,
+  totalEstimatedSavedTokens,
+  usageRows,
+} from '../src/web/questionUsage';
 
 const user = (id: string): ChatMessage => ({ id, author: { kind: 'user' }, status: 'done', parts: [], createdAt: 0 });
 const reply = (id: string, question?: string): ChatMessage => ({
@@ -148,5 +155,71 @@ describe('question usage', () => {
     expect(usageRows(groups.get('q2')!)).toEqual([dec]);
     expect(groups.get('q-queued')).toEqual([queuedUserWithDec]);
     expect(usageRows(groups.get('q-queued')!)).toEqual([dec]);
+  });
+
+  it('shows compaction savings right after its member row without altering reported subtotals', () => {
+    const saved = {
+      level: 'medium' as const,
+      llmCalls: 4,
+      compactedBlocks: 3,
+      pointerHits: 2,
+      savedChars: 12_000,
+      requestSavedChars: 36_000,
+      prefixStableTurns: 3,
+      prefixDriftTurns: 0,
+    };
+    const zeroSaved = {
+      level: 'medium' as const,
+      llmCalls: 2,
+      compactedBlocks: 0,
+      pointerHits: 0,
+      savedChars: 0,
+      requestSavedChars: 0,
+      prefixStableTurns: 1,
+      prefixDriftTurns: 0,
+    };
+    const cachedOnly = {
+      level: 'medium' as const,
+      llmCalls: 2,
+      compactedBlocks: 0,
+      pointerHits: 0,
+      savedChars: 0,
+      requestSavedChars: 8_000,
+      prefixStableTurns: 2,
+      prefixDriftTurns: 0,
+    };
+    const a: ChatMessage = {
+      ...reply('a', 'q'),
+      agentName: 'Coder',
+      meta: { round: 1, inputTokens: 120_000, outputTokens: 3_000, costUsd: 0.25, compaction: saved },
+    };
+    const b: ChatMessage = {
+      ...reply('b', 'q'),
+      agentName: 'Reviewer',
+      meta: { round: 1, inputTokens: 40_000, outputTokens: 1_000, costUsd: 0.05, compaction: zeroSaved },
+    };
+    const c: ChatMessage = {
+      ...reply('c', 'q'),
+      agentName: 'Coder',
+      meta: { round: 2, inputTokens: 90_000, outputTokens: 1_500, costUsd: 0.15, compaction: cachedOnly },
+    };
+
+    const rows = usageRows([a, b, c]);
+    expect(rows).toEqual([
+      { kind: 'member', name: 'Coder', round: 1, inputTokens: 120_000, outputTokens: 3_000, costUsd: 0.25 },
+      { kind: 'compaction', name: 'Coder', round: 1, ...saved },
+      { kind: 'member', name: 'Reviewer', round: 1, inputTokens: 40_000, outputTokens: 1_000, costUsd: 0.05 },
+      { kind: 'member', name: 'Coder', round: 2, inputTokens: 90_000, outputTokens: 1_500, costUsd: 0.15 },
+      { kind: 'compaction', name: 'Coder', round: 2, ...cachedOnly },
+    ]);
+    // Compaction rows never alter provider-reported subtotals.
+    expect(reportedSubtotal(rows, 'inputTokens')).toBe(250_000);
+    expect(reportedSubtotal(rows, 'outputTokens')).toBe(5_500);
+    expect(reportedSubtotal(rows, 'costUsd')).toBeCloseTo(0.45);
+    // Conservative ~4 chars/token estimate: 36,000/4 + 8,000/4 = 9,000 + 2,000 = 11,000.
+    expect(totalEstimatedSavedTokens(rows)).toBe(11_000);
+    expect(rowCountsInReportedSubtotal({ kind: 'compaction' })).toBe(false);
+    expect(rowCountsInReportedSubtotal({ kind: 'decision' })).toBe(false);
+    expect(rowCountsInReportedSubtotal({ kind: 'member' })).toBe(true);
   });
 });

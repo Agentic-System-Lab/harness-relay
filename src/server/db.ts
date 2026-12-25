@@ -1219,6 +1219,8 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS project_ask_messages_by_thread ON project_ask_messages(thread_id, seq);
   CREATE INDEX IF NOT EXISTS project_ask_messages_by_group ON project_ask_messages(group_id, thread_id, seq);`,
+  // 94: per-turn loopback tool-output compaction proxy metrics (`ChatMessage.meta.compaction`, JSON).
+  `ALTER TABLE messages ADD COLUMN compaction TEXT;`,
 ];
 
 /**

@@ -81,3 +81,41 @@ def proxy_route_eligible(
   is_open_api_backend: Bool
 ) -> Bool:
   Bool.and(proxy_ready, Bool.or(is_custom_endpoint, Bool.or(is_supported_first_party, is_open_api_backend)))
+
+# --- Phase 2b: Compaction Usage Accounting & Question Usage Display ---------
+
+# `proxyCallCountsSavings()` in src/server/llmCostProxy.ts:
+# Credits per-call saved characters ONLY for non-passthrough LLM calls that received a successful
+# 2xx response and actually avoided at least one tool-output character.
+def proxy_call_counts_savings(
+  is_passthrough: Bool,
+  status_ok: Bool,
+  has_saved_chars: Bool
+) -> Bool:
+  Bool.and(Bool.not(is_passthrough), Bool.and(status_ok, has_saved_chars))
+
+# `compactionRowShown()` in src/shared/compaction.ts:
+# Shows a Token compaction row in Question usage ONLY when compaction metrics exist AND at least
+# one character was avoided on a successful proxied call (never adds noisy 0-saved rows).
+def compaction_row_shown(
+  has_compaction: Bool,
+  has_saved_chars: Bool
+) -> Bool:
+  Bool.and(has_compaction, has_saved_chars)
+
+# `rowCountsInReportedSubtotal()` in src/web/questionUsage.ts:
+# Decision-model and compaction rows NEVER alter provider-reported token or USD subtotals.
+def row_counts_in_reported_subtotal(
+  is_decision: Bool,
+  is_compaction: Bool
+) -> Bool:
+  Bool.and(Bool.not(is_decision), Bool.not(is_compaction))
+
+# `compactionCacheStable()` in src/shared/compaction.ts:
+# Reports prompt-cache prefix stability ONLY when at least one prefix comparison succeeded and
+# zero turns drifted.
+def compaction_cache_stable(
+  has_stable: Bool,
+  has_drift: Bool
+) -> Bool:
+  Bool.and(has_stable, Bool.not(has_drift))
