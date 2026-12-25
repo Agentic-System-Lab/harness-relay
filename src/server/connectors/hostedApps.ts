@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmodSync, mkdirSync, mkdtempSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
@@ -51,11 +51,15 @@ export function claudeHostedStatus(app: HostedApp, code: number | null, stdout: 
   return 'unknown';
 }
 
-async function makePrivateProbeDir(suffix: string): Promise<string> {
+function makePrivateProbeDir(suffix: string): string {
   const root = relayTmpDir();
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const dir = await mkdtemp(join(root, `${RUN_TMP_PREFIXES.hosted}${suffix}-`));
-  await chmod(dir, 0o700).catch(() => {});
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const dir = mkdtempSync(join(root, `${RUN_TMP_PREFIXES.hosted}${suffix}-`));
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    /* Windows ignores POSIX chmod bits */
+  }
   return dir;
 }
 
@@ -64,7 +68,7 @@ async function checkClaude(app: HostedApp, bin: string, env: NodeJS.ProcessEnv, 
   try {
     // Older than Harness Relay supports: not asked (`tooOld()`).
     if (await tooOld('claude', bin, env)) return 'unknown';
-    cwd = await makePrivateProbeDir('claude');
+    cwd = makePrivateProbeDir('claude');
     const result = await runProcess({
       bin,
       args: ['mcp', 'get', HOSTED_APPS[app].claudeName],
@@ -114,7 +118,7 @@ async function checkCodex(
   try {
     // Older than Harness Relay supports: not asked (Codex 0.27 has no `app-server`, and opens its terminal UI instead).
     if (await tooOld('codex', bin, env)) return result;
-    folder = await makePrivateProbeDir(verify ? 'profile' : 'codex');
+    folder = makePrivateProbeDir(verify ? 'profile' : 'codex');
     // The profile check runs in an empty working folder, with hooks/plugins disabled. No model turn is started.
     const isolation = verify
       ? {
