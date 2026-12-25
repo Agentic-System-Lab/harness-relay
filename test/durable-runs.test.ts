@@ -5648,7 +5648,8 @@ describe("the user's Stop", () => {
     expect(store.durable.getSignal(signal.id)).toMatchObject({ status: 'pending', attempts: 1 });
     expect(store.durable.liveTimers(conv.id).filter((t) => t.kind === 'signal_retry')).toHaveLength(1);
     expect(notes(conv)).toHaveLength(noted);
-    expect(timerLog()).toBe(2);
+    // While deferred under Stop, only `timer_scheduled` was logged (`timer_fired` is logged once the timer actually fires).
+    expect(timerLog()).toBe(1);
     // The user goes on; its next look sends it, in a run of its own.
     await withLang('en', () => o.send(conv.id, 'go on'));
     await finish(conv.id);
@@ -5659,6 +5660,7 @@ describe("the user's Stop", () => {
     await finish(conv.id);
     expect(calls).toHaveLength(3);
     expect(calls[2]!.prompt).toContain('THE EVENT');
+    expect(timerLog()).toBe(2);
   });
 
   it("holds an automation's message that the user's Stop turns away on its way (pressed after its own look): a time skipped, never tried again as busy", async () => {

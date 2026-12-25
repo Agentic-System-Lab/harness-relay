@@ -6,13 +6,13 @@
  * service's network namespace and carries both the page and the port check.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { Duplex } from 'node:stream';
 import type { PreviewTerminalEvent } from '../shared/types';
 import { HttpError } from './errors';
 import { t } from './i18n';
+import { relayTmpDir, RUN_TMP_PREFIXES } from './protect';
 import {
   COMPOSE_NAMES,
   FORWARDER,
@@ -441,7 +441,10 @@ export function startContainerPreview(opts: ContainerOptions): ContainerPreview 
       if (buildx.code !== 0) throw new Error(t().previewDocker.buildxMissing);
       builderName = await builder();
     }
-    projectDir = mkdtempSync(join(tmpdir(), 'relay-compose-'));
+    const tmpRoot = relayTmpDir();
+    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+    projectDir = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.compose));
+    chmodSync(projectDir, 0o700);
     for (const note of plan.notes) say(note);
     let index = 0;
     for (const service of plan.services) await build(service, index++);

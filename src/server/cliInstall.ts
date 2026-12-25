@@ -36,7 +36,7 @@ import { HttpError } from './errors';
 import { t } from './i18n';
 import { runProcess, runShellScript, stripAnsi, tail, type RunOptions, type SpawnOptions, type SpawnResult } from './process';
 import { replacingProgram } from './cliReplacing';
-import { cliFolder } from './protect';
+import { cliFolder, isOutsideRel } from './protect';
 import { parseVersion } from './providers';
 import type { SettingsStore } from './settings';
 import { applyToolTelemetryEnv, INSTALLER_TELEMETRY_ENV } from './telemetry';
@@ -761,7 +761,7 @@ function fileExists(p: string): boolean {
 /** Whether `path` is inside `dir`. */
 function inside(path: string, dir: string): boolean {
   const rel = relative(dir, path);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+  return rel !== '' && !isOutsideRel(rel);
 }
 
 /** What `INSTALL_NOTE` records. */
@@ -937,7 +937,7 @@ export async function putNode(
   job.append(`${intro(build.version)}\n`);
   await runStep(host, job, `curl -fsSL ${build.url}`, {
     bin: curl,
-    args: ['-fsSL', '--retry', '3', '-o', archive, build.url],
+    args: ['-fsSL', '--proto', '=https', '--tlsv1.2', '--retry', '3', '-o', archive, build.url],
     env: base,
     cwd: dir,
   });
@@ -1625,7 +1625,7 @@ export class CliInstaller {
     mkdirSync(join(dir, 'home'), { recursive: true });
     await this.step(job, `curl -fsSL ${script.url}`, {
       bin: runner.curl,
-      args: ['-fsSL', '--retry', '3', '-o', file, script.url],
+      args: ['-fsSL', '--proto', '=https', '--tlsv1.2', '--retry', '3', '-o', file, script.url],
       env: base,
       cwd: dir,
     });

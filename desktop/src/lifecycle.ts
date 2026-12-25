@@ -8,6 +8,17 @@ import type { ServerState } from './supervisor';
 /** Passed when the app is started at login (Windows, Linux): it then does not open the browser. */
 export const HIDDEN_ARG = '--hidden';
 
+const FORBIDDEN_DEBUG_ARG = /^--(?:remote-debugging-(?:port|pipe)|remote-allow-origins|inspect(?:-brk|-port)?|js-flags)(?:=|$)/i;
+
+/**
+ * Whether process arguments include a Chromium/Node remote-debugging or JS-inspection flag.
+ * Electron fuses block Node's `--inspect*` but do NOT block Chromium's `--remote-debugging-port`/`pipe`,
+ * which would expose CDP on the signed-in Harness Relay window to any local process.
+ */
+export function hasForbiddenDebugArg(argv: readonly string[]): boolean {
+  return argv.some((arg) => FORBIDDEN_DEBUG_ARG.test(arg));
+}
+
 /** Whether this start is one at login (macOS says so itself; elsewhere the login item passes HIDDEN_ARG). */
 export function startedAtLogin(argv: readonly string[], platform: NodeJS.Platform, wasOpenedAtLogin: boolean): boolean {
   return argv.includes(HIDDEN_ARG) || (platform === 'darwin' && wasOpenedAtLogin);

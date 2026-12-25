@@ -1,5 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import {
   OPEN_PROVIDERS,
@@ -13,7 +26,7 @@ import { API_BACKEND_ENV, INHERITED_BACKEND_VARS, backendRun, type BackendRun } 
 import { clearUserFlags, removeTree } from '../fsRemove';
 import { t } from '../i18n';
 import type { NativeProbe } from '../native';
-import { protectedReads, realPath } from '../protect';
+import { isOutsideRel, protectedReads, realPath } from '../protect';
 import { CommandNotFoundError } from '../process';
 import {
   makeRunDirs,
@@ -288,7 +301,7 @@ export function sealedFolder(home: string, key: string): string {
  * locked (`chmod 000`) stays aside until the next start (`clearOpenRunLeftovers`). Throws only when it
  * cannot be renamed.
  */
-function emptyPrivateFolder(dir: string): void {
+export function emptyPrivateFolder(dir: string): void {
   try {
     lstatSync(dir);
   } catch {
@@ -304,6 +317,47 @@ function emptyPrivateFolder(dir: string): void {
     renameSync(dir, aside);
   }
   removeTree(aside);
+}
+
+/**
+ * Empties a state key's folder in an open agent's home, before a run with more permission than the
+ * one that last wrote it (the orchestrator does it before the run starts, and keeps a flag in its
+ * database until it is done). Throws when it cannot.
+ */
+/**
+ * Reads a regular file inside an agent-writable state folder without following symlinks and without
+ * blocking the event loop on a FIFO (`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`), checking `fstatSync`
+ * (plus `lstatSync` on Windows) and capping size at `maxBytes`. Returns undefined when missing,
+ * non-regular, a link, or over `maxBytes`.
+ */
+export function readPlainFileSync(file: string, maxBytes: number): Buffer | undefined {
+  let fd: number;
+  try {
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    return undefined;
+  }
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || st.size > BigInt(maxBytes)) return undefined;
+    if (!constants.O_NOFOLLOW) {
+      const ls = lstatSync(file, { bigint: true });
+      if (ls.isSymbolicLink() || !ls.isFile() || ls.dev !== st.dev || ls.ino !== st.ino) return undefined;
+    }
+    const size = Number(st.size);
+    const out = Buffer.allocUnsafe(size);
+    let offset = 0;
+    while (offset < size) {
+      const n = readSync(fd, out, offset, size - offset, null);
+      if (n === 0) break;
+      offset += n;
+    }
+    return offset === size ? out : out.subarray(0, offset);
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -394,7 +448,7 @@ export function clearOpenRunLeftovers(
 /** Whether `path` is `dir` or inside it (real paths). */
 function inside(path: string, dir: string): boolean {
   const rel = relative(realPath(dir), realPath(path));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !isOutsideRel(rel);
 }
 
 /**

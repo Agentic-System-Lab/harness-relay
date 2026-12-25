@@ -16,6 +16,7 @@ import { extname, isAbsolute, join, relative, sep } from 'node:path';
 import { hiddenCharacters } from '../shared/handoffs';
 import type { CommandProposal, MessageChanges } from '../shared/types';
 import { changedWithWord, fileAt } from './workspace';
+import { isOutsideRel } from './protect';
 
 export type HandoffGap =
   /** A script the turn wrote (`path`, from the working directory) that reads $RELAY_SECRETS_FILE, which no fixed command runs. */
@@ -141,7 +142,7 @@ export async function secretsScripts(
       if (f.status === 'M' && !named.has(f.path)) continue;
       const abs = join(c.root, f.path);
       const rel = relative(folder, abs);
-      const shown = (rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : abs).split(sep).join('/');
+      const shown = (rel && !isOutsideRel(rel) ? rel : abs).split(sep).join('/');
       if (quotable(shown)) out.push(shown);
     }
   }

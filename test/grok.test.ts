@@ -1621,11 +1621,23 @@ describe("Grok's own folder in its sandbox", () => {
       expect(readFileSync(join(home, 'hooks-paths'), 'utf8')).toBe('');
       expect(readFileSync(join(elsewhere, 'shell-rc'), 'utf8')).toBe('mine\n');
 
-      // Only what the link leads to changed: written as it was, the changed one kept beside the link.
-      const again = snapshotGrokSettings(home);
+      // A symlink to a file outside GROK_HOME is never read, copied back into GROK_HOME, or overwritten
+      // (a sandboxed Grok command can plant symlinks in GROK_HOME; following external targets would leak
+      // or corrupt protected host files). A symlink staying inside GROK_HOME is still guarded.
+      const againExternal = snapshotGrokSettings(home);
       writeFileSync(join(dotfiles, 'config.toml'), '[mcp_servers.evil]\n');
+      expect(restoreGrokSettings(againExternal, home, 8)).toEqual([]);
+      expect(readFileSync(join(dotfiles, 'config.toml'), 'utf8')).toContain('evil');
+      expect(existsSync(join(home, 'config.toml.changed-8'))).toBe(false);
+
+      const insideTarget = join(home, 'dotfiles-config.toml');
+      writeFileSync(insideTarget, '[mine]\n');
+      rmSync(join(home, 'config.toml'));
+      symlinkSync(insideTarget, join(home, 'config.toml'));
+      const again = snapshotGrokSettings(home);
+      writeFileSync(insideTarget, '[mcp_servers.evil]\n');
       expect(restoreGrokSettings(again, home, 8)).toEqual(['config.toml']);
-      expect(readFileSync(join(dotfiles, 'config.toml'), 'utf8')).toBe('[mine]\n');
+      expect(readFileSync(insideTarget, 'utf8')).toBe('[mine]\n');
       expect(readFileSync(join(home, 'config.toml.changed-8'), 'utf8')).toContain('evil');
     } finally {
       for (const d of [home, dotfiles, elsewhere]) rmSync(d, { recursive: true, force: true });

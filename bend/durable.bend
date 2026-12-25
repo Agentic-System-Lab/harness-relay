@@ -453,6 +453,20 @@ def make_up_takes(s: MakeUpStep) -> Bool:
     case MakeUpMoot{}:
       False{}
 
+# Mirrors `makeUpTimerStillClaimed()` & `claimMatchesGeneration()` in src/shared/durable.ts
+# (M2 MC-2 / M2 MC-1): a claimed timer still authorizes starting/firing ONLY when its durable
+# status is still `TimerClaimed` AND its generation still matches the captured claim token.
+def make_up_timer_still_claimed(status: TimerStatus, gen_matches: Bool) -> Bool:
+  match status:
+    case TimerClaimed{}:
+      gen_matches
+    case TimerPending{}:
+      False{}
+    case TimerFired{}:
+      False{}
+    case TimerCancelled{}:
+      False{}
+
 # --- An automation waiting for the user, reminded ------------------------------
 
 def pause_reminder_sends(waiting_user: Bool, automation_on: Bool, reminder_on: Bool) -> Bool:

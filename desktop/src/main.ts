@@ -51,6 +51,7 @@ import {
   chatAddress,
   crashNotice,
   displayMediaDecision,
+  hasForbiddenDebugArg,
   HIDDEN_ARG,
   guardContents,
   launchCommand,
@@ -173,7 +174,13 @@ const SMOKE_WSL_ARG = '--smoke-test-wsl';
 const SMOKE_DISTRO = `${WSL_DISTRO}Check`;
 const smokeArg = process.argv.find((a) => a === SMOKE_ARG || a.startsWith(`${SMOKE_ARG}=`));
 
-if (smokeArg !== undefined) {
+if (
+  hasForbiddenDebugArg(process.argv) ||
+  app.commandLine.hasSwitch('remote-debugging-port') ||
+  app.commandLine.hasSwitch('remote-debugging-pipe')
+) {
+  app.exit(1);
+} else if (smokeArg !== undefined) {
   const clis = process.argv.find((a) => a.startsWith(SMOKE_CLIS_ARG))?.slice(SMOKE_CLIS_ARG.length);
   smokeTest(
     smokeArg.includes('=') ? smokeArg.slice(SMOKE_ARG.length + 1) : undefined,

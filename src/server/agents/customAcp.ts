@@ -36,7 +36,7 @@ import {
   type AcpSessionState,
   type AcpToolCall,
 } from './acpTurn';
-import { PRIVATE_DIR, RUN_TMP_DIR, localMcpPorts, openAgentRootsBefore, privateRoots, stateFolderName } from './open';
+import { PRIVATE_DIR, RUN_TMP_DIR, emptyPrivateFolder, localMcpPorts, openAgentRootsBefore, privateRoots, stateFolderName } from './open';
 import { AgentRunError, TURN_TIMEOUT_MS, type AgentRunner, type RunOptions, type RunResult } from './types';
 
 /*
@@ -136,7 +136,7 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
   const root = customAcpHomeDir(harness.id, o.env);
   const keyed = Boolean(o.stateKey);
   const state = join(root, PRIVATE_DIR, keyed ? stateFolderName(o.stateKey!) : `run-${randomBytes(8).toString('hex')}`);
-  if (o.freshState || !keyed) removeTree(state);
+  if (o.freshState || !keyed) emptyPrivateFolder(state);
   mkdirSync(state, { recursive: true, mode: 0o700 });
 
   const dirs = sandboxed ? deps.makeRunDirs() : undefined;
@@ -238,7 +238,17 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
     const call: AcpToolCall = params?.toolCall ?? {};
     const earlier = call.toolCallId ? updates.call(String(call.toolCallId)) : undefined;
     updates.takeRecent();
-    const info = acpCallInfo(call, earlier ? () => ({ ...earlier, kind: call.kind ?? earlier.kind }) : undefined);
+    const merged: AcpToolCall = earlier
+      ? {
+          ...earlier,
+          ...call,
+          kind: call.kind ?? earlier.kind,
+          title: call.title || earlier.title,
+          rawInput: earlier.rawInput || call.rawInput ? { ...(earlier.rawInput ?? {}), ...(call.rawInput ?? {}) } : undefined,
+          locations: call.locations?.length ? call.locations : earlier.locations,
+        }
+      : call;
+    const info = acpCallInfo(merged);
     let decision = acpPermissionDecision(o.permission, info, label, deps.platform);
     const options: AcpPermissionOption[] = Array.isArray(params?.options) ? params.options : [];
     if (!decision.allow && o.requestApproval) {

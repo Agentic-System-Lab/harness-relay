@@ -374,6 +374,15 @@ export function acpPermissionDecision(
       label: t().openRefusedReadOnly(cli),
     };
   }
+  if (permission === 'edit' && info.kind === 'execute' && !info.command) {
+    return {
+      allow: false,
+      reason:
+        `Not run: "${what}" did not declare the command to run, so Harness Relay could not check whether it publishes outside this machine. ` +
+        'Include the command in the request or leave it for the user to approve.',
+      label: t().grokRefusedPublish,
+    };
+  }
   if (info.command && isPublishCommand(info.command)) {
     return {
       allow: false,

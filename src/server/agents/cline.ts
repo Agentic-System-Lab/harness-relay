@@ -24,7 +24,14 @@ import { converse, runProcess, runShellScript } from '../process';
 import { RpcError, type JsonRpcConnection } from './acp';
 import { acpBriefing, acpRunner, type AcpAgentSpec, type AcpCallInfo, type AcpToolCall } from './acpTurn';
 import { extractContentMedia, extractMediaPathFromRawOutput } from './media';
-import { openAgentHome, type OpenAgentDefinition, type OpenCatalog, type OpenRunContext, type OpenSandboxNeeds } from './open';
+import {
+  openAgentHome,
+  readPlainFileSync,
+  type OpenAgentDefinition,
+  type OpenCatalog,
+  type OpenRunContext,
+  type OpenSandboxNeeds,
+} from './open';
 import { AgentRunError, webSearchDetail, type McpServerSpec, type RunOptions, type RunResult } from './types';
 
 /*
@@ -577,10 +584,15 @@ export interface ClineUsage {
 /** Where Cline keeps a session's record. */
 export const clineSessionFile = (dataDir: string, sessionId: string): string => join(dataDir, 'sessions', sessionId, `${sessionId}.json`);
 
+/** Maximum size of a Cline session record we will read into memory. */
+const CLINE_STATE_MAX = 16 * 1024 * 1024;
+
 /** The usage in a session's record, undefined when there is none (yet). */
 export function readClineUsage(file: string): ClineUsage | undefined {
   try {
-    const meta = (JSON.parse(readFileSync(file, 'utf8')) as { metadata?: Record<string, any> }).metadata;
+    const raw = readPlainFileSync(file, CLINE_STATE_MAX);
+    if (!raw) return undefined;
+    const meta = (JSON.parse(raw.toString('utf8')) as { metadata?: Record<string, any> }).metadata;
     const u = meta?.aggregateUsage ?? meta?.usage;
     if (!u || typeof u !== 'object') return undefined;
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);

@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isOutsideRel } from './protect';
 import { versionBefore } from '../shared/cliVersions';
 import {
   PROVIDER_LABEL,
@@ -647,7 +648,7 @@ async function probeClaude(
   if (leftOut.length) {
     const shown = setup.found.map((f) => {
       const rel = relative(cwd, f.file);
-      return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : f.file;
+      return rel && !isOutsideRel(rel) ? rel : f.file;
     });
     problems.push({ kind: 'project-setup', files: shown.join(', ') });
   }
@@ -1328,7 +1329,7 @@ function antigravitySource(path: string | undefined, cwd: string, geminiDir: str
   if (!path) return undefined;
   const inside = (dir: string) => {
     const rel = relative(resolve(dir), resolve(path));
-    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+    return rel !== '' && !isOutsideRel(rel);
   };
   if (/[\\/]plugins[\\/]/.test(path)) return 'plugin';
   if (upToRepo(cwd).some(inside)) return 'project';

@@ -374,6 +374,7 @@ import {
   makeUpStep,
   eventSignalAttempts,
   pauseReminderSends,
+  makeUpTimerStillClaimed,
   recoveryStep as durableRecoveryStep,
   heldForUser as holdsForUser,
   signalRetryDelayMs,
@@ -395,7 +396,7 @@ import {
 } from '../shared/durable';
 import { compactFreshHistory, compactHistoryToBytes } from './continueAsNew';
 import { withOutputActivity } from './process';
-import { limitRetryTime, StartClaims, type TimerOptions } from './durableRuns';
+import { limitRetryTime, StartClaims, type TimerClaimToken, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
 import { endpointModel } from './backends';
 import { checkModel } from './modelCheck';
@@ -476,7 +477,7 @@ import {
   type CheckCommandPlace,
 } from './checkCommands';
 import { privateRoots } from './agents/open';
-import { agentProtectedReads, protectedReads } from './protect';
+import { agentProtectedReads, isOutsideRel, protectedReads } from './protect';
 import {
   importChatFiles,
   type ChatFileImport,
@@ -824,6 +825,8 @@ interface Run {
    * keeps running out wakes a member once.
    */
   madeUp?: boolean;
+  /** Precomputed schedule written atomically into the initial durable checkpoint in `createRun()`. */
+  precomputedSchedule?: Schedule;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -921,6 +924,8 @@ interface StartOptions {
   taskWake?: ChatMessage['taskWake'];
   /** The user's message carries structured values submitted from an interactive `ui` card (`answerUi`). */
   uiReply?: ChatMessage['uiReply'];
+  /** Posted from a handoff/command card (`answerCard`): excluded from "Approve for me" user-words evidence. */
+  cardAnswer?: true;
   /** The lead agent designs the team for the conversation's schedule, and nobody answers (`designForSchedule`). */
   designSchedule?: boolean;
   checkPlan?: ChatMessage;
@@ -938,12 +943,16 @@ interface StartOptions {
    * failed reply answered (`question`, none when it answered none): the run posts nothing of its own, so it answers that
    * one, never the chat's newest message guessed in its place.
    */
-  madeUp?: { question: string | undefined };
+  madeUp?: {
+    question: string | undefined;
+    /** Each member it takes again, by its claimed timer token: one whose timer is cancelled meanwhile takes no turn. */
+    takes?: { timerId: string; generation: number; agentId: string; agentName: string; messageId: string | undefined; tries: number }[];
+  };
   /**
    * The timers whose handler starts this run (`handleDurableTimer()`): claimed until its record exists, which fires them
    * (`createRun()`), so Harness Relay stopping before then leaves them to fire again.
    */
-  claims?: readonly string[];
+  claims?: readonly TimerClaimToken[];
   /**
    * The automation whose run this carries on, where no message of it starts this one (`Run.unattended`): a turn put
    * off in an automation's run is taken again as that run would have taken it.
@@ -2772,7 +2781,7 @@ export class Orchestrator {
     const act = this.userAct(convId, false);
     if (!this.outdated(convId, act)) {
       try {
-        await this.send(convId, text, undefined, false, undefined, { by: act });
+        await this.send(convId, text, undefined, false, undefined, { by: act, cardAnswer: true });
         return true;
       } catch (err) {
         if (!(err instanceof HttpError)) throw err;
@@ -2784,7 +2793,7 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv) return false;
     try {
-      this.enqueue(conv, text, undefined, { act: this.outdated(convId, act) ? undefined : act });
+      this.enqueue(conv, text, undefined, { act: this.outdated(convId, act) ? undefined : act, cardAnswer: true });
       return true;
     } catch {
       /* the queue is full: the card says what was decided */
@@ -3295,7 +3304,7 @@ export class Orchestrator {
    * The `queue_retry` timer fired: the job's wake held in the queue goes now (`retryJobWake()`), or is looked at again
    * later, or given up. Whether a run starts, taking over `claims`.
    */
-  private jobWakeDue(conv: Conversation, tries: number, claims?: readonly string[]): boolean {
+  private jobWakeDue(conv: Conversation, tries: number, claims?: readonly TimerClaimToken[]): boolean {
     if (!conv.queue?.some((m) => m.eventSource === 'job')) return false;
     if (this.mayStart(conv)) return this.startNext(conv, undefined, claims);
     if (tries < DURABLE_LIMITS.queueRetries) this.retryJobWake(conv.id, tries + 1);
@@ -4410,6 +4419,7 @@ export class Orchestrator {
       only,
       soleMember,
       uiReply,
+      cardAnswer,
       refuseApprovals,
       unattended,
       projectOpening,
@@ -4430,6 +4440,7 @@ export class Orchestrator {
       only?: AgentConfig[];
       soleMember?: AgentConfig;
       uiReply?: ChatMessage['uiReply'];
+      cardAnswer?: true;
       refuseApprovals?: boolean;
       unattended?: string;
       /** True only for user-approved project plan/adjustment openings (`openPlannedChat()`). */
@@ -4629,6 +4640,7 @@ export class Orchestrator {
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(uiReply ? { uiReply } : {}),
+          ...(cardAnswer ? { cardAnswer: true } : {}),
           ...(source ? { followUp: source } : {}),
         });
       } catch (err) {
@@ -6929,8 +6941,8 @@ export class Orchestrator {
   private async stopReview(convId: string): Promise<void> {
     const run = this.runs.get(convId);
     if (!run) return;
-    this.stopHold(convId, 'stop', true);
     run.abort.abort();
+    this.stopHold(convId, 'stop', true);
     await run.done;
   }
 
@@ -6952,6 +6964,7 @@ export class Orchestrator {
       request,
       job,
       act,
+      cardAnswer,
     }: {
       scheduled?: boolean;
       event?: ScheduledEvent;
@@ -6960,6 +6973,7 @@ export class Orchestrator {
       job?: { event: string; wake: NonNullable<ChatMessage['job']> };
       /** The user sent it (`Act`); none for anything else (an automation's message, a job's end, a retry). */
       act?: Act;
+      cardAnswer?: true;
     },
   ): void {
     this.refuseOutdated(conv.id, act);
@@ -6987,6 +7001,7 @@ export class Orchestrator {
       ...(job ? { event: job.event, eventSource: 'job' as const, job: job.wake } : {}),
       // A tracking schedule's message: the run that sends it is that time's run (`carriedTracking`).
       ...(scheduled && tracked ? { tracked } : {}),
+      ...(cardAnswer ? { cardAnswer: true as const } : {}),
     });
     try {
       this.saveQueue(conv, request);
@@ -7052,7 +7067,7 @@ export class Orchestrator {
    * team answers. Returns whether it starts; a run that fails to start says why in the chat, and its
    * messages keep waiting.
    */
-  private startQueued(conv: Conversation, act: Act | undefined, claims?: readonly string[]): boolean {
+  private startQueued(conv: Conversation, act: Act | undefined, claims?: readonly TimerClaimToken[]): boolean {
     if (!conv.queue?.length || !this.mayStart(conv)) return false;
     const holds = this.userHolds(conv);
     // The user stopped the team: what waits is theirs to send (their next message or Continue takes it along), or goes
@@ -7097,6 +7112,7 @@ export class Orchestrator {
   ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
+    if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, act)).starts) return false;
     if (!this.mayStart(conv)) return false;
     // A plan saved before schema 45 still belongs to the question before it, even if other
     // messages queued while it waited for confirmation.
@@ -8243,7 +8259,7 @@ export class Orchestrator {
       ? new Set((conv.queue ?? []).filter((m) => (m.scheduled ? !conv.pause : !opts.scheduledQueueOnly)).map((m) => m.id))
       : undefined;
     let lockRoots: string[] | undefined;
-    let run: Run;
+    let run: Run | undefined;
     let posted: ChatMessage[] = [];
     let resume: Schedule | undefined;
     let tracking: TrackedRun | undefined;
@@ -8342,6 +8358,22 @@ export class Orchestrator {
         throw new HttpError(404, t().conversationNotFound);
       }
       if (this.closing) throw new HttpError(503, t().shuttingDown);
+      // A turn taken again that the user called off while this run was set up (the reply's Cancel cancels the claimed
+      // timer, `LIVE`): its member takes no turn, and with none left no run starts. Nothing is awaited from here to the
+      // run's record, so a Cancel lands before this check or finds the timer fired by `createRun()`.
+      let keptTakes: NonNullable<NonNullable<StartOptions['madeUp']>['takes']> | undefined;
+      if (opts.madeUp?.takes) {
+        const claimed = new Map(
+          this.store.durable
+            .liveTimers(convId)
+            .filter((x) => makeUpTimerStillClaimed(x.status))
+            .map((x) => [x.id, x.generation ?? 0]),
+        );
+        keptTakes = opts.madeUp.takes.filter((x) => claimed.get(x.timerId) === x.generation);
+        const still = new Set(keptTakes.map((x) => x.agentId));
+        only = only?.filter((a) => still.has(a.id));
+        if (!only?.length) throw new HttpError(404, t().messageNotFound);
+      }
       /** Why the team moves into its own worktrees now: another conversation is writing in its folders. */
       let teamNote: string | undefined;
       let dropTeamWorktrees = false;
@@ -8401,6 +8433,7 @@ export class Orchestrator {
           ...(opts.taskWake ? { taskWake: opts.taskWake } : {}),
           ...(opts.openingSource ? { openingSource: opts.openingSource } : {}),
           ...(opts.uiReply ? { uiReply: opts.uiReply } : {}),
+          ...(opts.cardAnswer ? { cardAnswer: true } : {}),
         },
         opts.followUp,
         opts.skill,
@@ -8429,36 +8462,6 @@ export class Orchestrator {
       // Whether it ends the user's Stop (`stopGate()`): their act, unless they pressed Stop while it was on its way or set
       // up (which stops it below when it was the team's Stop: `claim.stopped`), the hold kept (`actorOf()`).
       const goesOn = !opts.restart && conv.heldByStop !== undefined && this.actorOf(convId, opts.act) === 'user';
-      runId =
-        opts.restart?.runId ??
-        this.store.durable.createRun({
-          conversationId: convId,
-          origin: origin!,
-          phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
-          // What it designs, for a restart that cuts it off to say what to press (`cutOffKind()`).
-          checkpoint: {
-            ...(signalId ? { signalId } : {}),
-            // Stopped by the user while it was set up (`claims.stop()`): never carried on by a restart either.
-            ...(claim.stopped ? { stopped: true as const } : {}),
-            ...(planning
-              ? {
-                  design: designOf({
-                    checkPlan: Boolean(opts.checkPlan),
-                    designSchedule: Boolean(opts.designSchedule),
-                    skillsDesign: Boolean(opts.skillsDesign),
-                  }),
-                }
-              : {}),
-            lang: currentLang(),
-          },
-          // The run takes the signal that started it with its record: its end settles it (`endRunRecord()`).
-          ...(signalId ? { signalId } : {}),
-          ...(opts.claims ? { claims: opts.claims } : {}),
-          // The user goes on (`stopGate()`): their act ends the Stop's hold, written with this record, so that the two
-          // are never apart.
-          ...(goesOn ? { alongside: () => this.store.saveHeldByStop({ ...conv, heldByStop: undefined }) } : {}),
-        }).id;
-      if (goesOn) delete conv.heldByStop;
       const noHumanPosted = posted.every((m) => !byUser(m));
       const postedAutomation = noHumanPosted ? posted.find((m) => m.scheduled || m.job?.automation) : undefined;
       const schedApprovals = (opts.scheduleSource ? this.store.get(opts.scheduleSource) : conv)?.schedule?.approvals;
@@ -8478,7 +8481,7 @@ export class Orchestrator {
         !runRefuseApprovals &&
         !opts.autoFix &&
         ((posted.length > 0 && posted.every(isWatchedJobMsg)) || (watchedJobStart && posted.length === 0));
-      run = {
+      const builtRun: Run = {
         followUp: opts.followUp?.text.slice(0, 600) ?? ((resume && pausedFollowUp) || restarted?.followUp ? '' : undefined),
         ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) || restarted?.direct ? { direct: true as const } : {}),
         usageQuestionId:
@@ -8528,25 +8531,84 @@ export class Orchestrator {
               cutOff: new Set(opts.restart!.cutOff),
             }
           : {}),
-        durableRunId: runId,
+        durableRunId: opts.restart?.runId ?? '',
         ...(signalId ? { signalId } : {}),
         ...(origin === 'usage_reset' ? { madeUp: true } : {}),
         done: Promise.resolve(),
       };
-      // What the run's record holds is written before the run is registered: one that cannot be written leaves no run
-      // (the record ends below, its signal given back), never one registered that nothing ends.
-      // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
-      // Persist unattended provenance on the durable checkpoint immediately at run start (and clear on human arrival)
-      // so a crash after `clearCheckpoint()` during `checks` or `lead_review` still propagates unattended taint.
-      const initialUnattendedEnd = this.unattendedProvenance(conv, run);
-      if (initialUnattendedEnd) this.store.durable.patchCheckpoint(runId, { unattendedEnd: initialUnattendedEnd });
+      // Precompute the starting turn schedule and initial `resume` checkpoint synchronously so `createRun()`
+      // writes the run record, starting checkpoint, unattended provenance, and Stop release in ONE SQLite
+      // transaction — closing the SIGKILL window between `createRun()` and `execute()`'s starting checkpoint.
+      const initialUnattendedEnd = this.unattendedProvenance(conv, builtRun);
+      let initialResume: RunResume | undefined;
+      if (!opts.restart && !planning && !opts.reviewOnly && !builtRun.tracking?.retries) {
+        this.assignSkillsFor(conv, builtRun);
+        const s = this.turnSchedule(conv, posted, builtRun, only, resume);
+        builtRun.precomputedSchedule = s;
+        initialResume = this.buildResumeCheckpoint(conv, builtRun, s, startPlace(conv.settings.mode, s));
+      }
+      const inFlightTracking = tracking?.retries && this.store.get(tracking.sourceId)?.schedule?.goal ? tracking : undefined;
+      runId =
+        opts.restart?.runId ??
+        this.store.durable.createRun({
+          conversationId: convId,
+          origin: origin!,
+          phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
+          // What it designs, for a restart that cuts it off to say what to press (`cutOffKind()`).
+          checkpoint: {
+            ...(signalId ? { signalId } : {}),
+            // Stopped by the user while it was set up (`claims.stop()`): never carried on by a restart either.
+            ...(claim.stopped ? { stopped: true as const } : {}),
+            ...(initialResume ? { resume: initialResume } : {}),
+            ...(initialUnattendedEnd ? { unattendedEnd: initialUnattendedEnd } : {}),
+            ...(inFlightTracking ? { tracking: inFlightTracking } : {}),
+            ...(planning
+              ? {
+                  design: designOf({
+                    checkPlan: Boolean(opts.checkPlan),
+                    designSchedule: Boolean(opts.designSchedule),
+                    skillsDesign: Boolean(opts.skillsDesign),
+                  }),
+                }
+              : {}),
+            lang: currentLang(),
+          },
+          // The run takes the signal that started it with its record: its end settles it (`endRunRecord()`).
+          ...(signalId ? { signalId } : {}),
+          ...(opts.claims ? { claims: opts.claims } : {}),
+          // The user goes on (`stopGate()`): their act ends the Stop's hold, written with this record, so that the two
+          // are never apart.
+          ...(goesOn ? { alongside: () => this.store.saveHeldByStop({ ...conv, heldByStop: undefined }) } : {}),
+        }).id;
+      builtRun.durableRunId = runId;
+      run = builtRun;
+      if (goesOn) delete conv.heldByStop;
+      // Log `turn_made_up` (`step: 'take'`) and clear the reply's retry label as soon as `createRun()` committed.
+      if (keptTakes) {
+        for (const tk of keptTakes) {
+          this.store.durable.appendEvent(conv.id, runId, 'turn_made_up', {
+            agent: tk.agentName,
+            step: 'take',
+            tries: tk.tries,
+          });
+          const msg = tk.messageId ? conv.messages.find((m) => m.id === tk.messageId) : undefined;
+          if (msg) this.clearLimitRetry(conv, msg);
+        }
+      }
+      // For restarted runs (which skipped `createRun()`), still persist unattended provenance.
+      if (opts.restart && initialUnattendedEnd) {
+        this.store.durable.patchCheckpoint(runId, { unattendedEnd: initialUnattendedEnd });
+      }
       this.markInFlight(tracking, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
-      this.runs.set(convId, run);
+      // Persist human interaction BEFORE registering `run` in `this.runs` so a DB write failure never
+      // leaves a ghost run registered in `this.runs` that `execute()` will never run.
       if (posted.some(byUser)) this.noteHumanInteraction(conv);
+      this.runs.set(convId, run);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
     } catch (err) {
+      if (run && this.runs.get(convId) === run) this.runs.delete(convId);
       // No run after all: its record ends (a carried-on one too), every signal delivered to it given back to whoever
       // started it, which fails it as a run that failed (`abortStart()`), unless the server is stopping (the next start
       // decides).
@@ -8568,8 +8630,9 @@ export class Orchestrator {
     }
     this.emitStatus(conv.id);
 
+    const activeRun = run!;
     let runThrew: string | undefined;
-    run.done = this.execute(conv, posted, run, only, resume)
+    activeRun.done = this.execute(conv, posted, activeRun, only, resume)
       .catch((err) => {
         runThrew = (err as Error).message;
         console.error('[orchestrator] run failed:', err);
@@ -8579,36 +8642,36 @@ export class Orchestrator {
         try {
           // A review stopped says so on its card; one asked for again and stopped left its card as it was, its button
           // still there.
-          if (run.abort.signal.aborted && !run.reviewing && !run.reviewOnly) this.systemNote(conv, t().stoppedNote);
+          if (activeRun.abort.signal.aborted && !activeRun.reviewing && !activeRun.reviewOnly) this.systemNote(conv, t().stoppedNote);
           // A hand-back that came while the team worked: now, before anything that waits may start.
-          this.takeHandBack(conv, run.abort.signal.aborted);
-          if (run.meetingPromptedSeq !== undefined && run.meetingPromptedSeq >= 0) {
-            this.meetings?.markPrompted(conv.id, run.meetingPromptedSeq);
+          this.takeHandBack(conv, activeRun.abort.signal.aborted);
+          if (activeRun.meetingPromptedSeq !== undefined && activeRun.meetingPromptedSeq >= 0) {
+            this.meetings?.markPrompted(conv.id, activeRun.meetingPromptedSeq);
           }
           // A meeting chat that kept its default title is named after its summary, whatever started the run that
           // answered the summary request: the summarize button, the queue, a team designed for it, Continue, a retry.
-          if (!run.abort.signal.aborted && !run.designs) this.nameMeetingChat(conv);
+          if (!activeRun.abort.signal.aborted && !activeRun.designs) this.nameMeetingChat(conv);
           conv.updatedAt = Date.now();
           this.store.flush(conv.id);
           this.store.saveMeta(conv);
-          if (this.hasBudgetScope(conv, run.unattended)) this.emitConversation(conv);
+          if (this.hasBudgetScope(conv, activeRun.unattended)) this.emitConversation(conv);
         } catch (err) {
           console.error('[orchestrator] could not save the end of a run:', err);
         } finally {
           // Its record's end never keeps the chat held: a database that refuses it leaves the record for the next start.
           try {
-            this.endRunRecord(conv, run, runThrew);
+            this.endRunRecord(conv, activeRun, runThrew);
           } catch (err) {
             console.error("[orchestrator] could not save a run's record at its end:", err);
           }
-          if (run.lockRoots) this.unlockDirs(run.lockRoots, conv.id);
+          if (activeRun.lockRoots) this.unlockDirs(activeRun.lockRoots, conv.id);
           this.runs.delete(convId);
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
           if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
           // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
-          for (const id of run.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
-          if (run.tracking) this.trackedRunEnded(conv, run);
+          for (const id of activeRun.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
+          if (activeRun.tracking) this.trackedRunEnded(conv, activeRun);
           // The lead agent tidies the long-term memory now and then, once runs have saved enough notes.
           if (!this.closing) this.memory.maybeTidy();
           // And looks through the chats for topics to suggest, once a day at most, when enough is new.
@@ -8691,7 +8754,7 @@ export class Orchestrator {
    * first (`startQueued()`, which nothing else calls), then a turn put off until a usage limit reset whose reset came,
    * then a project's messages. Whether something started; a run it starts takes over `claims`.
    */
-  private startNext(conv: Conversation, act: Act | undefined, claims?: readonly string[]): boolean {
+  private startNext(conv: Conversation, act: Act | undefined, claims?: readonly TimerClaimToken[]): boolean {
     return this.startQueued(conv, act, claims) || this.takeMadeUpTurn(conv) || this.wakeThread(conv.id);
   }
 
@@ -8866,7 +8929,7 @@ export class Orchestrator {
     scheduled = false,
     event: ScheduledEvent = {},
     request?: TaskRequest,
-    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply'> = {},
+    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply' | 'cardAnswer'> = {},
     source?: FollowUpSource,
     skill?: SkillInvocation,
     skills?: SkillUse[],
@@ -8907,6 +8970,7 @@ export class Orchestrator {
         ...(marks.taskWake ? { taskWake: marks.taskWake } : {}),
         ...(marks.openingSource ? { suggested: true, openingSource: marks.openingSource } : {}),
         ...(marks.uiReply ? { uiReply: marks.uiReply } : {}),
+        ...(marks.cardAnswer ? { cardAnswer: true as const } : {}),
       };
       conv.messages.push(msg);
       try {
@@ -8970,11 +9034,11 @@ export class Orchestrator {
   private stopActive(convId: string): Promise<void> | undefined {
     const winding = this.stopTeam(convId);
     if (winding) return winding;
-    // Else a fixed command's run its cards follow (`commandRunning()`): the chat's Stop is there even where
-    // the chat has no card of it (a run of a command saved from another chat of the folder, or removed since).
+    // Else a fixed command's run its cards follow (`commandRunning()`): abort live runs first so a
+    // full disk never leaves a publishing command running, then persist the Stop hold.
     const runs = [...this.commandRuns.values()].filter((r) => r.convId === convId);
-    if (runs.length) this.stopHold(convId, 'stop');
     for (const r of runs) r.abort.abort();
+    if (runs.length) this.stopHold(convId, 'stop');
     return undefined;
   }
 
@@ -8992,10 +9056,12 @@ export class Orchestrator {
     const run = this.runs.get(convId);
     const reserved = this.reserved.get(convId);
     const starting = this.starting.get(convId);
-    this.stopHold(convId, 'stop', true);
+    // Abort live work and claims BEFORE persisting to SQLite so an ENOSPC/EIO write failure still stops
+    // running CLIs immediately, while letting the persistence error propagate instead of falsely returning 200.
     run?.abort.abort();
     this.checking.get(convId)?.abort();
     const claims = this.claims.stop(convId);
+    this.stopHold(convId, 'stop', true);
     return Promise.all([run?.done, reserved, claims, starting]).then(async () => {
       // A setup stopped before it finished registers its run already aborted (unless it threw): wait for that aborted
       // run to wind down too, never for a fresh run someone else started meanwhile.
@@ -9024,6 +9090,15 @@ export class Orchestrator {
       this.store.saveStop(conv, marks);
     } catch (err) {
       console.warn("[orchestrator] could not save the user's Stop:", (err as Error).message);
+      // Best-effort fallback: if `saveHeldByStop` failed, still try to mark the durable run stopped
+      // so a restart does not carry on a run the user explicitly stopped.
+      if (marks) {
+        try {
+          this.store.durable.markStopped(conv.id);
+        } catch {
+          /* disk/DB unavailable */
+        }
+      }
     }
   }
 
@@ -10431,7 +10506,7 @@ export class Orchestrator {
         for (const folder of folders.filter((f) => f.root === wt.root)) {
           for (const f of files) {
             const rel = relative(folder.cwd, join(wt.root, f.path));
-            if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+            if (!rel || isOutsideRel(rel)) continue;
             out.push({ cwd: folder.cwd, path: rel.split(sep).join('/'), change: status[f.status], by });
           }
         }
@@ -12523,13 +12598,17 @@ export class Orchestrator {
       await this.reviewReplies(conv, run, card);
       return;
     }
-    // A message with several skills: who uses each, now that the team that answers it is known.
-    this.assignSkillsFor(conv, run);
-    const s = this.turnSchedule(conv, posted, run, only, resume);
-    // Where its turns start, in its record before anything of the run is awaited (its worktrees, its checks): Harness
-    // Relay stopping while it is set up carries it on from there, as between two turns, so that no run is left with
-    // nothing to carry on. A run a restart carries on keeps the place its record holds, and whom the stop cut off.
-    if (!run.cutOff) this.checkpoint(conv, run, s, startPlace(conv.settings.mode, s), { starting: true });
+    // Reuse the schedule precomputed atomically with `createRun()` when present (skipping a second
+    // transaction for `{ starting: true }`), else compute and checkpoint it now (e.g. restarted runs).
+    let s: Schedule;
+    if (run.precomputedSchedule) {
+      s = run.precomputedSchedule;
+      delete run.precomputedSchedule;
+    } else {
+      this.assignSkillsFor(conv, run);
+      s = this.turnSchedule(conv, posted, run, only, resume);
+      if (!run.cutOff) this.checkpoint(conv, run, s, startPlace(conv.settings.mode, s), { starting: true });
+    }
     // Before the checks, which look in the team's own worktrees when it works there.
     if (run.ws.team) await this.prepareTeamWorktrees(conv, rootsOf(run.ws));
     else if (run.dropTeamWorktrees) {
@@ -12998,6 +13077,34 @@ export class Orchestrator {
    * for good. None for a tracking schedule's run its schedule counts on (it tries it again by itself, `retry_tracked`),
    * nor for one that designs the team, nor once the server is stopping (what it stood at then is what carries on).
    */
+  private buildResumeCheckpoint(
+    _conv: Conversation,
+    run: Run,
+    s: Schedule,
+    at: Pick<RunResume, 'mode' | 'active' | 'rest' | 'handedBy' | 'participants' | 'round' | 'rounds' | 'hopsLeft'>,
+  ): RunResume {
+    return {
+      ...at,
+      // Whom the user's answer is for, and whether the chat waits for the others meanwhile: as the schedule has it.
+      ...(s.answering.size ? { answering: [...s.answering] } : {}),
+      ...(s.waiting ? { answersOne: true as const } : {}),
+      ...(run.followUp !== undefined ? { followUp: true } : {}),
+      ...(run.direct ? { direct: true } : {}),
+      ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+      ...(run.unattended ? { unattended: run.unattended } : {}),
+      ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+      ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+      ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+      ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+      ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
+      ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
+      ...(run.autoFix ? { autoFix: run.autoFix } : {}),
+      ...(run.usageQuestionId ? { question: run.usageQuestionId } : {}),
+      lang: currentLang(),
+      at: Date.now(),
+    };
+  }
+
   private checkpoint(
     conv: Conversation,
     run: Run,
@@ -13010,26 +13117,7 @@ export class Orchestrator {
       // A turn of it begins (not where its turns start, written before it is set up: `startPlace()`): a restart that
       // ends the run settles what started it with it (`signalAtRestart()`).
       ...(opts.starting ? {} : { began: true }),
-      resume: {
-        ...at,
-        // Whom the user's answer is for, and whether the chat waits for the others meanwhile: as the schedule has it.
-        ...(s.answering.size ? { answering: [...s.answering] } : {}),
-        ...(s.waiting ? { answersOne: true as const } : {}),
-        ...(run.followUp !== undefined ? { followUp: true } : {}),
-        ...(run.direct ? { direct: true } : {}),
-        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
-        ...(run.unattended ? { unattended: run.unattended } : {}),
-        ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
-        ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
-        ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
-        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
-        ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
-        ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
-        ...(run.autoFix ? { autoFix: run.autoFix } : {}),
-        ...(run.usageQuestionId ? { question: run.usageQuestionId } : {}),
-        lang: currentLang(),
-        at: Date.now(),
-      },
+      resume: this.buildResumeCheckpoint(conv, run, s, at),
     });
   }
 
@@ -13374,8 +13462,9 @@ export class Orchestrator {
   async handleDurableTimer(timer: DurableTimerRecord): Promise<void> {
     // Every timer claimed for this (it, and the turns taken with it): fired with the record of the run it starts
     // (`createRun()`), or once its handler is done; left claimed when Harness Relay stops meanwhile, pending again at
-    // the next start (`releaseClaims()`).
-    const claims = [timer.id];
+    // the next start (`releaseClaims()`). Each token carries its claim `generation` so a stale callback never fires a
+    // rescheduled/reclaimed occurrence (ABA-safe).
+    const claims: TimerClaimToken[] = [{ id: timer.id, generation: timer.generation ?? 0 }];
     let started = false;
     try {
       started = await this.actOnTimer(timer, claims);
@@ -13388,7 +13477,7 @@ export class Orchestrator {
    * A timer handler's claims are fired once it is done: once the run it started in the background is set up (its record
    * fired them already) or could not start, when it started one; never while Harness Relay stops (`releaseClaims()`).
    */
-  private fireClaimsOnceStarted(convId: string | undefined, claims: readonly string[], started: boolean): void {
+  private fireClaimsOnceStarted(convId: string | undefined, claims: readonly TimerClaimToken[], started: boolean): void {
     const fire = () => {
       if (this.closing) return;
       try {
@@ -13403,7 +13492,7 @@ export class Orchestrator {
   }
 
   /** What a timer that came due does (`handleDurableTimer()`); whether it started a run in the background. */
-  private async actOnTimer(timer: DurableTimerRecord, claims: string[]): Promise<boolean> {
+  private async actOnTimer(timer: DurableTimerRecord, claims: TimerClaimToken[]): Promise<boolean> {
     if (this.closing || !timer.conversationId) return false;
     const conv = this.store.get(timer.conversationId);
     if (!conv || this.deleting.has(conv.id)) return false;
@@ -13451,7 +13540,7 @@ export class Orchestrator {
    * with a note; dropped without a word when the reply is gone, or its member left or spoke since. (The user's Cancel,
    * or a turn the member took meanwhile, cancelled the timer: it never fires then.)
    */
-  private makeUpTurn(conv: Conversation, timer: DurableTimerRecord, claims: string[]): boolean {
+  private makeUpTurn(conv: Conversation, timer: DurableTimerRecord, claims: TimerClaimToken[]): boolean {
     const durable = this.store.durable;
     if (this.makeUpStepFor(conv, timer) !== 'take') return false;
     const budgetHit = this.checkBudgetHit(conv, {
@@ -13466,6 +13555,8 @@ export class Orchestrator {
       }),
     });
     if (budgetHit) {
+      const msg = conv.messages.find((m) => m.id === timer.payload.messageId);
+      if (msg) this.clearLimitRetry(conv, msg);
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
     }
@@ -13477,16 +13568,28 @@ export class Orchestrator {
       // Its reset came: due, or looked at again later (its timer set again for its next look).
       if (other.kind !== 'usage_reset' || limitRetryTime(other) > now || !takenAlike(other, timer, questionOf)) continue;
       const claimed = durable.claimTimer(other.id, now, other.wakeAt);
-      if (claimed) claims.push(claimed.id);
+      if (claimed) claims.push({ id: claimed.id, generation: claimed.generation ?? 0 });
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
     const { refuseApprovals, unattended, autonomous, projectWake, watchedJobWake, autoFix, forcedReadOnly } = timer.payload;
+    const takes = taken.map((t) => {
+      const agentId = String(t.payload.agentId);
+      const agent = this.agentById(conv, agentId);
+      return {
+        timerId: t.id,
+        generation: t.generation ?? 0,
+        agentId,
+        agentName: agent?.name ?? agentId,
+        messageId: typeof t.payload.messageId === 'string' ? t.payload.messageId : undefined,
+        tries: typeof t.payload.tries === 'number' ? t.payload.tries : 0,
+      };
+    });
     this.startInBackground(conv, {
       // Harness Relay's own start.
       act: undefined,
       only: taken.map((t) => this.agentById(conv, String(t.payload.agentId))!),
-      madeUp: { question: questionOf(timer) },
+      madeUp: { question: questionOf(timer), takes },
       claims: [...claims],
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
@@ -13518,7 +13621,7 @@ export class Orchestrator {
       if (claimed) break;
     }
     if (!claimed) return false;
-    const claims = [claimed.id];
+    const claims: TimerClaimToken[] = [{ id: claimed.id, generation: claimed.generation ?? 0 }];
     let started = false;
     try {
       started = withLang(claimed.payload.lang === 'en' ? 'en' : 'zh-TW', () => this.makeUpTurn(conv, claimed, claims));
@@ -13547,6 +13650,7 @@ export class Orchestrator {
     const looked = this.makeUpStepOf(conv, timer);
     // While the user's Stop holds the chat, Harness Relay's own tries wait for them, never given up meanwhile.
     const step = looked === 'give_up' && conv.heldByStop !== undefined ? 'later' : looked;
+    if (step === 'take') return step;
     if (step !== 'later') {
       this.endMakeUp(conv, timer, step);
       return step;

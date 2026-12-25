@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
 import { HOSTED_APPS } from '../../shared/apps';
 import type { HostedApp, HostedAppStatus, HostedProvider } from '../../shared/types';
 import { claudeMcpName } from '../agents/claude';
 import { codexMcpToolId, codexNativeConfig, codexOverrideArgs } from '../agents/codex';
 import { tooOld } from '../cliVersion';
+import { relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { telemetryDisabled } from '../telemetry';
 import { converse, runProcess } from '../process';
 import { profilePermission, profileStatus, profileTool } from './codexHostedProfile';
@@ -50,14 +51,24 @@ export function claudeHostedStatus(app: HostedApp, code: number | null, stdout: 
   return 'unknown';
 }
 
+async function makePrivateProbeDir(suffix: string): Promise<string> {
+  const root = relayTmpDir();
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(join(root, `${RUN_TMP_PREFIXES.hosted}${suffix}-`));
+  await chmod(dir, 0o700).catch(() => {});
+  return dir;
+}
+
 async function checkClaude(app: HostedApp, bin: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<HostedAppStatus> {
+  let cwd: string | undefined;
   try {
     // Older than Harness Relay supports: not asked (`tooOld()`).
     if (await tooOld('claude', bin, env)) return 'unknown';
+    cwd = await makePrivateProbeDir('claude');
     const result = await runProcess({
       bin,
       args: ['mcp', 'get', HOSTED_APPS[app].claudeName],
-      cwd: tmpdir(),
+      cwd,
       signal,
       env,
       timeoutMs: 15_000,
@@ -67,6 +78,8 @@ async function checkClaude(app: HostedApp, bin: string, env: NodeJS.ProcessEnv, 
     return result.timedOut || result.aborted ? 'unknown' : claudeHostedStatus(app, result.code, result.stdout, result.stderr);
   } catch {
     return 'unknown';
+  } finally {
+    if (cwd) await rm(cwd, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -101,9 +114,9 @@ async function checkCodex(
   try {
     // Older than Harness Relay supports: not asked (Codex 0.27 has no `app-server`, and opens its terminal UI instead).
     if (await tooOld('codex', bin, env)) return result;
-    if (verify) folder = await mkdtemp(join(tmpdir(), 'relay-hosted-profile-'));
+    folder = await makePrivateProbeDir(verify ? 'profile' : 'codex');
     // The profile check runs in an empty working folder, with hooks/plugins disabled. No model turn is started.
-    const isolation = folder
+    const isolation = verify
       ? {
           'features.hooks': false,
           'features.plugins': false,
@@ -122,9 +135,9 @@ async function checkCodex(
         : {};
     const { timedOut } = await converse({
       bin,
-      env: folder ? { ...env, RUST_LOG: 'off' } : env,
+      env: verify ? { ...env, RUST_LOG: 'off' } : env,
       args: [...overrides, ...codexOverrideArgs(isolation), 'app-server'],
-      cwd: folder ?? tmpdir(),
+      cwd: folder,
       timeoutMs: verify ? 35_000 : 20_000,
       signal: verify?.signal,
       open: (write) =>

@@ -16,8 +16,8 @@ import {
   writeFileSync,
   type BigIntStats,
 } from 'node:fs';
-import { rm, unlink } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { lstat, open, readdir, rmdir, unlink } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { fileNameProblem, hasLoneSurrogate } from '../shared/fileNames';
 import {
   FILE_CHANGED,
@@ -38,6 +38,7 @@ import {
   browserDataDirs,
   cliFolder,
   codespaceSecretDirs,
+  isOutsideRel,
   realPath,
   relayDatabaseFiles,
   relayFolderOverlap,
@@ -96,7 +97,7 @@ function insideAny(path: string, dirs: string[]): boolean {
   const target = fold ? path.toLowerCase() : path;
   return dirs.some((dir) => {
     const rel = relative(fold ? dir.toLowerCase() : dir, target);
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+    return rel === '' || !isOutsideRel(rel);
   });
 }
 
@@ -477,6 +478,56 @@ function listedName(folder: string, name: string, st: BigIntStats): string | und
  * link it finds as a link), and lets it go after. A folder that could be deleted only in part (a file
  * another program holds open on Windows) is a 409 that says so.
  */
+/**
+ * Removes a directory tree bottom-up while verifying at every level that directories are real
+ * directories (never symlinks) and keeping their inode identity pinned against `O_DIRECTORY | O_NOFOLLOW`
+ * on POSIX (with `lstat` verification on Windows). Symlinks inside the tree are unlinked as links
+ * without following them, and partial failures leave the remaining subtree at its original path.
+ */
+async function removeDirSafe(dir: string, expectedKey: string): Promise<void> {
+  let fh: Awaited<ReturnType<typeof open>> | undefined;
+  const dirFlags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
+  if (process.platform !== 'win32') {
+    fh = await open(dir, dirFlags);
+    const st = await fh.stat({ bigint: true });
+    if (!st.isDirectory() || fileKey(st) !== expectedKey) {
+      await fh.close().catch(() => {});
+      throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
+    }
+  } else {
+    const st = await lstat(dir, { bigint: true });
+    if (st.isSymbolicLink() || !st.isDirectory() || fileKey(st) !== expectedKey) {
+      throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
+    }
+  }
+  try {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const child = join(dir, entry.name);
+      const cst = await lstat(child, { bigint: true });
+      if (cst.isSymbolicLink() || !cst.isDirectory()) {
+        // Re-verify parent identity before unlinking.
+        if (fh) {
+          const cur = await lstat(dir, { bigint: true });
+          if (cur.isSymbolicLink() || fileKey(cur) !== expectedKey) {
+            throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
+          }
+        }
+        await unlink(child);
+      } else {
+        await removeDirSafe(child, fileKey(cst));
+      }
+    }
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+  const cur = await lstat(dir, { bigint: true });
+  if (cur.isSymbolicLink() || !cur.isDirectory() || fileKey(cur) !== expectedKey) {
+    throw Object.assign(new Error('Directory changed during delete'), { code: 'ELOOP' });
+  }
+  await rmdir(dir);
+}
+
 export function deletePath(root: string, rel: unknown, hold: (folder: string) => () => void = () => () => {}): Promise<FileDeleted> {
   const { parts, name } = splitPath(rel);
   if (isGit(name) || (process.platform === 'win32' && name.includes(':'))) throw notFound();
@@ -505,7 +556,7 @@ export function deletePath(root: string, rel: unknown, hold: (folder: string) =>
   }
   // Spelled as runs lock their folders (`realpathSync`, as the root is here), so that a run's lock and this hold meet.
   const release = hold(folder.path);
-  const removal = kind === 'dir' ? rm(full, { recursive: true, maxRetries: 2 }) : unlink(full);
+  const removal = kind === 'dir' ? removeDirSafe(full, fileKey(st)) : unlink(full);
   return removal.then(
     () => {
       release();

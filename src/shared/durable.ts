@@ -210,6 +210,22 @@ export function cutOffKind(
   return design === 'skills' && !hasTeam ? 'automation' : (design ?? 'message');
 }
 
+/**
+ * Whether a claimed usage-limit make-up timer is still eligible to authorize a new run after async
+ * setup (`Orchestrator.start()`). Mirrors `make_up_timer_still_claimed` in `bend/durable.bend`.
+ */
+export function makeUpTimerStillClaimed(status: DurableTimerStatus): boolean {
+  return status === 'claimed';
+}
+
+/**
+ * Whether a timer claim token's generation still matches the live timer row before firing it.
+ * Mirrors `claim_matches_generation` in `bend/durable.bend`.
+ */
+export function claimMatchesGeneration(status: DurableTimerStatus, expectedGen: number, actualGen: number): boolean {
+  return status === 'claimed' && expectedGen === actualGen;
+}
+
 /** Whether a timer fires at `now`: once, never before its time, never once claimed, fired or cancelled. */
 export function timerIsDue(status: DurableTimerStatus, wakeAt: number, now: number): boolean {
   return status === 'pending' && wakeAt <= now;

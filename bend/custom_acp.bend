@@ -119,3 +119,14 @@ def custom_acp_permission_option_safe(opt: PermissionOptionKind) -> Bool:
       True{}
     case _:
       False{}
+
+# --- 6. Edit-mode execute permission fail-closed (SEC-103) ------------------
+
+# Mirrors `acpPermissionDecision()` in src/server/agents/acpTurn.ts: in Edit mode, an `execute`
+# tool call with an empty/missing command or a publish command NEVER auto-allows.
+def custom_acp_edit_execute_allowed(has_command: Bool, is_publish: Bool) -> Bool:
+  match has_command is_publish:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}

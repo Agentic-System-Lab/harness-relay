@@ -30,7 +30,8 @@ import { mediaType } from '../shared/media';
 import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
-import { unignoredFiles, worktreeDir } from './workspace';
+import { isOutsideRel, protectedReads } from './protect';
+import { safeWorktreeDir, unignoredFiles } from './workspace';
 import type { ZipEntry } from './zip';
 
 /*
@@ -42,13 +43,77 @@ import type { ZipEntry } from './zip';
  */
 
 /**
+ * Whether `root` is a symbolic link pointing into (or enclosing) any path in `protectedReads()`.
+ * A symlinked root that re-anchors browsing or downloads onto browser profiles, `relay.db`,
+ * `data/tmp`, or another protected folder is always refused.
+ */
+export function isProtectedRootLink(root: string, realRoot: string): boolean {
+  let linked = false;
+  try {
+    linked = lstatSync(root).isSymbolicLink();
+  } catch {
+    return false;
+  }
+  if (!linked) return false;
+  for (const p of protectedReads()) {
+    let realP: string;
+    try {
+      realP = realpathSync(p);
+    } catch {
+      realP = resolve(p);
+    }
+    const r1 = relative(realP, realRoot);
+    if (r1 === '' || !isOutsideRel(r1)) return true;
+    const r2 = relative(realRoot, realP);
+    if (r2 === '' || !isOutsideRel(r2)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `path` is safe to expose as a file/media root alongside `allCwds`:
+ * - If `path` is lexically nested inside another working directory `outer` of the same conversation,
+ *   walks every component from `outer` down to `path` and rejects any symbolic link (closing the
+ *   agent-controlled `mv docs docs.orig && ln -s <secret> docs` root swap).
+ * - If `path` itself is a symlink whose target overlaps `protectedReads()`, rejects it.
+ */
+export function isSafeConfiguredRoot(path: string, allCwds: readonly string[]): boolean {
+  const normPath = resolve(path);
+  for (const other of allCwds) {
+    const normOther = resolve(other);
+    if (normOther === normPath) continue;
+    const rel = relative(normOther, normPath);
+    if (rel && !isOutsideRel(rel)) {
+      let at = normOther;
+      for (const part of rel.split(sep).filter(Boolean)) {
+        at = join(at, part);
+        try {
+          if (lstatSync(at).isSymbolicLink()) return false;
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+  try {
+    if (isProtectedRootLink(path, realpathSync(path))) return false;
+  } catch {
+    /* missing root handled later as 404 */
+  }
+  return true;
+}
+
+/**
  * The folders of a conversation that can be browsed: its working directories, then the team's own
  * worktrees of them (`TEAM_WORKTREE`), then each agent's (see `FileRoot.id`).
  */
 export function fileRoots(conv: Conversation): FileRoot[] {
   const cwds = cwdsOf(conv.settings);
   const key = (base: string, i: number) => (i ? `${base}:${i}` : base);
-  const roots: FileRoot[] = cwds.map((path, i) => ({ id: key('cwd', i), path, ...(i ? { cwd: i } : {}) }));
+  const roots: FileRoot[] = [];
+  cwds.forEach((path, i) => {
+    if (isSafeConfiguredRoot(path, cwds)) roots.push({ id: key('cwd', i), path, ...(i ? { cwd: i } : {}) });
+  });
   const owners = [
     TEAM_WORKTREE,
     ...(conv.worktrees[LEAD_SKILL_AGENT_ID]?.length ? [LEAD_SKILL_AGENT_ID] : []),
@@ -56,15 +121,12 @@ export function fileRoots(conv: Conversation): FileRoot[] {
   ];
   for (const id of owners) {
     cwds.forEach((cwd, i) => {
+      if (!isSafeConfiguredRoot(cwd, cwds)) return;
       // The worktree of the repository the folder is in: the innermost, when one is inside another.
       const wt = (conv.worktrees[id] ?? []).filter((w) => inRepo(w.root, cwd)).sort((x, y) => y.root.length - x.root.length)[0];
       if (!wt) return;
-      try {
-        const dir = worktreeDir(wt.root, cwd, wt.path);
-        if (existsSync(dir)) roots.push({ id: key(id, i), path: dir, agentId: id, ...(i ? { cwd: i } : {}) });
-      } catch {
-        /* not a usable worktree */
-      }
+      const dir = safeWorktreeDir(wt.root, cwd, wt.path);
+      if (dir && existsSync(dir)) roots.push({ id: key(id, i), path: dir, agentId: id, ...(i ? { cwd: i } : {}) });
     });
   }
   return roots;
@@ -140,11 +202,14 @@ export function resolveInRoot(root: string, rel: string): { real: string; rel: s
   } catch {
     throw new HttpError(404, t().fileRootNotFound);
   }
+  if (isProtectedRootLink(root, realRoot)) throw notFound();
   const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
   if (isAbsolute(clean) || /^[A-Za-z]:/.test(clean)) throw notFound();
+  const target = resolve(realRoot, clean);
+  if (within(realRoot, target) === undefined) throw notFound();
   let real: string;
   try {
-    real = realpathSync(resolve(realRoot, clean));
+    real = realpathSync(target);
   } catch {
     throw notFound();
   }
@@ -256,7 +321,7 @@ export function readPreview(real: string, path: string, notFound = t().fileNotFo
   if (media) return { ...base, kind: media.startsWith('video/') ? 'video' : media.startsWith('audio/') ? 'audio' : 'image' };
   const length = Math.min(size, FILE_LIMITS.maxPreviewBytes);
   const buf = Buffer.alloc(length);
-  const flags = authorizedFile ? constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) : constants.O_RDONLY;
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const fd = openSync(file.real, flags);
   try {
     const opened = fstatSync(fd, { bigint: true });

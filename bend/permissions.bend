@@ -79,10 +79,12 @@ type MessageOrigin is Data:
   OriginAgentTaskWake{}
   OriginUserTaskWake{}
   OriginSuggested{}
+  OriginCardAnswer{}
+  OriginUiReply{}
 
 # Whether a message counts as the user's own words for Approve-for-me review.
-# Mirrors approvalReview.ts `userMessages()` (!m.suggested && !m.autoFix && !m.taskWake && m.eventSource !== 'job').
-# Even a board-triggered taskWake carries Harness Relay's canned wake text rather than user-authored approval intent.
+# Mirrors approvalReview.ts `userMessages()` (!m.suggested && !m.autoFix && !m.taskWake && !m.cardAnswer && !m.uiReply && m.eventSource !== 'job').
+# Even a board-triggered taskWake or a card/UI answer carries synthetic/tool-prompted framing rather than free-form approval intent.
 def is_user_message_for_approval(origin: MessageOrigin) -> Bool:
   match origin:
     case OriginHuman{}:
@@ -98,6 +100,10 @@ def is_user_message_for_approval(origin: MessageOrigin) -> Bool:
     case OriginAgentTaskWake{}:
       False{}
     case OriginSuggested{}:
+      False{}
+    case OriginCardAnswer{}:
+      False{}
+    case OriginUiReply{}:
       False{}
 
 # What the Approve-for-me reviewer reads as the user's own words (`userWords()` in approvalReview.ts): each message

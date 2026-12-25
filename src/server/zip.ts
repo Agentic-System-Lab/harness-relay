@@ -1,7 +1,9 @@
-import { createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createDeflateRaw, crc32 } from 'node:zlib';
+import { fileKey, withheldFileKeys } from './db';
 
 /*
  * A ZIP archive written as it goes, without holding a file in memory: each file is deflated while it
@@ -204,11 +206,27 @@ export async function* zipStream(entries: ZipEntry[]): AsyncGenerator<Buffer> {
   yield end(written.length, size, start);
 }
 
-/** A file's read stream once it is open (so a file that cannot be opened is known before its header). */
-function opened(path: string): Promise<Readable> {
-  return new Promise((resolve, reject) => {
-    const s = createReadStream(path);
-    s.once('open', () => resolve(s));
-    s.once('error', reject);
-  });
+/**
+ * Opens a regular file without following symlinks or blocking on a FIFO, verifies it is a regular
+ * file and not one the server withholds (`withheldFileKeys`), and streams from that file descriptor.
+ */
+async function opened(path: string): Promise<Readable> {
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const fh = await open(path, flags);
+  try {
+    const st = await fh.stat({ bigint: true });
+    if (!st.isFile() || withheldFileKeys().has(fileKey(st))) {
+      throw Object.assign(new Error('Refused non-regular or withheld file'), { code: 'ELOOP' });
+    }
+    if (!constants.O_NOFOLLOW) {
+      const ls = await lstat(path, { bigint: true });
+      if (ls.isSymbolicLink() || !ls.isFile() || ls.dev !== st.dev || ls.ino !== st.ino) {
+        throw Object.assign(new Error('Refused symbolic link'), { code: 'ELOOP' });
+      }
+    }
+    return fh.createReadStream({ autoClose: true });
+  } catch (err) {
+    await fh.close().catch(() => {});
+    throw err;
+  }
 }

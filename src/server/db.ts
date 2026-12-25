@@ -1143,6 +1143,11 @@ const MIGRATIONS: string[] = [
   //     credentials and configuration intact but cannot speak in teams or be dispatched into new teams.
   `ALTER TABLE provider_settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE custom_acp_harnesses ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;`,
+  // 91: durable timer claim generation (`durable_timers.generation`) for ABA-safe claim firing,
+  //     and card-answer provenance (`messages.card_answer`) so fixed/interactive command outputs
+  //     posted from cards are excluded from "Approve for me" user-words evidence.
+  `ALTER TABLE durable_timers ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN card_answer INTEGER;`,
 ];
 
 /**
@@ -1560,7 +1565,13 @@ export function transaction<T>(db: Database, fn: () => T): T {
     db.exec('COMMIT');
     return result;
   } catch (err) {
-    db.exec('ROLLBACK');
+    // On SQLITE_FULL / SQLITE_IOERR SQLite may already have rolled the transaction back automatically;
+    // swallowing rollback errors preserves the original write failure.
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* already rolled back */
+    }
     throw err;
   }
 }

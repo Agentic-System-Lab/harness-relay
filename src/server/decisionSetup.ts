@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
@@ -40,6 +41,57 @@ const OLLAYA_RELEASE_BASE = `https://github.com/ollaya-dev/ollaya/releases/downl
 export interface OllayaArchive {
   filename: string;
   archive: 'tgz' | 'tar.zst' | 'zip';
+  sha256: string;
+  size: number;
+}
+
+/**
+ * Official `ollaya-dev/ollaya` `v0.18.0` release archive digests and sizes (verified against GitHub
+ * release metadata). Keep in sync whenever `OLLAYA_PINNED_TAG` in `src/shared/toolVersions.ts` moves.
+ */
+export const OLLAYA_ARCHIVE_SUMS: Record<string, { sha256: string; size: number }> = {
+  'ollaya-darwin-arm64.tgz': {
+    sha256: 'd6d57437f6f0b8c0f3a6be0b7459b32452046e6fc9f11b48612dab2b978d5912',
+    size: 22_473_614,
+  },
+  'ollaya-darwin-arm64-mlx.tgz': {
+    sha256: '065602b04f44c2971e9c1d7bd182f5de6197f5892bd144ebe38ca40990d54aff',
+    size: 35_595_399,
+  },
+  'ollaya-linux-amd64.tar.zst': {
+    sha256: '9d1d13cc16437a2748e1cc7af7e98cc31a5dea23a9cd82705f374abf49d7b084',
+    size: 23_520_204,
+  },
+  'ollaya-linux-amd64-cuda.tar.zst': {
+    sha256: 'b0aae9ee60769d93990e42e2d06baf29d3fa13a2301604ed717240901c47302a',
+    size: 1_459_227_015,
+  },
+  'ollaya-linux-amd64-rocm.tar.zst': {
+    sha256: 'e8107690b003cfb37ba159b518295544a39bc9e86bd4356758c549e5ccef621c',
+    size: 47_974_197,
+  },
+  'ollaya-linux-arm64.tar.zst': {
+    sha256: '80eeee5f3a6d1a26d887b739f9639ace397b9f68fdaba0559c2f67ca5293d0b3',
+    size: 22_901_877,
+  },
+  'ollaya-linux-arm64-cuda.tar.zst': {
+    sha256: '2da5d2cd8450dfd6ae597298431689fe7d0b4288451b7b1d82c0e49a13e01508',
+    size: 1_557_891_938,
+  },
+  'ollaya-windows-amd64.zip': {
+    sha256: '1ae38f48800ab2d9587f062118f4f5f844943986ae56f353a7157677332fa6ae',
+    size: 53_040_008,
+  },
+  'ollaya-windows-amd64-cuda.zip': {
+    sha256: 'd80d90b18cc83f37fb0b69df0557d22bbcef0528f2701ea357a98bbc1c431ffc',
+    size: 1_496_404_141,
+  },
+};
+
+function ollayaArchive(filename: string, archive: OllayaArchive['archive']): OllayaArchive {
+  const sum = OLLAYA_ARCHIVE_SUMS[filename];
+  if (!sum) throw new Error(`Missing pinned SHA-256 digest for ${filename}`);
+  return { filename, archive, ...sum };
 }
 
 export interface OllayaAssetSpec {
@@ -63,34 +115,34 @@ export function selectOllayaAsset(
 ): OllayaAssetSpec | undefined {
   if (platform === 'darwin' && arch === 'arm64') {
     return {
-      base: { filename: 'ollaya-darwin-arm64.tgz', archive: 'tgz' },
-      addon: { filename: 'ollaya-darwin-arm64-mlx.tgz', archive: 'tgz' },
+      base: ollayaArchive('ollaya-darwin-arm64.tgz', 'tgz'),
+      addon: ollayaArchive('ollaya-darwin-arm64-mlx.tgz', 'tgz'),
       gpuLabel: 'Apple Silicon (Metal/MLX)',
     };
   }
   if (platform === 'linux' && arch === 'x64') {
     return {
-      base: { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst' },
+      base: ollayaArchive('ollaya-linux-amd64.tar.zst', 'tar.zst'),
       ...(gpu === 'nvidia'
-        ? { addon: { filename: 'ollaya-linux-amd64-cuda.tar.zst', archive: 'tar.zst' as const }, gpuLabel: 'NVIDIA CUDA' }
+        ? { addon: ollayaArchive('ollaya-linux-amd64-cuda.tar.zst', 'tar.zst'), gpuLabel: 'NVIDIA CUDA' }
         : gpu === 'rocm'
-          ? { addon: { filename: 'ollaya-linux-amd64-rocm.tar.zst', archive: 'tar.zst' as const }, gpuLabel: 'AMD ROCm' }
+          ? { addon: ollayaArchive('ollaya-linux-amd64-rocm.tar.zst', 'tar.zst'), gpuLabel: 'AMD ROCm' }
           : { gpuLabel: 'CPU' }),
     };
   }
   if (platform === 'linux' && arch === 'arm64') {
     return {
-      base: { filename: 'ollaya-linux-arm64.tar.zst', archive: 'tar.zst' },
+      base: ollayaArchive('ollaya-linux-arm64.tar.zst', 'tar.zst'),
       ...(gpu === 'nvidia'
-        ? { addon: { filename: 'ollaya-linux-arm64-cuda.tar.zst', archive: 'tar.zst' as const }, gpuLabel: 'NVIDIA CUDA' }
+        ? { addon: ollayaArchive('ollaya-linux-arm64-cuda.tar.zst', 'tar.zst'), gpuLabel: 'NVIDIA CUDA' }
         : { gpuLabel: 'CPU' }),
     };
   }
   if (platform === 'win32' && arch === 'x64') {
     return {
-      base: { filename: 'ollaya-windows-amd64.zip', archive: 'zip' },
+      base: ollayaArchive('ollaya-windows-amd64.zip', 'zip'),
       ...(gpu === 'nvidia'
-        ? { addon: { filename: 'ollaya-windows-amd64-cuda.zip', archive: 'zip' as const }, gpuLabel: 'NVIDIA CUDA' }
+        ? { addon: ollayaArchive('ollaya-windows-amd64-cuda.zip', 'zip'), gpuLabel: 'NVIDIA CUDA' }
         : { gpuLabel: 'Vulkan GPU / CPU' }),
     };
   }
@@ -222,11 +274,44 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** Follows redirects manually while requiring HTTPS on the initial URL and every redirect hop. */
+export async function fetchOllayaHttpsOnly(url: string, signal: AbortSignal, fetchFn: typeof fetch = fetch): Promise<Response> {
+  let current = url;
+  const MAX_REDIRECTS = 5;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    let parsed: URL;
+    try {
+      parsed = new URL(current);
+    } catch {
+      throw new Error('ollaya download URL is invalid');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new Error(hop === 0 ? 'ollaya download URL must use HTTPS' : 'ollaya download redirected off HTTPS');
+    }
+    const res = await fetchFn(current, { redirect: 'manual', signal });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      void res.body?.cancel().catch(() => undefined);
+      if (!loc) throw new Error(`HTTP ${res.status} without Location`);
+      current = new URL(loc, parsed).toString();
+      continue;
+    }
+    if (res.url && !res.url.startsWith('https://')) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new Error('ollaya download redirected off HTTPS');
+    }
+    return res;
+  }
+  throw new Error('ollaya download exceeded redirect limit');
+}
+
 async function downloadFile(
   url: string,
   dest: string,
+  expected: { sha256: string; size: number },
   signal: AbortSignal,
   onProgress?: (received: number, total: number) => void,
+  fetchFn: typeof fetch = fetch,
 ): Promise<void> {
   const stall = new AbortController();
   const STALL_MS = 180_000;
@@ -237,15 +322,27 @@ async function downloadFile(
   };
   const combined = AbortSignal.any([signal, stall.signal]);
   try {
-    const res = await fetch(url, { redirect: 'follow', signal: combined });
+    const res = await fetchOllayaHttpsOnly(url, combined, fetchFn);
     if (!res.ok || !res.body) throw new Error(`Failed to download ${url} (HTTP ${res.status})`);
-    const total = Number(res.headers.get('content-length') ?? 0) || 0;
+    const contentLength = Number(res.headers.get('content-length') ?? 0) || 0;
+    const maxBytes = expected.size > 0 ? expected.size : Number.MAX_SAFE_INTEGER;
+    if (contentLength > maxBytes) {
+      void res.body.cancel().catch(() => undefined);
+      throw new Error('ollaya archive exceeded expected size');
+    }
+    const total = contentLength || expected.size;
+    const hash = createHash('sha256');
     let received = 0;
     let lastEmit = 0;
     const meter = new Transform({
       transform(chunk: Buffer, _enc, cb) {
         bump();
         received += chunk.length;
+        if (received > maxBytes) {
+          cb(new Error('ollaya archive exceeded expected size'));
+          return;
+        }
+        hash.update(chunk);
         const now = Date.now();
         if (onProgress && (now - lastEmit >= 150 || (total > 0 && received >= total))) {
           lastEmit = now;
@@ -258,6 +355,10 @@ async function downloadFile(
       signal: combined,
     });
     if (onProgress) onProgress(received, total || received);
+    const actualSha = hash.digest('hex');
+    if (actualSha !== expected.sha256) {
+      throw new Error(`Checksum mismatch for ${url}: expected ${expected.sha256}, got ${actualSha}`);
+    }
   } finally {
     clearTimeout(timer);
   }
@@ -458,15 +559,16 @@ async function extractArchive(
     if (process.platform === 'win32') {
       await execFileAsync(
         'powershell',
-        [
-          '-NoProfile',
-          '-Command',
-          `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
-        ],
+        ['-NoProfile', '-Command', 'Expand-Archive -LiteralPath $env:RELAY_ARCHIVE -DestinationPath $env:RELAY_DEST -Force'],
         {
           timeout: 60_000,
           signal,
-          env: applyToolTelemetryEnv({ ...process.env }, POWERSHELL_TELEMETRY_ENV, undefined, 'win32'),
+          env: applyToolTelemetryEnv(
+            { ...process.env, RELAY_ARCHIVE: archivePath, RELAY_DEST: destDir },
+            POWERSHELL_TELEMETRY_ENV,
+            undefined,
+            'win32',
+          ),
         },
       );
     } else {
@@ -931,19 +1033,25 @@ export class DecisionModelManager {
       };
       const tmpArchive = join(root, `${item.filename}.${myRun}.tmp`);
       try {
-        await downloadFile(`${OLLAYA_RELEASE_BASE}/${item.filename}`, tmpArchive, signal, (received, total) => {
-          if (this.runId !== myRun || signal.aborted) return;
-          const ratio = total > 0 ? Math.min(1, received / total) : 0;
-          const pct = Math.round(startPct + ratio * (dlEnd - startPct));
-          const sizeNote = total > 0 ? ` (${formatBytes(received)} / ${formatBytes(total)})` : ` (${formatBytes(received)})`;
-          this.state = {
-            status: 'installing',
-            presetId: preset.id,
-            model: preset.repo,
-            progress: pct,
-            message: `${label}${sizeNote}`,
-          };
-        });
+        await downloadFile(
+          `${OLLAYA_RELEASE_BASE}/${item.filename}`,
+          tmpArchive,
+          { sha256: item.sha256, size: item.size },
+          signal,
+          (received, total) => {
+            if (this.runId !== myRun || signal.aborted) return;
+            const ratio = total > 0 ? Math.min(1, received / total) : 0;
+            const pct = Math.round(startPct + ratio * (dlEnd - startPct));
+            const sizeNote = total > 0 ? ` (${formatBytes(received)} / ${formatBytes(total)})` : ` (${formatBytes(received)})`;
+            this.state = {
+              status: 'installing',
+              presetId: preset.id,
+              model: preset.repo,
+              progress: pct,
+              message: `${label}${sizeNote}`,
+            };
+          },
+        );
         if (this.runId !== myRun || signal.aborted) throw new Error('Setup cancelled');
         this.state = {
           status: 'installing',

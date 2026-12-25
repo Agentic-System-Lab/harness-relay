@@ -587,37 +587,97 @@ describe('decisionModel', () => {
   });
 
   it('selects the right standalone ollaya base + GPU addon assets across macOS, Linux, and Windows', () => {
-    expect(selectOllayaAsset('darwin', 'arm64', 'none')).toEqual({
-      base: { filename: 'ollaya-darwin-arm64.tgz', archive: 'tgz' },
-      addon: { filename: 'ollaya-darwin-arm64-mlx.tgz', archive: 'tgz' },
+    expect(selectOllayaAsset('darwin', 'arm64', 'none')).toMatchObject({
+      base: {
+        filename: 'ollaya-darwin-arm64.tgz',
+        archive: 'tgz',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
+      addon: {
+        filename: 'ollaya-darwin-arm64-mlx.tgz',
+        archive: 'tgz',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
       gpuLabel: 'Apple Silicon (Metal/MLX)',
     });
-    expect(selectOllayaAsset('win32', 'x64', 'none')).toEqual({
-      base: { filename: 'ollaya-windows-amd64.zip', archive: 'zip' },
+    expect(selectOllayaAsset('win32', 'x64', 'none')).toMatchObject({
+      base: {
+        filename: 'ollaya-windows-amd64.zip',
+        archive: 'zip',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
       gpuLabel: 'Vulkan GPU / CPU',
     });
-    expect(selectOllayaAsset('win32', 'x64', 'nvidia')).toEqual({
-      base: { filename: 'ollaya-windows-amd64.zip', archive: 'zip' },
-      addon: { filename: 'ollaya-windows-amd64-cuda.zip', archive: 'zip' },
+    expect(selectOllayaAsset('win32', 'x64', 'nvidia')).toMatchObject({
+      base: {
+        filename: 'ollaya-windows-amd64.zip',
+        archive: 'zip',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
+      addon: {
+        filename: 'ollaya-windows-amd64-cuda.zip',
+        archive: 'zip',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
       gpuLabel: 'NVIDIA CUDA',
     });
-    expect(selectOllayaAsset('linux', 'x64', 'none')).toEqual({
-      base: { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst' },
+    expect(selectOllayaAsset('linux', 'x64', 'none')).toMatchObject({
+      base: {
+        filename: 'ollaya-linux-amd64.tar.zst',
+        archive: 'tar.zst',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
       gpuLabel: 'CPU',
     });
-    expect(selectOllayaAsset('linux', 'x64', 'nvidia')).toEqual({
-      base: { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst' },
-      addon: { filename: 'ollaya-linux-amd64-cuda.tar.zst', archive: 'tar.zst' },
+    expect(selectOllayaAsset('linux', 'x64', 'nvidia')).toMatchObject({
+      base: {
+        filename: 'ollaya-linux-amd64.tar.zst',
+        archive: 'tar.zst',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
+      addon: {
+        filename: 'ollaya-linux-amd64-cuda.tar.zst',
+        archive: 'tar.zst',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
       gpuLabel: 'NVIDIA CUDA',
     });
-    expect(selectOllayaAsset('linux', 'x64', 'rocm')).toEqual({
-      base: { filename: 'ollaya-linux-amd64.tar.zst', archive: 'tar.zst' },
-      addon: { filename: 'ollaya-linux-amd64-rocm.tar.zst', archive: 'tar.zst' },
+    expect(selectOllayaAsset('linux', 'x64', 'rocm')).toMatchObject({
+      base: {
+        filename: 'ollaya-linux-amd64.tar.zst',
+        archive: 'tar.zst',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
+      addon: {
+        filename: 'ollaya-linux-amd64-rocm.tar.zst',
+        archive: 'tar.zst',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
       gpuLabel: 'AMD ROCm',
     });
-    expect(selectOllayaAsset('linux', 'arm64', 'nvidia')).toEqual({
-      base: { filename: 'ollaya-linux-arm64.tar.zst', archive: 'tar.zst' },
-      addon: { filename: 'ollaya-linux-arm64-cuda.tar.zst', archive: 'tar.zst' },
+    expect(selectOllayaAsset('linux', 'arm64', 'nvidia')).toMatchObject({
+      base: {
+        filename: 'ollaya-linux-arm64.tar.zst',
+        archive: 'tar.zst',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
+      addon: {
+        filename: 'ollaya-linux-arm64-cuda.tar.zst',
+        archive: 'tar.zst',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        size: expect.any(Number),
+      },
       gpuLabel: 'NVIDIA CUDA',
     });
     expect(recommendedDecisionPreset(true)).toBe('winnow-e4b');

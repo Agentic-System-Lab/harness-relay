@@ -390,6 +390,8 @@ import {
   type StopActor,
   type StopHoldEvent,
   attemptSession,
+  claimMatchesGeneration,
+  makeUpTimerStillClaimed,
   resumesAfterStep,
   signalAtRestart,
   signalFailsWithRun,
@@ -469,6 +471,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ['OriginUserTaskWake', { taskWake: { byUser: true } }, false],
     ['OriginAgentTaskWake', { taskWake: { attempt: 1, of: 3 } }, false],
     ['OriginSuggested', { suggested: true }, false],
+    ['OriginCardAnswer', { cardAnswer: true }, false],
+    ['OriginUiReply', { uiReply: { messageId: 'm0', partId: 'p1', values: {} } }, false],
   ];
   let outDir: string;
   beforeAll(() => {
@@ -2841,6 +2845,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   });
                   store.moveToGroup(id, 'project');
                   const writer = `${id}-writer`;
+                  store.create({
+                    id: writer,
+                    title: 'Writer',
+                    createdAt: 1,
+                    updatedAt: 1,
+                    agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+                    messages: [],
+                    agentState: {},
+                    worktrees: {},
+                    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
+                  });
+                  store.moveToGroup(writer, 'project');
                   const sending = orchMod.reply_sending!(asksBlocks, { $: stage }) as boolean;
                   // Each reply that sends holds its chat's messages (a parallel run's two members at once).
                   const holds = sending ? [store.holdSending(writer), ...(parallel ? [store.holdSending(writer)] : [])] : [];
@@ -8597,6 +8613,91 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks security and concurrency audit invariants (card/UI approval origin, wake cap, timer claims, ACP empty execute, sendOut)', async () => {
+    const permMod = await load('permissions');
+    const orchMod = await load('orchestrator');
+    const projMod = await load('projects');
+    const autoMod = await load('automations');
+    const durMod = await load('durable');
+    const acpMod = await load('custom_acp');
+    const bools = [false, true];
+    const list = (items: { $: string }[]): unknown => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+
+    // 1. SEC-09: cardAnswer and uiReply are user-initiated (byUser=true) yet NEVER authorize Approve-for-me.
+    for (const [tag, extra] of [
+      ['OriginCardAnswer', { cardAnswer: true as const }],
+      ['OriginUiReply', { uiReply: { messageId: 'm0', partId: 'p1', values: {} } }],
+    ] as const) {
+      const msg = mkUser(extra);
+      expect(userMessages([msg])).toHaveLength(0);
+      expect(permMod.is_user_message_for_approval!({ $: tag })).toBe(false);
+      expect(orchMod.is_by_user!({ $: tag })).toBe(true);
+      expect(orchMod.goes_on_after_hand_back!({ $: tag })).toBe(true);
+    }
+
+    // 2. M3 MC-5: scheduled/webhook and suggested messages never reset wakesInARow (while jobWakesInARow breaks on them).
+    const mixedTs: ChatMessage[] = [
+      mkUser({ taskWake: { attempt: 1, of: 3 } }),
+      mkUser({ scheduled: true }),
+      mkUser({ taskWake: { attempt: 2, of: 3 } }),
+      mkUser({ suggested: true }),
+      mkUser({ taskWake: { attempt: 3, of: 3 } }),
+    ];
+    const mixedBend = list([
+      { $: 'MsgAgentTaskWake' },
+      { $: 'MsgSuggested' },
+      { $: 'MsgAgentTaskWake' },
+      { $: 'MsgScheduled' },
+      { $: 'MsgAgentTaskWake' },
+    ]);
+    expect(wakesInARow(mixedTs)).toBe(3);
+    expect(projMod.wakes_in_a_row!(mixedBend)).toBe(3);
+    expect(jobWakesInARow([mkUser({ eventSource: 'job' }), mkUser({ scheduled: true })])).toBe(0);
+    expect(autoMod.job_wakes_in_a_row!(list([{ $: 'MsgScheduled' }, { $: 'MsgJobWake' }]))).toBe(0);
+
+    // 3. M2 MC-2 / M2 MC-1: makeUpTimerStillClaimed & claimMatchesGeneration match Bend model across all statuses.
+    const statusMap: [DurableTimerStatus, string][] = [
+      ['pending', 'TimerPending'],
+      ['claimed', 'TimerClaimed'],
+      ['fired', 'TimerFired'],
+      ['cancelled', 'TimerCancelled'],
+    ];
+    for (const [tsStatus, bendTag] of statusMap) {
+      for (const genMatches of bools) {
+        const actualGen = genMatches ? 4 : 5;
+        const tsAllowed = makeUpTimerStillClaimed(tsStatus) && claimMatchesGeneration(tsStatus, 4, actualGen);
+        const bendAllowed = durMod.make_up_timer_still_claimed!({ $: bendTag }, genMatches);
+        expect(tsAllowed, JSON.stringify({ tsStatus, genMatches })).toBe(bendAllowed);
+      }
+    }
+
+    // 4. SEC-103: edit-mode execute with empty command or publish command never auto-allows.
+    for (const hasCommand of bools) {
+      for (const isPublish of bools) {
+        const cmd = !hasCommand ? undefined : isPublish ? 'git push origin main' : 'npm test';
+        const decision = acpPermissionDecision('edit', { kind: 'execute', title: 'Bash', ...(cmd ? { command: cmd } : {}) }, 'Custom');
+        const bendAllowed = acpMod.custom_acp_edit_execute_allowed!(hasCommand, isPublish);
+        expect(decision.allow, JSON.stringify({ hasCommand, isPublish })).toBe(bendAllowed);
+      }
+    }
+
+    // 5. M3 MC-4 & M3 MC-2: send_out_delivers and send_out_checks_cycle match Store.releaseTaskMessages / releaseSending.
+    for (const deleted of bools) {
+      for (const sameGroup of bools) {
+        for (const stillSending of bools) {
+          expect(projMod.send_out_delivers!(deleted, sameGroup, stillSending)).toBe(!deleted && sameGroup && !stillSending);
+        }
+      }
+    }
+    for (const expectReply of bools) {
+      for (const resolved of bools) {
+        for (const holdTag of ['HoldNone', 'HoldSending', 'HoldReview'] as const) {
+          expect(projMod.send_out_checks_cycle!(expectReply, resolved, { $: holdTag })).toBe(expectReply && !resolved);
+        }
+      }
     }
   });
 });

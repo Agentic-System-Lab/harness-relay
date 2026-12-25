@@ -33,6 +33,7 @@ import {
 import { attachmentsDir } from '../attachments';
 import { Handovers, type HandoverTicket, type HandoverWake } from '../browser/handover';
 import { dataLine, type GatewayContext, type GatewayResult } from '../gateway';
+import { isOutsideRel } from '../protect';
 import { InstallError, InstallJob } from '../cliInstall';
 import { fileKey, withheldFileKeys } from '../db';
 import { cuaGuardGate, cuaRollbackOffered } from '../../shared/installLifecycle';
@@ -1770,7 +1771,7 @@ export function insideFolder(folder: string, path: string, create = false, rules
     if (!rules) return undefined;
     const under = (dir: string) => {
       const r = relative(dir, real);
-      return r === '' || (!r.startsWith('..') && !isAbsolute(r));
+      return r === '' || !isOutsideRel(r);
     };
     if (under(resolve(rules.dataDir)) || rules.protectedPaths().some(under)) return refused;
     try {

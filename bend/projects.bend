@@ -528,15 +528,35 @@ def task_reads(hold: MessageHold) -> Bool:
 def release_wakes(named: Bool, before: MessageHold, after: MessageHold) -> Bool:
   Bool.and(named, Bool.and(Bool.not(task_reads(before)), task_reads(after)))
 
+# Mirrors `Store.sendOut()` (M3 MC-4): a held project message delivers ONLY when its sender
+# has not been deleted, is still a member of the message's project, and is not still sending.
+def send_out_delivers(sender_deleted: Bool, sender_same_group: Bool, still_sending: Bool) -> Bool:
+  match sender_deleted sender_same_group still_sending:
+    case False{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `Store.sendOut()` (M3 MC-2): every open `expect-reply` edge undergoes cycle detection
+# regardless of whether the release lands in `HoldNone` or `HoldSending` (e.g. `HELD_REVIEW -> HELD_SENDING`).
+def send_out_checks_cycle(expect_reply: Bool, resolved: Bool, hold_after: MessageHold) -> Bool:
+  match expect_reply resolved:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
 # Inter-chat wake-up bounds (`Orchestrator.wakeThread()` + `wakesInARow()`).
-# Synthetic non-user messages (JobWake, AutoFix) MUST be skipped when counting
-# consecutive agent task wakes so they can never reset the cap.
+# Synthetic non-user messages (JobWake, AutoFix, Scheduled/Webhook, Suggested) MUST be skipped
+# when counting consecutive agent task wakes so they can never reset the cap.
 type WakeMsg is Data:
   MsgHuman{}
   MsgUserTaskWake{}
   MsgAgentTaskWake{}
   MsgJobWake{}
   MsgAutoFix{}
+  MsgScheduled{}
+  MsgSuggested{}
   MsgAgentOrSystem{}
 
 # Messages ordered newest-first (tail-to-head scan, matching `wakesInARow`).
@@ -549,6 +569,10 @@ def wakes_in_a_row(msgs_rev: List<&2, WakeMsg>) -> Nat:
     case Con{MsgJobWake{}, rest}:
       wakes_in_a_row(rest)
     case Con{MsgAutoFix{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgScheduled{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgSuggested{}, rest}:
       wakes_in_a_row(rest)
     case Con{MsgAgentOrSystem{}, rest}:
       wakes_in_a_row(rest)

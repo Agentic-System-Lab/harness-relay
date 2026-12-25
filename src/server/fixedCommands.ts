@@ -27,7 +27,7 @@ import { UNPINNED_ANY, UNPINNED_TOP, maskEdges, maskValues, secretValueProblem, 
 import type { CompiledPattern } from '../shared/checks';
 import { AgentRunError } from './agents/types';
 import { CONFIG_FILE, checkEnv, commandCwd, keptOutput, namedFiles, sandboxDenial } from './checkCommands';
-import { dirInTemp } from './protect';
+import { dirInTemp, isOutsideRel } from './protect';
 import { fileKey, withheldFileKeys } from './db';
 import type { CommandPin } from './handoffs';
 import { t } from './i18n';
@@ -194,7 +194,7 @@ async function realish(p: string): Promise<string> {
 /** Whether `p` is inside `dir` (or is it). */
 const inside = (p: string, dir: string) => {
   const rel = relative(dir, p);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !isOutsideRel(rel);
 };
 
 /**

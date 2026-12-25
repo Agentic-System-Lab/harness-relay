@@ -28,6 +28,11 @@ export async function renderMermaidSvg(code: string, dark: boolean): Promise<{ s
     suppressErrorRendering: true,
     theme: dark ? 'dark' : 'default',
     fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || undefined,
+    // Forbid external-resource tags during Mermaid's live-DOM measurement pass so untrusted diagram
+    // source cannot trigger outbound image/media/script fetches even before SVG serialization.
+    dompurifyConfig: {
+      FORBID_TAGS: ['img', 'image', 'iframe', 'video', 'audio', 'object', 'embed', 'link', 'source', 'script'],
+    },
   });
   if (!(await mermaid.parse(code, { suppressErrors: true }))) return undefined;
   const { svg } = await mermaid.render(`mermaid-${++seq}`, code);

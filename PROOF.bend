@@ -113,6 +113,10 @@ def Laws.message_words_follow_origin(o):
       {==}
     case Perm.OriginSuggested{}:
       {==}
+    case Perm.OriginCardAnswer{}:
+      {==}
+    case Perm.OriginUiReply{}:
+      {==}
 
 def Laws.project_goal_reads_as_user():
   {==}
@@ -2370,6 +2374,10 @@ def Laws.nothing_waits_without_a_hand_back(o):
     case Perm.OriginUserTaskWake{}:
       {==}
     case Perm.OriginSuggested{}:
+      {==}
+    case Perm.OriginCardAnswer{}:
+      {==}
+    case Perm.OriginUiReply{}:
       {==}
 
 def Laws.auto_fix_never_starts_after_hand_back(on, s, att, lim, p, uw, st, un):
@@ -8272,4 +8280,77 @@ def Laws.paused_member_overview_is_paused(installed, too_old, usable):
   {==}
 
 def Laws.active_ready_member_overview_is_ready():
+  {==}
+
+def Laws.card_answer_never_authorizes():
+  {==}
+
+def Laws.ui_reply_never_authorizes():
+  {==}
+
+def Laws.scheduled_never_resets_wakes_in_a_row(rest):
+  {==}
+
+def Laws.suggested_never_resets_wakes_in_a_row(rest):
+  {==}
+
+def Laws.deleted_sender_held_never_delivers(same_group, still_sending):
+  {==}
+
+def Laws.departed_sender_held_never_delivers(deleted, still_sending):
+  match deleted:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.sending_sender_held_never_delivers(deleted, same_group):
+  match deleted same_group:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.review_release_to_sending_checks_cycle():
+  {==}
+
+def Laws.review_release_to_none_checks_cycle():
+  {==}
+
+def Laws.cancelled_make_up_timer_never_starts(gen_matches):
+  {==}
+
+def Laws.pending_make_up_timer_never_starts(gen_matches):
+  {==}
+
+def Laws.fired_make_up_timer_never_starts(gen_matches):
+  {==}
+
+def Laws.stale_generation_never_fires_claim(status):
+  match status:
+    case Dur.TimerPending{}:
+      {==}
+    case Dur.TimerClaimed{}:
+      {==}
+    case Dur.TimerFired{}:
+      {==}
+    case Dur.TimerCancelled{}:
+      {==}
+
+def Laws.matching_claimed_timer_may_start():
+  {==}
+
+def Laws.edit_empty_execute_never_auto_allows(is_publish):
+  {==}
+
+def Laws.edit_publish_never_auto_allows(has_command):
+  match has_command:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.edit_ordinary_execute_auto_allows():
   {==}

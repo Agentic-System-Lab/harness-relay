@@ -1119,8 +1119,14 @@ describe('claude and the tool library', () => {
 
 describe("Claude Code's sandbox below full access", () => {
   const sandbox = {
-    // `disabled: false` wins over a user's setting that turns file isolation off.
-    sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, filesystem: { disabled: false } },
+    // `disabled: false` and `allowLocalBinding: false` win over a user's settings that weaken isolation.
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: false,
+      filesystem: { disabled: false },
+      network: { allowLocalBinding: false },
+    },
     permissions: { ask: ['Bash(dangerouslyDisableSandbox:true)'] },
   };
 
