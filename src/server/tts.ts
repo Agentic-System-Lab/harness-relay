@@ -3,12 +3,14 @@ import {
   chmodSync,
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
   statfsSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { availableParallelism, freemem, totalmem } from 'node:os';
@@ -16,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { fileURLToPath } from 'node:url';
 import { computeEffectiveMemoryBudget, evaluateMemoryFit } from '../shared/ollama';
 import {
   assignCloudVoice,
@@ -39,6 +42,7 @@ import {
 import { SHERPA_RELEASE_TAG } from '../shared/toolVersions';
 import {
   API_BACKEND_LABEL,
+  TTS_GPU_MODELS,
   TTS_LOCAL_MODELS,
   TTS_MAX_CHARS,
   TTS_OPENAI_MODELS,
@@ -52,6 +56,8 @@ import {
   type TtsCloudBackend,
   type TtsCloudStatus,
   type TtsCudaWheelTag,
+  type TtsGpuModelId,
+  type TtsGpuModelInfo,
   type TtsHardwareInfo,
   type TtsJobStep,
   type TtsJobView,
@@ -60,6 +66,7 @@ import {
   type TtsLocalEngineInfo,
   type TtsLocalModelId,
   type TtsMemoryFit,
+  type TtsRefVoiceInfo,
   type TtsSettingsUpdate,
   type TtsStatus,
   type TtsWarmupState,
@@ -87,6 +94,8 @@ import {
   MLX_QWEN_MODEL_ID,
   MLX_QWEN_MODEL_REVISION,
   MlxTtsWorker,
+  QWEN_TTS_BASE_MODEL_ID,
+  QWEN_TTS_BASE_MODEL_REVISION,
   sherpaCApiLibPath,
   WORKER_IDLE_MS,
   type CudaTtsWorkerInit,
@@ -207,12 +216,11 @@ export const TTS_MLX_REQUIRED_MEMORY_BYTES = Math.round(3.2 * GIB);
 /** Estimated runtime GPU VRAM needed for Qwen3-TTS-12Hz-0.6B-CustomVoice (bf16/fp16) on NVIDIA CUDA (~3.5 GiB). */
 export const TTS_CUDA_REQUIRED_MEMORY_BYTES = Math.round(3.5 * GIB);
 
-/** Estimated disk footprint for Apple Silicon MLX Metal venv (~540 MB) + Qwen3-TTS-12Hz-0.6B-CustomVoice weights (~2.38 GB). */
+/** Estimated disk footprint for Apple Silicon MLX Metal venv (~540 MB) + Qwen3-TTS 0.6B weights (~2.38 GB). */
 const TTS_MLX_VENV_BYTES = 540 * 1024 * 1024;
 const TTS_MLX_WEIGHTS_BYTES = 2_500_000_000;
 export const TTS_MLX_ESTIMATED_BYTES = TTS_MLX_VENV_BYTES + TTS_MLX_WEIGHTS_BYTES;
 const MLX_AUDIO_PACKAGES = ['mlx-audio==0.6.13', 'pip'] as const;
-const MLX_READY_MARKER = `${MLX_QWEN_MODEL_ID}@${MLX_QWEN_MODEL_REVISION}`;
 
 /** Estimated disk footprint for NVIDIA CUDA PyTorch + qwen-tts venv (~2.7 GB) + Qwen3-TTS 0.6B weights (~2.38 GB). */
 const TTS_CUDA_VENV_BYTES = 2_900_000_000;
@@ -220,7 +228,55 @@ const TTS_CUDA_WEIGHTS_BYTES = 2_500_000_000;
 export const TTS_CUDA_ESTIMATED_BYTES = TTS_CUDA_VENV_BYTES + TTS_CUDA_WEIGHTS_BYTES;
 const CUDA_TORCH_PACKAGES = ['torch', 'torchaudio'] as const;
 const CUDA_QWEN_PACKAGES = ['qwen-tts==0.1.1'] as const;
-const CUDA_READY_MARKER = `${CUDA_QWEN_MODEL_ID}@${CUDA_QWEN_MODEL_REVISION}`;
+
+export interface TtsGpuModelSpec {
+  repoId: string;
+  revision: string;
+  size: number;
+  repoUrl: string;
+  mlxRequiredMemoryBytes: number;
+  cudaRequiredMemoryBytes: number;
+  readyMarkerFile: string;
+  voiceClone?: true;
+}
+
+export const TTS_GPU_MODEL_SPECS: Record<TtsGpuModelId, TtsGpuModelSpec> = {
+  'qwen3-custom-0.6b': {
+    repoId: MLX_QWEN_MODEL_ID,
+    revision: MLX_QWEN_MODEL_REVISION,
+    size: TTS_MLX_WEIGHTS_BYTES,
+    repoUrl: `https://huggingface.co/${MLX_QWEN_MODEL_ID}`,
+    mlxRequiredMemoryBytes: TTS_MLX_REQUIRED_MEMORY_BYTES,
+    cudaRequiredMemoryBytes: TTS_CUDA_REQUIRED_MEMORY_BYTES,
+    readyMarkerFile: '.ready',
+  },
+  'qwen3-base-0.6b': {
+    repoId: QWEN_TTS_BASE_MODEL_ID,
+    revision: QWEN_TTS_BASE_MODEL_REVISION,
+    size: 2_520_000_000,
+    repoUrl: `https://huggingface.co/${QWEN_TTS_BASE_MODEL_ID}`,
+    mlxRequiredMemoryBytes: TTS_MLX_REQUIRED_MEMORY_BYTES,
+    cudaRequiredMemoryBytes: TTS_CUDA_REQUIRED_MEMORY_BYTES,
+    readyMarkerFile: '.ready-qwen3-base-0.6b',
+    voiceClone: true,
+  },
+};
+
+/** Exact spoken transcript of the bundled Apache-2.0 Taiwanese Mandarin reference clip (`assets/tts-ref-tw-female.wav`). */
+export const BUILTIN_TW_REF_VOICE_TEXT = '在密碼學中，加密是將明文資訊改變為難以讀取的密文內容。';
+
+function resolveBuiltinTwRefAudioPath(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const direct = join(here, 'assets', 'tts-ref-tw-female.wav');
+  if (fileExists(direct)) return direct;
+  const up = join(here, '..', 'server', 'assets', 'tts-ref-tw-female.wav');
+  if (fileExists(up)) return up;
+  return direct;
+}
+
+function hfHubCacheDirName(repoId: string): string {
+  return `models--${repoId.replaceAll('/', '--')}`;
+}
 
 const HF_PREFETCH_SCRIPT =
   'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2]); print("ok")';
@@ -376,6 +432,7 @@ class TtsInstallJob {
     readonly model: TtsLocalModelId,
     readonly backend: TtsLocalBackendId,
     readonly steps: TtsJobStep[],
+    readonly gpuModel?: TtsGpuModelId,
   ) {
     this.step = steps[0]!;
   }
@@ -415,6 +472,7 @@ class TtsInstallJob {
     return {
       id: this.id,
       model: this.model,
+      ...(this.gpuModel ? { gpuModel: this.gpuModel } : {}),
       backend: this.backend,
       state: this.state,
       steps: this.steps,
@@ -456,9 +514,11 @@ export class TtsService {
   private warming?: Promise<void>;
   private warmAbort?: AbortController;
   private warmModel?: TtsLocalModelId;
+  private warmGpuModel?: TtsGpuModelId;
   private warmBackend?: TtsLocalBackendId;
   private warmedAt = 0;
   private warmedModel?: TtsLocalModelId;
+  private warmedGpuModel?: TtsGpuModelId;
   private warmedBackend?: TtsLocalBackendId;
   private warmupMs?: number;
   private warmupState: TtsWarmupState = 'idle';
@@ -599,8 +659,9 @@ export class TtsService {
     // Mirror Ollama's `evictableOllamaBytes`: memory already held by our own active resident TTS worker
     // is reusable/already-allocated for this model so warming up never causes the model to mark itself insufficient.
     const cpuHeld = this.worker.isActive() ? TTS_LOCAL_MODEL_SPECS[this.settings.tts.localModel].requiredMemoryBytes : 0;
-    const mlxHeld = this.mlxWorker.isActive() ? TTS_MLX_REQUIRED_MEMORY_BYTES : 0;
-    const cudaHeld = this.cudaWorker.isActive() ? TTS_CUDA_REQUIRED_MEMORY_BYTES : 0;
+    const activeGpuSpec = TTS_GPU_MODEL_SPECS[this.settings.tts.localGpuModel];
+    const mlxHeld = this.mlxWorker.isActive() ? activeGpuSpec.mlxRequiredMemoryBytes : 0;
+    const cudaHeld = this.cudaWorker.isActive() ? activeGpuSpec.cudaRequiredMemoryBytes : 0;
     const ramAvailableBytes = computeEffectiveMemoryBudget({
       totalRamBytes: mem.totalRamBytes,
       availableRamBytes: mem.availableRamBytes,
@@ -720,21 +781,31 @@ export class TtsService {
     return join(this.mlxDir, 'cache');
   }
 
-  private get mlxReadyFile(): string {
-    return join(this.mlxDir, '.ready');
+  private gpuReadyMarker(id: TtsGpuModelId): string {
+    const spec = TTS_GPU_MODEL_SPECS[id];
+    return `${spec.repoId}@${spec.revision}`;
+  }
+
+  private mlxReadyFile(id: TtsGpuModelId = this.settings.tts.localGpuModel): string {
+    return join(this.mlxDir, TTS_GPU_MODEL_SPECS[id].readyMarkerFile);
   }
 
   private get mlxVenvReadyFile(): string {
     return join(this.mlxDir, '.venv-ready');
   }
 
-  private hasMlxInstalled(): boolean {
-    if (!fileExists(this.mlxPython) || !fileExists(this.mlxReadyFile)) return false;
+  private hasMlxModel(id: TtsGpuModelId = this.settings.tts.localGpuModel): boolean {
+    const markerFile = this.mlxReadyFile(id);
+    if (!fileExists(this.mlxPython) || !fileExists(markerFile)) return false;
     try {
-      return readFileSync(this.mlxReadyFile, 'utf8').trim() === MLX_READY_MARKER;
+      return readFileSync(markerFile, 'utf8').trim() === this.gpuReadyMarker(id);
     } catch {
       return false;
     }
+  }
+
+  private hasAnyMlxModel(): boolean {
+    return TTS_GPU_MODELS.some((id) => this.hasMlxModel(id));
   }
 
   private get cudaDir(): string {
@@ -751,20 +822,119 @@ export class TtsService {
     return join(this.cudaDir, 'cache');
   }
 
-  private get cudaReadyFile(): string {
-    return join(this.cudaDir, '.ready');
+  private cudaReadyFile(id: TtsGpuModelId = this.settings.tts.localGpuModel): string {
+    return join(this.cudaDir, TTS_GPU_MODEL_SPECS[id].readyMarkerFile);
   }
 
   private get cudaVenvReadyFile(): string {
     return join(this.cudaDir, '.venv-ready');
   }
 
-  private hasCudaInstalled(): boolean {
-    if (!fileExists(this.cudaPython) || !fileExists(this.cudaReadyFile)) return false;
+  private hasCudaModel(id: TtsGpuModelId = this.settings.tts.localGpuModel): boolean {
+    const markerFile = this.cudaReadyFile(id);
+    if (!fileExists(this.cudaPython) || !fileExists(markerFile)) return false;
     try {
-      return readFileSync(this.cudaReadyFile, 'utf8').trim() === CUDA_READY_MARKER;
+      return readFileSync(markerFile, 'utf8').trim() === this.gpuReadyMarker(id);
     } catch {
       return false;
+    }
+  }
+
+  private hasAnyCudaModel(): boolean {
+    return TTS_GPU_MODELS.some((id) => this.hasCudaModel(id));
+  }
+
+  private get refVoiceDir(): string {
+    return join(this.host.dir, 'ref-voice');
+  }
+
+  private get customRefVoiceFile(): string {
+    return join(this.refVoiceDir, 'custom.wav');
+  }
+
+  private hasCustomRefVoice(): boolean {
+    try {
+      const st = lstatSync(this.customRefVoiceFile);
+      return st.isFile() && st.size > 44;
+    } catch {
+      return false;
+    }
+  }
+
+  refVoiceStatus(): TtsRefVoiceInfo {
+    const hasCustom = this.hasCustomRefVoice();
+    const customText = this.settings.tts.localRefVoiceText.trim();
+    if (hasCustom && customText) {
+      let customBytes: number | undefined;
+      try {
+        customBytes = statSync(this.customRefVoiceFile).size;
+      } catch {
+        /* ignore */
+      }
+      return {
+        source: 'custom',
+        text: customText,
+        hasCustomAudio: true,
+        ...(customBytes !== undefined ? { customBytes } : {}),
+      };
+    }
+    return {
+      source: 'builtin-tw',
+      text: BUILTIN_TW_REF_VOICE_TEXT,
+      hasCustomAudio: false,
+    };
+  }
+
+  private activeRefVoice(): { audioPath: string; text: string; cacheTag: string } {
+    const info = this.refVoiceStatus();
+    if (info.source === 'custom') {
+      let mtime = 0;
+      try {
+        mtime = Math.floor(statSync(this.customRefVoiceFile).mtimeMs);
+      } catch {
+        /* ignore */
+      }
+      return {
+        audioPath: this.customRefVoiceFile,
+        text: info.text,
+        cacheTag: `custom:${mtime}:${info.text}`,
+      };
+    }
+    return {
+      audioPath: resolveBuiltinTwRefAudioPath(),
+      text: BUILTIN_TW_REF_VOICE_TEXT,
+      cacheTag: `builtin-tw:${BUILTIN_TW_REF_VOICE_TEXT}`,
+    };
+  }
+
+  saveRefVoice(audio: Buffer, text: string): TtsStatus {
+    mkdirSync(this.refVoiceDir, { recursive: true, mode: 0o700 });
+    const tmp = `${this.customRefVoiceFile}.tmp`;
+    writeFileSync(tmp, audio, { mode: 0o600 });
+    renameSync(tmp, this.customRefVoiceFile);
+    this.settings.setTts({ localRefVoiceText: text.trim() });
+    this.audioCache.clear();
+    this.cacheBytes = 0;
+    return this.status();
+  }
+
+  resetRefVoice(): TtsStatus {
+    rmSync(this.customRefVoiceFile, { force: true });
+    rmSync(`${this.customRefVoiceFile}.tmp`, { force: true });
+    this.settings.setTts({ localRefVoiceText: '' });
+    this.audioCache.clear();
+    this.cacheBytes = 0;
+    return this.status();
+  }
+
+  refVoiceAudio(): { audio: Buffer; contentType: string } {
+    const active = this.activeRefVoice();
+    try {
+      const st = lstatSync(active.audioPath);
+      if (!st.isFile()) throw new Error('not a regular file');
+      return { audio: readFileSync(active.audioPath), contentType: 'audio/wav' };
+    } catch {
+      throw new HttpError(404, t().ttsRefVoiceInvalid);
     }
   }
 
@@ -792,23 +962,25 @@ export class TtsService {
     };
   }
 
-  private mlxWorkerInit(): MlxTtsWorkerInit {
+  private mlxWorkerInit(gpuModel: TtsGpuModelId = this.settings.tts.localGpuModel): MlxTtsWorkerInit {
+    const spec = TTS_GPU_MODEL_SPECS[gpuModel];
     return {
       pythonBin: this.mlxPython,
       cwd: this.mlxDir,
       env: this.gpuOfflineEnv(this.mlxCacheDir),
-      model: MLX_QWEN_MODEL_ID,
-      revision: MLX_QWEN_MODEL_REVISION,
+      model: spec.repoId,
+      revision: spec.revision,
     };
   }
 
-  private cudaWorkerInit(): CudaTtsWorkerInit {
+  private cudaWorkerInit(gpuModel: TtsGpuModelId = this.settings.tts.localGpuModel): CudaTtsWorkerInit {
+    const spec = TTS_GPU_MODEL_SPECS[gpuModel];
     return {
       pythonBin: this.cudaPython,
       cwd: this.cudaDir,
       env: this.gpuOfflineEnv(this.cudaCacheDir),
-      model: CUDA_QWEN_MODEL_ID,
-      revision: CUDA_QWEN_MODEL_REVISION,
+      model: spec.repoId,
+      revision: spec.revision,
     };
   }
 
@@ -863,22 +1035,48 @@ export class TtsService {
     const cpuEngine = this.localEngine();
     const hasModel = this.hasModel(this.settings.tts.localModel);
     const hasGpuPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
-    const cudaInstalled = this.hasCudaInstalled();
+    const cudaInstalled = this.hasAnyCudaModel();
     return ttsSelectLocalBackend({
       pref: this.settings.tts.localBackend,
       isAppleSilicon: this.host.platform === 'darwin' && this.host.arch === 'arm64',
       hasLinuxCuda: this.hasCudaHardware() && (cudaInstalled || hasGpuPython),
-      mlxInstalled: this.hasMlxInstalled(),
+      mlxInstalled: this.hasAnyMlxModel(),
       cudaInstalled,
       cpuInstalled: cpuEngine.installed && hasModel,
       hasMlxPython: hasGpuPython,
     });
   }
 
-  private isBackendReady(backend: TtsLocalBackendId, modelId: TtsLocalModelId): boolean {
-    if (backend === 'mlx-metal') return this.hasMlxInstalled();
-    if (backend === 'qwen-cuda') return this.hasCudaInstalled();
+  private isBackendReady(
+    backend: TtsLocalBackendId,
+    modelId: TtsLocalModelId,
+    gpuModelId: TtsGpuModelId = this.settings.tts.localGpuModel,
+  ): boolean {
+    if (backend === 'mlx-metal') return this.hasMlxModel(gpuModelId);
+    if (backend === 'qwen-cuda') return this.hasCudaModel(gpuModelId);
     return this.localEngine().installed && this.hasModel(modelId);
+  }
+
+  private localGpuModelsStatus(backend: TtsLocalBackendId, hw: TtsHardwareInfo): TtsGpuModelInfo[] {
+    const isCuda = backend === 'qwen-cuda';
+    const isMlx = backend === 'mlx-metal';
+    const avail = hw.gpuMemoryAvailableBytes;
+    return TTS_GPU_MODELS.map((id) => {
+      const spec = TTS_GPU_MODEL_SPECS[id];
+      const requiredMemoryBytes = isCuda ? spec.cudaRequiredMemoryBytes : spec.mlxRequiredMemoryBytes;
+      const fit: TtsMemoryFit = avail !== undefined ? evaluateMemoryFit(requiredMemoryBytes, avail) : 'unknown';
+      const downloaded = isMlx ? this.hasMlxModel(id) : isCuda ? this.hasCudaModel(id) : false;
+      return {
+        id,
+        size: spec.size,
+        downloaded,
+        recommended: id === 'qwen3-custom-0.6b',
+        url: spec.repoUrl,
+        requiredMemoryBytes,
+        fit,
+        ...(spec.voiceClone ? { voiceClone: true as const } : {}),
+      };
+    });
   }
 
   private localBackendsStatus(): TtsLocalBackendInfo[] {
@@ -887,7 +1085,7 @@ export class TtsService {
     const hasGpuPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
     const out: TtsLocalBackendInfo[] = [];
     if (this.host.platform === 'darwin' && this.host.arch === 'arm64') {
-      const mlxInstalled = this.hasMlxInstalled();
+      const mlxInstalled = this.hasAnyMlxModel();
       const avail = hw.gpuMemoryAvailableBytes;
       const fit: TtsMemoryFit = avail !== undefined ? evaluateMemoryFit(TTS_MLX_REQUIRED_MEMORY_BYTES, avail) : 'unknown';
       out.push({
@@ -903,7 +1101,7 @@ export class TtsService {
       });
     }
     if (this.hasCudaHardware()) {
-      const cudaInstalled = this.hasCudaInstalled();
+      const cudaInstalled = this.hasAnyCudaModel();
       const avail = hw.gpuMemoryAvailableBytes;
       const fit: TtsMemoryFit = avail !== undefined ? evaluateMemoryFit(TTS_CUDA_REQUIRED_MEMORY_BYTES, avail) : 'unknown';
       out.push({
@@ -1061,17 +1259,35 @@ export class TtsService {
 
   private localWarmupStatus(): TtsWarmupStatus {
     const model = this.settings.tts.localModel;
+    const gpuModel = this.settings.tts.localGpuModel;
     const backend = this.activeBackend();
     const isGpu = backend === 'mlx-metal' || backend === 'qwen-cuda';
-    const targetMatch = (m?: TtsLocalModelId, b?: TtsLocalBackendId) => b === backend && (isGpu || m === model);
-    if (this.warmupState === 'warming' && targetMatch(this.warmModel, this.warmBackend)) {
-      return { state: 'warming', model, backend };
+    const targetMatch = (m?: TtsLocalModelId, g?: TtsGpuModelId, b?: TtsLocalBackendId) =>
+      b === backend && (isGpu ? g === gpuModel : m === model);
+    if (this.warmupState === 'warming' && targetMatch(this.warmModel, this.warmGpuModel, this.warmBackend)) {
+      return { state: 'warming', model, ...(isGpu ? { gpuModel } : {}), backend };
     }
-    if (this.warmupState === 'ready' && targetMatch(this.warmedModel, this.warmedBackend) && this.isBackendReady(backend, model)) {
-      return { state: 'ready', model, backend, ...(this.warmupMs !== undefined ? { ms: this.warmupMs } : {}) };
+    if (
+      this.warmupState === 'ready' &&
+      targetMatch(this.warmedModel, this.warmedGpuModel, this.warmedBackend) &&
+      this.isBackendReady(backend, model, gpuModel)
+    ) {
+      return {
+        state: 'ready',
+        model,
+        ...(isGpu ? { gpuModel } : {}),
+        backend,
+        ...(this.warmupMs !== undefined ? { ms: this.warmupMs } : {}),
+      };
     }
-    if (this.warmupState === 'failed' && targetMatch(this.warmModel, this.warmBackend)) {
-      return { state: 'failed', model, backend, ...(this.warmupError ? { error: this.warmupError } : {}) };
+    if (this.warmupState === 'failed' && targetMatch(this.warmModel, this.warmGpuModel, this.warmBackend)) {
+      return {
+        state: 'failed',
+        model,
+        ...(isGpu ? { gpuModel } : {}),
+        backend,
+        ...(this.warmupError ? { error: this.warmupError } : {}),
+      };
     }
     return { state: 'idle' };
   }
@@ -1081,9 +1297,11 @@ export class TtsService {
     this.warmAbort = undefined;
     this.warming = undefined;
     this.warmModel = undefined;
+    this.warmGpuModel = undefined;
     this.warmBackend = undefined;
     this.warmedAt = 0;
     this.warmedModel = undefined;
+    this.warmedGpuModel = undefined;
     this.warmedBackend = undefined;
     this.warmupMs = undefined;
     this.warmupState = 'idle';
@@ -1100,11 +1318,12 @@ export class TtsService {
   prepare(opts: { force?: boolean } = {}): TtsStatus {
     const s = this.settings.tts;
     const modelId = s.localModel;
+    const gpuModelId = s.localGpuModel;
     const backend = this.activeBackend();
     const isGpu = backend === 'mlx-metal' || backend === 'qwen-cuda';
-    const localReady = this.isBackendReady(backend, modelId);
-    const sameWarmTarget = this.warmBackend === backend && (isGpu || this.warmModel === modelId);
-    const sameWarmedTarget = this.warmedBackend === backend && (isGpu || this.warmedModel === modelId);
+    const localReady = this.isBackendReady(backend, modelId, gpuModelId);
+    const sameWarmTarget = this.warmBackend === backend && (isGpu ? this.warmGpuModel === gpuModelId : this.warmModel === modelId);
+    const sameWarmedTarget = this.warmedBackend === backend && (isGpu ? this.warmedGpuModel === gpuModelId : this.warmedModel === modelId);
     const alreadyWarming = Boolean(this.warming && sameWarmTarget);
     const warmFresh = Boolean(
       this.warmupState === 'ready' && sameWarmedTarget && this.warmedAt && Date.now() - this.warmedAt < WARM_AGAIN_MS,
@@ -1126,6 +1345,7 @@ export class TtsService {
     const abort = new AbortController();
     this.warmAbort = abort;
     this.warmModel = modelId;
+    this.warmGpuModel = isGpu ? gpuModelId : undefined;
     this.warmBackend = backend;
     this.warmupState = 'warming';
     this.warmupError = undefined;
@@ -1139,19 +1359,25 @@ export class TtsService {
       const outFile = join(tmpDir, 'warmup.wav');
       try {
         let ok: { ok: true } | { ok: false; detail: string };
+        const ref = isGpu && gpuModelId === 'qwen3-base-0.6b' ? this.activeRefVoice() : undefined;
+        const warmSpeak = {
+          text: '好',
+          voice: 'Vivian',
+          language: 'Chinese' as const,
+          outFile,
+          ...(ref ? { refAudio: ref.audioPath, refText: ref.text } : {}),
+        };
         if (backend === 'mlx-metal') {
-          await this.mlxWorker.speak(
-            this.mlxWorkerInit(),
-            { text: '好', voice: 'Vivian', language: 'Chinese', outFile },
-            { timeoutMs: WARMUP_TIMEOUT_MS, signal: abort.signal },
-          );
+          await this.mlxWorker.speak(this.mlxWorkerInit(gpuModelId), warmSpeak, {
+            timeoutMs: WARMUP_TIMEOUT_MS,
+            signal: abort.signal,
+          });
           ok = fileExists(outFile) ? { ok: true } : { ok: false, detail: 'mlx warmup produced no audio' };
         } else if (backend === 'qwen-cuda') {
-          await this.cudaWorker.speak(
-            this.cudaWorkerInit(),
-            { text: '好', voice: 'Vivian', language: 'Chinese', outFile },
-            { timeoutMs: WARMUP_TIMEOUT_MS, signal: abort.signal },
-          );
+          await this.cudaWorker.speak(this.cudaWorkerInit(gpuModelId), warmSpeak, {
+            timeoutMs: WARMUP_TIMEOUT_MS,
+            signal: abort.signal,
+          });
           ok = fileExists(outFile) ? { ok: true } : { ok: false, detail: 'cuda warmup produced no audio' };
         } else {
           const dir = this.modelDir(modelId);
@@ -1173,6 +1399,7 @@ export class TtsService {
         if (ok.ok) {
           this.warmedAt = Date.now();
           this.warmedModel = modelId;
+          this.warmedGpuModel = isGpu ? gpuModelId : undefined;
           this.warmedBackend = backend;
           this.warmupMs = Math.max(1, Date.now() - started);
           this.warmupState = 'ready';
@@ -1205,7 +1432,7 @@ export class TtsService {
     const hardware = this.hardwareInfo();
     const activeBackend = this.activeBackend();
     const engine = this.localEngine();
-    const localReady = this.isBackendReady(activeBackend, s.localModel);
+    const localReady = this.isBackendReady(activeBackend, s.localModel, s.localGpuModel);
     const ready = s.mode === 'browser' ? true : s.mode === 'cloud' ? cloud.ready : localReady;
     return {
       ready,
@@ -1238,6 +1465,9 @@ export class TtsService {
           };
         }),
         model: s.localModel,
+        gpuModels: this.localGpuModelsStatus(activeBackend, hardware),
+        gpuModel: s.localGpuModel,
+        refVoice: this.refVoiceStatus(),
         bin: s.localBin,
         dir: this.host.dir,
         ...(this.host.provided ? { provided: true as const } : {}),
@@ -1267,6 +1497,10 @@ export class TtsService {
     }
     this.settings.setTts(next);
     const after = this.settings.tts;
+    if (before.localRefVoiceText !== after.localRefVoiceText) {
+      this.audioCache.clear();
+      this.cacheBytes = 0;
+    }
     if (after.mode !== 'local') {
       if (this.warming) {
         this.warmAbort?.abort();
@@ -1280,7 +1514,10 @@ export class TtsService {
     } else {
       const switchedToLocal = before.mode !== 'local';
       const changedLocalTarget =
-        before.localModel !== after.localModel || before.localBin !== after.localBin || before.localBackend !== after.localBackend;
+        before.localModel !== after.localModel ||
+        before.localGpuModel !== after.localGpuModel ||
+        before.localBin !== after.localBin ||
+        before.localBackend !== after.localBackend;
       if (changedLocalTarget) {
         this.brokenWorkers.clear();
         this.resetWarmup();
@@ -1565,12 +1802,15 @@ export class TtsService {
     signal?: AbortSignal,
   ): Promise<TtsAudioResult> {
     const modelId = this.settings.tts.localModel;
+    const gpuModelId = this.settings.tts.localGpuModel;
     const backend = this.activeBackend();
-    if (!this.isBackendReady(backend, modelId)) {
+    if (!this.isBackendReady(backend, modelId, gpuModelId)) {
       throw new HttpError(503, t().ttsNotReady);
     }
     const effectiveLang = detectTextLang(text, lang);
     const isGpu = backend === 'mlx-metal' || backend === 'qwen-cuda';
+    const isBaseClone = isGpu && gpuModelId === 'qwen3-base-0.6b';
+    const ref = isBaseClone ? this.activeRefVoice() : undefined;
     const normalized = isGpu ? text : normalizeForKokoro(text, effectiveLang) || text;
     const sid = assignKokoroSpeakerId(speakerKey, roster, effectiveLang, this.settings.tts.distinctVoices);
     const qwenVoice = assignQwenTtsVoice(speakerKey, roster, effectiveLang, this.settings.tts.distinctVoices);
@@ -1578,8 +1818,8 @@ export class TtsService {
     const keyHash = this.cacheKey([
       'local',
       backend,
-      backend === 'mlx-metal' ? MLX_QWEN_MODEL_ID : backend === 'qwen-cuda' ? CUDA_QWEN_MODEL_ID : modelId,
-      isGpu ? qwenVoice : String(sid),
+      isGpu ? TTS_GPU_MODEL_SPECS[gpuModelId].repoId : modelId,
+      isGpu ? (ref ? ref.cacheTag : qwenVoice) : String(sid),
       isGpu ? '1.00' : rate.toFixed(2),
       normalized,
     ]);
@@ -1601,18 +1841,17 @@ export class TtsService {
         let synthesizedRate = isGpu ? 1 : rate;
         if (backend === 'mlx-metal' || backend === 'qwen-cuda') {
           try {
+            const speakReq = {
+              text: normalized,
+              voice: qwenVoice,
+              language: qwenLang,
+              outFile,
+              ...(ref ? { refAudio: ref.audioPath, refText: ref.text } : {}),
+            };
             if (backend === 'mlx-metal') {
-              await this.mlxWorker.speak(
-                this.mlxWorkerInit(),
-                { text: normalized, voice: qwenVoice, language: qwenLang, outFile },
-                { timeoutMs, signal },
-              );
+              await this.mlxWorker.speak(this.mlxWorkerInit(gpuModelId), speakReq, { timeoutMs, signal });
             } else {
-              await this.cudaWorker.speak(
-                this.cudaWorkerInit(),
-                { text: normalized, voice: qwenVoice, language: qwenLang, outFile },
-                { timeoutMs, signal },
-              );
+              await this.cudaWorker.speak(this.cudaWorkerInit(gpuModelId), speakReq, { timeoutMs, signal });
             }
             res = fileExists(outFile) ? { ok: true } : { ok: false, kind: 'failed', detail: `${backend} worker produced no wav output` };
           } catch (err) {
@@ -1672,6 +1911,7 @@ export class TtsService {
         if (audio.length === 0) throw new HttpError(503, t().ttsSpeakFailed('empty wav output'));
         this.warmedAt = Date.now();
         this.warmedModel = modelId;
+        this.warmedGpuModel = usedBackend === 'mlx-metal' || usedBackend === 'qwen-cuda' ? gpuModelId : undefined;
         this.warmedBackend = usedBackend;
         if (this.warmupState !== 'warming') {
           this.warmupState = 'ready';
@@ -1782,17 +2022,19 @@ export class TtsService {
 
   // --- Phase 3: Local neural TTS install lifecycle ---------------------------
 
-  install(model: TtsLocalModelId, requestedBackend?: TtsLocalBackendId): TtsStatus {
+  install(model: TtsLocalModelId, requestedBackend?: TtsLocalBackendId, requestedGpuModel?: TtsGpuModelId): TtsStatus {
     const backend = requestedBackend ?? this.activeBackend();
     const isMlx = backend === 'mlx-metal';
     const isCuda = backend === 'qwen-cuda';
     const isGpu = isMlx || isCuda;
+    const gpuModel = requestedGpuModel ?? this.settings.tts.localGpuModel;
+    const gpuSpec = TTS_GPU_MODEL_SPECS[gpuModel];
     const hasGpuPython = Boolean(this.resolveUvBin() || this.resolvePythonBin());
     const engine = this.localEngine();
     const supported = isMlx
-      ? this.host.platform === 'darwin' && this.host.arch === 'arm64' && (this.hasMlxInstalled() || hasGpuPython)
+      ? this.host.platform === 'darwin' && this.host.arch === 'arm64' && (this.hasAnyMlxModel() || hasGpuPython)
       : isCuda
-        ? this.hasCudaHardware() && (this.hasCudaInstalled() || hasGpuPython)
+        ? this.hasCudaHardware() && (this.hasAnyCudaModel() || hasGpuPython)
         : engine.installed || engine.supported;
     const gate = ttsInstallGate({
       provided: this.host.provided,
@@ -1814,7 +2056,7 @@ export class TtsService {
     // Preflight GPU memory check (matching Ollama): refuse installing GPU Qwen3-TTS when available VRAM/unified memory is insufficient.
     if (isGpu) {
       const hw = this.hardwareInfo();
-      const reqMem = isMlx ? TTS_MLX_REQUIRED_MEMORY_BYTES : TTS_CUDA_REQUIRED_MEMORY_BYTES;
+      const reqMem = isMlx ? gpuSpec.mlxRequiredMemoryBytes : gpuSpec.cudaRequiredMemoryBytes;
       const availMem = hw.gpuMemoryAvailableBytes;
       if (availMem !== undefined && evaluateMemoryFit(reqMem, availMem) === 'insufficient') {
         throw new HttpError(400, t().ttsInsufficientMemory(formatSize(reqMem), formatSize(availMem)));
@@ -1831,14 +2073,14 @@ export class TtsService {
         need += TTS_MLX_VENV_BYTES;
       }
       steps.push('model', 'check');
-      need += TTS_MLX_WEIGHTS_BYTES;
+      need += gpuSpec.size;
     } else if (isCuda) {
       if (!fileExists(this.cudaPython) || !fileExists(this.cudaVenvReadyFile)) {
         steps.push('engine');
         need += TTS_CUDA_VENV_BYTES;
       }
       steps.push('model', 'check');
-      need += TTS_CUDA_WEIGHTS_BYTES;
+      need += gpuSpec.size;
     } else {
       if (!engine.installed) {
         if (!build) throw new HttpError(400, t().ttsUnsupportedPlatform(`${this.host.platform}-${this.host.arch}`));
@@ -1856,7 +2098,7 @@ export class TtsService {
       const free = this.host.freeBytes(this.host.dir);
       if (free < need + SPARE_BYTES) throw new HttpError(400, t().ttsNoSpace(formatSize(need), formatSize(free)));
     }
-    const job = new TtsInstallJob(model, backend, steps);
+    const job = new TtsInstallJob(model, backend, steps, isGpu ? gpuModel : undefined);
     this.job = job;
     void this.runInstallJob(job, build);
     return this.status();
@@ -1879,6 +2121,28 @@ export class TtsService {
     this.brokenWorkers.clear();
     rmSync(this.modelDir(id), { recursive: true, force: true });
     rmSync(`${this.modelDir(id)}.tmp`, { recursive: true, force: true });
+    return this.status();
+  }
+
+  deleteGpuModel(id: TtsGpuModelId): TtsStatus {
+    if (this.host.provided) throw new HttpError(409, t().ttsProvided);
+    if (this.job?.state === 'running' && this.job.gpuModel === id) throw new HttpError(409, t().ttsModelBusy);
+    if (this.warmGpuModel === id || this.warmedGpuModel === id) {
+      this.resetWarmup();
+    }
+    if (this.settings.tts.localGpuModel === id) {
+      this.mlxWorker.stop();
+      this.cudaWorker.stop();
+    }
+    const cacheDirName = hfHubCacheDirName(TTS_GPU_MODEL_SPECS[id].repoId);
+    rmSync(this.mlxReadyFile(id), { force: true });
+    rmSync(this.cudaReadyFile(id), { force: true });
+    rmSync(join(this.mlxCacheDir, 'hub', cacheDirName), { recursive: true, force: true });
+    rmSync(join(this.cudaCacheDir, 'hub', cacheDirName), { recursive: true, force: true });
+    if (this.settings.tts.localGpuModel === id) {
+      const fallback = TTS_GPU_MODELS.find((other) => other !== id && (this.hasMlxModel(other) || this.hasCudaModel(other)));
+      if (fallback) this.settings.setTts({ localGpuModel: fallback });
+    }
     return this.status();
   }
 
@@ -1922,6 +2186,7 @@ export class TtsService {
       this.brokenWorkers.clear();
       const patch: Partial<TtsSettingsUpdate> = {};
       if (job.backend === 'sherpa-cpu' && this.settings.tts.localModel !== job.model) patch.localModel = job.model;
+      if (job.gpuModel && this.settings.tts.localGpuModel !== job.gpuModel) patch.localGpuModel = job.gpuModel;
       // Preserve 'auto' (which already selects an installed GPU backend via ttsSelectLocalBackend).
       if (this.settings.tts.localBackend !== 'auto' && this.settings.tts.localBackend !== job.backend) {
         patch.localBackend = job.backend;
@@ -1988,7 +2253,7 @@ export class TtsService {
     }
     rmSync(venvDir, { recursive: true, force: true });
     rmSync(this.mlxVenvReadyFile, { force: true });
-    rmSync(this.mlxReadyFile, { force: true });
+    for (const id of TTS_GPU_MODELS) rmSync(this.mlxReadyFile(id), { force: true });
     const env = this.gpuInstallEnv();
     try {
       await this.createPythonVenv(job, venvDir, uvBin, pythonBin);
@@ -2025,11 +2290,13 @@ export class TtsService {
   }
 
   private async installMlxModel(job: TtsInstallJob): Promise<void> {
+    const gpuModel = job.gpuModel ?? this.settings.tts.localGpuModel;
+    const spec = TTS_GPU_MODEL_SPECS[gpuModel];
     mkdirSync(this.mlxCacheDir, { recursive: true });
-    job.append(`$ prefetch ${MLX_QWEN_MODEL_ID}@${MLX_QWEN_MODEL_REVISION}\n`);
+    job.append(`$ prefetch ${spec.repoId}@${spec.revision}\n`);
     const r = await this.host.run({
       bin: this.mlxPython,
-      args: ['-u', '-X', 'utf8', '-c', HF_PREFETCH_SCRIPT, MLX_QWEN_MODEL_ID, MLX_QWEN_MODEL_REVISION],
+      args: ['-u', '-X', 'utf8', '-c', HF_PREFETCH_SCRIPT, spec.repoId, spec.revision],
       env: this.gpuInstallEnv(this.mlxCacheDir),
       cwd: this.mlxDir,
       signal: job.abort.signal,
@@ -2037,15 +2304,17 @@ export class TtsService {
     });
     if (r.aborted) throw new Error('aborted');
     if (r.code !== 0) {
-      throw new TtsError(() => t().ttsDownloadFailed(MLX_QWEN_MODEL_ID, tail(r.stderr || r.stdout, 400) || `exit ${r.code}`));
+      throw new TtsError(() => t().ttsDownloadFailed(spec.repoId, tail(r.stderr || r.stdout, 400) || `exit ${r.code}`));
     }
   }
 
   private async checkMlxInstalled(job: TtsInstallJob): Promise<void> {
+    const gpuModel = job.gpuModel ?? this.settings.tts.localGpuModel;
+    const spec = TTS_GPU_MODEL_SPECS[gpuModel];
     const extractOk = fileExists(this.mlxPython) && fileExists(this.mlxVenvReadyFile);
     const probe = await this.host.run({
       bin: this.mlxPython,
-      args: ['-u', '-X', 'utf8', '-c', MLX_OFFLINE_PROBE_SCRIPT, MLX_QWEN_MODEL_ID, MLX_QWEN_MODEL_REVISION],
+      args: ['-u', '-X', 'utf8', '-c', MLX_OFFLINE_PROBE_SCRIPT, spec.repoId, spec.revision],
       env: this.gpuOfflineEnv(this.mlxCacheDir),
       cwd: this.mlxDir,
       signal: job.abort.signal,
@@ -2060,10 +2329,10 @@ export class TtsService {
       notCancelled: !job.abort.signal.aborted,
     });
     if (!mayPublish) {
-      rmSync(this.mlxReadyFile, { force: true });
+      rmSync(this.mlxReadyFile(gpuModel), { force: true });
       throw new TtsError(() => t().ttsEngineBroken(tail(probe.stderr || probe.stdout, 400) || `exit ${probe.code}`));
     }
-    writeFileSync(this.mlxReadyFile, `${MLX_READY_MARKER}\n`);
+    writeFileSync(this.mlxReadyFile(gpuModel), `${this.gpuReadyMarker(gpuModel)}\n`);
   }
 
   private async installCudaEngine(job: TtsInstallJob): Promise<void> {
@@ -2079,7 +2348,7 @@ export class TtsService {
     const torchIndex = `https://download.pytorch.org/whl/${wheelTag}`;
     rmSync(venvDir, { recursive: true, force: true });
     rmSync(this.cudaVenvReadyFile, { force: true });
-    rmSync(this.cudaReadyFile, { force: true });
+    for (const id of TTS_GPU_MODELS) rmSync(this.cudaReadyFile(id), { force: true });
     const env = this.gpuInstallEnv();
     try {
       await this.createPythonVenv(job, venvDir, uvBin, pythonBin);
@@ -2143,11 +2412,13 @@ export class TtsService {
   }
 
   private async installCudaModel(job: TtsInstallJob): Promise<void> {
+    const gpuModel = job.gpuModel ?? this.settings.tts.localGpuModel;
+    const spec = TTS_GPU_MODEL_SPECS[gpuModel];
     mkdirSync(this.cudaCacheDir, { recursive: true });
-    job.append(`$ prefetch ${CUDA_QWEN_MODEL_ID}@${CUDA_QWEN_MODEL_REVISION}\n`);
+    job.append(`$ prefetch ${spec.repoId}@${spec.revision}\n`);
     const r = await this.host.run({
       bin: this.cudaPython,
-      args: ['-u', '-X', 'utf8', '-c', HF_PREFETCH_SCRIPT, CUDA_QWEN_MODEL_ID, CUDA_QWEN_MODEL_REVISION],
+      args: ['-u', '-X', 'utf8', '-c', HF_PREFETCH_SCRIPT, spec.repoId, spec.revision],
       env: this.gpuInstallEnv(this.cudaCacheDir),
       cwd: this.cudaDir,
       signal: job.abort.signal,
@@ -2155,15 +2426,17 @@ export class TtsService {
     });
     if (r.aborted) throw new Error('aborted');
     if (r.code !== 0) {
-      throw new TtsError(() => t().ttsDownloadFailed(CUDA_QWEN_MODEL_ID, tail(r.stderr || r.stdout, 400) || `exit ${r.code}`));
+      throw new TtsError(() => t().ttsDownloadFailed(spec.repoId, tail(r.stderr || r.stdout, 400) || `exit ${r.code}`));
     }
   }
 
   private async checkCudaInstalled(job: TtsInstallJob): Promise<void> {
+    const gpuModel = job.gpuModel ?? this.settings.tts.localGpuModel;
+    const spec = TTS_GPU_MODEL_SPECS[gpuModel];
     const extractOk = fileExists(this.cudaPython) && fileExists(this.cudaVenvReadyFile);
     const probe = await this.host.run({
       bin: this.cudaPython,
-      args: ['-u', '-X', 'utf8', '-c', CUDA_OFFLINE_PROBE_SCRIPT, CUDA_QWEN_MODEL_ID, CUDA_QWEN_MODEL_REVISION],
+      args: ['-u', '-X', 'utf8', '-c', CUDA_OFFLINE_PROBE_SCRIPT, spec.repoId, spec.revision],
       env: this.gpuOfflineEnv(this.cudaCacheDir),
       cwd: this.cudaDir,
       signal: job.abort.signal,
@@ -2178,10 +2451,10 @@ export class TtsService {
       notCancelled: !job.abort.signal.aborted,
     });
     if (!mayPublish) {
-      rmSync(this.cudaReadyFile, { force: true });
+      rmSync(this.cudaReadyFile(gpuModel), { force: true });
       throw new TtsError(() => t().ttsEngineBroken(tail(probe.stderr || probe.stdout, 400) || `exit ${probe.code}`));
     }
-    writeFileSync(this.cudaReadyFile, `${CUDA_READY_MARKER}\n`);
+    writeFileSync(this.cudaReadyFile(gpuModel), `${this.gpuReadyMarker(gpuModel)}\n`);
   }
 
   private async installEngine(job: TtsInstallJob, build: TtsSherpaBuild, targetDir: string): Promise<void> {

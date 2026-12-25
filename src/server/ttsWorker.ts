@@ -520,6 +520,11 @@ export const QWEN_TTS_MODEL_ID = 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice';
 /** Pinned immutable Hugging Face commit SHA for `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (offline reproducibility). */
 export const QWEN_TTS_MODEL_REVISION = '85e237c12c027371202489a0ec509ded67b5e4b5';
 
+/** Pinned official Qwen3-TTS 0.6B Base model for 3–10s zero-shot voice cloning (pure `.safetensors`; shared by MLX & CUDA). */
+export const QWEN_TTS_BASE_MODEL_ID = 'Qwen/Qwen3-TTS-12Hz-0.6B-Base';
+/** Pinned immutable Hugging Face commit SHA for `Qwen/Qwen3-TTS-12Hz-0.6B-Base` (offline reproducibility). */
+export const QWEN_TTS_BASE_MODEL_REVISION = '5d83992436eae1d760afd27aff78a71d676296fc';
+
 export const MLX_QWEN_MODEL_ID = QWEN_TTS_MODEL_ID;
 export const MLX_QWEN_MODEL_REVISION = QWEN_TTS_MODEL_REVISION;
 export const CUDA_QWEN_MODEL_ID = QWEN_TTS_MODEL_ID;
@@ -543,10 +548,12 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '    proto.flush()',
   'model = None',
   'default_sr = 24000',
+  'cached_ref = (None, None)',
   'try:',
   '    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))',
   '    import numpy as np',
   '    from mlx_audio.tts.utils import load_model',
+  '    from mlx_audio.utils import load_audio',
   '    for raw in sys.stdin.buffer:',
   '        line = raw.decode("utf-8").strip()',
   '        if not line:',
@@ -560,6 +567,7 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '            rev = req.get("revision") or None',
   '            model = load_model(model_id, revision=rev) if rev else load_model(model_id)',
   '            default_sr = int(getattr(model, "sample_rate", 24000))',
+  '            cached_ref = (None, None)',
   '            send({"ok": True, "ready": True, "sampleRate": default_sr})',
   '        elif op == "speak":',
   '            rid = req.get("id")',
@@ -573,10 +581,19 @@ export const MLX_TTS_WORKER_SCRIPT = [
   '            try:',
   '                voice = req.get("voice") or "Vivian"',
   '                language = req.get("language") or "Chinese"',
+  '                ref_path = req.get("refAudio") or None',
+  '                ref_text = req.get("refText") or ""',
   '                out_path = req["out"]',
   '                chunks = []',
   '                sr = default_sr',
-  '                for res in model.generate_custom_voice(text=text_val, speaker=voice, language=language):',
+  '                if ref_path:',
+  '                    ref_key = (ref_path, os.path.getmtime(ref_path) if os.path.exists(ref_path) else 0)',
+  '                    if cached_ref[0] != ref_key:',
+  '                        cached_ref = (ref_key, load_audio(ref_path, sample_rate=default_sr))',
+  '                    gen = model.generate(text=text_val, ref_audio=cached_ref[1], ref_text=ref_text, lang_code=language)',
+  '                else:',
+  '                    gen = model.generate_custom_voice(text=text_val, speaker=voice, language=language)',
+  '                for res in gen:',
   '                    arr = np.asarray(res.audio, dtype=np.float32).reshape(-1)',
   '                    if arr.size > 0:',
   '                        chunks.append(arr)',
@@ -620,6 +637,7 @@ export const CUDA_TTS_WORKER_SCRIPT = [
   '    proto.write(json.dumps(obj, ensure_ascii=False) + "\\n")',
   '    proto.flush()',
   'model = None',
+  'cached_prompt = (None, None)',
   'try:',
   '    if hasattr(signal, "SIGTERM"):',
   '        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))',
@@ -645,6 +663,7 @@ export const CUDA_TTS_WORKER_SCRIPT = [
   '            if rev:',
   '                kwargs["revision"] = rev',
   '            model = Qwen3TTSModel.from_pretrained(model_id, **kwargs)',
+  '            cached_prompt = (None, None)',
   '            send({"ok": True, "ready": True, "device": "cuda:0"})',
   '        elif op == "speak":',
   '            rid = req.get("id")',
@@ -658,9 +677,17 @@ export const CUDA_TTS_WORKER_SCRIPT = [
   '            try:',
   '                voice = req.get("voice") or "Vivian"',
   '                language = req.get("language") or "Chinese"',
+  '                ref_path = req.get("refAudio") or None',
+  '                ref_text = req.get("refText") or ""',
   '                out_path = req["out"]',
   '                with torch.inference_mode():',
-  '                    wavs, sr = model.generate_custom_voice(text=text_val, language=language, speaker=voice)',
+  '                    if ref_path:',
+  '                        prompt_key = (ref_path, os.path.getmtime(ref_path) if os.path.exists(ref_path) else 0, ref_text)',
+  '                        if cached_prompt[0] != prompt_key:',
+  '                            cached_prompt = (prompt_key, model.create_voice_clone_prompt(ref_audio=ref_path, ref_text=ref_text, x_vector_only_mode=False))',
+  '                        wavs, sr = model.generate_voice_clone(text=text_val, language=language, voice_clone_prompt=cached_prompt[1])',
+  '                    else:',
+  '                        wavs, sr = model.generate_custom_voice(text=text_val, language=language, speaker=voice)',
   '                if not wavs or len(wavs) == 0:',
   '                    send({"ok": False, "id": rid, "error": "empty generated audio"})',
   '                    continue',
@@ -699,6 +726,8 @@ export interface QwenTtsWorkerSpeak {
   voice: string;
   language: 'Chinese' | 'English';
   outFile: string;
+  refAudio?: string;
+  refText?: string;
 }
 
 export type MlxTtsWorkerInit = QwenTtsWorkerInit;
@@ -860,6 +889,7 @@ class QwenTtsWorkerBase {
         text: req.text,
         voice: req.voice,
         language: req.language,
+        ...(req.refAudio ? { refAudio: req.refAudio, refText: req.refText ?? '' } : {}),
         out: req.outFile,
       },
       id,

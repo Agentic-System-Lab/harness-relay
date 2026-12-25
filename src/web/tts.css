@@ -267,6 +267,66 @@
   flex-shrink: 0;
 }
 
+.tts-card .tts-ref-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.tts-card .tts-ref-head,
+.tts-card .tts-ref-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.tts-card .tts-ref-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tts-card .tts-ref-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tts-card .tts-ref-transcript {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.tts-card .tts-ref-prompt {
+  color: var(--info);
+  overflow-wrap: anywhere;
+}
+
+.tts-card .tts-ref-quote {
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
 .tts-card .tts-rate-row button {
   color: var(--muted);
   transition:
@@ -314,7 +374,10 @@
     min-height: 44px;
   }
   .tts-card .tts-rate-row button,
-  .tts-card .segmented button {
+  .tts-card .segmented button,
+  .tts-card .voice-model-actions button,
+  .tts-card .tts-ref-head button,
+  .tts-card .tts-ref-actions button {
     min-width: 44px;
     min-height: 44px;
   }

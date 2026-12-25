@@ -4,16 +4,19 @@ import {
   TTS_OPENAI_VOICES,
   TTS_RATES,
   TTS_SPEECH_DEPTHS,
+  type TtsGpuModelId,
   type TtsLocalBackendPref,
   type TtsLocalModelId,
   type TtsStatus,
 } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { canRecord, Recorder } from '../recorder';
 import { sectionId, settingsHref } from '../route';
 import { ttsPlayer } from '../ttsPlayer';
 import { useTtsSnapshot, useTtsStatus } from '../useTts';
 import { formatBytes } from '../util';
+import { encodeWav, isSilent, toBase64, WHISPER_RATE } from '../voice';
 import { SpeakerIcon, StopSquareIcon } from './icons';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
@@ -45,8 +48,25 @@ function ttsPill(status: TtsStatus): TtsPill {
 }
 
 const TEST_SOURCE_ID = 'tts-settings-test';
+const REF_VOICE_MAX_BYTES = 5 * 1024 * 1024;
+const REF_VOICE_MAX_RECORD_SEC = 10;
 
-/** Settings → Advanced → Voice output: system voice, cloud /audio/speech, local Kokoro neural TTS, and spoken briefings. */
+function isValidWavBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 1024 &&
+    bytes.length <= REF_VOICE_MAX_BYTES &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x41 &&
+    bytes[10] === 0x56 &&
+    bytes[11] === 0x45
+  );
+}
+
+/** Settings → Advanced → Voice output: system voice, cloud /audio/speech, local Kokoro/Qwen3-TTS neural TTS, and spoken briefings. */
 export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number; active?: boolean }) {
   const { t, lang } = useI18n();
   const tt = t.tts;
@@ -55,19 +75,72 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [cloudModel, setCloudModel] = useState('');
+  const [refText, setRefText] = useState('');
+  const [refError, setRefError] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [stagedAudioBase64, setStagedAudioBase64] = useState<string | null>(null);
+  const [stagedLabel, setStagedLabel] = useState('');
+  const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string | null>(null);
+  const [previewingRef, setPreviewingRef] = useState(false);
   const warmedAttemptRef = useRef<string>('');
+  const recorderRef = useRef<Recorder | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStartRef = useRef<number>(0);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewObjectUrlRef = useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => setCloudModel(status?.cloud.model ?? ''), [status?.cloud.model]);
   useEffect(() => {
+    if (!stagedAudioBase64) setRefText(status?.local.refVoice.text ?? '');
+  }, [status?.local.refVoice.text, status?.local.refVoice.source, stagedAudioBase64]);
+  useEffect(() => {
     if (active) void refresh();
   }, [active, refreshKey, refresh]);
+
+  const stopRefPreview = () => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current);
+      previewObjectUrlRef.current = null;
+    }
+    setPreviewingRef(false);
+  };
+
+  const clearStagedRef = () => {
+    stopRefPreview();
+    if (stagedPreviewUrl) URL.revokeObjectURL(stagedPreviewUrl);
+    setStagedAudioBase64(null);
+    setStagedLabel('');
+    setStagedPreviewUrl(null);
+    setRefError('');
+  };
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
+      recorderRef.current?.cancel();
+      if (previewAudioRef.current) previewAudioRef.current.pause();
+      if (previewObjectUrlRef.current) URL.revokeObjectURL(previewObjectUrlRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (stagedPreviewUrl) URL.revokeObjectURL(stagedPreviewUrl);
+    };
+  }, [stagedPreviewUrl]);
 
   // Proactively warm up the local neural TTS model when opening Settings with local mode already selected.
   useEffect(() => {
     if (!active || !status) return;
     if (status.mode !== 'local' || !status.local.ready || status.local.job?.state === 'running') return;
     if (status.local.warmup?.state !== 'idle') return;
-    const key = `${status.local.activeBackend}:${status.local.model}:${status.local.engine.path ?? ''}`;
+    const key = `${status.local.activeBackend}:${status.local.gpuModel}:${status.local.model}:${status.local.engine.path ?? ''}`;
     if (warmedAttemptRef.current === key) return;
     warmedAttemptRef.current = key;
     void api
@@ -104,7 +177,142 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
   const chosenCloud = status.cloud.backends.find((b) => b.id === status.cloud.backend);
   const testing = snap.current?.sourceId === TEST_SOURCE_ID && snap.state !== 'idle';
   const anyLocalDownloaded =
-    status.local.engine.installed || status.local.models.some((m) => m.downloaded) || status.local.backends.some((b) => b.installed);
+    status.local.engine.installed ||
+    status.local.models.some((m) => m.downloaded) ||
+    status.local.gpuModels.some((m) => m.downloaded) ||
+    status.local.backends.some((b) => b.installed);
+
+  const stopRecordingRef = async () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordingSec(0);
+    if (!rec) return;
+    try {
+      const samples = await rec.stop();
+      const durationSec = samples.length / WHISPER_RATE;
+      if (durationSec < 2 || isSilent(samples, WHISPER_RATE)) {
+        setRefError(tt.refVoiceTooShort);
+        return;
+      }
+      const wavBytes = encodeWav(samples, WHISPER_RATE);
+      if (!isValidWavBytes(wavBytes)) {
+        setRefError(tt.refVoiceBadWav);
+        return;
+      }
+      const previewBlob = new Blob([wavBytes.slice().buffer], { type: 'audio/wav' });
+      const nextPreviewUrl = URL.createObjectURL(previewBlob);
+      stopRefPreview();
+      if (stagedPreviewUrl) URL.revokeObjectURL(stagedPreviewUrl);
+      setStagedAudioBase64(toBase64(wavBytes));
+      setStagedLabel(tt.refVoiceStagedRecord(durationSec.toFixed(1)));
+      setStagedPreviewUrl(nextPreviewUrl);
+      setRefError('');
+      if (!refText.trim() || status.local.refVoice.source === 'builtin-tw') {
+        setRefText(tt.refVoiceRecordSampleText);
+      }
+    } catch {
+      setRefError(tt.refVoiceMicDenied);
+    }
+  };
+
+  const startRecordingRef = async () => {
+    setRefError('');
+    stopRefPreview();
+    const rec = new Recorder();
+    recorderRef.current = rec;
+    try {
+      await rec.start();
+      recordStartRef.current = Date.now();
+      setRecording(true);
+      setRecordingSec(0);
+      recordTimerRef.current = window.setInterval(() => {
+        const elapsed = Math.min(REF_VOICE_MAX_RECORD_SEC, Math.floor((Date.now() - recordStartRef.current) / 1000));
+        setRecordingSec(elapsed);
+        if (Date.now() - recordStartRef.current >= REF_VOICE_MAX_RECORD_SEC * 1000) {
+          void stopRecordingRef();
+        }
+      }, 200);
+    } catch {
+      recorderRef.current = null;
+      setRecording(false);
+      setRefError(tt.refVoiceMicDenied);
+    }
+  };
+
+  const handleUploadRefWav = async (file: File | undefined) => {
+    if (!file) return;
+    setRefError('');
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      if (!isValidWavBytes(buf)) {
+        setRefError(tt.refVoiceBadWav);
+        return;
+      }
+      const previewBlob = new Blob([buf.slice().buffer], { type: 'audio/wav' });
+      const nextPreviewUrl = URL.createObjectURL(previewBlob);
+      stopRefPreview();
+      if (stagedPreviewUrl) URL.revokeObjectURL(stagedPreviewUrl);
+      setStagedAudioBase64(toBase64(buf));
+      setStagedLabel(tt.refVoiceStagedFile(file.name, formatBytes(buf.length)));
+      setStagedPreviewUrl(nextPreviewUrl);
+      if (status.local.refVoice.source === 'builtin-tw' && refText.trim() === status.local.refVoice.text) {
+        setRefText('');
+      }
+    } catch {
+      setRefError(tt.refVoiceBadWav);
+    }
+  };
+
+  const toggleRefPreview = async () => {
+    if (previewingRef) {
+      stopRefPreview();
+      return;
+    }
+    setRefError('');
+    try {
+      let url = stagedPreviewUrl;
+      if (!url) {
+        const blob = await api.ttsRefVoiceAudio();
+        url = URL.createObjectURL(blob);
+        previewObjectUrlRef.current = url;
+      }
+      const audio = new Audio(url);
+      previewAudioRef.current = audio;
+      setPreviewingRef(true);
+      audio.onended = () => stopRefPreview();
+      audio.onerror = () => stopRefPreview();
+      await audio.play();
+    } catch (e) {
+      stopRefPreview();
+      setRefError((e as Error).message);
+    }
+  };
+
+  const saveStagedRef = async () => {
+    if (!stagedAudioBase64) return;
+    const cleanText = refText.trim();
+    if (!cleanText) {
+      setRefError(tt.refVoiceNeedsText);
+      return;
+    }
+    setBusy(true);
+    setNote('');
+    setRefError('');
+    try {
+      setStatus(await api.saveTtsRefVoice(stagedAudioBase64, cleanText));
+      clearStagedRef();
+      setNote(tt.refVoiceSaved);
+    } catch (e) {
+      setRefError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runTest = () => {
     ttsPlayer.playText({
@@ -307,103 +515,282 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
           </div>
 
           {isGpuLocalBackend(status.local.activeBackend) ? (
-            <div className="voice-row">
-              <span className="voice-label">{tt.localModels}</span>
-              <div className="voice-value">
-                {(() => {
-                  const gpuBackend = status.local.activeBackend;
-                  const gpuInfo = status.local.backends.find((b) => b.id === gpuBackend);
-                  const installed = Boolean(gpuInfo?.installed);
-                  const canAct = !status.local.provided && !installing && !busy;
-                  const warmup = installed ? status.local.warmup : undefined;
-                  const warmingThis = warmup?.state === 'warming' && warmup.backend === gpuBackend;
-                  const warmedThis = warmup?.state === 'ready' && warmup.backend === gpuBackend && warmup.ms !== undefined;
-                  const failedWarmupThis = warmup?.state === 'failed' && warmup.backend === gpuBackend;
-                  const modelTitle = gpuBackend === 'mlx-metal' ? tt.localMlxModelTitle : tt.localCudaModelTitle;
-                  const modelDesc = gpuBackend === 'mlx-metal' ? tt.localMlxModelDesc : tt.localCudaModelDesc;
-                  const fit = gpuInfo?.fit;
-                  const insufficient = fit === 'insufficient';
-                  return (
-                    <ul className="voice-models">
-                      <li className="voice-model selected">
-                        <div className="voice-model-copy">
-                          <div className="voice-model-head">
-                            <strong>{modelTitle}</strong>
-                            {gpuInfo?.downloadSize && <span className="muted small">{formatBytes(gpuInfo.downloadSize)}</span>}
-                            {gpuInfo?.requiredMemoryBytes && (
-                              <span className="muted small">
-                                {gpuBackend === 'qwen-cuda'
-                                  ? tt.localNeedVram(formatBytes(gpuInfo.requiredMemoryBytes))
-                                  : tt.localNeedMemory(formatBytes(gpuInfo.requiredMemoryBytes))}
-                              </span>
-                            )}
-                            {fit && fit !== 'unknown' && <span className={`ollama-fit ${fit}`}>{t.settings.backends.ollama.fit[fit]}</span>}
-                            {gpuInfo?.recommended && <span className="pill">{t.voice.recommended}</span>}
-                            {installed && <span className="pill ok">{t.voice.inUse}</span>}
-                            {warmingThis && (
-                              <span className="pill warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                                <LogoSpinner size={12} />
-                                {tt.localWarming}
-                              </span>
-                            )}
-                            {warmedThis && <span className="pill ok">{tt.localWarmedUp(warmup.ms!)}</span>}
-                            {failedWarmupThis && (
-                              <span className="pill" style={{ color: 'var(--danger)' }}>
-                                {tt.localWarmupFailed}
-                              </span>
-                            )}
-                          </div>
-                          <p className="muted small">{modelDesc}</p>
-                          {insufficient && !installed && gpuInfo?.requiredMemoryBytes && gpuInfo.availableMemoryBytes !== undefined && (
-                            <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
-                              {tt.localMemoryInsufficient(
-                                formatBytes(gpuInfo.requiredMemoryBytes),
-                                formatBytes(gpuInfo.availableMemoryBytes),
+            <>
+              <div className="voice-row">
+                <span className="voice-label">{tt.localModels}</span>
+                <div className="voice-value">
+                  {(() => {
+                    const gpuBackend = status.local.activeBackend;
+                    const gpuInfo = status.local.backends.find((b) => b.id === gpuBackend);
+                    const canAct = !status.local.provided && !installing && !busy;
+                    return (
+                      <ul className="voice-models">
+                        {status.local.gpuModels.map((m) => {
+                          const [name, desc] = tt.localGpuModelInfo[m.id];
+                          const selected = status.local.gpuModel === m.id;
+                          const downloaded = m.downloaded;
+                          const warmup = selected && downloaded ? status.local.warmup : undefined;
+                          const warmingThis =
+                            warmup?.state === 'warming' && warmup.backend === gpuBackend && (!warmup.gpuModel || warmup.gpuModel === m.id);
+                          const warmedThis =
+                            warmup?.state === 'ready' &&
+                            warmup.backend === gpuBackend &&
+                            (!warmup.gpuModel || warmup.gpuModel === m.id) &&
+                            warmup.ms !== undefined;
+                          const failedWarmupThis =
+                            warmup?.state === 'failed' && warmup.backend === gpuBackend && (!warmup.gpuModel || warmup.gpuModel === m.id);
+                          const insufficient = m.fit === 'insufficient';
+                          const needBytes = gpuInfo?.installed ? m.size : (gpuInfo?.downloadSize ?? m.size);
+                          return (
+                            <li key={m.id} className={`voice-model${selected ? ' selected' : ''}`}>
+                              <div className="voice-model-copy">
+                                <div className="voice-model-head">
+                                  <strong>{name}</strong>
+                                  <span className="muted small">{formatBytes(m.size)}</span>
+                                  <span className="muted small">
+                                    {gpuBackend === 'qwen-cuda'
+                                      ? tt.localNeedVram(formatBytes(m.requiredMemoryBytes))
+                                      : tt.localNeedMemory(formatBytes(m.requiredMemoryBytes))}
+                                  </span>
+                                  {m.fit !== 'unknown' && (
+                                    <span className={`ollama-fit ${m.fit}`}>{t.settings.backends.ollama.fit[m.fit]}</span>
+                                  )}
+                                  {m.recommended && <span className="pill">{t.voice.recommended}</span>}
+                                  {selected && downloaded && <span className="pill ok">{t.voice.inUse}</span>}
+                                  {warmingThis && (
+                                    <span className="pill warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                      <LogoSpinner size={12} />
+                                      {tt.localWarming}
+                                    </span>
+                                  )}
+                                  {warmedThis && <span className="pill ok">{tt.localWarmedUp(warmup.ms!)}</span>}
+                                  {failedWarmupThis && (
+                                    <span className="pill" style={{ color: 'var(--danger)' }}>
+                                      {tt.localWarmupFailed}
+                                    </span>
+                                  )}
+                                  {!selected && downloaded && <span className="pill">{t.voice.downloaded}</span>}
+                                </div>
+                                <p className="muted small">{desc}</p>
+                                {insufficient && !downloaded && gpuInfo?.availableMemoryBytes !== undefined && (
+                                  <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                                    {tt.localMemoryInsufficient(
+                                      formatBytes(m.requiredMemoryBytes),
+                                      formatBytes(gpuInfo.availableMemoryBytes),
+                                    )}
+                                  </p>
+                                )}
+                                {gpuInfo?.problem && !downloaded && !gpuInfo.installed && (
+                                  <p className="small" style={{ color: 'var(--warn)', marginTop: 4 }}>
+                                    {gpuInfo.problem}
+                                  </p>
+                                )}
+                                {failedWarmupThis && warmup.error && (
+                                  <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                                    {warmup.error}
+                                  </p>
+                                )}
+                              </div>
+                              {!status.local.provided && (
+                                <div className="voice-model-actions">
+                                  {downloaded ? (
+                                    <>
+                                      {failedWarmupThis && (
+                                        <button
+                                          type="button"
+                                          className="ghost small-button"
+                                          disabled={!canAct}
+                                          onClick={() => void act(() => api.prepareTts())}
+                                        >
+                                          {tt.localWarmupRetry}
+                                        </button>
+                                      )}
+                                      {!selected && (
+                                        <button
+                                          type="button"
+                                          className="ghost small-button"
+                                          disabled={!canAct}
+                                          onClick={() => void act(() => api.updateTts({ localGpuModel: m.id as TtsGpuModelId }), tt.saved)}
+                                        >
+                                          {t.voice.use}
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="ghost small-button"
+                                        disabled={!canAct}
+                                        onClick={() => {
+                                          if (!confirm(tt.localConfirmDelete(name))) return;
+                                          void act(() => api.deleteTtsGpuModel(m.id as TtsGpuModelId));
+                                        }}
+                                      >
+                                        {tt.localDelete}
+                                      </button>
+                                    </>
+                                  ) : gpuInfo?.supported ? (
+                                    <button
+                                      type="button"
+                                      className="primary small-button"
+                                      disabled={!canAct || insufficient}
+                                      onClick={() => void act(() => api.installTts(status.local.model, gpuBackend, m.id as TtsGpuModelId))}
+                                    >
+                                      {tt.localInstallSize(formatBytes(needBytes))}
+                                    </button>
+                                  ) : null}
+                                </div>
                               )}
-                            </p>
-                          )}
-                          {gpuInfo?.problem && !installed && (
-                            <p className="small" style={{ color: 'var(--warn)', marginTop: 4 }}>
-                              {gpuInfo.problem}
-                            </p>
-                          )}
-                          {failedWarmupThis && warmup.error && (
-                            <p className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
-                              {warmup.error}
-                            </p>
-                          )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {status.local.gpuModel === 'qwen3-base-0.6b' && (
+                <div className="voice-row">
+                  <span className="voice-label">{tt.refVoiceLabel}</span>
+                  <div className="voice-value">
+                    <div className="tts-ref-box">
+                      <div className="tts-ref-head">
+                        <span className={`pill ${status.local.refVoice.source === 'custom' ? 'ok' : ''}`}>
+                          {status.local.refVoice.source === 'custom' ? tt.refVoiceCustomBadge : tt.refVoiceBuiltinBadge}
+                        </span>
+                        {status.local.refVoice.customBytes !== undefined && (
+                          <span className="muted small">{formatBytes(status.local.refVoice.customBytes)}</span>
+                        )}
+                        <button
+                          type="button"
+                          className="ghost small-button"
+                          disabled={busy || recording}
+                          onClick={() => void toggleRefPreview()}
+                        >
+                          {previewingRef ? tt.refVoicePreviewStop : tt.refVoicePreview}
+                        </button>
+                      </div>
+
+                      <p className="muted small">{tt.refVoiceHint}</p>
+
+                      {recording && <p className="small tts-ref-prompt">{tt.refVoiceRecordPrompt}</p>}
+
+                      <div className="tts-ref-actions">
+                        {canRecord() && (
+                          <button
+                            type="button"
+                            className={`small-button ${recording ? 'primary' : 'ghost'}`}
+                            disabled={busy}
+                            onClick={() => (recording ? void stopRecordingRef() : void startRecordingRef())}
+                          >
+                            {recording ? tt.refVoiceRecordingStop(recordingSec) : tt.refVoiceRecord}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="ghost small-button"
+                          disabled={busy || recording}
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          {tt.refVoiceUpload}
+                        </button>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept=".wav,audio/wav"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleUploadRefWav(f);
+                          }}
+                        />
+                        {status.local.refVoice.source === 'custom' && !stagedAudioBase64 && (
+                          <button
+                            type="button"
+                            className="ghost small-button"
+                            disabled={busy || recording}
+                            onClick={() => {
+                              stopRefPreview();
+                              void act(() => api.resetTtsRefVoice(), tt.refVoiceResetDone);
+                            }}
+                          >
+                            {tt.refVoiceReset}
+                          </button>
+                        )}
+                      </div>
+
+                      {stagedAudioBase64 ? (
+                        <div className="tts-ref-stage">
+                          <span className="small">{stagedLabel}</span>
+                          <label className="tts-ref-field">
+                            <span className="muted small">{tt.refVoiceTranscriptLabel}</span>
+                            <textarea
+                              className="tts-ref-transcript"
+                              rows={2}
+                              maxLength={300}
+                              value={refText}
+                              placeholder={tt.refVoiceTranscriptPlaceholder}
+                              disabled={busy}
+                              onChange={(e) => setRefText(e.target.value)}
+                            />
+                          </label>
+                          <div className="tts-ref-actions">
+                            <button
+                              type="button"
+                              className="primary small-button"
+                              disabled={busy || !refText.trim()}
+                              onClick={() => void saveStagedRef()}
+                            >
+                              {tt.refVoiceSave}
+                            </button>
+                            <button type="button" className="ghost small-button" disabled={busy} onClick={clearStagedRef}>
+                              {tt.refVoiceDiscard}
+                            </button>
+                          </div>
                         </div>
-                        {!status.local.provided && (
-                          <div className="voice-model-actions">
-                            {installed ? (
-                              failedWarmupThis && (
-                                <button
-                                  type="button"
-                                  className="ghost small-button"
-                                  disabled={!canAct}
-                                  onClick={() => void act(() => api.prepareTts())}
-                                >
-                                  {tt.localWarmupRetry}
-                                </button>
-                              )
-                            ) : gpuInfo?.supported ? (
+                      ) : status.local.refVoice.source === 'custom' ? (
+                        <div className="tts-ref-stage">
+                          <label className="tts-ref-field">
+                            <span className="muted small">{tt.refVoiceTranscriptLabel}</span>
+                            <textarea
+                              className="tts-ref-transcript"
+                              rows={2}
+                              maxLength={300}
+                              value={refText}
+                              placeholder={tt.refVoiceTranscriptPlaceholder}
+                              disabled={busy}
+                              onChange={(e) => setRefText(e.target.value)}
+                            />
+                          </label>
+                          {refText.trim() && refText.trim() !== status.local.refVoice.text && (
+                            <div className="tts-ref-actions">
                               <button
                                 type="button"
                                 className="primary small-button"
-                                disabled={!canAct || insufficient}
-                                onClick={() => void act(() => api.installTts(status.local.model, gpuBackend))}
+                                disabled={busy}
+                                onClick={() => void act(() => api.updateTts({ localRefVoiceText: refText.trim() }), tt.saved)}
                               >
-                                {gpuInfo.downloadSize ? tt.localInstallSize(formatBytes(gpuInfo.downloadSize)) : tt.localInstall}
+                                {tt.refVoiceSaveText}
                               </button>
-                            ) : null}
-                          </div>
-                        )}
-                      </li>
-                    </ul>
-                  );
-                })()}
-              </div>
-            </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="muted small tts-ref-quote">
+                          {tt.refVoiceTranscriptLabel}: {status.local.refVoice.text}
+                        </p>
+                      )}
+
+                      {refError && (
+                        <p className="small" style={{ color: 'var(--danger)' }}>
+                          {refError}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
             <>
               <div className="voice-row">
@@ -551,11 +938,13 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                         {installing && !job.total && <LogoSpinner size={12} />}
                         {job.step === 'model'
                           ? tt.localSteps.model(
-                              job.backend === 'mlx-metal'
-                                ? tt.localMlxModelTitle
-                                : job.backend === 'qwen-cuda'
-                                  ? tt.localCudaModelTitle
-                                  : tt.localModelInfo[job.model][0],
+                              job.gpuModel
+                                ? tt.localGpuModelInfo[job.gpuModel][0]
+                                : job.backend === 'mlx-metal'
+                                  ? tt.localMlxModelTitle
+                                  : job.backend === 'qwen-cuda'
+                                    ? tt.localCudaModelTitle
+                                    : tt.localModelInfo[job.model][0],
                             )
                           : job.step === 'engine' && job.backend === 'mlx-metal'
                             ? tt.localSteps.mlxEngine

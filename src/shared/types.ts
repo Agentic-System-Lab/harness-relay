@@ -8316,6 +8316,9 @@ export const TTS_OPENAI_VOICES = ['nova', 'alloy', 'ash', 'ballad', 'coral', 'ec
 export const TTS_LOCAL_MODELS = ['kokoro-v1.1', 'kokoro-int8-v1.1'] as const;
 export type TtsLocalModelId = (typeof TTS_LOCAL_MODELS)[number];
 
+export const TTS_GPU_MODELS = ['qwen3-custom-0.6b', 'qwen3-base-0.6b'] as const;
+export type TtsGpuModelId = (typeof TTS_GPU_MODELS)[number];
+
 export const TTS_LOCAL_BACKENDS = ['auto', 'sherpa-cpu', 'qwen-cuda', 'mlx-metal'] as const;
 export type TtsLocalBackendPref = (typeof TTS_LOCAL_BACKENDS)[number];
 export type TtsLocalBackendId = Exclude<TtsLocalBackendPref, 'auto'>;
@@ -8371,8 +8374,11 @@ export interface TtsSettings {
   cloudModel: string;
   cloudVoice: string;
   localModel: TtsLocalModelId;
+  localGpuModel: TtsGpuModelId;
   localBackend: TtsLocalBackendPref;
   localBin: string;
+  /** Transcript paired with a custom reference WAV clip for Qwen3-TTS Base voice cloning (`''` = built-in TW voice). */
+  localRefVoiceText: string;
   /** `''` = auto-pick first configured model connection; `'none'` = rule-based digest only; else `<backend>/<model>`. */
   briefingModel: string;
 }
@@ -8408,6 +8414,25 @@ export interface TtsLocalModelInfo {
   fit?: TtsMemoryFit;
 }
 
+export interface TtsGpuModelInfo {
+  id: TtsGpuModelId;
+  size: number;
+  downloaded: boolean;
+  recommended: boolean;
+  url: string;
+  requiredMemoryBytes: number;
+  fit: TtsMemoryFit;
+  /** True for zero-shot reference-audio voice-cloning models (`qwen3-base-0.6b`). */
+  voiceClone?: true;
+}
+
+export interface TtsRefVoiceInfo {
+  source: 'builtin-tw' | 'custom';
+  text: string;
+  hasCustomAudio: boolean;
+  customBytes?: number;
+}
+
 export interface TtsLocalEngineInfo {
   installed: boolean;
   path?: string;
@@ -8423,6 +8448,7 @@ export type TtsJobStep = 'engine' | 'model' | 'check';
 export interface TtsJobView {
   id: string;
   model: TtsLocalModelId;
+  gpuModel?: TtsGpuModelId;
   backend: TtsLocalBackendId;
   state: LoginState;
   steps: TtsJobStep[];
@@ -8454,6 +8480,7 @@ export type TtsWarmupState = 'idle' | 'warming' | 'ready' | 'failed';
 export interface TtsWarmupStatus {
   state: TtsWarmupState;
   model?: TtsLocalModelId;
+  gpuModel?: TtsGpuModelId;
   backend?: TtsLocalBackendId;
   ms?: number;
   error?: string;
@@ -8477,6 +8504,9 @@ export interface TtsStatus {
     engine: TtsLocalEngineInfo;
     models: TtsLocalModelInfo[];
     model: TtsLocalModelId;
+    gpuModels: TtsGpuModelInfo[];
+    gpuModel: TtsGpuModelId;
+    refVoice: TtsRefVoiceInfo;
     bin: string;
     dir: string;
     provided?: true;
@@ -8498,8 +8528,10 @@ export interface TtsSettingsUpdate {
   cloudModel?: string;
   cloudVoice?: string;
   localModel?: TtsLocalModelId;
+  localGpuModel?: TtsGpuModelId;
   localBackend?: TtsLocalBackendPref;
   localBin?: string;
+  localRefVoiceText?: string;
   briefingModel?: string;
 }
 

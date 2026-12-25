@@ -2147,6 +2147,9 @@ const zhTW = {
   ttsCudaPythonRequired: '需要本機已安裝 Python 3 或 uv 才能建立 NVIDIA CUDA Qwen3-TTS 環境。',
   ttsInsufficientMemory: (need: string, avail: string) =>
     `GPU／系統可用記憶體不足（此模型約需 ${need}，目前可用約 ${avail}）。請釋放記憶體或改用 CPU（Kokoro v1.1）。`,
+  ttsRefVoiceInvalid: '請提供有效的 WAV 參考音檔（RIFF/WAVE 格式，建議 3–10 秒乾淨人聲）。',
+  ttsRefVoiceTooLarge: '參考音檔太大或過短（需介於 1 KB 到 5 MB 之間，建議 3–10 秒）。',
+  ttsRefVoiceNeedsText: '請輸入參考音檔中唸出的文字內容（供零樣本音色複製對齊使用）。',
   ttsSpeakFailed: (detail: string) => `語音合成失敗：${detail}`,
   ttsTimedOut: '本機語音合成逾時，請稍後再試，或在設定中改用「Kokoro v1.1（完整精度）」以加快速度。',
   ttsTextEmpty: '沒有可朗讀的內容。',
@@ -4336,6 +4339,9 @@ const en: ServerMessages = {
   ttsCudaPythonRequired: 'Python 3 or uv is required to set up NVIDIA CUDA Qwen3-TTS.',
   ttsInsufficientMemory: (need, avail) =>
     `Not enough GPU/system memory for this model (needs ~${need}, ~${avail} available). Free memory or switch to CPU (Kokoro v1.1).`,
+  ttsRefVoiceInvalid: 'Please provide a valid WAV reference clip (RIFF/WAVE format, 3–10 seconds of clean speech).',
+  ttsRefVoiceTooLarge: 'Reference audio clip must be between 1 KB and 5 MB (3–10 seconds recommended).',
+  ttsRefVoiceNeedsText: 'Please enter the exact spoken text of the reference audio clip for voice cloning.',
   ttsSpeakFailed: (detail) => `Speech synthesis failed: ${detail}`,
   ttsTimedOut: 'Local speech synthesis timed out. Try again or switch to Kokoro v1.1 (full precision) in Settings for faster synthesis.',
   ttsTextEmpty: 'Nothing to read aloud.',

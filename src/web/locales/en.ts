@@ -3392,7 +3392,7 @@ export const en: Messages = {
       cloud:
         'Synthesizes natural speech via OpenAI or any compatible /audio/speech endpoint in Model connections; keys stay on the server.',
       local:
-        'Runs neural speech offline on this computer — Qwen3-TTS-12Hz-0.6B-CustomVoice on Apple Silicon (MLX) or NVIDIA CUDA GPUs, or lightweight Kokoro v1.1 on universal CPU (sherpa-onnx).',
+        'Runs neural speech offline on this computer — Qwen3-TTS 0.6B CustomVoice (multi-speaker) or Base (Taiwanese voice cloning) on Apple Silicon (MLX) and NVIDIA CUDA GPUs, or lightweight Kokoro v1.1 on universal CPU (sherpa-onnx).',
     },
     depthLabel: 'Default reading depth',
     depths: {
@@ -3434,6 +3434,42 @@ export const en: Messages = {
     localCudaModelTitle: 'Qwen3-TTS-12Hz-0.6B-CustomVoice (NVIDIA CUDA GPU)',
     localCudaModelDesc:
       'Official Qwen3-TTS bilingual Chinese & English multi-speaker model (safetensors) running offline in an isolated PyTorch CUDA venv with telemetry disabled',
+    localGpuModelInfo: {
+      'qwen3-custom-0.6b': [
+        'Qwen3-TTS-12Hz-0.6B-CustomVoice',
+        'Official bilingual Chinese & English multi-speaker model (safetensors) running offline in an isolated GPU venv with telemetry disabled (recommended)',
+      ],
+      'qwen3-base-0.6b': [
+        'Qwen3-TTS-12Hz-0.6B-Base (Taiwanese voice clone)',
+        'Zero-shot voice cloning with a 3–10s Taiwanese Mandarin reference clip (ships with a built-in Taiwanese voice; record or upload your own WAV)',
+      ],
+    },
+    refVoiceLabel: 'Reference voice',
+    refVoiceBuiltinBadge: 'Built-in Taiwanese voice (ready to use)',
+    refVoiceCustomBadge: 'Custom reference clip',
+    refVoiceHint:
+      'Provide a clean 3–10s single-speaker WAV clip with an exact transcript to clone that voice and Taiwanese Mandarin accent completely offline.',
+    refVoicePreview: 'Preview clip',
+    refVoicePreviewStop: 'Stop preview',
+    refVoiceRecord: 'Record 3–10s',
+    refVoiceRecordingStop: (sec) => `Stop recording (${sec} / 10s)`,
+    refVoiceRecordPrompt: 'Sample sentence to read aloud: "今天台北的天氣很舒服，我們一起確認一下專案進度和下週的排程。"',
+    refVoiceRecordSampleText: '今天台北的天氣很舒服，我們一起確認一下專案進度和下週的排程。',
+    refVoiceUpload: 'Upload WAV',
+    refVoiceReset: 'Use built-in Taiwanese voice',
+    refVoiceTranscriptLabel: 'Reference transcript',
+    refVoiceTranscriptPlaceholder: 'Enter the exact transcript spoken in the reference clip',
+    refVoiceSave: 'Save reference clip',
+    refVoiceSaveText: 'Save transcript',
+    refVoiceDiscard: 'Cancel',
+    refVoiceStagedRecord: (sec) => `Recorded ${sec}s clip (unsaved)`,
+    refVoiceStagedFile: (name, size) => `Selected ${name} (${size}, unsaved)`,
+    refVoiceSaved: 'Custom reference voice saved',
+    refVoiceResetDone: 'Restored built-in Taiwanese reference voice',
+    refVoiceTooShort: 'Recording is too short or silent. Please speak clearly for at least 3 seconds.',
+    refVoiceBadWav: 'Please choose a valid PCM WAV audio file (up to 5 MB).',
+    refVoiceNeedsText: 'Enter the exact transcript spoken in the clip before saving.',
+    refVoiceMicDenied: 'Microphone permission denied. Allow microphone access or upload a WAV file instead.',
     localEngineMissing: (size) => `Not installed; installing downloads the official sherpa-onnx package from GitHub (${size}).`,
     localUnsupported: 'No prebuilt sherpa-onnx TTS package is available for this platform. Use System voice or Cloud model instead.',
     localModels: 'Local voice models',

@@ -47,6 +47,7 @@ import {
   VOICE_LANGUAGES,
   VOICE_MODES,
   VOICE_OPENAI_MODELS,
+  TTS_GPU_MODELS,
   TTS_LOCAL_BACKENDS,
   TTS_LOCAL_MODELS,
   TTS_MODES,
@@ -54,6 +55,7 @@ import {
   TTS_OPENAI_VOICES,
   TTS_SPEECH_DEPTHS,
   type TtsEngineMode,
+  type TtsGpuModelId,
   type TtsLocalBackendPref,
   type TtsLocalModelId,
   type TtsSettings,
@@ -481,8 +483,10 @@ export class SettingsStore {
     cloudModel: TTS_OPENAI_MODELS[0],
     cloudVoice: TTS_OPENAI_VOICES[0],
     localModel: TTS_LOCAL_MODELS[0],
+    localGpuModel: TTS_GPU_MODELS[0],
     localBackend: 'auto',
     localBin: '',
+    localRefVoiceText: '',
     briefingModel: '',
   };
   /** Folder of the CLIs' own homes (absolute); empty = their usual homes. */
@@ -676,6 +680,9 @@ export class SettingsStore {
           localModel: (TTS_LOCAL_MODELS as readonly string[]).includes(tv.localModel as string)
             ? (tv.localModel as TtsLocalModelId)
             : TTS_LOCAL_MODELS[0],
+          localGpuModel: (TTS_GPU_MODELS as readonly string[]).includes(tv.localGpuModel as string)
+            ? (tv.localGpuModel as TtsGpuModelId)
+            : TTS_GPU_MODELS[0],
           localBackend:
             (tv.localBackend as string) === 'sherpa-cuda'
               ? 'qwen-cuda'
@@ -683,6 +690,7 @@ export class SettingsStore {
                 ? (tv.localBackend as TtsLocalBackendPref)
                 : 'auto',
           localBin: typeof tv.localBin === 'string' ? tv.localBin : '',
+          localRefVoiceText: typeof tv.localRefVoiceText === 'string' ? tv.localRefVoiceText.trim().slice(0, 300) : '',
           briefingModel: typeof tv.briefingModel === 'string' ? tv.briefingModel.trim() : '',
         };
       } catch {
@@ -1736,8 +1744,10 @@ export class SettingsStore {
     if (update.cloudModel !== undefined) next.cloudModel = update.cloudModel.trim();
     if (update.cloudVoice !== undefined) next.cloudVoice = update.cloudVoice.trim() || TTS_OPENAI_VOICES[0];
     if (update.localModel !== undefined) next.localModel = update.localModel;
+    if (update.localGpuModel !== undefined) next.localGpuModel = update.localGpuModel;
     if (update.localBackend !== undefined) next.localBackend = update.localBackend;
     if (update.localBin !== undefined) next.localBin = update.localBin.trim();
+    if (update.localRefVoiceText !== undefined) next.localRefVoiceText = update.localRefVoiceText.trim().slice(0, 300);
     if (update.briefingModel !== undefined) next.briefingModel = update.briefingModel.trim();
     this.ttsSettings = next;
     this.db

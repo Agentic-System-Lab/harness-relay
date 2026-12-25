@@ -281,7 +281,9 @@ import {
   validateCalendarAccount,
   validateVoiceUpdate,
   validTtsBackend,
+  validTtsGpuModel,
   validTtsModel,
+  validateTtsRefVoice,
   validateTtsSpeak,
   validateTtsUpdate,
   validSkillPath,
@@ -2238,15 +2240,43 @@ export function createApp({
   app.put('/api/tts/settings', async (c) => c.json(tts.update(validateTtsUpdate(await body<unknown>(c)))));
 
   app.post('/api/tts/install', async (c) => {
-    const b = await body<{ model?: unknown; backend?: unknown }>(c).catch(() => ({}) as { model?: unknown; backend?: unknown });
+    const b = await body<{ model?: unknown; backend?: unknown; gpuModel?: unknown }>(c).catch(
+      () => ({}) as { model?: unknown; backend?: unknown; gpuModel?: unknown },
+    );
     const model = b.model === undefined ? tts.status().local.model : validTtsModel(b.model);
     const backend = b.backend === undefined ? undefined : validTtsBackend(b.backend);
-    return c.json(tts.install(model, backend));
+    const gpuModel = b.gpuModel === undefined ? undefined : validTtsGpuModel(b.gpuModel);
+    return c.json(tts.install(model, backend, gpuModel));
   });
 
   app.delete('/api/tts/install', (c) => c.json(tts.cancel()));
 
   app.delete('/api/tts/models/:model', (c) => c.json(tts.deleteModel(validTtsModel(c.req.param('model')))));
+
+  app.delete('/api/tts/gpu-models/:model', (c) => c.json(tts.deleteGpuModel(validTtsGpuModel(c.req.param('model')))));
+
+  app.post(
+    '/api/tts/ref-voice',
+    bodyLimit({ maxSize: 7 * 1024 * 1024, onError: (c) => c.json({ error: t().ttsRefVoiceTooLarge }, 413) }),
+    async (c) => {
+      const { audio, text } = validateTtsRefVoice(await body<unknown>(c));
+      return c.json(tts.saveRefVoice(audio, text));
+    },
+  );
+
+  app.delete('/api/tts/ref-voice', (c) => c.json(tts.resetRefVoice()));
+
+  app.get('/api/tts/ref-voice/audio', () => {
+    const { audio, contentType } = tts.refVoiceAudio();
+    return new Response(new Uint8Array(audio), {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
 
   app.delete('/api/tts', (c) => c.json(tts.uninstall()));
 

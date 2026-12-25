@@ -55,12 +55,14 @@ import {
   VOICE_CLOUD_APIS,
   VOICE_LANGUAGES,
   VOICE_MODES,
+  TTS_GPU_MODELS,
   TTS_LOCAL_BACKENDS,
   TTS_LOCAL_MODELS,
   TTS_MAX_CHARS,
   TTS_MODES,
   TTS_SPEECH_DEPTHS,
   type TtsEngineMode,
+  type TtsGpuModelId,
   type TtsLocalBackendId,
   type TtsLocalBackendPref,
   type TtsLocalModelId,
@@ -543,6 +545,13 @@ export function validTtsModel(value: unknown): TtsLocalModelId {
   return value as TtsLocalModelId;
 }
 
+export function validTtsGpuModel(value: unknown): TtsGpuModelId {
+  if (typeof value !== 'string' || !(TTS_GPU_MODELS as readonly string[]).includes(value)) {
+    bad(t().invalidField('gpuModel'));
+  }
+  return value as TtsGpuModelId;
+}
+
 export function validTtsBackend(value: unknown): TtsLocalBackendId {
   const normalized = value === 'sherpa-cuda' ? 'qwen-cuda' : value;
   if (typeof normalized !== 'string' || normalized === 'auto' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(normalized)) {
@@ -586,6 +595,7 @@ export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
   const cloudVoice = optionalString(u.cloudVoice, 'cloudVoice', 64);
   if (cloudVoice !== undefined) out.cloudVoice = cloudVoice.trim();
   if (u.localModel !== undefined) out.localModel = validTtsModel(u.localModel);
+  if (u.localGpuModel !== undefined) out.localGpuModel = validTtsGpuModel(u.localGpuModel);
   if (u.localBackend !== undefined) {
     const normalized = u.localBackend === 'sherpa-cuda' ? 'qwen-cuda' : u.localBackend;
     if (typeof normalized !== 'string' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(normalized)) {
@@ -595,9 +605,29 @@ export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
   }
   const localBin = optionalString(u.localBin, 'localBin', 4096);
   if (localBin !== undefined) out.localBin = localBin.trim();
+  const localRefVoiceText = optionalString(u.localRefVoiceText, 'localRefVoiceText', 300);
+  if (localRefVoiceText !== undefined) out.localRefVoiceText = localRefVoiceText.trim();
   const briefingModel = optionalString(u.briefingModel, 'briefingModel', 192);
   if (briefingModel !== undefined) out.briefingModel = briefingModel.trim();
   return out;
+}
+
+/** Validates a user-uploaded or browser-recorded WAV reference audio payload for Qwen3-TTS Base voice cloning. */
+export function validateTtsRefVoice(input: unknown): { audio: Buffer; text: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (typeof b.audioBase64 !== 'string' || !b.audioBase64.trim()) bad(t().ttsRefVoiceInvalid);
+  const b64 = b.audioBase64.replace(/^data:audio\/[^;]+;base64,/i, '').replace(/\s+/g, '');
+  // Cap raw base64 length (~6.8 MB -> ~5 MB decoded) before allocating a Buffer.
+  if (b64.length > 7_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) bad(t().ttsRefVoiceInvalid);
+  const audio = Buffer.from(b64, 'base64');
+  if (audio.length < 1024 || audio.length > 5 * 1024 * 1024) bad(t().ttsRefVoiceTooLarge);
+  if (audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') {
+    bad(t().ttsRefVoiceInvalid);
+  }
+  if (typeof b.text !== 'string' || !b.text.trim()) bad(t().ttsRefVoiceNeedsText);
+  const text = b.text.trim();
+  if (text.length > 300) bad(t().invalidField('text'));
+  return { audio, text };
 }
 
 export function validateTtsSpeak(input: unknown): {

@@ -15,6 +15,7 @@ import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
 import {
+  BUILTIN_TW_REF_VOICE_TEXT,
   parseNvidiaPrimaryGpuMemory,
   parseNvidiaSmiCudaVersion,
   resolveCudaWheelTag,
@@ -25,7 +26,14 @@ import {
   TTS_SHERPA_BUILDS,
   TtsService,
 } from '../src/server/tts';
-import { CUDA_QWEN_MODEL_ID, CUDA_QWEN_MODEL_REVISION, MLX_QWEN_MODEL_ID, MLX_QWEN_MODEL_REVISION } from '../src/server/ttsWorker';
+import {
+  CUDA_QWEN_MODEL_ID,
+  CUDA_QWEN_MODEL_REVISION,
+  MLX_QWEN_MODEL_ID,
+  MLX_QWEN_MODEL_REVISION,
+  QWEN_TTS_BASE_MODEL_ID,
+  QWEN_TTS_BASE_MODEL_REVISION,
+} from '../src/server/ttsWorker';
 import type { ChatMessage } from '../src/shared/types';
 
 function makeTempDir(prefix: string): string {
@@ -1497,5 +1505,214 @@ describe('TtsService & /api/tts routes', () => {
     expect(mlxLowSt.local.hardware.recommendedBackend).toBe('sherpa-cpu');
     expect(() => mlxLowTts.install('kokoro-v1.1', 'mlx-metal')).toThrow(/memory|記憶體/i);
     mlxLowTts.shutdown();
+  });
+
+  it('supports Qwen3-TTS 0.6B-Base zero-shot Taiwanese voice cloning alongside 0.6B-CustomVoice', async () => {
+    const gib = 1024 ** 3;
+    const baseDir = join(root, 'tts-qwen-base');
+    const mlxPython = join(baseDir, 'mlx', 'venv', 'bin', 'python');
+    const seenPayloads: Array<Record<string, unknown>> = [];
+    const seenPrefetches: string[] = [];
+
+    const tts = new TtsService(settings, {
+      dir: baseDir,
+      platform: 'darwin',
+      arch: 'arm64',
+      pythonBin: '/usr/bin/python3',
+      uvBin: null,
+      probeMemory: () => ({
+        totalRamBytes: 24 * gib,
+        availableRamBytes: 18 * gib,
+        unifiedMemory: true,
+      }),
+      run: async (opts: SpawnOptions): Promise<SpawnResult> => {
+        if (opts.args[0] === '-m' && opts.args[1] === 'venv') {
+          mkdirSync(join(baseDir, 'mlx', 'venv', 'bin'), { recursive: true });
+          writeFileSync(mlxPython, '#!/bin/sh\n', { mode: 0o755 });
+        } else if (opts.bin === mlxPython && opts.args.includes('-c')) {
+          const cIdx = opts.args.indexOf('-c');
+          const repoId = opts.args[cIdx + 2];
+          if (repoId && repoId.includes('/')) {
+            seenPrefetches.push(repoId);
+            mkdirSync(join(baseDir, 'mlx', 'cache', 'hub', `models--${repoId.replaceAll('/', '--')}`), { recursive: true });
+          }
+        }
+        if (opts.bin === mlxPython && opts.keepStdinOpen) {
+          return await new Promise<SpawnResult>((resolve) => {
+            const stdin = new PassThrough();
+            let settled = false;
+            const finish = (code: number | null, aborted = false) => {
+              if (settled) return;
+              settled = true;
+              resolve({
+                code,
+                signal: null,
+                stdout: '',
+                stdoutBytes: Buffer.alloc(0),
+                stdoutTruncated: false,
+                stdoutSize: 0,
+                stderr: '',
+                timedOut: false,
+                aborted,
+              });
+            };
+            const fakeChild = Object.assign(new EventEmitter(), {
+              stdin,
+              kill: () => {
+                finish(null, true);
+                return true;
+              },
+            }) as unknown as ChildProcess;
+            opts.signal?.addEventListener('abort', () => finish(null, true), { once: true });
+            opts.onSpawn?.(fakeChild);
+            let buf = '';
+            stdin.on('data', (chunk: Buffer) => {
+              buf += chunk.toString('utf8');
+              const lines = buf.split('\n');
+              buf = lines.pop() ?? '';
+              for (const line of lines) {
+                if (!line.trim()) continue;
+                const req = JSON.parse(line) as Record<string, unknown>;
+                if (req.op === 'quit') finish(0);
+                else if (req.op === 'init') {
+                  opts.onLine?.(JSON.stringify({ ok: true, ready: true }));
+                } else if (req.op === 'speak') {
+                  seenPayloads.push(req);
+                  if (typeof req.out === 'string') {
+                    writeFileSync(req.out, Buffer.from(`RIFF${String(seenPayloads.length).padStart(4, '0')}WAVEfmt `));
+                  }
+                  opts.onLine?.(JSON.stringify({ ok: true, id: req.id, samples: 2400, sampleRate: 24000 }));
+                }
+              }
+            });
+          });
+        }
+        return {
+          code: 0,
+          signal: null,
+          stdout: 'ok\n',
+          stdoutBytes: Buffer.from('ok\n'),
+          stdoutTruncated: false,
+          stdoutSize: 3,
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
+      },
+    });
+
+    const hub = new Hub();
+    const providers = new ProviderService(settings);
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const app = createApp({ auth: null, store, settings, hub, orchestrator, providers, tts });
+    const HOST = { Host: 'localhost:8787', 'Content-Type': 'application/json' };
+
+    // Initial status lists both 0.6B-CustomVoice and 0.6B-Base plus bundled Taiwanese reference voice.
+    const init = tts.status();
+    expect(init.local.gpuModel).toBe('qwen3-custom-0.6b');
+    expect(init.local.gpuModels.map((m) => m.id)).toEqual(['qwen3-custom-0.6b', 'qwen3-base-0.6b']);
+    expect(init.local.gpuModels[1]?.voiceClone).toBe(true);
+    expect(init.local.refVoice).toEqual({
+      source: 'builtin-tw',
+      text: BUILTIN_TW_REF_VOICE_TEXT,
+      hasCustomAudio: false,
+    });
+
+    // Bundled Taiwanese reference WAV is readable via GET /api/tts/ref-voice/audio.
+    const builtinWavRes = await app.request('/api/tts/ref-voice/audio', { headers: { Host: 'localhost:8787' } });
+    expect(builtinWavRes.status).toBe(200);
+    expect(builtinWavRes.headers.get('content-type')).toBe('audio/wav');
+    const builtinBytes = Buffer.from(await builtinWavRes.arrayBuffer());
+    expect(builtinBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(builtinBytes.subarray(8, 12).toString('ascii')).toBe('WAVE');
+    expect(builtinBytes.length).toBeGreaterThan(10_000);
+
+    // Install qwen3-base-0.6b first (runs engine + model + check), then install qwen3-custom-0.6b (skips engine!).
+    tts.update({ mode: 'local', localBackend: 'mlx-metal' });
+    const job1 = tts.install('kokoro-v1.1', 'mlx-metal', 'qwen3-base-0.6b');
+    expect(job1.local.job?.gpuModel).toBe('qwen3-base-0.6b');
+    expect(job1.local.job?.steps).toEqual(['engine', 'model', 'check']);
+    await vi.waitFor(() => expect(tts.status().local.job?.state).toBe('success'));
+    expect(tts.status().local.gpuModel).toBe('qwen3-base-0.6b');
+    expect(tts.status().local.ready).toBe(true);
+    expect(seenPrefetches).toContain(QWEN_TTS_BASE_MODEL_ID);
+    expect(existsSync(join(baseDir, 'mlx', '.ready-qwen3-base-0.6b'))).toBe(true);
+    expect(tts.status().local.gpuModels.find((m) => m.id === 'qwen3-base-0.6b')?.downloaded).toBe(true);
+
+    // Wait for warmup, then speak with built-in Taiwanese reference audio.
+    await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
+    seenPayloads.length = 0;
+    const sp1 = await tts.speak({ text: '這是台灣口音測試。', speakerKey: 'a1', lang: 'zh-TW' });
+    expect(sp1.synthesizedRate).toBe(1);
+    expect(seenPayloads.length).toBe(1);
+    expect(String(seenPayloads[0]?.refAudio)).toMatch(/tts-ref-tw-female\.wav$/);
+    expect(seenPayloads[0]?.refText).toBe(BUILTIN_TW_REF_VOICE_TEXT);
+
+    // Reject invalid reference voice uploads (non-WAV header or missing transcript).
+    const badWav = await app.request('/api/tts/ref-voice', {
+      method: 'POST',
+      headers: HOST,
+      body: JSON.stringify({ audioBase64: Buffer.alloc(2048, 0x41).toString('base64'), text: '測試' }),
+    });
+    expect(badWav.status).toBe(400);
+    const validWav = Buffer.alloc(2048);
+    validWav.write('RIFF', 0, 'ascii');
+    validWav.writeUInt32LE(2040, 4);
+    validWav.write('WAVE', 8, 'ascii');
+    const missingText = await app.request('/api/tts/ref-voice', {
+      method: 'POST',
+      headers: HOST,
+      body: JSON.stringify({ audioBase64: validWav.toString('base64'), text: '   ' }),
+    });
+    expect(missingText.status).toBe(400);
+
+    // Upload valid custom Taiwanese WAV + transcript -> invalidates cache and passes custom refAudio to worker.
+    const customText = '今天台北的天氣很舒服，我們一起確認專案進度。';
+    const okUpload = await app.request('/api/tts/ref-voice', {
+      method: 'POST',
+      headers: HOST,
+      body: JSON.stringify({ audioBase64: validWav.toString('base64'), text: customText }),
+    });
+    expect(okUpload.status).toBe(200);
+    const upSt = (await okUpload.json()) as ReturnType<TtsService['status']>;
+    expect(upSt.local.refVoice).toEqual({
+      source: 'custom',
+      text: customText,
+      hasCustomAudio: true,
+      customBytes: 2048,
+    });
+
+    const sp2 = await tts.speak({ text: '這是台灣口音測試。', speakerKey: 'a1', lang: 'zh-TW' });
+    expect(sp2.cached).toBe(false);
+    expect(String(seenPayloads.at(-1)?.refAudio)).toMatch(/ref-voice[\\/]custom\.wav$/);
+    expect(seenPayloads.at(-1)?.refText).toBe(customText);
+
+    // Reset reverts cleanly to built-in Taiwanese voice.
+    const resetRes = await app.request('/api/tts/ref-voice', { method: 'DELETE', headers: HOST });
+    expect(resetRes.status).toBe(200);
+    expect(tts.status().local.refVoice.source).toBe('builtin-tw');
+
+    // Installing the second GPU model (qwen3-custom-0.6b) reuses the existing venv (skips 'engine' step).
+    const job2 = tts.install('kokoro-v1.1', 'mlx-metal', 'qwen3-custom-0.6b');
+    expect(job2.local.job?.steps).toEqual(['model', 'check']);
+    await vi.waitFor(() => expect(tts.status().local.job?.state).toBe('success'));
+    expect(tts.status().local.gpuModel).toBe('qwen3-custom-0.6b');
+    expect(seenPrefetches).toContain(MLX_QWEN_MODEL_ID);
+    expect(QWEN_TTS_BASE_MODEL_REVISION.length).toBe(40);
+
+    // Deleting qwen3-base-0.6b via HTTP removes its marker and HF cache folder while keeping qwen3-custom-0.6b.
+    tts.update({ localGpuModel: 'qwen3-base-0.6b' });
+    const delRes = await app.request('/api/tts/gpu-models/qwen3-base-0.6b', {
+      method: 'DELETE',
+      headers: HOST,
+    });
+    expect(delRes.status).toBe(200);
+    const afterDel = (await delRes.json()) as ReturnType<TtsService['status']>;
+    expect(afterDel.local.gpuModel).toBe('qwen3-custom-0.6b');
+    expect(afterDel.local.gpuModels.find((m) => m.id === 'qwen3-base-0.6b')?.downloaded).toBe(false);
+    expect(existsSync(join(baseDir, 'mlx', '.ready-qwen3-base-0.6b'))).toBe(false);
+    expect(existsSync(join(baseDir, 'mlx', 'cache', 'hub', `models--${QWEN_TTS_BASE_MODEL_ID.replaceAll('/', '--')}`))).toBe(false);
+
+    tts.shutdown();
   });
 });
