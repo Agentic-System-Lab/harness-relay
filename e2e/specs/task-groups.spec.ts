@@ -194,7 +194,7 @@ test.describe('projects', () => {
     await page.reload();
     await expect(pending).toContainText('Nothing to handle');
     const composer = page.locator('.task-composer');
-    await expect(composer.getByRole('combobox').locator('option')).toHaveText(['All tasks', 'Planning']);
+    await expect(composer.getByRole('combobox').locator('option')).toHaveText(['Ask the project (Lead member)', 'All tasks', 'Planning']);
     await composer.getByRole('combobox').selectOption({ label: 'All tasks' });
     await composer.getByRole('textbox').fill('Confirm launch time');
     await composer.getByRole('button', { name: 'Send', exact: true }).click();

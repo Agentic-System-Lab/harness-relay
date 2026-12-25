@@ -1381,7 +1381,8 @@ export const zhTW = {
     confirmDeleteCard: (title: string) => `刪除卡片「${title}」？刪除後無法復原。`,
     byAgent: (name: string) => `@${name} 新增`,
     messages: '專案訊息',
-    messagesHelp: '傳給你的訊息會列在「待我處理」。指名傳給任務時，閒置的任務會開始處理；傳給全部任務時，各任務會在下一回合讀到。',
+    messagesHelp:
+      '傳給你的訊息會列在「待我處理」。選「詢問整個專案」可由首席成員唯讀整理回答而不喚醒已完成任務；指名傳給任務時，閒置的任務會開始處理；傳給全部任務時，各任務會在下一回合讀到。',
     noMessages: '還沒有訊息。成員需要其他任務配合時會傳訊息，你也可以從這裡傳。',
     messageSearch: {
       label: '搜尋訊息',
@@ -1410,6 +1411,24 @@ export const zhTW = {
     messageTo: '傳給',
     messagePlaceholder: '輸入專案訊息',
     send: '傳送',
+    askProject: {
+      option: '詢問整個專案（首席成員）',
+      panelTitle: '首席成員回答',
+      readOnlyBadge: '唯讀',
+      placeholder: '詢問這個專案的內容（首席成員唯讀回答）…',
+      ask: '詢問',
+      asking: '首席成員正在閱讀專案內容…',
+      clear: '清除',
+      hint: '唯讀模式：首席成員會檢視專案目標、規格、各任務摘要、看板與專案資料夾後直接回答，不會喚醒已完成的任務。',
+      idleBroadcastHint:
+        '目前沒有執行中的任務，傳給全部任務會留到各任務下一回合才讀到，不會主動回覆。想立即了解專案請選「詢問整個專案」，或指定特定任務。',
+      namedTaskHint: '任務閒置時會立即開始處理。',
+      namedTaskHintWithPurpose: (purpose: string) => `${purpose} · 任務閒置時會立即開始處理。`,
+      suggestedTitle: '建議交由特定任務跟進',
+      routeTo: (title: string) => `傳給「${title}」`,
+      routed: (title: string) => `已傳給「${title}」`,
+      taskGone: '這個任務已不在此專案中。',
+    },
     turnBack: '改回一般群組',
     newTask: '新任務',
     newTaskIn: (name: string) => `在專案「${name}」建立新任務`,
@@ -6664,7 +6683,7 @@ export const zhTW = {
       },
       {
         title: '專案',
-        body: '在「新對話」選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。方向還模糊時可先和首席成員在唯讀對話裡釐清需求、整理成完整規格，再審核規劃假設與疑問、追蹤已驗證卡片與預算。',
+        body: '從「新對話」或群組 ⋯ 建立專案。先在唯讀對話釐清需求與規格、審核規劃假設、追蹤已驗證卡片與預算，隨時也可在專案訊息唯讀詢問首席成員而不喚醒已完成任務。',
       },
       {
         title: '其他裝置直連',

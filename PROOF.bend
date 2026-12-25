@@ -8709,3 +8709,116 @@ def Laws.proxy_route_neither_target_never_eligible(ready):
       {==}
     case False{}:
       {==}
+
+# --- Ask the Project (read-only lead Q&A & task routing) --------------------
+
+def Laws.idle_project_composer_defaults_to_ask_lead():
+  {==}
+
+def Laws.active_project_composer_defaults_to_all_tasks(has_tasks):
+  match has_tasks:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.no_tasks_composer_defaults_to_all_tasks(any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.default_target_never_triggers_idle_broadcast_hint(any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.idle_broadcast_always_shows_warning_hint():
+  {==}
+
+def Laws.active_project_never_shows_idle_broadcast_hint(target):
+  match target:
+    case Proj.TargetAskLead{}:
+      {==}
+    case Proj.TargetAllTasks{}:
+      {==}
+    case Proj.TargetNamedTask{}:
+      {==}
+
+def Laws.ask_lead_never_shows_idle_broadcast_hint(any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.named_task_never_shows_idle_broadcast_hint(any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_lead_submit_never_wakes_task(recipient_exists):
+  match recipient_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.all_tasks_submit_never_wakes_task(recipient_exists):
+  match recipient_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.named_task_submit_requires_existing_target():
+  {==}
+
+def Laws.named_task_submit_existing_wakes_task():
+  {==}
+
+def Laws.ask_project_route_refuses_missing_task(is_discovery):
+  match is_discovery:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_project_route_refuses_discovery_task(exists):
+  match exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_project_route_allows_existing_execution_task():
+  {==}
+
+def Laws.ask_route_without_user_confirmation_never_wakes_task(exists, is_discovery):
+  {==}
+
+def Laws.ask_route_missing_task_never_wakes_task(user_confirmed, is_discovery):
+  match user_confirmed is_discovery:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.ask_route_discovery_never_wakes_task(user_confirmed, exists):
+  match user_confirmed exists:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.ask_route_confirmed_execution_task_wakes():
+  {==}
