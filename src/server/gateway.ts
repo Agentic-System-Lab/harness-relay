@@ -52,6 +52,8 @@ export interface GatewayContext {
   messageId: string;
   /** The conversation's working directory, where a tool may write what the chat shows (a screenshot). */
   cwd: string;
+  /** Additional per-turn protected paths (e.g., `projectDenials()`) that read-only workspace tools must skip. */
+  protectedPaths?: readonly string[];
   permission: Permission;
   /** The turn's language: what a call shows the user (approval and outbox cards) is written in it. */
   lang?: Lang;

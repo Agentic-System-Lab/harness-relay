@@ -17,6 +17,7 @@ import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
 import ./bend/avatars.bend as Avatars
 import ./bend/member_pause.bend as MemberPause
+import ./bend/cost_optimization.bend as CostOpt
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -6342,3 +6343,121 @@ law edit_publish_never_auto_allows:
 
 law edit_ordinary_execute_auto_allows:
   {CustomAcp.custom_acp_edit_execute_allowed(True{}, False{}) == True{} : Bool}
+
+# --- 19. Cost optimization (workspace_index & loopback LLM cost proxy) -------
+
+law workspace_index_off_never_granted:
+  for meets_min: Bool
+  for has_gw: Bool
+  {CostOpt.workspace_index_granted(False{}, meets_min, has_gw) == False{} : Bool}
+
+law workspace_index_below_threshold_never_granted:
+  for enabled: Bool
+  for has_gw: Bool
+  {CostOpt.workspace_index_granted(enabled, False{}, has_gw) == False{} : Bool}
+
+law workspace_index_without_gateway_never_granted:
+  for enabled: Bool
+  for meets_min: Bool
+  {CostOpt.workspace_index_granted(enabled, meets_min, False{}) == False{} : Bool}
+
+law workspace_index_symlink_never_indexed:
+  for sens: Bool
+  for skip: Bool
+  for size: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(True{}, sens, skip, size, prot) == False{} : Bool}
+
+law workspace_index_sensitive_never_indexed:
+  for sym: Bool
+  for skip: Bool
+  for size: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(sym, True{}, skip, size, prot) == False{} : Bool}
+
+law workspace_index_protected_never_indexed:
+  for sym: Bool
+  for sens: Bool
+  for skip: Bool
+  for size: Bool
+  {CostOpt.workspace_file_indexable(sym, sens, skip, size, True{}) == False{} : Bool}
+
+law workspace_sql_write_keyword_always_rejected:
+  for sel: Bool
+  for single: Bool
+  for within: Bool
+  {CostOpt.workspace_sql_allowed(sel, single, True{}, within) == False{} : Bool}
+
+law workspace_sql_multi_statement_always_rejected:
+  for sel: Bool
+  for wr: Bool
+  for within: Bool
+  {CostOpt.workspace_sql_allowed(sel, False{}, wr, within) == False{} : Bool}
+
+law compaction_never_modifies_errors:
+  for off: Bool
+  for patched: Bool
+  for min_c: Bool
+  {CostOpt.compaction_may_modify(off, True{}, patched, min_c) == False{} : Bool}
+
+law compaction_never_remodifies_patched_block:
+  for off: Bool
+  for err: Bool
+  for min_c: Bool
+  {CostOpt.compaction_may_modify(off, err, True{}, min_c) == False{} : Bool}
+
+law compaction_off_never_modifies:
+  for err: Bool
+  for patched: Bool
+  for min_c: Bool
+  {CostOpt.compaction_may_modify(True{}, err, patched, min_c) == False{} : Bool}
+
+law proxy_never_admits_non_loopback_host:
+  for has_origin: Bool
+  for known: Bool
+  {CostOpt.proxy_request_admitted(False{}, has_origin, known) == False{} : Bool}
+
+law proxy_never_admits_browser_origin:
+  for loopback: Bool
+  for known: Bool
+  {CostOpt.proxy_request_admitted(loopback, True{}, known) == False{} : Bool}
+
+law proxy_never_admits_unknown_route:
+  for loopback: Bool
+  for has_origin: Bool
+  {CostOpt.proxy_request_admitted(loopback, has_origin, False{}) == False{} : Bool}
+
+law proxy_route_never_eligible_when_not_ready:
+  for custom: Bool
+  for claude: Bool
+  {CostOpt.proxy_route_eligible(False{}, custom, claude) == False{} : Bool}
+
+law workspace_index_skip_dir_never_indexed:
+  for sym: Bool
+  for sens: Bool
+  for size: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(sym, sens, True{}, size, prot) == False{} : Bool}
+
+law workspace_index_oversized_never_indexed:
+  for sym: Bool
+  for sens: Bool
+  for skip: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(sym, sens, skip, False{}, prot) == False{} : Bool}
+
+law workspace_sql_non_select_always_rejected:
+  for single: Bool
+  for wr: Bool
+  for within: Bool
+  {CostOpt.workspace_sql_allowed(False{}, single, wr, within) == False{} : Bool}
+
+law workspace_sql_overlong_always_rejected:
+  for sel: Bool
+  for single: Bool
+  for wr: Bool
+  {CostOpt.workspace_sql_allowed(sel, single, wr, False{}) == False{} : Bool}
+
+law proxy_route_neither_target_never_eligible:
+  for ready: Bool
+  {CostOpt.proxy_route_eligible(ready, False{}, False{}) == False{} : Bool}

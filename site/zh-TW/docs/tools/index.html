@@ -358,6 +358,7 @@
                       <li><a href="#memory">記憶</a></li>
                       <li><a href="#background-jobs">背景工作</a></li>
                       <li><a href="#interactive-replies">互動式回覆</a></li>
+                      <li><a href="#token-cost-optimization">省 Token 優化</a></li>
                       <li><a href="#hooks">Hooks</a></li>
                       <li><a href="#default-team-checks">團隊檢查預設</a></li>
                     </ol>
@@ -695,7 +696,7 @@
             <h2 id="library-title">工具庫</h2>
             <p>按上方的<b>前往成員設定</b>，選擇成員即可調整<a href="#own-setup">它自行載入的工具</a>。</p>
             <p>
-              <b>設定 → 工具 → 工具庫</b>有七列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆（兩者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
+              <b>設定 → 工具 → 工具庫</b>有八列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆，<a href="#token-cost-optimization"><b>省 Token 優化</b></a>則會自動削減重複輸入 token（三者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
             </p>
             <p><a href="../../../assets/media/docs/tools-library-desktop-zh-TW.webp">工具庫桌面版畫面</a> · <a href="../../../assets/media/docs/tools-library-phone-zh-TW.webp">工具庫手機版畫面</a></p>
           </section>
@@ -765,6 +766,21 @@
               </li>
               <li>
                 <b>安全與紀錄</b>：互動式回覆絕不會取代密鑰卡、核准卡或待送出匣，也不會向你要密碼。搜尋與複製對話時會包含卡片文字，分支對話時也能重新回答複製過來的決策卡。
+              </li>
+            </ul>
+          </section>
+
+          <section id="token-cost-optimization" aria-labelledby="token-cost-optimization-title">
+            <h2 id="token-cost-optimization-title">省 Token 優化</h2>
+            <p>
+              <b>設定 → 工具 → 工具庫 → 省 Token 優化</b>預設開啟，調整並按<b>儲存</b>後即從下一回合生效（無須重啟伺服器）。內建兩項不需額外模型呼叫、且不破壞 Prompt Cache 的確定性優化：
+            </p>
+            <ul>
+              <li>
+                <b>本機工具輸出壓縮代理</b>（預設<b>中度</b>）：將自訂模型端點與預設 Claude Code 回合導經僅監聽 <code>127.0.0.1</code> 的本機代理。每段新工具輸出只在首次出現時壓縮一次並依內容雜湊鎖定——將重複或編輯後行號偏移的重讀檔案折疊為跨工具指標、精簡冗長的通過測試紀錄（保留失敗與總結）、將重複的 <code>grep</code> 路徑分組，並在<b>重度</b>模式下摘要大型同構 JSON 陣列。錯誤輸出絕不修改。
+              </li>
+              <li>
+                <b>唯讀 <code>workspace_index</code> SQLite 工具</b>（預設<b>開啟</b>、最少 100 檔門檻、單檔上限 2048 KB、最多 10,000 檔）：於記憶體增量建立工作區的 <code>files</code>、<code>symbols</code>（TS/JS、Python、Go、Rust）與 <code>headings</code>（Markdown／JSON／中繼資料）索引，讓大型專案可一次完成跨檔結構查詢與統計，而在小資料夾自動不掛載以避免白付 MCP schema 成本。強制唯讀 <code>SELECT</code> 查詢並跳過符號連結、<code>.env</code>／金鑰檔與受保護路徑。
               </li>
             </ul>
           </section>

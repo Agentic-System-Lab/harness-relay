@@ -28,6 +28,9 @@ import {
   memberOverviewState,
   memberStaysInOverview,
 } from '../src/shared/memberPause';
+import { workspaceFileIndexable, workspaceIndexGranted, workspaceSqlAllowed } from '../src/server/workspaceIndex';
+import { compactionMayModify } from '../src/server/toolOutputCompact';
+import { proxyRequestAdmitted, proxyRouteEligible } from '../src/server/llmCostProxy';
 import { assistantReadiness } from '../src/web/clis';
 import { readyProviders } from '../src/web/templates';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
@@ -8910,6 +8913,78 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks cost optimization (workspace_index & LLM cost proxy) against bend/cost_optimization.bend', async () => {
+    const co = await load('cost_optimization');
+
+    for (const enabled of [false, true]) {
+      for (const fileCountMeetsMin of [false, true]) {
+        for (const hasGateway of [false, true]) {
+          expect(workspaceIndexGranted({ enabled, fileCountMeetsMin, hasGateway })).toBe(
+            co.workspace_index_granted!(enabled, fileCountMeetsMin, hasGateway),
+          );
+        }
+      }
+    }
+
+    for (const isSymlink of [false, true]) {
+      for (const isSensitive of [false, true]) {
+        for (const inSkipDir of [false, true]) {
+          for (const withinSize of [false, true]) {
+            for (const protectedPath of [false, true]) {
+              expect(workspaceFileIndexable({ isSymlink, isSensitive, inSkipDir, withinSize, protectedPath })).toBe(
+                co.workspace_file_indexable!(isSymlink, isSensitive, inSkipDir, withinSize, protectedPath),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    for (const startsSelectOrWith of [false, true]) {
+      for (const singleStatement of [false, true]) {
+        for (const hasWriteKeyword of [false, true]) {
+          for (const withinLength of [false, true]) {
+            expect(workspaceSqlAllowed({ startsSelectOrWith, singleStatement, hasWriteKeyword, withinLength })).toBe(
+              co.workspace_sql_allowed!(startsSelectOrWith, singleStatement, hasWriteKeyword, withinLength),
+            );
+          }
+        }
+      }
+    }
+
+    for (const levelOff of [false, true]) {
+      for (const isError of [false, true]) {
+        for (const alreadyPatched of [false, true]) {
+          for (const meetsMinChars of [false, true]) {
+            expect(compactionMayModify({ levelOff, isError, alreadyPatched, meetsMinChars })).toBe(
+              co.compaction_may_modify!(levelOff, isError, alreadyPatched, meetsMinChars),
+            );
+          }
+        }
+      }
+    }
+
+    for (const loopbackHost of [false, true]) {
+      for (const hasOrigin of [false, true]) {
+        for (const knownRoute of [false, true]) {
+          expect(proxyRequestAdmitted({ loopbackHost, hasOrigin, knownRoute })).toBe(
+            co.proxy_request_admitted!(loopbackHost, hasOrigin, knownRoute),
+          );
+        }
+      }
+    }
+
+    for (const proxyReady of [false, true]) {
+      for (const isCustomEndpoint of [false, true]) {
+        for (const isClaudeFirstParty of [false, true]) {
+          expect(proxyRouteEligible({ proxyReady, isCustomEndpoint, isClaudeFirstParty })).toBe(
+            co.proxy_route_eligible!(proxyReady, isCustomEndpoint, isClaudeFirstParty),
+          );
+        }
+      }
     }
   });
 });

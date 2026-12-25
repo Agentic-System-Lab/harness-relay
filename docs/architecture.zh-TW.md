@@ -166,6 +166,10 @@ flowchart LR
 
 **精簡簡報索引與按需查閱完整手冊（`relay_guide`）。** 為了大幅降低每回合的簡報字元數，同時維持 prompt cache 前綴穩定，`src/server/prompt.ts` 的 `handoffSection()` 與 `previewSection()` 改為輸出固定的精簡索引（比完整說明少逾 5,500 字元），保留安全規則（絕不把密鑰放進對話、檔案或指令；絕不在主機直接啟動應用程式伺服器）、最小可用語法（`<secret>`、`<command>`、`<command-run>`、`<interactive>`、`<steps>`、`[Preview app](path)`），以及指向唯讀 gateway 工具 `relay_guide(topic: "handoffs" | "preview")` 的提示（`src/server/gateway.ts` 的 `guideTool()`，隨內建 gateway 工具一同註冊）。精簡索引在同一對話中保持不變，也不依權限等級移除，因此唯讀回合或沒有 gateway 的 CLI 依然能正確輸出交接卡片與預覽連結，而擁有 gateway 的 agent 則可在需要複雜語法時隨時呼叫 `relay_guide` 取得完整說明（`handoffGuide()`、`previewGuide()`）。
 
+**省 Token 優化（本機工具輸出壓縮代理與 `workspace_index`）。** 於**設定 → 工具 → 工具庫 → 省 Token 優化**（`#/settings/tools/cost`）預設開啟，設定存在 `app_settings`，並可由啟動環境變數 `RELAY_COST_PROXY`、`RELAY_WORKSPACE_INDEX` 與 `RELAY_WORKSPACE_INDEX_MIN_FILES` 覆寫：
+- **本機 Loopback LLM 工具輸出壓縮代理**（`src/server/llmCostProxy.ts`、`src/server/toolOutputCompact.ts`）：嚴格只監聽 `127.0.0.1`（拒絕非 loopback 的 `Host`、帶瀏覽器 `Origin` 標頭與未知路由，其連接埠亦加入聊天瀏覽器的封鎖名單），為每個路由鎖定上游網址，並透過每 session 獨立的 `BlockPatchStore` 改寫自訂端點與預設第一方 Claude Code 回合的工具輸出區塊（支援 Anthropic Messages、OpenAI Chat Completions 與 OpenAI Responses）。每段新工具輸出只在首次出現時壓縮一次（清理 ANSI／空白、跨工具重複片段指標〔含編輯導致行號偏移的檔案重讀〕、精簡通過的測試紀錄、grep 依檔名分組，以及 `heavy` 模式的大型同構 JSON 陣列摘要）並依內容雜湊鎖定，確保既有 Prompt Cache 前綴絕不失效；錯誤輸出絕不修改。路由會在 session 切換、刪除對話與關閉伺服器時自動清理。
+- **唯讀 SQLite 工作區中繼資料索引（`workspace_index`）**（`src/server/workspaceIndex.ts`）：以 Node 內建 `node:sqlite` 在記憶體中增量維護工作區的 `files`、`symbols`（TS/JS、Python、Go、Rust）與 `headings`（Markdown／JSON／中繼資料），作為唯讀 gateway 工具提供（`group: 'workspace'`、`tier: 'read'`）。僅在開啟且工作區達 `workspaceIndexMinFiles`（預設 `100` 檔，以提前中止掃描檢查）時掛載，避免小型資料夾白付 MCP schema 成本。查詢強制限制為單句唯讀 `SELECT`/`WITH`（`PRAGMA query_only = ON`），並跳過符號連結、敏感檔（`.env*`、金鑰、資料庫）、略過／隱藏目錄與 `agentProtectedReads()`。所有安全不變量皆於 `bend/cost_optimization.bend`、`LAWS.bend` 與 `PROOF.bend` 完成形式化證明。
+
 ## 發言排程（模式）
 
 使用者送出訊息（或按下「**繼續**」，等於送出空訊息）時，協調器開始一次執行：

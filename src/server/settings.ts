@@ -10,6 +10,9 @@ import {
   type AccountRunSettings,
   type AgentLimits,
   type CheckList,
+  type CostOptimizationSettingsView,
+  type CostOptimizationUpdate,
+  type CostProxyLevel,
   DECISION_BACKENDS,
   type DecisionModelSettings,
   type DecisionModelView,
@@ -1485,6 +1488,79 @@ export class SettingsStore {
   /** Keeps the interactive replies switch, over the environment's from now on. */
   setGenerativeUi(on: boolean): void {
     this.saveAppSetting('generative_ui', on ? 'on' : 'off');
+  }
+
+  /**
+   * Settings → Tools → Tool library → Token cost optimization:
+   * loopback tool-output compaction proxy (`costProxy`, default `'medium'`) and read-only SQLite
+   * `workspace_index` gateway tool (`workspaceIndex`, default `true`, min files default `100`).
+   * Saved choices in `app_settings` win over startup environment variables (`CONFIG`), which win over defaults.
+   */
+  costOptimization(
+    defaults: {
+      costProxy: CostProxyLevel;
+      workspaceIndex: boolean;
+      workspaceIndexMinFiles: number;
+      workspaceIndexMaxFileKb: number;
+      workspaceIndexMaxFiles: number;
+    } = {
+      costProxy: CONFIG.costProxy,
+      workspaceIndex: CONFIG.workspaceIndex,
+      workspaceIndexMinFiles: CONFIG.workspaceIndexMinFiles,
+      workspaceIndexMaxFileKb: CONFIG.workspaceIndexMaxFileKb,
+      workspaceIndexMaxFiles: CONFIG.workspaceIndexMaxFiles,
+    },
+  ): CostOptimizationSettingsView {
+    const savedProxy = this.appSetting('cost_proxy');
+    let costProxy: CostProxyLevel;
+    let costProxySource: 'saved' | 'env' | 'default';
+    if (savedProxy === 'off' || savedProxy === 'light' || savedProxy === 'medium' || savedProxy === 'heavy') {
+      costProxy = savedProxy;
+      costProxySource = 'saved';
+    } else {
+      costProxy = defaults.costProxy;
+      costProxySource = defaults.costProxy === 'medium' ? 'default' : 'env';
+    }
+
+    const savedIndex = this.appSetting('workspace_index');
+    let workspaceIndex: boolean;
+    let workspaceIndexSource: 'saved' | 'env' | 'default';
+    if (savedIndex === 'on' || savedIndex === 'off') {
+      workspaceIndex = savedIndex === 'on';
+      workspaceIndexSource = 'saved';
+    } else {
+      workspaceIndex = defaults.workspaceIndex;
+      workspaceIndexSource = defaults.workspaceIndex ? 'default' : 'env';
+    }
+
+    const savedInt = (key: string, min: number, max: number, fallback: number): number => {
+      const raw = this.appSetting(key);
+      const n = raw !== undefined ? Number(raw) : NaN;
+      return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
+    };
+
+    const workspaceIndexMinFiles = savedInt('workspace_index_min_files', 0, 100_000, defaults.workspaceIndexMinFiles);
+    const workspaceIndexMaxFileKb = savedInt('workspace_index_max_file_kb', 64, 20_480, defaults.workspaceIndexMaxFileKb);
+    const workspaceIndexMaxFiles = savedInt('workspace_index_max_files', 100, 200_000, defaults.workspaceIndexMaxFiles);
+
+    return {
+      costProxy,
+      costProxySource,
+      workspaceIndex,
+      workspaceIndexSource,
+      workspaceIndexMinFiles,
+      workspaceIndexMaxFileKb,
+      workspaceIndexMaxFiles,
+    };
+  }
+
+  /** Saves Token cost optimization preferences in `app_settings`, taking effect from the next turn. */
+  setCostOptimization(u: CostOptimizationUpdate): void {
+    if (u.costProxy !== undefined) this.saveAppSetting('cost_proxy', u.costProxy);
+    if (u.workspaceIndex !== undefined) this.saveAppSetting('workspace_index', u.workspaceIndex ? 'on' : 'off');
+    if (u.workspaceIndexMinFiles !== undefined) this.saveAppSetting('workspace_index_min_files', String(u.workspaceIndexMinFiles));
+    if (u.workspaceIndexMaxFileKb !== undefined) this.saveAppSetting('workspace_index_max_file_kb', String(u.workspaceIndexMaxFileKb));
+    if (u.workspaceIndexMaxFiles !== undefined) this.saveAppSetting('workspace_index_max_files', String(u.workspaceIndexMaxFiles));
   }
 
   /** Saved runtime limit overrides from `app_settings` (`limits`), keeping only valid in-range integers. */

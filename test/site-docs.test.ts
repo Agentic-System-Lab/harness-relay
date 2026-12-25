@@ -514,6 +514,7 @@ describe('the docs', () => {
       'memory',
       'background-jobs',
       'interactive-replies',
+      'token-cost-optimization',
       'hooks',
       'default-team-checks',
       'own-setup',

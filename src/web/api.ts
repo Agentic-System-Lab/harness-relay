@@ -36,6 +36,8 @@ import type {
   DecisionPresetId,
   DecisionSetupStatus,
   LabSettings,
+  CostOptimizationSettingsView,
+  CostOptimizationUpdate,
   GenerativeUiSettingsView,
   JobsSettingsView,
   UiAnswerValue,
@@ -1280,6 +1282,9 @@ export const api = {
   // Settings → Tools → Tool library → Interactive replies (Generative UI)
   generativeUiSettings: () => request<GenerativeUiSettingsView>('GET', '/api/generative-ui/settings'),
   updateGenerativeUiSettings: (on: boolean) => request<GenerativeUiSettingsView>('PUT', '/api/generative-ui/settings', { on }),
+  costOptimizationSettings: () => request<CostOptimizationSettingsView>('GET', '/api/cost-optimization/settings'),
+  updateCostOptimizationSettings: (u: CostOptimizationUpdate) =>
+    request<CostOptimizationSettingsView>('PUT', '/api/cost-optimization/settings', u),
   answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>) =>
     request<{ ok: true; queued: boolean; summary: string }>('POST', `/api/conversations/${convId}/messages/${messageId}/ui-answer`, {
       partId,

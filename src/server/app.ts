@@ -127,6 +127,9 @@ import {
   CWD_MISSING,
   type Permission,
   type PermissionLevel,
+  type CostOptimizationSettingsView,
+  type CostOptimizationUpdate,
+  type CostProxyLevel,
   type GenerativeUiSettingsView,
   type JobsSettingsView,
   UI_LIMITS,
@@ -1081,6 +1084,48 @@ export function createApp({
     if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
     settings.setGenerativeUi(b.on);
     return c.json(generativeUiView());
+  });
+
+  // --- Token cost optimization: Settings → Tools → Tool library ---------------------------------------
+  const costOptView = (): CostOptimizationSettingsView => settings.costOptimization();
+  app.get('/api/cost-optimization/settings', (c) => c.json(costOptView()));
+  app.put('/api/cost-optimization/settings', async (c) => {
+    const b = await body<{
+      costProxy?: unknown;
+      workspaceIndex?: unknown;
+      workspaceIndexMinFiles?: unknown;
+      workspaceIndexMaxFileKb?: unknown;
+      workspaceIndexMaxFiles?: unknown;
+    }>(c);
+    const update: CostOptimizationUpdate = {};
+    if (b.costProxy !== undefined) {
+      if (b.costProxy !== 'off' && b.costProxy !== 'light' && b.costProxy !== 'medium' && b.costProxy !== 'heavy') {
+        throw new HttpError(400, t().invalidField('costProxy'));
+      }
+      update.costProxy = b.costProxy as CostProxyLevel;
+    }
+    if (b.workspaceIndex !== undefined) {
+      if (typeof b.workspaceIndex !== 'boolean') throw new HttpError(400, t().invalidField('workspaceIndex'));
+      update.workspaceIndex = b.workspaceIndex;
+    }
+    const wholeIn = (val: unknown, field: string, min: number, max: number): number => {
+      if (typeof val !== 'number' || !Number.isSafeInteger(val) || val < min || val > max) {
+        throw new HttpError(400, t().invalidField(field));
+      }
+      return val;
+    };
+    if (b.workspaceIndexMinFiles !== undefined) {
+      update.workspaceIndexMinFiles = wholeIn(b.workspaceIndexMinFiles, 'workspaceIndexMinFiles', 0, 100_000);
+    }
+    if (b.workspaceIndexMaxFileKb !== undefined) {
+      update.workspaceIndexMaxFileKb = wholeIn(b.workspaceIndexMaxFileKb, 'workspaceIndexMaxFileKb', 64, 20_480);
+    }
+    if (b.workspaceIndexMaxFiles !== undefined) {
+      update.workspaceIndexMaxFiles = wholeIn(b.workspaceIndexMaxFiles, 'workspaceIndexMaxFiles', 100, 200_000);
+    }
+    if (!Object.keys(update).length) throw new HttpError(400, t().invalidField('costProxy'));
+    settings.setCostOptimization(update);
+    return c.json(costOptView());
   });
 
   app.post('/api/backends/endpoint-models', async (c) => {

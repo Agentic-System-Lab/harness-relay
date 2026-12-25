@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
@@ -13,6 +13,10 @@ import {
   shouldAwaitPlanConfirmation,
 } from '../shared/recommendedTools';
 import type { AppPreviews } from './appPreviews';
+import { claudeProviderSwitch } from './agentEnv';
+import { claudeEndpointUrl, claudeUserSettings } from './agents/claude';
+import { proxyRouteEligible, type LlmCostProxy, type ProxyRouteHandle } from './llmCostProxy';
+import { workspaceHasMinFiles, workspaceIndexGranted } from './workspaceIndex';
 import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
   Suggestion,
@@ -2070,6 +2074,12 @@ export class Orchestrator {
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
   gateway?: ToolGateway;
   outbox?: Outbox;
+  /** Optional Phase 2 loopback LLM compaction proxy (controlled live by `SettingsStore.costOptimization()`). */
+  costProxy?: LlmCostProxy;
+  private readonly costProxyRoutes = new Map<
+    string,
+    { handle: ProxyRouteHandle; sessionId?: string; level: 'light' | 'medium' | 'heavy' }
+  >();
   /** Told when a conversation is deleted (its browser closes, and its profile goes). */
   onDelete?: (convId: string) => void;
   /** New suggestions to explore (waiting, or explored without asking): the push notifications. */
@@ -2399,6 +2409,12 @@ export class Orchestrator {
       this.stops.delete(convId);
       this.stopRequests.delete(convId);
       for (const key of this.secretsAnswered) if (key.startsWith(`${convId}\n`)) this.secretsAnswered.delete(key);
+      for (const [key, entry] of this.costProxyRoutes) {
+        if (key.startsWith(`${convId}\0`)) {
+          entry.handle.close();
+          this.costProxyRoutes.delete(key);
+        }
+      }
       this.onDelete?.(convId);
     } finally {
       this.deleting.delete(convId);
@@ -9228,6 +9244,8 @@ export class Orchestrator {
     this.suggestions.stopAll();
     this.stopInteractive();
     for (const r of this.commandRuns.values()) r.abort.abort();
+    for (const entry of this.costProxyRoutes.values()) entry.handle.close();
+    this.costProxyRoutes.clear();
     // Background jobs never outlive the server: their cards say so, and nobody is woken. A job's wake that waits in a
     // held conversation's queue keeps its timer (`queue_retry`): looked at again once the server is back.
     this.jobs.stopAll(() => t().jobs.serverStopped);
@@ -15018,6 +15036,15 @@ export class Orchestrator {
       const jobsOn = permission !== 'read-only' && this.jobsOn(conv, agent);
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
       const hasPreview = Boolean(this.previews && (this.previews.hasSession(conv.id) || conversationHasPreviewCandidate(conv)));
+      const costOpt = this.settings.costOptimization();
+      const indexProtected = denied.length ? [...agentProtectedReads(), ...denied] : agentProtectedReads();
+      const hasWorkspaceIndex = workspaceIndexGranted({
+        enabled: costOpt.workspaceIndex,
+        fileCountMeetsMin: costOpt.workspaceIndex
+          ? workspaceHasMinFiles(cwd, costOpt.workspaceIndexMinFiles, indexProtected, costOpt.workspaceIndexMaxFileKb * 1024)
+          : false,
+        hasGateway: Boolean(this.gateway),
+      });
       const meetingDelta =
         hasMeeting && repair === undefined
           ? this.meetings?.forPrompt(conv.id, currentLang(), run.meetingPromptedBy?.get(agent.id))
@@ -15027,6 +15054,7 @@ export class Orchestrator {
         ...(jobsOn ? (['jobs'] as const) : []),
         ...(hasMeeting ? (['meeting'] as const) : []),
         ...(hasPreview ? (['preview'] as const) : []),
+        ...(hasWorkspaceIndex ? (['workspace'] as const) : []),
       ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
@@ -15037,6 +15065,7 @@ export class Orchestrator {
                 agentName: agent.name,
                 messageId: msg.id,
                 cwd,
+                ...(denied.length ? { protectedPaths: denied } : {}),
                 permission,
                 lang: currentLang(),
                 unattended: unattendedRun,
@@ -15106,7 +15135,76 @@ export class Orchestrator {
         if (compactedEvent) this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', compactedEvent);
         const heartbeat = activeHeartbeat;
         const effort = await this.effortFor(agent.provider, model, effortChoice, account);
-        const attemptEnv = this.settings.env(agent.provider, account);
+        const attemptEnv = { ...this.settings.env(agent.provider, account) };
+        let attemptBackends = this.settings.backendsFor(agent.provider);
+        const proxyReady = Boolean(costOpt.costProxy !== 'off' && this.costProxy && this.costProxy.listeningPort() !== undefined);
+        if (proxyReady && this.costProxy && costOpt.costProxy !== 'off') {
+          const proxy = this.costProxy;
+          const level = costOpt.costProxy;
+          const routeFor = (upstream: string): ProxyRouteHandle => {
+            const key = `${conv.id}\0${agent.id}\0${upstream}`;
+            const existing = this.costProxyRoutes.get(key);
+            if (existing && existing.level === level) {
+              // Adopt a Turn 1 (`sessionId === undefined`) route once Turn 2 assigns the session ID,
+              // keeping the same BlockPatchStore and prompt-cache prefix intact across Turn 1 -> Turn 2.
+              if (existing.sessionId === undefined && state.sessionId !== undefined) {
+                existing.sessionId = state.sessionId;
+              }
+              if (existing.sessionId === state.sessionId) return existing.handle;
+            }
+            if (existing) {
+              existing.handle.close();
+              this.costProxyRoutes.delete(key);
+            }
+            const handle = proxy.createRoute(upstream, { level });
+            this.costProxyRoutes.set(key, { handle, sessionId: state.sessionId, level });
+            return handle;
+          };
+          const activeEndpoint = endpointModel(attemptBackends, model);
+          if (proxyRouteEligible({ proxyReady, isCustomEndpoint: Boolean(activeEndpoint), isClaudeFirstParty: false })) {
+            const targetId = activeEndpoint!.endpoint.id;
+            attemptBackends = {
+              ...attemptBackends,
+              endpoints: attemptBackends.endpoints.map((ep) => {
+                if (ep.id !== targetId) return ep;
+                const upstream = agent.provider === 'claude' ? claudeEndpointUrl(ep.baseUrl) : ep.baseUrl;
+                return { ...ep, baseUrl: routeFor(upstream).baseUrl };
+              }),
+            };
+          }
+          let claudeSettingsEnv: Record<string, string> = {};
+          if (agent.provider === 'claude' && !activeEndpoint) {
+            try {
+              const raw = JSON.parse(readFileSync(claudeUserSettings(attemptEnv), 'utf8')) as { env?: unknown };
+              if (raw?.env && typeof raw.env === 'object' && !Array.isArray(raw.env)) {
+                for (const [k, v] of Object.entries(raw.env as Record<string, unknown>)) {
+                  if (typeof v === 'string') claudeSettingsEnv[k] = v;
+                }
+              }
+            } catch {
+              claudeSettingsEnv = {};
+            }
+          }
+          const combinedClaudeEnv: Record<string, string | undefined> = { ...claudeSettingsEnv, ...attemptEnv };
+          const existingBase = combinedClaudeEnv.ANTHROPIC_BASE_URL?.trim();
+          const existingApiUrl = combinedClaudeEnv.ANTHROPIC_API_URL?.trim();
+          const isTruthySwitch = (v: string | undefined): boolean => {
+            const s = v?.trim().toLowerCase();
+            return Boolean(s && s !== '0' && s !== 'false' && s !== 'no' && s !== 'off');
+          };
+          const claudeCloudSwitch = Object.entries(combinedClaudeEnv).some(
+            ([k, v]) => claudeProviderSwitch(process.platform === 'win32' ? k.toUpperCase() : k) && isTruthySwitch(v),
+          );
+          const isClaudeFirstParty =
+            agent.provider === 'claude' &&
+            !activeEndpoint &&
+            !claudeCloudSwitch &&
+            !existingApiUrl &&
+            (!existingBase || existingBase.replace(/\/+$/, '') === 'https://api.anthropic.com');
+          if (proxyRouteEligible({ proxyReady, isCustomEndpoint: false, isClaudeFirstParty })) {
+            attemptEnv.ANTHROPIC_BASE_URL = routeFor('https://api.anthropic.com').baseUrl;
+          }
+        }
         activeMediaContext = { cwd, addDirs, env: attemptEnv };
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
@@ -15115,7 +15213,7 @@ export class Orchestrator {
             agentRunner.run({
               bin: this.settings.bin(agent.provider),
               env: attemptEnv,
-              backends: this.settings.backendsFor(agent.provider),
+              backends: attemptBackends,
               nativeOff,
               nativeItems,
               nativeOn,
@@ -15131,6 +15229,7 @@ export class Orchestrator {
                   ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
                   ...(hasMeeting ? { meeting: true } : {}),
                   ...(relay && hasPreview ? { preview: true } : {}),
+                  ...(relay && hasWorkspaceIndex ? { workspaceIndex: true } : {}),
                   longTerm: this.memory.forBriefing(conv),
                   generativeUi: this.settings.generativeUiOn(),
                 },
