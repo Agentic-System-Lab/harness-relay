@@ -133,6 +133,8 @@ describe('needsOf', () => {
     expect(runs('e2e/support/server-bundle.ts')).toEqual(['windows', 'e2e']);
     // The live tests never run on CI; the typecheck takes them in.
     expect(runs('e2e/live/ollama.spec.ts', 'playwright.live.config.ts')).toEqual(['windows']);
+    // The security & performance regression runner: tested on Windows too; desktop and e2e never import it.
+    expect(runs('scripts/regression-tests.ts')).toEqual(['windows']);
     // A CLI's new version is checked by hand; its tests run on Windows too.
     expect(runs('scripts/cli-check.ts', 'scripts/cli-check/model.ts')).toEqual(['windows']);
   });
