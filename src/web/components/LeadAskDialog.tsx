@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type Keyb
 import { WORKSPACE_ASK_LIMITS, type ConversationGroup, type ConversationSummary, type WorkspaceAskRoute } from '../../shared/types';
 import { useT } from '../i18n';
 import { revealItem, scrollToSection } from '../route';
-import { prefersReducedMotion } from '../scroll';
+import { prefersReducedMotion, scrollInContainer } from '../scroll';
 import { insertTranscript } from '../voice';
 import { resolveWorkspaceRoute, type WorkspaceAskEntry } from '../workspaceAsk';
 import { DialogShell } from './DialogShell';
@@ -110,7 +110,7 @@ export function LeadAskDialog({
       return;
     }
     const last = el.querySelector<HTMLElement>('.lead-ask-entry:last-child');
-    if (last) last.scrollIntoView({ block: 'start', behavior });
+    if (last) scrollInContainer(last, { block: 'start', behavior, container: el });
     else el.scrollTo({ top: el.scrollHeight, behavior });
   }, [entries.length, asking]);
 
