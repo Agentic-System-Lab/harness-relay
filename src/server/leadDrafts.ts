@@ -25,7 +25,10 @@ import {
   type ScheduleUpdate,
   type TemplateDraftRequest,
   type TemplateRevision,
+  type WorkspaceAskHistoryEntry,
+  type WorkspaceAskReply,
 } from '../shared/types';
+import { workspaceAskRunPolicy } from '../shared/workspaceAsk';
 import { AgentRunError, runnerFor } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { CHECKS_BRIEFING, CHECKS_SCHEMA, buildChecksPrompt, decideChecks, type ChecksPlace, type ChecksVariant } from './checksDraft';
@@ -64,6 +67,14 @@ import {
   projectAskContext,
   type ProjectAskBoard,
 } from './projectAsk';
+import {
+  WORKSPACE_ASK_BRIEFING,
+  WORKSPACE_ASK_SCHEMA,
+  buildWorkspaceAskPrompt,
+  decideWorkspaceAsk,
+  workspaceAskContext,
+  type WorkspaceAskSnapshotInput,
+} from './workspaceAsk';
 import {
   PROJECT_BRIEF_BRIEFING,
   PROJECT_BRIEF_SCHEMA,
@@ -120,6 +131,10 @@ interface DraftRun {
   dataOnly?: boolean;
   /** Omit `stateKey` so per-question runs use a temporary unkeyed state dir cleaned on disposal (no disk leak). */
   ephemeralState?: boolean;
+  /** Explicit permission override (defaults to `'read-only'`). */
+  permission?: Permission;
+  /** Whether the draft starts with a fresh agent state (defaults to `true`). */
+  freshState?: boolean;
   signal?: AbortSignal;
 }
 
@@ -394,6 +409,40 @@ export class LeadDrafts {
     return this.decide(() => ({ ...decideProjectAsk(answer.raw, snapshot.threads, question, knownSecretValues), meta: answer.meta }));
   }
 
+  /**
+   * Global read-only Q&A against the user's Harness Relay workspace via the lead member
+   * (`POST /api/workspace/ask`): data-only with zero host files attached; never mutates state or wakes tasks.
+   */
+  async workspaceAsk(
+    input: WorkspaceAskSnapshotInput,
+    history: readonly WorkspaceAskHistoryEntry[] = [],
+    signal?: AbortSignal,
+  ): Promise<WorkspaceAskReply> {
+    const known = input.knownSecretValues ?? [];
+    const ctx = workspaceAskContext(input);
+    const policy = workspaceAskRunPolicy({
+      isWorkspaceAsk: true,
+      hasCwds: false,
+      hasProject: false,
+      isSubModelCli: isSubModelCli(this.settings.lead.provider),
+    });
+    const answer = await this.run({
+      key: 'workspace-ask',
+      dataOnly: policy.dataOnly,
+      permission: policy.permission,
+      freshState: policy.freshState,
+      ...(policy.attachesHostFiles ? {} : { cwds: undefined, projectGroup: undefined }),
+      prompt: buildWorkspaceAskPrompt(ctx, input.question, history, known),
+      systemPrompt: WORKSPACE_ASK_BRIEFING,
+      outputSchema: WORKSPACE_ASK_SCHEMA,
+      signal,
+    });
+    return this.decide(() => ({
+      ...decideWorkspaceAsk(answer.raw, { conversations: input.conversations, groups: input.groups }, input.question, known),
+      meta: answer.meta,
+    }));
+  }
+
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */
   private decide<T>(make: () => T): T {
     try {
@@ -497,8 +546,8 @@ export class LeadDrafts {
         ...(d.cwds && d.cwds.length > 1 ? { addDirs: d.cwds.slice(1) } : {}),
         ...(d.ephemeralState ? {} : { stateKey: stateKeys.draft(d.key) }),
         // Nothing of an earlier draft is read again: each one starts from the editor as it is.
-        freshState: true,
-        permission: 'read-only',
+        freshState: d.freshState ?? true,
+        permission: d.permission ?? 'read-only',
         timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
         model,
         effort,

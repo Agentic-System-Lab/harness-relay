@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
+import { redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
@@ -3781,6 +3782,246 @@ export class Store {
       if (kept.length) out[id] = kept;
       if (hitBudget) break;
     }
+    return out;
+  }
+
+  /**
+   * Cache-friendly recent message excerpts for global Ask-the-Lead snapshots: reads already-cached
+   * conversations directly and queries only the newest user/agent text parts from SQLite for cold
+   * conversations, so scanning highlights never hydrates full `Conversation` objects or evicts hot
+   * chats from `this.cache`.
+   */
+  workspaceExcerpts(threadIds: readonly string[]): Record<string, ThreadExcerptMessage[]> {
+    const out: Record<string, ThreadExcerptMessage[]> = {};
+    let total = 0;
+    const recentMsgStmt = this.stmt(
+      `SELECT id, author_kind
+       FROM messages
+       WHERE conversation_id = ?
+         AND (
+           (author_kind = 'user' AND task_wake IS NULL AND auto_fix IS NULL AND NOT (COALESCE(event, 0) = 1 AND COALESCE(event_source, '') = 'job'))
+           OR (author_kind = 'agent' AND status = 'done')
+         )
+       ORDER BY seq DESC
+       LIMIT 12`,
+    );
+    const textPartsStmt = this.stmt(
+      `SELECT text FROM message_parts WHERE message_id = ? AND type = 'text' AND text IS NOT NULL ORDER BY idx ASC`,
+    );
+    for (const id of threadIds.slice(0, 40)) {
+      if (total >= THREAD_EXCERPT_LIMITS.totalChars) break;
+      if (this.deleted.has(id)) continue;
+      const cached = this.cache.get(id);
+      let recent: ThreadExcerptMessage[];
+      if (cached) {
+        recent = cached.messages.length ? threadExcerpt(cached.messages) : [];
+      } else {
+        const rows = recentMsgStmt.all(id) as { id: string; author_kind: string }[];
+        const picked: ThreadExcerptMessage[] = [];
+        let used = 0;
+        for (const row of rows) {
+          if (picked.length >= THREAD_EXCERPT_LIMITS.messages) break;
+          const parts = textPartsStmt.all(row.id) as { text: string }[];
+          const raw = parts
+            .map((p) => p.text)
+            .join('\n')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!raw) continue;
+          const clean = redactSecrets(raw);
+          const chars = [...clean];
+          const truncated = chars.length > THREAD_EXCERPT_LIMITS.messageChars;
+          const text = truncated ? chars.slice(0, THREAD_EXCERPT_LIMITS.messageChars).join('') + '…' : clean;
+          const textLen = truncated ? THREAD_EXCERPT_LIMITS.messageChars + 1 : chars.length;
+          if (picked.length > 0 && used + textLen > THREAD_EXCERPT_LIMITS.threadChars) break;
+          picked.unshift({ from: row.author_kind === 'user' ? 'user' : 'team', text });
+          used += textLen;
+          if (used >= THREAD_EXCERPT_LIMITS.threadChars) break;
+        }
+        recent = picked;
+      }
+      if (!recent.length) continue;
+      const kept: ThreadExcerptMessage[] = [];
+      let hitBudget = false;
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const entry = recent[i]!;
+        const len = [...entry.text].length;
+        if (total + len > THREAD_EXCERPT_LIMITS.totalChars) {
+          hitBudget = true;
+          break;
+        }
+        kept.unshift(entry);
+        total += len;
+      }
+      if (kept.length) out[id] = kept;
+      if (hitBudget) break;
+    }
+    return out;
+  }
+
+  /**
+   * Batched lightweight board statistics for up to N projects in 3 SQL queries (card counts by
+   * status, unhandled user-directed project messages, and whether an adjustment proposal is pending),
+   * avoiding `taskBoard()`'s per-project hydration and budget usage flushes.
+   */
+  workspaceProjectStats(groupIds: readonly string[]): Record<
+    string,
+    {
+      todo: number;
+      doing: number;
+      blocked: number;
+      done: number;
+      pendingUserMessages?: number;
+      hasAdjustmentProposal?: boolean;
+    }
+  > {
+    const ids = [...new Set(groupIds)].slice(0, 20);
+    if (!ids.length) return {};
+    const out: Record<
+      string,
+      {
+        todo: number;
+        doing: number;
+        blocked: number;
+        done: number;
+        pendingUserMessages?: number;
+        hasAdjustmentProposal?: boolean;
+      }
+    > = {};
+    for (const id of ids) out[id] = { todo: 0, doing: 0, blocked: 0, done: 0 };
+    const placeholders = ids.map(() => '?').join(',');
+
+    const cardRows = this.stmt(
+      `SELECT group_id, status, COUNT(*) AS n FROM task_cards WHERE group_id IN (${placeholders}) GROUP BY group_id, status`,
+    ).all(...ids) as { group_id: string; status: string; n: number }[];
+    for (const row of cardRows) {
+      const entry = out[row.group_id];
+      if (!entry) continue;
+      const n = Number(row.n) || 0;
+      if (row.status === 'todo') entry.todo = n;
+      else if (row.status === 'doing') entry.doing = n;
+      else if (row.status === 'blocked') entry.blocked = n;
+      else if (row.status === 'done') entry.done = n;
+    }
+
+    const msgRows = this.stmt(
+      `SELECT group_id, COUNT(*) AS n FROM task_messages WHERE group_id IN (${placeholders}) AND to_user = 1 AND handled_at IS NULL GROUP BY group_id`,
+    ).all(...ids) as { group_id: string; n: number }[];
+    for (const row of msgRows) {
+      const entry = out[row.group_id];
+      const n = Number(row.n) || 0;
+      if (entry && n > 0) entry.pendingUserMessages = n;
+    }
+
+    const adjRows = this.stmt(
+      `SELECT group_id, plan FROM project_adjustments WHERE group_id IN (${placeholders}) AND plan IS NOT NULL`,
+    ).all(...ids) as { group_id: string; plan: string }[];
+    for (const row of adjRows) {
+      const entry = out[row.group_id];
+      if (!entry) continue;
+      const stored = parseJson<StoredAdjustmentPlan | undefined>(row.plan, undefined);
+      if (stored && !stored.launch?.complete && stored.state === 'proposed') {
+        entry.hasAdjustmentProposal = true;
+      }
+    }
+
+    return out;
+  }
+
+  /**
+   * Bounded read-only drill-down details (brief, top Kanban cards, unhandled user messages, recent
+   * project messages, and adjustment proposal reasons) for at most 2 question-matched projects so
+   * multi-turn follow-up questions like "Tell me details about Project X" get rich context without
+   * calling `taskBoard()` or hydrating cold conversations into `this.cache`.
+   */
+  workspaceProjectDetails(groupIds: readonly string[]): Record<
+    string,
+    {
+      brief?: string;
+      cards: { title: string; status: string; notes?: string }[];
+      pendingMessages: { from: string; text: string }[];
+      recentMessages: { from: string; to: string; text: string }[];
+      adjustmentSummary?: string[];
+    }
+  > {
+    const ids = [...new Set(groupIds)].slice(0, 2);
+    if (!ids.length) return {};
+    const cardsStmt = this.stmt(
+      `SELECT title, status, notes
+       FROM task_cards
+       WHERE group_id = ?
+       ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'doing' THEN 1 WHEN 'todo' THEN 2 ELSE 3 END, position, created_at
+       LIMIT 12`,
+    );
+    const pendingStmt = this.stmt(
+      `SELECT from_name, from_title, text
+       FROM task_messages
+       WHERE group_id = ? AND to_user = 1 AND handled_at IS NULL
+       ORDER BY seq DESC
+       LIMIT 4`,
+    );
+    const recentStmt = this.stmt(
+      `SELECT from_name, from_title, to_title, to_user, text
+       FROM task_messages
+       WHERE group_id = ? AND held IS NULL
+       ORDER BY seq DESC
+       LIMIT 4`,
+    );
+    const adjStmt = this.stmt(`SELECT plan FROM project_adjustments WHERE group_id = ? AND plan IS NOT NULL`);
+
+    const out: Record<
+      string,
+      {
+        brief?: string;
+        cards: { title: string; status: string; notes?: string }[];
+        pendingMessages: { from: string; text: string }[];
+        recentMessages: { from: string; to: string; text: string }[];
+        adjustmentSummary?: string[];
+      }
+    > = {};
+
+    for (const id of ids) {
+      const brief = this.projectBriefText(id);
+      const cardRows = cardsStmt.all(id) as { title: string; status: string; notes: string | null }[];
+      const cards = cardRows.map((r) => ({
+        title: r.title,
+        status: r.status,
+        ...(r.notes?.trim() ? { notes: r.notes.trim() } : {}),
+      }));
+      const pendingRows = pendingStmt.all(id) as { from_name: string | null; from_title: string | null; text: string }[];
+      const pendingMessages = pendingRows.reverse().map((r) => ({
+        from: r.from_title || r.from_name || 'agent',
+        text: r.text,
+      }));
+      const recentRows = recentStmt.all(id) as {
+        from_name: string | null;
+        from_title: string | null;
+        to_title: string | null;
+        to_user: number;
+        text: string;
+      }[];
+      const recentMessages = recentRows.reverse().map((r) => ({
+        from: r.from_title || r.from_name || 'user',
+        to: r.to_user ? 'user' : r.to_title || 'project',
+        text: r.text,
+      }));
+      const adjRow = adjStmt.get(id) as { plan: string } | undefined;
+      let adjustmentSummary: string[] | undefined;
+      if (adjRow?.plan) {
+        const stored = parseJson<StoredAdjustmentPlan | undefined>(adjRow.plan, undefined);
+        if (stored && !stored.launch?.complete && stored.state === 'proposed' && stored.items?.length) {
+          adjustmentSummary = stored.items.slice(0, 4).map((it) => `${it.kind}: ${it.reason}`);
+        }
+      }
+      out[id] = {
+        ...(brief ? { brief } : {}),
+        cards,
+        pendingMessages,
+        recentMessages,
+        ...(adjustmentSummary?.length ? { adjustmentSummary } : {}),
+      };
+    }
+
     return out;
   }
 

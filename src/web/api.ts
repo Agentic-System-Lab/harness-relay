@@ -62,6 +62,8 @@ import type {
   ProjectAskStartResponse,
   ProjectAskThread,
   ProjectBriefSynthesis,
+  WorkspaceAskHistoryEntry,
+  WorkspaceAskReply,
   ProjectStart,
   TaskReview,
   Conversation,
@@ -737,6 +739,8 @@ export const api = {
     request<ProjectAskThread>('GET', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`, undefined, signal),
   stopProjectAsk: (id: string, askId: string) =>
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
+  askWorkspace: (question: string, history?: WorkspaceAskHistoryEntry[], signal?: AbortSignal) =>
+    request<WorkspaceAskReply>('POST', '/api/workspace/ask', { question, ...(history?.length ? { history } : {}) }, signal),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
       handled: true,

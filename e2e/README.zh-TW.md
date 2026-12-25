@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 73 個 spec 檔、893 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 74 個 spec 檔、898 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -81,7 +81,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 23 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
 | [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts) | 61 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
-| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 15 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
+| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 20 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
@@ -771,14 +771,14 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 側邊欄
 
-[`sidebar.spec.ts`](specs/sidebar.spec.ts)
+[`sidebar.spec.ts`](specs/sidebar.spec.ts)、[`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts)
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | 首席 agent 把新對話分進使用者的群組 | Claude Code | 用「新對話」旁 ▾ 的**新群組**（New group）建立的群組，收到第一則訊息提到它名稱的新對話。 |
 | 標題列顯示較長的問題 | Claude Code | 開啟以網址開頭、具完全存取權且設有每日排程的對話。桌面和平板會顯示超過簡短標題的文字。手機保留權限標示與選單的空間，點標題可查看較長的文字。 |
 | 重新命名與刪除對話 | — | 標題列與側邊欄的標題都改變；對話列的 ⋯（滑過時出現）以對話命名，列出**釘選**（Pin）、**從這裡另開一個對話**（Start a new conversation from here）與**刪除對話**（Delete conversation），還沒有群組時沒有**移到…**；**刪除對話**會把它從側邊欄與伺服器上移除，並改為顯示首頁。 |
-| 「新對話」旁的 ▾ 和首頁的 ▾ 都列出新會議筆記、新專案、新自動任務與新群組，各附一行說明用途；下方那一列只有搜尋；新群組覆蓋新對話列，搜尋跳出對話框，新自動任務打開它的頁面 | — | **新對話**（New chat）和它的 ▾（**其他新增**，More to create，選單按鈕）在同一列，▾ 是右邊的窄欄，兩個一樣高；下方只有**搜尋**（Search）。▾ 的選單列出**新會議筆記**（New meeting notes）、**新專案**（New project）、**新自動任務**（New automation）與**新群組**（New group），每項下面一行說明用途；第一項取得焦點，向下鍵移到下一項，Escape 關閉選單並把焦點還給 ▾。側邊欄收合時，首頁主要連結旁自己的 ▾ 列出同樣四項，它的**新群組**會讓側邊欄重新出現，群組名稱欄位取得焦點。從側邊欄 ▾ 選**新群組**，名稱欄位取得焦點並取代整個**新對話**列（同高同位，下方的**搜尋**留在原位不動），按 Escape 還原**新對話**並把焦點還給 ▾；**搜尋**會打開**搜尋對話**模態對話框並聚焦搜尋欄（按 Escape 關閉並還原焦點到**搜尋**）；**新自動任務**打開它的頁面（`#/schedule`）。 |
+| 「新對話」旁的 ▾ 和首頁的 ▾ 都列出新會議筆記、新專案、新自動任務與新群組，各附一行說明用途；下方那一列並排搜尋與問首席成員；新群組覆蓋新對話列，搜尋跳出對話框，新自動任務打開它的頁面 | — | **新對話**（New chat）和它的 ▾（**其他新增**，More to create，選單按鈕）在同一列，▾ 是右邊的窄欄，兩個一樣高；下方為兩欄並排的**搜尋**（Search）與**問首席成員**（Ask lead）。▾ 的選單列出**新會議筆記**（New meeting notes）、**新專案**（New project）、**新自動任務**（New automation）與**新群組**（New group），每項下面一行說明用途；第一項取得焦點，向下鍵移到下一項，Escape 關閉選單並把焦點還給 ▾。側邊欄收合時，首頁主要連結旁自己的 ▾ 列出同樣四項，它的**新群組**會讓側邊欄重新出現，群組名稱欄位取得焦點。從側邊欄 ▾ 選**新群組**，名稱欄位取得焦點並取代整個**新對話**列（同高同位，下方的**搜尋**與**問首席成員**留在原位不動），按 Escape 還原**新對話**並把焦點還給 ▾；**搜尋**會打開**搜尋對話**模態對話框並聚焦搜尋欄（按 Escape 關閉並還原焦點到**搜尋**）；**新自動任務**打開它的頁面（`#/schedule`）。 |
 | 依 agent 寫的內容搜尋對話 | Codex | 點**搜尋**打開模態對話框，搜尋回答中的文字找到那一個對話，點了關閉對話框並打開該對話。 |
 | 搜尋對話框自動分區列出正在進行中、需要你回覆與新回覆的對話 | Claude Code、Codex | 同時有已讀閒置、等你回答、離開後完成（新回覆）與進行中的對話時，點**搜尋**會依序自動列出三個區塊（**正在進行中**、**需要你回覆**、**新回覆**），不列已讀閒置對話；方向鍵可在搜尋欄與各列間移動；輸入關鍵字切到搜尋結果，按**清除搜尋**回到三個區塊；1280px、1024px、768px 與 320px 皆無橫向捲動；點進行中的對話會關閉對話框並直接切換過去。 |
 | 在 UI 開始的對話以第一個問題為名：新對話不必填標題 | Claude Code | 新對話的**更多設定**（More settings）沒有標題欄位；對話與它在側邊欄的那一列都以問題為標題（*Plan the spring offsite*），回覆之後也一樣。 |
@@ -790,6 +790,11 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 回報問題左邊的星星請使用者到 GitHub 給一顆星星、說明怎麼按，並在新分頁打開 repo | — | 星星在回報問題圖示左邊、同一行；對話框請使用者給星星並說明要按哪裡；示意圖寫出 repo 名稱，按下的動畫播三次，只用 `transform` 與 `opacity`；**到 GitHub 按星星**（Star it on GitHub）連到 repo（`REPO_URL`），在新分頁以 `noopener` 開啟，新分頁確實打開（GitHub 的頁面由測試代替，不會連上網路），對話框接著謝謝使用者；**稍後再說**（Later）關閉對話框；用鍵盤再打開時還沒有道謝，按 Escape 關閉後焦點回到星星；按**關閉**或點對話框外面也會關閉。側邊欄的星星與連結上的星星是黃色的（連結上的是實心；側邊欄的在滑鼠移上去時）。 |
 | 減少動態效果時，星星對話框的游標停在 Star 上，不播按下的動畫 | — | 示意圖裡沒有動畫在跑；看得到游標與 **Star**，看不到 **Starred** 與實心的星星。 |
 | 什麼都還沒有時，側邊欄顯示已釘選、專案、群組與對話四個區塊，各用一行說明放什麼、怎麼開始 | — | 全新的伺服器上，列表依序是**已釘選**（Pinned）、**專案**（Projects）、**群組**（Groups）與**對話**（Chats），各有一行說明（*No pinned chats yet. Choose Pin in a chat’s menu.*、*No projects yet. Choose New project in the menu beside New chat.*、*No groups yet. Choose New group in the menu beside New chat.*、*No chats yet. Start one with New chat above.*），裡面沒有按鈕或連結（群組的 ⋯ 要有第一個對話後才出現）；上方的**新對話**（New chat）會打開 `#/new`。 |
+| [快速問首席成員：全工作區唯讀問答、過濾無效導向、保留紀錄與站內導向](specs/workspace-ask.spec.ts) | Claude Code | 點**搜尋**旁的**問首席成員**開啟 `LeadAskDialog`，顯示唯讀標籤、四個範例提問與語音麥克風按鈕；以 `e2e:askbadroute` 提問回傳工作區總覽並過濾虛構對話、外部連結與未排程自動任務，絕不喚醒任何對話或任務；追問會帶入先前問答歷史；點擊導向卡可直達 `#/task/<id>/board`、`#/settings/apps/mail` 與通知收件匣並保留問答紀錄；目標對話被刪除後該導向卡會顯示 `.gone`（**No longer available**）；收合側邊欄後仍可從 `.sidebar-tools` 開啟且不遮擋開啟中對話的 `.chat-head` 標題；按**清除紀錄**清空對話。 |
+| [快速問首席成員支援語音輸入轉錄、錄音中 Esc 取消、停止取消與錯誤復原](specs/workspace-ask.spec.ts) | Claude Code | 以模擬麥克風與 `/api/voice/transcribe` 驗證錄音中按 Escape 只取消錄音而不關閉對話框、錄音完成轉錄文字插入輸入框並送出、於 `e2e:slowask` 按**停止**乾淨中止並還原原草稿，以及 `e2e:askfail` 失敗時顯示錯誤並保留原草稿。 |
+| [尚未加入任何可用成員時，快速問首席成員顯示引導空狀態](specs/workspace-ask.spec.ts) | — | 沒有任何可用成員時，打開**問首席成員**會隱藏範例提問與輸入框，改顯示**加入第一位成員**（直達 `#/settings/overview`）與**瀏覽功能導覽**（直接開啟導覽）。 |
+| [快速問首席成員在 320px、390px、768px 與 1280px 中英文深淺色皆零橫向溢位](specs/workspace-ask.spec.ts) | Claude Code | 在繁中淺色與英文深色下點選範例提問產生回覆與導向卡，驗證 1280×800、768×1024、390×844 與 320×568 頁面與對話框皆無橫向溢位。 |
+| [快速問首席成員於行動裝置維持 ≥ 44px 觸控目標](specs/workspace-ask.spec.ts) | Claude Code | 於 Pixel 7 模擬裝置驗證側邊欄**問首席成員**按鈕、範例提問、麥克風按鈕、送出按鈕與導向卡皆達 ≥ 44px 觸控高度且無橫向溢位。 |
 
 ## 專案
 

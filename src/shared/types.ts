@@ -5936,6 +5936,59 @@ export interface ProjectAskStartResponse {
   message?: TaskMessage;
 }
 
+/** Bounds for global Ask-the-Lead workspace Q&A & routing (`POST /api/workspace/ask`). */
+export const WORKSPACE_ASK_LIMITS = {
+  questionChars: 4000,
+  answerChars: 8000,
+  labelChars: 120,
+  reasonChars: 240,
+  maxRoutes: 5,
+  maxHistory: 6,
+  historyAnswerChars: 2000,
+  maxConversations: 60,
+  maxAutomations: 30,
+  maxProjects: 30,
+  maxProjectThreads: 12,
+  maxSearchHits: 15,
+  maxInboxItems: 20,
+  maxExcerptChars: 360,
+} as const;
+
+/** Kind of verified in-app destination returned by Ask the Lead Member (`POST /api/workspace/ask`). */
+export type WorkspaceAskRouteKind = 'chat' | 'automation' | 'project' | 'settings' | 'action';
+
+/** Valid project page sections a workspace Q&A route may jump directly to. */
+export type WorkspaceAskProjectSection = 'pending' | 'threads' | 'board' | 'messages' | 'adjustments';
+
+/** Valid built-in action targets a workspace Q&A route may open. */
+export type WorkspaceAskActionTarget = 'new' | 'schedule' | 'new-project' | 'inbox' | 'tour';
+
+/** A prior Q&A turn kept in client session state for follow-up questions in Ask the Lead Member. */
+export interface WorkspaceAskHistoryEntry {
+  question: string;
+  answer: string;
+}
+
+/** A server-verified in-app destination the lead member recommends for more detail or next steps. */
+export interface WorkspaceAskRoute {
+  kind: WorkspaceAskRouteKind;
+  /** Conversation ID (chat/automation), project group ID (project), settings target (`lead`, `apps/mail`, `tools/jobs`, …), or action target. */
+  target: string;
+  /** Optional section on a project page when `kind === 'project'`. */
+  section?: WorkspaceAskProjectSection;
+  /** Human-readable destination title (server-enforced from live conversation/project title where applicable). */
+  label: string;
+  /** Short explanation of why this destination answers or advances the user's question. */
+  reason: string;
+}
+
+/** Read-only answer from the lead member across the entire Harness Relay workspace. */
+export interface WorkspaceAskReply {
+  question: string;
+  answer: string;
+  routes: WorkspaceAskRoute[];
+  meta?: MessageMeta;
+}
 /** Lifecycle state of a background project brief synthesis run. */
 export type ProjectBriefSynthesisState = 'synthesizing' | 'ready' | 'failed';
 

@@ -1402,6 +1402,14 @@ A project splits a complex task into several subtasks (chats). The project's pag
 
 Click **Search** under **New chat** to open the **Search conversations** dialog. Before you type anything, it automatically lists your active conversations in three sections so you can switch directly when several threads are running at once: **In progress** (members currently replying), **Needs your reply** (waiting for your decision, team confirmation, answer, held-up goal, or handed back for review), and **New replies** (finished replies or errors you have not opened yet). Empty sections are hidden, and each conversation appears in at most one section by status priority. Type to search every conversation's title and messages — what you and the agents wrote, and what the lead member's reviews say (their summary, notes, quoted words and steps) — matching every word you typed, ignoring case, with matches highlighted and title matches first. Each result shows where it matched, its group, the conversation it was branched from (if it was) and how many messages match. Click any thread (or move with the arrow keys and press Enter) to switch to it and close the dialog; click × to clear your query back to the three sections, or press Escape to close. Chinese works without spaces: any part of a word matches.
 
+### Ask the lead member
+
+When your sidebar holds many conversations, automations, and projects — or you want a quick answer about how any feature in Harness Relay works — click **Ask lead** beside **Search** under **New chat** (or the sparkle icon next to the notification bell when the sidebar is collapsed).
+
+- **Text or voice input:** Type a question, click one of the starter prompts, or tap the microphone button to speak your question using your configured local or cloud voice input.
+- **Strictly read-only:** The lead member summarizes progress across your chats, automations, projects, and notifications, or explains how Harness Relay features work, without editing files, changing settings, or waking any idle conversation or task.
+- **One-click routing:** Below each answer, the lead member lists up to five verified destinations (a specific conversation, automation, project board or section, Settings card/row, Notification Inbox, or Guided tour). Click any card to jump straight there for full details; your Q&A session stays available if you reopen **Ask lead** until you click **Clear**.
+
 ## 5. Tips for writing roles
 
 - Give each agent a distinct responsibility and say what it should **not** do ("don't edit files yourself").

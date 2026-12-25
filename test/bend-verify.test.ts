@@ -25,6 +25,15 @@ import {
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
 import {
+  canRouteWorkspaceAsk,
+  normalizeWorkspaceRouteKind,
+  workspaceAskRouteEffect,
+  workspaceAskRunPolicy,
+  workspaceRouteEffectWakes,
+} from '../src/shared/workspaceAsk';
+import { decideWorkspaceAsk } from '../src/server/workspaceAsk';
+import { resolveWorkspaceRoute } from '../src/web/workspaceAsk';
+import {
   classifyTaskProgress,
   computeProjectProgress,
   projectAllowsComplete,
@@ -9185,5 +9194,115 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } finally {
       db.close();
     }
+  });
+
+  it('features.bend matches global Ask the Lead Member routing allowlist, normalization, UI effects, and run isolation policy', async () => {
+    const featMod = await load('features');
+    const bools = [false, true] as const;
+    const kinds = [
+      ['chat', 'WRouteChat'],
+      ['automation', 'WRouteAutomation'],
+      ['project', 'WRouteProject'],
+      ['settings', 'WRouteSettings'],
+      ['action', 'WRouteAction'],
+    ] as const;
+    const tagToKind: Record<string, (typeof kinds)[number][0]> = {
+      WRouteChat: 'chat',
+      WRouteAutomation: 'automation',
+      WRouteProject: 'project',
+      WRouteSettings: 'settings',
+      WRouteAction: 'action',
+    };
+    const tagToEffect: Record<string, 'gone' | 'navigate' | 'open-modal'> = {
+      WEffectGone: 'gone',
+      WEffectNavigate: 'navigate',
+      WEffectOpenModal: 'open-modal',
+    };
+
+    for (const [kind, tag] of kinds) {
+      for (const hasSchedule of bools) {
+        const bendKind = featMod.normalize_workspace_route_kind!({ $: tag }, hasSchedule) as { $: string };
+        expect(normalizeWorkspaceRouteKind(kind, hasSchedule)).toBe(tagToKind[bendKind.$]);
+      }
+      for (const allowed of bools) {
+        for (const isModal of bools) {
+          const bendEffect = featMod.workspace_ask_route_effect!({ $: tag }, allowed, isModal) as { $: string };
+          const tsEffect = workspaceAskRouteEffect(kind, allowed, isModal);
+          expect(tsEffect).toBe(tagToEffect[bendEffect.$]);
+          expect(workspaceRouteEffectWakes(tsEffect)).toBe(featMod.workspace_route_effect_wakes!(bendEffect));
+        }
+      }
+      for (const targetExists of bools) {
+        for (const isProject of bools) {
+          for (const hasSchedule of bools) {
+            for (const validSettings of bools) {
+              for (const validAction of bools) {
+                expect(canRouteWorkspaceAsk(kind, { targetExists, isProject, hasSchedule, validSettings, validAction })).toBe(
+                  featMod.workspace_ask_route_allowed!({ $: tag }, targetExists, isProject, hasSchedule, validSettings, validAction),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const isWorkspaceAsk of bools) {
+      for (const hasCwds of bools) {
+        for (const hasProject of bools) {
+          for (const isSubModelCli of bools) {
+            const bendPolicy = featMod.workspace_ask_run_policy!(isWorkspaceAsk, hasCwds, hasProject, isSubModelCli);
+            const tsPolicy = workspaceAskRunPolicy({ isWorkspaceAsk, hasCwds, hasProject, isSubModelCli });
+            const bendPerm = featMod.workspace_ask_policy_perm!(bendPolicy) as { $: string };
+            expect(tsPolicy.permission).toBe(bendPerm.$ === 'ReadOnly' ? 'read-only' : 'other');
+            expect(tsPolicy.attachesHostFiles).toBe(featMod.workspace_ask_policy_attaches_files!(bendPolicy));
+            expect(tsPolicy.freshState).toBe(featMod.workspace_ask_policy_fresh!(bendPolicy));
+            expect(tsPolicy.dataOnly).toBe(featMod.workspace_ask_policy_data_only!(bendPolicy));
+            expect(tsPolicy.toolless).toBe(featMod.workspace_ask_policy_toolless!(bendPolicy));
+          }
+        }
+      }
+    }
+
+    // Drive real `decideWorkspaceAsk()` and `resolveWorkspaceRoute()` to verify Bend models match production code.
+    const live = {
+      conversations: [
+        { id: 'c1', title: 'Chat 1' },
+        { id: 'a1', title: 'Auto 1', schedule: { enabled: true } },
+      ],
+      groups: [
+        { id: 'p1', name: 'Proj 1', task: { goal: 'Ship', since: 1 } },
+        { id: 'g1', name: 'Plain 1' },
+      ],
+    };
+    const decided = decideWorkspaceAsk(
+      {
+        answer: 'Checked.',
+        routes: [
+          { kind: 'chat', target: 'c1', section: '', label: 'x', reason: 'ok' },
+          { kind: 'chat', target: 'a1', section: '', label: 'x', reason: 'promoted to automation' },
+          { kind: 'chat', target: 'missing', section: '', label: 'x', reason: 'no' },
+          { kind: 'automation', target: 'c1', section: '', label: 'x', reason: 'no schedule' },
+          { kind: 'project', target: 'g1', section: '', label: 'x', reason: 'not project' },
+          { kind: 'project', target: 'p1', section: 'board', label: 'x', reason: 'ok' },
+          { kind: 'settings', target: 'https://evil.test', section: '', label: 'x', reason: 'no' },
+          { kind: 'settings', target: 'voice', section: '', label: 'x', reason: 'ok' },
+          { kind: 'action', target: 'bad', section: '', label: 'x', reason: 'no' },
+          { kind: 'action', target: 'inbox', section: '', label: 'x', reason: 'ok' },
+        ],
+      },
+      live,
+      'Check',
+    );
+    expect(decided.routes.map((r) => `${r.kind}:${r.target}`)).toEqual([
+      'chat:c1',
+      'automation:a1',
+      'project:p1',
+      'settings:voice',
+      'action:inbox',
+    ]);
+    expect(resolveWorkspaceRoute(decided.routes[0]!, live).gone).toBe(false);
+    expect(resolveWorkspaceRoute(decided.routes[0]!, { conversations: [], groups: [] }).gone).toBe(true);
+    expect(resolveWorkspaceRoute(decided.routes[4]!, live)).toEqual({ action: 'inbox', gone: false });
   });
 });

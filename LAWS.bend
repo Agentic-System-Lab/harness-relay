@@ -6719,3 +6719,138 @@ law project_ask_closing_blocks_followup:
 
 law project_ask_valid_followup_can_send:
   {Proj.project_ask_can_send(True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
+
+# --- Global Ask the Lead Member (read-only workspace Q&A & verified routing) ---
+
+law workspace_ask_chat_route_requires_existing:
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteChat{}, False{}, is_proj, has_sched, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_chat_route_allows_existing:
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteChat{}, True{}, is_proj, has_sched, valid_set, valid_act) == True{} : Bool}
+
+law workspace_ask_automation_route_requires_existing_and_schedule:
+  for target_exists: Bool
+  for is_proj: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAutomation{}, target_exists, is_proj, False{}, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_automation_route_refuses_missing_chat:
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAutomation{}, False{}, is_proj, has_sched, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_automation_route_allows_scheduled_existing:
+  for is_proj: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAutomation{}, True{}, is_proj, True{}, valid_set, valid_act) == True{} : Bool}
+
+law workspace_ask_project_route_requires_project_group:
+  for target_exists: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteProject{}, target_exists, False{}, has_sched, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_project_route_refuses_missing_group:
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteProject{}, False{}, is_proj, has_sched, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_project_route_allows_project_group:
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteProject{}, True{}, True{}, has_sched, valid_set, valid_act) == True{} : Bool}
+
+law workspace_ask_settings_route_requires_allowlisted_target:
+  for target_exists: Bool
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteSettings{}, target_exists, is_proj, has_sched, False{}, valid_act) == False{} : Bool}
+
+law workspace_ask_settings_route_allows_allowlisted_target:
+  for target_exists: Bool
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteSettings{}, target_exists, is_proj, has_sched, True{}, valid_act) == True{} : Bool}
+
+law workspace_ask_action_route_requires_allowlisted_target:
+  for target_exists: Bool
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAction{}, target_exists, is_proj, has_sched, valid_set, False{}) == False{} : Bool}
+
+law workspace_ask_action_route_allows_allowlisted_target:
+  for target_exists: Bool
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAction{}, target_exists, is_proj, has_sched, valid_set, True{}) == True{} : Bool}
+
+law workspace_ask_scheduled_chat_normalizes_to_automation:
+  {Feat.normalize_workspace_route_kind(Feat.WRouteChat{}, True{}) == Feat.WRouteAutomation{} : Feat.WorkspaceRouteKind}
+
+law workspace_ask_unscheduled_chat_stays_chat:
+  {Feat.normalize_workspace_route_kind(Feat.WRouteChat{}, False{}) == Feat.WRouteChat{} : Feat.WorkspaceRouteKind}
+
+law workspace_ask_disallowed_route_is_gone:
+  for kind: Feat.WorkspaceRouteKind
+  for is_modal: Bool
+  {Feat.workspace_ask_route_effect(kind, False{}, is_modal) == Feat.WEffectGone{} : Feat.WorkspaceRouteEffect}
+
+law workspace_ask_modal_action_opens_modal:
+  {Feat.workspace_ask_route_effect(Feat.WRouteAction{}, True{}, True{}) == Feat.WEffectOpenModal{} : Feat.WorkspaceRouteEffect}
+
+law workspace_ask_navigation_action_navigates:
+  {Feat.workspace_ask_route_effect(Feat.WRouteAction{}, True{}, False{}) == Feat.WEffectNavigate{} : Feat.WorkspaceRouteEffect}
+
+law workspace_ask_no_route_effect_wakes:
+  for kind: Feat.WorkspaceRouteKind
+  for allowed: Bool
+  for is_modal: Bool
+  {Feat.workspace_route_effect_wakes(Feat.workspace_ask_route_effect(kind, allowed, is_modal)) == False{} : Bool}
+
+law workspace_ask_run_never_attaches_host_files:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub)) == False{} : Bool}
+
+law workspace_ask_run_always_read_only:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  {Feat.workspace_ask_policy_perm(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub)) == Perm.ReadOnly{} : Perm.Permission}
+
+law workspace_ask_run_always_fresh_and_data_only:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  {Bool.and(Feat.workspace_ask_policy_fresh(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub)), Feat.workspace_ask_policy_data_only(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub))) == True{} : Bool}
+
+law workspace_ask_run_toolless_on_sub_model_cli:
+  for has_cwds: Bool
+  for has_proj: Bool
+  {Feat.workspace_ask_policy_toolless(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, True{})) == True{} : Bool}
+
+law non_workspace_draft_may_attach_project_files:
+  for has_cwds: Bool
+  for is_sub: Bool
+  {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(False{}, has_cwds, True{}, is_sub)) == True{} : Bool}

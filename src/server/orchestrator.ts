@@ -98,6 +98,8 @@ import type {
   ProjectBriefSynthesis,
   StepsPart,
   TaskUndone,
+  WorkspaceAskHistoryEntry,
+  WorkspaceAskReply,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
 import {
@@ -279,6 +281,12 @@ import {
 } from './taskGroups';
 import { handBackNote, handBackOf, handBackReason, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
 import { knownSecrets } from './projectSecrets';
+import {
+  extractQueryTokens,
+  selectHighlightConversationIds,
+  type WorkspaceProjectBoardStats,
+  type WorkspaceSetupSnapshot,
+} from './workspaceAsk';
 import {
   defaultFixedCommandDeps,
   dropPin,
@@ -11475,6 +11483,173 @@ export class Orchestrator {
   /** Waits for all in-flight background Ask-the-Project jobs to settle (tests & graceful teardown). */
   async projectAsksSettled(): Promise<void> {
     await Promise.allSettled([...this.projectAskJobs]);
+  }
+
+  /**
+   * Global read-only Q&A against the entire Harness Relay workspace via the lead member
+   * (`POST /api/workspace/ask`): synthesizes across conversations, automations, projects,
+   * inbox notifications, and setup capabilities without touching disk, mutating state, or
+   * waking any conversation, automation, or project task.
+   */
+  async askWorkspace(
+    question: string,
+    history: readonly WorkspaceAskHistoryEntry[] = [],
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+    signal?: AbortSignal,
+  ): Promise<WorkspaceAskReply> {
+    const conversations = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.isSorting(id),
+    );
+    const groups = this.listGroups();
+    const notifications = this.store.notifications();
+
+    // Extract distinctive search tokens once (skip raw stop-word-heavy natural-language full-table LIKE scans).
+    const tokens = extractQueryTokens(question);
+    const lastTurn = history.at(-1);
+    const historyTokens = lastTurn ? extractQueryTokens(`${lastTurn.question} ${lastTurn.answer.slice(0, 400)}`) : [];
+    const seenHits = new Set<string>();
+    const searchHits: ReturnType<Store['search']> = [];
+    const addHits = (hits: ReturnType<Store['search']>) => {
+      for (const h of hits) {
+        if (searchHits.length >= 15 || seenHits.has(h.id)) continue;
+        seenHits.add(h.id);
+        searchHits.push(h);
+      }
+    };
+    if (tokens.length >= 2) addHits(this.store.search(`${tokens[0]} ${tokens[1]}`, 10));
+    if (searchHits.length < 10) {
+      for (const tok of tokens.slice(0, 2)) {
+        addHits(this.store.search(tok, 8));
+        if (searchHits.length >= 15) break;
+      }
+    }
+
+    // Lightweight batched card-status summaries for top question-matching / active / recent projects (capped at 10),
+    // plus focused drill-down details (brief, cards, pending/recent messages) for up to 2 matched projects so
+    // follow-up questions like "Tell me details about Project X" get rich context without full board hydration.
+    const convsByGroup = new Map<string, typeof conversations>();
+    for (const c of conversations) {
+      if (!c.groupId) continue;
+      const list = convsByGroup.get(c.groupId);
+      if (list) list.push(c);
+      else convsByGroup.set(c.groupId, [c]);
+    }
+    const scoredProjects = groups
+      .filter((g) => Boolean(g.task))
+      .map((g) => {
+        const threads = convsByGroup.get(g.id) ?? [];
+        const hay = `${g.name} ${g.task?.goal ?? ''}`.toLowerCase();
+        const directMatch = tokens.some((tok) => hay.includes(tok)) || threads.some((th) => seenHits.has(th.id));
+        const followUpMatch = !directMatch && historyTokens.some((tok) => hay.includes(tok));
+        const active = threads.some((th) => th.running || th.waiting || th.confirmTeam || th.asking || th.blocked || th.handedBack);
+        const updated = threads.reduce((m, th) => Math.max(m, th.updatedAt), g.task?.since ?? 0);
+        return { g, directMatch, followUpMatch, matched: directMatch || followUpMatch, active, updated };
+      })
+      .sort((a, b) => {
+        if (a.directMatch !== b.directMatch) return a.directMatch ? -1 : 1;
+        if (a.followUpMatch !== b.followUpMatch) return a.followUpMatch ? -1 : 1;
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        return b.updated - a.updated;
+      });
+    const projectGroups = scoredProjects.slice(0, 10).map((x) => x.g);
+    const focusedProjectIds = scoredProjects
+      .filter((x) => x.directMatch)
+      .slice(0, 2)
+      .map((x) => x.g.id);
+    if (!focusedProjectIds.length) {
+      focusedProjectIds.push(
+        ...scoredProjects
+          .filter((x) => x.followUpMatch)
+          .slice(0, 2)
+          .map((x) => x.g.id),
+      );
+    }
+    const projectBoards: Record<string, WorkspaceProjectBoardStats> = this.store.workspaceProjectStats(projectGroups.map((g) => g.id));
+    const projectDetails = focusedProjectIds.length ? this.store.workspaceProjectDetails(focusedProjectIds) : undefined;
+
+    // Read recent excerpts for at most 12 high-signal conversations (boosting focused project threads)
+    // without hydrating cold chats into Store.cache.
+    const highlightIds = selectHighlightConversationIds(
+      conversations,
+      searchHits,
+      question,
+      12,
+      tokens,
+      focusedProjectIds.length ? new Set(focusedProjectIds) : undefined,
+    );
+    const excerpts = highlightIds.length ? this.store.workspaceExcerpts(highlightIds) : {};
+
+    // Collect saved handoff secrets and project folder `.env` secrets so exact secret values are
+    // scrubbed from the workspace snapshot, question, follow-up history, and lead model reply.
+    const savedSecrets: string[] = [];
+    for (const entry of this.settings.handoffs.folders()) {
+      if (!entry.secrets.length) continue;
+      try {
+        for (const val of Object.values(this.settings.handoffs.values(entry.folder))) {
+          if (val) savedSecrets.push(val);
+        }
+      } catch {
+        // Keyring locked or unavailable: continue with pattern-based and remaining folder redaction.
+      }
+    }
+    const highlightIdSet = new Set(highlightIds);
+    const groupById = new Map(groups.map((g) => [g.id, g]));
+    const secretFolders = new Set<string>();
+    for (const g of projectGroups) {
+      if (g.task?.root) secretFolders.add(g.task.root);
+    }
+    for (const c of conversations) {
+      if (!highlightIdSet.has(c.id) || !c.groupId) continue;
+      const root = groupById.get(c.groupId)?.task?.root;
+      if (root) secretFolders.add(root);
+    }
+    const known =
+      secretFolders.size || savedSecrets.length ? await knownSecrets({ folders: [...secretFolders], env: {}, saved: savedSecrets }) : [];
+    const cleanedHistory = known.length
+      ? history.map((h) => ({ question: redactValues(h.question, known).text, answer: redactValues(h.answer, known).text }))
+      : history;
+
+    const customList = this.settings.customAcp.list();
+    const lead = this.settings.lead;
+    const readyApps = this.settings.relayConnectionReady();
+    const costOpt = this.settings.costOptimization();
+    const setup: WorkspaceSetupSnapshot = {
+      lead: `${providerLabel(lead.provider, customList)}${lead.model ? ` (${lead.model})` : ''}`,
+      focusReading: this.settings.focusReading,
+      longTermMemory: this.memory.config.enabled,
+      suggestions: this.suggestions.view().settings.enabled,
+      costOptimization: costOpt.costProxy !== 'off' || costOpt.workspaceIndex,
+      voiceMode: voice.mode,
+      voiceReady: voice.ready,
+      connectedApps: Object.entries(readyApps)
+        .filter(([, ready]) => Boolean(ready))
+        .map(([name]) => name),
+      pausedProviders: [
+        ...PROVIDERS.filter((p) => this.settings.isProviderPaused(p)),
+        ...customList.map((h) => h.provider).filter((p) => this.settings.isProviderPaused(p)),
+      ].map((p) => providerLabel(p, customList)),
+      customAcpCount: customList.length,
+    };
+
+    return this.drafts.workspaceAsk(
+      {
+        conversations,
+        groups,
+        notifications,
+        searchHits,
+        excerpts,
+        projectBoards,
+        ...(projectDetails ? { projectDetails } : {}),
+        setup,
+        question,
+        queryTokens: tokens,
+        knownSecretValues: known,
+      },
+      cleanedHistory,
+      signal,
+    );
   }
 
   /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */

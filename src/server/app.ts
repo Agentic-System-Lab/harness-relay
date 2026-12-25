@@ -53,6 +53,7 @@ import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
+import { sanitizeWorkspaceAskHistory } from './workspaceAsk';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
@@ -77,6 +78,7 @@ import {
   keyOnlyAccount,
   GROUP_LIMITS,
   PROJECT_ASK_LIMITS,
+  WORKSPACE_ASK_LIMITS,
   PROJECT_BRIEF_LIMITS,
   PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
@@ -3110,6 +3112,16 @@ export function createApp({
 
   // Conversations whose title or messages contain every word of `q`.
   app.get('/api/search', (c) => c.json(store.search(c.req.query('q') ?? '')));
+
+  // Global read-only Q&A against the entire Harness Relay workspace via the lead member:
+  // never touches host files, mutates state, or wakes any chat, automation, or project task.
+  app.post('/api/workspace/ask', async (c) => {
+    const b = await body<{ question?: unknown; history?: unknown }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, true);
+    const history = sanitizeWorkspaceAskHistory(b.history);
+    const v = voice.status();
+    return c.json(await orchestrator.askWorkspace(question, history, { mode: v.mode, ready: v.ready }, c.req.raw.signal));
+  });
 
   // The working directories the working directory box offers: the default one, then the conversations'
   // own, the most recently used first; only folders that still exist.

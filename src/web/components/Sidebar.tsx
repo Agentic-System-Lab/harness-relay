@@ -21,7 +21,7 @@ import { branchCount, readHealthNames, readyCount, writeHealthNames, type Pendin
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
 import { inboxCount } from '../suggestions';
-import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, StarIcon } from './icons';
+import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, SparkleIcon, StarIcon } from './icons';
 import { MenuButton } from './MenuButton';
 import { createItems } from './createMenu';
 import { Logo } from './Logo';
@@ -61,6 +61,8 @@ interface Props {
   onHome: () => void;
   /** Opens the problem/suggestion email report dialog. */
   onOpenReport: () => void;
+  /** Opens the global read-only Ask the Lead Member dialog. */
+  onOpenLeadAsk: () => void;
 }
 
 export function providerState(p?: ProviderStatus): 'ok' | 'paused' | 'warn' | 'off' {
@@ -90,6 +92,7 @@ export function Sidebar({
   newGroupToken,
   onNewMeeting,
   onOpenReport,
+  onOpenLeadAsk,
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
@@ -201,7 +204,10 @@ export function Sidebar({
         )}
         <div className="sidebar-actions">
           <button type="button" className="sidebar-action" aria-haspopup="dialog" onClick={openSearch}>
-            <SearchIcon size={16} /> {t.sidebar.search}
+            <SearchIcon size={15} /> <span>{t.sidebar.search}</span>
+          </button>
+          <button type="button" className="sidebar-action sidebar-action-lead" aria-haspopup="dialog" onClick={onOpenLeadAsk}>
+            <SparkleIcon size={15} /> <span>{t.sidebar.askLead}</span>
           </button>
         </div>
       </div>
