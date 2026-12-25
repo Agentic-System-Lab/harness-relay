@@ -4927,7 +4927,9 @@ export const zhTW = {
     costOptimization: {
       title: '省 Token 優化',
       hint: '在不更換模型、不破壞 Prompt Cache 的前提下自動減少重複輸入 token。變更從下一回合生效。預設開啟。',
-      proxyLabel: '透過本機代理壓縮重複的工具輸出（Claude Code、Codex API 金鑰、Grok、使用 API 來源的開源 agent 與所有自訂端點）',
+      docsLabel: '查看支援範圍與限制',
+      proxyLabel:
+        '透過本機代理壓縮重複的工具輸出（Claude Code、Codex API 金鑰、Grok、使用 API 來源的開源 agent 與客製化 ACP，以及所有自訂端點）',
       proxyFromEnv: '目前受環境變數 RELAY_COST_PROXY 影響；在這裡儲存後即以這裡的設定為準。',
       levelLabel: '壓縮強度',
       levels: {

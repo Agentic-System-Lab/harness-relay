@@ -1418,10 +1418,7 @@ export function gooseError(err: unknown, o: Pick<RunOptions, 'model' | 'backends
 export function gooseBackendHost(o: Pick<RunOptions, 'model' | 'backends'>): string | undefined {
   const parsed = parseBackendModel(o.model ?? '');
   if (!parsed) return undefined;
-  if (isApiBackend(parsed.backend)) {
-    const override = o.backends?.apiBaseUrls?.[parsed.backend];
-    return override ? urlHost(override) : API_BACKEND_HOST[parsed.backend];
-  }
+  if (isApiBackend(parsed.backend)) return API_BACKEND_HOST[parsed.backend];
   const endpoint = o.backends?.endpoints.find((e) => e.id === parsed.backend);
   return endpoint ? urlHost(endpoint.baseUrl) : undefined;
 }

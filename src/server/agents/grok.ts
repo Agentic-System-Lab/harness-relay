@@ -11,7 +11,6 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   readlinkSync,
   readSync,
   realpathSync,
@@ -767,42 +766,88 @@ export const GROK_XAI_API_UPSTREAM = 'https://api.x.ai/v1';
  * Which first-party Grok upstreams (`GROK_CLI_CHAT_PROXY_BASE_URL` for `grok login` OAuth sessions,
  * `GROK_XAI_API_BASE_URL` for `XAI_API_KEY` sessions) are eligible to route through the loopback
  * cost proxy without overriding any user-configured custom URL in env or `<GROK_HOME>/config.toml`.
+ * Fails closed if `config.toml` exists but cannot be safely verified as a bounded regular file.
  */
 export function grokFirstPartyProxyTargets(env: NodeJS.ProcessEnv, homeDir?: string): { cliChatProxy: boolean; xaiApi: boolean } {
   if (env.GROK_MODELS_BASE_URL?.trim()) return { cliChatProxy: false, xaiApi: false };
   const envCli = env.GROK_CLI_CHAT_PROXY_BASE_URL?.trim();
   const envXai = env.GROK_XAI_API_BASE_URL?.trim();
+  const envXaiAlt = env.XAI_API_BASE_URL?.trim();
   let cliChatProxy = !envCli || envCli.replace(/\/+$/, '') === GROK_CLI_CHAT_PROXY_UPSTREAM;
-  let xaiApi = !envXai || envXai.replace(/\/+$/, '') === GROK_XAI_API_UPSTREAM;
+  let xaiApi =
+    (!envXai || envXai.replace(/\/+$/, '') === GROK_XAI_API_UPSTREAM) &&
+    (!envXaiAlt || envXaiAlt.replace(/\/+$/, '') === GROK_XAI_API_UPSTREAM);
 
+  const cfgPath = join(homeDir ?? grokHome(env), 'config.toml');
+  let exists = false;
   try {
-    const cfgPath = join(homeDir ?? grokHome(env), 'config.toml');
-    const st = statSync(cfgPath);
-    if (st.isFile() && st.size <= 262_144) {
-      const text = readFileSync(cfgPath, 'utf8');
-      let section = '';
-      for (const rawLine of text.split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith('#')) continue;
-        const sec = /^\[([^\]]+)\]/.exec(line);
-        if (sec) {
-          section = sec[1]!.trim();
-          continue;
-        }
-        if (section !== 'endpoints') continue;
-        const kv = /^([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"/.exec(line);
-        if (!kv) continue;
-        const [, key, val] = kv;
-        if (key === 'cli_chat_proxy_base_url' && val && val.replace(/\/+$/, '') !== GROK_CLI_CHAT_PROXY_UPSTREAM) {
-          cliChatProxy = false;
-        }
-        if (key === 'xai_api_base_url' && val && val.replace(/\/+$/, '') !== GROK_XAI_API_UPSTREAM) {
-          xaiApi = false;
+    lstatSync(cfgPath);
+    exists = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return { cliChatProxy: false, xaiApi: false };
+  }
+  if (exists) {
+    const read = readGrokRegularSync(cfgPath, { max: 262_144 }, false);
+    if (!read) return { cliChatProxy: false, xaiApi: false };
+    const normPath = (raw: string) =>
+      raw
+        .split('.')
+        .map((s) => s.trim().replace(/^(['"])(.*)\1$/, '$2'))
+        .filter(Boolean)
+        .join('.');
+    const parseStr = (raw: string): string | undefined => {
+      const t = raw.trim();
+      if (t.startsWith('"')) {
+        const m = /^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/.exec(t);
+        return m ? m[1]!.replace(/\\(["\\])/g, '$1') : undefined;
+      }
+      if (t.startsWith("'")) {
+        const m = /^'([^']*)'\s*(?:#.*)?$/.exec(t);
+        return m ? m[1]! : undefined;
+      }
+      return undefined;
+    };
+    const entries = new Map<string, string>();
+    let section = '';
+    for (const rawLine of read.content.toString('utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const sec = /^\[([^\[\]]+)\]\s*(?:#.*)?$/.exec(line);
+      if (sec) {
+        section = normPath(sec[1]!);
+        continue;
+      }
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = normPath(line.slice(0, eq));
+      if (!key) continue;
+      const fullKey = section ? `${section}.${key}` : key;
+      const rhs = line.slice(eq + 1).trim();
+      const str = parseStr(rhs);
+      if (str !== undefined) {
+        entries.set(fullKey, str);
+        continue;
+      }
+      const inline = /^\{([^}]*)\}\s*(?:#.*)?$/.exec(rhs);
+      if (inline) {
+        for (const pair of inline[1]!.split(',')) {
+          const peq = pair.indexOf('=');
+          if (peq <= 0) continue;
+          const sk = normPath(pair.slice(0, peq));
+          const sv = parseStr(pair.slice(peq + 1));
+          if (sk && sv !== undefined) entries.set(`${fullKey}.${sk}`, sv);
         }
       }
     }
-  } catch {
-    // Missing or unreadable config.toml: defaults apply.
+    if (entries.get('models_base_url')?.trim() || entries.get('endpoints.models_base_url')?.trim()) {
+      return { cliChatProxy: false, xaiApi: false };
+    }
+    const cfgCli = entries.get('endpoints.cli_chat_proxy_base_url')?.trim();
+    if (cfgCli && cfgCli.replace(/\/+$/, '') !== GROK_CLI_CHAT_PROXY_UPSTREAM) cliChatProxy = false;
+    for (const k of ['endpoints.xai_api_base_url', 'endpoints.api_base_url', 'api_base_url']) {
+      const cfgXai = entries.get(k)?.trim();
+      if (cfgXai && cfgXai.replace(/\/+$/, '') !== GROK_XAI_API_UPSTREAM) xaiApi = false;
+    }
   }
 
   return { cliChatProxy, xaiApi };

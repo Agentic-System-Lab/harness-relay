@@ -491,7 +491,7 @@ agent 從不使用它的 CLI 自己的提問表單（Claude Code、Codex、Grok�
 
 **省 Token 優化**是工具庫的第六列（`#/settings/tools/cost`），預設開啟，直到你在這裡調整並按**儲存**（或於啟動時以 `RELAY_COST_PROXY`、`RELAY_WORKSPACE_INDEX`、`RELAY_WORKSPACE_INDEX_MIN_FILES`、`RELAY_WORKSPACE_INDEX_MAX_FILE_KB` 與 `RELAY_WORKSPACE_INDEX_MAX_FILES` 覆寫）。變更從下一回合起立即生效，無須重啟伺服器：
 
-- **本機工具輸出壓縮代理**（預設**中度**）：將所有支援自訂端點的 CLI、五個開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）使用 OpenAI／Anthropic／xAI API 金鑰的回合，以及預設 Claude Code、使用 OpenAI API 金鑰的 Codex 與第一方 Grok 回合，導經僅監聽 `127.0.0.1` 的本機代理。每段新工具輸出只在首次出現時壓縮一次並依內容雜湊鎖定，絕不破壞先前輪次的 Prompt Cache。會將重複或編輯後行號偏移的重讀檔案折疊為跨工具指標、精簡通過的測試紀錄（保留失敗與總結）、將重複 `grep` 路徑分組，並在**重度**模式下摘要大型同構 JSON 陣列。錯誤輸出絕不修改。（第一方 Codex ChatGPT OAuth、GitHub Copilot、Antigravity 與 Muse Code 維持直連。）
+- **本機工具輸出壓縮代理**（預設**中度**）：將所有支援自訂端點的 CLI、五個開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）與 `backend` 認證模式的客製化 ACP 使用 OpenAI／Anthropic／xAI API 金鑰的回合，以及預設 Claude Code、使用 OpenAI API 金鑰的 Codex 與第一方 Grok 回合，導經僅監聽 `127.0.0.1` 的本機代理。每段新工具輸出只在首次出現時壓縮一次並依內容雜湊鎖定，絕不破壞先前輪次的 Prompt Cache。會將重複或編輯後行號偏移的重讀檔案（含 Cline `read_files` 等 JSON 包裝格式）折疊為跨工具指標、精簡通過的測試紀錄（保留失敗與總結）、將重複 `grep` 路徑分組，並在**重度**模式下摘要大型同構 JSON 陣列。錯誤輸出絕不修改。**限制**：第一方 Codex ChatGPT OAuth（`chatgpt.com/backend-api/` 混有非推論控制面 API）、Antigravity（Google 私有 Cloud Code／Gemini 協議與消費者登入政策要求直連）、第一方 GitHub Copilot（無第一方 base URL 覆寫，僅 BYOK 自訂端點可走代理）、Muse Code（Meta 專屬 Model API）與 `own` 認證模式的客製化 ACP 維持直連。
 - **唯讀 `workspace_index` SQLite 工具**（預設**開啟**、最少 10 檔門檻、單檔上限 2048 KB、最多 10,000 檔）：於記憶體增量維護工作區 `files`、`symbols`（TS/JS、Python、Go、Rust）與 `headings`（Markdown／JSON／中繼資料）索引，讓達檔案門檻的工作區可一次完成跨檔結構、排序統計或大量符號查詢，同時在極小資料夾自動不掛載以避免白付 MCP schema 成本。強制唯讀 `SELECT` 查詢並跳過符號連結、`.env`／金鑰檔與受保護路徑。
 
 ### 常用 App

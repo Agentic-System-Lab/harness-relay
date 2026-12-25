@@ -15416,7 +15416,7 @@ export class Orchestrator {
                 return { ...ep, baseUrl: routeFor(upstream).baseUrl };
               }),
             };
-          } else if (isOpenProvider(agent.provider) && !activeEndpoint && attemptBackends) {
+          } else if ((isOpenProvider(agent.provider) || isCustomAcpProvider(agent.provider)) && !activeEndpoint && attemptBackends) {
             const parsedModel = model ? parseBackendModel(model) : undefined;
             const targetApis: ApiBackend[] =
               parsedModel && isApiBackend(parsedModel.backend)

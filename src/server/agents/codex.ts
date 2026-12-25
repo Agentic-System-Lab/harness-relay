@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
@@ -436,13 +436,161 @@ export async function codexConfirmLeftOut(
   if (still.length) throw new AgentRunError(t().codexStillLoaded(still));
 }
 
+const CODEX_CONFIG_MAX = 262_144;
+
+/** Bounded, non-blocking regular-file read (never blocks on a FIFO or OOMs on a huge file). */
+function readCodexRegularFile(
+  path: string,
+  maxBytes = CODEX_CONFIG_MAX,
+): { status: 'missing' } | { status: 'invalid' } | { status: 'ok'; text: string } {
+  let fd: number;
+  try {
+    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { status: 'missing' } : { status: 'invalid' };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > maxBytes) return { status: 'invalid' };
+    const out = Buffer.allocUnsafe(st.size);
+    let off = 0;
+    while (off < st.size) {
+      const n = readSync(fd, out, off, st.size - off, null);
+      if (n === 0) break;
+      off += n;
+    }
+    return { status: 'ok', text: (off === st.size ? out : out.subarray(0, off)).toString('utf8') };
+  } catch {
+    return { status: 'invalid' };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Normalizes a TOML table header or dotted key path (strips quotes and spaces around `.`). */
+function normalizeTomlPath(raw: string): string {
+  return raw
+    .split('.')
+    .map((s) => s.trim().replace(/^(['"])(.*)\1$/, '$2'))
+    .filter(Boolean)
+    .join('.');
+}
+
+/** Extracts a single- or double-quoted TOML string value (ignoring trailing `#` comments). */
+function parseTomlStringValue(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"')) {
+    const m = /^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/.exec(trimmed);
+    return m ? m[1]!.replace(/\\(["\\])/g, '$1') : undefined;
+  }
+  if (trimmed.startsWith("'")) {
+    const m = /^'([^']*)'\s*(?:#.*)?$/.exec(trimmed);
+    return m ? m[1]! : undefined;
+  }
+  return undefined;
+}
+
+/** Recursively extracts string values from a TOML inline table body (bounded depth). */
+function parseTomlInlineTable(prefix: string, body: string, entries: Map<string, string>, depth = 0): void {
+  if (depth > 4) return;
+  let i = 0;
+  const n = body.length;
+  while (i < n) {
+    while (i < n && (body[i] === ' ' || body[i] === '\t' || body[i] === ',')) i++;
+    if (i >= n) break;
+    const eq = body.indexOf('=', i);
+    if (eq < 0) break;
+    const subKey = normalizeTomlPath(body.slice(i, eq));
+    i = eq + 1;
+    while (i < n && (body[i] === ' ' || body[i] === '\t')) i++;
+    if (i >= n) break;
+    let valEnd = i;
+    if (body[i] === '{') {
+      let braces = 0;
+      let quote: '"' | "'" | undefined;
+      while (valEnd < n) {
+        const ch = body[valEnd]!;
+        if (quote) {
+          if (ch === '\\' && quote === '"') valEnd++;
+          else if (ch === quote) quote = undefined;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === '{') {
+          braces++;
+        } else if (ch === '}') {
+          braces--;
+          if (braces === 0) {
+            valEnd++;
+            break;
+          }
+        }
+        valEnd++;
+      }
+      const nested = body.slice(i + 1, valEnd - 1);
+      if (subKey) parseTomlInlineTable(`${prefix}.${subKey}`, nested, entries, depth + 1);
+    } else {
+      let quote: '"' | "'" | undefined;
+      while (valEnd < n) {
+        const ch = body[valEnd]!;
+        if (quote) {
+          if (ch === '\\' && quote === '"') valEnd++;
+          else if (ch === quote) quote = undefined;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === ',') {
+          break;
+        }
+        valEnd++;
+      }
+      const subVal = parseTomlStringValue(body.slice(i, valEnd));
+      if (subKey && subVal !== undefined) entries.set(`${prefix}.${subKey}`, subVal);
+    }
+    i = valEnd;
+  }
+}
+
+/**
+ * Lightweight fail-closed TOML string reader covering section headers, key = "value" / 'value'
+ * with double/single quotes, dotted keys, quoted/spaced section headers, and nested inline tables.
+ */
+function parseTomlStringEntries(text: string): Map<string, string> {
+  const entries = new Map<string, string>();
+  let section = '';
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const sec = /^\[([^\[\]]+)\]\s*(?:#.*)?$/.exec(line);
+    if (sec) {
+      section = normalizeTomlPath(sec[1]!);
+      continue;
+    }
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const rawKey = normalizeTomlPath(line.slice(0, eq));
+    if (!rawKey) continue;
+    const fullKey = section ? `${section}.${rawKey}` : rawKey;
+    const rhs = line.slice(eq + 1).trim();
+    const str = parseTomlStringValue(rhs);
+    if (str !== undefined) {
+      entries.set(fullKey, str);
+      continue;
+    }
+    const inline = /^\{([\s\S]*)\}\s*(?:#.*)?$/.exec(rhs);
+    if (inline) parseTomlInlineTable(fullKey, inline[1]!, entries);
+  }
+  return entries;
+}
+
 /**
  * Whether a first-party Codex turn (not on a custom endpoint) is eligible to route through the
  * loopback cost proxy via `openai_base_url`:
- * - Authenticated via OpenAI API key (`CODEX_API_KEY` / `OPENAI_API_KEY` in env, or `auth.json`
- *   with `auth_mode === 'apikey'` or a saved `OPENAI_API_KEY` and no ChatGPT OAuth token).
- * - Neither `OPENAI_BASE_URL` nor `<CODEX_HOME>/config.toml` already points Codex at a custom
- *   model provider or custom OpenAI base URL.
+ * - Neither `OPENAI_BASE_URL` nor `<CODEX_HOME>/config.toml` (including active `profile` /
+ *   `[profiles.<name>]`, `oss_provider`, `forced_login_method`, and `[model_providers.openai]`)
+ *   already configures a custom provider, custom OpenAI base URL, or forced ChatGPT OAuth.
+ * - Fails closed if `config.toml` exists but cannot be safely read.
+ * - Authenticated via OpenAI API key: explicit `CODEX_API_KEY` wins; otherwise inspects
+ *   `<CODEX_HOME>/auth.json` BEFORE falling back to ambient `OPENAI_API_KEY`, so ChatGPT OAuth
+ *   sessions are never hijacked when a shell happens to export `OPENAI_API_KEY`.
  */
 export function codexFirstPartyOpenAiEligible(env: NodeJS.ProcessEnv, homeDir: string = homedir()): boolean {
   const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
@@ -451,56 +599,48 @@ export function codexFirstPartyOpenAiEligible(env: NodeJS.ProcessEnv, homeDir: s
 
   const codexHome = env.CODEX_HOME?.trim() || join(homeDir, '.codex');
 
-  // Inspect config.toml for a custom model_provider or openai_base_url / [model_providers.openai].base_url.
-  try {
-    const cfgPath = join(codexHome, 'config.toml');
-    const st = statSync(cfgPath);
-    if (st.isFile() && st.size <= 262_144) {
-      const text = readFileSync(cfgPath, 'utf8');
-      let section = '';
-      for (const rawLine of text.split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith('#')) continue;
-        const sec = /^\[([^\]]+)\]/.exec(line);
-        if (sec) {
-          section = sec[1]!.trim();
-          continue;
-        }
-        const kv = /^([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"/.exec(line);
-        if (!kv) continue;
-        const [, key, val] = kv;
-        if (section === '' && key === 'model_provider' && val && val !== 'openai') return false;
-        if (section === '' && key === 'openai_base_url' && val && val.replace(/\/+$/, '') !== DEFAULT_OPENAI_BASE) return false;
-        if (section === 'model_providers.openai' && key === 'base_url' && val && val.replace(/\/+$/, '') !== DEFAULT_OPENAI_BASE) {
-          return false;
-        }
-      }
+  const cfg = readCodexRegularFile(join(codexHome, 'config.toml'));
+  if (cfg.status === 'invalid') return false;
+  if (cfg.status === 'ok') {
+    const entries = parseTomlStringEntries(cfg.text);
+    const activeProfile = entries.get('profile')?.trim();
+    const prefixes = activeProfile ? ['', `profiles.${activeProfile}.`] : [''];
+    for (const p of prefixes) {
+      const mp = entries.get(`${p}model_provider`)?.trim();
+      if (mp && mp !== 'openai') return false;
+      const base = entries.get(`${p}openai_base_url`)?.trim();
+      if (base && base.replace(/\/+$/, '') !== DEFAULT_OPENAI_BASE) return false;
+      const loginMethod = entries.get(`${p}forced_login_method`)?.trim();
+      if (loginMethod === 'chatgpt') return false;
+      if (entries.get(`${p}oss_provider`)?.trim()) return false;
     }
-  } catch {
-    // Missing or unreadable config.toml: defaults apply.
+    const providerBase = entries.get('model_providers.openai.base_url')?.trim();
+    if (providerBase && providerBase.replace(/\/+$/, '') !== DEFAULT_OPENAI_BASE) return false;
   }
 
-  if (env.CODEX_API_KEY?.trim() || env.OPENAI_API_KEY?.trim()) return true;
+  // Explicit CODEX_API_KEY overrides auth.json (when forced_login_method is not chatgpt).
+  if (env.CODEX_API_KEY?.trim()) return true;
 
-  try {
-    const authPath = join(codexHome, 'auth.json');
-    const st = statSync(authPath);
-    if (st.isFile() && st.size <= 262_144) {
-      const parsed = JSON.parse(readFileSync(authPath, 'utf8')) as {
+  // Check auth.json BEFORE ambient OPENAI_API_KEY so ChatGPT OAuth sessions are never hijacked.
+  const auth = readCodexRegularFile(join(codexHome, 'auth.json'));
+  if (auth.status === 'invalid') return false;
+  if (auth.status === 'ok') {
+    try {
+      const parsed = JSON.parse(auth.text) as {
         auth_mode?: unknown;
         OPENAI_API_KEY?: unknown;
         tokens?: { access_token?: unknown } | null;
       };
       if (parsed.auth_mode === 'apikey') return true;
       if (parsed.auth_mode === 'chatgpt') return false;
-      if (typeof parsed.OPENAI_API_KEY === 'string' && parsed.OPENAI_API_KEY.trim() && !parsed.tokens?.access_token) {
-        return true;
-      }
+      if (parsed.tokens?.access_token) return false;
+      if (typeof parsed.OPENAI_API_KEY === 'string' && parsed.OPENAI_API_KEY.trim()) return true;
+    } catch {
+      return false;
     }
-  } catch {
-    // Missing or unreadable auth.json
   }
-  return false;
+
+  return Boolean(env.OPENAI_API_KEY?.trim());
 }
 
 /** The model provider Harness Relay names one of the user's own endpoints in a thread's config. */

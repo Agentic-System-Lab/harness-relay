@@ -60,8 +60,10 @@ export interface PatchStoreStats {
 
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g;
-/** Matches line-numbered file views such as Claude Code Read (`   42→code`), `cat -n` (`42\tcode`), Cline (` 42 | code`), or OpenCode (`00042| code`). */
-const LINE_NUM_PREFIX_RE = /^\s*\d+(?:→|\t|\s*\|\s?)/;
+/** Matches arrow/tab line-numbered file views such as Claude Code Read (`   42→code`) and `cat -n` (`42\tcode`). */
+const LINE_NUM_PREFIX_RE = /^\s*\d+(?:→|\t)/;
+/** Matches pipe-prefixed file views such as Cline (` 42 | code`) and OpenCode (`00042| code`). */
+const PIPE_LINE_NUM_PREFIX_RE = /^\s*\d+(?:\s\|\s|\|\s?)/;
 const JSON_WRAPPED_TEXT_FIELDS = ['result', 'content', 'output', 'stdout', 'text'] as const;
 const POINTER_LINE_RE = /^\[same \d+ lines as output #\d+/;
 
@@ -76,7 +78,14 @@ function hashText(parts: readonly string[]): string {
 
 /** Normalize a line solely for cross-tool duplicate matching (strips Read line numbers & outer indentation noise). */
 export function canonicalLineForMatch(line: string): string {
-  const stripped = line.replace(LINE_NUM_PREFIX_RE, '');
+  let stripped = line.replace(LINE_NUM_PREFIX_RE, '');
+  if (stripped === line && PIPE_LINE_NUM_PREFIX_RE.test(line)) {
+    const candidate = line.replace(PIPE_LINE_NUM_PREFIX_RE, '');
+    // Do not strip numeric first columns of pipe-delimited tables (e.g. `10 | src/app.ts | 120` or `10 | val |`).
+    if (!candidate.includes(' | ') && !/\|\s*$/.test(candidate)) {
+      stripped = candidate;
+    }
+  }
   return stripped.trimEnd();
 }
 
@@ -352,7 +361,7 @@ export class BlockPatchStore {
       }
       // Subagent or post-compaction fallback: earlier referenced output is absent from this request.
       // Re-compact safely against only `visible` without mutating the primary frozen patch entry.
-      const fallback = this.runPasses(originalText, visible);
+      const fallback = this.runPasses(originalText, visible, o.label ?? '');
       const changed = fallback.text !== originalText;
       return {
         text: fallback.text,
@@ -396,8 +405,8 @@ export class BlockPatchStore {
     const res = this.runPasses(originalText, visible, o.label ?? '');
 
     // Index the final visible text (plus any JSON-wrapped multiline tool text fields, e.g. Cline `read_files`)
-    // so later outputs can point to it (never indexing pointer lines).
-    if (res.indexedTexts?.length) {
+    // so later outputs can point to it (never indexing pointer lines or all-error JSON wrappers).
+    if (res.indexedTexts !== undefined) {
       for (const item of res.indexedTexts) this.indexOutput(toolCallId, item.text, item.label);
     } else {
       this.indexOutput(toolCallId, res.text, o.label ?? '');
@@ -490,12 +499,15 @@ export class BlockPatchStore {
     let pointerHits = 0;
     let pointerLinesSaved = 0;
     const referenced = new Set<string>();
-    const indexedTexts: Array<{ text: string; label: string }> = [];
+    const rawIndexedTexts: Array<{ text: string; label: string }> = [];
+    const compactedIndexedTexts: Array<{ text: string; label: string }> = [];
     let anyChanged = false;
+    let sawErrorItem = false;
 
     const visitObj = (obj: Record<string, unknown>): Record<string, unknown> => {
       const exitCode = obj.exitCode ?? obj.exit_code;
       const itemIsError = Boolean(obj.error || obj.isError || obj.is_error || (typeof exitCode === 'number' && exitCode !== 0));
+      if (itemIsError) sawErrorItem = true;
       const itemHint =
         (typeof obj.query === 'string' && obj.query) ||
         (typeof obj.path === 'string' && obj.path) ||
@@ -507,9 +519,13 @@ export class BlockPatchStore {
         const val = obj[field];
         if (typeof val !== 'string' || val.length < this.minChars) continue;
         if (val.split('\n', this.minPointerLines + 1).length < this.minPointerLines) continue;
-        if (itemIsError || looksLikeErrorOutput(val)) continue;
+        if (itemIsError || looksLikeErrorOutput(val)) {
+          sawErrorItem = true;
+          continue;
+        }
         const r = this.runTextPasses(val, visibleCallIds);
-        indexedTexts.push({ text: r.text, label: itemHint });
+        rawIndexedTexts.push({ text: val, label: itemHint });
+        compactedIndexedTexts.push({ text: r.text, label: itemHint });
         if (r.text !== val) {
           next[field] = r.text;
           objChanged = true;
@@ -532,14 +548,20 @@ export class BlockPatchStore {
       nextParsed = visitObj(parsed as Record<string, unknown>);
     }
 
-    if (!indexedTexts.length) return undefined;
+    if (!rawIndexedTexts.length) {
+      // Never fall through to passCleanup / passJsonArray when a JSON wrapper carries error-flagged items.
+      if (sawErrorItem) {
+        return { text: originalText, passes: [], pointerHits: 0, pointerLinesSaved: 0, referencedCallIds: [], indexedTexts: [] };
+      }
+      return undefined;
+    }
     if (!anyChanged) {
       // Preserve raw text while still indexing the unwrapped multiline content for subsequent turns.
-      return { text: originalText, passes: [], pointerHits: 0, pointerLinesSaved: 0, referencedCallIds: [], indexedTexts };
+      return { text: originalText, passes: [], pointerHits: 0, pointerLinesSaved: 0, referencedCallIds: [], indexedTexts: rawIndexedTexts };
     }
     const serialized = JSON.stringify(nextParsed);
     if (serialized.length >= originalText.length) {
-      return { text: originalText, passes: [], pointerHits: 0, pointerLinesSaved: 0, referencedCallIds: [], indexedTexts };
+      return { text: originalText, passes: [], pointerHits: 0, pointerLinesSaved: 0, referencedCallIds: [], indexedTexts: rawIndexedTexts };
     }
     return {
       text: serialized,
@@ -547,7 +569,7 @@ export class BlockPatchStore {
       pointerHits,
       pointerLinesSaved,
       referencedCallIds: [...referenced],
-      indexedTexts,
+      indexedTexts: compactedIndexedTexts,
     };
   }
 

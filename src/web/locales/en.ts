@@ -5005,8 +5005,9 @@ export const en: Messages = {
     costOptimization: {
       title: 'Token cost optimization',
       hint: 'Reduce repeated input tokens automatically without changing your models or breaking prompt caches. Takes effect from the next turn. On by default.',
+      docsLabel: 'Supported agents & limits',
       proxyLabel:
-        'Compact repeated tool outputs through Harness Relay’s local proxy (Claude Code, Codex API-key, Grok, open agents on API backends, and custom endpoints)',
+        'Compact repeated tool outputs through Harness Relay’s local proxy (Claude Code, Codex API-key, Grok, open agents & backend-mode custom ACP on API keys, and custom endpoints)',
       proxyFromEnv: 'Currently overridden by the environment variable RELAY_COST_PROXY; save here to take over.',
       levelLabel: 'Compaction level',
       levels: {

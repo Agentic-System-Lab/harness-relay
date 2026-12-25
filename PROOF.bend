@@ -8719,6 +8719,15 @@ def Laws.proxy_route_open_api_backend_eligible_when_ready(custom, first_party):
     case False{} False{}:
       {==}
 
+def Laws.proxy_route_supported_first_party_eligible_when_ready(custom, open_api):
+  match custom open_api:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
 # --- Ask the Project (read-only lead Q&A & task routing) --------------------
 
 def Laws.project_composer_always_defaults_to_ask_lead(has_tasks, any_active):

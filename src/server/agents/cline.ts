@@ -574,12 +574,7 @@ export function clineError(
     return new AgentRunError(t().clineBadModel(run.model, where, detail), false, undefined, 'model');
   }
   if (/cannot connect|unable to connect|econnrefused|enotfound|fetch failed|getaddrinfo|connection refused|timed? ?out/i.test(text)) {
-    return new AgentRunError(
-      t().clineUnreachable(run.endpoint?.baseUrl ?? run.apiBaseUrl ?? where, detail),
-      false,
-      undefined,
-      'connection',
-    );
+    return new AgentRunError(t().clineUnreachable(run.endpoint ? run.endpoint.baseUrl : where, detail), false, undefined, 'connection');
   }
   return new AgentRunError(t().clineFailed(detail));
 }

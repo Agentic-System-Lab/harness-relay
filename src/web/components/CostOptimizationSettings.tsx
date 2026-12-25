@@ -8,7 +8,8 @@ import {
   type CostProxyLevel,
 } from '../../shared/types';
 import { api } from '../api';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
+import { siteDocUrl } from '../siteDocs';
 import { LibraryCategory } from './ToolsSettings';
 
 const LEVELS: readonly Exclude<CostProxyLevel, 'off'>[] = ['light', 'medium', 'heavy'];
@@ -21,6 +22,7 @@ const LEVELS: readonly Exclude<CostProxyLevel, 'off'>[] = ['light', 'medium', 'h
  *   workspace has at least `workspaceIndexMinFiles` indexable files, default 10).
  */
 export function CostOptimizationSection() {
+  const { lang } = useI18n();
   const t = useT();
   const c = t.tools.costOptimization;
   const [view, setView] = useState<CostOptimizationSettingsView>();
@@ -100,7 +102,12 @@ export function CostOptimizationSection() {
 
   return (
     <LibraryCategory item="cost" title={c.title} hint={t.tools.categories.cost}>
-      <p className="muted small">{c.hint}</p>
+      <p className="muted small">
+        {c.hint}{' '}
+        <a href={siteDocUrl(lang, 'tokenCostOptimization')} target="_blank" rel="noreferrer">
+          {c.docsLabel}
+        </a>
+      </p>
       {view?.costProxySource === 'env' && <p className="muted small">{c.proxyFromEnv}</p>}
       {view?.workspaceIndexSource === 'env' && <p className="muted small">{c.indexFromEnv}</p>}
 

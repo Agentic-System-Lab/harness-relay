@@ -4,12 +4,19 @@ import { createConnection } from 'node:net';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_WORKSPACE_INDEX_MIN_FILES } from '../src/shared/types';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_WORKSPACE_INDEX_MIN_FILES,
+  type Conversation,
+  type CustomAcpHarnessView,
+  type CustomAcpProbeReport,
+} from '../src/shared/types';
 import { createApp } from '../src/server/app';
+import { runners } from '../src/server/agents';
 import { API_BACKEND_UPSTREAM, backendRun } from '../src/server/backends';
-import { clineProviderSettings } from '../src/server/agents/cline';
+import { clineError, clineProviderSettings } from '../src/server/agents/cline';
 import { codexFirstPartyOpenAiEligible, codexThreadRequest } from '../src/server/agents/codex';
+import { customAcpRunner } from '../src/server/agents/customAcp';
 import { GOOSE_API_HOST_ENV, gooseBackendHost, gooseHome, gooseUsesHttps, prepareGoose } from '../src/server/agents/goose';
 import { grokFirstPartyProxyTargets } from '../src/server/agents/grok';
 import { opencodeRunConfig } from '../src/server/agents/opencode';
@@ -21,6 +28,7 @@ import { Orchestrator } from '../src/server/orchestrator';
 import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
+import type { AgentRunner, RunOptions } from '../src/server/agents/types';
 import { gzipSync } from 'node:zlib';
 import { BlockPatchStore, looksLikeErrorOutput, passJsonArray, passSearchGroup, passTestLog } from '../src/server/toolOutputCompact';
 import {
@@ -706,11 +714,15 @@ describe('LlmCostProxy (Phase 2)', () => {
     });
     expect(gEnv[GOOSE_API_HOST_ENV.openai]).toBe(proxyUrl);
     expect(gooseUsesHttps(runOpenai)).toBe(false);
-    expect(gooseBackendHost({ model: 'openai/gpt-5.4', backends })).toBe('127.0.0.1:45678');
+    // Error-reporting host never leaks the internal loopback proxy URL for first-party API backends.
+    expect(gooseBackendHost({ model: 'openai/gpt-5.4', backends })).toBe('api.openai.com');
 
     // 3. Cline
     const clineProv = clineProviderSettings(runXai) as { providers: { xai: { settings: { baseUrl?: string } } } };
     expect(clineProv.providers.xai.settings.baseUrl).toBe(proxyUrl);
+    const clineConnErr = clineError(new Error('ECONNREFUSED'), runXai);
+    expect(clineConnErr.message).not.toContain('127.0.0.1');
+    expect(clineConnErr.message).toContain('xai');
 
     // 4. OpenHands
     const ohCfg = openhandsAgentSettings(runAnthropic, null, 'full') as { llm: { base_url?: string } };
@@ -788,5 +800,420 @@ describe('LlmCostProxy (Phase 2)', () => {
     const crErr = clineStore.compactBlock('cl3', wErr, { label: 'read_files', visibleCallIds: new Set(['cl1', 'cl2']) });
     expect(crErr.changed).toBe(false);
     expect(crErr.text).toBe(wErr);
+  });
+
+  it('hardens WebSocket upgrade (426 Upgrade header, non-loopback Host 403, abrupt reset) and multi-part/custom tool outputs', async () => {
+    const proxy = new LlmCostProxy();
+    const port = await proxy.start();
+    cleanup.push(() => proxy.stop());
+    const route = proxy.createRoute('https://api.openai.com/v1', { level: 'medium' });
+    const routePath = new URL(route.baseUrl).pathname;
+
+    const sendUpgrade = (rawReq: string) =>
+      new Promise<string>((resolve, reject) => {
+        const sock = createConnection({ host: '127.0.0.1', port }, () => sock.write(rawReq));
+        let out = '';
+        sock.on('data', (d) => (out += d.toString('utf8')));
+        sock.on('end', () => resolve(out));
+        sock.on('error', reject);
+      });
+
+    // 426 includes Upgrade: HTTP/1.1 header
+    const validResp = await sendUpgrade(
+      `GET ${routePath}/responses HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    );
+    expect(validResp.startsWith('HTTP/1.1 426 ')).toBe(true);
+    expect(validResp).toContain('Upgrade: HTTP/1.1\r\n');
+
+    // Non-loopback Host header rejected with 403
+    const badHostResp = await sendUpgrade(
+      `GET ${routePath}/responses HTTP/1.1\r\nHost: evil.example:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    );
+    expect(badHostResp.startsWith('HTTP/1.1 403 ')).toBe(true);
+
+    // Abrupt client TCP reset during upgrade must not crash the proxy
+    await new Promise<void>((resolve) => {
+      const sock = createConnection({ host: '127.0.0.1', port }, () => {
+        sock.write(
+          `GET ${routePath}/responses HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+        );
+        sock.resetAndDestroy();
+      });
+      sock.on('close', () => resolve());
+      sock.on('error', () => resolve());
+    });
+    const afterReset = await sendUpgrade(
+      `GET ${routePath}/responses HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    );
+    expect(afterReset.startsWith('HTTP/1.1 426 ')).toBe(true);
+
+    // Multi-part error protection: an error marker in part 0 protects part 1 in both openai-chat and openai-responses
+    const repeated = Array.from({ length: 30 }, (_, i) => `export const multi_line_${i} = ${i}; // padding`).join('\n');
+    const chatErrStore = new BlockPatchStore({ level: 'medium' });
+    const chatErr = rewriteRequestPayload(
+      'openai-chat',
+      {
+        model: 'grok-4',
+        messages: [
+          { role: 'assistant', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+          { role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: repeated }] },
+          { role: 'assistant', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'bash', arguments: '{}' } }] },
+          {
+            role: 'tool',
+            tool_call_id: 'c2',
+            content: [
+              { type: 'text', text: 'Exit code: 1\nFAIL src/a.test.ts' },
+              { type: 'text', text: repeated },
+            ],
+          },
+        ],
+      },
+      chatErrStore,
+    );
+    expect(chatErr.compactedThisTurn).toBe(0);
+    expect(JSON.stringify(chatErr.payload)).not.toContain('[same ');
+
+    // openai-responses custom_tool_call_output and local_shell_call_output are compacted too
+    const customRespStore = new BlockPatchStore({ level: 'medium' });
+    const customResp = rewriteRequestPayload(
+      'openai-responses',
+      {
+        model: 'gpt-5.4',
+        input: [
+          { type: 'custom_tool_call', call_id: 'ct1', name: 'apply_patch' },
+          { type: 'custom_tool_call_output', call_id: 'ct1', output: repeated },
+          { type: 'local_shell_call', call_id: 'sh1' },
+          { type: 'local_shell_call_output', call_id: 'sh1', output: repeated },
+        ],
+      },
+      customRespStore,
+    );
+    expect(customResp.compactedThisTurn).toBe(1);
+    expect(JSON.stringify(customResp.payload)).toContain('[same 30 lines as output #1');
+  });
+
+  it('handles Codex/Grok TOML & auth edge cases fail-closed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-toml-edge-'));
+    cleanup.push(async () => rmSync(dir, { recursive: true, force: true }));
+
+    // ChatGPT OAuth auth.json + ambient OPENAI_API_KEY must stay ineligible; CODEX_API_KEY overrides auth.json
+    const codexOauth = join(dir, 'codex-oauth');
+    mkdirSync(codexOauth, { recursive: true });
+    writeFileSync(join(codexOauth, 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: 'tok' } }));
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexOauth, OPENAI_API_KEY: 'sk-ambient' })).toBe(false);
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexOauth, CODEX_API_KEY: 'sk-explicit' })).toBe(true);
+
+    // Single-quoted TOML, comments, dotted keys, inline table, profiles, forced_login_method, oss_provider, oversized config
+    const cases: Array<[string, string]> = [
+      ['single-quote-provider', "model_provider = 'azure' # comment\n"],
+      ['dotted-base-url', "model_providers.openai.base_url = 'https://proxy.example/v1'\n"],
+      ['inline-table', 'model_providers = { openai = { base_url = "https://proxy.example/v1" } }\n'],
+      ['profile-override', 'profile = "corp"\n[profiles.corp]\nmodel_provider = "azure"\n'],
+      ['forced-chatgpt', 'forced_login_method = "chatgpt"\n'],
+      ['oss-provider', 'oss_provider = "ollama"\n'],
+      ['oversized', 'x = "' + 'a'.repeat(300 * 1024) + '"\n'],
+    ];
+    for (const [name, toml] of cases) {
+      const home = join(dir, `codex-${name}`);
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, 'config.toml'), toml);
+      expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: home, OPENAI_API_KEY: 'sk-1' }), name).toBe(false);
+    }
+
+    // Standard first-party openai provider with comment stays eligible
+    const codexOk = join(dir, 'codex-ok');
+    mkdirSync(codexOk, { recursive: true });
+    writeFileSync(join(codexOk, 'config.toml'), "model_provider = 'openai' # default\n");
+    expect(codexFirstPartyOpenAiEligible({ CODEX_HOME: codexOk, OPENAI_API_KEY: 'sk-1' })).toBe(true);
+
+    // Grok: XAI_API_BASE_URL, single quotes, dotted keys, models_base_url, oversized config
+    const grokBase = join(dir, 'grok-base');
+    mkdirSync(grokBase, { recursive: true });
+    expect(grokFirstPartyProxyTargets({ GROK_HOME: grokBase, XAI_API_BASE_URL: 'https://xai-corp.example/v1' })).toEqual({
+      cliChatProxy: true,
+      xaiApi: false,
+    });
+
+    const grokDotted = join(dir, 'grok-dotted');
+    mkdirSync(grokDotted, { recursive: true });
+    writeFileSync(join(grokDotted, 'config.toml'), "endpoints.cli_chat_proxy_base_url = 'https://corp.example/v1' # override\n");
+    expect(grokFirstPartyProxyTargets({ GROK_HOME: grokDotted })).toEqual({ cliChatProxy: false, xaiApi: true });
+
+    const grokModelsUrl = join(dir, 'grok-models');
+    mkdirSync(grokModelsUrl, { recursive: true });
+    writeFileSync(join(grokModelsUrl, 'config.toml'), 'models_base_url = "https://local.example/v1"\n');
+    expect(grokFirstPartyProxyTargets({ GROK_HOME: grokModelsUrl })).toEqual({ cliChatProxy: false, xaiApi: false });
+
+    const grokBig = join(dir, 'grok-big');
+    mkdirSync(grokBig, { recursive: true });
+    writeFileSync(join(grokBig, 'config.toml'), 'a = "' + 'z'.repeat(300 * 1024) + '"\n');
+    expect(grokFirstPartyProxyTargets({ GROK_HOME: grokBig })).toEqual({ cliChatProxy: false, xaiApi: false });
+  });
+
+  it('preserves all-error JSON wrappers in heavy mode and does not corrupt pipe-delimited numeric tables', () => {
+    // 20 error-flagged JSON items in heavy mode must NOT fall through to passJsonArray and must NOT be indexed
+    const store = new BlockPatchStore({ level: 'heavy' });
+    const body = Array.from({ length: 15 }, (_, i) => ` ${i + 1} | const err_ctx_${i} = ${i};`).join('\n');
+    const errItems = Array.from({ length: 20 }, (_, i) => ({ query: `f${i}.ts`, error: 'ENOENT', result: body }));
+    const errJson = JSON.stringify(errItems);
+    const rErr = store.compactBlock('e1', errJson, { label: 'read_files' });
+    expect(rErr.changed).toBe(false);
+    expect(rErr.text).toBe(errJson);
+
+    // Later non-error read of the same body must NOT fold against the unindexed error output
+    const okJson = JSON.stringify([{ query: 'f0.ts', result: body }]);
+    const rOk = store.compactBlock('ok1', okJson, { label: 'read_files', visibleCallIds: new Set(['e1']) });
+    expect(rOk.changed).toBe(false);
+    expect(rOk.text).not.toContain('[same ');
+
+    // Multi-column pipe tables (`10 | src/app.ts | 120`) must NOT strip the leading number column
+    const tableStore = new BlockPatchStore({ level: 'medium' });
+    const table1 = Array.from({ length: 30 }, (_, i) => `${i + 10} | src/mod_${i}.ts | ${i * 5}`).join('\n');
+    const table2 = Array.from({ length: 30 }, (_, i) => `${i + 900} | src/mod_${i}.ts | ${i * 5}`).join('\n');
+    tableStore.compactBlock('t1', table1, { label: 'query' });
+    const t2Res = tableStore.compactBlock('t2', table2, { label: 'query', visibleCallIds: new Set(['t1']) });
+    expect(t2Res.changed).toBe(false);
+    expect(t2Res.text).toBe(table2);
+  });
+
+  it('wires apiBaseUrl into custom ACP harnesses in backend authMode and routes providers through Orchestrator', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-orch-proxy-'));
+    cleanup.push(async () => rmSync(dir, { recursive: true, force: true }));
+
+    // 1. Custom ACP runner in authMode: 'backend' passes apiBaseUrl into OPENAI_BASE_URL / ANTHROPIC_BASE_URL / xAI
+    const envEchoScript = join(dir, 'echo-acp.mjs');
+    writeFileSync(
+      envEchoScript,
+      `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (req.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: req.id, result: { sessionId: 's1' } });
+  } else if (req.method === 'session/prompt') {
+    const summary = JSON.stringify({
+      OPENAI_BASE_URL: process.env.OPENAI_BASE_URL ?? null,
+      ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL ?? null,
+    });
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: summary } } },
+    });
+    send({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`,
+    );
+
+    const proxyUrl = 'http://127.0.0.1:45679/r/customacproute12345';
+    const probe: CustomAcpProbeReport = {
+      checkedAt: 1,
+      verdict: 'pass',
+      checks: [],
+      capabilities: {
+        agentName: 'Acme',
+        agentVersion: '1.0.0',
+        modes: [],
+        models: [],
+        efforts: [],
+        sessionResume: false,
+        loadSession: false,
+        mcpHttp: false,
+        imagePrompt: false,
+        sandboxOk: true,
+        modelVia: 'none',
+      },
+    };
+    const harness: CustomAcpHarnessView = {
+      id: 'acme-backend',
+      provider: 'acp:acme-backend',
+      name: 'Acme Backend',
+      bin: process.execPath,
+      args: [envEchoScript],
+      authMode: 'backend',
+      defaultModel: 'openai/gpt-5.4',
+      warningsAcknowledged: false,
+      createdAt: 1,
+      updatedAt: 1,
+      probe,
+    };
+    const runner = customAcpRunner(harness);
+    const runEnvCheck = async (model: string) => {
+      let reply = '';
+      await runner.run({
+        bin: harness.bin,
+        env: { ...process.env, RELAY_DATA_DIR: dir },
+        backends: {
+          apis: { openai: 'sk-o', anthropic: 'sk-a', xai: 'sk-x' },
+          apiBaseUrls: { openai: proxyUrl, anthropic: proxyUrl, xai: proxyUrl },
+          endpoints: [],
+        },
+        model,
+        prompt: 'hi',
+        systemPrompt: '',
+        cwd: dir,
+        permission: 'full',
+        signal: new AbortController().signal,
+        onEvent: (e) => {
+          if (e.type === 'text') reply += e.text;
+        },
+      });
+      return JSON.parse(reply) as { OPENAI_BASE_URL: string | null; ANTHROPIC_BASE_URL: string | null };
+    };
+    expect(await runEnvCheck('openai/gpt-5.4')).toEqual({ OPENAI_BASE_URL: proxyUrl, ANTHROPIC_BASE_URL: null });
+    expect(await runEnvCheck('anthropic/claude-sonnet-4-5')).toEqual({ OPENAI_BASE_URL: null, ANTHROPIC_BASE_URL: proxyUrl });
+    expect(await runEnvCheck('xai/grok-4')).toEqual({ OPENAI_BASE_URL: proxyUrl, ANTHROPIC_BASE_URL: null });
+
+    // 2. Orchestrator routes Codex (API key vs OAuth), Grok, Pi (API backend), and Custom ACP (backend vs own)
+    const db = openDatabase(join(dir, 'relay.db'));
+    cleanup.push(async () => db.close());
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    settings.backends.setApiKey('openai', 'sk-o-test');
+    settings.backends.setApiKey('anthropic', 'sk-a-test');
+    settings.setCostOptimization({ costProxy: 'medium' });
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+
+    const acpBackend = settings.customAcp.save({
+      id: 'acp-backend',
+      name: 'ACP Backend',
+      bin: process.execPath,
+      args: [envEchoScript],
+      authMode: 'backend',
+      defaultModel: 'anthropic/claude-sonnet-4-5',
+      probe,
+      warningsAcknowledged: false,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const acpOwn = settings.customAcp.save({
+      id: 'acp-own',
+      name: 'ACP Own',
+      bin: process.execPath,
+      args: [envEchoScript],
+      authMode: 'own',
+      probe,
+      warningsAcknowledged: false,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    const proxy = new LlmCostProxy();
+    await proxy.start();
+    cleanup.push(() => proxy.stop());
+
+    const captured = new Map<string, RunOptions>();
+    const fakeRunner = (provider: 'codex' | 'grok' | 'pi'): AgentRunner => ({
+      provider,
+      run: async (o) => {
+        captured.set(provider, o);
+        o.onEvent({ type: 'text', text: 'ok' });
+        return { sessionId: `sess-${provider}` };
+      },
+    });
+    const prevRunners = { codex: runners.codex, grok: runners.grok, pi: runners.pi };
+    runners.codex = fakeRunner('codex');
+    runners.grok = fakeRunner('grok');
+    runners.pi = fakeRunner('pi');
+    cleanup.push(async () => {
+      runners.codex = prevRunners.codex;
+      runners.grok = prevRunners.grok;
+      runners.pi = prevRunners.pi;
+    });
+
+    const codexHomeApi = join(dir, 'codex-api');
+    mkdirSync(codexHomeApi, { recursive: true });
+    writeFileSync(join(codexHomeApi, 'auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-c' }));
+    const grokHome = join(dir, 'grok-home');
+    mkdirSync(grokHome, { recursive: true });
+
+    const envKeys = [
+      'CODEX_HOME',
+      'GROK_HOME',
+      'OPENAI_BASE_URL',
+      'ANTHROPIC_BASE_URL',
+      'GROK_CLI_CHAT_PROXY_BASE_URL',
+      'GROK_XAI_API_BASE_URL',
+      'GROK_MODELS_BASE_URL',
+      'XAI_API_BASE_URL',
+      'RELAY_DATA_DIR',
+    ] as const;
+    const savedEnv: Partial<Record<(typeof envKeys)[number], string | undefined>> = {};
+    for (const k of envKeys) savedEnv[k] = process.env[k];
+    cleanup.push(async () => {
+      for (const k of envKeys) {
+        if (savedEnv[k] === undefined) delete process.env[k];
+        else process.env[k] = savedEnv[k];
+      }
+    });
+    process.env.CODEX_HOME = codexHomeApi;
+    process.env.GROK_HOME = grokHome;
+    process.env.RELAY_DATA_DIR = dir;
+    delete process.env.OPENAI_BASE_URL;
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.GROK_CLI_CHAT_PROXY_BASE_URL;
+    delete process.env.GROK_XAI_API_BASE_URL;
+    delete process.env.GROK_MODELS_BASE_URL;
+    delete process.env.XAI_API_BASE_URL;
+
+    const hub = new Hub();
+    const orch = new Orchestrator(store, hub, settings);
+    orch.costProxy = proxy;
+    cleanup.push(async () => {
+      orch.stopAll();
+      await orch.settled(5000);
+    });
+
+    const conv: Conversation = {
+      id: 'conv-orch-proxy',
+      title: 'Proxy routing',
+      createdAt: 0,
+      updatedAt: 0,
+      agents: [
+        { id: 'c', name: 'Codex', provider: 'codex', role: '' },
+        { id: 'g', name: 'Grok', provider: 'grok', role: '' },
+        { id: 'p', name: 'Pi', provider: 'pi', model: 'openai/gpt-5.4', role: '' },
+        { id: 'ab', name: 'AcpBack', provider: acpBackend.provider, model: 'anthropic/claude-sonnet-4-5', role: '' },
+        { id: 'ao', name: 'AcpOwn', provider: acpOwn.provider, role: '' },
+      ],
+      settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'full', cwd: dir },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(conv);
+
+    const runTurn = async (mention: string) => {
+      await orch.send(conv.id, mention);
+      await vi.waitFor(() => expect(orch.isRunning(conv.id)).toBe(false), { timeout: 10_000, interval: 50 });
+    };
+    await runTurn('@Codex hi');
+    await runTurn('@Grok hi');
+    await runTurn('@Pi hi');
+    await runTurn('@AcpBack hi');
+    await runTurn('@AcpOwn hi');
+
+    const proxyPrefix = `http://127.0.0.1:${proxy.listeningPort()}/r/`;
+    expect(captured.get('codex')?.codexOpenAiBaseUrl?.startsWith(proxyPrefix)).toBe(true);
+    expect(captured.get('grok')?.env.GROK_CLI_CHAT_PROXY_BASE_URL?.startsWith(proxyPrefix)).toBe(true);
+    expect(captured.get('grok')?.env.GROK_XAI_API_BASE_URL?.startsWith(proxyPrefix)).toBe(true);
+    expect(captured.get('pi')?.backends?.apiBaseUrls?.openai?.startsWith(proxyPrefix)).toBe(true);
+
+    const latest = store.get(conv.id)!;
+    const replyOf = (agentId: string) => {
+      const msg = latest.messages.find((m) => m.author.kind === 'agent' && m.author.agentId === agentId);
+      return JSON.parse(msg!.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')) as {
+        OPENAI_BASE_URL: string | null;
+        ANTHROPIC_BASE_URL: string | null;
+      };
+    };
+    expect(replyOf('ab').ANTHROPIC_BASE_URL?.startsWith(proxyPrefix)).toBe(true);
+    expect(replyOf('ao')).toEqual({ OPENAI_BASE_URL: null, ANTHROPIC_BASE_URL: null });
   });
 });

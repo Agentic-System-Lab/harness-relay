@@ -777,10 +777,23 @@
             </p>
             <ul>
               <li>
-                <b>本機工具輸出壓縮代理</b>（預設<b>中度</b>）：將自訂模型端點、五個開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）使用 OpenAI／Anthropic／xAI API 金鑰的回合，以及預設 Claude Code、使用 OpenAI API 金鑰的 Codex 與第一方 Grok 回合，導經僅監聽 <code>127.0.0.1</code> 的本機代理。每段新工具輸出只在首次出現時壓縮一次並依內容雜湊鎖定——將重複或編輯後行號偏移的重讀檔案折疊為跨工具指標、精簡冗長的通過測試紀錄（保留失敗與總結）、將重複的 <code>grep</code> 路徑分組，並在<b>重度</b>模式下摘要大型同構 JSON 陣列。錯誤輸出絕不修改。（第一方 Codex ChatGPT OAuth、GitHub Copilot、Antigravity 與 Muse Code 維持直連。）
+                <b>本機工具輸出壓縮代理</b>（預設<b>中度</b>）：將支援的模型流量導經僅監聽 <code>127.0.0.1</code> 的本機代理（對 WebSocket 升級探測回 <code>426</code>，讓 Codex 等用戶端自動退回標準 HTTP SSE）。每段新工具輸出只在首次出現時壓縮一次並依內容雜湊鎖定——將重複或編輯後行號偏移的重讀檔案（含 Cline <code>read_files</code> 等 JSON 包裝格式）折疊為跨工具指標、精簡冗長的通過測試紀錄（保留失敗與總結）、將重複的 <code>grep</code> 路徑分組，並在<b>重度</b>模式下摘要大型同構 JSON 陣列。錯誤輸出絕不修改。
               </li>
               <li>
-                <b>唯讀 <code>workspace_index</code> SQLite 工具</b>（預設<b>開啟</b>、最少 10 檔門檻、單檔上限 2048 KB、最多 10,000 檔）：於記憶體增量建立工作區的 <code>files</code>、<code>symbols</code>（TS/JS、Python、Go、Rust）與 <code>headings</code>（Markdown／JSON／中繼資料）索引，讓達檔案門檻的工作區可一次完成跨檔結構查詢與統計，而在極小資料夾自動不掛載以避免白付 MCP schema 成本。強制唯讀 <code>SELECT</code> 查詢並跳過符號連結、<code>.env</code>／金鑰檔與受保護路徑。
+                <b>唯讀 <code>workspace_index</code> SQLite 工具</b>（預設<b>開啟</b>、最少 10 檔門檻、單檔上限 2048 KB、最多 10,000 檔）：於記憶體增量建立工作區的 <code>files</code>、<code>symbols</code>（TS/JS、Python、Go、Rust）與 <code>headings</code>（Markdown／JSON／中繼資料）索引，讓達檔案門檻的工作區可一次完成跨檔結構查詢與統計，而在極小資料夾自動不掛載以避免白付 MCP schema 成本。<b>所有</b>能使用 Harness Relay gateway 的 CLI（包含 Antigravity、Codex ChatGPT 登入、Copilot、Muse Code 與客製化 ACP）皆適用。強制唯讀 <code>SELECT</code> 查詢並跳過符號連結、<code>.env</code>／金鑰檔與受保護路徑。
+              </li>
+            </ul>
+            <p><b>支援範圍與限制：</b></p>
+            <ul>
+              <li>
+                <b>會經過本機壓縮代理的對象</b>：所有支援自訂端點的 CLI（Claude Code、Codex、Grok、Copilot BYOK、五個開源 agent 與 <code>backend</code> 認證模式的客製化 ACP）連往自訂模型端點（vLLM、Ollama、LM Studio 等）；五個開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）與 <code>backend</code> 模式客製化 ACP 使用 OpenAI／Anthropic／xAI API 金鑰的回合；第一方 <b>Claude Code</b>（Anthropic OAuth 或 API 金鑰，走 Bedrock／Vertex 或自訂 <code>ANTHROPIC_BASE_URL</code> 時略過）；第一方 <b>Codex</b> 使用 OpenAI API 金鑰的回合（透過 <code>openai_base_url</code>，有自訂 <code>config.toml</code> provider／網址時略過）；以及第一方 <b>Grok</b>（<code>grok login</code> 與 <code>XAI_API_KEY</code>，有自訂覆寫時略過）。
+              </li>
+              <li>
+                <b>不經本機代理（維持直連）與原因</b>：
+                <b>Codex 的 ChatGPT OAuth 訂閱登入</b>（走 <code>chatgpt.com/backend-api/</code>，同網域混有帳號、cloud skills、plugins 與 connectors 等非推論控制面 API，避免介入影響認證與控制面）；<b>Antigravity</b>（使用 Google 私有 Cloud Code／Gemini 協議而非 OpenAI／Anthropic JSON，且 Google 消費者登入政策要求未改動二進位直連）；<b>第一方 GitHub Copilot 登入</b>（走 GitHub 託管端點且無第一方 base URL 覆寫，僅 BYOK 自訂端點可走代理）；<b>Muse Code</b>（綁定 Meta 專屬 Model API 與目錄）；以及 <b><code>own</code> 認證模式的客製化 ACP</b>（例如 Qwen Code、MiniMax Code 原生登入，由各自私有設定檔直連）。
+              </li>
+              <li>
+                <b>適用情境說明</b>：本機壓縮代理在多輪「修改 → 重讀 → 跑測試／grep」的開發除錯迴圈效益最大（實測可減少約 10%–44% 累積工具輸出字元且不破壞 Prompt Cache）；若對話以單次讀檔、論文 PDF 或圖片檢視為主，因重複純文字工具輸出不多，壓縮效果有限（但 <code>workspace_index</code> 與工具庫按需掛載仍照常生效）。
               </li>
             </ul>
           </section>

@@ -279,13 +279,15 @@ export function rewriteRequestPayload(
           return { ...msg, content: res.text };
         }
       } else if (Array.isArray(msg.content)) {
+        const parts = msg.content as Array<Record<string, unknown>>;
+        const callIsError = parts.some((p) => p?.type === 'text' && typeof p.text === 'string' && looksLikeErrorOutput(p.text));
         let partChanged = false;
-        const nextParts = (msg.content as Array<Record<string, unknown>>).map((part, idx) => {
+        const nextParts = parts.map((part, idx) => {
           if (part?.type !== 'text' || typeof part.text !== 'string') return part;
           const partId = `${callId}#${idx}`;
           const res = store.compactBlock(partId, part.text, {
             label,
-            isError: looksLikeErrorOutput(part.text),
+            isError: callIsError,
             visibleCallIds,
           });
           visibleCallIds.add(partId);
@@ -311,20 +313,31 @@ export function rewriteRequestPayload(
     const items = payload.input as Array<Record<string, unknown>>;
 
     for (const item of items) {
-      if (item?.type === 'function_call' && typeof item.call_id === 'string' && typeof item.name === 'string') {
+      if (
+        (item?.type === 'function_call' || item?.type === 'custom_tool_call') &&
+        typeof item.call_id === 'string' &&
+        typeof item.name === 'string'
+      ) {
         let parsedArgs: unknown;
+        const rawArgs = item.arguments ?? item.input;
         try {
-          parsedArgs = typeof item.arguments === 'string' ? JSON.parse(item.arguments) : item.arguments;
+          parsedArgs = typeof rawArgs === 'string' ? JSON.parse(rawArgs) : rawArgs;
         } catch {
           parsedArgs = undefined;
         }
         toolLabels.set(item.call_id, summarizeToolInput(item.name, parsedArgs));
+      } else if (item?.type === 'local_shell_call' && typeof item.call_id === 'string') {
+        const action = item.action as { command?: unknown } | undefined;
+        const cmd = Array.isArray(action?.command) ? action.command.join(' ') : action?.command;
+        toolLabels.set(item.call_id, summarizeToolInput('shell', cmd ? { cmd } : undefined));
       }
     }
 
     const visibleCallIds = new Set<string>();
     const nextItems = items.map((item) => {
-      if (item?.type !== 'function_call_output') return item;
+      if (item?.type !== 'function_call_output' && item?.type !== 'custom_tool_call_output' && item?.type !== 'local_shell_call_output') {
+        return item;
+      }
       const callId = typeof item.call_id === 'string' ? item.call_id : '';
       const label = toolLabels.get(callId) ?? '';
       if (typeof item.output === 'string') {
@@ -341,13 +354,17 @@ export function rewriteRequestPayload(
         return item;
       }
       if (Array.isArray(item.output)) {
+        const parts = item.output as Array<Record<string, unknown>>;
+        const callIsError = parts.some(
+          (p) => (p?.type === 'input_text' || p?.type === 'text') && typeof p.text === 'string' && looksLikeErrorOutput(p.text),
+        );
         let partChanged = false;
-        const nextParts = (item.output as Array<Record<string, unknown>>).map((part, idx) => {
+        const nextParts = parts.map((part, idx) => {
           if ((part?.type !== 'input_text' && part?.type !== 'text') || typeof part.text !== 'string') return part;
           const partId = `${callId}#${idx}`;
           const res = store.compactBlock(partId, part.text, {
             label,
-            isError: looksLikeErrorOutput(part.text),
+            isError: callIsError,
             visibleCallIds,
           });
           visibleCallIds.add(partId);
@@ -476,9 +493,15 @@ export class LlmCostProxy {
         }
       });
     });
+    server.on('clientError', (_err, socket) => {
+      if (!socket.destroyed) socket.destroy();
+    });
     // Reject WebSocket upgrade attempts (e.g. Codex probing `/responses` over WS) with 426 so
     // clients immediately fall back to standard HTTP SSE where payload compaction applies.
     server.on('upgrade', (req, socket) => {
+      socket.on('error', () => {
+        if (!socket.destroyed) socket.destroy();
+      });
       const port = this.port;
       const host = req.headers.host?.toLowerCase();
       const loopbackHost = Boolean(port && (host === `127.0.0.1:${port}` || host === `localhost:${port}`));
@@ -491,7 +514,7 @@ export class LlmCostProxy {
         socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
         return;
       }
-      socket.end('HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      socket.end('HTTP/1.1 426 Upgrade Required\r\nUpgrade: HTTP/1.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

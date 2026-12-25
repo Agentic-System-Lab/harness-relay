@@ -6484,6 +6484,11 @@ law proxy_route_open_api_backend_eligible_when_ready:
   for first_party: Bool
   {CostOpt.proxy_route_eligible(True{}, custom, first_party, True{}) == True{} : Bool}
 
+law proxy_route_supported_first_party_eligible_when_ready:
+  for custom: Bool
+  for open_api: Bool
+  {CostOpt.proxy_route_eligible(True{}, custom, True{}, open_api) == True{} : Bool}
+
 # --- Ask the Project (read-only lead Q&A & task routing) --------------------
 
 law project_composer_always_defaults_to_ask_lead:
