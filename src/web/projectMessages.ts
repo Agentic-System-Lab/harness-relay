@@ -5,17 +5,25 @@ import type { TaskMessage } from '../shared/types';
 export const NO_THREAD = '*';
 /** A recipient choice separate from chat IDs and broadcasts. */
 export const USER_RECIPIENT = '@user';
+/** A recipient choice for read-only Ask-the-Project messages addressed to the lead member. */
+export const LEAD_RECIPIENT = '@lead';
 
 export function messageRows(
   messages: TaskMessage[],
   titleOf: (threadId: string) => string | undefined,
-  labels: { fromUser: string; toAll: string; toMe: string },
+  labels: { fromUser: string; toAll: string; toMe: string; toLead: string },
 ) {
   return messages.map((message) => ({
     message,
     sender: message.from ? (titleOf(message.from.threadId) ?? message.from.title) : labels.fromUser,
     agent: message.from ? `@${message.from.name}` : '',
-    recipient: message.toUser ? labels.toMe : message.to ? (titleOf(message.to.threadId) ?? message.to.title) : labels.toAll,
+    recipient: message.toLead
+      ? labels.toLead
+      : message.toUser
+        ? labels.toMe
+        : message.to
+          ? (titleOf(message.to.threadId) ?? message.to.title)
+          : labels.toAll,
   }));
 }
 
@@ -41,7 +49,12 @@ export function searchMessages(rows: MessageRow[], terms: string[], sender: stri
   const pattern = termPattern(terms);
   return rows.filter(({ message, sender: from, agent, recipient: to }) => {
     if (sender && (message.from?.threadId ?? NO_THREAD) !== sender) return false;
-    if (recipient && (message.toUser ? USER_RECIPIENT : (message.to?.threadId ?? NO_THREAD)) !== recipient) return false;
+    if (
+      recipient &&
+      (message.toLead ? LEAD_RECIPIENT : message.toUser ? USER_RECIPIENT : (message.to?.threadId ?? NO_THREAD)) !== recipient
+    ) {
+      return false;
+    }
     return !pattern || [message.text, from, agent, to].some((text) => text.search(pattern) >= 0);
   });
 }

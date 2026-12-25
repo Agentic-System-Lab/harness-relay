@@ -1181,6 +1181,44 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS task_cards_by_conversation ON task_cards(conversation_id) WHERE conversation_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS cli_sessions_by_created ON cli_sessions(created_at);
   CREATE INDEX IF NOT EXISTS outbox_by_status ON outbox(status);`,
+  // 93: persisted background Ask-the-Project threads (`project_ask_threads`, `project_ask_messages`)
+  //     and lead-addressed project messages (`task_messages.to_lead`, `task_messages.ask_id`) so
+  //     questions to the lead member appear in Project Messages, keep answering after leaving the screen,
+  //     and open in the right-hand side panel without ever entering or waking execution tasks.
+  `ALTER TABLE task_messages ADD COLUMN to_lead INTEGER NOT NULL DEFAULT 0
+    CHECK (to_lead IN (0, 1) AND (to_lead = 0 OR (to_conversation_id IS NULL AND to_user = 0)));
+  ALTER TABLE task_messages ADD COLUMN ask_id TEXT;
+  CREATE INDEX IF NOT EXISTS task_messages_ask ON task_messages(group_id, ask_id) WHERE ask_id IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS project_ask_threads (
+    id            TEXT PRIMARY KEY,
+    group_id      TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    message_id    TEXT NOT NULL,
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS project_ask_threads_by_group ON project_ask_threads(group_id, updated_at);
+  CREATE INDEX IF NOT EXISTS project_ask_threads_by_message ON project_ask_threads(message_id);
+  CREATE TABLE IF NOT EXISTS project_ask_messages (
+    id                   TEXT PRIMARY KEY,
+    thread_id            TEXT NOT NULL REFERENCES project_ask_threads(id) ON DELETE CASCADE,
+    group_id             TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    seq                  INTEGER NOT NULL,
+    role                 TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text                 TEXT NOT NULL,
+    status               TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error                TEXT,
+    suggested_tasks_json TEXT,
+    suggested_adjustment_json TEXT,
+    created_at           INTEGER NOT NULL,
+    duration_ms          INTEGER,
+    cost_usd             REAL,
+    input_tokens         INTEGER,
+    output_tokens        INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS project_ask_messages_by_thread ON project_ask_messages(thread_id, seq);
+  CREATE INDEX IF NOT EXISTS project_ask_messages_by_group ON project_ask_messages(group_id, thread_id, seq);`,
 ];
 
 /**

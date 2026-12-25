@@ -101,6 +101,8 @@ const DIRECTIVES = {
   asknoroute: 'in an Ask-the-Project question: answer with no suggested follow-up tasks (`suggestedTasks: []`)',
   askbadroute:
     'in an Ask-the-Project question: include a hallucinated and discovery threadId alongside the valid task to verify server filtering',
+  askadjust:
+    'in an Ask-the-Project question: include a suggestedAdjustment payload so the user can launch a Project Adjustment review in one click',
   share:
     "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
   planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
@@ -447,7 +449,15 @@ function projectAskReply(prompt) {
       followUp: zh ? `請針對「${cleanQ}」補充實作細節與確認結果。` : `Please follow up on “${cleanQ}” with implementation details.`,
     });
   }
-  return { text: json({ answer, suggestedTasks }), slow };
+  const suggestedAdjustment = d.askadjust
+    ? {
+        reason: zh
+          ? '這項需求涉及新增或調整專案任務分工，建議請首席成員正式檢視並提出調整建議供你勾選套用。'
+          : 'This involves adding or re-scoping project tasks; launch a Project Adjustment review to inspect and approve concrete changes.',
+        request: zh ? `依使用者需求調整專案任務：${cleanQ} e2e:adjustments` : `Adjust project tasks per request: ${cleanQ} e2e:adjustments`,
+      }
+    : null;
+  return { text: json({ answer, suggestedTasks, suggestedAdjustment }), slow };
 }
 
 /** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */

@@ -53,7 +53,6 @@ import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
-import { sanitizeAskHistory } from './projectAsk';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
@@ -2971,11 +2970,12 @@ export function createApp({
   // The search uses this history when the board preview reaches its message limit.
   app.get('/api/groups/:id/task/messages', (c) => c.json(store.taskMessages(getTaskGroup(c.req.param('id')).id, 'all')));
 
-  // A person sends to project tasks. Only a member can address the project user.
+  // A person sends to project tasks. Only a member can address the project user; lead questions go via /task/ask.
   app.post('/api/groups/:id/task/messages', async (c) => {
-    const b = await body<{ text?: unknown; to?: unknown; toUser?: unknown }>(c);
+    const b = await body<{ text?: unknown; to?: unknown; toUser?: unknown; toLead?: unknown }>(c);
     const group = getTaskGroup(c.req.param('id'));
     if (b.toUser !== undefined && b.toUser !== false) throw new HttpError(400, t().invalidField('toUser'));
+    if (b.toLead !== undefined && b.toLead !== false) throw new HttpError(400, t().invalidField('toLead'));
     const text = taskText(b.text, 'text', TASK_LIMITS.messageChars, true);
     const to = threadOf(store, group.id, b.to, 'to');
     const title = to ? store.taskThreads(group.id).find((th) => th.id === to)!.title : undefined;
@@ -2989,13 +2989,26 @@ export function createApp({
     return c.json(sent);
   });
 
-  // Read-only Q&A against the whole project via the lead member: never mutates state or wakes tasks.
+  // Read-only background Q&A against the whole project via the lead member: never wakes execution tasks.
   app.post('/api/groups/:id/task/ask', async (c) => {
-    const b = await body<{ question?: unknown; history?: unknown }>(c);
+    const b = await body<{ question?: unknown; threadId?: unknown }>(c);
     const group = getTaskGroup(c.req.param('id'));
     const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, true);
-    const history = sanitizeAskHistory(b.history);
-    return c.json(await orchestrator.askProject(group.id, question, history, c.req.raw.signal));
+    if (b.threadId !== undefined && (typeof b.threadId !== 'string' || !b.threadId.trim())) {
+      throw new HttpError(400, t().invalidField('threadId'));
+    }
+    const threadId = typeof b.threadId === 'string' ? b.threadId.trim() : undefined;
+    return c.json(orchestrator.startProjectAsk(group.id, question, threadId));
+  });
+
+  app.get('/api/groups/:id/task/asks/:askId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.projectAskThread(group.id, c.req.param('askId')));
+  });
+
+  app.post('/api/groups/:id/task/asks/:askId/stop', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.stopProjectAsk(group.id, c.req.param('askId')));
   });
 
   app.patch('/api/groups/:id/task/messages/:messageId', async (c) => {

@@ -911,8 +911,8 @@ test.describe('projects', () => {
     // the messages.
     await expect(page.locator('.task-board h2')).toHaveText(['Project progress', 'For me to handle', 'Tasks', 'Board', 'Project messages']);
     await expect(page.getByRole('region', { name: 'Tasks', exact: true })).toContainText('No tasks yet. Choose New task');
-    await expect(page.locator('.task-composer')).toHaveCount(0);
-    await expect(page.getByText('Create a task to send project messages.')).toBeVisible();
+    await expect(page.locator('.task-composer')).toHaveCount(1);
+    await expect(page.locator('.task-composer').getByRole('combobox').locator('option')).toHaveText(['Ask the project (Lead member)']);
     // No button to make it a plain group on the board: the project's ⋯ has it.
     await expect(page.getByRole('button', { name: 'Make it a plain group' })).toHaveCount(0);
     await page.getByRole('link', { name: 'New task in the project “Launch”' }).click();

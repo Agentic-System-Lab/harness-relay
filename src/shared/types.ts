@@ -5580,6 +5580,12 @@ export interface TaskMessage {
   /** For the user, who can mark it handled from the project board. */
   toUser?: true;
   handledAt?: number;
+  /** Addressed to the lead member (Ask the Project, read-only): never delivered to tasks and never wakes tasks. */
+  toLead?: true;
+  /** Linked read-only Ask-the-Project thread id (`project_ask_threads.id`) when `toLead` is true. */
+  askId?: string;
+  /** Lightweight status summary of the linked Ask-the-Project thread, hydrated when reading project messages. */
+  ask?: ProjectAskSummary;
   /** The specific thread it is for (its title then); without either address it goes to every thread. */
   to?: { threadId: string; title: string };
   text: string;
@@ -5821,6 +5827,7 @@ export const PROJECT_ASK_LIMITS = {
   answerChars: 8000,
   reasonChars: 300,
   followUpChars: 4000,
+  adjustmentRequestChars: 2000,
   maxSuggestedTasks: 3,
   maxHistory: 6,
   historyAnswerChars: 2000,
@@ -5840,12 +5847,69 @@ export interface ProjectAskSuggestedTask {
   followUp: string;
 }
 
+/**
+ * Optional read-only suggestion to launch a full Project Adjustment review (`POST /api/groups/:id/task/adjustments`)
+ * when the user asks to add/re-scope tasks, reopen cards, or revise the project goal/brief. Never runs automatically.
+ */
+export interface ProjectAskSuggestedAdjustment {
+  reason: string;
+  request: string;
+}
+
 /** Read-only answer from the lead member for a question about the whole project. */
 export interface ProjectAskReply {
   question: string;
   answer: string;
   suggestedTasks: ProjectAskSuggestedTask[];
+  suggestedAdjustment?: ProjectAskSuggestedAdjustment;
   meta?: MessageMeta;
+}
+
+/** Delivery state of an Ask-the-Project message inside a persisted side Q&A thread. */
+export type ProjectAskMessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
+
+/** Lightweight status summary of an Ask-the-Project thread attached to its `TaskMessage` row. */
+export interface ProjectAskSummary {
+  threadId: string;
+  status: ProjectAskMessageStatus;
+  /** Number of user questions asked in this Q&A thread (including follow-ups inside the side panel). */
+  turns: number;
+  leadProvider: Provider;
+  leadName: string;
+}
+
+/** One message (user question or read-only lead answer) inside a persisted `ProjectAskThread`. */
+export interface ProjectAskMessage {
+  id: string;
+  seq: number;
+  role: 'user' | 'agent';
+  text: string;
+  status: ProjectAskMessageStatus;
+  error?: string;
+  suggestedTasks?: ProjectAskSuggestedTask[];
+  suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  createdAt: number;
+  meta?: MessageMeta;
+}
+
+/** Persisted read-only Ask-the-Project Q&A thread opened from a Project Messages row in the right-hand side panel. */
+export interface ProjectAskThread {
+  id: string;
+  groupId: string;
+  /** The initial `task_messages.id` row (`You → Lead member`) that opened this Q&A thread. */
+  messageId: string;
+  leadProvider: Provider;
+  leadName: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: ProjectAskMessage[];
+}
+
+/** Response from `POST /api/groups/:id/task/ask` when starting a background Ask-the-Project turn. */
+export interface ProjectAskStartResponse {
+  thread: ProjectAskThread;
+  /** Created `task_messages` row when starting a new Q&A thread from Project Messages; omitted on side-panel follow-ups. */
+  message?: TaskMessage;
 }
 
 /** Lifecycle state of a background project brief synthesis run. */

@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 92 takes away: its indexes (dropped before earlier columns are dropped). */
-const UNDO_SCHEMA_92 =
-  'DROP INDEX IF EXISTS conversations_by_group; DROP INDEX IF EXISTS conversations_by_updated; DROP INDEX IF EXISTS messages_conv_author_seq; DROP INDEX IF EXISTS messages_with_plan; DROP INDEX IF EXISTS notifications_unread; DROP INDEX IF EXISTS schedules_by_made; DROP INDEX IF EXISTS schedules_by_last_chat; DROP INDEX IF EXISTS task_cards_by_conversation; DROP INDEX IF EXISTS cli_sessions_by_created; DROP INDEX IF EXISTS outbox_by_status;';
+/** What a rewind to before schema 93 takes away: its columns, indexes, and tables, which cannot be added twice. */
+const UNDO_SCHEMA_93 =
+  'DROP INDEX IF EXISTS task_messages_ask; ALTER TABLE task_messages DROP COLUMN to_lead; ALTER TABLE task_messages DROP COLUMN ask_id; DROP INDEX IF EXISTS project_ask_messages_by_thread; DROP INDEX IF EXISTS project_ask_messages_by_group; DROP TABLE IF EXISTS project_ask_messages; DROP INDEX IF EXISTS project_ask_threads_by_group; DROP INDEX IF EXISTS project_ask_threads_by_message; DROP TABLE IF EXISTS project_ask_threads;';
+/** What a rewind to before schema 92 takes away: its indexes, and what came after (93), dropped before earlier columns are dropped. */
+const UNDO_SCHEMA_92 = `${UNDO_SCHEMA_93} DROP INDEX IF EXISTS conversations_by_group; DROP INDEX IF EXISTS conversations_by_updated; DROP INDEX IF EXISTS messages_conv_author_seq; DROP INDEX IF EXISTS messages_with_plan; DROP INDEX IF EXISTS notifications_unread; DROP INDEX IF EXISTS schedules_by_made; DROP INDEX IF EXISTS schedules_by_last_chat; DROP INDEX IF EXISTS task_cards_by_conversation; DROP INDEX IF EXISTS cli_sessions_by_created; DROP INDEX IF EXISTS outbox_by_status;`;
 /** What a rewind to before schema 91 takes away: its columns, and what came after (92), which cannot be added twice. */
 const UNDO_SCHEMA_91 = `${UNDO_SCHEMA_92} ALTER TABLE durable_timers DROP COLUMN generation; ALTER TABLE messages DROP COLUMN card_answer;`;
 /** What a rewind to before schema 90 takes away: its columns, and what came after (91), which cannot be added twice. */
@@ -4949,5 +4951,87 @@ describe('Store schedules', () => {
     const again = new SettingsStore(reopen());
     expect(again.bin('claude')).toBe('/custom/claude');
     expect(again.isProviderPaused('claude')).toBe(true);
+  });
+
+  it('migrates schema 92 to 93 and persists Ask-the-Project threads with strict task isolation across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g93', name: 'Ask93' });
+    store.setTaskGroup('g93', true, 'Ship v2');
+
+    db.exec(`${UNDO_SCHEMA_93} PRAGMA user_version = 92;`);
+    expect(db.prepare("SELECT 1 FROM pragma_table_info('task_messages') WHERE name = 'to_lead'").get()).toBeUndefined();
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_threads'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(93);
+    expect(reopened.prepare("SELECT 1 FROM pragma_table_info('task_messages') WHERE name = 'to_lead'").get()).toBeDefined();
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_threads'").get()).toBeDefined();
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_messages'").get()).toBeDefined();
+
+    const migrated = new Store(reopened);
+    const created = migrated.createProjectAsk('g93', { question: 'Status?', leadProvider: 'claude', leadName: 'Claude Code' });
+    migrated.finishProjectAskMessage('g93', created.thread.id, created.agentMessageId, {
+      status: 'done',
+      text: 'All on track.',
+      suggestedAdjustment: { reason: 'Add QA task', request: 'Add a QA verification task' },
+    });
+
+    const again = new Store(reopen());
+    const loaded = again.projectAskThread('g93', created.thread.id);
+    expect(loaded?.messages).toHaveLength(2);
+    expect(loaded?.messages[1]?.text).toBe('All on track.');
+    expect(loaded?.messages[1]?.suggestedAdjustment).toEqual({ reason: 'Add QA task', request: 'Add a QA verification task' });
+    const msgs = again.taskMessages('g93', 'all');
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]?.toLead).toBe(true);
+    expect(msgs[0]?.ask?.status).toBe('done');
+
+    // SQLite CHECK constraint rejects invalid `to_lead = 1` combinations with `to_user = 1` or `to_conversation_id`.
+    expect(() =>
+      db
+        .prepare(`INSERT INTO task_messages (id, group_id, to_user, to_lead, text, created_at) VALUES ('bad1', 'g93', 1, 1, 'bad', 1)`)
+        .run(),
+    ).toThrow();
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO task_messages (id, group_id, to_conversation_id, to_user, to_lead, text, created_at) VALUES ('bad2', 'g93', 'c1', 0, 1, 'bad', 1)`,
+        )
+        .run(),
+    ).toThrow();
+
+    // `recoverTaskPlans()` updates only actually-streaming threads and does NOT bump historical interrupted threads on later restarts.
+    const oldInterrupted = again.createProjectAsk('g93', {
+      question: 'Interrupted once',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      now: 1000,
+    });
+    again.recoverTaskPlans();
+    const afterFirstRecover = again.projectAskThread('g93', oldInterrupted.thread.id)!;
+    expect(afterFirstRecover.messages[1]?.status).toBe('error');
+    const firstUpdatedAt = afterFirstRecover.updatedAt;
+    // Pin updated_at back in time to verify a second restart with no streaming rows leaves it untouched.
+    db.prepare('UPDATE project_ask_threads SET updated_at = 2000 WHERE id = ?').run(oldInterrupted.thread.id);
+    again.recoverTaskPlans();
+    expect(again.projectAskThread('g93', oldInterrupted.thread.id)!.updatedAt).toBe(2000);
+    expect(firstUpdatedAt).toBeGreaterThanOrEqual(1000);
+
+    // `trimTaskHistory()` protects active streaming asks past `messagesKept` (500) and prunes finished orphaned asks.
+    const finishedOld = again.createProjectAsk('g93', { question: 'Old finished ask', leadProvider: 'claude', leadName: 'Claude Code' });
+    again.finishProjectAskMessage('g93', finishedOld.thread.id, finishedOld.agentMessageId, { status: 'done', text: 'Done.' });
+    const streamingOld = again.createProjectAsk('g93', {
+      question: 'Still streaming ask',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+    });
+    for (let i = 0; i < 505; i++) again.addTaskMessage('g93', { text: `Flood ${i}` });
+    expect(again.projectAskThread('g93', finishedOld.thread.id)).toBeUndefined();
+    expect(again.projectAskThread('g93', streamingOld.thread.id)).toBeDefined();
+
+    // Deleting the group cascades `project_ask_threads` and `project_ask_messages`.
+    again.deleteGroup('g93');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM project_ask_threads WHERE group_id = ?').get('g93')).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM project_ask_messages WHERE group_id = ?').get('g93')).toEqual({ n: 0 });
   });
 });

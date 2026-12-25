@@ -5,6 +5,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import { taskProgressDone } from '../shared/projectProgress';
+import { projectAskCanSend, projectAskCommitAllowed } from '../shared/projectAsk';
+import { sanitizeAskHistory } from './projectAsk';
 import {
   canApplyPlanRecommendation,
   canAutoProceedPlan,
@@ -88,7 +90,8 @@ import type {
   ShareWorkOptions,
   HandoffBlock,
   ProjectAskHistoryEntry,
-  ProjectAskReply,
+  ProjectAskStartResponse,
+  ProjectAskThread,
   ProjectBriefDraft,
   ProjectBriefSynthesis,
   StepsPart,
@@ -2098,6 +2101,9 @@ export class Orchestrator {
   /** In-flight background project brief synthesis jobs, keyed by discovery conversation id. */
   private briefSyntheses = new Map<string, { groupId: string; abort: AbortController }>();
   private briefSynthesisJobs = new Set<Promise<void>>();
+  /** In-flight background Ask-the-Project Q&A runs, keyed by `project_ask_threads.id`. */
+  private projectAsks = new Map<string, { groupId: string; abort: AbortController }>();
+  private projectAskJobs = new Set<Promise<void>>();
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
@@ -2477,6 +2483,8 @@ export class Orchestrator {
       this.grouper.settled(),
       this.drafts.settled(),
       this.adjustments.settled(),
+      this.briefSynthesesSettled(),
+      this.projectAsksSettled(),
       this.memory.settled(),
       this.suggestions.settled(),
     ]);
@@ -6186,6 +6194,7 @@ export class Orchestrator {
     this.dropProjectPlan(id);
     this.adjustments.cancel(id);
     this.clearProjectBriefSyntheses(id, { includeRunning: true });
+    this.cancelProjectAsks(id);
   }
 
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
@@ -9286,6 +9295,8 @@ export class Orchestrator {
     for (const r of this.sideFollowUpRuns.values()) r.abort.abort();
     for (const b of this.briefSyntheses.values()) b.abort.abort();
     this.briefSyntheses.clear();
+    for (const a of this.projectAsks.values()) a.abort.abort();
+    this.projectAsks.clear();
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
@@ -11324,24 +11335,144 @@ export class Orchestrator {
   }
 
   /**
-   * Read-only Q&A against the whole project via the lead member (`POST /api/groups/:id/task/ask`):
-   * synthesizes across goal, brief, tasks, board cards, messages, and project files (read-only)
-   * without mutating state or waking any task.
+   * Starts a persisted, read-only background Ask-the-Project Q&A run via the lead member
+   * (`POST /api/groups/:id/task/ask`):
+   * - For a fresh question (`threadId` omitted), atomically records a `You → Lead member` row in
+   *   `task_messages` (`to_lead = 1`, never delivered to or waking execution tasks) and a linked
+   *   `project_ask_threads` record, then returns immediately while the lead answers in the background.
+   * - For a follow-up inside an existing `ProjectAskThread` (`threadId` set), appends the follow-up turn
+   *   with bounded prior Q&A history and returns immediately while the lead answers in the background.
+   * Leaving the project page never cancels the run; the user can open or revisit the answer anytime
+   * from Project Messages in the right-hand side panel.
    */
-  async askProject(
-    groupId: string,
-    question: string,
-    history: readonly ProjectAskHistoryEntry[] = [],
-    signal?: AbortSignal,
-  ): Promise<ProjectAskReply> {
+  startProjectAsk(groupId: string, question: string, threadId?: string): ProjectAskStartResponse {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const board = this.taskBoard(groupId);
     if (!board) throw new HttpError(409, t().notTaskGroup);
-    const brief = this.store.projectBriefText(groupId);
-    const known = board.root ? await knownSecrets({ folders: [board.root], env: {}, saved: [] }) : [];
-    const cleanedHistory = known.length
-      ? history.map((h) => ({ question: redactValues(h.question, known).text, answer: redactValues(h.answer, known).text }))
-      : history;
-    return this.drafts.projectAsk(brief ? { ...board, brief } : board, question, cleanedHistory, signal, known);
+    const lead = this.settings.lead;
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    if (leadPaused) {
+      throw new HttpError(409, t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+    }
+    const leadProvider = lead.provider;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+
+    let thread: ProjectAskThread;
+    let message: ReturnType<Store['createProjectAsk']>['message'] | undefined;
+    let agentMessageId: string;
+
+    if (threadId) {
+      const existing = this.store.projectAskThread(groupId, threadId);
+      const isStreaming = Boolean(existing?.messages.some((m) => m.status === 'streaming'));
+      if (!projectAskCanSend(Boolean(existing), existing?.groupId === groupId, isStreaming, leadPaused, false)) {
+        if (!existing) throw new HttpError(404, t().projectAskNotFound);
+        throw new HttpError(409, t().projectAskBusy);
+      }
+      const appended = this.store.appendProjectAskTurn(groupId, threadId, { question, leadProvider, leadName });
+      if (!appended.ok) {
+        throw new HttpError(
+          appended.reason === 'not-found' ? 404 : 409,
+          appended.reason === 'not-found' ? t().projectAskNotFound : t().projectAskBusy,
+        );
+      }
+      thread = appended.thread;
+      agentMessageId = appended.agentMessageId;
+    } else {
+      const created = this.store.createProjectAsk(groupId, { question, leadProvider, leadName });
+      thread = created.thread;
+      message = created.message;
+      agentMessageId = created.agentMessageId;
+    }
+
+    const askId = thread.id;
+    const controller = new AbortController();
+    this.projectAsks.set(askId, { groupId, abort: controller });
+    const lang = currentLang();
+    const excludeMessageId = message?.id;
+
+    const mine = () =>
+      projectAskCommitAllowed(
+        !controller.signal.aborted && this.projectAsks.get(askId)?.abort === controller,
+        !this.closing && !this.deletingProjects.has(groupId),
+        Boolean(this.store.getGroup(groupId)?.task),
+        this.store.projectAskMessageStatus(askId, agentMessageId) === 'streaming',
+      );
+
+    const job = withLang(lang, async () => {
+      try {
+        const freshBoard = this.taskBoard(groupId);
+        if (!freshBoard || !mine()) return;
+        const brief = this.store.projectBriefText(groupId);
+        const known = freshBoard.root ? await knownSecrets({ folders: [freshBoard.root], env: {}, saved: [] }) : [];
+        if (!mine()) return;
+        const rawHistory = this.store.projectAskHistory(groupId, askId, agentMessageId);
+        const cleanedHistory = sanitizeAskHistory(rawHistory, known);
+        const reply = await this.drafts.projectAsk(
+          brief ? { ...freshBoard, brief } : freshBoard,
+          question,
+          cleanedHistory,
+          controller.signal,
+          known,
+          { askId, excludeMessageId },
+        );
+        if (!mine()) return;
+        this.store.finishProjectAskMessage(groupId, askId, agentMessageId, {
+          status: 'done',
+          text: reply.answer,
+          suggestedTasks: reply.suggestedTasks,
+          suggestedAdjustment: reply.suggestedAdjustment,
+          meta: reply.meta,
+        });
+      } catch (err) {
+        if (!mine()) return;
+        const detail = err instanceof Error ? err.message : String(err);
+        this.store.finishProjectAskMessage(groupId, askId, agentMessageId, {
+          status: 'error',
+          error: detail,
+        });
+      }
+    }).finally(() => {
+      this.projectAskJobs.delete(job);
+      if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
+    });
+    this.projectAskJobs.add(job);
+    return { thread, ...(message ? { message } : {}) };
+  }
+
+  /** Reads a persisted Ask-the-Project thread belonging to `groupId` (`GET /api/groups/:id/task/asks/:askId`). */
+  projectAskThread(groupId: string, askId: string): ProjectAskThread {
+    if (!this.store.getGroup(groupId)?.task) throw new HttpError(409, t().notTaskGroup);
+    const thread = this.store.projectAskThread(groupId, askId);
+    if (!thread) throw new HttpError(404, t().projectAskNotFound);
+    return thread;
+  }
+
+  /** Stops an in-flight background Ask-the-Project run and returns the updated thread (`POST .../asks/:askId/stop`). */
+  stopProjectAsk(groupId: string, askId: string): ProjectAskThread {
+    if (!this.store.getGroup(groupId)?.task) throw new HttpError(409, t().notTaskGroup);
+    const existing = this.store.projectAskThread(groupId, askId);
+    if (!existing) throw new HttpError(404, t().projectAskNotFound);
+    const active = this.projectAsks.get(askId);
+    if (active && active.groupId === groupId) {
+      this.projectAsks.delete(askId);
+      active.abort.abort();
+    }
+    return this.store.stopProjectAskThread(groupId, askId) ?? existing;
+  }
+
+  /** Cancels all in-flight Ask-the-Project background runs belonging to `groupId`. */
+  cancelProjectAsks(groupId: string): void {
+    for (const [askId, entry] of [...this.projectAsks.entries()]) {
+      if (entry.groupId !== groupId) continue;
+      this.projectAsks.delete(askId);
+      entry.abort.abort();
+    }
+  }
+
+  /** Waits for all in-flight background Ask-the-Project jobs to settle (tests & graceful teardown). */
+  async projectAsksSettled(): Promise<void> {
+    await Promise.allSettled([...this.projectAskJobs]);
   }
 
   /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */
