@@ -793,12 +793,9 @@
                 <b>Codex 的 ChatGPT OAuth 訂閱登入</b>（走 <code>chatgpt.com/backend-api/</code>，同網域混有帳號、cloud skills、plugins 與 connectors 等非推論控制面 API，避免介入影響認證與控制面）；<b>Antigravity</b>（使用 Google 私有 Cloud Code／Gemini 協議而非 OpenAI／Anthropic JSON，且 Google 消費者登入政策要求未改動二進位直連）；<b>第一方 GitHub Copilot 登入</b>（走 GitHub 託管端點且無第一方 base URL 覆寫，僅 BYOK 自訂端點可走代理）；<b>Muse Code</b>（綁定 Meta 專屬 Model API 與目錄）；以及 <b><code>own</code> 認證模式的客製化 ACP</b>（例如 Qwen Code、MiniMax Code 原生登入，由各自私有設定檔直連）。
               </li>
               <li>
-                <b>適用情境說明</b>：本機壓縮代理在多輪「修改 → 重讀 → 跑測試／grep」的開發除錯迴圈效益最大（實測可減少約 10%–44% 累積工具輸出字元且不破壞 Prompt Cache）；若對話以單次讀檔、論文 PDF 或圖片檢視為主，因重複純文字工具輸出不多，壓縮效果有限（但 <code>workspace_index</code> 與工具庫按需掛載仍照常生效）。
+                <b>哪些問題最能省 Token</b>：反覆「修改 → 重讀同批檔案 → 跑測試／grep」的多輪除錯與重構迴圈、跨檔 grep 與符號查詢（10 檔以上），以及在支援路由上進行的多工具呼叫長回合（已壓縮的工具輸出會在後續每次 API 請求持續沿用，實測可減少約 10%–44% 累積工具輸出字元且不破壞 Prompt Cache）；單輪純問答、首次讀取全新檔案或論文 PDF／圖片檢視為主的對話，因重複純文字工具輸出不多，壓縮效果有限（但 <code>workspace_index</code> 與工具庫按需掛載仍照常生效）。
               </li>
             </ul>
-            <p>
-              <b>哪些問題最能省 Token：</b>反覆「修改 → 重讀同批檔案 → 跑測試」的多輪除錯與重構迴圈、大型專案（100 檔以上）跨檔 grep 與符號查詢，以及透過預設 Claude Code 或自訂端點進行的多工具呼叫長回合（已壓縮的工具輸出會在後續每次 API 請求持續沿用）。單輪純問答或首次讀取全新檔案則本來就幾乎不觸發壓縮。
-            </p>
           </section>
 
           <section id="hooks" aria-labelledby="hooks-title">

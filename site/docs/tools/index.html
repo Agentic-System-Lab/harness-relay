@@ -954,18 +954,13 @@
                 logins, which manage their own credentials and private endpoints).
               </li>
               <li>
-                <b>Where it saves the most</b>: multi-turn edit → re-read → test/grep coding loops see the largest reductions
-                (10–44% fewer cumulative tool-output characters with prompt-cache prefixes preserved). Single-read document/PDF or
-                image-heavy conversations have little redundant text output to compact, though <code>workspace_index</code> and
-                on-demand tool loading still apply.
+                <b>Where it saves the most</b>: multi-turn edit → re-read → test/grep coding loops, cross-file grep and symbol
+                refactoring (10+ files), and long tool-heavy turns on supported routes where compacted outputs stay in context
+                across many subsequent LLM calls (10–44% fewer cumulative tool-output characters with prompt-cache prefixes
+                preserved). Single-turn chat, first-time reads of unique files, or PDF/image-heavy conversations have little
+                redundant text output to compact, though <code>workspace_index</code> and on-demand tool loading still apply.
               </li>
             </ul>
-            <p>
-              <b>Which tasks save the most tokens:</b> multi-turn edit → re-read → test debugging loops, large-repository
-              cross-file grep and symbol refactoring (100+ files), and long tool-heavy turns on default Claude Code or custom
-              endpoints where compacted outputs stay in context across many subsequent LLM calls. Single-turn chat or first-time
-              reads of unique files see little or no compaction by design.
-            </p>
           </section>
 
           <section id="hooks" aria-labelledby="hooks-title">
