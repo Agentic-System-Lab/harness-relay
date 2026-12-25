@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { codeFromBytes, normalizeCode } from '../shared/auth';
 import type { AuthSessionView } from '../shared/types';
-import type { Database } from './db';
+import { prepareCached, type Database } from './db';
 import { DEV_WEB_PORT, devWebPort, isDevRun } from './ports';
 
 /*
@@ -163,19 +163,20 @@ export class AuthStore {
     const dot = cookie?.indexOf('.') ?? -1;
     if (!cookie || dot < 1) return undefined;
     const id = cookie.slice(0, dot);
-    const row = this.db.prepare('SELECT * FROM auth_sessions WHERE id = ?').get(id) as SessionRow | undefined;
+    const row = prepareCached(this.db, 'SELECT * FROM auth_sessions WHERE id = ?').get(id) as SessionRow | undefined;
     if (!row || !matches(cookie.slice(dot + 1), row.cookie_hash)) return undefined;
     if (this.now() - row.created_at >= SESSION_MAX_AGE_S * 1000) return undefined;
     if (key !== null && !(key && matches(key, row.key_hash))) return undefined;
     const now = this.now();
-    if (now - row.last_used_at > TOUCH_EVERY_MS) this.db.prepare('UPDATE auth_sessions SET last_used_at = ? WHERE id = ?').run(now, id);
+    if (now - row.last_used_at > TOUCH_EVERY_MS)
+      prepareCached(this.db, 'UPDATE auth_sessions SET last_used_at = ? WHERE id = ?').run(now, id);
     return id;
   }
 
   /** An existing, unexpired browser can continue using the previews it opened. */
   hasSession(id: string): boolean {
     return Boolean(
-      this.db.prepare('SELECT 1 FROM auth_sessions WHERE id = ? AND created_at > ?').get(id, this.now() - SESSION_MAX_AGE_S * 1000),
+      prepareCached(this.db, 'SELECT 1 FROM auth_sessions WHERE id = ? AND created_at > ?').get(id, this.now() - SESSION_MAX_AGE_S * 1000),
     );
   }
 

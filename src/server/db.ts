@@ -2,9 +2,30 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, statSync } from '
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
 import { dirname, join } from 'node:path';
-import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
+import type { DatabaseSync as DatabaseSyncType, StatementSync as StatementSyncType } from 'node:sqlite';
 
 export type Database = DatabaseSyncType;
+export type Statement = StatementSyncType;
+
+/**
+ * Per-connection cache of compiled SQLite statements for static SQL strings.
+ * WeakMap-keyed on the Database handle so closed/GC'd databases (e.g. in tests) release all cached statements.
+ */
+const statementCaches = new WeakMap<Database, Map<string, Statement>>();
+
+export function prepareCached(db: Database, sql: string): Statement {
+  let cache = statementCaches.get(db);
+  if (!cache) {
+    cache = new Map();
+    statementCaches.set(db, cache);
+  }
+  let stmt = cache.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    cache.set(sql, stmt);
+  }
+  return stmt;
+}
 
 // node:sqlite is stable enough for us but may still print an ExperimentalWarning on load.
 // Load it with that one warning filtered instead of passing a global --no-warnings flag.
@@ -1148,7 +1169,19 @@ const MIGRATIONS: string[] = [
   //     posted from cards are excluded from "Approve for me" user-words evidence.
   `ALTER TABLE durable_timers ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE messages ADD COLUMN card_answer INTEGER;`,
-  // 92: persisted background Ask-the-Project threads (`project_ask_threads`, `project_ask_messages`)
+  // 92: covering and partial indexes for hot conversation, message, notification, schedule, task card,
+  //     CLI session and outbox queries (avoids repeated full-table scans during sidebar polling and turns).
+  `CREATE INDEX IF NOT EXISTS conversations_by_group ON conversations(group_id);
+  CREATE INDEX IF NOT EXISTS conversations_by_updated ON conversations(updated_at DESC);
+  CREATE INDEX IF NOT EXISTS messages_conv_author_seq ON messages(conversation_id, author_kind, seq);
+  CREATE INDEX IF NOT EXISTS messages_with_plan ON messages(conversation_id) WHERE plan IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;
+  CREATE INDEX IF NOT EXISTS schedules_by_made ON schedules(made_id) WHERE made_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS schedules_by_last_chat ON schedules(last_chat_id) WHERE last_chat_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS task_cards_by_conversation ON task_cards(conversation_id) WHERE conversation_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS cli_sessions_by_created ON cli_sessions(created_at);
+  CREATE INDEX IF NOT EXISTS outbox_by_status ON outbox(status);`,
+  // 93: persisted background Ask-the-Project threads (`project_ask_threads`, `project_ask_messages`)
   //     and lead-addressed project messages (`task_messages.to_lead`, `task_messages.ask_id`) so
   //     questions to the lead member appear in Project Messages, keep answering after leaving the screen,
   //     and open in the right-hand side panel without ever entering or waking execution tasks.
@@ -1551,7 +1584,11 @@ export function openDatabase(file: string): Database {
   }
   const db = new DatabaseSync(file);
   // secure_delete: overwrite deleted content (removed API keys, deleted chats) instead of leaving it in free pages.
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;');
+  // synchronous = NORMAL is SQLite's recommended WAL durability mode (crash-safe, avoids per-commit fsync stalls).
+  // cache_size = -16000 caps the SQLite page cache at ~16 MiB and journal_size_limit caps WAL retention at 64 MiB.
+  db.exec(
+    'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA journal_size_limit = 67108864;',
+  );
   migrate(db);
   return db;
 }

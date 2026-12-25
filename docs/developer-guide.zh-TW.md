@@ -314,7 +314,7 @@ src/
     widget.ts              relay-html 畫布：放在 sandbox="allow-scripts" 的 iframe、零網路的 CSP、postMessage 橋接（高度、填入、建議追問與執行期／CSP 錯誤回報），以及錯誤草稿與下載檔名工具
     artifacts.ts           對話互動畫面與圖表（HTML 畫布、SVG 向量圖、Mermaid 圖表）的純邏輯整理、版本分組、SVG 安全資料網址、響應式寬度與縮放、自動跟進／自動開啟，以及下載與 PNG 匯出
     katexRender.ts pdf.ts pdfText.ts pdfFix.ts shareCard.ts  第一個公式出現時才載入 KaTeX；用 pdf.js 畫 PDF；分享頁的卡片畫在 canvas 上
-    markdownGate.ts        決定每段長 Markdown 文字在哪裡讀、留下什麼：管理 worker（最新的先讀，到 `markdownLimitMs()` 就停下並換掉），留下語法樹與以純文字顯示的文字
+    markdownGate.ts        決定每段長 Markdown 文字在哪裡讀、留下什麼：按需延遲啟動並具閒置回收機制的 worker（最新的先讀，到 `markdownLimitMs()` 就停下並換掉），以精簡 128-bit 雜湊為鍵的語法樹與純文字上限快取
     markdownCheck.worker.ts  worker：載入後回報裝置的速度，之後對每段文字送回它的 HTML 語法樹，或說讀不了
     markdownPlugins.ts     對話的 remark／rehype 外掛（`remarkRelay`、`rehypePlugins`），以及對話和 worker 都用的處理流程 `readMarkdown()`
     refresh.ts             以伺服器最後一次檢查的結果為準的 CLI 狀態（newerStatuses），以及伺服器沒有標時間的資料（例如模型清單）依請求順序的載入（latestLoader）
@@ -329,6 +329,7 @@ src/
     browserSessions.ts     登入的瀏覽器，以及手機是否已配對或在線上（useBrowserSessions），配對畫面開著時會更新
     flows.ts               三步驟建立流程的邏輯：哪一步完成、每段摘要寫什麼、自動任務下次執行的時間，以及使用者離開時保留的草稿
     followUpRoute.ts       訊息框接下來送出的話由誰回答（上次回答的成員、另一則回覆的成員，或整個團隊），顯示在訊息框上方；被拒絕的訊息是否改成一般訊息再送一次（使用者按停止後絕不會）
+    replySelection.ts      所有已完成 agent 回覆共用的委派選取監聽中心（以 6 個全域監聽器取代每則訊息各自註冊 6 個）
     sideFollowUp.ts        私下側邊追問的用戶端邏輯：討論串／訊息／串流狀態不可變更新、不更動快取語法樹的 HAST `<mark>` 選取文字標記、重複片段出現次數比對，以及不出視窗的浮動按鈕定位
     stopMarks.ts           瀏覽器依對話記下使用者按的停止，按下送出之後才按了停止的訊息就不送出（它的檔案還在讀、請求還在做）
     meetingCapture.ts meetingCutter.ts meetingManager.ts meetingSetup.ts   會議筆記：錄下麥克風與電腦的聲音（MeetingCaptureSession）、在停頓處切段送去轉錄（PauseCutter）、跨對話錄音中的會議（meetingManager），以及何時預熱語音引擎

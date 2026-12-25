@@ -151,7 +151,7 @@ import { readProposal } from '../shared/scheduleProposal';
 import { uiPlainText } from '../shared/ui';
 import { searchTerms, snippetAround, termsIn } from '../shared/search';
 import { shareLinkOf } from '../shared/share';
-import { nul, transaction, type Database } from './db';
+import { nul, prepareCached, transaction, type Database, type Statement } from './db';
 import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
@@ -1464,9 +1464,39 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
    ui_reply = excluded.ui_reply, card_answer = excluded.card_answer, decisions = excluded.decisions, interrupted = excluded.interrupted`;
 
-const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
+const UPSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(message_id, idx) DO UPDATE SET
+   type = excluded.type, text = excluded.text, tool_id = excluded.tool_id, tool_name = excluded.tool_name,
+   tool_detail = excluded.tool_detail, tool_status = excluded.tool_status, tool_error = excluded.tool_error,
+   tool_output = excluded.tool_output, data = excluded.data`;
+
+const DEFAULT_MAX_CACHED_CONVERSATIONS = 64;
+
+/**
+ * Lightweight runtime snapshot of a project conversation used by `Orchestrator.enrichTaskThreads()`
+ * and `Store.adjustmentBoard()` so polling `GET /api/groups` never hydrates every project chat into RAM.
+ */
+export interface ThreadRuntimeSummary {
+  id: string;
+  queued: boolean;
+  paused: boolean;
+  heldByStop: boolean;
+  userWrote: boolean;
+  hasAnyAgentReply: boolean;
+  lastNonSystem?: { authorKind: 'user' | 'agent'; status: MessageStatus; interrupted: boolean };
+  pendingPlan: boolean;
+  lastReplyBlocked: boolean;
+  handedBack: boolean;
+  designFailedSinceReply: boolean;
+}
+
+function samePartRow(a: readonly (string | number | null)[], b: readonly (string | number | null)[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 const seenKey = (convId: string, agentId: string) => `${convId}\u0000${agentId}`;
 
@@ -1559,6 +1589,8 @@ const HELD_FOR = 'conversation_id = ? AND made_id = ? AND command = ? AND comman
 
 export class Store {
   private cache = new Map<string, Conversation>();
+  private maxCached = DEFAULT_MAX_CACHED_CONVERSATIONS;
+  private pinCheck?: (id: string) => boolean;
   private dirty = new Map<string, Set<string>>();
   private timers = new Map<string, NodeJS.Timeout>();
   /** Deleted conversations: late writes from a run that is still winding down are dropped. */
@@ -1566,11 +1598,54 @@ export class Store {
   /** The `agent_seen` rows in the database, per conversation and agent, so saves write only the difference. */
   private savedSeen = new Map<string, Set<string>>();
   /**
+   * Last persisted `message_parts` column tuples for currently-streaming messages, so 1 s streaming
+   * flushes skip re-writing unchanged finalized parts (`idx 0..N-1`). Cleared once a message stops streaming.
+   */
+  private savedStreamingParts = new Map<string, (string | number | null)[][]>();
+  /**
    * The project chats with a reply sending, and how many (members of a parallel run reply at once: `holdSending()`): what
    * the chat sends meanwhile waits for them (`HELD_SENDING`), read by no task until the last is done (`releaseSending()`).
    * In memory: a server that stops ends every reply.
    */
   private sending = new Map<string, number>();
+
+  private stmt(sql: string): Statement {
+    return prepareCached(this.db, sql);
+  }
+
+  /** Register a predicate reporting conversations with live in-memory holders that must not be LRU-evicted. */
+  setPinCheck(fn: ((id: string) => boolean) | undefined): void {
+    this.pinCheck = fn;
+  }
+
+  /** Adjust the maximum number of idle conversations kept in `Store.cache` (minimum 1). */
+  setCacheLimit(limit: number): void {
+    this.maxCached = Math.max(1, Math.floor(limit));
+    this.evictIdleCache();
+  }
+
+  /** Number of conversations currently hydrated in `Store.cache`. */
+  cachedCount(): number {
+    return this.cache.size;
+  }
+
+  /** Evict least-recently-used idle conversations once `cache.size` exceeds `maxCached`. */
+  private evictIdleCache(keepIds?: string | ReadonlySet<string>): void {
+    if (this.cache.size <= this.maxCached) return;
+    const kept = typeof keepIds === 'string' ? undefined : keepIds;
+    const keptOne = typeof keepIds === 'string' ? keepIds : undefined;
+    for (const id of this.cache.keys()) {
+      if (this.cache.size <= this.maxCached) break;
+      if (id === keptOne || kept?.has(id) || this.dirty.has(id) || this.timers.has(id) || this.sending.has(id) || this.pinCheck?.(id)) {
+        continue;
+      }
+      const evicted = this.cache.get(id);
+      this.cache.delete(id);
+      const prefix = seenKey(id, '');
+      for (const key of this.savedSeen.keys()) if (key.startsWith(prefix)) this.savedSeen.delete(key);
+      if (evicted) for (const m of evicted.messages) this.savedStreamingParts.delete(m.id);
+    }
+  }
 
   /**
    * The runs' records, the timers that wake them, the signals that start them and the run log (`durable_runs`,
@@ -1685,8 +1760,150 @@ export class Store {
 
   /** A conversation's working directory, without loading the conversation (the chat's computer goes by it). */
   cwdOf(id: string): string | undefined {
-    const row = this.db.prepare('SELECT cwd FROM conversations WHERE id = ?').get(id) as { cwd: string } | undefined;
+    const live = this.cache.get(id);
+    if (live) return live.settings.cwd;
+    const row = this.stmt('SELECT cwd FROM conversations WHERE id = ?').get(id) as { cwd: string } | undefined;
     return row?.cwd;
+  }
+
+  /** Whether a conversation exists, without hydrating its messages/parts into `Store.cache`. */
+  exists(id: string): boolean {
+    if (this.deleted.has(id)) return false;
+    if (this.cache.has(id)) return true;
+    return Boolean(this.stmt('SELECT 1 FROM conversations WHERE id = ?').get(id));
+  }
+
+  /** A conversation's permission level, without hydrating its messages/parts into `Store.cache`. */
+  permissionOf(id: string): Permission | undefined {
+    if (this.deleted.has(id)) return undefined;
+    const live = this.cache.get(id);
+    if (live) return live.settings.permission;
+    const row = this.stmt('SELECT permission FROM conversations WHERE id = ?').get(id) as { permission: string } | undefined;
+    return row && isPermission(row.permission) ? row.permission : undefined;
+  }
+
+  /**
+   * Lightweight runtime summaries for project conversations without hydrating uncached chats into
+   * `Store.cache`. Cached conversations are read directly from memory.
+   */
+  threadRuntimeSummaries(ids: readonly string[]): Map<string, ThreadRuntimeSummary> {
+    const out = new Map<string, ThreadRuntimeSummary>();
+    const handBackReasonsJson = JSON.stringify(HAND_BACK_REASONS);
+    for (const id of ids) {
+      if (this.deleted.has(id) || out.has(id)) continue;
+      const live = this.cache.get(id);
+      if (live) {
+        const lastNonSystemMsg = live.messages.findLast((m) => m.author.kind !== 'system');
+        const lastAgentMsg = live.messages.findLast((m) => m.author.kind === 'agent');
+        const latestDesign = live.messages.findLast((m) => m.author.kind === 'agent' || m.plan)?.plan;
+        out.set(id, {
+          id,
+          queued: Boolean(live.queue?.length),
+          paused: Boolean(live.pause),
+          heldByStop: live.heldByStop !== undefined,
+          userWrote: live.messages.some((m) => m.author.kind === 'user' && !m.taskWake && !m.openingSource && !m.suggested),
+          hasAnyAgentReply: Boolean(lastAgentMsg),
+          ...(lastNonSystemMsg && (lastNonSystemMsg.author.kind === 'user' || lastNonSystemMsg.author.kind === 'agent')
+            ? {
+                lastNonSystem: {
+                  authorKind: lastNonSystemMsg.author.kind,
+                  status: lastNonSystemMsg.status,
+                  interrupted: Boolean(lastNonSystemMsg.interrupted),
+                },
+              }
+            : {}),
+          pendingPlan: Boolean(pendingPlan(live.messages)),
+          lastReplyBlocked: replyBlocksGoal(lastAgentMsg),
+          handedBack: Boolean(handBackReason(live.messages)),
+          designFailedSinceReply: latestDesign?.status === 'failed',
+        });
+        continue;
+      }
+      const c = this.stmt('SELECT queue, pause, held_by_stop FROM conversations WHERE id = ?').get(id) as
+        { queue: string | null; pause: string | null; held_by_stop: number } | undefined;
+      if (!c) continue;
+      const lastNonSys = this.stmt(
+        "SELECT seq, author_kind, status, interrupted FROM messages WHERE conversation_id = ? AND author_kind <> 'system' ORDER BY seq DESC LIMIT 1",
+      ).get(id) as { seq: number; author_kind: 'user' | 'agent'; status: MessageStatus; interrupted: number | null } | undefined;
+      const lastAgent = this.stmt(
+        "SELECT id, status FROM messages WHERE conversation_id = ? AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
+      ).get(id) as { id: string; status: MessageStatus } | undefined;
+      const userWrote = Boolean(
+        this.stmt(
+          "SELECT 1 FROM messages WHERE conversation_id = ? AND author_kind = 'user' AND task_wake IS NULL AND suggested IS NULL LIMIT 1",
+        ).get(id),
+      );
+      // Matches `pendingPlan()` (`status === 'ready' && awaitingConfirmation === true`) and hits `messages_with_plan` partial index.
+      const hasPendingPlan = Boolean(
+        this.stmt(
+          `SELECT 1 FROM messages
+           WHERE conversation_id = ? AND plan IS NOT NULL
+             AND json_valid(plan)
+             AND json_extract(plan, '$.status') = 'ready'
+             AND json_extract(plan, '$.awaitingConfirmation') = 1
+           LIMIT 1`,
+        ).get(id),
+      );
+      // Matches `replyBlocksGoal()`: only finished/non-streaming latest agent reply with a `progress` part whose status is 'blocked'.
+      const lastReplyBlocked =
+        lastAgent && lastAgent.status !== 'streaming'
+          ? Boolean(
+              this.stmt(
+                `SELECT 1 FROM message_parts
+                 WHERE message_id = ? AND type = 'progress'
+                   AND data IS NOT NULL AND json_valid(data) AND json_extract(data, '$.status') = 'blocked'
+                 LIMIT 1`,
+              ).get(lastAgent.id),
+            )
+          : false;
+      const isHandedBack = Boolean(
+        this.stmt(
+          `SELECT 1 FROM messages m
+           JOIN message_parts p ON p.message_id = m.id
+           WHERE m.conversation_id = ? AND m.seq > ? AND m.author_kind = 'system'
+             AND p.type = 'text' AND p.data LIKE '%"handBack":%'
+             AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?))
+           LIMIT 1`,
+        ).get(id, lastNonSys?.seq ?? -1, handBackReasonsJson),
+      );
+      const latestDesignRow = this.stmt(
+        "SELECT plan FROM messages WHERE conversation_id = ? AND (author_kind = 'agent' OR plan IS NOT NULL) ORDER BY seq DESC LIMIT 1",
+      ).get(id) as { plan: string | null } | undefined;
+      // Match `queueOf(c.queue, messages)`: exclude crash-recovered queued items already persisted in `messages`.
+      const hasQueued =
+        c.queue !== null &&
+        Boolean(
+          this.stmt(
+            `SELECT 1 FROM json_each(?)
+             WHERE json_valid(?) AND json_type(value) = 'object'
+               AND typeof(json_extract(value, '$.id')) = 'text'
+               AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ? AND m.id = json_extract(value, '$.id'))
+             LIMIT 1`,
+          ).get(c.queue, c.queue, id),
+        );
+      out.set(id, {
+        id,
+        queued: hasQueued,
+        paused: c.pause !== null,
+        heldByStop: Boolean(c.held_by_stop),
+        userWrote,
+        hasAnyAgentReply: Boolean(lastAgent),
+        ...(lastNonSys
+          ? {
+              lastNonSystem: {
+                authorKind: lastNonSys.author_kind,
+                status: lastNonSys.status,
+                interrupted: Boolean(lastNonSys.interrupted),
+              },
+            }
+          : {}),
+        pendingPlan: hasPendingPlan,
+        lastReplyBlocked,
+        handedBack: isHandedBack,
+        designFailedSinceReply: parsePlan(latestDesignRow?.plan ?? null)?.status === 'failed',
+      });
+    }
+    return out;
   }
 
   /** Every conversation's id, title and working directory (Settings' list of the computers). */
@@ -1851,9 +2068,17 @@ export class Store {
 
   get(id: string): Conversation | undefined {
     const cached = this.cache.get(id);
-    if (cached) return cached;
+    if (cached) {
+      // Refresh LRU position so recently accessed conversations stay resident.
+      this.cache.delete(id);
+      this.cache.set(id, cached);
+      return cached;
+    }
     const conv = this.load(id);
-    if (conv) this.cache.set(id, conv);
+    if (conv) {
+      this.cache.set(id, conv);
+      this.evictIdleCache(id);
+    }
     return conv;
   }
 
@@ -2257,6 +2482,7 @@ export class Store {
   create(conv: Conversation, request?: TaskRequest): void {
     transaction(this.db, () => this.insertConversation(conv, request));
     this.cache.set(conv.id, conv);
+    this.evictIdleCache(conv.id);
   }
 
   private insertConversation(conv: Conversation, request?: TaskRequest): void {
@@ -2365,6 +2591,7 @@ export class Store {
     const gone = this.cache.get(id);
     this.deleted.add(id);
     for (const key of this.savedSeen.keys()) if (key.startsWith(seenKey(id, ''))) this.savedSeen.delete(key);
+    if (gone) for (const m of gone.messages) this.savedStreamingParts.delete(m.id);
     clearTimeout(this.timers.get(id));
     this.timers.delete(id);
     this.dirty.delete(id);
@@ -2802,21 +3029,30 @@ export class Store {
   }
 
   private writeMessages(convId: string, conv: Conversation, ids: Set<string>, request?: TaskRequest): void {
+    const stagedStreamingParts = new Map<string, (string | number | null)[][] | null>();
     transaction(this.db, () => {
-      this.insertMessages(convId, conv, ids);
+      this.insertMessages(convId, conv, ids, stagedStreamingParts);
       if (request) this.recordTask(request, convId, false);
     });
+    // Commit streaming-part snapshots only after SQLite commits so a rolled-back transaction never poisons cache state.
+    for (const [msgId, cols] of stagedStreamingParts) {
+      if (cols) this.savedStreamingParts.set(msgId, cols);
+      else this.savedStreamingParts.delete(msgId);
+    }
   }
 
   /** Write these of the conversation's messages, with their parts and file changes (inside the caller's transaction). */
-  private insertMessages(convId: string, conv: Conversation, ids: Set<string>): void {
-    const upsert = this.db.prepare(UPSERT_MESSAGE);
-    const clearChanges = this.db.prepare('DELETE FROM message_changes WHERE message_id = ?');
-    const insertChange = this.db.prepare(
-      'INSERT INTO message_changes (message_id, idx, path, status, added, deleted) VALUES (?, ?, ?, ?, ?, ?)',
-    );
-    const clearParts = this.db.prepare('DELETE FROM message_parts WHERE message_id = ?');
-    const insertPart = this.db.prepare(INSERT_PART);
+  private insertMessages(
+    convId: string,
+    conv: Conversation,
+    ids: Set<string>,
+    stagedStreamingParts?: Map<string, (string | number | null)[][] | null>,
+  ): void {
+    const upsert = this.stmt(UPSERT_MESSAGE);
+    const clearChanges = this.stmt('DELETE FROM message_changes WHERE message_id = ?');
+    const insertChange = this.stmt('INSERT INTO message_changes (message_id, idx, path, status, added, deleted) VALUES (?, ?, ?, ?, ?, ?)');
+    const upsertPart = this.stmt(UPSERT_PART);
+    const trimParts = this.stmt('DELETE FROM message_parts WHERE message_id = ? AND idx >= ?');
     conv.messages.forEach((m, seq) => {
       if (!ids.has(m.id)) return;
       const agentId = m.author.kind === 'agent' ? m.author.agentId : null;
@@ -2869,8 +3105,20 @@ export class Store {
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));
-      clearParts.run(m.id);
-      m.parts.forEach((p, idx) => insertPart.run(m.id, idx, p.type, ...partColumns(p)));
+      const prevParts = this.savedStreamingParts.get(m.id);
+      const nextParts: (string | number | null)[][] | undefined = m.status === 'streaming' ? [] : undefined;
+      for (let idx = 0; idx < m.parts.length; idx++) {
+        const p = m.parts[idx]!;
+        const cols: (string | number | null)[] = [p.type, ...partColumns(p)];
+        if (nextParts) nextParts.push(cols);
+        if (prevParts && idx < prevParts.length && samePartRow(prevParts[idx]!, cols)) continue;
+        upsertPart.run(m.id, idx, ...cols);
+      }
+      if (!prevParts || m.parts.length < prevParts.length) {
+        trimParts.run(m.id, m.parts.length);
+      }
+      if (stagedStreamingParts) stagedStreamingParts.set(m.id, nextParts ?? null);
+      else if (!nextParts) this.savedStreamingParts.delete(m.id);
     });
   }
 
@@ -2878,8 +3126,11 @@ export class Store {
   deleteMessages(convId: string, ids: string[]): void {
     if (this.deleted.has(convId)) return;
     const pending = this.dirty.get(convId);
-    for (const id of ids) pending?.delete(id);
-    const del = this.db.prepare('DELETE FROM messages WHERE conversation_id = ? AND id = ?');
+    for (const id of ids) {
+      pending?.delete(id);
+      this.savedStreamingParts.delete(id);
+    }
+    const del = this.stmt('DELETE FROM messages WHERE conversation_id = ? AND id = ?');
     transaction(this.db, () => {
       for (const id of ids) del.run(convId, id);
     });
@@ -3466,6 +3717,7 @@ export class Store {
       this.setTaskPlan(groupId, plan);
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
+    this.evictIdleCache(new Set(chats.map((c) => c.id)));
   }
 
   private insertPlannedChats(groupId: string, chats: Conversation[], threads: readonly PlannedThread[]): void {
@@ -3563,14 +3815,15 @@ export class Store {
     const group = this.getGroup(id);
     if (!group?.task) return undefined;
     const threads = this.taskThreads(id);
+    const threadIds = new Set(threads.map((th) => th.id));
     const openReplyWaits: { from: string; to: string }[] = [];
     for (const [from, targets] of this.openReplyWaitGraph(id, false)) {
       for (const to of targets) openReplyWaits.push({ from, to });
     }
+    const summaries = this.threadRuntimeSummaries(threads.map((th) => th.id));
     const handedBackThreads: string[] = [];
     for (const th of threads) {
-      const conv = this.get(th.id);
-      if (conv && handBackReason(conv.messages)) handedBackThreads.push(th.id);
+      if (summaries.get(th.id)?.handedBack) handedBackThreads.push(th.id);
     }
     const unreadAgentWakeSeq = this.unreadAgentWakeSeqByThread(id);
     const brief = this.projectBriefText(id);
@@ -3580,7 +3833,7 @@ export class Store {
       goal: group.task.goal,
       ...(brief ? { brief } : {}),
       since: group.task.since,
-      cards: this.taskCards(id),
+      cards: this.taskCards(id, threadIds),
       threads,
       messages: this.taskMessages(id, ADJUSTMENT_MESSAGES),
       links: this.taskLinks(id, threads),
@@ -3706,6 +3959,7 @@ export class Store {
       return next;
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
+    this.evictIdleCache(new Set(chats.map((c) => c.id)));
     return saved;
   }
 
@@ -3997,13 +4251,24 @@ export class Store {
   }
 
   /** A task board's cards, column by column (`TASK_CARD_STATUSES`), each column in the order its cards came. */
-  taskCards(groupId: string): TaskCard[] {
-    const rows = this.db
-      .prepare('SELECT * FROM task_cards WHERE group_id = ? ORDER BY position, created_at')
-      .all(groupId) as unknown as TaskCardRow[];
-    const threads = new Set(this.taskThreads(groupId).map((t) => t.id));
+  taskCards(groupId: string, knownThreads?: ReadonlySet<string>): TaskCard[] {
+    const rows = this.stmt('SELECT * FROM task_cards WHERE group_id = ? ORDER BY position, created_at').all(
+      groupId,
+    ) as unknown as TaskCardRow[];
+    const threads = knownThreads ?? new Set(this.taskThreads(groupId).map((t) => t.id));
     const cards = rows.map((r) => cardOfRow(r, threads));
     return TASK_CARD_STATUSES.flatMap((status) => cards.filter((c) => c.status === status));
+  }
+
+  /** Distinct thread IDs in `groupId` that still have at least one non-done task card. */
+  unfinishedCardThreadIds(groupId: string, knownThreads?: ReadonlySet<string>): Set<string> {
+    const rows = this.stmt(
+      "SELECT DISTINCT conversation_id FROM task_cards WHERE group_id = ? AND status != 'done' AND conversation_id IS NOT NULL",
+    ).all(groupId) as { conversation_id: string }[];
+    const threads = knownThreads ?? new Set(this.taskThreads(groupId).map((t) => t.id));
+    const out = new Set<string>();
+    for (const r of rows) if (threads.has(r.conversation_id)) out.add(r.conversation_id);
+    return out;
   }
 
   taskCard(groupId: string, id: string): TaskCard | undefined {
@@ -4311,7 +4576,7 @@ export class Store {
     // Snapshot the sender thread's permission at send time so later permission changes cannot retroactively escalate
     // an already-sent message (`wakePermissionCeiling()`). Fail-closed to `read-only` if the sender cannot be resolved.
     const fromPermission: Permission | undefined = m.from
-      ? (m.fromPermission ?? this.get(m.from.threadId)?.settings.permission ?? 'read-only')
+      ? (m.fromPermission ?? this.permissionOf(m.from.threadId) ?? 'read-only')
       : undefined;
     const fromUnattended = m.from ? m.fromUnattended : undefined;
     const fromRefuseApprovals = m.from && m.fromRefuseApprovals ? 1 : 0;
@@ -5252,6 +5517,7 @@ export class Store {
     const adjustmentPlan = this.publicAdjustments(groupId);
     const goalAttachments = this.storedFileList('project', groupId);
     const threads = this.taskThreads(groupId);
+    const threadIds = new Set(threads.map((th) => th.id));
     return {
       ...(goalAttachments.length ? { goalAttachments } : {}),
       groupId,
@@ -5260,7 +5526,7 @@ export class Store {
       since: group.task_since,
       updatedAt: group.task_updated_at ?? group.task_since,
       threads,
-      cards: this.taskCards(groupId),
+      cards: this.taskCards(groupId, threadIds),
       messages: this.taskMessages(groupId),
       links: this.taskLinks(groupId, threads),
       pendingForUser: (
@@ -5306,35 +5572,54 @@ export class Store {
     };
   }
 
+  /** Flush dirty conversations whose messages can contribute to `convId`'s usage (itself or scheduled spawns). */
+  private flushDirtyForUsage(match: (convId: string, conv: Conversation | undefined) => boolean): void {
+    if (!this.dirty.size) return;
+    for (const id of [...this.dirty.keys()]) {
+      const conv = this.cache.get(id);
+      if (match(id, conv)) this.flush(id);
+    }
+  }
+
   /**
    * Cumulative recorded agent usage for one conversation, including messages in `newChat`
    * conversations spawned by its own schedule (`schedules.made_id`) without double counting
    * in-chat scheduled messages.
    */
   conversationUsage(convId: string): BudgetUsage {
-    if (this.dirty.size) this.flushAll();
-    const row = this.db
-      .prepare(
-        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
-                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
-                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
-                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
-         FROM (
-           SELECT cost_usd, input_tokens, output_tokens, status
-           FROM messages
-           WHERE author_kind = 'agent'
-             AND (
-               conversation_id = ?
-               OR schedule_id IN (SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL)
-             )
-           UNION ALL
-           SELECT cost_usd, input_tokens, output_tokens, status
-           FROM side_follow_up_messages
-           WHERE conversation_id = ? AND role = 'agent'
-         )`,
-      )
-      .get(convId, convId, convId) as
+    if (this.dirty.size) {
+      const madeIds = new Set(
+        (
+          this.stmt('SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL').all(convId) as {
+            made_id: string;
+          }[]
+        ).map((r) => r.made_id),
+      );
+      this.flushDirtyForUsage(
+        (id, conv) => id === convId || (madeIds.size > 0 && Boolean(conv?.messages.some((m) => m.scheduleId && madeIds.has(m.scheduleId)))),
+      );
+    }
+    const row = this.stmt(
+      `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+              COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+              SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+              SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+              SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+       FROM (
+         SELECT id, cost_usd, input_tokens, output_tokens, status
+         FROM messages
+         WHERE author_kind = 'agent' AND conversation_id = ?
+         UNION
+         SELECT id, cost_usd, input_tokens, output_tokens, status
+         FROM messages
+         WHERE author_kind = 'agent'
+           AND schedule_id IN (SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL)
+         UNION ALL
+         SELECT id, cost_usd, input_tokens, output_tokens, status
+         FROM side_follow_up_messages
+         WHERE conversation_id = ? AND role = 'agent'
+       )`,
+    ).get(convId, convId, convId) as
       | {
           cost_usd: number | null;
           total_tokens: number | null;
@@ -5351,36 +5636,50 @@ export class Store {
    * `newChat` conversations spawned by schedules owned by threads in that project.
    */
   projectUsage(groupId: string): BudgetUsage {
-    if (this.dirty.size) this.flushAll();
-    const row = this.db
-      .prepare(
-        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
-                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
-                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
-                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
-         FROM (
-           SELECT m.cost_usd, m.input_tokens, m.output_tokens, m.status
-           FROM messages m
-           JOIN conversations c ON c.id = m.conversation_id
-           WHERE m.author_kind = 'agent'
-             AND (
-               c.group_id = ?
-               OR m.schedule_id IN (
-                 SELECT s.made_id
-                 FROM schedules s
-                 JOIN conversations sc ON sc.id = s.conversation_id
-                 WHERE sc.group_id = ? AND s.made_id IS NOT NULL
-               )
-             )
-           UNION ALL
-           SELECT s.cost_usd, s.input_tokens, s.output_tokens, s.status
-           FROM side_follow_up_messages s
-           JOIN conversations c ON c.id = s.conversation_id
-           WHERE c.group_id = ? AND s.role = 'agent'
-         )`,
-      )
-      .get(groupId, groupId, groupId) as
+    if (this.dirty.size) {
+      const groupThreadIds = new Set(
+        (this.stmt('SELECT id FROM conversations WHERE group_id = ?').all(groupId) as { id: string }[]).map((r) => r.id),
+      );
+      const madeIds = new Set(
+        (
+          this.stmt(
+            'SELECT s.made_id FROM schedules s JOIN conversations sc ON sc.id = s.conversation_id WHERE sc.group_id = ? AND s.made_id IS NOT NULL',
+          ).all(groupId) as { made_id: string }[]
+        ).map((r) => r.made_id),
+      );
+      this.flushDirtyForUsage(
+        (id, conv) =>
+          groupThreadIds.has(id) || (madeIds.size > 0 && Boolean(conv?.messages.some((m) => m.scheduleId && madeIds.has(m.scheduleId)))),
+      );
+    }
+    const row = this.stmt(
+      `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+              COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+              SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+              SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+              SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+       FROM (
+         SELECT m.id, m.cost_usd, m.input_tokens, m.output_tokens, m.status
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.author_kind = 'agent' AND c.group_id = ?
+         UNION
+         SELECT m.id, m.cost_usd, m.input_tokens, m.output_tokens, m.status
+         FROM messages m
+         WHERE m.author_kind = 'agent'
+           AND m.schedule_id IN (
+             SELECT s.made_id
+             FROM schedules s
+             JOIN conversations sc ON sc.id = s.conversation_id
+             WHERE sc.group_id = ? AND s.made_id IS NOT NULL
+           )
+         UNION ALL
+         SELECT s.id, s.cost_usd, s.input_tokens, s.output_tokens, s.status
+         FROM side_follow_up_messages s
+         JOIN conversations c ON c.id = s.conversation_id
+         WHERE c.group_id = ? AND s.role = 'agent'
+       )`,
+    ).get(groupId, groupId, groupId) as
       | {
           cost_usd: number | null;
           total_tokens: number | null;
@@ -5614,19 +5913,50 @@ export class Store {
   search(query: string, limit = 50): SearchResult[] {
     const terms = searchTerms(query);
     if (!terms.length) return [];
+    const termsLower = terms.map((t) => t.toLowerCase());
     try {
       this.flushAll(); // replies still streaming are searchable too
     } catch (err) {
       console.error('[store] could not save messages before searching:', err);
     }
     const like = terms.map((t) => `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
-    const hits = this.db
+    interface ConvSearchAcc {
+      found: Set<string>;
+      msgIds: Set<string>;
+      bestText?: string;
+      bestCount: number;
+    }
+    const byConv = new Map<string, ConvSearchAcc>();
+    const recordHit = (convId: string, msgId: string, text: string) => {
+      const lower = text.toLowerCase();
+      let hitCount = 0;
+      for (let i = 0; i < termsLower.length; i++) {
+        if (lower.includes(termsLower[i]!)) hitCount++;
+      }
+      if (!hitCount) return;
+      let acc = byConv.get(convId);
+      if (!acc) {
+        acc = { found: new Set(), msgIds: new Set(), bestCount: 0 };
+        byConv.set(convId, acc);
+      }
+      acc.msgIds.add(msgId);
+      for (let i = 0; i < termsLower.length; i++) {
+        if (lower.includes(termsLower[i]!)) acc.found.add(termsLower[i]!);
+      }
+      // Keep the first part with the strictly highest number of matched words, never materializing all hit texts in RAM.
+      if (hitCount > acc.bestCount) {
+        acc.bestCount = hitCount;
+        acc.bestText = text;
+      }
+    };
+    const partIter = this.db
       .prepare(
         `SELECT m.conversation_id, m.id AS message_id, p.text FROM message_parts p JOIN messages m ON m.id = p.message_id
          WHERE p.type IN ('text', 'steps', 'ui', 'html-widget') AND m.author_kind IN ('user', 'agent') AND (${like.map(() => "p.text LIKE ? ESCAPE '\\'").join(' OR ')})
          ORDER BY m.conversation_id, m.seq, p.idx`,
       )
-      .all(...like) as { conversation_id: string; message_id: string; text: string }[];
+      .iterate(...like) as IterableIterator<{ conversation_id: string; message_id: string; text: string }>;
+    for (const h of partIter) recordHit(h.conversation_id, h.message_id, h.text);
     // The lead agent's reviews too (their text is in `review`, not in parts): what they say, not their JSON.
     // Their column holds JSON, which escapes quotes and backslashes: the words are looked for as it writes them.
     const inJson = terms.map(
@@ -5635,23 +5965,17 @@ export class Store {
           .slice(1, -1)
           .replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
     );
-    const reviews = this.db
+    const reviewIter = this.db
       .prepare(
         `SELECT conversation_id, id AS message_id, review FROM messages
          WHERE review IS NOT NULL AND (${inJson.map(() => "review LIKE ? ESCAPE '\\'").join(' OR ')})`,
       )
-      .all(...inJson) as { conversation_id: string; message_id: string; review: string }[];
-    for (const r of reviews) {
+      .iterate(...inJson) as IterableIterator<{ conversation_id: string; message_id: string; review: string }>;
+    for (const r of reviewIter) {
       const text = reviewText(parseReview(r.review));
-      if (text) hits.push({ conversation_id: r.conversation_id, message_id: r.message_id, text });
+      if (text) recordHit(r.conversation_id, r.message_id, text);
     }
-    const byConv = new Map<string, typeof hits>();
-    for (const h of hits) {
-      const list = byConv.get(h.conversation_id) ?? [];
-      list.push(h);
-      byConv.set(h.conversation_id, list);
-    }
-    const rows = this.db.prepare('SELECT id, title, updated_at, group_id, branch FROM conversations').all() as {
+    const rows = this.stmt('SELECT id, title, updated_at, group_id, branch FROM conversations').all() as {
       id: string;
       title: string;
       updated_at: number;
@@ -5666,22 +5990,16 @@ export class Store {
       const branch = live ? live.branch : branchOf(r.branch).branch;
       const found = new Set(termsIn(title, terms).map((t) => t.toLowerCase()));
       const titleMatch = found.size === terms.length;
-      // LIKE ignores case for ASCII letters only; the check here is the one that counts.
-      const parts = (byConv.get(r.id) ?? []).filter((h) => termsIn(h.text, terms).length);
-      for (const h of parts) for (const t of termsIn(h.text, terms)) found.add(t.toLowerCase());
+      const acc = byConv.get(r.id);
+      if (acc) for (const term of acc.found) found.add(term);
       if (found.size < terms.length) continue;
-      // The excerpt comes from the part with the most of the words.
-      const best = parts.reduce<(typeof parts)[number] | undefined>(
-        (a, h) => (!a || termsIn(h.text, terms).length > termsIn(a.text, terms).length ? h : a),
-        undefined,
-      );
       results.push({
         id: r.id,
         title,
         updatedAt: live?.updatedAt ?? r.updated_at,
         ...(r.group_id ? { groupId: r.group_id } : {}),
-        ...(best ? { snippet: snippetAround(best.text, terms) } : {}),
-        matches: new Set(parts.map((h) => h.message_id)).size,
+        ...(acc?.bestText ? { snippet: snippetAround(acc.bestText, terms) } : {}),
+        matches: acc ? acc.msgIds.size : 0,
         ...(branch ? { branchFrom: titles.get(branch.fromId) ?? branch.fromTitle } : {}),
         titleMatch,
       });

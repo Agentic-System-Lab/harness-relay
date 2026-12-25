@@ -1858,6 +1858,18 @@ const sameParts = (a: readonly NativePart[], b: readonly NativePart[]) => a.leng
  * kept for a minute per CLI, executable, folder and account home, while what that account's runs leave
  * out stays the same.
  */
+const MAX_NATIVE_CACHE_ENTRIES = 128;
+
+function setLru<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 export class NativeSetupService {
   private cache = new Map<string, { at: number; off: readonly NativePart[]; items: NativeItemsOff; result: Promise<NativeProbe> }>();
   /** The last answer each CLI, folder and home gave, with what was left out then (`recent`). */
@@ -1985,8 +1997,13 @@ export class NativeSetupService {
     const result = assertNotTooOld(provider, bin, versionEnv(provider, env))
       .then(() => PROBES[provider](bin, env, cwd, off, items, this.timeoutMs, addDirs))
       .catch((err: Error) => failedProbe(provider, cwd, off, items, err));
-    this.cache.set(key, { at: Date.now(), off, items, result });
-    if (scope === 'account') void result.then((probe) => this.answered.set(key, { off, items, probe }));
+    const now = Date.now();
+    // Prune expired cache entries before inserting, and cap both maps with LRU eviction so ephemeral worktrees don't leak.
+    for (const [k, entry] of this.cache) {
+      if (now - entry.at >= CACHE_MS) this.cache.delete(k);
+    }
+    setLru(this.cache, key, { at: now, off, items, result }, MAX_NATIVE_CACHE_ENTRIES);
+    if (scope === 'account') void result.then((probe) => setLru(this.answered, key, { off, items, probe }, MAX_NATIVE_CACHE_ENTRIES));
     return result;
   }
 }

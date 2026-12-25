@@ -314,7 +314,7 @@ src/
     widget.ts              a relay-html canvas in a sandbox="allow-scripts" iframe with a zero-network CSP, its postMessage bridge (height, prefill, propose, runtime/CSP error capture), error draft and filename helpers
     artifacts.ts           pure conversation artifact collector (HTML canvases, SVG illustrations, Mermaid diagrams), version grouping, SVG data-URL normalization, responsive viewports/zoom, auto-follow/auto-open, and client download/PNG export
     katexRender.ts pdf.ts pdfText.ts pdfFix.ts shareCard.ts  KaTeX loaded with the first formula; PDFs drawn by pdf.js; a shared page's card drawn on a canvas
-    markdownGate.ts        where each long Markdown text is read and what is kept: the workers (newest first, each stopped and replaced at `markdownLimitMs()`), the trees and the texts shown plain
+    markdownGate.ts        where each long Markdown text is read and what is kept: lazy on-demand workers with idle termination (newest first, each stopped and replaced at `markdownLimitMs()`), bounded tree/plain caches keyed by compact 128-bit hashes
     markdownCheck.worker.ts  the worker: reports the device's speed once loaded, then sends back each text's HTML syntax tree, or that it could not read it
     markdownPlugins.ts     the chat's remark and rehype plugins (`remarkRelay`, `rehypePlugins`), and `readMarkdown()`, the processor the chat and the worker share
     refresh.ts             the CLIs' status as the server checked it last (newerStatuses), and loads of what it does not date, such as the model catalog, in the order asked for (latestLoader)
@@ -329,6 +329,7 @@ src/
     browserSessions.ts     the signed-in browsers, and whether a phone is paired or online (useBrowserSessions), refreshed while pairing is on screen
     flows.ts               the three-step creation flows' logic: which step is complete, what each summary says, an automation's next run, the drafts kept while the user is away
     followUpRoute.ts       who answers what the message box sends next (the member who answered last, another reply's member, or the whole team), shown above it; whether a refused message goes again as an ordinary one (never after the user's Stop)
+    replySelection.ts      shared delegated selection-listener hub for finished agent replies (6 global listeners shared across all mounted replies instead of 6 per message)
     sideFollowUp.ts        private side follow-ups' client logic: immutable thread/message/delta state updates, HAST `<mark>` selection highlighting without mutating cached trees, selection occurrence detection, and viewport-clamped popover positioning
     stopMarks.ts           the chat's Stops counted in the browser by chat, as the server counts them, so that a message whose Send came before one is not sent (its files still read, its request still made)
     meetingCapture.ts meetingCutter.ts meetingManager.ts meetingSetup.ts   meeting notes: capturing the microphone and the computer's sound (MeetingCaptureSession), cutting it at pauses for transcription (PauseCutter), the meeting that records across chats (meetingManager), when the speech engines warm up

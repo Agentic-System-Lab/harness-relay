@@ -507,24 +507,28 @@ export function HtmlWidgetPanel({
     }
     let live = true;
     setMermaidFailed(false);
-    renderMermaidSvg(sourceCode, dark)
-      .then((res) => {
-        if (!live) return;
-        if (res) setMermaidRendered({ code: sourceCode, ...res });
-        else {
+    const delay = isEdited ? 300 : 0;
+    const timer = window.setTimeout(() => {
+      renderMermaidSvg(sourceCode, dark)
+        .then((res) => {
+          if (!live) return;
+          if (res) setMermaidRendered({ code: sourceCode, ...res });
+          else {
+            setMermaidRendered(null);
+            setMermaidFailed(true);
+          }
+        })
+        .catch(() => {
+          if (!live) return;
           setMermaidRendered(null);
           setMermaidFailed(true);
-        }
-      })
-      .catch(() => {
-        if (!live) return;
-        setMermaidRendered(null);
-        setMermaidFailed(true);
-      });
+        });
+    }, delay);
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
-  }, [active?.key, active?.kind, sourceCode, dark]);
+  }, [active?.key, active?.kind, sourceCode, dark, isEdited]);
 
   const channelId = useMemo(
     () => `wp_${active?.key ?? 'none'}_${reloadSeq}_${Math.random().toString(36).slice(2, 10)}`,

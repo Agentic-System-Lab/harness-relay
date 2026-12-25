@@ -402,20 +402,31 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const [view, setView] = useState<TaskView>('map');
   const adjustButton = useRef<HTMLButtonElement>(null);
   const asked = useRef(0);
+  const lastBoardJson = useRef('');
 
   const load = useCallback(async () => {
     const n = ++asked.current;
     try {
       const next = await api.taskBoard(id);
-      if (n === asked.current) setBoard(next);
+      if (n === asked.current) {
+        const json = JSON.stringify(next);
+        if (json !== lastBoardJson.current) {
+          lastBoardJson.current = json;
+          setBoard(next);
+        }
+      }
     } catch (e) {
       const status = (e as { status?: number }).status;
-      if (n === asked.current && (status === 404 || status === 409)) setBoard(null);
+      if (n === asked.current && (status === 404 || status === 409)) {
+        lastBoardJson.current = '';
+        setBoard(null);
+      }
     }
   }, [id]);
 
   const hasStreamingAsk = Boolean(board?.messages.some((m) => m.ask?.status === 'streaming'));
   useEffect(() => {
+    lastBoardJson.current = '';
     setBoard(undefined);
     void load();
     const timer = setInterval(() => {

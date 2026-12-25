@@ -492,6 +492,10 @@
   }
 }
 
+.seasonal-backdrop.is-paused .seasonal-particle {
+  animation-play-state: paused;
+}
+
 /* ---------- Reduced motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {

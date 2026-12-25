@@ -445,7 +445,9 @@ orchestrator.onCommandOnly = (ev) => {
 providers.onAuthCleared = (provider, account) => orchestrator.clearAuthExpired(provider, account, 'signed_in');
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
-hub.subscribeAll(() => {
+// Pure streaming text deltas cannot change sidebar alert or inbox state; ignoring them avoids waking both 1.5s pollers on every token.
+hub.subscribeAll((_convId, e) => {
+  if (e.type === 'delta' || e.type === 'side_follow_up_delta') return;
   alerts.touch();
   inbox.touch();
 });
@@ -722,6 +724,11 @@ async function shutdown(code = 0): Promise<void> {
   // Every CLI gone: the runs stopped carry on in their sessions at the next start.
   orchestrator.stoppedCleanly();
   store.flushAll();
+  try {
+    db.exec('PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    /* best-effort shutdown maintenance */
+  }
   db.close();
   await exitAfterRunDatabaseReads(code);
 }

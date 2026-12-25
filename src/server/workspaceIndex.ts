@@ -1,6 +1,7 @@
-import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { prepareCached } from './db';
 import {
   DEFAULT_WORKSPACE_INDEX_MAX_CHARS,
   DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB,
@@ -92,14 +93,34 @@ export function workspaceSqlAllowed(o: {
 const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
 const MAX_PRESCAN_ENTRIES = 20_000;
 
-function isUnderProtected(fullPath: string, protectedRoots: readonly string[]): boolean {
-  if (!protectedRoots.length) return false;
+function normalizeProtectedRoots(protectedRoots: readonly string[]): string[] {
+  return protectedRoots.map((p) => {
+    const r = resolve(realPath(p));
+    return CASE_INSENSITIVE_FS ? r.toLowerCase() : r;
+  });
+}
+
+function isUnderNormalizedProtected(fullPath: string, normalizedRoots: readonly string[]): boolean {
+  if (!normalizedRoots.length) return false;
   const resolved = CASE_INSENSITIVE_FS ? resolve(fullPath).toLowerCase() : resolve(fullPath);
-  for (const p of protectedRoots) {
-    const base = CASE_INSENSITIVE_FS ? resolve(p).toLowerCase() : resolve(p);
+  for (const base of normalizedRoots) {
     if (resolved === base || resolved.startsWith(base + sep)) return true;
   }
   return false;
+}
+
+/** Probe only the first 4 KB of a larger file for NUL bytes so binary blobs aren't read whole into RAM. */
+function isBinaryFilePrefix(filePath: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, 'r');
+    const probe = Buffer.allocUnsafe(4096);
+    const n = readSync(fd, probe, 0, probe.length, 0);
+    for (let i = 0; i < n; i++) if (probe[i] === 0) return true;
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 /**
@@ -120,7 +141,7 @@ export function workspaceHasMinFiles(
   } catch {
     return false;
   }
-  const prot = protectedPaths.map((p) => resolve(realPath(p)));
+  const prot = normalizeProtectedRoots(protectedPaths);
   let count = 0;
   let visited = 0;
 
@@ -138,7 +159,7 @@ export function workspaceHasMinFiles(
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
-        if (isUnderProtected(full, prot)) continue;
+        if (isUnderNormalizedProtected(full, prot)) continue;
         if (walk(full)) return true;
         continue;
       }
@@ -155,7 +176,7 @@ export function workspaceHasMinFiles(
         isSensitive: isSensitiveFile(entry.name),
         inSkipDir: false,
         withinSize: st.size <= maxFileBytes,
-        protectedPath: isUnderProtected(full, prot),
+        protectedPath: isUnderNormalizedProtected(full, prot),
       });
       if (!indexable) continue;
       const rel = toPosix(relative(realRoot, full));
@@ -521,7 +542,7 @@ export class WorkspaceMetadataIndex {
   refresh(extraProtectedPaths: readonly string[] = []): WorkspaceIndexStats {
     const t0 = performance.now();
     const seen = new Map<string, { full: string; mtimeMs: number; size: number }>();
-    const prot = [...this.protectedPaths(), ...extraProtectedPaths].map((p) => resolve(realPath(p)));
+    const prot = normalizeProtectedRoots([...this.protectedPaths(), ...extraProtectedPaths]);
     const realRoot = realPath(this.root);
     const live = this.limits?.();
     const maxFiles = live?.maxFiles ?? this.maxFiles;
@@ -541,7 +562,7 @@ export class WorkspaceMetadataIndex {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) {
           if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
-          if (isUnderProtected(full, prot)) continue;
+          if (isUnderNormalizedProtected(full, prot)) continue;
           walk(full);
           continue;
         }
@@ -558,7 +579,7 @@ export class WorkspaceMetadataIndex {
           isSensitive: isSensitiveFile(entry.name),
           inSkipDir: false,
           withinSize: st.size <= maxFileBytes,
-          protectedPath: isUnderProtected(full, prot),
+          protectedPath: isUnderNormalizedProtected(full, prot),
         });
         if (!indexable) continue;
         const rel = toPosix(relative(realRoot, full));
@@ -573,14 +594,18 @@ export class WorkspaceMetadataIndex {
       // root missing
     }
 
-    const delFile = this.db.prepare('DELETE FROM files WHERE path = ?');
-    const delSym = this.db.prepare('DELETE FROM symbols WHERE path = ?');
-    const delHead = this.db.prepare('DELETE FROM headings WHERE path = ?');
-    const insFile = this.db.prepare(
+    const delFile = prepareCached(this.db, 'DELETE FROM files WHERE path = ?');
+    const delSym = prepareCached(this.db, 'DELETE FROM symbols WHERE path = ?');
+    const delHead = prepareCached(this.db, 'DELETE FROM headings WHERE path = ?');
+    const insFile = prepareCached(
+      this.db,
       'INSERT OR REPLACE INTO files(path, dir, name, ext, size_bytes, lines, kind, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     );
-    const insSym = this.db.prepare('INSERT INTO symbols(path, name, kind, line_start, line_end, signature) VALUES (?, ?, ?, ?, ?, ?)');
-    const insHead = this.db.prepare('INSERT INTO headings(path, level, line, title, preview) VALUES (?, ?, ?, ?, ?)');
+    const insSym = prepareCached(
+      this.db,
+      'INSERT INTO symbols(path, name, kind, line_start, line_end, signature) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    const insHead = prepareCached(this.db, 'INSERT INTO headings(path, level, line, title, preview) VALUES (?, ?, ?, ?, ?)');
 
     let removed = 0;
     let updated = 0;
@@ -600,6 +625,22 @@ export class WorkspaceMetadataIndex {
       for (const [rel, info] of seen) {
         const prev = this.known.get(rel);
         if (prev && prev.mtimeMs === info.mtimeMs && prev.size === info.size) continue;
+        // Skip reading multi-KB binary files whole by probing only the first 4 KB for NUL bytes first.
+        if (info.size > 4096) {
+          let binary: boolean;
+          try {
+            binary = isBinaryFilePrefix(info.full);
+          } catch {
+            continue;
+          }
+          if (binary) {
+            delFile.run(rel);
+            delSym.run(rel);
+            delHead.run(rel);
+            this.known.set(rel, { mtimeMs: info.mtimeMs, size: info.size });
+            continue;
+          }
+        }
         let buf: Buffer;
         try {
           buf = readFileSync(info.full);
@@ -701,44 +742,92 @@ export class WorkspaceMetadataIndex {
   }
 }
 
-/** Shared per-workspace index cache (LRU-bounded so long-running servers stay small). */
+const DEFAULT_WORKSPACE_INDEX_IDLE_TTL_MS = 30 * 60_000;
+
+/** Shared per-workspace index cache (LRU + idle-TTL bounded so long-running servers release `:memory:` SQLite RAM). */
 export class WorkspaceIndexRegistry {
-  private readonly cache = new Map<string, WorkspaceMetadataIndex>();
+  private readonly cache = new Map<string, { index: WorkspaceMetadataIndex; lastUsedAt: number }>();
   private readonly maxEntries: number;
+  private readonly idleTtlMs: number;
+  private readonly now: () => number;
   private readonly protectedPaths?: () => readonly string[];
   private readonly limits?: () => WorkspaceIndexLimits;
+  private sweepTimer?: NodeJS.Timeout;
 
-  constructor(maxEntries = 16, o: { protectedPaths?: () => readonly string[]; limits?: () => WorkspaceIndexLimits } = {}) {
+  constructor(
+    maxEntries = 8,
+    o: { protectedPaths?: () => readonly string[]; limits?: () => WorkspaceIndexLimits; idleTtlMs?: number; now?: () => number } = {},
+  ) {
     this.maxEntries = maxEntries;
+    this.idleTtlMs = o.idleTtlMs ?? DEFAULT_WORKSPACE_INDEX_IDLE_TTL_MS;
+    this.now = o.now ?? Date.now;
     this.protectedPaths = o.protectedPaths;
     this.limits = o.limits;
   }
 
+  /** Number of in-memory SQLite workspace indexes currently resident. */
+  size(): number {
+    return this.cache.size;
+  }
+
+  /** Close and evict any `:memory:` workspace indexes untouched for at least `idleTtlMs`. */
+  sweepIdle(): number {
+    if (this.idleTtlMs <= 0 || !this.cache.size) return 0;
+    const cutoff = this.now() - this.idleTtlMs;
+    let evicted = 0;
+    for (const [root, entry] of this.cache) {
+      if (entry.lastUsedAt <= cutoff) {
+        entry.index.close();
+        this.cache.delete(root);
+        evicted++;
+      }
+    }
+    if (!this.cache.size && this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = undefined;
+    }
+    return evicted;
+  }
+
+  private ensureSweepTimer(): void {
+    if (this.sweepTimer || this.idleTtlMs <= 0) return;
+    const intervalMs = Math.max(1000, Math.min(5 * 60_000, Math.floor(this.idleTtlMs / 2)));
+    this.sweepTimer = setInterval(() => this.sweepIdle(), intervalMs);
+    this.sweepTimer.unref();
+  }
+
   forRoot(root: string): WorkspaceMetadataIndex {
-    let idx = this.cache.get(root);
-    if (idx) {
+    this.sweepIdle();
+    const existing = this.cache.get(root);
+    if (existing) {
       // Touch for LRU order
       this.cache.delete(root);
-      this.cache.set(root, idx);
-      return idx;
+      existing.lastUsedAt = this.now();
+      this.cache.set(root, existing);
+      return existing.index;
     }
     if (this.cache.size >= this.maxEntries) {
       const oldest = this.cache.keys().next().value;
       if (oldest !== undefined) {
-        this.cache.get(oldest)?.close();
+        this.cache.get(oldest)?.index.close();
         this.cache.delete(oldest);
       }
     }
-    idx = new WorkspaceMetadataIndex(root, {
+    const index = new WorkspaceMetadataIndex(root, {
       ...(this.protectedPaths ? { protectedPaths: this.protectedPaths } : {}),
       ...(this.limits ? { limits: this.limits } : {}),
     });
-    this.cache.set(root, idx);
-    return idx;
+    this.cache.set(root, { index, lastUsedAt: this.now() });
+    this.ensureSweepTimer();
+    return index;
   }
 
   closeAll(): void {
-    for (const idx of this.cache.values()) idx.close();
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = undefined;
+    }
+    for (const entry of this.cache.values()) entry.index.close();
     this.cache.clear();
   }
 }

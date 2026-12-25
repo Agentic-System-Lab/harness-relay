@@ -464,9 +464,10 @@ export class InteractiveRun {
     this.raw += text;
     if (this.raw.length > RAW_MAX) {
       // From the start of a line, so that no value is cut in two (and then not masked).
+      // Detach the slice via Buffer round-trip so V8 doesn't retain the unbounded parent string chain.
       const from = this.raw.length - RAW_MAX;
       const nl = this.raw.indexOf('\n', from);
-      this.raw = this.raw.slice(nl >= 0 ? nl + 1 : from);
+      this.raw = Buffer.from(this.raw.slice(nl >= 0 ? nl + 1 : from), 'utf8').toString('utf8');
     }
     this.o.onChange(false);
   }
