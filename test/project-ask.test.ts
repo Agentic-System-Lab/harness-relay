@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  askAdjustmentStartsReview,
   askRouteWakesTask,
   canRouteAskToTask,
   composerShowsIdleBroadcastHint,
@@ -49,6 +50,10 @@ describe('Ask the Project — pure logic & server validation', () => {
     expect(projectAskCommitAllowed(false, true, true, true)).toBe(false);
     expect(projectAskCanSend(true, true, false, false, false)).toBe(true);
     expect(projectAskCanSend(true, true, true, false, false)).toBe(false);
+    expect(askAdjustmentStartsReview(true, true, false)).toBe(true);
+    expect(askAdjustmentStartsReview(false, true, false)).toBe(false);
+    expect(askAdjustmentStartsReview(true, false, false)).toBe(false);
+    expect(askAdjustmentStartsReview(true, true, true)).toBe(false);
 
     expect(composerShowsIdleBroadcastHint('all-tasks', false)).toBe(true);
     expect(composerShowsIdleBroadcastHint('all-tasks', true)).toBe(false);
@@ -180,6 +185,34 @@ describe('Ask the Project — pure logic & server validation', () => {
     expect(result.suggestedTasks[0]!.followUp).toBe('Which endpoint handles login?');
     expect(result.suggestedTasks[0]!.title).toBe('Backend');
     expect(result.suggestedTasks[1]!.followUp).not.toContain(customSecret);
+    expect(result.suggestedAdjustment).toBeUndefined();
+
+    // Validates and secret-redacts optional suggestedAdjustment payload.
+    const withAdjust = decideProjectAsk(
+      {
+        answer: 'We should add a dedicated security-audit task.',
+        suggestedTasks: [],
+        suggestedAdjustment: {
+          reason: `Needs new task sk-ant-api03-abcdefghijklmnopqrstuv`,
+          request: `Add a security audit task checking ${customSecret} ` + 'x'.repeat(PROJECT_ASK_LIMITS.adjustmentRequestChars + 200),
+        },
+      },
+      threads,
+      'Please add a security audit task',
+      [customSecret],
+    );
+    expect(withAdjust.suggestedAdjustment).toBeDefined();
+    expect(withAdjust.suggestedAdjustment!.reason).not.toContain('sk-ant-api03');
+    expect(withAdjust.suggestedAdjustment!.request).not.toContain(customSecret);
+    expect(withAdjust.suggestedAdjustment!.request.length).toBeLessThanOrEqual(PROJECT_ASK_LIMITS.adjustmentRequestChars);
+
+    // Empty adjustment request is dropped.
+    const emptyAdjust = decideProjectAsk(
+      { answer: 'No change needed.', suggestedTasks: [], suggestedAdjustment: { reason: 'none', request: '   ' } },
+      threads,
+      'Q',
+    );
+    expect(emptyAdjust.suggestedAdjustment).toBeUndefined();
   });
 });
 
@@ -332,6 +365,10 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     fake.draftReply = JSON.stringify({
       answer: 'Callbacks return 401 on invalid state.',
       suggestedTasks: [],
+      suggestedAdjustment: {
+        reason: 'Add a dedicated OAuth error-handling task.',
+        request: 'Add a task to standardize OAuth error responses.',
+      },
     });
     const followRes = await app.request('/api/groups/p1/task/ask', {
       method: 'POST',
@@ -351,6 +388,13 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     expect(calls[1]!.prompt).toContain('Where was OAuth login implemented?');
     expect(store.taskMessages('p1', 'all')).toHaveLength(1);
     expect(store.taskMessages('p1', 'all')[0]!.ask?.turns).toBe(2);
+    const afterFollow = orchestrator.projectAskThread('p1', started.thread.id);
+    expect(afterFollow.messages[3]!.suggestedAdjustment).toEqual({
+      reason: 'Add a dedicated OAuth error-handling task.',
+      request: 'Add a task to standardize OAuth error responses.',
+    });
+    // Merely suggesting an adjustment must NEVER automatically start an adjustment review!
+    expect(orchestrator.taskBoard('p1')!.adjustmentPlan).toBeUndefined();
   });
 
   it('uses PROJECT_FILES_ASK_BRIEFING, protects .env in project folder, and redacts folder secrets from context and output', async () => {
@@ -506,5 +550,103 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     // Turning the project back into a plain group cleans up its ask threads and messages.
     store.setTaskGroup('p1', false);
     expect(store.projectAskThread('p1', orphan.thread.id)).toBeUndefined();
+  });
+
+  it('enforces cross-project isolation, rejects whitespace threadId, supports 0-task projects, runs concurrent asks independently, and sanitizes persisted follow-up history', async () => {
+    const app = makeApp();
+    setupCompletedProject();
+    // Create a second project with 0 tasks.
+    store.createGroup({ id: 'p2', name: 'Empty Project' });
+    store.setTaskGroup('p2', true, 'Plan upcoming roadmap');
+
+    // Whitespace-only threadId is rejected with 400 rather than silently creating a new thread.
+    const wsThread = await app.request('/api/groups/p1/task/ask', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: JSON.stringify({ question: 'Hello', threadId: '   ' }),
+    });
+    expect(wsThread.status).toBe(400);
+
+    // 0-task project can ask the lead member directly.
+    fake.draftReply = JSON.stringify({ answer: 'Roadmap overview for Empty Project.', suggestedTasks: [], suggestedAdjustment: null });
+    const emptyProjRes = await app.request('/api/groups/p2/task/ask', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: JSON.stringify({ question: 'What is our roadmap?' }),
+    });
+    expect(emptyProjRes.status).toBe(200);
+    const emptyProjStarted = (await emptyProjRes.json()) as ProjectAskStartResponse;
+    await orchestrator.projectAsksSettled();
+    expect(orchestrator.projectAskThread('p2', emptyProjStarted.thread.id).messages[1]!.text).toContain('Roadmap overview');
+
+    // Cross-project isolation: p1 cannot GET, stop, or follow up on p2's ask thread.
+    const crossGet = await app.request(`/api/groups/p1/task/asks/${emptyProjStarted.thread.id}`, {
+      method: 'GET',
+      headers: { ...HOST, 'x-relay-lang': 'en' },
+    });
+    expect(crossGet.status).toBe(404);
+
+    const crossStop = await app.request(`/api/groups/p1/task/asks/${emptyProjStarted.thread.id}/stop`, {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: '{}',
+    });
+    expect(crossStop.status).toBe(404);
+
+    const crossFollow = await app.request('/api/groups/p1/task/ask', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      body: JSON.stringify({ question: 'Hijack', threadId: emptyProjStarted.thread.id }),
+    });
+    expect(crossFollow.status).toBe(404);
+
+    // Concurrent independent asks in the same project do NOT abort each other.
+    let release!: () => void;
+    fake.draftGate = new Promise<void>((r) => {
+      release = r;
+    });
+    fake.draftReply = JSON.stringify({ answer: 'Concurrent answer.', suggestedTasks: [], suggestedAdjustment: null });
+    const ask1 = orchestrator.startProjectAsk('p1', 'Concurrent Q1');
+    const ask2 = orchestrator.startProjectAsk('p1', 'Concurrent Q2');
+    release();
+    await orchestrator.projectAsksSettled();
+    expect(orchestrator.projectAskThread('p1', ask1.thread.id).messages[1]!.status).toBe('done');
+    expect(orchestrator.projectAskThread('p1', ask2.thread.id).messages[1]!.status).toBe('done');
+
+    // Follow-up history passes through sanitizeAskHistory(): caps to maxHistory, truncates long answers, and redacts secret patterns.
+    const histAsk = store.createProjectAsk('p1', {
+      question: 'Initial with key sk-ant-api03-abcdefghijklmnopqrstuv',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+    });
+    store.finishProjectAskMessage('p1', histAsk.thread.id, histAsk.agentMessageId, {
+      status: 'done',
+      text: 'A0 ' + 'z'.repeat(PROJECT_ASK_LIMITS.historyAnswerChars + 500),
+    });
+    for (let i = 1; i <= PROJECT_ASK_LIMITS.maxHistory + 2; i++) {
+      const turn = store.appendProjectAskTurn('p1', histAsk.thread.id, {
+        question: `Turn ${i} with token ghp_1234567890abcdefghijklmnopqrstuvwx`,
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+      });
+      if (!turn.ok) throw new Error('append failed');
+      store.finishProjectAskMessage('p1', histAsk.thread.id, turn.agentMessageId, {
+        status: 'done',
+        text: `Reply ${i} ` + 'y'.repeat(PROJECT_ASK_LIMITS.historyAnswerChars + 300),
+      });
+    }
+    const callsBefore = calls.length;
+    orchestrator.startProjectAsk('p1', 'Final follow-up', histAsk.thread.id);
+    await orchestrator.projectAsksSettled();
+    const lastPrompt = calls[callsBefore]!.prompt;
+    expect(lastPrompt).not.toContain('sk-ant-api03-abcdefghijklmnopqrstuv');
+    expect(lastPrompt).not.toContain('ghp_1234567890abcdefghijklmnopqrstuvwx');
+    // Earliest turns beyond maxHistory (Initial, Turn 1, Turn 2) must be evicted from <previous_qa>.
+    const prevMatch = lastPrompt.match(/<previous_qa>\n([\s\S]*?)\n<\/previous_qa>/);
+    expect(prevMatch).toBeTruthy();
+    expect(prevMatch![1]).not.toContain('Initial with key');
+    const parsedHistory = JSON.parse(prevMatch![1]!) as { question: string; answer: string }[];
+    expect(parsedHistory).toHaveLength(PROJECT_ASK_LIMITS.maxHistory);
+    expect(parsedHistory[0]!.answer.length).toBeLessThanOrEqual(PROJECT_ASK_LIMITS.historyAnswerChars);
   });
 });

@@ -1502,6 +1502,19 @@ def ask_route_target_allowed(exists: Bool, is_discovery: Bool) -> Bool:
 def ask_route_wakes_task(user_confirmed: Bool, exists: Bool, is_discovery: Bool) -> Bool:
   Bool.and(user_confirmed, ask_route_target_allowed(exists, is_discovery))
 
+# A suggested Project Adjustment review from Ask the Project starts ONLY when the user explicitly confirms,
+# the lead reply included a valid adjustment suggestion, and no adjustment review/apply/retry is active.
+def ask_adjustment_starts_review(
+  user_confirmed: Bool,
+  has_suggestion: Bool,
+  adjustment_busy_or_retry: Bool
+) -> Bool:
+  match user_confirmed has_suggestion adjustment_busy_or_retry:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
 # Whether a `task_messages` row is visible to (delivered to or counted as waiting for) a project task thread:
 # user-addressed (`to_user`), lead-addressed (`to_lead`), held, and self-sent messages are NEVER delivered to tasks.
 def task_message_visible_to_thread(

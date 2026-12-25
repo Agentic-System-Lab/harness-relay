@@ -5827,6 +5827,7 @@ export const PROJECT_ASK_LIMITS = {
   answerChars: 8000,
   reasonChars: 300,
   followUpChars: 4000,
+  adjustmentRequestChars: 2000,
   maxSuggestedTasks: 3,
   maxHistory: 6,
   historyAnswerChars: 2000,
@@ -5846,11 +5847,21 @@ export interface ProjectAskSuggestedTask {
   followUp: string;
 }
 
+/**
+ * Optional read-only suggestion to launch a full Project Adjustment review (`POST /api/groups/:id/task/adjustments`)
+ * when the user asks to add/re-scope tasks, reopen cards, or revise the project goal/brief. Never runs automatically.
+ */
+export interface ProjectAskSuggestedAdjustment {
+  reason: string;
+  request: string;
+}
+
 /** Read-only answer from the lead member for a question about the whole project. */
 export interface ProjectAskReply {
   question: string;
   answer: string;
   suggestedTasks: ProjectAskSuggestedTask[];
+  suggestedAdjustment?: ProjectAskSuggestedAdjustment;
   meta?: MessageMeta;
 }
 
@@ -5876,6 +5887,7 @@ export interface ProjectAskMessage {
   status: ProjectAskMessageStatus;
   error?: string;
   suggestedTasks?: ProjectAskSuggestedTask[];
+  suggestedAdjustment?: ProjectAskSuggestedAdjustment;
   createdAt: number;
   meta?: MessageMeta;
 }

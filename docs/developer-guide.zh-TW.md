@@ -40,7 +40,7 @@ src/
   shared/family.ts         一串分支對話：每個對話的上一層與頂端，頂端刪除後也一樣（伺服器與介面共用）
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   shared/projectProgress.ts 階層式專案進度模型（以執行任務為主骨架、未完成任務的卡片採有界子進度，嚴格避免假 100%，對應 `bend/projects.bend`）
-  shared/projectAsk.ts     「詢問整個專案」純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛及唯讀任務推薦條件（對應 `bend/projects.bend`）
+  shared/projectAsk.ts     「詢問整個專案」純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛、唯讀任務推薦條件與明確啟動專案調整檢視守衛（對應 `bend/projects.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
   shared/authAlert.ts      登入失效主動提醒規則（伺服器，在 bend/budget_auth.bend 中證明）：依（provider, account）冷卻去重（`AuthAlertTracker`、`authAlertDecision`、`authStateAfterEvent`）
@@ -388,7 +388,7 @@ src/
                            AppPreview（對話或專案頁旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
                            ConnectorsSettings（設定 → 工具 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
                            MeetingPanel（對話旁的會議筆記：即時逐字稿、隨手筆記與錄音）、MeetingCard（對話裡的會議卡片）、GlobalMeetingStrip（在別的對話錄音中的會議）、
-                           ProjectMessages（看板的訊息、篩選與搜尋）、ProjectAskPanel（專案訊息內的首席成員唯讀問答結果與單鍵轉交任務卡片）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、AdjustmentItemEditor（原地修改一項專案調整建議的 add／purpose／message 內容）、ProjectBriefDialog（預設以排版預覽檢視需求釐清背景整理出的目標與需求規格，支援預覽／編輯切換、友善排版工具列、在背景繼續、停止整理與捨棄草稿，另附專案頁唯讀檢視用的 ProjectBriefViewerDialog）、GlobalBriefStrip（離開需求釐清對話後顯示於全站頂端的規格整理進度與完成／失敗通知橫幅）、
+                           ProjectMessages（看板的訊息、篩選與搜尋）、ProjectAskPanel（從專案訊息連結開啟的右側首席成員回答面板，沿用 `SideFollowUpPanel` 介面，支援背景回答檢視、接續追問、單鍵轉交任務與單鍵啟動專案調整檢視）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、AdjustmentItemEditor（原地修改一項專案調整建議的 add／purpose／message 內容）、ProjectBriefDialog（預設以排版預覽檢視需求釐清背景整理出的目標與需求規格，支援預覽／編輯切換、友善排版工具列、在背景繼續、停止整理與捨棄草稿，另附專案頁唯讀檢視用的 ProjectBriefViewerDialog）、GlobalBriefStrip（離開需求釐清對話後顯示於全站頂端的規格整理進度與完成／失敗通知橫幅）、
                            Highlight（在文字裡標出搜尋的字）、ScheduleTracking（自動任務追蹤的目標進行到哪裡：ScheduleProgress；它的 webhook：ScheduleHookPanel）、
                            WithheldEnvDialog（伺服器環境裡某個 CLI 不再拿到的金鑰，在新對話打開時說一次）、
                            BudgetFields（軟預算的欄位：費用與 token 上限，用在對話、團隊、專案與自動任務；BudgetBadge：標題旁的花費）、FocusDigest（重點閱讀的一輪摘要，src/web/focus.ts）、LimitsSettings（設定 → 進階 → 執行上限與環境參數）、SeasonalBackdrop（節慶外觀的環境微光與輕量背景粒子，src/web/seasonal.ts）、
@@ -730,7 +730,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/groups/:id/task/attachments/:attachmentId` | 下載專案目標的附件。資料夾以 ZIP 提供 |
 | `POST /api/groups/:id/task/messages` | `{ text, to? }` → `TaskMessage`。最多 4000 字。`to` 指定對話，閒置時會開始一回合。省略 `to` 時由各任務在下一回合讀取。從看板傳給自己（`toUser: true`）或偽造 `toLead: true` 皆回 400；成員使用 `<task-message to="user">` 將訊息交給使用者 |
 | `POST /api/groups/:id/task/ask` | `{ question, threadId? }` → `ProjectAskStartResponse`（`{ thread, message? }`）。在背景啟動首席成員嚴格唯讀問答（`dataOnly: true`），綜覽專案目標、規格、各任務摘要、看板卡片、近期訊息與專案資料夾，絕不喚醒任何任務；未指定 `threadId` 時同步在 `task_messages` 記錄一則對執行任務不可見的「你 → 首席成員」訊息（`to_lead = 1`），指定 `threadId` 時在同一串問答中接續追問 |
-| `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄、狀態、用量統計與最多 3 個經伺服器驗證的非需求釐清執行任務推薦），供右側回答面板顯示（不屬此專案時回 404） |
+| `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄、狀態、用量統計、最多 3 個經伺服器驗證的非需求釐清執行任務推薦，以及選填的 `suggestedAdjustment` 專案調整建議），供右側回答面板顯示（不屬此專案時回 404） |
 | `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`，回傳更新後的 `ProjectAskThread` |
 | `PATCH /api/groups/:id/task/messages/:messageId` | `{ handled: true }` → `{ ok: true }`。將本專案一則傳給使用者的訊息標為已處理，重試保留原處理時間。找不到該訊息時回 404 |
 | `GET /api/groups/:id/files…` | 看板上的專案資料夾，讀法和對話的檔案一樣（`…/files`、`…/files/preview`、`…/files/raw`、`…/files/download`、`…/files/zip/check`、`…/files/zip`，`root=cwd`，專案資料夾是唯一的根）：只能讀（`writable: false`，`readOnly` 說明要從專案的對話修改檔案）；沒有資料夾的專案回 404，一般群組回 409 |

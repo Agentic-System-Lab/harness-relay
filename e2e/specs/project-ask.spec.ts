@@ -196,6 +196,40 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     await expect(panel).toContainText('Overview for “Launch v2”');
   });
 
+  test('can suggest a Project Adjustment review from Ask the project and launch it in one explicit click', async ({ page, relay }) => {
+    const { groupId } = await createCompletedProject(relay, {
+      tasks: [{ title: 'Auth API', purpose: 'Implement OAuth login' }],
+    });
+    await page.goto(`${relay.base}/#/task/${groupId}`);
+
+    const composer = page.locator('.task-composer');
+    await composer.getByRole('textbox').fill('Please add a security audit task e2e:askadjust e2e:asknoroute');
+    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
+
+    const row = page.locator('.task-message').filter({ hasText: 'Please add a security audit task' });
+    const link = row.getByRole('button', { name: /View lead member answer/ });
+    await expect(link).toBeVisible({ timeout: TURN_MS });
+
+    // Strictly read-only until clicked: no adjustment review has been started yet!
+    expect((await relay.api<TaskBoard>(`/api/groups/${groupId}/task`)).adjustmentPlan).toBeUndefined();
+
+    await link.click();
+    const panel = page.locator('.project-ask-side-panel');
+    const adjCard = panel.locator('.project-ask-adjustment');
+    await expect(adjCard).toBeVisible();
+    const adjBtn = adjCard.getByRole('button', { name: 'Ask lead to suggest adjustments' });
+    await expect(adjBtn).toBeEnabled();
+    await adjBtn.click();
+
+    await expect(adjCard.getByRole('button', { name: 'Adjustment review started' })).toBeDisabled();
+    // The real Project Adjustments review runs and produces a proposal on the board for user confirmation.
+    await expect
+      .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${groupId}/task`)).adjustmentPlan?.state, {
+        timeout: TURN_MS,
+      })
+      .toBe('proposed');
+  });
+
   test('supports Stop cancellation inside the side panel and recovers from lead errors', async ({ page, relay }) => {
     const { groupId } = await createCompletedProject(relay, {
       tasks: [{ title: 'Auth API', purpose: 'Implement OAuth login' }],

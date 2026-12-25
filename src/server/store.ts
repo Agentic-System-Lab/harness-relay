@@ -45,6 +45,7 @@ import type {
   ProjectAskHistoryEntry,
   ProjectAskMessage,
   ProjectAskMessageStatus,
+  ProjectAskSuggestedAdjustment,
   ProjectAskSuggestedTask,
   ProjectAskSummary,
   ProjectAskThread,
@@ -3834,20 +3835,29 @@ export class Store {
     }
     const interruptedAt = Date.now();
     const askInterrupted = t().projectAskInterrupted;
-    this.db
-      .prepare(
-        `UPDATE project_ask_messages
-         SET status = 'error', error = COALESCE(error, ?)
-         WHERE status = 'streaming'`,
-      )
-      .run(askInterrupted);
-    this.db
-      .prepare(
-        `UPDATE project_ask_threads
-         SET updated_at = MAX(updated_at, ?)
-         WHERE EXISTS (SELECT 1 FROM project_ask_messages m WHERE m.thread_id = project_ask_threads.id AND m.error = ?)`,
-      )
-      .run(interruptedAt, askInterrupted);
+    transaction(this.db, () => {
+      const affected = this.db
+        .prepare(`SELECT DISTINCT thread_id, group_id FROM project_ask_messages WHERE status = 'streaming'`)
+        .all() as { thread_id: string; group_id: string }[];
+      if (!affected.length) return;
+      this.db
+        .prepare(
+          `UPDATE project_ask_messages
+           SET status = 'error', error = COALESCE(error, ?)
+           WHERE status = 'streaming'`,
+        )
+        .run(askInterrupted);
+      const updateThread = this.db.prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ?');
+      const updateGroup = this.db.prepare(
+        'UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL',
+      );
+      const groups = new Set<string>();
+      for (const row of affected) {
+        updateThread.run(interruptedAt, row.thread_id);
+        groups.add(row.group_id);
+      }
+      for (const groupId of groups) updateGroup.run(interruptedAt, groupId);
+    });
   }
 
   /** A task group's goal, in the user's words. */
@@ -4898,10 +4908,10 @@ export class Store {
     if (!row) return undefined;
     const msgs = this.db
       .prepare(
-        `SELECT id, seq, role, text, status, error, suggested_tasks_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
-         FROM project_ask_messages
-         WHERE thread_id = ? AND group_id = ?
-         ORDER BY seq ASC`,
+        `SELECT id, seq, role, text, status, error, suggested_tasks_json, suggested_adjustment_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+           FROM project_ask_messages
+           WHERE thread_id = ? AND group_id = ?
+           ORDER BY seq ASC`,
       )
       .all(threadId, groupId) as {
       id: string;
@@ -4911,6 +4921,7 @@ export class Store {
       status: ProjectAskMessageStatus;
       error: string | null;
       suggested_tasks_json: string | null;
+      suggested_adjustment_json: string | null;
       created_at: number;
       duration_ms: number | null;
       cost_usd: number | null;
@@ -4920,6 +4931,9 @@ export class Store {
     const messages: ProjectAskMessage[] = msgs.map((m) => {
       const suggestedTasks = m.suggested_tasks_json
         ? parseJson<ProjectAskSuggestedTask[] | undefined>(m.suggested_tasks_json, undefined)
+        : undefined;
+      const suggestedAdjustment = m.suggested_adjustment_json
+        ? parseJson<ProjectAskSuggestedAdjustment | undefined>(m.suggested_adjustment_json, undefined)
         : undefined;
       const hasMeta = m.duration_ms !== null || m.cost_usd !== null || m.input_tokens !== null || m.output_tokens !== null;
       const meta: MessageMeta | undefined = hasMeta
@@ -4938,6 +4952,7 @@ export class Store {
         status: m.status,
         ...(m.error !== null ? { error: m.error } : {}),
         ...(suggestedTasks?.length ? { suggestedTasks } : {}),
+        ...(suggestedAdjustment?.request ? { suggestedAdjustment } : {}),
         createdAt: m.created_at,
         ...(meta ? { meta } : {}),
       };
@@ -4991,6 +5006,7 @@ export class Store {
       text?: string;
       error?: string;
       suggestedTasks?: ProjectAskSuggestedTask[];
+      suggestedAdjustment?: ProjectAskSuggestedAdjustment;
       meta?: MessageMeta;
     },
     now = Date.now(),
@@ -5003,6 +5019,7 @@ export class Store {
                text = COALESCE(?, text),
                error = ?,
                suggested_tasks_json = ?,
+               suggested_adjustment_json = ?,
                duration_ms = COALESCE(?, duration_ms),
                cost_usd = COALESCE(?, cost_usd),
                input_tokens = COALESCE(?, input_tokens),
@@ -5014,6 +5031,7 @@ export class Store {
           nul(update.text),
           nul(update.error),
           update.suggestedTasks?.length ? JSON.stringify(update.suggestedTasks) : null,
+          update.suggestedAdjustment?.request ? JSON.stringify(update.suggestedAdjustment) : null,
           nul(update.meta?.durationMs),
           nul(update.meta?.costUsd),
           nul(update.meta?.inputTokens),
@@ -5051,6 +5069,11 @@ export class Store {
         this.db
           .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ? AND group_id = ?')
           .run(now, threadId, groupId);
+        this.db
+          .prepare(
+            `UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL`,
+          )
+          .run(now, groupId);
       }
       return this.projectAskThread(groupId, threadId);
     });

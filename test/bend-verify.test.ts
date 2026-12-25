@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  askAdjustmentStartsReview,
   askRouteWakesTask,
   canRouteAskToTask,
   composerShowsIdleBroadcastHint,
@@ -9067,6 +9068,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(canRouteAskToTask(exists, isDiscovery)).toBe(projMod.ask_route_target_allowed!(exists, isDiscovery));
         for (const confirmed of bools) {
           expect(askRouteWakesTask(confirmed, exists, isDiscovery)).toBe(projMod.ask_route_wakes_task!(confirmed, exists, isDiscovery));
+        }
+      }
+    }
+    for (const confirmed of bools) {
+      for (const hasSuggestion of bools) {
+        for (const busyOrRetry of bools) {
+          expect(askAdjustmentStartsReview(confirmed, hasSuggestion, busyOrRetry)).toBe(
+            projMod.ask_adjustment_starts_review!(confirmed, hasSuggestion, busyOrRetry),
+          );
         }
       }
     }

@@ -342,6 +342,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
   const [openAskId, setOpenAskId] = useState<string | null>(null);
   const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
   const [previewWidth, setPreviewWidth] = useState<number | undefined>(() => {
     try {
@@ -384,6 +385,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setAppPreview(null);
     setOpenAskId(null);
     setRoutedAskKeys(new Set());
+    setRequestedAdjustmentKeys(new Set());
     setJumpMessage(null);
     return () => clearTimeout(highlightTimer.current);
   }, [id]);
@@ -960,6 +962,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             id={board.groupId}
             recent={board.messages}
             pending={board.pendingForUser}
+            updatedAt={board.updatedAt}
             titleOf={titleOf}
             openAskId={openAskId}
             onOpenAsk={(askId) => {
@@ -983,6 +986,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             projectName={board.name}
             askId={openAskId}
             threads={board.threads}
+            adjustmentPlan={board.adjustmentPlan}
             routedKeys={routedAskKeys}
             onMarkRouted={(key) =>
               setRoutedAskKeys((prev) => {
@@ -992,8 +996,21 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               })
             }
             onRoute={(task) => act(() => api.sendTaskMessage(id, task.followUp, task.threadId))}
+            requestedAdjustmentKeys={requestedAdjustmentKeys}
+            onMarkAdjustmentRequested={(key) =>
+              setRequestedAdjustmentKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+            onRequestAdjustment={async (request) => {
+              const ok = await act(() => api.reviewProject(id, board.adjustmentPlan?.version ?? null, request));
+              if (ok) openAdjustments();
+              return ok;
+            }}
             onJumpMessage={(messageId) => setJumpMessage((was) => ({ id: messageId, seq: (was?.seq ?? 0) + 1 }))}
-            onUpdated={() => void load()}
+            onUpdated={load}
             onResize={resizePreview}
             onClose={() => setOpenAskId(null)}
           />

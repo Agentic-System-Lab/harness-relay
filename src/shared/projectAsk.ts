@@ -3,8 +3,8 @@ import { PROJECT_ASK_TARGET, type ProjectMessageTargetKind } from './types';
 /*
  * Pure invariants for Ask the Project (read-only lead member Q&A & task routing on the project board).
  * Mirrors `default_message_target`, `composer_broadcast_idle_hint`, `composer_submit_wakes_task`,
- * `ask_route_target_allowed`, `ask_route_wakes_task`, `task_message_visible_to_thread`,
- * `project_ask_commit_allowed`, and `project_ask_can_send` in `bend/projects.bend`.
+ * `ask_route_target_allowed`, `ask_route_wakes_task`, `ask_adjustment_starts_review`,
+ * `task_message_visible_to_thread`, `project_ask_commit_allowed`, and `project_ask_can_send` in `bend/projects.bend`.
  */
 
 /** Classifies a raw composer `<select>` value into its semantic recipient kind. */
@@ -56,6 +56,15 @@ export function canRouteAskToTask(exists: boolean, isDiscovery: boolean): boolea
  */
 export function askRouteWakesTask(userConfirmed: boolean, exists: boolean, isDiscovery: boolean): boolean {
   return userConfirmed && canRouteAskToTask(exists, isDiscovery);
+}
+
+/**
+ * Whether a suggested Project Adjustment review from Ask the Project may start
+ * (`ask_adjustment_starts_review` in `bend/projects.bend`): only when the user explicitly clicks to start it,
+ * the lead reply provided a valid adjustment suggestion, and no adjustment review/apply/retry is active.
+ */
+export function askAdjustmentStartsReview(userConfirmed: boolean, hasSuggestion: boolean, adjustmentBusyOrRetry: boolean): boolean {
+  return userConfirmed && hasSuggestion && !adjustmentBusyOrRetry;
 }
 
 /**

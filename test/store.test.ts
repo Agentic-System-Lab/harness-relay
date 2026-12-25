@@ -4971,15 +4971,65 @@ describe('Store schedules', () => {
     migrated.finishProjectAskMessage('g92', created.thread.id, created.agentMessageId, {
       status: 'done',
       text: 'All on track.',
+      suggestedAdjustment: { reason: 'Add QA task', request: 'Add a QA verification task' },
     });
 
     const again = new Store(reopen());
     const loaded = again.projectAskThread('g92', created.thread.id);
     expect(loaded?.messages).toHaveLength(2);
     expect(loaded?.messages[1]?.text).toBe('All on track.');
+    expect(loaded?.messages[1]?.suggestedAdjustment).toEqual({ reason: 'Add QA task', request: 'Add a QA verification task' });
     const msgs = again.taskMessages('g92', 'all');
     expect(msgs).toHaveLength(1);
     expect(msgs[0]?.toLead).toBe(true);
     expect(msgs[0]?.ask?.status).toBe('done');
+
+    // SQLite CHECK constraint rejects invalid `to_lead = 1` combinations with `to_user = 1` or `to_conversation_id`.
+    expect(() =>
+      db
+        .prepare(`INSERT INTO task_messages (id, group_id, to_user, to_lead, text, created_at) VALUES ('bad1', 'g92', 1, 1, 'bad', 1)`)
+        .run(),
+    ).toThrow();
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO task_messages (id, group_id, to_conversation_id, to_user, to_lead, text, created_at) VALUES ('bad2', 'g92', 'c1', 0, 1, 'bad', 1)`,
+        )
+        .run(),
+    ).toThrow();
+
+    // `recoverTaskPlans()` updates only actually-streaming threads and does NOT bump historical interrupted threads on later restarts.
+    const oldInterrupted = again.createProjectAsk('g92', {
+      question: 'Interrupted once',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      now: 1000,
+    });
+    again.recoverTaskPlans();
+    const afterFirstRecover = again.projectAskThread('g92', oldInterrupted.thread.id)!;
+    expect(afterFirstRecover.messages[1]?.status).toBe('error');
+    const firstUpdatedAt = afterFirstRecover.updatedAt;
+    // Pin updated_at back in time to verify a second restart with no streaming rows leaves it untouched.
+    db.prepare('UPDATE project_ask_threads SET updated_at = 2000 WHERE id = ?').run(oldInterrupted.thread.id);
+    again.recoverTaskPlans();
+    expect(again.projectAskThread('g92', oldInterrupted.thread.id)!.updatedAt).toBe(2000);
+    expect(firstUpdatedAt).toBeGreaterThanOrEqual(1000);
+
+    // `trimTaskHistory()` protects active streaming asks past `messagesKept` (500) and prunes finished orphaned asks.
+    const finishedOld = again.createProjectAsk('g92', { question: 'Old finished ask', leadProvider: 'claude', leadName: 'Claude Code' });
+    again.finishProjectAskMessage('g92', finishedOld.thread.id, finishedOld.agentMessageId, { status: 'done', text: 'Done.' });
+    const streamingOld = again.createProjectAsk('g92', {
+      question: 'Still streaming ask',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+    });
+    for (let i = 0; i < 505; i++) again.addTaskMessage('g92', { text: `Flood ${i}` });
+    expect(again.projectAskThread('g92', finishedOld.thread.id)).toBeUndefined();
+    expect(again.projectAskThread('g92', streamingOld.thread.id)).toBeDefined();
+
+    // Deleting the group cascades `project_ask_threads` and `project_ask_messages`.
+    again.deleteGroup('g92');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM project_ask_threads WHERE group_id = ?').get('g92')).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM project_ask_messages WHERE group_id = ?').get('g92')).toEqual({ n: 0 });
   });
 });

@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import { taskProgressDone } from '../shared/projectProgress';
 import { projectAskCanSend, projectAskCommitAllowed } from '../shared/projectAsk';
+import { sanitizeAskHistory } from './projectAsk';
 import {
   canApplyPlanRecommendation,
   canAutoProceedPlan,
@@ -11342,9 +11343,7 @@ export class Orchestrator {
         const known = freshBoard.root ? await knownSecrets({ folders: [freshBoard.root], env: {}, saved: [] }) : [];
         if (!mine()) return;
         const rawHistory = this.store.projectAskHistory(groupId, askId, agentMessageId);
-        const cleanedHistory: ProjectAskHistoryEntry[] = known.length
-          ? rawHistory.map((h) => ({ question: redactValues(h.question, known).text, answer: redactValues(h.answer, known).text }))
-          : rawHistory;
+        const cleanedHistory = sanitizeAskHistory(rawHistory, known);
         const reply = await this.drafts.projectAsk(
           brief ? { ...freshBoard, brief } : freshBoard,
           question,
@@ -11358,6 +11357,7 @@ export class Orchestrator {
           status: 'done',
           text: reply.answer,
           suggestedTasks: reply.suggestedTasks,
+          suggestedAdjustment: reply.suggestedAdjustment,
           meta: reply.meta,
         });
       } catch (err) {

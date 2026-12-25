@@ -2990,8 +2990,10 @@ export function createApp({
     const b = await body<{ question?: unknown; threadId?: unknown }>(c);
     const group = getTaskGroup(c.req.param('id'));
     const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, true);
-    if (b.threadId !== undefined && typeof b.threadId !== 'string') throw new HttpError(400, t().invalidField('threadId'));
-    const threadId = typeof b.threadId === 'string' && b.threadId.trim() ? b.threadId.trim() : undefined;
+    if (b.threadId !== undefined && (typeof b.threadId !== 'string' || !b.threadId.trim())) {
+      throw new HttpError(400, t().invalidField('threadId'));
+    }
+    const threadId = typeof b.threadId === 'string' ? b.threadId.trim() : undefined;
     return c.json(orchestrator.startProjectAsk(group.id, question, threadId));
   });
 

@@ -1177,6 +1177,7 @@ const MIGRATIONS: string[] = [
     status               TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
     error                TEXT,
     suggested_tasks_json TEXT,
+    suggested_adjustment_json TEXT,
     created_at           INTEGER NOT NULL,
     duration_ms          INTEGER,
     cost_usd             REAL,

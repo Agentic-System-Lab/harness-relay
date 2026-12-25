@@ -22,6 +22,8 @@ interface Props {
   id: string;
   recent: TaskMessage[];
   pending: TaskMessage[];
+  /** Board activity timestamp, used to refresh retained history when older Ask-the-Project threads update. */
+  updatedAt?: number;
   titleOf: (threadId: string) => string | undefined;
   /** Currently open Ask-the-Project thread id in the right-hand side panel, if any. */
   openAskId?: string | null;
@@ -33,7 +35,7 @@ interface Props {
 }
 
 /** The board polls its recent messages. Load older filter options and matches when the preview reaches its limit. */
-export function ProjectMessages({ id, recent, pending, titleOf, openAskId, onOpenAsk, jumpMessage, children }: Props) {
+export function ProjectMessages({ id, recent, pending, updatedAt, titleOf, openAskId, onOpenAsk, jumpMessage, children }: Props) {
   const { lang, t } = useI18n();
   const k = t.taskGroup;
   const search = k.messageSearch;
@@ -73,7 +75,7 @@ export function ProjectMessages({ id, recent, pending, titleOf, openAskId, onOpe
       },
     );
     return () => controller.abort();
-  }, [id, needsHistory, latestSeq, pendingIds, askStatuses, retry]);
+  }, [id, needsHistory, latestSeq, pendingIds, askStatuses, updatedAt, retry]);
 
   // Jump from the right-hand Ask side panel ("Show in project messages") to the originating message row.
   const lastJumpSeq = useRef(0);
@@ -88,12 +90,16 @@ export function ProjectMessages({ id, recent, pending, titleOf, openAskId, onOpe
   }, [jumpMessage]);
 
   // Keep keyboard focus with the reader across search results and the chronological feed.
+  // When jumping to an older message while full history is still loading, wait until history arrives.
+  const historyLoading = needsHistory && history === null && !error;
   useLayoutEffect(() => {
     if (!nextFocus.current) return;
-    const target = document.getElementById(nextFocus.current) ?? document.getElementById(searchField);
+    const target = document.getElementById(nextFocus.current);
+    if (!target && historyLoading) return;
+    const resolved = target ?? document.getElementById(searchField);
     nextFocus.current = '';
-    target?.focus({ preventScroll: true });
-    scrollInContainer(target, { block: 'nearest' });
+    resolved?.focus({ preventScroll: true });
+    scrollInContainer(resolved, { block: 'nearest' });
   });
 
   function showResults() {
@@ -210,7 +216,7 @@ export function ProjectMessages({ id, recent, pending, titleOf, openAskId, onOpe
         </>
       ) : (
         <>
-          {selected && !rows.some((row) => row.message.id === selected) && (
+          {selected && !historyLoading && !rows.some((row) => row.message.id === selected) && (
             <div className="task-history-error">
               <span className="muted small" role="status">
                 {search.expired}

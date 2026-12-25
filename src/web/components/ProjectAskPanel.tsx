@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { askRouteWakesTask } from '../../shared/projectAsk';
+import { askAdjustmentStartsReview, askRouteWakesTask } from '../../shared/projectAsk';
 import {
   PROJECT_ASK_LIMITS,
   providerLabel,
+  type ProjectAdjustmentPlan,
+  type ProjectAskSuggestedAdjustment,
   type ProjectAskSuggestedTask,
   type ProjectAskThread,
   type TaskThread,
@@ -34,9 +36,13 @@ interface Props {
   projectName: string;
   askId: string;
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
+  adjustmentPlan?: ProjectAdjustmentPlan;
   routedKeys: ReadonlySet<string>;
   onMarkRouted: (key: string) => void;
   onRoute: (task: ProjectAskSuggestedTask) => Promise<boolean>;
+  requestedAdjustmentKeys: ReadonlySet<string>;
+  onMarkAdjustmentRequested: (key: string) => void;
+  onRequestAdjustment: (request: string) => Promise<boolean>;
   onJumpMessage: (messageId: string) => void;
   onUpdated: () => void;
   onResize?: (width: number | undefined, final: boolean) => void;
@@ -54,9 +60,13 @@ export function ProjectAskPanel({
   projectName,
   askId,
   threads,
+  adjustmentPlan,
   routedKeys,
   onMarkRouted,
   onRoute,
+  requestedAdjustmentKeys,
+  onMarkAdjustmentRequested,
+  onRequestAdjustment,
   onJumpMessage,
   onUpdated,
   onResize,
@@ -79,58 +89,81 @@ export function ProjectAskPanel({
   useDialog(panelRef, onClose, narrow);
 
   const [thread, setThread] = useState<ProjectAskThread | null | undefined>(undefined);
+  const [loadError, setLoadError] = useState('');
+  const [retrySeq, setRetrySeq] = useState(0);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [sendingRouteKey, setSendingRouteKey] = useState<string | null>(null);
+  const [sendingAdjustKey, setSendingAdjustKey] = useState<string | null>(null);
   const sendingRef = useRef(false);
+  const reqGenRef = useRef(0);
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const narrowRef = useRef(narrow);
+  narrowRef.current = narrow;
 
   const messages = thread?.messages ?? [];
   const streaming = messages.some((m) => m.status === 'streaming');
   const wasStreamingRef = useRef(false);
 
-  // Load persisted thread when opening or switching to another Ask message.
+  // Load persisted thread when opening or switching to another Ask message (resets transient action state
+  // and bumps monotonic generation so stale in-flight polls/submits/stops never clobber the newly active thread).
   useEffect(() => {
+    const gen = ++reqGenRef.current;
+    sendingRef.current = false;
     setThread(undefined);
+    setLoadError('');
     setError('');
     setDraft('');
+    setSending(false);
+    setStopping(false);
+    setSendingRouteKey(null);
+    setSendingAdjustKey(null);
     wasStreamingRef.current = false;
+    if (!narrowRef.current) {
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }
     const controller = new AbortController();
     api
       .projectAskThread(groupId, askId, controller.signal)
       .then((loaded) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || reqGenRef.current !== gen) return;
         setThread(loaded);
+        setLoadError('');
         wasStreamingRef.current = loaded.messages.some((m) => m.status === 'streaming');
       })
       .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || reqGenRef.current !== gen) return;
         const status = (err as { status?: number }).status;
         if (status === 404 || status === 409) setThread(null);
-        else setError(err instanceof Error ? err.message : String(err));
+        else setLoadError(err instanceof Error ? err.message : String(err));
       });
     return () => controller.abort();
-  }, [groupId, askId]);
+  }, [groupId, askId, retrySeq]);
 
   // Poll while the lead member is still answering in the background so results appear live.
+  // Uses `onUpdatedRef` and `reqGenRef` so parent re-renders never starve polling and stale polls
+  // can never revert a newer `stop()` or `submit()` state transition.
   useEffect(() => {
     if (!streaming) return;
     let alive = true;
     const controller = new AbortController();
     const timer = setInterval(() => {
       if (!alive || document.visibilityState === 'hidden') return;
+      const pollGen = reqGenRef.current;
       api
         .projectAskThread(groupId, askId, controller.signal)
         .then((loaded) => {
-          if (!alive || controller.signal.aborted) return;
+          if (!alive || controller.signal.aborted || reqGenRef.current !== pollGen) return;
           setThread(loaded);
           const stillStreaming = loaded.messages.some((m) => m.status === 'streaming');
           if (wasStreamingRef.current && !stillStreaming) {
             wasStreamingRef.current = false;
-            onUpdated();
+            onUpdatedRef.current();
           }
         })
         .catch(() => {
@@ -142,7 +175,7 @@ export function ProjectAskPanel({
       clearInterval(timer);
       controller.abort();
     };
-  }, [groupId, askId, streaming, onUpdated]);
+  }, [groupId, askId, streaming]);
 
   // Auto-resize follow-up textarea cleanly (identical to SideFollowUpPanel).
   useLayoutEffect(() => {
@@ -196,38 +229,50 @@ export function ProjectAskPanel({
   const submit = async () => {
     const text = draft.trim();
     if (!text || busy || sendingRef.current || !thread) return;
+    const gen = ++reqGenRef.current;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
       const res = await api.askProject(groupId, text, thread.id);
+      if (reqGenRef.current !== gen) return;
       setThread(res.thread);
       wasStreamingRef.current = res.thread.messages.some((m) => m.status === 'streaming');
       setDraft('');
-      onUpdated();
+      onUpdatedRef.current();
     } catch (e) {
+      if (reqGenRef.current !== gen) return;
       setError((e as Error).message);
     } finally {
-      sendingRef.current = false;
-      setSending(false);
+      if (reqGenRef.current === gen) {
+        sendingRef.current = false;
+        setSending(false);
+      }
     }
   };
 
   const stop = async () => {
     if (!thread || stopping) return;
+    const gen = ++reqGenRef.current;
     setStopping(true);
     setError('');
     try {
       const updated = await api.stopProjectAsk(groupId, thread.id);
+      if (reqGenRef.current !== gen) return;
       setThread(updated);
       wasStreamingRef.current = false;
-      onUpdated();
+      onUpdatedRef.current();
     } catch (e) {
+      if (reqGenRef.current !== gen) return;
       setError((e as Error).message);
     } finally {
-      setStopping(false);
+      if (reqGenRef.current === gen) setStopping(false);
     }
   };
+
+  const adjustmentBusyOrRetry = Boolean(
+    adjustmentPlan && (adjustmentPlan.state === 'planning' || adjustmentPlan.state === 'applying' || Boolean(adjustmentPlan.retryIds)),
+  );
 
   const sendRoute = async (key: string, task: ProjectAskSuggestedTask) => {
     const live = liveById.get(task.threadId);
@@ -240,6 +285,29 @@ export function ProjectAskPanel({
       else setError(t.taskGroup.failed(k.routeTo(task.title)));
     } finally {
       setSendingRouteKey(null);
+    }
+  };
+
+  const requestAdjustment = async (key: string, adjustment: ProjectAskSuggestedAdjustment) => {
+    if (
+      sendingAdjustKey ||
+      requestedAdjustmentKeys.has(key) ||
+      !askAdjustmentStartsReview(true, Boolean(adjustment.request.trim()), adjustmentBusyOrRetry)
+    ) {
+      return;
+    }
+    setSendingAdjustKey(key);
+    setError('');
+    try {
+      const ok = await onRequestAdjustment(adjustment.request);
+      if (ok) {
+        onMarkAdjustmentRequested(key);
+        if (narrow) onClose();
+      } else {
+        setError(t.taskGroup.failed(k.requestAdjustment));
+      }
+    } finally {
+      setSendingAdjustKey(null);
     }
   };
 
@@ -291,7 +359,16 @@ export function ProjectAskPanel({
         )}
 
         <div className="side-follow-up-messages" ref={listRef}>
-          {thread === undefined ? (
+          {thread === undefined && loadError ? (
+            <div className="task-history-error">
+              <span className="group-error" role="alert">
+                {loadError}
+              </span>
+              <button type="button" className="ghost small-button" onClick={() => setRetrySeq((n) => n + 1)}>
+                {t.dialogs.retry}
+              </button>
+            </div>
+          ) : thread === undefined ? (
             <Loading />
           ) : thread === null ? (
             <p className="side-follow-up-empty">{t.taskGroup.messageSearch.expired}</p>
@@ -329,11 +406,11 @@ export function ProjectAskPanel({
                           const sent = routedKeys.has(key);
                           const routeBusy = sendingRouteKey === key;
                           const live = liveById.get(task.threadId);
-                          const gone = !live;
+                          const routable = askRouteWakesTask(true, Boolean(live), live?.role === 'discovery');
                           return (
                             <li key={task.threadId} className="project-ask-route-item">
                               <div className="project-ask-route-head">
-                                {gone ? (
+                                {!routable ? (
                                   <span className="project-ask-route-gone">{task.title}</span>
                                 ) : (
                                   <a className="task-inline-link" href={hashFor({ page: 'chat', id: task.threadId })}>
@@ -347,7 +424,7 @@ export function ProjectAskPanel({
                               </div>
                               <blockquote className="project-ask-followup small">{task.followUp}</blockquote>
                               <div className="project-ask-route-actions">
-                                {gone ? (
+                                {!routable ? (
                                   <span className="muted small">{k.taskGone}</span>
                                 ) : (
                                   <button
@@ -364,6 +441,41 @@ export function ProjectAskPanel({
                           );
                         })}
                       </ul>
+                    </div>
+                  )}
+                  {m.suggestedAdjustment && (
+                    <div className="project-ask-routes project-ask-adjustment">
+                      <p className="project-ask-routes-title small muted">{k.suggestedAdjustmentTitle}</p>
+                      <div className="project-ask-route-item">
+                        {m.suggestedAdjustment.reason && (
+                          <span className="muted small project-ask-route-reason">{m.suggestedAdjustment.reason}</span>
+                        )}
+                        <blockquote className="project-ask-followup small">{m.suggestedAdjustment.request}</blockquote>
+                        <div className="project-ask-route-actions">
+                          {(() => {
+                            const key = `${m.id}:adjust`;
+                            const sent = requestedAdjustmentKeys.has(key);
+                            const adjustBusy = sendingAdjustKey === key;
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ghost small-button"
+                                  disabled={
+                                    sent ||
+                                    sendingAdjustKey !== null ||
+                                    !askAdjustmentStartsReview(true, Boolean(m.suggestedAdjustment.request.trim()), adjustmentBusyOrRetry)
+                                  }
+                                  onClick={() => void requestAdjustment(key, m.suggestedAdjustment!)}
+                                >
+                                  {sent ? k.adjustmentRequested : adjustBusy ? t.common.loading : k.requestAdjustment}
+                                </button>
+                                {!sent && adjustmentBusyOrRetry && <span className="muted small">{k.adjustmentBusy}</span>}
+                              </>
+                            );
+                          })()}
+                        </div>
+                      </div>
                     </div>
                   )}
                   {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (

@@ -8816,6 +8816,28 @@ def Laws.ask_route_discovery_never_wakes_task(user_confirmed, exists):
 def Laws.ask_route_confirmed_execution_task_wakes():
   {==}
 
+def Laws.ask_adjustment_without_confirmation_never_starts(has_suggestion, busy):
+  {==}
+
+def Laws.ask_adjustment_without_suggestion_never_starts(confirmed, busy):
+  match confirmed:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_adjustment_while_busy_never_starts(confirmed, has_suggestion):
+  match confirmed has_suggestion:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.ask_adjustment_confirmed_idle_starts():
+  {==}
+
 def Laws.lead_project_message_never_visible_to_tasks(to_user, held, is_self, is_broadcast, targets_thread):
   match to_user:
     case True{}:
@@ -8833,6 +8855,17 @@ def Laws.held_project_message_never_visible_to_tasks(to_user, to_lead, is_self, 
     case False{} True{}:
       {==}
     case False{} False{}:
+      {==}
+
+def Laws.self_project_message_never_visible_to_tasks(to_user, to_lead, held, is_broadcast, targets_thread):
+  match to_user to_lead held:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
       {==}
 
 def Laws.project_ask_stale_run_never_commits(not_closing, is_project, streaming):
@@ -8865,6 +8898,9 @@ def Laws.project_ask_resolved_msg_never_commits(current, not_closing, is_project
     case False{} _ _:
       {==}
 
+def Laws.project_ask_valid_run_commits():
+  {==}
+
 def Laws.project_ask_streaming_blocks_followup(exists, same_project, paused, closing):
   match exists same_project:
     case True{} True{}:
@@ -8891,3 +8927,22 @@ def Laws.project_ask_cross_project_blocks_followup(exists, streaming, paused, cl
       {==}
     case False{}:
       {==}
+
+def Laws.project_ask_missing_thread_blocks_followup(same_project, streaming, paused, closing):
+  {==}
+
+def Laws.project_ask_closing_blocks_followup(exists, same_project, streaming, paused):
+  match exists same_project streaming paused:
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.project_ask_valid_followup_can_send():
+  {==}

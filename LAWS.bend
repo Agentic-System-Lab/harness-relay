@@ -6554,6 +6554,24 @@ law ask_route_discovery_never_wakes_task:
 law ask_route_confirmed_execution_task_wakes:
   {Proj.ask_route_wakes_task(True{}, True{}, False{}) == True{} : Bool}
 
+law ask_adjustment_without_confirmation_never_starts:
+  for has_suggestion: Bool
+  for busy: Bool
+  {Proj.ask_adjustment_starts_review(False{}, has_suggestion, busy) == False{} : Bool}
+
+law ask_adjustment_without_suggestion_never_starts:
+  for confirmed: Bool
+  for busy: Bool
+  {Proj.ask_adjustment_starts_review(confirmed, False{}, busy) == False{} : Bool}
+
+law ask_adjustment_while_busy_never_starts:
+  for confirmed: Bool
+  for has_suggestion: Bool
+  {Proj.ask_adjustment_starts_review(confirmed, has_suggestion, True{}) == False{} : Bool}
+
+law ask_adjustment_confirmed_idle_starts:
+  {Proj.ask_adjustment_starts_review(True{}, True{}, False{}) == True{} : Bool}
+
 law lead_project_message_never_visible_to_tasks:
   for to_user: Bool
   for held: Bool
@@ -6577,6 +6595,14 @@ law held_project_message_never_visible_to_tasks:
   for is_broadcast: Bool
   for targets_thread: Bool
   {Proj.task_message_visible_to_thread(to_user, to_lead, True{}, is_self, is_broadcast, targets_thread) == False{} : Bool}
+
+law self_project_message_never_visible_to_tasks:
+  for to_user: Bool
+  for to_lead: Bool
+  for held: Bool
+  for is_broadcast: Bool
+  for targets_thread: Bool
+  {Proj.task_message_visible_to_thread(to_user, to_lead, held, True{}, is_broadcast, targets_thread) == False{} : Bool}
 
 law project_ask_stale_run_never_commits:
   for not_closing: Bool
@@ -6602,6 +6628,9 @@ law project_ask_resolved_msg_never_commits:
   for is_project: Bool
   {Proj.project_ask_commit_allowed(current, not_closing, is_project, False{}) == False{} : Bool}
 
+law project_ask_valid_run_commits:
+  {Proj.project_ask_commit_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
 law project_ask_streaming_blocks_followup:
   for exists: Bool
   for same_project: Bool
@@ -6622,3 +6651,20 @@ law project_ask_cross_project_blocks_followup:
   for paused: Bool
   for closing: Bool
   {Proj.project_ask_can_send(exists, False{}, streaming, paused, closing) == False{} : Bool}
+
+law project_ask_missing_thread_blocks_followup:
+  for same_project: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  {Proj.project_ask_can_send(False{}, same_project, streaming, paused, closing) == False{} : Bool}
+
+law project_ask_closing_blocks_followup:
+  for exists: Bool
+  for same_project: Bool
+  for streaming: Bool
+  for paused: Bool
+  {Proj.project_ask_can_send(exists, same_project, streaming, paused, True{}) == False{} : Bool}
+
+law project_ask_valid_followup_can_send:
+  {Proj.project_ask_can_send(True{}, True{}, False{}, False{}, False{}) == True{} : Bool}

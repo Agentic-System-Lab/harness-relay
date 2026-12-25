@@ -1425,10 +1425,6 @@ a.task-new-chat:hover {
   font-variant-numeric: tabular-nums;
 }
 
-.task-composer-empty {
-  margin: 0;
-}
-
 .task-composer-to {
   display: flex;
   flex-wrap: wrap;
