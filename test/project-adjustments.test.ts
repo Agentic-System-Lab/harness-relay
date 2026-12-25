@@ -22,6 +22,8 @@ import {
   ADJUSTMENT_BRIEFING,
   ADJUSTMENT_COOLDOWN,
   ADJUSTMENT_FILES_BRIEFING,
+  ADJUSTMENT_REASON_CHARS,
+  ADJUSTMENT_SCHEMA,
   adjustmentContext,
   adjustmentEditable,
   adjustmentPrompt,
@@ -1631,5 +1633,125 @@ describe('adjusting an ongoing project', () => {
     expect(calls.filter((c) => c.name === 'drafter').length).toBe(drafterBefore + 1);
     expect(store.goalReviewPending('g')).toBe(false);
     await finish(retriedIds[0]!);
+  });
+
+  it('tells the lead all field length limits and normalizes/bounds overly long purpose, title, message, and reason fields without failing the review', () => {
+    const { chat } = setup();
+    const board = store.adjustmentBoard('g')!;
+    const ctx = adjustmentContext(board);
+
+    // Both ongoing and initial prompts communicate length limits for title, purpose, message, and reason.
+    for (const initial of [false, true]) {
+      const prompt = adjustmentPrompt(ctx, '', initial);
+      expect(prompt).toContain('at most 80 characters');
+      expect(prompt).toContain('at most 300 characters');
+      expect(prompt).toContain('at most 4000 characters');
+      expect(prompt).toContain(`at most ${ADJUSTMENT_REASON_CHARS} characters`);
+    }
+
+    // Schema stays strict-structured-output compliant (every object has additionalProperties: false and all keys required).
+    const variants = (ADJUSTMENT_SCHEMA.properties as Record<string, any>).items.items.anyOf as Record<string, any>[];
+    expect(variants).toHaveLength(6);
+    for (const v of variants) {
+      expect(v.additionalProperties).toBe(false);
+      expect([...v.required].sort()).toEqual(Object.keys(v.properties).sort());
+    }
+
+    // Over-limit purpose (with newlines and CJK/surrogate pairs), title, message, and reason are normalized & bounded instead of failing the draft.
+    const longRawTitle = `${'研究計畫第七版審閱與架構重組'.repeat(8)}`;
+    const longPurpose = `負責整併\n  失親兒童研究計畫第七版：${'詳細說明'.repeat(90)}🚀`;
+    const longAddPurpose = `新增獨立任務\n${'子任務說明'.repeat(80)}`;
+    const longMessage = `請依下列步驟處理：\n${'內容'.repeat(2100)}`;
+    const longReason = `因為研究主軸已大幅調整：${'理由'.repeat(450)}`;
+    const decided = decideAdjustments(
+      {
+        items: [
+          {
+            kind: 'purpose',
+            threadId: chat.id,
+            purpose: longPurpose,
+            reason: longReason,
+          },
+          {
+            kind: 'add',
+            title: `  ${longRawTitle}  `,
+            purpose: longAddPurpose,
+            message: longMessage,
+            dependsOn: [],
+            reason: longReason,
+          },
+          {
+            kind: 'add',
+            title: 'Follow-up step',
+            purpose: '',
+            message: 'Continue after the long-titled task.',
+            dependsOn: [longRawTitle],
+            reason: 'Optional empty purpose on add is accepted and long-titled dependency still resolves.',
+          },
+          {
+            kind: 'add',
+            title: 'Omitted purpose task',
+            message: 'Run without explicit purpose field.',
+            dependsOn: [],
+            reason: 'Omitted purpose on add defaults to empty string.',
+          },
+          {
+            kind: 'message',
+            threadId: chat.id,
+            message: longMessage,
+            reason: longReason,
+          },
+        ],
+      },
+      board,
+    );
+
+    expect(decided).toHaveLength(5);
+    const [purpItem, addLong, addFollowUp, addOmitted, msgItem] = decided;
+    expect(purpItem).toMatchObject({ kind: 'purpose', threadId: chat.id });
+    if (purpItem!.kind === 'purpose') {
+      expect(purpItem!.purpose.length).toBeLessThanOrEqual(300);
+      expect(purpItem!.purpose).not.toContain('\n');
+      expect(purpItem!.purpose).not.toContain('  ');
+      expect(purpItem!.reason.length).toBeLessThanOrEqual(ADJUSTMENT_REASON_CHARS);
+    }
+    expect(addLong).toMatchObject({ kind: 'add' });
+    if (addLong!.kind === 'add') {
+      expect(addLong!.title.length).toBe(80);
+      expect(addLong!.purpose.length).toBeLessThanOrEqual(300);
+      expect(addLong!.purpose).not.toContain('\n');
+      expect(addLong!.message.length).toBeLessThanOrEqual(4000);
+    }
+    expect(addFollowUp).toMatchObject({
+      kind: 'add',
+      title: 'Follow-up step',
+      purpose: '',
+      dependsOn: [addLong!.kind === 'add' ? addLong!.title : ''],
+    });
+    expect(addOmitted).toMatchObject({ kind: 'add', title: 'Omitted purpose task', purpose: '' });
+    expect(msgItem).toMatchObject({ kind: 'message', threadId: chat.id });
+    if (msgItem!.kind === 'message') {
+      expect(msgItem!.message.length).toBeLessThanOrEqual(4000);
+    }
+
+    // Cutting must not split surrogate pairs (UTF-16 safety).
+    const emojiPurpose = '🚀'.repeat(200); // 400 UTF-16 units
+    const [emojiItem] = decideAdjustments(
+      { items: [{ kind: 'purpose', threadId: chat.id, purpose: emojiPurpose, reason: 'Emoji test' }] },
+      board,
+    );
+    expect(emojiItem!.kind === 'purpose' && emojiItem!.purpose.length).toBe(300);
+    expect(emojiItem!.kind === 'purpose' && emojiItem!.purpose).toBe('🚀'.repeat(150));
+
+    // Empty/non-string purpose on kind:"purpose" and non-string purpose on kind:"add" are still rejected; collapsed no-op purpose is rejected.
+    expect(() => decideAdjustments({ items: [{ kind: 'purpose', threadId: chat.id, purpose: '   ', reason: 'Empty' }] }, board)).toThrow(
+      'Invalid adjustment field (purpose)',
+    );
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'purpose', threadId: chat.id, purpose: 'Review   compatibility\n', reason: 'No-op' }] }, board),
+    ).toThrow('Invalid task purpose target');
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'add', title: 'Bad type', purpose: 123, message: 'Do work', reason: 'Wrong type' }] }, board),
+    ).toThrow('Invalid adjustment field (purpose)');
   });
 });
