@@ -78,6 +78,8 @@ const DIRECTIVES = {
   mcp: "call the tool named on Harness Relay's own MCP server (`relay`), with the JSON object in the message as its arguments, and say what it answered (Claude Code's fake only)",
   retry:
     "report a retried request to its model first (`system`/`api_retry`), its error naming a long path with no space to break at (`RETRY_ERROR`), which Harness Relay notes in the reply (Claude Code's fake only)",
+  proxycompact:
+    "send two synthetic Anthropic `/v1/messages` requests with a repeated 60-line tool_result through `ANTHROPIC_BASE_URL` so Harness Relay's loopback compaction proxy compacts the second call (Claude Code's fake only)",
   subagent:
     "hand the look around to a subagent (Explore, on haiku) that lists the working directory and reads its README, the reading taking `=<seconds>` (one by default), and then a subagent of its own that searches; then report that the CLI compacted its context (Claude Code's fake only)",
   steer:
@@ -788,6 +790,7 @@ function plan(prompt, turn) {
     });
   }
   if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });
+  if (d.proxycompact) steps.push({ type: 'proxycompact' });
   if (d.subagent) steps.push({ type: 'subagent', output: safeList(turn.cwd), wait: slowMs(d.subagent === true ? 1 : d.subagent) });
   if (d.approve) {
     const withdraw = d.withdraw ? { withdrawMs: slowMs(d.withdraw === true ? 1 : d.withdraw) } : {};

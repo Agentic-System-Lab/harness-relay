@@ -606,6 +606,29 @@ async function claudeTurn(steps, o) {
         error_status: 500,
         error: step.error,
       });
+    // Send two synthetic Anthropic `/v1/messages` calls through `ANTHROPIC_BASE_URL` (the loopback cost proxy)
+    // with a repeated 60-line file read so the proxy records real cross-tool pointer compaction metrics.
+    if (step.type === 'proxycompact' && process.env.ANTHROPIC_BASE_URL) {
+      const base = process.env.ANTHROPIC_BASE_URL.replace(/\/+$/, '');
+      const bigFile = Array.from({ length: 60 }, (_, i) => `${i + 1}→export const line_${i} = "compaction_e2e_payload_${i}";`).join('\n');
+      const m1 = [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'e2e_c1', name: 'Read', input: { file_path: 'src/app.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e2e_c1', content: bigFile }] },
+      ];
+      const m2 = [
+        ...m1,
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'e2e_c2', name: 'Read', input: { file_path: 'src/app.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e2e_c2', content: bigFile }] },
+      ];
+      for (const messages of [m1, m2]) {
+        const res = await fetch(`${base}/v1/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'e2e-compact', messages }),
+        });
+        await res.text();
+      }
+    }
     if (step.type === 'mcp') {
       const spec = o.mcpSpecs[step.server];
       const name = `mcp__${step.server}__${step.tool}`;

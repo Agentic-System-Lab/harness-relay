@@ -49,9 +49,10 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 93 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_93 = 'ALTER TABLE messages DROP COLUMN compaction;';
 /** What a rewind to before schema 92 takes away: its indexes (dropped before earlier columns are dropped). */
-const UNDO_SCHEMA_92 =
-  'DROP INDEX IF EXISTS conversations_by_group; DROP INDEX IF EXISTS conversations_by_updated; DROP INDEX IF EXISTS messages_conv_author_seq; DROP INDEX IF EXISTS messages_with_plan; DROP INDEX IF EXISTS notifications_unread; DROP INDEX IF EXISTS schedules_by_made; DROP INDEX IF EXISTS schedules_by_last_chat; DROP INDEX IF EXISTS task_cards_by_conversation; DROP INDEX IF EXISTS cli_sessions_by_created; DROP INDEX IF EXISTS outbox_by_status;';
+const UNDO_SCHEMA_92 = `${UNDO_SCHEMA_93} DROP INDEX IF EXISTS conversations_by_group; DROP INDEX IF EXISTS conversations_by_updated; DROP INDEX IF EXISTS messages_conv_author_seq; DROP INDEX IF EXISTS messages_with_plan; DROP INDEX IF EXISTS notifications_unread; DROP INDEX IF EXISTS schedules_by_made; DROP INDEX IF EXISTS schedules_by_last_chat; DROP INDEX IF EXISTS task_cards_by_conversation; DROP INDEX IF EXISTS cli_sessions_by_created; DROP INDEX IF EXISTS outbox_by_status;`;
 /** What a rewind to before schema 91 takes away: its columns, and what came after (92), which cannot be added twice. */
 const UNDO_SCHEMA_91 = `${UNDO_SCHEMA_92} ALTER TABLE durable_timers DROP COLUMN generation; ALTER TABLE messages DROP COLUMN card_answer;`;
 /** What a rewind to before schema 90 takes away: its columns, and what came after (91), which cannot be added twice. */

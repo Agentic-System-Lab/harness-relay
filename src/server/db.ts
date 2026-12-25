@@ -1181,6 +1181,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS task_cards_by_conversation ON task_cards(conversation_id) WHERE conversation_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS cli_sessions_by_created ON cli_sessions(created_at);
   CREATE INDEX IF NOT EXISTS outbox_by_status ON outbox(status);`,
+  // 93: per-turn loopback tool-output compaction proxy metrics (`ChatMessage.meta.compaction`, JSON).
+  `ALTER TABLE messages ADD COLUMN compaction TEXT;`,
 ];
 
 /**

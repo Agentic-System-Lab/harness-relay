@@ -4279,12 +4279,36 @@ export interface DecisionUsage extends ReportedUsage {
   round?: number;
 }
 
+/**
+ * Per-turn loopback tool-output compaction proxy metrics recorded on a finished turn (`MessageMeta.compaction`).
+ * Computed as the non-negative delta across proxied LLM calls in the turn (retries and repair attempts included).
+ */
+export interface CompactionUsage {
+  /** Active compaction level used on the proxy route(s) during this turn. */
+  level?: Exclude<CostProxyLevel, 'off'>;
+  /** Proxied non-passthrough LLM API calls observed in this turn. */
+  llmCalls: number;
+  /** Newly compacted tool-output blocks in this turn. */
+  compactedBlocks: number;
+  /** Cross-tool pointer hits on newly compacted blocks in this turn. */
+  pointerHits: number;
+  /** Unique characters removed from newly compacted tool-output blocks in this turn. */
+  savedChars: number;
+  /** Total tool-output characters avoided across successful (2xx) proxied LLM calls in this turn (including cached patches reused on later calls). */
+  requestSavedChars: number;
+  /** Consecutive calls whose prior message prefix stayed byte-identical. */
+  prefixStableTurns: number;
+  /** Consecutive calls where the prior message prefix drifted. */
+  prefixDriftTurns: number;
+}
+
 export interface MessageMeta {
   round?: number;
   durationMs?: number;
   costUsd?: number;
   inputTokens?: number;
   outputTokens?: number;
+  compaction?: CompactionUsage;
 }
 
 export interface FileChange {

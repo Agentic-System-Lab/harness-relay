@@ -3670,14 +3670,25 @@ details.sub .model-picker {
 .question-usage tbody th {
   font-weight: normal;
 }
-.question-usage-decision-pass {
+.question-usage-decision-pass,
+.question-usage-compaction-saved {
   color: var(--ok);
 }
-.question-usage-decision-miss {
+.question-usage-decision-miss,
+.question-usage-compaction-drift {
   color: var(--warn);
+}
+.question-usage-compaction-row th,
+.question-usage-compaction-row td {
+  color: var(--muted);
 }
 .question-usage tfoot {
   color: var(--text);
+}
+.question-usage tfoot tr.question-usage-saved-subtotal th,
+.question-usage tfoot tr.question-usage-saved-subtotal td {
+  color: var(--muted);
+  font-weight: normal;
 }
 .branch-divider {
   display: flex;

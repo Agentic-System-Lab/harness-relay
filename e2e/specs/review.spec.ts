@@ -637,6 +637,81 @@ test.describe('lead review', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  test('Question usage shows loopback tool-output compaction savings without altering reported subtotals (desktop & 320px phone)', async ({
+    page,
+    relay,
+  }) => {
+    const receivedBodies: string[] = [];
+    const upstream = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        receivedBodies.push(Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: 'msg_e2e', type: 'message', usage: { input_tokens: 120, output_tokens: 40 } }));
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const port = (upstream.address() as { port: number }).port;
+    try {
+      await relay.api('/api/backends/endpoints/compaction-e2e', {
+        method: 'PUT',
+        body: { name: 'Compaction E2E', baseUrl: `http://127.0.0.1:${port}`, models: ['e2e-compact'] },
+      });
+      await relay.api('/api/cost-optimization/settings', {
+        method: 'PUT',
+        body: { costProxy: 'medium' },
+      });
+
+      const created = await relay.api<{ id: string }>('/api/conversations', {
+        method: 'POST',
+        body: {
+          title: 'Compaction breakdown',
+          agents: [{ id: 'a', name: 'Claude', provider: 'claude', role: 'Dev', model: 'compaction-e2e/e2e-compact' }],
+          settings: { autoTeam: false, cwd: relay.workDir },
+        },
+      });
+      await relay.api(`/api/conversations/${created.id}/messages`, {
+        method: 'POST',
+        body: { text: 'Inspect files e2e:proxycompact' },
+      });
+      await settled(relay, created.id);
+
+      // Verify the proxy genuinely intercepted and compacted the repeated read with a cross-tool pointer.
+      expect(receivedBodies).toHaveLength(2);
+      expect(receivedBodies[1]).toContain('[same 60 lines as output #1');
+
+      await page.goto(`${relay.base}/#/c/${created.id}`);
+      const breakdown = page.locator('.question-usage').first();
+      await breakdown.locator('summary').click();
+      const table = breakdown.getByRole('table', { name: 'Question usage' });
+      await expect(table.locator('tbody th')).toHaveText([/@Claude/, 'Token compaction · @Claude · 1 block (1 pointer) · cache stable']);
+      const compactionCells = table.locator('tbody tr.question-usage-compaction-row td');
+      await expect(compactionCells.nth(0)).toHaveText(/^~[\d,]+ saved$/);
+      await expect(compactionCells.nth(1)).toHaveText('—');
+      await expect(compactionCells.nth(2)).toHaveText('—');
+
+      // Reported subtotal stays strictly the provider-reported figures; Estimated input saved sits below it.
+      const footerRows = table.locator('tfoot tr');
+      await expect(footerRows).toHaveCount(2);
+      await expect(footerRows.nth(0).locator('td')).toHaveText(['120', '40', 'Unknown']);
+      await expect(footerRows.nth(1).locator('th')).toHaveText('Estimated input saved');
+      await expect(footerRows.nth(1).locator('td').nth(0)).toHaveText(/^~[\d,]+$/);
+      await expect(footerRows.nth(1).locator('td').nth(1)).toHaveText('—');
+      await expect(footerRows.nth(1).locator('td').nth(2)).toHaveText('—');
+
+      // Persists across reload and fits cleanly at 320px phone width with no page overflow.
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.reload();
+      await breakdown.locator('summary').click();
+      await expect(table.locator('tbody tr.question-usage-compaction-row')).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+    } finally {
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
 });
 
 test.describe('lead review in Chinese, on a narrow phone', () => {
@@ -720,6 +795,56 @@ test.describe('lead review in Chinese, on a narrow phone', () => {
       await expect(secondTable.locator('tbody th')).toHaveText(['決策模型 · 沿用團隊 · 93% · 通過 · 沿用團隊（閾值 85%）', /@Claude/]);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test('問題用量明細顯示省 Token 優化壓縮節省量與估計節省輸入，且在 320px 手機無溢位', async ({ page, relay }) => {
+    const upstream = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: 'msg_zh', type: 'message', usage: { input_tokens: 120, output_tokens: 40 } }));
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const port = (upstream.address() as { port: number }).port;
+    try {
+      await relay.api('/api/backends/endpoints/compaction-zh', {
+        method: 'PUT',
+        body: { name: 'Compaction ZH', baseUrl: `http://127.0.0.1:${port}`, models: ['e2e-compact'] },
+      });
+      await relay.api('/api/cost-optimization/settings', {
+        method: 'PUT',
+        body: { costProxy: 'medium' },
+      });
+
+      const created = await relay.api<{ id: string }>('/api/conversations', {
+        method: 'POST',
+        body: {
+          title: '省 Token 明細測試',
+          agents: [{ id: 'a', name: 'Claude', provider: 'claude', role: 'Dev', model: 'compaction-zh/e2e-compact' }],
+          settings: { autoTeam: false, cwd: relay.workDir },
+        },
+      });
+      await relay.api(`/api/conversations/${created.id}/messages`, {
+        method: 'POST',
+        body: { text: '檢查重複檔案 e2e:proxycompact' },
+      });
+      await settled(relay, created.id);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto(`${relay.base}/#/c/${created.id}`);
+      const zhBreakdown = page.locator('.question-usage').first();
+      await zhBreakdown.locator('summary').click();
+      const zhTable = zhBreakdown.getByRole('table', { name: '問題用量明細' });
+      await expect(zhTable.locator('tbody th')).toHaveText([/@Claude/, '省 Token 優化 · @Claude · 壓縮 1 處（1 次指標） · 快取穩定']);
+      await expect(zhTable.locator('tbody tr.question-usage-compaction-row td').nth(0)).toHaveText(/^省 ~[\d,]+$/);
+      await expect(zhTable.locator('tfoot tr').nth(0).locator('td')).toHaveText(['120', '40', '未知']);
+      await expect(zhTable.locator('tfoot tr').nth(1).locator('th')).toHaveText('估計節省輸入');
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+    } finally {
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
   });
 });

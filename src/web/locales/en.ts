@@ -1803,6 +1803,16 @@ export const en: Messages = {
       stop: 'stop early',
       continue: 'continue',
     },
+    compactionStage: (name: string) => `Token compaction · @${name}`,
+    compactionBlocks: (n: number) => (n === 1 ? '1 block' : `${n} blocks`),
+    compactionBlocksWithPointers: (blocks: number, pointers: number) =>
+      `${blocks === 1 ? '1 block' : `${blocks} blocks`} (${pointers === 1 ? '1 pointer' : `${pointers} pointers`})`,
+    compactionCachedPatches: 'cached patches',
+    compactionCacheStable: 'cache stable',
+    compactionCacheDrift: (n: number) => (n === 1 ? '1 prefix drift' : `${n} prefix drifts`),
+    compactionSaved: (tokens: string) => `~${tokens} saved`,
+    compactionSubtotal: 'Estimated input saved',
+    compactionSubtotalValue: (tokens: string) => `~${tokens}`,
   },
   message: {
     openImage: (name) => `Open ${name}`,
@@ -6819,7 +6829,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'Manage team templates in Settings → Teams, your tool library (MCP, skills, memory, token cost optimization, hooks, checks) in Settings → Tools, and runtime limits in Advanced.',
+        body: 'Manage team templates in Settings → Teams, tool library (MCP, skills, token cost optimization—tracked in Question usage—hooks, checks) in Tools, and runtime limits in Advanced.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
       {

@@ -45,6 +45,7 @@ src/
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
   shared/authAlert.ts      登入失效主動提醒規則（伺服器，在 bend/budget_auth.bend 中證明）：依（provider, account）冷卻去重（`AuthAlertTracker`、`authAlertDecision`、`authStateAfterEvent`）
   shared/budget.ts         階層式軟預算上限（伺服器與介面共用，在 bend/budget_auth.bend 中證明）：對話 → 專案 → 排程門檻檢查（`checkBudgetHierarchy`）、非負剩餘美元與 Claude `--max-budget-usd` 重試收緊（`remainingBudgetUsd`、`effectiveClaudeBudgetUsd`）
+  shared/compaction.ts     工具輸出壓縮用量純函式（伺服器與介面共用，於 bend/cost_optimization.bend 證明）：顯示條件（`compactionRowShown`）、快取前綴穩定判斷（`compactionCacheStable`、`compactionCacheStatus`）、保守節省 token 估算（`estimateCompactionSavedTokens`）、跨重試累加（`mergeCompactionUsage`）與 SQLite JSON 驗證（`parseCompactionUsage`）
   shared/share.ts          分享頁上指向附檔的佔位連結（介面寫入，伺服器填上網址），以及依分享上限的算法顯示大小
   shared/schedule.ts       排程下一次何時送出：時區中的牆上時間、時鐘調整（伺服器與介面共用）；自動任務現在的樣子是否收下送給它的事件，只收它原本要給的那一個的（eventRefusal、EventFrom）
   shared/scheduleProposal.ts  agent 在回覆裡提議的排程：取出並讀取 <schedule> 區塊、串流時把它藏起來；在某個時區建立（伺服器與介面共用）
@@ -215,7 +216,7 @@ src/
     previewObserve.ts      限目前對話的唯讀 `preview_observe` gateway 工具（綁定快照的狀態、紀錄、console 錯誤、唯讀探測，或靜態入口診斷；遮蔽機密並標為資料）
     workspaceIndex.ts      以 `node:sqlite` 建立記憶體增量工作區中繼資料索引（`files`、`symbols`、`headings`），達檔案數門檻時以唯讀 `workspace_index` gateway 工具提供（`workspaceHasMinFiles`、`workspaceIndexGranted`；於 `bend/cost_optimization.bend` 證明）
     toolOutputCompact.ts   確定性、零 Prompt Cache 失效的工具輸出壓縮引擎（`BlockPatchStore`、跨行號偏移重讀的跨工具指標、通過測試紀錄精簡、grep 依檔名分組、同構 JSON 陣列摘要）
-    llmCostProxy.ts        僅監聽 `127.0.0.1` 的本機 HTTP 攔截代理，支援 Anthropic Messages、OpenAI Chat Completions 與 OpenAI Responses，套用 `BlockPatchStore` 壓縮並記錄用量與前綴穩定性
+    llmCostProxy.ts        僅監聽 `127.0.0.1` 的本機 HTTP 攔截代理，支援 Anthropic Messages、OpenAI Chat Completions 與 OpenAI Responses，套用 `BlockPatchStore` 壓縮、僅於 2xx 計入 `requestSavedChars`（`proxyCallCountsSavings`）、計算單次嘗試差量（`diffProxyMetrics`）並記錄用量與前綴穩定性
     previewDocker.ts previewRuntime.ts previewDockerPackages.ts previewDockerWire.ts  偵測本機 Docker 引擎；在離線 Linux 容器裡 npm 建置、執行 Node.js 後端
     previewDockerInstall.ts  應要求為容器預覽安裝 Docker：每個平台執行什麼（previewDockerInstallPlan），安裝程式在啟動前不讓人改動
     previewContainer.ts previewCompose.ts previewTar.ts previewEngine.ts  預覽有 Dockerfile 或 compose 檔的專案：它的計畫、送給 docker build 的快照、主服務的終端機
@@ -337,7 +338,7 @@ src/
     delimited.ts           純函式 RFC 4180 CSV／TSV 解析器（含 Unix TSV 退回與截斷末列捨棄）及「檔案」面板檢視模式邏輯（已於 bend/features.bend 證明）
     briefFormat.ts         `ProjectBriefDialog` 友善排版工具列（`applyBriefFormat`）與依專案階段決定儲存後接續動作（`briefSaveAction`）的純函式邏輯
     projectMessages.ts     看板的訊息：列、日期、寄件與收件對象，以及搜尋（messageRows、searchMessages）
-    questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段，以及它們的 token 與費用各列
+    questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段、可計費的 token 與費用小計（`rowCountsInReportedSubtotal`，於 bend/cost_optimization.bend 證明），以及每回合工具壓縮節省估算（`totalEstimatedSavedTokens`）
     connectors.ts          郵件與行事曆帳號表單的非 React 部分：各服務常用的伺服器、新帳號的 id、表單要儲存什麼
     publish.ts             發布到雲端對話框的邏輯：app 名稱、它的環境變數（來自 compose 檔或自行加入）、哪些可以送出
     dialogs.css            對話框的樣式（設計規範 §10.1，搭配 components/DialogShell.tsx）
