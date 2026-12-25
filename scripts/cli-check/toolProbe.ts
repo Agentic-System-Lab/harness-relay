@@ -92,7 +92,7 @@ export const TOOL_CONTRACTS: Record<ExternalTool, ToolContract> = {
     requiredSubcommands: [],
   },
   sherpa: {
-    label: 'sherpa-onnx (speaker diarization)',
+    label: 'sherpa-onnx (speaker diarization & local TTS)',
     defaultBin: 'sherpa-onnx-offline-speaker-diarization',
     helpArgs: [['--help']],
     requiredFlags: [
@@ -133,6 +133,55 @@ export const TOOL_CONTRACTS: Record<ExternalTool, ToolContract> = {
     requiredSubcommands: [],
   },
 };
+
+/** Required flags for the sibling `sherpa-onnx-offline-tts` binary used by local neural voice output (`src/server/tts.ts`). */
+export const SHERPA_TTS_REQUIRED_FLAGS = [
+  '--kokoro-model',
+  '--kokoro-voices',
+  '--kokoro-tokens',
+  '--kokoro-data-dir',
+  '--kokoro-dict-dir',
+  '--kokoro-lexicon',
+  '--tts-rule-fsts',
+  '--kokoro-length-scale',
+  '--num-threads',
+  '--sid',
+  '--output-filename',
+] as const;
+
+/** Pure contract verifier for `sherpa-onnx-offline-tts --help` (sibling binary in the TTS-enabled `sherpa-onnx` archive). */
+export function evaluateSherpaTtsContract(helpText: string): {
+  checks: ToolCheck[];
+  results: Record<string, string[]>;
+  flags: string[];
+} {
+  const flags = toolFlagsOf(helpText, 'sherpa');
+  const flagSet = new Set(flags);
+  const hasFlag = (flag: string) => flagSet.has(flag) || helpText.includes(flag);
+  const checks: ToolCheck[] = [
+    {
+      ok: helpText.trim().length > 0,
+      what:
+        helpText.trim().length > 0
+          ? `sherpa-onnx-offline-tts --help produced output (${flags.length} flags)`
+          : 'sherpa-onnx-offline-tts --help produced no output',
+    },
+  ];
+  for (const flag of SHERPA_TTS_REQUIRED_FLAGS) {
+    const found = hasFlag(flag);
+    checks.push({
+      ok: found,
+      what: found ? `TTS required flag ${flag} present` : `TTS required flag ${flag} missing from sherpa-onnx-offline-tts --help`,
+    });
+  }
+  return {
+    checks,
+    results: {
+      'tts:sherpa-onnx-offline-tts': SHERPA_TTS_REQUIRED_FLAGS.map((f) => `flag:${f}=${hasFlag(f) ? 'ok' : 'missing'}`).sort(),
+    },
+    flags,
+  };
+}
 
 /** Pinned version string for any `ExternalTool`. */
 export function checkedToolVersion(tool: ExternalTool): string {
@@ -178,7 +227,7 @@ export function evaluateToolContract(
   tool: ExternalTool,
   versionOutput: string | undefined,
   helpText: string,
-  extra?: { checks?: ToolCheck[]; results?: Record<string, string[]> },
+  extra?: { checks?: ToolCheck[]; results?: Record<string, string[]>; flags?: string[] },
 ): ToolProbeResult {
   const contract = TOOL_CONTRACTS[tool];
   const checks: ToolCheck[] = [];
@@ -196,15 +245,15 @@ export function evaluateToolContract(
     facts.push(`version: ${version ?? '?'}`);
   }
 
-  const flags = toolFlagsOf(helpText, tool);
-  const flagSet = new Set(flags);
+  const baseFlags = toolFlagsOf(helpText, tool);
+  const flagSet = new Set(baseFlags);
   const helpLower = helpText.toLowerCase();
 
   checks.push({
     ok: helpText.trim().length > 0,
-    what: helpText.trim().length > 0 ? `--help produced output (${flags.length} flags)` : '--help produced no output',
+    what: helpText.trim().length > 0 ? `--help produced output (${baseFlags.length} flags)` : '--help produced no output',
   });
-  facts.push(`flags: ${flags.length}`);
+  facts.push(`flags: ${baseFlags.length}`);
 
   const hasFlag = (flag: string) =>
     flagSet.has(flag) || helpText.includes(flag) || (tool === 'pwsh' && helpLower.includes(flag.toLowerCase()));
@@ -227,6 +276,8 @@ export function evaluateToolContract(
   }
 
   if (extra?.checks) checks.push(...extra.checks);
+
+  const flags = extra?.flags?.length ? [...new Set([...baseFlags, ...extra.flags])].sort() : baseFlags;
 
   const results: Record<string, string[]> = {
     contract: [
@@ -346,7 +397,14 @@ export async function probeExternalTool(tool: ExternalTool, bin: string, scratch
   const { capture, runProcess } = await import('../../src/server/process');
   const ownScratch = !scratchDir;
   const dir = scratchDir ?? mkdtempSync(join(tmpdir(), `relay-tool-probe-${tool}-`));
-  const env = cleanToolEnv(dir);
+  let env = cleanToolEnv(dir);
+  if (tool === 'sherpa' && bin.includes('/')) {
+    const libDir = join(dirname(bin), '..', 'lib');
+    if (existsSync(libDir)) {
+      const libKey = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
+      env = { ...env, [libKey]: libDir };
+    }
+  }
   const contract = TOOL_CONTRACTS[tool];
   try {
     let versionOut: string | undefined;
@@ -363,6 +421,7 @@ export async function probeExternalTool(tool: ExternalTool, bin: string, scratch
 
     const extraChecks: ToolCheck[] = [];
     const extraResults: Record<string, string[]> = {};
+    const extraFlags: string[] = [];
 
     if (tool === 'ollama') {
       const port = await freeLoopbackPort();
@@ -408,6 +467,18 @@ export async function probeExternalTool(tool: ExternalTool, bin: string, scratch
         child?.kill('SIGTERM');
         await serveDone;
       }
+    } else if (tool === 'sherpa') {
+      const ttsBin = bin.includes('/') ? join(dirname(bin), 'sherpa-onnx-offline-tts') : 'sherpa-onnx-offline-tts';
+      if (bin.includes('/') && !existsSync(ttsBin)) {
+        extraChecks.push({ ok: false, what: `sibling TTS binary missing: ${ttsBin}` });
+        extraResults['tts:sherpa-onnx-offline-tts'] = ['fact:binary=missing'];
+      } else {
+        const r = await capture(ttsBin, ['--help'], env, { timeoutMs: 20_000 });
+        const ttsEval = evaluateSherpaTtsContract(`${r.stdout}\n${r.stderr}`);
+        extraChecks.push(...ttsEval.checks);
+        Object.assign(extraResults, ttsEval.results);
+        extraFlags.push(...ttsEval.flags);
+      }
     } else if (tool === 'pwsh') {
       const r = await capture(bin, ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], env, {
         timeoutMs: 20_000,
@@ -422,7 +493,7 @@ export async function probeExternalTool(tool: ExternalTool, bin: string, scratch
       extraResults['exec:pwsh'] = [`fact:nonInteractive=${ok ? 'ok' : 'fail'}`];
     }
 
-    return evaluateToolContract(tool, versionOut, helpText, { checks: extraChecks, results: extraResults });
+    return evaluateToolContract(tool, versionOut, helpText, { checks: extraChecks, results: extraResults, flags: extraFlags });
   } finally {
     if (ownScratch) rmSync(dir, { recursive: true, force: true });
   }
@@ -479,11 +550,13 @@ export function toolArtifactFor(tool: ExternalTool, version: string, os: Os, arc
       }
       throw new Error(`whisper has no prebuilt archive for ${os}/${arch}`);
     case 'sherpa': {
+      // Use the TTS-enabled shared archive so Layer 2 probes both `sherpa-onnx-offline-speaker-diarization`
+      // and `sherpa-onnx-offline-tts` from a single download.
       const asset =
         os === 'darwin'
-          ? `sherpa-onnx-${vtag}-osx-${arch}-shared-no-tts.tar.bz2`
+          ? `sherpa-onnx-${vtag}-osx-${arch}-shared.tar.bz2`
           : arch === 'x64'
-            ? `sherpa-onnx-${vtag}-linux-x64-shared-no-tts.tar.bz2`
+            ? `sherpa-onnx-${vtag}-linux-x64-shared.tar.bz2`
             : `sherpa-onnx-${vtag}-linux-aarch64-shared-cpu.tar.bz2`;
       return {
         url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/${vtag}/${asset}`,
@@ -579,6 +652,10 @@ export async function obtainTool(
   const found = findExecutableRecursive(out, art.bin);
   if (!found || !existsSync(found) || !statSync(found).isFile()) throw new Error(`${tool} ${version}: no program named ${art.bin}`);
   chmodSync(found, 0o755);
+  if (tool === 'sherpa') {
+    const ttsSibling = join(dirname(found), 'sherpa-onnx-offline-tts');
+    if (existsSync(ttsSibling) && statSync(ttsSibling).isFile()) chmodSync(ttsSibling, 0o755);
+  }
   return found;
 }
 

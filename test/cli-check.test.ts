@@ -61,16 +61,20 @@ import {
   pinnedToolStatus,
   planToolIssue,
   readPinnedRelease,
+  toolIssueBody,
   toolIssueTitle,
   toolMarker,
   type PinnedToolRow,
 } from '../scripts/cli-check/tools';
 import {
+  SHERPA_TTS_REQUIRED_FLAGS,
   TOOL_CONTRACTS,
   checkedToolVersion,
+  evaluateSherpaTtsContract,
   evaluateToolContract,
   formatToolProbeReport,
   obtainTool,
+  probeExternalTool,
   probeOllamaServer,
   readRecordedTool,
   toolArtifactFor,
@@ -2439,6 +2443,21 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(pinnedToolStatus('whisper', 'b5454', 'b5454')).toBe('current');
 
     // Semver tools preserve `v` prefix when checked starts with `v` (`sherpa`, `ollaya`) and strip it for `gh` / `pwsh`.
+    // sherpa-onnx publishes non-semver tags (`nightly`, `mt-models`, `tts-models`, ...) ahead of `vX.Y.Z`, so it lists recent releases.
+    expect(pinnedToolApiUrl('sherpa')).toContain('/k2-fsa/sherpa-onnx/releases?per_page=30');
+    expect(
+      readPinnedRelease(
+        'sherpa',
+        JSON.stringify([
+          { tag_name: 'nightly', prerelease: false, draft: false, assets: [{ name: 'a.tar.bz2' }] },
+          { tag_name: 'mt-models', prerelease: false, draft: false, assets: [{ name: 'm.tar.bz2' }] },
+          { tag_name: 'v2.0.5', prerelease: false, draft: true, assets: [{ name: 'sherpa-onnx-v2.0.5-linux-x64-shared.tar.bz2' }] },
+          { tag_name: 'v2.0.6', prerelease: false, draft: false, assets: [] },
+          { tag_name: 'v2.0.4', prerelease: false, draft: false, assets: [{ name: 'sherpa-onnx-v2.0.4-linux-x64-shared.tar.bz2' }] },
+          { tag_name: 'v2.0.3', prerelease: false, draft: false, assets: [{ name: 'sherpa-onnx-v2.0.3-linux-x64-shared.tar.bz2' }] },
+        ]),
+      ),
+    ).toBe('v2.0.4');
     expect(readPinnedRelease('sherpa', JSON.stringify({ tag_name: 'v2.1.0', prerelease: false, draft: false }))).toBe('v2.1.0');
     expect(readPinnedRelease('gh', JSON.stringify({ tag_name: 'v2.108.0', prerelease: false, draft: false }))).toBe('2.108.0');
     expect(readPinnedRelease('pwsh', JSON.stringify({ tag_name: 'v7.6.11', prerelease: false, draft: false }))).toBe('7.6.11');
@@ -2455,6 +2474,11 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
 
     // Idempotent issue planner: create, update, ignore lag, skip manually closed, close on catch-up
     const behind: PinnedToolRow = { tool: 'sherpa', checked: 'v2.0.3', latest: 'v2.1.0', status: 'behind' };
+    const sherpaBody = toolIssueBody(behind);
+    expect(sherpaBody).toContain('SHERPA_BUILDS');
+    expect(sherpaBody).toContain('TTS_SHERPA_BUILDS');
+    expect(sherpaBody).toContain('sherpa-onnx-offline-tts');
+    expect(sherpaBody).toContain('test/tts.test.ts');
     const created = planToolIssue(behind, []);
     expect(created).toHaveLength(1);
     expect(created[0]!.kind).toBe('create');
@@ -2508,6 +2532,17 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(toolFlagsOf(sherpaHelp)).toContain('--segmentation.pyannote-model');
     expect(evaluateToolContract('sherpa', undefined, sherpaHelp).checks.every((c) => c.ok)).toBe(true);
 
+    const sherpaTtsHelp = SHERPA_TTS_REQUIRED_FLAGS.map((f) => `${f}=val`).join(' ');
+    const sherpaTtsOk = evaluateSherpaTtsContract(sherpaTtsHelp);
+    expect(sherpaTtsOk.checks.every((c) => c.ok)).toBe(true);
+    expect(sherpaTtsOk.results['tts:sherpa-onnx-offline-tts']).toContain('flag:--kokoro-data-dir=ok');
+    expect(sherpaTtsOk.results['tts:sherpa-onnx-offline-tts']).toContain('flag:--kokoro-dict-dir=ok');
+    const sherpaMerged = evaluateToolContract('sherpa', undefined, sherpaHelp, sherpaTtsOk);
+    expect(sherpaMerged.shape.flags).toContain('--kokoro-model');
+    expect(sherpaMerged.shape.flags).toContain('--segmentation.pyannote-model');
+    const sherpaTtsBroken = evaluateSherpaTtsContract('--kokoro-model=m --sid=0');
+    expect(sherpaTtsBroken.checks.some((c) => !c.ok && c.what.includes('--kokoro-dict-dir'))).toBe(true);
+
     const ghOk = evaluateToolContract('gh', 'gh version 2.105.0 (2026-10-01)\n', 'Usage: gh --version\nCommands:\n  auth\n  api\n  gist');
     expect(ghOk.version).toBe('2.105.0');
     expect(ghOk.checks.every((c) => c.ok)).toBe(true);
@@ -2555,6 +2590,8 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(toolArtifactFor('ollama', '0.40.24', 'linux', 'x64').format).toBe('tar.zst');
     expect(toolArtifactFor('ollama', '0.40.24', 'darwin', 'arm64').url).toContain('ollama-darwin.tgz');
     expect(toolArtifactFor('whisper', 'b5454', 'linux', 'x64').url).toContain('whisper-bin-ubuntu-x64.tar.gz');
+    expect(toolArtifactFor('sherpa', 'v2.0.3', 'linux', 'x64').url).toContain('sherpa-onnx-v2.0.3-linux-x64-shared.tar.bz2');
+    expect(toolArtifactFor('sherpa', 'v2.0.3', 'darwin', 'arm64').url).toContain('sherpa-onnx-v2.0.3-osx-arm64-shared.tar.bz2');
     expect(toolArtifactFor('sherpa', 'v2.0.3', 'linux', 'x64').format).toBe('tar.bz2');
     expect(toolArtifactFor('ollaya', 'v0.18.0', 'linux', 'x64').format).toBe('tar.zst');
     expect(toolArtifactFor('gh', '2.105.0', 'linux', 'x64').url).toContain('gh_2.105.0_linux_amd64.tar.gz');
@@ -2572,6 +2609,25 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
           'f'.repeat(64),
         ),
       ).rejects.toThrow(/SHA-256 mismatch/);
+
+      // 3b. probeExternalTool('sherpa', ...) checks both diarization and sibling TTS binary (non-Windows)
+      if (process.platform !== 'win32') {
+        const fakeSherpaBinDir = join(dlDir, 'sherpa', 'bin');
+        mkdirSync(fakeSherpaBinDir, { recursive: true });
+        const diarBin = join(fakeSherpaBinDir, 'sherpa-onnx-offline-speaker-diarization');
+        const ttsBin = join(fakeSherpaBinDir, 'sherpa-onnx-offline-tts');
+        writeFileSync(diarBin, `#!/bin/sh\necho "${sherpaHelp}"\n`);
+        chmodSync(diarBin, 0o755);
+        // Without sibling TTS binary -> fails with explicit missing-TTS check
+        const missingTts = await probeExternalTool('sherpa', diarBin);
+        expect(missingTts.checks.some((c) => !c.ok && c.what.includes('sibling TTS binary missing'))).toBe(true);
+        // With sibling TTS binary -> both diarization and TTS checks pass
+        writeFileSync(ttsBin, `#!/bin/sh\necho "${sherpaTtsHelp}"\n`);
+        chmodSync(ttsBin, 0o755);
+        const bothOk = await probeExternalTool('sherpa', diarBin);
+        expect(bothOk.checks.every((c) => c.ok)).toBe(true);
+        expect(bothOk.shape.results?.['tts:sherpa-onnx-offline-tts']).toContain('flag:--kokoro-model=ok');
+      }
 
       // 4. Shape recording & diffing (`--record` / `--against`)
       const recFile = join(dlDir, 'cua.json');
