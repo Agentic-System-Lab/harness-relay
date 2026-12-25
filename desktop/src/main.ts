@@ -274,11 +274,19 @@ function thisServerKey(): string {
  * in memory, as Chromium sends one session's requests to a host down one HTTP/2 connection, which goes
  * no faster than one would. Nothing of them is cached.
  */
-function updateConnections(): Fetch[] {
-  return Array.from({ length: DOWNLOAD_CONNECTIONS }, (_, i) => {
-    const s = session.fromPartition(`relay-update-${i}`);
-    return (url, init) => s.fetch(url, { ...init, cache: 'no-store' });
-  });
+function updateConnections(): { connections: Fetch[]; dispose: () => Promise<void> } {
+  const sessions = Array.from({ length: DOWNLOAD_CONNECTIONS }, (_, i) => session.fromPartition(`relay-update-${i}`));
+  return {
+    connections: sessions.map((s) => (url, init) => s.fetch(url, { ...init, cache: 'no-store' })),
+    dispose: async () => {
+      await Promise.allSettled(
+        sessions.map(async (s) => {
+          await s.closeAllConnections();
+          await s.clearCache();
+        }),
+      );
+    },
+  };
 }
 
 /**
@@ -929,6 +937,8 @@ function run(): void {
       spawnWslServer(launch, () => {
         terminating = stopDistro(env);
       });
+    cachedOpenAtLogin = undefined;
+    openAtLogin(true);
     updateTray();
   }
 
@@ -1818,11 +1828,12 @@ function run(): void {
       setUpdating({ kind: 'downloading', done });
     };
     const fetch: Fetch = (url, init) => net.fetch(url, init);
+    const updatePool = updateConnections();
     // The copy found with the token for a private copies' repository (the installer itself when it cannot be
     // had); from the download mirror first when the app was built with one (MIRROR), counted on GitHub.
     const fromGitHub = {
       fetch,
-      connections: updateConnections(),
+      connections: updatePool.connections,
       locate: locateRedirect,
       source: UPDATE_SOURCE,
       mirror: MIRROR,
@@ -1837,7 +1848,11 @@ function run(): void {
         // Downloaded next to the AppImage, so that putting it in place is a rename.
         const target = appImageTarget(plan.appImage, asset.name, __RELAY_VERSION__);
         const downloaded = appImageDownload(plan.appImage, asset.name);
-        await downloadUpdate({ ...fromGitHub, to: downloaded });
+        try {
+          await downloadUpdate({ ...fromGitHub, to: downloaded });
+        } finally {
+          void updatePool.dispose();
+        }
         setUpdating({ kind: 'installing' });
         if (!(await waitForConversations())) return;
         placeAppImage(downloaded, target, plan.appImage);
@@ -1848,7 +1863,11 @@ function run(): void {
       }
       mkdirSync(updatesDir, { recursive: true });
       installer = join(updatesDir, asset.name);
-      await downloadUpdate({ ...fromGitHub, to: installer });
+      try {
+        await downloadUpdate({ ...fromGitHub, to: installer });
+      } finally {
+        void updatePool.dispose();
+      }
       setUpdating({ kind: 'installing' });
       if (plan.kind === 'mac') {
         await stageMacApp({ dmg: installer, app: plan.app, bundleId: APP_ID, semver: release.semver, env });
@@ -1912,12 +1931,15 @@ function run(): void {
     return process.argv.includes('--no-sandbox') ? [...command, '--no-sandbox'] : command;
   }
 
-  function openAtLogin(): boolean {
-    if (process.platform === 'linux') return isAutostartOn(autostartFile(process.env, homedir()));
+  /** Cached OS login-item state so high-frequency `updateTray()` calls (e.g. 1% download ticks) skip synchronous OS/FS queries. */
+  let cachedOpenAtLogin: boolean | undefined;
+  function openAtLogin(refresh = false): boolean {
+    if (!refresh && cachedOpenAtLogin !== undefined) return cachedOpenAtLogin;
+    if (process.platform === 'linux') return (cachedOpenAtLogin = isAutostartOn(autostartFile(process.env, homedir())));
     const [path, ...args] = appCommand();
     const settings =
       process.platform === 'win32' ? app.getLoginItemSettings({ path, args: [...args, HIDDEN_ARG] }) : app.getLoginItemSettings();
-    return settings.openAtLogin;
+    return (cachedOpenAtLogin = settings.openAtLogin);
   }
 
   /** Linux: the autostart entry that starts `command` hidden at login. */
@@ -1952,6 +1974,8 @@ function run(): void {
         await dialog.showMessageBox({ type: 'info', message: t.loginItemApproval, detail: t.loginItemApprovalDetail, buttons: [t.ok] });
       }
     }
+    cachedOpenAtLogin = undefined;
+    openAtLogin(true);
     updateTray();
   }
 
@@ -2055,11 +2079,15 @@ function run(): void {
       liveMenu.changed(text);
       return;
     }
+    // Skip rebuilding and reassigning the native Menu when nothing in the template actually changed.
+    if (trayMenu && trayShows === text) return;
     const menu = Menu.buildFromTemplate(template);
     if (liveMenu) {
       const live = liveMenu;
       menu.on('menu-will-show', () => {
         if (menu !== trayMenu) return;
+        const was = cachedOpenAtLogin;
+        if (openAtLogin(true) !== was) updateTray();
         // Opened again by LiveMenu on Windows: where the user opened it, not where the pointer is now.
         if (live.opened(trayShows) && process.platform === 'win32') menuAnchor = screen.getCursorScreenPoint();
       });
@@ -2095,6 +2123,8 @@ function run(): void {
     if (process.platform === 'win32') {
       tray.on('click', () => void (supervisor.state.kind === 'running' && !starting ? openWindow() : tray?.popUpContextMenu()));
     }
+    cachedOpenAtLogin = undefined;
+    openAtLogin(true);
     updateTray();
   }
 

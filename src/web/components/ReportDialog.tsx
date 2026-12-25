@@ -46,11 +46,10 @@ import { GhHelp } from './GhHelp';
 import { CopyIcon, MailIcon } from './icons';
 import { Loading } from './Loading';
 
-/** A screenshot added to the report: the image, and its preview. */
+/** A screenshot added to the report: only the File lives across dialog closes; preview object URLs are scoped to mount. */
 interface Shot {
   id: string;
   file: File;
-  url: string;
 }
 
 /**
@@ -69,7 +68,6 @@ const uploads = new ShotUploads({
 });
 
 function forget() {
-  keptShots.forEach((s) => URL.revokeObjectURL(s.url));
   kept = EMPTY_REPORT;
   keptShots = [];
   uploads.forget();
@@ -94,7 +92,17 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
   const r = t.report;
   const picker = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<ReportDraft>(() => (initialKind ? { ...kept, kind: initialKind } : kept));
-  const [shots, setShots] = useState(keptShots);
+  const [shots, setShots] = useState<Shot[]>(keptShots);
+  // Create object URLs only while the dialog is mounted and revoke all of them on removal or close.
+  const [shotUrls, setShotUrls] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const urls: Record<string, string> = {};
+    for (const s of shots) urls[s.id] = URL.createObjectURL(s.file);
+    setShotUrls(urls);
+    return () => {
+      for (const u of Object.values(urls)) URL.revokeObjectURL(u);
+    };
+  }, [shots]);
   // The upload, and what goes on (uploading, removing), as `uploads` has them.
   const [, uploadsChanged] = useReducer((n: number) => n + 1, 0);
   useEffect(() => uploads.subscribe(uploadsChanged), []);
@@ -162,7 +170,7 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
       }
       if (why === 'notImage') problem = r.shots.notImage(file.name);
       else if (why === 'tooLarge') problem = r.shots.tooLarge(file.name, formatBytes(REPORT_SCREENSHOT_LIMITS.maxBytes));
-      else added.push({ id: crypto.randomUUID(), file, url: URL.createObjectURL(file) });
+      else added.push({ id: crypto.randomUUID(), file });
     }
     setNotice(problem);
     setFailure('');
@@ -170,8 +178,6 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
   };
 
   const removeShot = (id: string) => {
-    const gone = shots.find((s) => s.id === id);
-    if (gone) URL.revokeObjectURL(gone.url);
     setShots((prev) => prev.filter((s) => s.id !== id));
     setNotice('');
     setFailure('');
@@ -353,7 +359,7 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
           <ul className="attach-tray" aria-label={r.shots.label}>
             {shots.map((s, i) => (
               <li key={s.id} className="attach-thumb" title={s.file.name}>
-                <img src={s.url} alt={r.shots.alt(i + 1)} />
+                {shotUrls[s.id] && <img src={shotUrls[s.id]} alt={r.shots.alt(i + 1)} />}
                 {editable && (
                   <button type="button" className="attach-remove" onClick={() => removeShot(s.id)} aria-label={r.shots.remove(i + 1)}>
                     ×

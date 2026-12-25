@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { StringDecoder } from 'node:string_decoder';
 import { DEFAULT_COST_PROXY_MAX_BODY_MB } from '../shared/types';
 import {
   BlockPatchStore,
@@ -348,29 +349,34 @@ function mergeUsageObj(acc: ParsedUsage, u: Record<string, unknown> | undefined)
   }
 }
 
+/** Parse one SSE `data:` line and fold any token usage fields into `usage` without buffering the whole stream. */
+export function parseSseUsageLine(line: string, usage: ParsedUsage): void {
+  if (!line.startsWith('data:')) return;
+  const data = line.slice(5).trim();
+  if (!data || data === '[DONE]') return;
+  // Fast pre-check: skip JSON.parse on streaming text delta frames that carry no usage metadata.
+  if (!data.includes('usage')) return;
+  try {
+    const ev = JSON.parse(data) as Record<string, unknown>;
+    if (ev.type === 'message_start' && ev.message && typeof ev.message === 'object') {
+      mergeUsageObj(usage, (ev.message as Record<string, unknown>).usage as Record<string, unknown> | undefined);
+    } else if (ev.type === 'message_delta' && ev.usage) {
+      mergeUsageObj(usage, ev.usage as Record<string, unknown>);
+    } else if (ev.type === 'response.completed' && ev.response && typeof ev.response === 'object') {
+      mergeUsageObj(usage, (ev.response as Record<string, unknown>).usage as Record<string, unknown> | undefined);
+    } else if (ev.usage) {
+      mergeUsageObj(usage, ev.usage as Record<string, unknown>);
+    }
+  } catch {
+    // ignore non-JSON SSE frames
+  }
+}
+
 /** Extract token usage from either a JSON body or an SSE stream buffer. */
 export function extractUsageFromResponse(contentType: string, rawBody: string): ParsedUsage {
   const usage = emptyUsage();
   if (/text\/event-stream/i.test(contentType)) {
-    for (const line of rawBody.split(/\r?\n/)) {
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (!data || data === '[DONE]') continue;
-      try {
-        const ev = JSON.parse(data) as Record<string, unknown>;
-        if (ev.type === 'message_start' && ev.message && typeof ev.message === 'object') {
-          mergeUsageObj(usage, (ev.message as Record<string, unknown>).usage as Record<string, unknown> | undefined);
-        } else if (ev.type === 'message_delta' && ev.usage) {
-          mergeUsageObj(usage, ev.usage as Record<string, unknown>);
-        } else if (ev.type === 'response.completed' && ev.response && typeof ev.response === 'object') {
-          mergeUsageObj(usage, (ev.response as Record<string, unknown>).usage as Record<string, unknown> | undefined);
-        } else if (ev.usage) {
-          mergeUsageObj(usage, ev.usage as Record<string, unknown>);
-        }
-      } catch {
-        // ignore non-JSON SSE frames
-      }
-    }
+    for (const line of rawBody.split(/\r?\n/)) parseSseUsageLine(line, usage);
     return usage;
   }
 
@@ -642,9 +648,14 @@ export class LlmCostProxy {
 
           const contentType = String(upstreamRes.headers['content-type'] ?? '');
           const resEncoding = String(upstreamRes.headers['content-encoding'] ?? '').toLowerCase();
+          const isSse = /text\/event-stream/i.test(contentType);
+          const sseUsage = emptyUsage();
+          const sseDecoder = isSse ? new StringDecoder('utf8') : undefined;
+          let sseCarry = '';
+          const SSE_LINE_CAP = 256 * 1024;
           const collected: Buffer[] = [];
           let collectedLen = 0;
-          const COLLECT_CAP = 4 * 1024 * 1024;
+          const COLLECT_CAP = 1024 * 1024;
 
           upstreamRes.on('data', (chunk: Buffer | string) => {
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -658,7 +669,21 @@ export class LlmCostProxy {
                 if (!upstreamRes.destroyed) upstreamRes.resume();
               });
             }
-            if (!resEncoding && collectedLen < COLLECT_CAP) {
+            if (resEncoding || dialect === 'passthrough') return;
+            if (isSse) {
+              // Incrementally scan SSE lines for usage without buffering up to 4 MiB of streamed text deltas.
+              const text = sseCarry + sseDecoder!.write(buf);
+              let start = 0;
+              for (;;) {
+                const nl = text.indexOf('\n', start);
+                if (nl < 0) break;
+                const end = nl > start && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+                parseSseUsageLine(text.slice(start, end), sseUsage);
+                start = nl + 1;
+              }
+              const rem = text.slice(start);
+              sseCarry = rem.length <= SSE_LINE_CAP ? rem : '';
+            } else if (collectedLen < COLLECT_CAP) {
               collected.push(buf);
               collectedLen += buf.length;
             }
@@ -672,7 +697,18 @@ export class LlmCostProxy {
           upstreamRes.on('end', () => {
             if (!res.writableEnded && !res.destroyed) res.end();
             if (dialect !== 'passthrough') {
-              const usage = resEncoding ? emptyUsage() : extractUsageFromResponse(contentType, Buffer.concat(collected).toString('utf8'));
+              let usage: ParsedUsage;
+              if (resEncoding) {
+                usage = emptyUsage();
+              } else if (isSse) {
+                const tail = sseCarry + (sseDecoder?.end() ?? '');
+                if (tail) {
+                  for (const line of tail.split(/\r?\n/)) parseSseUsageLine(line, sseUsage);
+                }
+                usage = sseUsage;
+              } else {
+                usage = extractUsageFromResponse(contentType, Buffer.concat(collected).toString('utf8'));
+              }
               activeRoute.totalCalls++;
               activeRoute.totalInputTokens += usage.inputTokens;
               activeRoute.totalCacheCreationTokens += usage.cacheCreationTokens;

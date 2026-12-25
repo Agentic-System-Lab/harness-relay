@@ -23,7 +23,6 @@ import { GlobalMeetingStrip } from './components/GlobalMeetingStrip';
 import { GlobalBriefStrip } from './components/GlobalBriefStrip';
 import { meetingManager } from './meetingManager';
 import { Home } from './components/Home';
-import { TaskBoard } from './components/TaskBoard';
 import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
 import { GitInstallDialog } from './components/GitInstallDialog';
@@ -91,6 +90,7 @@ import { markKitsSetupDone, pendingTour, readGuide, readKitsSetupDone, shouldOff
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
+const TaskBoard = lazyPart(() => import('./components/TaskBoard').then((m) => m.TaskBoard));
 const Onboarding = lazyPart(() => import('./components/Onboarding').then((m) => m.Onboarding));
 const ReportDialog = lazyPart(() => import('./components/ReportDialog').then((m) => m.ReportDialog));
 const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialog').then((m) => m.SandboxSetupDialog));
@@ -371,6 +371,8 @@ function RelayApp() {
   const shown = useRef(0);
   /** When the list shown was asked for (the alerts start again only from a list asked for after the page came back). */
   const listAskedAt = useRef(0);
+  const lastListJson = useRef('');
+  const lastGroupsJson = useRef('');
   const refreshConversations = useCallback(() => {
     const n = ++asked.current;
     const askedAt = Date.now();
@@ -387,9 +389,18 @@ function RelayApp() {
       }
       shown.current = n;
       listAskedAt.current = askedAt;
-      setConversations(list.value);
-      if (g.status === 'fulfilled') setGroups(g.value);
-      else console.error(g.reason);
+      const listJson = JSON.stringify(list.value);
+      if (listJson !== lastListJson.current) {
+        lastListJson.current = listJson;
+        setConversations(list.value);
+      }
+      if (g.status === 'fulfilled') {
+        const groupsJson = JSON.stringify(g.value);
+        if (groupsJson !== lastGroupsJson.current) {
+          lastGroupsJson.current = groupsJson;
+          setGroups(g.value);
+        }
+      } else console.error(g.reason);
       if (box.status === 'fulfilled') setInbox((was) => (sameSummary(was, box.value) ? was : box.value));
       else console.error(box.reason);
       setLoaded(true);
@@ -407,6 +418,7 @@ function RelayApp() {
       await api.pinConversation(id, pinned);
       // The write is confirmed. Ignore any list requested before it, then refresh for the server's timestamp.
       shown.current = asked.current + 1;
+      lastListJson.current = '';
       setConversations((list) => list.map((c) => (c.id === id ? { ...c, pinnedAt: at } : c)));
     } catch (e) {
       alert(t.sidebar.pinFailed((e as Error).message));
@@ -550,8 +562,12 @@ function RelayApp() {
     };
     const onHide = () => api.presence(false, alerts.id);
     const resync = setInterval(() => void syncPush(api, alertPrefsNow()), PUSH_RESYNC_MS);
-    // Browsers let a page play a sound only after the user did something on it.
-    const unlock = () => alertPrefsNow().sound && unlockSound();
+    // Browsers let a page play a sound only after the user did something on it; detach once unlocked.
+    const unlock = () => {
+      if (alertPrefsNow().sound && unlockSound()) {
+        for (const type of SOUND_UNLOCK_EVENTS) window.removeEventListener(type, unlock, true);
+      }
+    };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onHide);
     for (const type of SOUND_UNLOCK_EVENTS) window.addEventListener(type, unlock, true);
@@ -643,9 +659,20 @@ function RelayApp() {
   // Closed without Later (Escape, ×): not offered again while the page is open.
   const [closedFor, setClosedFor] = useState<string>();
   const offerable = shouldOffer(update, dismissed, isAppWindow(navigator.userAgent), closedFor);
+  // What the sandboxes lack here, asked as New chat opens, once in this browser (src/web/sandboxSetup.ts):
+  // Not now or Install answers it for good, Escape or × for this page only; Settings → Advanced → Sandboxes keeps it.
+  const [sandboxAsked, setSandboxAsked] = useState(readAsked);
+  const [sandboxClosed, setSandboxClosed] = useState(false);
+  const [envSeen, setEnvSeen] = useState(readNoticeSeen);
+  // Only watch global typing bursts while an auto-shown dialog could actually open (avoids re-rendering RelayApp on every composer burst).
+  const watchTyping = offerable || (route.page === 'new' && ((!sandboxAsked && !sandboxClosed) || !envSeen));
   // Typing into a text field holds the dialog back, so it takes no keys meant for it.
   const [typing, setTyping] = useState(false);
   useEffect(() => {
+    if (!watchTyping) {
+      setTyping(false);
+      return;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onKey = (e: KeyboardEvent) => {
       if (!typesText(e.target as HTMLElement | null)) return;
@@ -658,16 +685,12 @@ function RelayApp() {
       document.removeEventListener('keydown', onKey, true);
       clearTimeout(timer);
     };
-  }, []);
+  }, [watchTyping]);
   const [offer, setOffer] = useState(false);
   useEffect(() => {
     setOffer((showing) => offerShows(showing, { offerable, tourOpen, dialogsOpen: dialogs, typing, held }));
   }, [offerable, tourOpen, dialogs, typing, held]);
 
-  // What the sandboxes lack here, asked as New chat opens, once in this browser (src/web/sandboxSetup.ts):
-  // Not now or Install answers it for good, Escape or × for this page only; Settings → Advanced → Sandboxes keeps it.
-  const [sandboxAsked, setSandboxAsked] = useState(readAsked);
-  const [sandboxClosed, setSandboxClosed] = useState(false);
   const sandbox = useSandboxSetup(route.page === 'new' && !sandboxAsked && !sandboxClosed);
   const [sandboxOpen, setSandboxOpen] = useState(false);
   /** What the notice of the keys a CLI is not given lists while it is open (below), taken as it opens. */
@@ -690,7 +713,6 @@ function RelayApp() {
 
   // The keys of the server's environment some CLI is not given, said once in this browser as New chat
   // opens (src/web/agentEnv.ts), after the sandboxes' dialog and never beside it; Settings keeps them.
-  const [envSeen, setEnvSeen] = useState(readNoticeSeen);
   const [envView, setEnvView] = useState<SettingsView>();
   const installedCli = (p: Provider) => providers.some((s) => s.provider === p && s.installed);
   // Asked again each time New chat opens while the notice is still to be seen: Settings may have changed it.
@@ -968,15 +990,17 @@ function RelayApp() {
               />
             )}
             {route.page === 'task' && (
-              <TaskBoard
-                key={route.id}
-                id={route.id}
-                section={route.section}
-                adjustments={route.adjustments}
-                conversations={conversations}
-                seen={seen ?? {}}
-                onChanged={refreshConversations}
-              />
+              <Deferred inPage>
+                <TaskBoard
+                  key={route.id}
+                  id={route.id}
+                  section={route.section}
+                  adjustments={route.adjustments}
+                  conversations={conversations}
+                  seen={seen ?? {}}
+                  onChanged={refreshConversations}
+                />
+              </Deferred>
             )}
             {route.page === 'settings' && (
               <Deferred inPage>

@@ -269,7 +269,8 @@ interface StoredOutput {
 }
 
 interface PatchEntry {
-  text: string;
+  /** Compacted replacement text; omitted when `changed === false` so uncompacted/error outputs aren't duplicated in RAM. */
+  text?: string;
   changed: boolean;
   rawChars: number;
   compactedChars: number;
@@ -337,7 +338,7 @@ export class BlockPatchStore {
       const refsVisible = !visible || existing.referencedCallIds.every((id) => visible.has(id));
       if (refsVisible) {
         return {
-          text: existing.text,
+          text: existing.changed ? existing.text! : originalText,
           changed: existing.changed,
           cached: true,
           rawChars: existing.rawChars,
@@ -377,7 +378,6 @@ export class BlockPatchStore {
     });
     if (!canCompact) {
       const entry: PatchEntry = {
-        text: originalText,
         changed: false,
         rawChars,
         compactedChars: rawChars,
@@ -389,7 +389,7 @@ export class BlockPatchStore {
       this.storePatch(key, entry);
       this.compactedChars += rawChars;
       if (!o.isError && rawChars >= 80) this.indexOutput(toolCallId, originalText, o.label ?? '');
-      return { ...entry, cached: false, savedChars: 0 };
+      return { ...entry, text: originalText, cached: false, savedChars: 0 };
     }
 
     const { text, passes, pointerHits, pointerLinesSaved, referencedCallIds } = this.runPasses(originalText, visible);
@@ -408,7 +408,7 @@ export class BlockPatchStore {
     }
 
     const entry: PatchEntry = {
-      text,
+      ...(changed ? { text } : {}),
       changed,
       rawChars,
       compactedChars,
@@ -421,6 +421,7 @@ export class BlockPatchStore {
 
     return {
       ...entry,
+      text,
       cached: false,
       savedChars: rawChars - compactedChars,
     };

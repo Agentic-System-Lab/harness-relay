@@ -495,7 +495,8 @@ export class JobManager {
           }
         }
       }
-      job.output = (job.output + decoder.write(chunk)).slice(-TAIL_KEPT);
+      const combined = job.output + decoder.write(chunk);
+      job.output = combined.length > TAIL_KEPT ? Buffer.from(combined.slice(-TAIL_KEPT), 'utf8').toString('utf8') : combined;
       if (timer) return;
       const wait = JOB_LIMITS.cardEveryMs - (deps.now() - lastCard);
       if (wait <= 0) card();
@@ -517,7 +518,7 @@ export class JobManager {
           signal: job.abort.signal,
           timeoutMs,
           onStdout,
-          maxCapture: TAIL_KEPT,
+          maxCapture: 0,
         });
       } else {
         dirs = deps.makeRunDirs();

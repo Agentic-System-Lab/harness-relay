@@ -26,7 +26,8 @@ export function GlobalMeetingStrip({ currentChatId, existingChatIds, onReturn, o
 
   useEffect(() => {
     void meetingManager.refreshActive();
-    const unsub = meetingManager.subscribe(setSnap);
+    // Ignore high-frequency audio-level ticks: GlobalMeetingStrip only renders active meeting state.
+    const unsub = meetingManager.subscribe((next) => setSnap((prev) => (prev.active === next.active ? prev : next)));
     const poll = window.setInterval(() => {
       if (document.visibilityState === 'visible') void meetingManager.refreshActive();
     }, 10_000);

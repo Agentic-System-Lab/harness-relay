@@ -9,16 +9,22 @@ export function useBrowserSessions(enabled: boolean) {
   const [sessions, setSessions] = useState<AuthSessionView[] | null>(null);
   const [error, setError] = useState('');
   const version = useRef(0);
+  const lastJson = useRef<string | null>(null);
   const refresh = useCallback(async () => {
     const current = ++version.current;
     try {
       const list = await api.signedInBrowsers();
       if (current === version.current) {
-        setSessions(list);
-        setError('');
+        const json = JSON.stringify(list);
+        if (json !== lastJson.current) {
+          lastJson.current = json;
+          setSessions(list);
+        }
+        setError((prev) => (prev ? '' : prev));
       }
     } catch (e) {
       if (current === version.current) {
+        lastJson.current = null;
         setSessions(null);
         setError((e as Error).message);
       }

@@ -28,6 +28,11 @@ export class Hub {
     return () => void this.everywhere.delete(fn);
   }
 
+  /** Whether at least one SSE client is currently subscribed to `conversationId`. */
+  hasSubscribers(conversationId: string): boolean {
+    return (this.listeners.get(conversationId)?.size ?? 0) > 0;
+  }
+
   emit(conversationId: string, e: ServerEvent): void {
     for (const fn of this.listeners.get(conversationId) ?? []) {
       try {

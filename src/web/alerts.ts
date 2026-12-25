@@ -499,14 +499,17 @@ let audio: AudioContext | undefined;
  */
 export const SOUND_UNLOCK_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
 
-/** Starts the page's sound: browsers let a page play one only after the user did something on it. */
-export function unlockSound(): void {
+/** Starts the page's sound: browsers let a page play one only after the user did something on it. Returns true once unlocked. */
+export function unlockSound(): boolean {
   try {
     audio ??= new AudioContext();
+    if (audio.state === 'running') return true;
     // Suspended until the user does something on the page; Safari also has 'interrupted'.
-    if (audio.state !== 'running') void audio.resume().catch(() => undefined);
+    void audio.resume().catch(() => undefined);
+    return false;
   } catch {
     /* no Web Audio */
+    return false;
   }
 }
 
@@ -712,7 +715,7 @@ export class PageAlerts {
       return;
     }
     const added = items.filter((item) => !this.adjustments!.has(item.id));
-    for (const item of added) this.adjustments.add(item.id);
+    this.adjustments = new Set(items.map((item) => item.id));
     if (!added.length || this.rebase) return;
     if (!wanted('adjustments', this.env.prefs())) return;
     for (const item of added) {
@@ -758,7 +761,7 @@ export class PageAlerts {
       return;
     }
     const added = items.filter((item) => !this.briefs!.has(item.id));
-    for (const item of added) this.briefs.add(item.id);
+    this.briefs = new Set(items.map((item) => item.id));
     if (!added.length || this.rebase) return;
     for (const item of added) {
       if (!wanted(item.kind, this.env.prefs())) continue;

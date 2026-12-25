@@ -71,7 +71,7 @@ import { claudeProviderSwitch, codexHomeFor, codexHomeKeys, envSignIn, passEnvLi
 import { INHERITED_BACKEND_VARS, ModelBackendStore, backendEnv } from './backends';
 import { CustomAcpStore } from './customAcpStore';
 import { CONFIG, ENV_LIMITS, limitsOf, type ServerConfig } from './config';
-import { transaction, type Database } from './db';
+import { prepareCached, transaction, type Database } from './db';
 import { onWindowsDrive, wslDrives } from './executable';
 import { t } from './i18n';
 import { devRunVars } from './ports';
@@ -709,15 +709,19 @@ export class SettingsStore {
     return !this.keyring || this.keysLeftInDb.has(slot(p, account));
   }
 
+  private savedLimitsRaw: string | undefined;
+  private savedLimitsParsed: Partial<ServerLimits> | undefined;
+
   private appSetting(key: string): string | undefined {
-    const row = this.db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as { value: string } | undefined;
+    const row = prepareCached(this.db, 'SELECT value FROM app_settings WHERE key = ?').get(key) as { value: string } | undefined;
     return row?.value;
   }
 
   private saveAppSetting(key: string, value: string): void {
-    this.db
-      .prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-      .run(key, value);
+    prepareCached(this.db, 'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+      key,
+      value,
+    );
   }
 
   /** The pass-through lists (`app_settings` key `pass_env`, `{ [provider]: names }`), each checked again as it is read. */
@@ -1565,15 +1569,21 @@ export class SettingsStore {
 
   /** Saved runtime limit overrides from `app_settings` (`limits`), keeping only valid in-range integers. */
   private savedLimits(): Partial<ServerLimits> {
-    const raw = parseJson(this.appSetting('limits') ?? 'null');
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const rawStr = this.appSetting('limits');
+    if (this.savedLimitsParsed !== undefined && rawStr === this.savedLimitsRaw) return this.savedLimitsParsed;
+    const raw = parseJson(rawStr ?? 'null');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      this.savedLimitsRaw = rawStr;
+      return (this.savedLimitsParsed = {});
+    }
     const out: Partial<ServerLimits> = {};
     for (const key of SERVER_LIMIT_KEYS) {
       const v = (raw as Record<string, unknown>)[key];
       const spec = SERVER_LIMIT_SPECS[key];
       if (typeof v === 'number' && Number.isSafeInteger(v) && v >= spec.min && v <= spec.max) out[key] = v;
     }
-    return out;
+    this.savedLimitsRaw = rawStr;
+    return (this.savedLimitsParsed = out);
   }
 
   /**

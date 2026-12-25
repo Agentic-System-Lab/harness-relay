@@ -77,6 +77,10 @@ export interface GateOptions {
   clearTimer: (handle: unknown) => void;
   /** How many workers read at once. */
   workers: number;
+  /** When true, workers are spawned lazily on the first `check()` instead of at gate creation. */
+  lazy?: boolean;
+  /** When set (> 0), idle workers are terminated after this many milliseconds with no pending work. */
+  idleTerminateMs?: number;
 }
 
 export interface MarkdownGate {
@@ -112,9 +116,29 @@ interface Slot {
   timer?: unknown;
 }
 
+/**
+ * Compact 128-bit fingerprint of `text` + its length + `options` (4 independent 32-bit mixing lanes),
+ * avoiding retaining megabytes of verbatim raw Markdown text as Map keys in `trees` and `plain`.
+ */
+function hashText128(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  let h3 = 0x85ebca77;
+  let h4 = 0xc2b2ae3d;
+  const len = text.length;
+  for (let i = 0; i < len; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+    h3 = Math.imul((h3 + c) ^ (h3 >>> 13), 0xc2b2ae35);
+    h4 = Math.imul(h4 ^ ((c << 7) | (c >>> 9)), 0x27d4eb2f);
+  }
+  return `${len}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}:${(h3 >>> 0).toString(36)}:${(h4 >>> 0).toString(36)}`;
+}
+
 /** The key a text read with `options` is kept under. */
 const keyOf = (text: string, options: MarkdownOptions) =>
-  `${JSON.stringify([options.mentions, options.media, options.files, options.notebook, options.breaks])}\u0000${text}`;
+  `${JSON.stringify([options.mentions, options.media, options.files, options.notebook, options.breaks])}\u0000${hashText128(text)}`;
 
 export function createMarkdownGate(o: GateOptions): MarkdownGate {
   // The trees kept, least recently shown first, and the texts shown plain, oldest first, by `keyOf()`.
@@ -132,6 +156,24 @@ export function createMarkdownGate(o: GateOptions): MarkdownGate {
   const slots: Slot[] = [];
   let nextId = 1;
   let settledWaiters: (() => void)[] = [];
+  let idleTimer: unknown;
+
+  const clearIdle = () => {
+    if (idleTimer !== undefined) {
+      o.clearTimer(idleTimer);
+      idleTimer = undefined;
+    }
+  };
+
+  const scheduleIdle = () => {
+    clearIdle();
+    if (!o.idleTerminateMs || o.idleTerminateMs <= 0 || !slots.length || busy()) return;
+    idleTimer = o.setTimer(() => {
+      idleTimer = undefined;
+      if (busy()) return;
+      for (const slot of slots.splice(0)) slot.worker.terminate();
+    }, o.idleTerminateMs);
+  };
 
   const forgetTree = (key: string) => {
     const kept = trees.get(key);
@@ -165,6 +207,7 @@ export function createMarkdownGate(o: GateOptions): MarkdownGate {
   const busy = () => queue.length > 0 || slots.some((s) => s.job);
   const maybeSettled = () => {
     if (busy()) return;
+    scheduleIdle();
     const waiting = settledWaiters;
     settledWaiters = [];
     waiting.forEach((w) => w());
@@ -248,17 +291,21 @@ export function createMarkdownGate(o: GateOptions): MarkdownGate {
 
   const pump = () => {
     if (broken) return;
-    while (slots.length < o.workers) spawn();
+    if (busy()) clearIdle();
+    const activeCount = slots.reduce((n, s) => n + (s.job ? 1 : 0), 0);
+    const targetSlots = o.lazy ? Math.min(o.workers, activeCount + queue.length) : o.workers;
+    while (slots.length < targetSlots) spawn();
     for (const slot of slots) {
       if (!slot.ready || slot.job) continue;
       const job = queue.pop();
       if (!job) break;
       start(slot, job);
     }
+    if (!busy()) scheduleIdle();
   };
 
-  // Its workers start at once: the first long reply need not wait for one to load.
-  pump();
+  // Eager mode starts workers immediately (used in unit tests); lazy mode spawns on first long text.
+  if (!o.lazy) pump();
 
   const shown = (text: string, options: MarkdownOptions, key?: string): MarkdownShown | undefined => {
     // One that could not be drawn (`markPlain()`), however short, stays plain.
@@ -389,6 +436,8 @@ export function markdownGate(): MarkdownGate | null {
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
     workers: Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 1)),
+    lazy: true,
+    idleTerminateMs: 60_000,
   });
   setMarkdownReadable((text) => text.length <= DIRECT_CHARS);
   return (shared = gate);

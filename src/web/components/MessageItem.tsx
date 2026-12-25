@@ -1,6 +1,7 @@
 import {
   Fragment,
   memo,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -37,15 +38,9 @@ import {
 } from '../../shared/types';
 import { mostSerious, type ReplyMarks } from '../../shared/review';
 import { scrollInContainer } from '../scroll';
-import { isValidSideFollowUpQuote, sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
-import {
-  resolveSideFollowUpThread,
-  selectionOccurrenceInReply,
-  selectionPopoverPosition,
-  threadsForMessage,
-  type SideFollowUpHighlight,
-  type SideFollowUpTarget,
-} from '../sideFollowUp';
+import { sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
+import { resolveSideFollowUpThread, threadsForMessage, type SideFollowUpHighlight, type SideFollowUpTarget } from '../sideFollowUp';
+import { subscribeReplySelection, type ReplySelectionPrompt } from '../replySelection';
 import { splitAsk } from '../../shared/ask';
 import { withoutStepsTail } from '../../shared/steps';
 import { withoutGenerativeUiStreaming } from '../../shared/ui';
@@ -2685,73 +2680,36 @@ function AgentMessage({
     [onSideFollowUp, selectionThreads, msg.id],
   );
 
-  // Floating trigger when the user selects a passage of text inside this finished reply.
-  const [selectionPrompt, setSelectionPrompt] = useState<{
-    quote: string;
-    quoteOccurrence: number;
-    top: number;
-    left: number;
-  } | null>(null);
+  // Single shared delegated selection-listener hub across all mounted AgentMessages:
+  // replaces 6 global document/window listeners per message (600+ in long chats) with 6 total.
+  const [selectionPrompt, setSelectionPrompt] = useState<ReplySelectionPrompt | null>(null);
   const canSelectText = Boolean(onSideFollowUp && canSideFollowUp && copyable && !msg.passed && msg.status === 'done' && !live);
   useEffect(() => {
     if (!canSelectText) {
       setSelectionPrompt(null);
       return;
     }
-    const updateSelection = () => {
-      const el = body.current;
-      const sel = window.getSelection();
-      if (!el || !sel || sel.isCollapsed || sel.rangeCount === 0) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      const startEl =
-        range.startContainer.nodeType === Node.ELEMENT_NODE ? (range.startContainer as Element) : range.startContainer.parentElement;
-      const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE ? (range.endContainer as Element) : range.endContainer.parentElement;
-      const startMd = startEl?.closest('.markdown');
-      const endMd = endEl?.closest('.markdown');
-      if (!startMd || startMd !== endMd || !el.contains(startMd)) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const quote = sel.toString().trim();
-      if (!isValidSideFollowUpQuote(quote)) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const rect = range.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const pos = selectionPopoverPosition(
-        { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
-        { width: window.innerWidth, height: window.innerHeight },
-      );
-      const quoteOccurrence = selectionOccurrenceInReply(el, range, quote);
-      setSelectionPrompt({ quote, quoteOccurrence, top: pos.top, left: pos.left });
-    };
-    const clear = () => setSelectionPrompt(null);
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectionPrompt(null);
-      else updateSelection();
-    };
-    document.addEventListener('selectionchange', updateSelection);
-    document.addEventListener('mouseup', updateSelection);
-    document.addEventListener('touchend', updateSelection);
-    document.addEventListener('keyup', onKey);
-    window.addEventListener('scroll', clear, true);
-    window.addEventListener('resize', clear);
-    return () => {
-      document.removeEventListener('selectionchange', updateSelection);
-      document.removeEventListener('mouseup', updateSelection);
-      document.removeEventListener('touchend', updateSelection);
-      document.removeEventListener('keyup', onKey);
-      window.removeEventListener('scroll', clear, true);
-      window.removeEventListener('resize', clear);
-    };
+    return subscribeReplySelection({
+      getEl: () => body.current,
+      onSelection: setSelectionPrompt,
+    });
   }, [canSelectText]);
+
+  const handleFixUi = useCallback(
+    (kind: 'relay-ui' | 'relay-html') => {
+      onPrefill?.(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name));
+    },
+    [onPrefill, t.generativeUi, name],
+  );
+  const handleRetryUi = useCallback(() => {
+    void onRetry(msg.id);
+  }, [onRetry, msg.id]);
+  const handleExpandInlineArtifact = useCallback(
+    (kind: 'svg' | 'mermaid', code: string) => {
+      onExpandArtifact?.(inlineBlockArtifactKey(msg.id, kind, code));
+    },
+    [onExpandArtifact, msg.id],
+  );
 
   // Focus reading: the reply folds to its answer's opening (src/web/focus.ts). Everything stays in the page,
   // hidden by the stylesheet only under the chat's `focus-reading`, so a share and the review's marks have it all.
@@ -2904,20 +2862,11 @@ function AgentMessage({
                         mediaBase={api.mediaBase(convId, msg.id)}
                         downloadBase={api.downloadBase(convId, msg.id)}
                         onPreview={previewFile}
-                        onFixUi={
-                          onPrefill && !live
-                            ? (kind) =>
-                                onPrefill(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name))
-                            : undefined
-                        }
-                        onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
+                        onFixUi={onPrefill && !live ? handleFixUi : undefined}
+                        onRetryUi={!running && !live ? handleRetryUi : undefined}
                         sideFollowUpHighlights={sideFollowUpHighlights}
                         onOpenSideFollowUp={openSelectionThread}
-                        onExpandArtifact={
-                          onExpandArtifact && !live
-                            ? (kind, code) => onExpandArtifact(inlineBlockArtifactKey(msg.id, kind, code))
-                            : undefined
-                        }
+                        onExpandArtifact={onExpandArtifact && !live ? handleExpandInlineArtifact : undefined}
                       />
                     )}
                     {streamed.previews.map((preview, pIdx) => (

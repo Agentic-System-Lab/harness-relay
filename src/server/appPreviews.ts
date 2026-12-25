@@ -127,7 +127,7 @@ function appendObservedLog(current: string, chunk: string): string {
   const clean = stripAnsi(chunk);
   if (!clean) return current;
   const next = current + clean;
-  return next.length > OBSERVE_LOG_CAP ? next.slice(next.length - OBSERVE_LOG_CAP) : next;
+  return next.length > OBSERVE_LOG_CAP ? Buffer.from(next.slice(next.length - OBSERVE_LOG_CAP), 'utf8').toString('utf8') : next;
 }
 
 function pushConsoleError(list: string[], message: string): boolean {

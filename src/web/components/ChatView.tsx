@@ -195,7 +195,58 @@ function upsert(messages: ChatMessage[], m: ChatMessage): ChatMessage[] {
   return next;
 }
 
-function reducer(s: State, e: ServerEvent): State {
+type Action =
+  | ServerEvent
+  | {
+      type: 'delta-batch';
+      deltas: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>[];
+    };
+
+function applyDelta(s: State, e: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>): State {
+  if (!s.conv) return s;
+  if (e.type === 'delta') {
+    const msg = s.conv.messages.find((m) => m.id === e.messageId);
+    if (!msg) return s;
+    const parts = [...msg.parts];
+    const cur = parts[e.partIndex];
+    parts[e.partIndex] =
+      cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + e.text } : { type: 'text', text: e.text };
+    return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, { ...msg, parts }) } };
+  }
+  return {
+    ...s,
+    conv: { ...s.conv, sideFollowUps: appendSideFollowUpDelta(s.conv.sideFollowUps, e.threadId, e.messageId, e.text) },
+  };
+}
+
+function reducer(s: State, e: Action): State {
+  if (e.type === 'delta-batch') {
+    if (!s.conv || !e.deltas.length) return s;
+    // Coalesce consecutive deltas targeting the same message/part in one immutable update per animation frame.
+    let messages = s.conv.messages;
+    let messagesCloned = false;
+    let sideFollowUps = s.conv.sideFollowUps;
+    for (const d of e.deltas) {
+      if (d.type === 'delta') {
+        const idx = messages.findIndex((m) => m.id === d.messageId);
+        if (idx < 0) continue;
+        if (!messagesCloned) {
+          messages = [...messages];
+          messagesCloned = true;
+        }
+        const msg = messages[idx]!;
+        const parts = [...msg.parts];
+        const cur = parts[d.partIndex];
+        parts[d.partIndex] =
+          cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + d.text } : { type: 'text', text: d.text };
+        messages[idx] = { ...msg, parts };
+      } else {
+        sideFollowUps = appendSideFollowUpDelta(sideFollowUps, d.threadId, d.messageId, d.text);
+      }
+    }
+    if (!messagesCloned && sideFollowUps === s.conv.sideFollowUps) return s;
+    return { ...s, conv: { ...s.conv, messages, sideFollowUps } };
+  }
   if (e.type === 'snapshot')
     return {
       conv: e.conversation,
@@ -218,15 +269,8 @@ function reducer(s: State, e: ServerEvent): State {
   switch (e.type) {
     case 'message':
       return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, e.message) } };
-    case 'delta': {
-      const msg = s.conv.messages.find((m) => m.id === e.messageId);
-      if (!msg) return s;
-      const parts = [...msg.parts];
-      const cur = parts[e.partIndex];
-      parts[e.partIndex] =
-        cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + e.text } : { type: 'text', text: e.text };
-      return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, { ...msg, parts }) } };
-    }
+    case 'delta':
+      return applyDelta(s, e);
     case 'queue':
       return { ...s, conv: { ...s.conv, queue: e.queue } };
     case 'conversation':
@@ -618,15 +662,33 @@ export function ChatView({
   } | null>(null);
   const artifactDealt = useRef<{ convId: string; seen: DealtReplies } | null>(null);
 
+  // Only finished agent messages can contribute artifacts: stabilize the array reference across streaming
+  // token deltas so `collectArtifacts()`, `artifactVersionsByMsg`, and `React.memo(MessageItem)` stay warm.
+  const finishedAgentMsgsRef = useRef<ChatMessage[]>([]);
+  const finishedAgentMessages = useMemo(() => {
+    const msgs = state.conv?.messages ?? [];
+    const next: ChatMessage[] = [];
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i]!;
+      if (m.author.kind === 'agent' && m.status === 'done') next.push(m);
+    }
+    const prev = finishedAgentMsgsRef.current;
+    if (prev.length === next.length && prev.every((m, i) => m === next[i])) return prev;
+    finishedAgentMsgsRef.current = next;
+    return next;
+  }, [state.conv?.messages]);
+
   const artifacts = useMemo(
     () =>
-      collectArtifacts(state.conv?.messages ?? [], {
+      collectArtifacts(finishedAgentMessages, {
         html: t.generativeUi.canvasTitle,
         svg: t.generativeUi.svgTitle,
         mermaid: t.message.diagram,
       }),
-    [state.conv?.messages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
+    [finishedAgentMessages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
   );
+  const artifactsRef = useRef(artifacts);
+  artifactsRef.current = artifacts;
 
   /** User tagged a member from the open artifact panel: follow the next artifact of the same kind even if renamed. */
   const [pendingArtifactUpdate, setPendingArtifactUpdate] = useState<{ kind: 'html' | 'svg' | 'mermaid'; afterKey: string } | null>(null);
@@ -646,28 +708,26 @@ export function ChatView({
     [closeArtifact],
   );
 
-  const selectArtifact = useCallback(
-    (key: string | null) => {
-      setPendingArtifactUpdate(null);
-      if (!key) {
-        setActiveArtifact(null);
-        return;
-      }
-      const ver = artifacts.byKey.get(key);
-      const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
-      if (ver && grp) {
-        setActiveArtifact({
-          key: ver.key,
-          groupKey: grp.groupKey,
-          wasLatest: grp.latest.key === ver.key,
-          knownLatestKey: grp.latest.key,
-        });
-      } else {
-        setActiveArtifact({ key, groupKey: '', wasLatest: true, knownLatestKey: key });
-      }
-    },
-    [artifacts],
-  );
+  const selectArtifact = useCallback((key: string | null) => {
+    setPendingArtifactUpdate(null);
+    if (!key) {
+      setActiveArtifact(null);
+      return;
+    }
+    const cur = artifactsRef.current;
+    const ver = cur.byKey.get(key);
+    const grp = ver ? cur.byGroup.get(ver.groupKey) : undefined;
+    if (ver && grp) {
+      setActiveArtifact({
+        key: ver.key,
+        groupKey: grp.groupKey,
+        wasLatest: grp.latest.key === ver.key,
+        knownLatestKey: grp.latest.key,
+      });
+    } else {
+      setActiveArtifact({ key, groupKey: '', wasLatest: true, knownLatestKey: key });
+    }
+  }, []);
 
   const openArtifact = useCallback(
     (key: string) => {
@@ -1033,9 +1093,22 @@ export function ChatView({
   useEffect(() => {
     let es: EventSource;
     let timer: number | undefined;
+    let rafId: number | undefined;
+    let pendingDeltas: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>[] = [];
     let closed = false;
+    const flushDeltas = () => {
+      if (rafId !== undefined) {
+        window.cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      if (!pendingDeltas.length) return;
+      const batch = pendingDeltas;
+      pendingDeltas = [];
+      dispatch({ type: 'delta-batch', deltas: batch });
+    };
     const connect = () => {
       if (closed) return;
+      flushDeltas();
       es?.close();
       window.clearTimeout(timer);
       timer = undefined;
@@ -1045,6 +1118,18 @@ export function ChatView({
       source.onmessage = (ev) => {
         if (closed || source !== es) return;
         const e = JSON.parse(ev.data) as ServerEvent;
+        if (e.type === 'delta' || e.type === 'side_follow_up_delta') {
+          pendingDeltas.push(e);
+          if (rafId === undefined) {
+            rafId = window.requestAnimationFrame(() => {
+              rafId = undefined;
+              if (!closed && source === es) flushDeltas();
+            });
+          }
+          return;
+        }
+        // Flush any queued deltas before non-delta events so exact event ordering is always preserved.
+        flushDeltas();
         if (e.type === 'snapshot') setConnected(true);
         if (e.type === 'meeting') {
           setMeeting(e.meeting);
@@ -1123,6 +1208,11 @@ export function ChatView({
       window.removeEventListener('pageshow', restored);
       window.removeEventListener('relay:refresh-chat', connect);
       closed = true;
+      if (rafId !== undefined) {
+        window.cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      pendingDeltas = [];
       window.clearTimeout(timer);
       es.close();
     };
