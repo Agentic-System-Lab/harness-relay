@@ -865,7 +865,7 @@ export function taskNow(
   const digest = createHash('sha256').update(context).digest('hex').slice(0, 16);
   const key = `${TASK_SEEN}${group.id}:${digest}`;
   const goalDigest = createHash('sha256')
-    .update(JSON.stringify({ name: group.name, goal: group.task.goal, folders, review: group.task.review }))
+    .update(JSON.stringify({ name: group.name, goal: group.task.goal, folders, review: group.task.review, ledgerBlock }))
     .digest('hex')
     .slice(0, 16);
   const nextView: TaskBoardView = {

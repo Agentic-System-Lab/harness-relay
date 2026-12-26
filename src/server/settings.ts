@@ -1806,6 +1806,15 @@ export class SettingsStore {
     if (nextSaved.maxAutoTeamAgents !== undefined && nextEffective.maxAutoTeamAgents > nextEffective.maxTeamAgents) {
       return { error: t().limitAutoTeamExceedsTeam(nextEffective.maxAutoTeamAgents, nextEffective.maxTeamAgents) };
     }
+    if (
+      nextEffective.expectReplyReminderHours > 0 &&
+      nextEffective.expectReplyTimeoutHours > 0 &&
+      nextEffective.expectReplyTimeoutHours <= nextEffective.expectReplyReminderHours
+    ) {
+      return {
+        error: t().limitReplyTimeoutNotAfterReminder(nextEffective.expectReplyTimeoutHours, nextEffective.expectReplyReminderHours),
+      };
+    }
     if (Object.keys(nextSaved).length === 0) this.db.prepare("DELETE FROM app_settings WHERE key = 'limits'").run();
     else this.saveAppSetting('limits', JSON.stringify(nextSaved));
     return this.limitsView(envConfig, envSet);

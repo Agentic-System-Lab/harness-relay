@@ -2180,7 +2180,11 @@ export const zhTW = {
       `${when} · ${dryRun ? '預覽' : '執行'} · 掃描 ${scanned} · 精確去重 ${rule} · 近重複 ${near} · 套用 ${applied}`,
     routingTitle: '依任務種類分派模型（選用）',
     routingSummary: '為整理記憶、審閱、代審等背景工作指定不同成員或模型',
-    routingHint: '留空代表沿用上方預設首席成員；不設任何寫死預設，僅可選擇已啟用的成員。',
+    routingHint: '留空代表沿用上方預設首席成員；不設任何寫死預設，僅可選擇已就緒的成員。',
+    routingDocsLink: '查看每個任務種類的說明 ↗',
+    advancedTitle: '進階檢索、保留與整理選項',
+    advancedBadge: (days: number, index: 'fts5' | 'scan' | undefined, vectorOn: boolean) =>
+      `${days === 0 ? '永久保留擱置記憶' : `保留 ${days} 天`}${index ? ` · ${index === 'fts5' ? 'FTS5' : '掃描'}` : ''}${vectorOn ? ' · 向量已開啟' : ''}`,
     routingInherit: '沿用預設首席成員',
     routingKindLabels: {
       tidy: '整理長期記憶',

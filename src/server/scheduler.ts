@@ -5,7 +5,7 @@ import { HttpError } from './errors';
 import { t, withLang } from './i18n';
 import type { Orchestrator, ScheduledSend } from './orchestrator';
 import type { Store } from './store';
-import { nextCheckAt, type TriggerChecker, type WatchCheck } from './watch';
+import { NativeFileWatcher, nextCheckAt, type TriggerChecker, type WatchCheck } from './watch';
 
 /** The entries of `map` whose path is also in `within` (none there: nothing). */
 function only(map: Record<string, string>, within: Record<string, string> | undefined): Record<string, string> | undefined {
@@ -119,6 +119,9 @@ export class Scheduler {
   /** The one more check asked for after the one under way (`check(…, again)`). */
   private followUps = new Map<string, FollowUp>();
   private watching?: Promise<void>;
+  /** Native OS file watcher for active `file` automations (P2 B9; degrades safely to polling). */
+  private fileWatcher?: NativeFileWatcher;
+  private watchedDirs = new Map<string, Set<string>>();
   /**
    * Whether the mail server tells Harness Relay when mail arrives for this automation (IMAP IDLE,
    * `idle.ts`): its checks then come more slowly, since one comes at once when mail arrives.
@@ -140,6 +143,10 @@ export class Scheduler {
   start(): void {
     if (this.timer) return;
     this.stopped = false;
+    if (this.checkTrigger) {
+      this.fileWatcher = new NativeFileWatcher((dir) => this.onWatchedDirDirty(dir));
+      this.syncFileWatchers();
+    }
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     this.timer.unref();
     void this.tick();
@@ -149,6 +156,47 @@ export class Scheduler {
     this.stopped = true;
     clearInterval(this.timer);
     this.timer = undefined;
+    this.fileWatcher?.close();
+    this.fileWatcher = undefined;
+    this.watchedDirs.clear();
+  }
+
+  /** Synchronize native OS directory watches with currently enabled `file` triggers. */
+  syncFileWatchers(): void {
+    if (!this.fileWatcher || this.stopped) return;
+    const next = new Map<string, Set<string>>();
+    for (const summary of this.store.list(() => false)) {
+      if (!summary.schedule) continue;
+      const conv = this.store.get(summary.id);
+      const s = conv?.schedule;
+      if (!conv || !s?.enabled || s.repeat.kind !== 'event') continue;
+      if (!s.repeat.triggers.some((t) => t.source === 'file')) continue;
+      const cwd = conv.settings.cwd;
+      if (!cwd) continue;
+      let ids = next.get(cwd);
+      if (!ids) next.set(cwd, (ids = new Set()));
+      ids.add(conv.id);
+    }
+    for (const dir of [...this.watchedDirs.keys()]) {
+      if (!next.has(dir)) this.fileWatcher.unwatchDir(dir);
+    }
+    for (const dir of next.keys()) {
+      this.fileWatcher.watchDir(dir);
+    }
+    this.watchedDirs = next;
+  }
+
+  private onWatchedDirDirty(dir: string): void {
+    if (this.stopped) return;
+    const ids = this.watchedDirs.get(dir);
+    if (!ids) return;
+    for (const convId of ids) {
+      const conv = this.store.get(convId);
+      const s = conv?.schedule;
+      if (!conv || !s?.enabled || s.repeat.kind !== 'event') continue;
+      const fileKeys = s.repeat.triggers.filter((t) => t.source === 'file').map(triggerKey);
+      if (fileKeys.length) void this.check(convId, false, true, fileKeys);
+    }
   }
 
   /** Send the schedules that are due, the most overdue first, then the timers that came due; one look at a time. */
@@ -228,6 +276,7 @@ export class Scheduler {
    * checks, never a time coming due.
    */
   watchTick(): Promise<void> {
+    this.syncFileWatchers();
     this.watching ??= (async () => {
       for (const id of this.store.watchDue(this.now())) {
         if (this.stopped) return;

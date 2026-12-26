@@ -664,6 +664,8 @@ const zhTW = {
   memoryNothingToTidy: '還沒有記憶可以整理。',
   memoryNoProposal: '這則記憶沒有待確認的變更提案。',
   memoryPinnedFull: (max: number) => `釘選記憶已達上限 ${max} 則，請先解除一些釘選再接受。`,
+  memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
+    `預覽掃描 ${scanned} 則使用中記憶：${rule} 則完全重複、${near} 則近重複候選。`,
 
   // Suggestions to explore (Settings → Members → Lead member)
   suggestions: {
@@ -1219,6 +1221,8 @@ const zhTW = {
     `每個對話同時執行的背景工作數（${perChat}）不能大於整台伺服器的上限（${running}）：請調高伺服器上限或調低對話上限。`,
   limitAutoTeamExceedsTeam: (autoMax: number, teamMax: number) =>
     `首席成員自動組隊的人數上限（${autoMax}）不能大於團隊成員總數上限（${teamMax}）：請調高團隊人數上限或調低自動組隊上限。`,
+  limitReplyTimeoutNotAfterReminder: (timeout: number, reminder: number) =>
+    `等待回覆逾時交還（${timeout} 小時）必須大於等待回覆提醒（${reminder} 小時）。`,
   decisionApprovedReason: '決策模型判定此操作安全且符合你的需求。',
   checksCommandNoFolder: (cwd: string) => (cwd ? `找不到要執行指令的資料夾「${cwd}」，或它不在對話的資料夾裡。` : '找不到對話的資料夾。'),
   checksCommandsAtEnd: '團隊做完這一輪後才會執行指令檢查。',
@@ -2805,6 +2809,8 @@ const en: ServerMessages = {
   memoryNothingToTidy: 'There are no notes to tidy yet.',
   memoryNoProposal: 'This memory note has no pending proposal.',
   memoryPinnedFull: (max: number) => `Pinned notes are at their limit (${max}): unpin one before accepting.`,
+  memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
+    `Preview scanned ${scanned} active notes: ${rule} exact duplicate(s), ${near} near-duplicate candidate(s).`,
 
   suggestions: {
     notFound: 'Suggestion not found',
@@ -3389,6 +3395,8 @@ const en: ServerMessages = {
     `Background jobs per chat (${perChat}) cannot exceed the server-wide limit (${running}): raise the server limit or lower the per-chat limit.`,
   limitAutoTeamExceedsTeam: (autoMax, teamMax) =>
     `Auto-team member limit (${autoMax}) cannot exceed the team member limit (${teamMax}): raise the team limit or lower the auto-team limit.`,
+  limitReplyTimeoutNotAfterReminder: (timeout, reminder) =>
+    `Reply timeout (${timeout}h) must be greater than reply reminder (${reminder}h).`,
   decisionApprovedReason: 'Approved by the decision model as safe and aligned with your request.',
   checksCommandNoFolder: (cwd) =>
     cwd ? `The folder "${cwd}" to run it in is not there, or not in the chat's folders.` : "The chat's folder is not there.",

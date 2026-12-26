@@ -2089,6 +2089,10 @@ export class Orchestrator {
   private clearWakeTimers(): void {
     for (const handle of this.wakeTimers.values()) clearTimeout(handle);
     this.wakeTimers.clear();
+    if (this.detachedJobPoll) {
+      clearInterval(this.detachedJobPoll);
+      this.detachedJobPoll = undefined;
+    }
   }
 
   private starting = new Map<string, Promise<void>>();
@@ -2432,6 +2436,8 @@ export class Orchestrator {
       effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     });
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
+    this.jobs.onPersist = (rec) => this.store.saveBackgroundJob(rec);
+    this.jobs.onStatusChange = (id, status, exitCode, endedAt) => this.store.updateBackgroundJobStatus(id, status, exitCode, endedAt);
     store.recoverTaskPlans();
     for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
     this.syncDiscoveryLeads();
@@ -5306,9 +5312,6 @@ export class Orchestrator {
     conv.schedule = rest;
     this.store.saveSchedule(conv);
     this.emitConversation(conv);
-    // P2 B12: waiting on a human answer yields the global execution seat immediately.
-    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -8699,9 +8702,6 @@ export class Orchestrator {
     conv.updatedAt = Date.now();
     this.store.saveMeta(conv);
     this.emitConversation(conv);
-    // P2 B12: waiting on a human answer yields the global execution seat immediately.
-    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -8730,9 +8730,6 @@ export class Orchestrator {
     conv.title = title;
     if (isDefaultMeetingTitle(meeting.title)) this.meetings?.update(conv.id, { title });
     this.emitConversation(conv);
-    // P2 B12: waiting on a human answer yields the global execution seat immediately.
-    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /** Start a run that posts `text` (if any) as the user's message; see `StartOptions`. */
@@ -10158,9 +10155,6 @@ export class Orchestrator {
       }));
     }
     this.emitConversation(conv);
-    // P2 B12: waiting on a human answer yields the global execution seat immediately.
-    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -10172,9 +10166,6 @@ export class Orchestrator {
   private async prepareTeamWorktrees(conv: Conversation, roots: string[]): Promise<void> {
     await this.ownWorktrees(conv, TEAM_WORKTREE, roots, new Map(), (hash, root) => this.teamPlace(conv, hash, root));
     this.emitConversation(conv);
-    // P2 B12: waiting on a human answer yields the global execution seat immediately.
-    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /** Where the team's own worktree of a repository goes (by its root's short hash), named as the repository is, and its branch. */
@@ -10256,9 +10247,6 @@ export class Orchestrator {
     }
     delete conv.worktrees[TEAM_WORKTREE];
     this.emitConversation(conv);
-    // P2 B12: waiting on a human answer yields the global execution seat immediately.
-    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -13763,9 +13751,6 @@ export class Orchestrator {
       }
     }
     this.emitConversation(conv);
-    // P2 B12: waiting on a human answer yields the global execution seat immediately.
-    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   private async checkConfirmedTeam(conv: Conversation, run: Run, msg: ChatMessage): Promise<void> {
@@ -14886,12 +14871,49 @@ export class Orchestrator {
     this.reconcileReplyTimers();
     this.reconcileReplyTimeouts();
     // Reconcile detached background jobs that completed across server restart (P2 B13).
-    reconcileDetachedJobs(this.store.runningBackgroundJobs(true), (rec, outcome) => {
-      this.store.updateBackgroundJobStatus(rec.id, outcome.status, outcome.exitCode, outcome.endedAt);
-      this.hub.emitGlobal({ type: 'attention_changed', conversationId: rec.conversationId, at: outcome.endedAt });
-    });
+    this.reconcileDetachedBackgroundJobs();
     // And a chat sent project messages by name that Harness Relay stopping kept from waking takes them up.
     this.wakePending();
+  }
+
+  private detachedJobPoll?: NodeJS.Timeout;
+
+  private reconcileDetachedBackgroundJobs(): void {
+    const running = this.store.runningBackgroundJobs(true);
+    if (!running.length) {
+      if (this.detachedJobPoll) {
+        clearInterval(this.detachedJobPoll);
+        this.detachedJobPoll = undefined;
+      }
+      return;
+    }
+    const { stillRunning } = reconcileDetachedJobs(running, (rec, outcome) => {
+      this.store.updateBackgroundJobStatus(rec.id, outcome.status, outcome.exitCode, outcome.endedAt);
+      const conv = this.store.get(rec.conversationId);
+      if (conv) {
+        const part = conv.messages
+          .flatMap((m) => m.parts)
+          .find((p): p is Extract<MessagePart, { type: 'job' }> => p.type === 'job' && p.id === rec.id);
+        if (part && part.status === 'running') {
+          part.status = outcome.status;
+          part.endedAt = outcome.endedAt;
+          if (outcome.exitCode !== undefined) part.exitCode = outcome.exitCode;
+          this.store.flush(conv.id);
+          this.emitConversation(conv);
+        }
+      }
+      this.hub.emitGlobal({ type: 'attention_changed', conversationId: rec.conversationId, at: outcome.endedAt });
+    });
+    if (stillRunning.length && !this.detachedJobPoll && !this.closing) {
+      this.detachedJobPoll = setInterval(() => {
+        if (this.closing) return;
+        this.reconcileDetachedBackgroundJobs();
+      }, 10_000);
+      this.detachedJobPoll.unref();
+    } else if (!stillRunning.length && this.detachedJobPoll) {
+      clearInterval(this.detachedJobPoll);
+      this.detachedJobPoll = undefined;
+    }
   }
 
   /**
@@ -16619,7 +16641,7 @@ export class Orchestrator {
           (m) => m.id !== msg.id && isForwardable(m) && (!m.checks || m.id === latest) && (!seen.has(m.id) || m.id === run.fixChecks),
         );
         // Long-term memory's notes that match what was said, once per session (kept in `seen` with the messages).
-        const recalled = this.memory.recall(conv, delta, seen);
+        const recalled = await this.memory.recallAsync(conv, delta, seen);
         // What Harness Relay noted about its last reply (cards left out of it), told once.
         const noted = notesForAgent(conv, agent.id, msg.id, seen);
         // How what it put in the outbox ended (sent, failed, discarded), and the runs the user tried from the
@@ -18051,9 +18073,6 @@ export class Orchestrator {
       this.emitStatus(conv.id);
     }
     this.emitConversation(conv);
-    // P2 B12: waiting on a human answer yields the global execution seat immediately.
-    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**

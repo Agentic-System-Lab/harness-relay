@@ -538,6 +538,15 @@ export const api = {
     const key = readKey();
     return `/api/conversations/${id}/events${key ? `?key=${encodeURIComponent(key)}` : ''}`;
   },
+  /** Global board/attention live updates (EventSource carries the session key in the query). */
+  globalEventsUrl: (groupId?: string) => {
+    const params = new URLSearchParams();
+    if (groupId) params.set('groupId', groupId);
+    const key = readKey();
+    if (key) params.set('key', key);
+    const qs = params.toString();
+    return `/api/events${qs ? `?${qs}` : ''}`;
+  },
 
   // conversations
   /**

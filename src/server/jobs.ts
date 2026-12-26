@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -9,7 +10,9 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
+  writeFileSync,
   writeSync,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -300,6 +303,10 @@ export interface Job extends JobOwner {
   done: Promise<void>;
   /** The end of its output, as it runs (`TAIL_KEPT`). */
   output: string;
+  /** Durable status file path (`<folder>/status.json`) for restart reconciliation (P2 B13). */
+  statusFile?: string;
+  /** Whether this job is marked detached/durable for cross-restart reconciliation. */
+  detached?: boolean;
 }
 
 /** What the manager needs (swapped in tests). */
@@ -345,6 +352,10 @@ export class JobManager {
   onUpdate?: (job: Job) => void;
   /** A job ended, its card final: wake the team. */
   onEnd?: (job: Job) => void;
+  /** Persist a newly started job into `background_jobs` (P2 B13). */
+  onPersist?: (rec: DetachedJobRecord) => void;
+  /** Update a job's persisted status in `background_jobs` on completion (P2 B13). */
+  onStatusChange?: (id: string, status: JobStatus, exitCode: number | undefined, endedAt: number) => void;
 
   constructor(private readonly deps: JobDeps = defaultJobDeps()) {}
 
@@ -415,8 +426,37 @@ export class JobManager {
       wake: req.wake,
       lang: currentLang(),
     };
-    const job: Job = { ...owner, lang: part.lang!, part, abort: new AbortController(), done: Promise.resolve(), output: '' };
+    const statusFile = join(folder, 'status.json');
+    const detached = Boolean(req.detached);
+    const job: Job = {
+      ...owner,
+      lang: part.lang!,
+      part,
+      abort: new AbortController(),
+      done: Promise.resolve(),
+      output: '',
+      statusFile,
+      ...(detached ? { detached: true } : {}),
+    };
     this.jobs.set(id, job);
+    try {
+      this.onPersist?.({
+        id,
+        conversationId: owner.convId,
+        messageId: owner.messageId,
+        agentId: owner.agentId,
+        name: part.name,
+        statusFile,
+        outputFile: part.logFile,
+        cwd: part.cwd,
+        wake: part.wake,
+        detached,
+        startedAt: part.startedAt,
+        status: 'running',
+      });
+    } catch {
+      /* best effort */
+    }
     job.done = this.run(job, place).finally(() => this.jobs.delete(id));
     return job;
   }
@@ -611,6 +651,24 @@ export class JobManager {
     part.tail = keptOutput(stripAnsi(job.output), JOB_LIMITS.tailChars) || undefined;
     const metrics = await readJobMetrics(part.outDir);
     if (metrics) part.metrics = metrics;
+    if (job.statusFile) {
+      try {
+        const tmpStatus = `${job.statusFile}.tmp`;
+        writeFileSync(
+          tmpStatus,
+          JSON.stringify({ exitCode: part.exitCode ?? (part.status === 'succeeded' ? 0 : 1), endedAt: part.endedAt }),
+          { mode: 0o600 },
+        );
+        renameSync(tmpStatus, job.statusFile);
+      } catch {
+        /* best effort */
+      }
+    }
+    try {
+      this.onStatusChange?.(part.id, part.status, part.exitCode, part.endedAt);
+    } catch {
+      /* best effort */
+    }
     this.tell('update', job);
     this.tell('end', job);
   }
@@ -800,6 +858,10 @@ export function jobTools(maxHours: number | (() => number) = () => CONFIG.jobMax
               description: `Stop it after this many minutes (default ${Math.min(JOB_LIMITS.timeoutMin, maxMin)}, at most ${maxMin}).`,
             },
             wake: { type: 'boolean', description: 'Wake you with its result when it ends (default true).' },
+            detached: {
+              type: 'boolean',
+              description: 'Record as a durable detached job with status.json for cross-restart reconciliation (default false).',
+            },
           },
           required: ['command'],
           additionalProperties: false,
@@ -912,10 +974,9 @@ export function jobTools(maxHours: number | (() => number) = () => CONFIG.jobMax
 export function readDetachedJobStatus(statusFile: string): { exitCode: number; endedAt: number } | undefined {
   let fd: number | undefined;
   try {
-    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
-    fd = openSync(statusFile, flags);
-    const st = lstatSync(statusFile);
-    if (!st.isFile() || st.isSymbolicLink() || st.nlink > 1 || st.size > 4096) return undefined;
+    fd = openSync(statusFile, READ_FLAGS);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.nlink > 1 || st.size > 4096) return undefined;
     const raw = readFileSync(fd, 'utf8');
     const parsed = JSON.parse(raw) as { exitCode?: unknown; endedAt?: unknown };
     if (typeof parsed.exitCode !== 'number' || !Number.isInteger(parsed.exitCode)) return undefined;

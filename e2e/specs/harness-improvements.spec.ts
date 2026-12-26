@@ -77,41 +77,52 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
       await page.setViewportSize({ width: 1280, height: 900 });
     };
 
-    // A. Settings -> Members -> Lead member -> Long-term memory & Per-task model routing
+    // A. Settings -> Members -> Lead member -> Long-term memory (simplified default view + expanded advanced options) & Per-task model routing
     await page.goto(`${relay.base}/#/settings/lead`);
     const memRow = await openLeadPart(page, 'Long-term memory');
-    await expect(memRow).toContainText('Index: FTS5');
-    await expect(memRow.getByLabel('Archived note retention (days)')).toHaveValue('30');
-    await expect(memRow.getByLabel(/Use legacy keyword-only ranking/i)).not.toBeChecked();
-    await expect(memRow.getByLabel(/Enable local vector hybrid recall/i)).not.toBeChecked();
-
-    // Test dry-run preview button
-    await memRow.getByRole('button', { name: /Preview tidy/i }).click();
-    await expect(memRow).toContainText('Tidy preview (zero DB writes)');
+    const memAdv = memRow.locator('details.memory-advanced');
+    await expect(memAdv).toBeVisible();
+    await expect(memAdv).toContainText('30d retention');
+    await expect(memAdv).toContainText('FTS5');
+    // Default simplified view: notes & tidy right above the fold while advanced tuning stays neatly folded
+    await expect(memRow).toContainText('Always run npm test before opening a PR.');
     await captureViewports('settings-memory', async () => {
       await memRow.scrollIntoViewIfNeeded();
     });
-
-    // Dark mode screenshot on desktop
+    // Dark mode screenshot on desktop (clean default view)
     await page.emulateMedia({ colorScheme: 'dark' });
     await memRow.scrollIntoViewIfNeeded();
     await page.waitForTimeout(120);
     await shot(page, 'settings-memory-desktop-1280-dark');
     await page.emulateMedia({ colorScheme: 'light' });
 
+    // Expand advanced retrieval & tidy options and verify all env-backed controls + dry-run preview
+    await memAdv.locator(':scope > summary').click();
+    await expect(memAdv).toContainText('Index: FTS5');
+    await expect(memAdv.getByLabel('Archived note retention (days)')).toHaveValue('30');
+    await expect(memAdv.getByLabel(/Use legacy keyword-only ranking/i)).not.toBeChecked();
+    await expect(memAdv.getByLabel(/Enable local vector hybrid recall/i)).not.toBeChecked();
+    await memAdv.getByRole('button', { name: /Preview tidy/i }).click();
+    await expect(memAdv).toContainText('Tidy preview (zero DB writes)');
+    await shot(page, 'settings-memory-advanced-desktop-1280');
+
     // Edit retention days & save via Lead card Save
-    await memRow.getByLabel('Archived note retention (days)').fill('45');
+    await memAdv.getByLabel('Archived note retention (days)').fill('45');
     await saveLead(page);
     const updatedMem = await relay.api<{ settings: { archiveRetentionDays: number } }>('/api/memory');
     expect(updatedMem.settings.archiveRetentionDays).toBe(45);
 
-    // Open Per-task model routing row
+    // Open Per-task model routing row & verify site docs link
     const routingRow = page.locator('#settings-lead-routing');
     await expect(routingRow).toBeVisible();
     if (!(await routingRow.evaluate((el) => (el as HTMLDetailsElement).open))) {
       await routingRow.locator(':scope > summary').click();
     }
     await expect(routingRow).toContainText('Memory tidying');
+    await expect(routingRow.getByRole('link', { name: /What each task kind does/i })).toHaveAttribute(
+      'href',
+      /\/docs\/agents\/#lead-model-routing$/,
+    );
     await captureViewports('settings-lead-routing', async () => {
       await routingRow.scrollIntoViewIfNeeded();
     });
@@ -161,6 +172,140 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
       await inboxBtn.click();
       await expect(page.locator('.inbox-dialog')).toBeVisible();
       await captureViewports('inbox-attention');
+    }
+  });
+});
+
+test.describe('harness-improvements-v2 UI (zh-TW 繁體中文)', () => {
+  test.use({ lang: 'zh-TW' });
+
+  test('繁體中文介面在所有尺寸下皆無水平溢位且所有新設定與看板元件運作正常', async ({ page, relay }) => {
+    await relay.api('/api/memory/settings', {
+      method: 'PUT',
+      body: { enabled: true, archiveRetentionDays: 30, legacyRanking: false },
+    });
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: '開 PR 前務必執行 npm test 與 Bend 形式驗證。', kind: 'preference' },
+    });
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: '預發環境目前部署在 release-v2 分支。', kind: 'temporary', expiresAt: Date.now() + 7 * 86_400_000 },
+    });
+
+    const group = await relay.api<{ id: string }>('/api/groups', {
+      method: 'POST',
+      body: { name: '系統改進示範專案' },
+    });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: '交付長期記憶治理、零模型協調與需要你注意摘要。' },
+    });
+    await relay.api(`/api/groups/${group.id}/task/ledger`, {
+      method: 'POST',
+      body: { category: 'constraint', text: '維持本機優先 127.0.0.1 綁定與 Bend 形式證明全綠。' },
+    });
+    await relay.api(`/api/groups/${group.id}/task/ledger`, {
+      method: 'POST',
+      body: { category: 'open_question', text: '本機向量召回是否建議預設使用 nomic-embed-text？' },
+    });
+    await relay.api(`/api/groups/${group.id}/task/ledger`, {
+      method: 'POST',
+      body: { category: 'decision', text: '使用 FTS5 索引並在 node:sqlite 不支援時自動回退掃描。' },
+    });
+
+    const captureViewports = async (prefix: string, afterResize?: () => Promise<void>) => {
+      for (const vp of VIEWPORTS) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        if (afterResize) await afterResize();
+        await page.waitForTimeout(150);
+        await assertNoHorizontalOverflow(page);
+        await shot(page, `${prefix}-${vp.label}`);
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+    };
+
+    // A. 設定 -> 成員 -> 首席成員 -> 長期記憶（精簡主畫面 + 展開進階選項）& 依任務種類分派模型
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const memRow = page.locator('#settings-lead-memory');
+    await expect(memRow).toBeVisible();
+    if (!(await memRow.evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await memRow.locator(':scope > summary').click();
+    }
+    const memAdv = memRow.locator('details.memory-advanced');
+    await expect(memAdv).toBeVisible();
+    await expect(memAdv).toContainText('保留 30 天');
+    await expect(memAdv).toContainText('FTS5');
+    await expect(memRow).toContainText('開 PR 前務必執行 npm test 與 Bend 形式驗證。');
+    await captureViewports('zh-TW-settings-memory', async () => {
+      await memRow.scrollIntoViewIfNeeded();
+    });
+
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await memRow.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(120);
+    await shot(page, 'zh-TW-settings-memory-desktop-1280-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    await memAdv.locator(':scope > summary').click();
+    await expect(memAdv).toContainText('索引：FTS5');
+    await expect(memAdv.getByLabel('擱置記憶保留天數')).toHaveValue('30');
+    await memAdv.getByRole('button', { name: /預覽整理/ }).click();
+    await expect(memAdv).toContainText('整理預覽（零資料庫寫入）');
+    await shot(page, 'zh-TW-settings-memory-advanced-desktop-1280');
+
+    const routingRow = page.locator('#settings-lead-routing');
+    await expect(routingRow).toBeVisible();
+    if (!(await routingRow.evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await routingRow.locator(':scope > summary').click();
+    }
+    await expect(routingRow).toContainText('整理長期記憶');
+    await expect(routingRow.getByRole('link', { name: /查看每個任務種類的說明/ })).toHaveAttribute(
+      'href',
+      /\/zh-TW\/docs\/agents\/#lead-model-routing$/,
+    );
+    await captureViewports('zh-TW-settings-lead-routing', async () => {
+      await routingRow.scrollIntoViewIfNeeded();
+    });
+
+    // B. 設定 -> 通知（安靜背景執行）
+    await page.goto(`${relay.base}/#/settings/notifications`);
+    await expect(page.locator('#settings-notifications')).toBeVisible();
+    await captureViewports('zh-TW-settings-notifications');
+
+    // C. 設定 -> 進階 -> 執行限制
+    await page.goto(`${relay.base}/#/settings/limits`);
+    await expect(page.locator('#settings-limits')).toBeVisible();
+    for (const det of await page.locator('#settings-limits details').all()) {
+      if (!(await det.evaluate((el) => (el as HTMLDetailsElement).open))) {
+        await det.locator(':scope > summary').click();
+      }
+    }
+    await expect(page.locator('#settings-limits')).toContainText('RELAY_MAX_CONCURRENT_RUNS');
+    await captureViewports('zh-TW-settings-runtime-limits', async () => {
+      await page.locator('#settings-limits').scrollIntoViewIfNeeded();
+    });
+
+    // D. 專案看板 -> 專案工作狀態帳本
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    const ledgerSection = page.locator('.project-ledger-section');
+    await expect(ledgerSection).toBeVisible();
+    await expect(ledgerSection).toContainText('維持本機優先 127.0.0.1 綁定');
+    await ledgerSection.locator('input[type="text"]').fill('重啟後一律不自動執行待核准工具。');
+    await ledgerSection.getByRole('button', { name: '新增條目' }).click();
+    await expect(ledgerSection).toContainText('重啟後一律不自動執行待核准工具。');
+    await captureViewports('zh-TW-project-ledger', async () => {
+      await ledgerSection.scrollIntoViewIfNeeded();
+    });
+
+    // E. 通知收件匣 -> 需要你處理的重點摘要
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${relay.base}/#/`);
+    const inboxBtn = page.getByRole('button', { name: /通知|Notifications/i }).first();
+    if (await inboxBtn.isVisible()) {
+      await inboxBtn.click();
+      await expect(page.locator('.inbox-dialog')).toBeVisible();
+      await captureViewports('zh-TW-inbox-attention');
     }
   });
 });

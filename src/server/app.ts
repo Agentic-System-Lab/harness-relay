@@ -748,7 +748,9 @@ export function createApp({
    */
   function requestKey(c: Context): string | null | undefined {
     if (['GET', 'HEAD'].includes(c.req.method) && BROWSER_LOADS.test(c.req.path)) return null;
-    if (c.req.method === 'GET' && /^\/api\/conversations\/[^/]+\/events$/.test(c.req.path)) return c.req.query('key');
+    if (c.req.method === 'GET' && (c.req.path === '/api/events' || /^\/api\/conversations\/[^/]+\/events$/.test(c.req.path))) {
+      return c.req.query('key');
+    }
     return c.req.header(AUTH_KEY_HEADER);
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)

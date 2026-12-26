@@ -17934,12 +17934,49 @@ mark.side-follow-up-mark:focus-visible {
   word-break: break-word;
 }
 
+.memory-advanced {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.memory-advanced-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+}
+
+.memory-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.memory-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.memory-advanced-actions {
+  justify-content: flex-start;
+}
+
 .ledger-pending-badge {
   border-color: var(--warn, #b45309);
   color: var(--warn, #b45309);
 }
 
 @media (pointer: coarse) {
+  .memory-advanced-summary,
   .memory-tuning-field input,
   .memory-tuning-field select,
   .lead-routing-row select,

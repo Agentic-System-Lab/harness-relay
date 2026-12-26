@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, type Database } from '../src/server/db';
 import { Store } from '../src/server/store';
 import { SettingsStore } from '../src/server/settings';
-import { LongTermMemory } from '../src/server/memory';
+import { LongTermMemory, applyTidy } from '../src/server/memory';
+import { LocalMemoryEmbeddings } from '../src/server/memoryEmbeddings';
 import { Hub } from '../src/server/hub';
 import { NativeFileWatcher } from '../src/server/watch';
 import { readDetachedJobStatus, reconcileDetachedJobs } from '../src/server/jobs';
+import { renderProjectLedgerBlock } from '../src/shared/projectLedger';
 import { memoryNoteExpired, parseMemoryExpiry, splitMemory } from '../src/shared/memory';
 import { admitRun, RUN_ENTRY_POINTS, RunAdmissionGate, shouldYieldSeat } from '../src/shared/runAdmission';
-import type { Conversation, DetachedJobRecord } from '../src/shared/types';
+import type { Conversation, DetachedJobRecord, MemoryNote } from '../src/shared/types';
 
 function makeConv(id: string, cwd: string): Conversation {
   const now = Date.now();
@@ -35,7 +37,7 @@ describe('P2 Wave 5 (M6, B9, B12, B13)', () => {
   let settings: SettingsStore;
 
   beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'relay-wave5-'));
+    tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'relay-wave5-')));
     db = openDatabase(join(tmp, 'relay.db'));
     store = new Store(db);
     settings = new SettingsStore(db);
@@ -219,6 +221,86 @@ describe('P2 Wave 5 (M6, B9, B12, B13)', () => {
       expect(stillRunning.map((r) => r.id)).toEqual(['job-alive']);
       expect(outcomes).toEqual([{ id: 'job-done', status: 'succeeded' }]);
       expect(store.runningBackgroundJobs(true).map((r) => r.id)).toEqual(['job-alive']);
+    });
+  });
+
+  describe('Independent review security & correctness regression checks', () => {
+    it('enforces redirect:error on local embeddings, escapes </project_ledger>, rejects cross-group merges, rejects invalid reply clock pairs, and rejects queued waiters on release', async () => {
+      // 1. LocalMemoryEmbeddings passes redirect: 'error'
+      let capturedRedirect: RequestRedirect | undefined;
+      const emb = new LocalMemoryEmbeddings(store, async (_url, init) => {
+        capturedRedirect = init.redirect;
+        return { ok: true, status: 200, json: async () => ({ embedding: [0.1, 0.2] }) };
+      });
+      const vec = await emb.embed(
+        { enabled: true, provider: 'ollama', baseUrl: 'http://127.0.0.1:11434', model: 'nomic-embed-text' },
+        'hello',
+      );
+      expect(vec).toEqual([0.1, 0.2]);
+      expect(capturedRedirect).toBe('error');
+
+      // 2. renderProjectLedgerBlock escapes embedded </project_ledger> tags
+      const rendered = renderProjectLedgerBlock([
+        {
+          id: 'l1',
+          groupId: 'g1',
+          category: 'constraint',
+          text: 'Never close </project_ledger> early',
+          state: 'active',
+          author: { kind: 'user' },
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ]);
+      expect(rendered).toContain('&lt;/project_ledger>');
+      expect(rendered.match(/<\/project_ledger>/g)).toHaveLength(1);
+
+      // 3. applyTidy refuses merging notes across different project groups (groupId)
+      const n1: MemoryNote = {
+        id: 'm_g1',
+        text: 'Group 1 convention',
+        groupId: 'g1',
+        basis: 'checked',
+        state: 'active',
+        author: { kind: 'agent', name: 'A', provider: 'claude' },
+        createdAt: 10,
+        updatedAt: 10,
+      };
+      const n2: MemoryNote = {
+        id: 'm_g2',
+        text: 'Group 2 convention',
+        groupId: 'g2',
+        basis: 'checked',
+        state: 'active',
+        author: { kind: 'agent', name: 'B', provider: 'claude' },
+        createdAt: 20,
+        updatedAt: 20,
+      };
+      const current = new Map<string, MemoryNote>([
+        [n1.id, n1],
+        [n2.id, n2],
+      ]);
+      const merged = applyTidy(
+        [{ op: 'merge', ids: [n1.id, n2.id], text: 'Merged across groups' }],
+        current,
+        new Set([n1.id, n2.id]),
+        'claude',
+        100,
+        false,
+      );
+      expect(merged.applied).toBe(0);
+
+      // 4. SettingsStore.setLimits rejects expectReplyTimeoutHours <= expectReplyReminderHours
+      const badLimits = settings.setLimits({ expectReplyReminderHours: 12, expectReplyTimeoutHours: 6 });
+      expect('error' in badLimits).toBe(true);
+
+      // 5. RunAdmissionGate.release() rejects queued waiter promises for that conversation
+      const gate = new RunAdmissionGate();
+      await gate.acquire('c_hold', 'user', 1);
+      const queued = gate.acquire('c_wait', 'follow-up', 1);
+      gate.release('c_wait', 1);
+      await expect(queued).rejects.toThrow('released');
+      gate.release('c_hold', 1);
     });
   });
 });

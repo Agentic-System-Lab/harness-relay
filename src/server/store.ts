@@ -7744,6 +7744,12 @@ export class Store {
           }
         }
       }
+      if (count > 0 && this._memoryIndexMode === 'fts5') {
+        const activeCount = Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n);
+        this.db
+          .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+          .run(JSON.stringify({ v: MEMORY_TERMS_VERSION, rows: activeCount }));
+      }
       return count;
     });
   }

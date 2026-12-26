@@ -94,6 +94,7 @@ import {
   type SettingsEntry,
 } from '../settingsSearch';
 import { browserStorage, saveFocusReading } from '../focus';
+import { siteDocUrl } from '../siteDocs';
 import { avatarStorage, memberAvatarsPref, saveMemberAvatarsPref } from '../avatars';
 import { MemberAvatar } from './MemberAvatar';
 import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
@@ -1227,7 +1228,7 @@ function LeadCard({
   catalog: ProviderModels[];
   onSettings: (s: SettingsView) => void;
 }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [lead, setLead] = useState<LeadAgentSettings>(saved);
   const [routingDraft, setRoutingDraft] = useState<Partial<Record<LeadRunKind, LeadAgentSettings | null>>>({});
   useEffect(() => setRoutingDraft({}), [savedLeadByKind]);
@@ -1393,13 +1394,18 @@ function LeadCard({
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.routing} title={t.longTerm.routingTitle} hint={t.longTerm.routingSummary}>
           <div className="lead-routing-section">
-            <p className="muted small">{t.longTerm.routingHint}</p>
+            <p className="muted small">
+              {t.longTerm.routingHint}{' '}
+              <a href={siteDocUrl(lang, 'leadModelRouting')} target="_blank" rel="noreferrer">
+                {t.longTerm.routingDocsLink}
+              </a>
+            </p>
             <div className="lead-routing-list">
               {LEAD_RUN_KINDS.map((kind) => {
                 const eff = kind in routingDraft ? routingDraft[kind] : savedLeadByKind?.[kind];
                 const curProvider = eff?.provider ?? '';
                 const curModel = eff?.model ?? '';
-                const available = providers.filter((p) => !p.paused && p.installed);
+                const available = providers.filter((p) => accountState(p, undefined) === 'ok' || p.provider === curProvider);
                 return (
                   <div key={kind} className="lead-routing-row">
                     <span className="small lead-routing-label">{t.longTerm.routingKindLabels[kind] ?? kind}</span>
@@ -1410,7 +1416,14 @@ function LeadCard({
                         const nextP = e.target.value as Provider | '';
                         setRoutingDraft((d) => ({
                           ...d,
-                          [kind]: nextP ? { provider: nextP, ...(curModel ? { model: curModel } : {}) } : null,
+                          [kind]: nextP
+                            ? {
+                                provider: nextP,
+                                ...(nextP === curProvider && eff?.account ? { account: eff.account } : {}),
+                                ...(curModel ? { model: curModel } : {}),
+                                ...(eff?.effort ? { effort: eff.effort } : {}),
+                              }
+                            : null,
                         }));
                       }}
                     >
@@ -1431,7 +1444,12 @@ function LeadCard({
                         const model = e.target.value;
                         setRoutingDraft((d) => ({
                           ...d,
-                          [kind]: { provider: curProvider as Provider, ...(model.trim() ? { model } : {}) },
+                          [kind]: {
+                            provider: curProvider as Provider,
+                            ...(eff?.account ? { account: eff.account } : {}),
+                            ...(model.trim() ? { model } : {}),
+                            ...(eff?.effort ? { effort: eff.effort } : {}),
+                          },
                         }));
                       }}
                     />

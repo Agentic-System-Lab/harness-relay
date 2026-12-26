@@ -118,7 +118,9 @@ const CATEGORY_LABELS: Record<LedgerCategory, string> = {
   decision: 'Decisions',
 };
 
-const formatLedgerLine = (e: ProjectLedgerEntry): string => `- [${e.id}] ${e.text.replace(/\s+/g, ' ').trim()}`;
+const escapeLedgerTags = (text: string): string => text.replace(/<(\/?project_ledger\b)/gi, '&lt;$1');
+
+const formatLedgerLine = (e: ProjectLedgerEntry): string => `- [${e.id}] ${escapeLedgerTags(e.text.replace(/\s+/g, ' ').trim())}`;
 
 /**
  * Deterministic budgeted selection for active project ledger entries.

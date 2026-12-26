@@ -52,6 +52,12 @@ test.describe('limits the environment sets', () => {
       pauseReminderHours: 8,
       autonomousBudgetUsd: 20,
       autonomousBudgetTokens: 20_000_000,
+      expectReplyReminderHours: 4,
+      expectReplyTimeoutHours: 24,
+      taskWakeBatchSeconds: 3,
+      taskWakeWindowMinutes: 10,
+      taskWakesPerWindow: 3,
+      globalMaxConcurrentRuns: 0,
     });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
@@ -200,6 +206,12 @@ test.describe('limits the environment sets', () => {
       pauseReminderHours: 8,
       autonomousBudgetUsd: 20,
       autonomousBudgetTokens: 20_000_000,
+      expectReplyReminderHours: 4,
+      expectReplyTimeoutHours: 24,
+      taskWakeBatchSeconds: 3,
+      taskWakeWindowMinutes: 10,
+      taskWakesPerWindow: 3,
+      globalMaxConcurrentRuns: 0,
     });
 
     // Live effect: a 3-member preset is now accepted immediately without restarting the server.
@@ -254,6 +266,12 @@ test.describe('limits the environment sets', () => {
       pauseReminderHours: 8,
       autonomousBudgetUsd: 20,
       autonomousBudgetTokens: 20_000_000,
+      expectReplyReminderHours: 4,
+      expectReplyTimeoutHours: 24,
+      taskWakeBatchSeconds: 3,
+      taskWakeWindowMinutes: 10,
+      taskWakesPerWindow: 3,
+      globalMaxConcurrentRuns: 0,
     });
   });
 
@@ -289,7 +307,7 @@ test.describe('limits the environment sets', () => {
       await page.reload();
       await expect(card.locator('.runtime-limits-group')).toHaveCount(4);
       for (const summary of await card.locator('.runtime-limits-group > summary').all()) await summary.click();
-      await expect(rows).toHaveCount(19);
+      await expect(rows).toHaveCount(25);
       expect(await overflow(), `${lang} at 320`).toEqual([]);
       expect(await sideways(), `${lang} at 320`).toBeLessThanOrEqual(0);
       // The longest variable, RELAY_FRESH_HISTORY_MAX_CHARS, wraps after a `_` rather than leave its row.

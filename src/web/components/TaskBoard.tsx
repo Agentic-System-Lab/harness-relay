@@ -451,7 +451,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     let es: EventSource | undefined;
     if (typeof EventSource !== 'undefined') {
       try {
-        es = new EventSource(`/api/events?groupId=${encodeURIComponent(id)}`);
+        es = new EventSource(api.globalEventsUrl(id));
         es.onmessage = () => {
           if (document.visibilityState === 'visible') {
             void load();

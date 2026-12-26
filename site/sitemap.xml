@@ -157,6 +157,18 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/tools/" />
   </url>
   <url>
+    <loc>https://harnessrelay.app/docs/settings/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/settings/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/settings/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/settings/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/zh-TW/docs/settings/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/settings/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/settings/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/settings/" />
+  </url>
+  <url>
     <loc>https://harnessrelay.app/docs/phone/</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/phone/" />
     <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/phone/" />

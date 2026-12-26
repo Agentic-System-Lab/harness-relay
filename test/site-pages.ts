@@ -19,6 +19,7 @@ export const DOC_SLUGS = [
   'projects/',
   'automations/',
   'tools/',
+  'settings/',
   'phone/',
   'avatars/',
   'troubleshooting/',

@@ -34,9 +34,32 @@ export function normalizeMemoryPath(cwd: string | undefined): string | undefined
 
   // If `canonical` exists inside a git repository or git worktree, map to the main repository root
   // via `git rev-parse --git-common-dir` (points to `<main-repo>/.git` for worktrees & subdirs).
+  // Safety flags match `workspace.ts` so reading an agent-writable repo never runs repo hooks/fsmonitor/helpers.
   if (existsSync(canonical)) {
     try {
-      const common = runSync('git', ['-C', canonical, 'rev-parse', '--git-common-dir'], { timeoutMs: 1500 });
+      const common = runSync(
+        'git',
+        [
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'core.fsmonitor=false',
+          '-c',
+          'protocol.allow=never',
+          '-c',
+          'gc.auto=0',
+          '-c',
+          'maintenance.auto=false',
+          '-C',
+          canonical,
+          'rev-parse',
+          '--git-common-dir',
+        ],
+        {
+          timeoutMs: 1500,
+          env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0' },
+        },
+      );
       if (common.status === 0 && common.stdout.trim()) {
         const gitDir = resolve(canonical, common.stdout.trim());
         const realGitDir = existsSync(gitDir) ? realpathSync.native(gitDir) : gitDir;

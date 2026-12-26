@@ -210,6 +210,10 @@
             <li><a href="../automations/">Automations</a></li>
             <li><a href="../tools/">Tools</a></li>
           </ul>
+          <p class="doc-nav-title">Settings</p>
+          <ul>
+            <li><a href="../settings/">All settings</a></li>
+          </ul>
           <p class="doc-nav-title">More</p>
           <ul>
             <li><a href="../phone/">Use it from your phone</a></li>
@@ -267,6 +271,7 @@
                 <li><a href="#models" aria-label="Default models and the lead member overview">Overview</a></li>
                 <li><a href="#default-model">Default model and reasoning effort</a></li>
                 <li><a href="#lead-agent">Choose the lead member</a></li>
+                <li><a href="#lead-model-routing">Per-task model routing</a></li>
                 <li><a href="#lead-agent-config">Agent config</a></li>
                 <li><a href="#long-term-memory">Long-term memory</a></li>
                 <li><a href="#suggestions-to-explore">Suggestions to explore</a></li>
@@ -526,9 +531,9 @@
             <a href="../conversations/#conversation-groups">organize your groups</a>. You review what it wrote, and nothing is
             saved until you save it. Five folded rows below it in the same card open with a click: <b>Agent config</b>,
             <b>Name new chats</b>, <b>Long-term memory</b>, <b>Suggestions to explore</b> and
-            <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. You can also expand <b>Model routing by task</b>
-            to override the lead member, model, or effort for specific tasks (such as team design, lead review, or memory tidy)
-            while keeping the default for everything else. The last four are on by
+            <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. You can also expand <b>Per-task model routing (optional)</b>
+            to override the lead member or model for specific tasks (such as team design, lead review, or memory tidying)
+            while keeping the default for everything else (<a href="#lead-model-routing">see what each task kind does</a>). The last four are on by
             default, and each can be adjusted or turned off there; with <b>Name new chats</b> off, new chats keep the first line
             of their first message as their title. <b>Agent config</b> chooses what the lead member's CLI loads by itself in its own runs
             (<a href="#lead-agent-config">below</a>). What you change in the card, the lead member and the rows' switches and options
@@ -545,6 +550,25 @@
             />
             <figcaption>The lead member can use a model from your custom endpoint. See the <a href="../../use-cases/#contract-review">contract review example</a> for this setup.</figcaption>
           </figure>
+          <h3 id="lead-model-routing">Per-task model routing</h3>
+          <p>
+            In <b>Settings → Members → Lead member → Per-task model routing (optional)</b>, you can assign a different
+            ready member or model to any background lead task. Leave a row empty to inherit the default lead member above
+            (nothing is hard-coded; if an overridden member fails or is paused, background tidying falls back to the default
+            lead member).
+          </p>
+          <ul>
+            <li><b>Auto-team design</b>: chooses the team members, roles, and collaboration mode for a new question when Auto team is on.</li>
+            <li><b>Lead review</b>: checks the team's finished replies, summarizes highlights, and suggests concrete next steps.</li>
+            <li><b>Approve-for-me review</b>: evaluates out-of-permission tool or command requests in <b>Approve for me</b> mode before allowing or escalating to you.</li>
+            <li><b>Chat naming &amp; grouping</b>: generates a concise title for each new chat and sorts it into your existing sidebar groups.</li>
+            <li><b>Memory tidying</b>: reviews long-term memory notes against their source conversations to merge duplicates, fix stale facts, or propose pins/archives.</li>
+            <li><b>Drafting templates &amp; rules</b>: drafts team templates, team checks, automations, and group organization suggestions from your one-sentence descriptions.</li>
+            <li><b>Data exploration drafting</b>: plans read-only analysis workflows when working with uploaded data files or spreadsheets.</li>
+            <li><b>Project task planning</b>: breaks a new project's goal into tasks and dependencies, or proposes project board adjustments when tasks stall.</li>
+            <li><b>Suggestions to explore</b>: scans recent user prompts to propose up to three follow-up topics worth exploring.</li>
+            <li><b>System diagnostics (Doctor)</b>: runs built-in environment and configuration diagnostics when you invoke the doctor skill.</li>
+          </ul>
           <h3 id="lead-agent-config">Agent config</h3>
           <p>
             In <b>Settings → Members → Lead member → Agent config</b>, choose what the lead member's CLI loads by itself in its own

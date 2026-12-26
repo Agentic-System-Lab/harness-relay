@@ -70,6 +70,7 @@ export class LocalMemoryEmbeddings {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ model: cfg.model.trim(), prompt: text }),
+          redirect: 'error',
           signal: ctrl.signal,
         });
         if (!res.ok) return undefined;
@@ -84,6 +85,7 @@ export class LocalMemoryEmbeddings {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: cfg.model.trim(), input: text }),
+        redirect: 'error',
         signal: ctrl.signal,
       });
       if (!res.ok) return undefined;

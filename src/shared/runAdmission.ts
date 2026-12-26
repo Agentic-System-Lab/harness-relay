@@ -106,7 +106,7 @@ export class RunAdmissionGate {
     return this.acquire(convId, entryPoint, limit, signal);
   }
 
-  /** Release a seat at run end (also removes any pending queue entries for `convId`). */
+  /** Release a seat at run end (also removes and rejects any pending queue entries for `convId`). */
   release(convId: string, limit?: number): void {
     if (limit !== undefined) this.currentLimit = limit;
     this.seats.delete(convId);
@@ -114,6 +114,7 @@ export class RunAdmissionGate {
       if (this.queue[i]!.convId === convId) {
         const w = this.queue.splice(i, 1)[0]!;
         w.cleanup?.();
+        w.reject(new Error('released'));
       }
     }
     this.drain();

@@ -2140,7 +2140,11 @@ export const en: Messages = {
       `${when} · ${dryRun ? 'Dry run' : 'Applied'} · scanned ${scanned} · exact ${rule} · near ${near} · applied ${applied}`,
     routingTitle: 'Per-task model routing (optional)',
     routingSummary: 'Override member or model for memory tidy, review, approval checks, and other lead tasks',
-    routingHint: 'Leave empty to inherit the default lead member above; zero hardcoded defaults, paused members cannot be selected.',
+    routingHint: 'Leave empty to inherit the default lead member above; zero hardcoded defaults, only ready members can be selected.',
+    routingDocsLink: 'What each task kind does ↗',
+    advancedTitle: 'Advanced retrieval & tidy options',
+    advancedBadge: (days: number, index: 'fts5' | 'scan' | undefined, vectorOn: boolean) =>
+      `${days === 0 ? 'Keep archived forever' : `${days}d retention`}${index ? ` · ${index === 'fts5' ? 'FTS5' : 'Scan'}` : ''}${vectorOn ? ' · Vector on' : ''}`,
     routingInherit: 'Inherit default lead',
     routingKindLabels: {
       tidy: 'Memory tidying',
