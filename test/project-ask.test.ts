@@ -37,9 +37,13 @@ import {
   projectAskContext,
   sanitizeAskHistory,
 } from '../src/server/projectAsk';
+import { AUTH_KEY_HEADER } from '../src/shared/auth';
 import { createApp } from '../src/server/app';
+import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
+import { HandoffStore } from '../src/server/handoffs';
 import { ProviderService } from '../src/server/providers';
-import { Hub, calls, fake, orchestrator, project, runners, settings, store } from './orchestrator-harness';
+import type { SecretStore } from '../src/server/secrets';
+import { Hub, calls, db, fake, orchestrator, project, runners, settings, store } from './orchestrator-harness';
 
 describe('Ask the Project — pure logic & server validation', () => {
   it('computes composer target defaults, idle broadcast warning, submit wake gate, and routing gates', () => {
@@ -929,6 +933,133 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
       unsub2();
     } finally {
       runners.claude = originalRunner;
+    }
+  });
+
+  it('scrubs saved handoff secrets during streaming, emits SSE terminal error events, enforces SSE auth/revoke, and closes streams on project cancellation', async () => {
+    const origHandoffs = settings.handoffs;
+    const originalRunner = runners.claude;
+    const keys = new Map<string, string>();
+    const keyring: SecretStore = {
+      storage: 'keychain',
+      get: (k) => keys.get(k) ?? null,
+      set: (k, v) => void keys.set(k, v),
+      delete: (k) => void keys.delete(k),
+    };
+    Object.assign(settings, { handoffs: new HandoffStore(db, keyring) });
+    const savedSecret = 'SavedHandoffAskSecret_998877!';
+    settings.handoffs.setSecrets(project, { DEPLOY_TOKEN: savedSecret });
+
+    // Project with NO project folder still scrubs saved handoff secrets during live streaming and final output.
+    store.createGroup({ id: 'p-nosrc', name: 'No Folder Project' });
+    store.setTaskGroup('p-nosrc', true, 'Coordinate release');
+
+    let mode: 'secret' | 'error' = 'secret';
+    const seenDeltas: string[] = [];
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        if (o.systemPrompt !== PROJECT_ASK_BRIEFING && o.systemPrompt !== PROJECT_FILES_ASK_BRIEFING) {
+          return originalRunner.run(o);
+        }
+        if (mode === 'error') {
+          throw new Error('Upstream lead failure');
+        }
+        o.onEvent({ type: 'text', text: '{"answer": "Token check ' });
+        o.onEvent({ type: 'text', text: savedSecret.slice(0, 10) });
+        o.onEvent({ type: 'text', text: `${savedSecret.slice(10)} ok.", "suggestedTasks": [], "suggestedAdjustment": null}` });
+        return {
+          text: `{"answer": "Token check ${savedSecret} ok.", "suggestedTasks": [], "suggestedAdjustment": null}`,
+          structured: { answer: `Token check ${savedSecret} ok.`, suggestedTasks: [], suggestedAdjustment: null },
+        };
+      },
+    };
+
+    try {
+      const auth = new AuthStore(db);
+      const authApp = createApp({
+        auth,
+        store,
+        settings,
+        hub: new Hub(),
+        orchestrator,
+        providers: new ProviderService(settings),
+        folderPicker: { available: () => false, pick: async () => [] },
+      });
+      const { code } = auth.createCode(60_000);
+      const signed = auth.redeem(code, 'test-browser')!;
+      expect(signed).toBeTruthy();
+      const authed = { ...HOST, cookie: `${SESSION_COOKIE}=${signed.cookie}`, [AUTH_KEY_HEADER]: signed.key };
+
+      const started = orchestrator.startProjectAsk('p-nosrc', 'Check secret handling');
+      const askId = started.thread.id;
+      const unsub = orchestrator.subscribeProjectAsk('p-nosrc', askId, (ev) => {
+        if (ev.type === 'delta') seenDeltas.push(ev.text);
+      });
+      await orchestrator.projectAsksSettled();
+      unsub();
+
+      const finished = orchestrator.projectAskThread('p-nosrc', askId);
+      expect(finished.messages[1]!.status).toBe('done');
+      expect(finished.messages[1]!.text).not.toContain(savedSecret);
+      expect(finished.messages[1]!.text).toContain('[redacted]');
+      for (const delta of seenDeltas) {
+        expect(delta).not.toContain(savedSecret);
+        expect(delta).not.toContain(savedSecret.slice(0, 10));
+      }
+
+      // Unauthenticated request to SSE endpoint is rejected with 401.
+      const unauth = await authApp.request(`/api/groups/p-nosrc/task/asks/${askId}/events`, { headers: HOST });
+      expect(unauth.status).toBe(401);
+
+      // Authenticated SSE receives terminal `error` snapshot when a follow-up fails.
+      mode = 'error';
+      const sseAbort = new AbortController();
+      const sseRes = await authApp.request(`/api/groups/p-nosrc/task/asks/${askId}/events`, {
+        headers: authed,
+        signal: sseAbort.signal,
+      });
+      expect(sseRes.status).toBe(200);
+      const reader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = decoder.decode((await reader.read()).value);
+      expect(buf).toContain('"type":"thread"');
+
+      orchestrator.startProjectAsk('p-nosrc', 'Trigger error event', askId);
+      await orchestrator.projectAsksSettled();
+      while (!buf.includes('"status":"error"')) {
+        const next = await reader.read();
+        if (next.done) break;
+        buf += decoder.decode(next.value);
+      }
+      expect(buf).toContain('"status":"error"');
+      expect(buf).toContain('Upstream lead failure');
+
+      // Revoking the session closes the open SSE stream cleanly.
+      expect(auth.revoke(signed.id)).toBe(true);
+      const afterRevoke = await reader.read();
+      expect(afterRevoke.done).toBe(true);
+      sseAbort.abort();
+
+      // Canceling a project's asks immediately closes active SSE subscribers and cleans up listeners.
+      const app = makeApp();
+      const cancelAbort = new AbortController();
+      const cancelRes = await app.request(`/api/groups/p-nosrc/task/asks/${askId}/events`, {
+        headers: HOST,
+        signal: cancelAbort.signal,
+      });
+      expect(cancelRes.status).toBe(200);
+      const cancelReader = cancelRes.body!.getReader();
+      await cancelReader.read(); // initial snapshot
+      orchestrator.cancelProjectAsks('p-nosrc');
+      const afterCancel = await cancelReader.read();
+      expect(afterCancel.done).toBe(true);
+      cancelAbort.abort();
+      const listenersMap = (orchestrator as unknown as { projectAskListeners: Map<string, Set<unknown>> }).projectAskListeners;
+      expect([...listenersMap.keys()].some((k) => k.startsWith('p-nosrc\0'))).toBe(false);
+    } finally {
+      runners.claude = originalRunner;
+      Object.assign(settings, { handoffs: origHandoffs });
     }
   });
 });

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { extractStreamingJsonAnswer } from '../src/server/workspaceAsk';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -2716,7 +2717,7 @@ describe("a working directory's own Claude Code setup", () => {
   });
 
   describe('createClaudeParser structured output streaming', () => {
-    it('emits text deltas for StructuredOutput input_json_delta only when streamStructuredOutput is enabled', () => {
+    it('emits text deltas for StructuredOutput input_json_delta only when streamStructuredOutput is enabled and isolates block reuse across messages', () => {
       const feed = (streamStructuredOutput: boolean) => {
         const events: unknown[] = [];
         const parser = createClaudeParser((e) => events.push(e), undefined, { streamStructuredOutput });
@@ -2744,13 +2745,49 @@ describe("a working directory's own Claude Code setup", () => {
             type: 'stream_event',
             event: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: 'world"}' } },
           },
+          // Intentionally omit content_block_stop on index 1, then start a new message and a regular tool at index 1:
+          // message_start + non-StructuredOutput content_block_start must clear stale structuredBlocks state!
+          { type: 'stream_event', event: { type: 'message_start', message: { id: 'msg-2', role: 'assistant' } } },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't3', name: 'Grep' } },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"pattern":"secret"}' } },
+          },
           { type: 'stream_event', event: { type: 'content_block_stop', index: 1 } },
+          // A retried StructuredOutput block in the new message streams cleanly and extracts the latest answer.
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 't4', name: 'StructuredOutput' } },
+          },
+          {
+            type: 'stream_event',
+            event: {
+              type: 'content_block_delta',
+              index: 2,
+              delta: { type: 'input_json_delta', partial_json: '{"answer":"Retried with example {\\"answer\\": \\"nested\\"} ok"}' },
+            },
+          },
+          { type: 'stream_event', event: { type: 'content_block_stop', index: 2 } },
         ];
         for (const line of lines) parser.handle(JSON.stringify(line));
         return events;
       };
 
-      expect(feed(true)).toEqual([{ type: 'text', text: '{"answer":"Hello ' }, { type: 'text', text: 'world"}' }, { type: 'text_end' }]);
+      const streamed = feed(true);
+      expect(streamed).toEqual([
+        { type: 'text', text: '{"answer":"Hello ' },
+        { type: 'text', text: 'world"}' },
+        { type: 'text', text: '{"answer":"Retried with example {\\"answer\\": \\"nested\\"} ok"}' },
+        { type: 'text_end' },
+      ]);
+      const rawCombined = streamed
+        .filter((e): e is { type: 'text'; text: string } => (e as { type: string }).type === 'text')
+        .map((e) => e.text)
+        .join('');
+      expect(extractStreamingJsonAnswer(rawCombined)).toBe('Retried with example {"answer": "nested"} ok');
       expect(feed(false)).toEqual([]);
     });
   });

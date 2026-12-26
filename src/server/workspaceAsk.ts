@@ -223,7 +223,14 @@ export function extractStreamingJsonAnswer(
   knownSecretValues: readonly string[] = [],
   maxChars: number = WORKSPACE_ASK_LIMITS.answerChars,
 ): string {
-  const keyMatch = /"answer"\s*:\s*"/.exec(raw);
+  // Take the latest unescaped `"answer": "` occurrence so preamble prose or a retried StructuredOutput
+  // block cannot shadow the active answer, while escaped `\"answer\": \"...\"` inside an answer is ignored.
+  const keyRe = /"answer"\s*:\s*"/g;
+  let keyMatch: RegExpExecArray | null = null;
+  for (let m = keyRe.exec(raw); m; m = keyRe.exec(raw)) {
+    if (m.index > 0 && raw[m.index - 1] === '\\') continue;
+    keyMatch = m;
+  }
   if (!keyMatch) return '';
   let i = keyMatch.index + keyMatch[0].length;
   let out = '';

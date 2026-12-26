@@ -135,6 +135,14 @@ export function ProjectAskPanel({
     }
   }, [groupId, askId]);
 
+  // Notify the project board whenever a live streaming answer transitions to a terminal state
+  // (derived from merged `thread` state so stale reconnect snapshots or out-of-order POST responses
+  // can never swallow or spuriously trigger a refresh).
+  useEffect(() => {
+    if (wasStreamingRef.current && !streaming) onUpdatedRef.current();
+    wasStreamingRef.current = streaming;
+  }, [streaming]);
+
   // Stream live updates (initial snapshot, incremental answer text deltas, and completion/error/stop)
   // over authenticated SSE while the panel is open, reconnecting with bounded backoff on transient drops.
   useEffect(() => {
@@ -148,12 +156,8 @@ export function ProjectAskPanel({
       if (!alive || reqGenRef.current !== gen) return;
       if (ev.type === 'thread') {
         hasThreadRef.current = true;
-        const stillStreaming = ev.thread.messages.some((m) => m.status === 'streaming');
-        const ended = wasStreamingRef.current && !stillStreaming;
-        wasStreamingRef.current = stillStreaming;
         setThread((prev) => mergeProjectAskThread(prev, ev.thread));
         setLoadError('');
-        if (ended) onUpdatedRef.current();
       } else if (ev.type === 'delta') {
         setThread((prev) => applyProjectAskDelta(prev, ev.messageId, ev.text));
       }
@@ -272,7 +276,6 @@ export function ProjectAskPanel({
       const res = await api.askProject(groupId, text, thread.id);
       if (reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
-      wasStreamingRef.current = res.thread.messages.some((m) => m.status === 'streaming');
       setThread((prev) => mergeProjectAskThread(prev, res.thread));
       setDraft('');
       onUpdatedRef.current();
@@ -297,7 +300,6 @@ export function ProjectAskPanel({
       if (reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
       setThread((prev) => mergeProjectAskThread(prev, updated));
-      wasStreamingRef.current = false;
       onUpdatedRef.current();
     } catch (e) {
       if (reqGenRef.current !== gen) return;
@@ -403,7 +405,14 @@ export function ProjectAskPanel({
               <span className="group-error" role="alert">
                 {loadError}
               </span>
-              <button type="button" className="ghost small-button" onClick={() => setRetrySeq((n) => n + 1)}>
+              <button
+                type="button"
+                className="ghost small-button"
+                onClick={() => {
+                  setLoadError('');
+                  setRetrySeq((n) => n + 1);
+                }}
+              >
                 {t.dialogs.retry}
               </button>
             </div>

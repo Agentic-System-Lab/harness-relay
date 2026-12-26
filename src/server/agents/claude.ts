@@ -2032,16 +2032,18 @@ export function createClaudeParser(
         break;
       case 'stream_event': {
         const e = ev.event ?? {};
-        if (e.type === 'message_start' && e.message?.id) streamedMessages.add(e.message.id);
-        if (e.type === 'content_block_start' && e.content_block?.type === 'text') openTextBlocks.add(e.index);
-        if (e.type === 'content_block_start' && e.content_block?.type === 'thinking') thinkingBlocks.add(e.index);
-        if (
-          opts?.streamStructuredOutput &&
-          e.type === 'content_block_start' &&
-          e.content_block?.type === 'tool_use' &&
-          e.content_block.name === 'StructuredOutput'
-        ) {
-          structuredBlocks.add(e.index);
+        if (e.type === 'message_start') {
+          if (e.message?.id) streamedMessages.add(e.message.id);
+          structuredBlocks.clear();
+        }
+        if (e.type === 'content_block_start') {
+          if (e.content_block?.type === 'text') openTextBlocks.add(e.index);
+          if (e.content_block?.type === 'thinking') thinkingBlocks.add(e.index);
+          if (opts?.streamStructuredOutput && e.content_block?.type === 'tool_use' && e.content_block.name === 'StructuredOutput') {
+            structuredBlocks.add(e.index);
+          } else {
+            structuredBlocks.delete(e.index);
+          }
         }
         if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta' && e.delta.text) {
           emit({ type: 'text', text: e.delta.text });

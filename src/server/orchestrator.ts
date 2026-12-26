@@ -2126,7 +2126,7 @@ export class Orchestrator {
   /** In-flight background Ask-the-Project Q&A runs, keyed by `project_ask_threads.id`. */
   private projectAsks = new Map<string, { groupId: string; messageId: string; abort: AbortController; streamingText: string }>();
   private projectAskJobs = new Set<Promise<void>>();
-  private projectAskListeners = new Map<string, Set<(ev: ProjectAskStreamEvent) => void>>();
+  private projectAskListeners = new Map<string, Set<{ onEvent: (ev: ProjectAskStreamEvent) => void; onClose?: () => void }>>();
   /** In-flight background global Ask-the-Lead run (single-flight), with live partial answer buffer. */
   private workspaceAskRun?: { messageId: string; abort: AbortController; streamingText: string };
   private workspaceAskJobs = new Set<Promise<void>>();
@@ -11457,7 +11457,21 @@ export class Orchestrator {
         const freshBoard = this.taskBoard(groupId);
         if (!freshBoard || !mine()) return;
         const brief = this.store.projectBriefText(groupId);
-        const known = freshBoard.root ? await knownSecrets({ folders: [freshBoard.root], env: {}, saved: [] }) : [];
+        const savedSecrets: string[] = [];
+        for (const entry of this.settings.handoffs.folders()) {
+          if (!entry.secrets.length) continue;
+          try {
+            for (const val of Object.values(this.settings.handoffs.values(entry.folder))) {
+              if (val) savedSecrets.push(val);
+            }
+          } catch {
+            // Keyring locked or unavailable: continue with pattern-based and project-folder redaction.
+          }
+        }
+        const known =
+          freshBoard.root || savedSecrets.length
+            ? await knownSecrets({ folders: freshBoard.root ? [freshBoard.root] : [], env: {}, saved: savedSecrets })
+            : [];
         if (!mine()) return;
         const rawHistory = this.store.projectAskHistory(groupId, askId, agentMessageId);
         const cleanedHistory = sanitizeAskHistory(rawHistory, known);
@@ -11508,18 +11522,19 @@ export class Orchestrator {
   }
 
   /** Subscribes to live Ask-the-Project stream events (text deltas and thread transitions) for one thread. */
-  subscribeProjectAsk(groupId: string, askId: string, listener: (ev: ProjectAskStreamEvent) => void): () => void {
+  subscribeProjectAsk(groupId: string, askId: string, listener: (ev: ProjectAskStreamEvent) => void, onClose?: () => void): () => void {
     const key = `${groupId}\0${askId}`;
     let set = this.projectAskListeners.get(key);
     if (!set) {
       set = new Set();
       this.projectAskListeners.set(key, set);
     }
-    set.add(listener);
+    const entry = { onEvent: listener, onClose };
+    set.add(entry);
     return () => {
       const current = this.projectAskListeners.get(key);
       if (!current) return;
-      current.delete(listener);
+      current.delete(entry);
       if (current.size === 0) this.projectAskListeners.delete(key);
     };
   }
@@ -11527,9 +11542,9 @@ export class Orchestrator {
   private emitProjectAsk(groupId: string, askId: string, ev: ProjectAskStreamEvent): void {
     const set = this.projectAskListeners.get(`${groupId}\0${askId}`);
     if (!set) return;
-    for (const listener of set) {
+    for (const entry of [...set]) {
       try {
-        listener(ev);
+        entry.onEvent(ev);
       } catch {
         /* isolate subscriber errors */
       }
@@ -11569,12 +11584,24 @@ export class Orchestrator {
     return updated;
   }
 
-  /** Cancels all in-flight Ask-the-Project background runs belonging to `groupId`. */
+  /** Cancels all in-flight Ask-the-Project background runs belonging to `groupId` and closes active SSE subscribers. */
   cancelProjectAsks(groupId: string): void {
     for (const [askId, entry] of [...this.projectAsks.entries()]) {
       if (entry.groupId !== groupId) continue;
       this.projectAsks.delete(askId);
       entry.abort.abort();
+    }
+    const prefix = `${groupId}\0`;
+    for (const [key, set] of [...this.projectAskListeners.entries()]) {
+      if (!key.startsWith(prefix)) continue;
+      this.projectAskListeners.delete(key);
+      for (const sub of [...set]) {
+        try {
+          sub.onClose?.();
+        } catch {
+          /* isolate subscriber errors */
+        }
+      }
     }
   }
 

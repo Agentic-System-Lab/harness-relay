@@ -3121,10 +3121,19 @@ export function createApp({
         queuedBytes += bytes;
         notify();
       };
-      const unsubscribe = orchestrator.subscribeProjectAsk(group.id, askId, (ev) => {
-        if (closed) return;
-        enqueue(JSON.stringify(ev));
-      });
+      const unsubscribe = orchestrator.subscribeProjectAsk(
+        group.id,
+        askId,
+        (ev) => {
+          if (closed) return;
+          enqueue(JSON.stringify(ev));
+        },
+        () => {
+          closed = true;
+          unsubscribe();
+          notify();
+        },
+      );
       const unsubRevoke = watchSessionRevoke(c, () => {
         closed = true;
         unsubscribe();

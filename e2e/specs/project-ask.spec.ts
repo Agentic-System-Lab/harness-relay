@@ -232,7 +232,10 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       .toBe('proposed');
   });
 
-  test('supports Stop cancellation inside the side panel and recovers from lead errors', async ({ page, relay }) => {
+  test('streams live answers over SSE, supports Stop cancellation preserving partial text, and recovers from lead errors', async ({
+    page,
+    relay,
+  }) => {
     const { groupId } = await createCompletedProject(relay, {
       tasks: [{ title: 'Auth API', purpose: 'Implement OAuth login' }],
     });
