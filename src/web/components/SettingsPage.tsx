@@ -52,6 +52,9 @@ import {
   leadConfigurable,
   leadNativeCounts,
   leadUpdate,
+  routingDraftWith,
+  routingWithModel,
+  routingWithProvider,
   switchLeadNative,
   toggleLeadNative,
   type KeptLeadNative,
@@ -1201,6 +1204,79 @@ function MembersOverview({
   );
 }
 
+const CUSTOM_ROUTING_MODEL = '__custom__';
+
+/** Compact model dropdown for a single per-task lead routing row, populated from the selected member's catalog. */
+function LeadRoutingModelSelect({
+  label,
+  provider,
+  catalog,
+  model,
+  onChange,
+}: {
+  label: string;
+  provider: Provider | '';
+  catalog?: ProviderModels;
+  model: string;
+  onChange: (model: string) => void;
+}) {
+  const t = useT();
+  const [customMode, setCustomMode] = useState(false);
+
+  if (!provider) {
+    return (
+      <select aria-label={`${label} ${t.models.model}`} disabled value="">
+        <option value="">{t.longTerm.routingModelPlaceholder}</option>
+      </select>
+    );
+  }
+
+  const models = catalog?.models ?? [];
+  const own = models.filter((m) => !m.endpoint);
+  const onEndpoints = models.filter((m) => m.endpoint);
+  const option = (m: (typeof models)[number]) => (
+    <option key={m.id} value={m.id}>
+      {(m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id) + (m.latest ? ` · ${t.models.latest}` : '')}
+    </option>
+  );
+  const known = !model || models.some((m) => m.id === model);
+  const custom = customMode || !known;
+
+  return (
+    <div className="lead-routing-model">
+      <select
+        aria-label={`${label} ${t.models.model}`}
+        value={custom ? CUSTOM_ROUTING_MODEL : model}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === CUSTOM_ROUTING_MODEL) {
+            setCustomMode(true);
+            return;
+          }
+          setCustomMode(false);
+          onChange(v);
+        }}
+      >
+        <option value="">{inheritModelLabel(catalog, provider, t)}</option>
+        {own.map(option)}
+        {onEndpoints.length > 0 && <optgroup label={t.models.endpointModels}>{onEndpoints.map(option)}</optgroup>}
+        <option value={CUSTOM_ROUTING_MODEL}>{t.models.custom}</option>
+      </select>
+      {custom && (
+        <input
+          type="text"
+          aria-label={`${label} ${t.models.custom}`}
+          value={model}
+          placeholder={t.models.modelIdPlaceholder}
+          autoFocus={customMode && !model}
+          onChange={(e) => onChange(e.target.value.trim())}
+          spellCheck={false}
+        />
+      )}
+    </div>
+  );
+}
+
 /**
  * The agent that designs the team in auto-team conversations, and what it does besides, each on unless turned off
  * here, a folded row each: naming new chats (`ChatTitlesSection`), long-term memory (`LongTermMemorySection`),
@@ -1405,26 +1481,18 @@ function LeadCard({
                 const eff = kind in routingDraft ? routingDraft[kind] : savedLeadByKind?.[kind];
                 const curProvider = eff?.provider ?? '';
                 const curModel = eff?.model ?? '';
+                const kindLabel = t.longTerm.routingKindLabels[kind] ?? kind;
+                const rowCatalog = curProvider ? catalogFor(catalog, curProvider, eff?.account) : undefined;
                 const available = providers.filter((p) => accountState(p, undefined) === 'ok' || p.provider === curProvider);
                 return (
                   <div key={kind} className="lead-routing-row">
-                    <span className="small lead-routing-label">{t.longTerm.routingKindLabels[kind] ?? kind}</span>
+                    <span className="small lead-routing-label">{kindLabel}</span>
                     <select
-                      aria-label={`${t.longTerm.routingKindLabels[kind] ?? kind} provider`}
+                      aria-label={`${kindLabel} provider`}
                       value={curProvider}
                       onChange={(e) => {
                         const nextP = e.target.value as Provider | '';
-                        setRoutingDraft((d) => ({
-                          ...d,
-                          [kind]: nextP
-                            ? {
-                                provider: nextP,
-                                ...(nextP === curProvider && eff?.account ? { account: eff.account } : {}),
-                                ...(curModel ? { model: curModel } : {}),
-                                ...(eff?.effort ? { effort: eff.effort } : {}),
-                              }
-                            : null,
-                        }));
+                        setRoutingDraft((d) => routingDraftWith(savedLeadByKind, d, kind, routingWithProvider(eff, nextP)));
                       }}
                     >
                       <option value="">{t.longTerm.routingInherit}</option>
@@ -1434,23 +1502,15 @@ function LeadCard({
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="text"
-                      disabled={!curProvider}
-                      placeholder={t.longTerm.routingModelPlaceholder}
-                      value={curModel}
-                      onChange={(e) => {
+                    <LeadRoutingModelSelect
+                      key={`${kind}|${curProvider}|${eff?.account ?? ''}`}
+                      label={kindLabel}
+                      provider={curProvider}
+                      catalog={rowCatalog}
+                      model={curModel}
+                      onChange={(model) => {
                         if (!curProvider) return;
-                        const model = e.target.value;
-                        setRoutingDraft((d) => ({
-                          ...d,
-                          [kind]: {
-                            provider: curProvider as Provider,
-                            ...(eff?.account ? { account: eff.account } : {}),
-                            ...(model.trim() ? { model } : {}),
-                            ...(eff?.effort ? { effort: eff.effort } : {}),
-                          },
-                        }));
+                        setRoutingDraft((d) => routingDraftWith(savedLeadByKind, d, kind, routingWithModel(eff, model)));
                       }}
                     />
                   </div>

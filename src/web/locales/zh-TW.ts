@@ -2198,7 +2198,7 @@ export const zhTW = {
       'data-draft': '資料探索規劃',
       doctor: '系統診斷',
     } as Record<string, string>,
-    routingModelPlaceholder: '模型（留空使用該成員預設）',
+    routingModelPlaceholder: '模型（使用成員預設）',
     attentionTitle: '需要你處理的重點摘要',
     attentionEmpty: '目前沒有待處理事項。',
     attentionRerun: '重跑回合',

@@ -17818,6 +17818,13 @@ mark.side-follow-up-mark:focus-visible {
   align-items: center;
 }
 
+.lead-routing-model {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
 .lead-routing-row select,
 .lead-routing-row input {
   width: 100%;

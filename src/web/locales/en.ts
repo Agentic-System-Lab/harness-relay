@@ -2158,7 +2158,7 @@ export const en: Messages = {
       'data-draft': 'Data exploration planning',
       doctor: 'System diagnostics',
     } as Record<string, string>,
-    routingModelPlaceholder: 'Model (blank = member default)',
+    routingModelPlaceholder: 'Model (member default)',
     attentionTitle: 'Needs your attention',
     attentionEmpty: 'Nothing needs your attention right now.',
     attentionRerun: 'Rerun turn',

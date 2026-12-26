@@ -112,7 +112,7 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
     const updatedMem = await relay.api<{ settings: { archiveRetentionDays: number } }>('/api/memory');
     expect(updatedMem.settings.archiveRetentionDays).toBe(45);
 
-    // Open Per-task model routing row & verify site docs link
+    // Open Per-task model routing row & verify site docs link + dynamic member model dropdown
     const routingRow = page.locator('#settings-lead-routing');
     await expect(routingRow).toBeVisible();
     if (!(await routingRow.evaluate((el) => (el as HTMLDetailsElement).open))) {
@@ -123,6 +123,20 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
       'href',
       /\/docs\/agents\/#lead-model-routing$/,
     );
+    const designProvider = routingRow.getByLabel('Auto-team design provider');
+    const designModel = routingRow.getByLabel('Auto-team design Model');
+    await expect(designModel).toBeDisabled();
+    await designProvider.selectOption('claude');
+    await expect(designModel).toBeEnabled();
+    const claudeModelValues = await designModel
+      .locator('option')
+      .evaluateAll((opts) => opts.map((o) => (o as HTMLOptionElement).value).filter((v) => v && v !== '__custom__'));
+    expect(claudeModelValues.length).toBeGreaterThan(0);
+    await designModel.selectOption(claudeModelValues[0]!);
+    await expect(designModel).toHaveValue(claudeModelValues[0]!);
+    await saveLead(page);
+    const savedSettings = await relay.api<{ leadByKind?: Record<string, { provider: string; model?: string }> }>('/api/settings');
+    expect(savedSettings.leadByKind?.design).toEqual({ provider: 'claude', model: claudeModelValues[0]! });
     await captureViewports('settings-lead-routing', async () => {
       await routingRow.scrollIntoViewIfNeeded();
     });
@@ -264,6 +278,17 @@ test.describe('harness-improvements-v2 UI (zh-TW 繁體中文)', () => {
       'href',
       /\/zh-TW\/docs\/agents\/#lead-model-routing$/,
     );
+    const designProvider = routingRow.getByLabel('設計自動團隊 provider');
+    const designModel = routingRow.getByLabel('設計自動團隊 模型');
+    await expect(designModel).toBeDisabled();
+    await designProvider.selectOption('claude');
+    await expect(designModel).toBeEnabled();
+    const claudeModelValues = await designModel
+      .locator('option')
+      .evaluateAll((opts) => opts.map((o) => (o as HTMLOptionElement).value).filter((v) => v && v !== '__custom__'));
+    expect(claudeModelValues.length).toBeGreaterThan(0);
+    await designModel.selectOption(claudeModelValues[0]!);
+    await expect(designModel).toHaveValue(claudeModelValues[0]!);
     await captureViewports('zh-TW-settings-lead-routing', async () => {
       await routingRow.scrollIntoViewIfNeeded();
     });
