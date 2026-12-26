@@ -941,7 +941,7 @@ const zhTW = {
   shareEmpty: '沒有可以分享的內容',
   shareTooLarge: (mb: string, max: string) => `這個分享頁有 ${mb} MB，超過分享頁能放的 ${max}。請改成分享到比較前面的某則回覆。`,
   shareNoGh: (min: string) =>
-    `找不到 GitHub CLI（gh）。請從 https://cli.github.com 安裝 ${min} 以上的版本，並在終端機執行 gh auth login 後再試一次。`,
+    `找不到 GitHub CLI（gh）。請到「設定 → 工具 → 常用 App → GitHub」安裝 ${min} 以上的版本並登入 GitHub，再試一次。`,
   ghTooOld: (min: string, version?: string) =>
     `GitHub CLI（gh）版本太舊${version ? `（目前是 ${version}）` : ''}：需要 ${min} 以上。請從 https://cli.github.com 更新 gh（用 Homebrew 裝的可以執行 brew upgrade gh）後再試一次。`,
   ghLoginTokenSet: (name: string) =>
@@ -3078,7 +3078,7 @@ const en: ServerMessages = {
   shareEmpty: 'Nothing to share',
   shareTooLarge: (mb, max) => `This page is ${mb} MB, over the ${max} a shared page can hold. Share up to an earlier reply instead.`,
   shareNoGh: (min) =>
-    `GitHub CLI (gh) not found. Install ${min} or later from https://cli.github.com, run gh auth login in a terminal, then try again.`,
+    `GitHub CLI (gh) not found. Install ${min} or later and sign in from Settings → Tools → Common apps → GitHub, then try again.`,
   ghTooOld: (min, version) =>
     `GitHub CLI (gh) is too old${version ? ` (this one is ${version})` : ''}: Harness Relay needs ${min} or later. Update gh from https://cli.github.com (installed with Homebrew: brew upgrade gh), then try again.`,
   ghLoginTokenSet: (name) =>

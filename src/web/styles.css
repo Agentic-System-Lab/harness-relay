@@ -12630,6 +12630,26 @@ a.share-row-title:focus-visible .inline-link-icon {
   margin: 0;
 }
 
+.gh-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 4px;
+}
+
+.gh-install-link {
+  white-space: normal;
+  text-align: center;
+  max-width: 100%;
+}
+
+@media (pointer: coarse) {
+  .gh-install-link {
+    min-height: 44px;
+  }
+}
+
 /* gh's sign-in from the dialog (GhHelp): GitHub's code and link, as Settings shows the CLIs'. */
 .gh-sign-in {
   display: flex;
@@ -12654,11 +12674,6 @@ a.share-row-title:focus-visible .inline-link-icon {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.gh-help ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
 }
 
 .gh-command {

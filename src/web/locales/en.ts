@@ -3843,6 +3843,7 @@ export const en: Messages = {
     creating: 'Creating the link…',
     created: 'Link created.',
     failed: "The link can't be created right now.",
+    installFirst: 'Install the GitHub CLI first to create the link.',
     signInFirst: 'Sign in to GitHub first to create the link.',
     copyLink: 'Copy',
     open: 'Open',
@@ -3893,12 +3894,11 @@ export const en: Messages = {
     },
     gh: {
       missingTitle: 'GitHub CLI (gh) not found',
-      missingIntro: 'Links are created and removed with the GitHub CLI on the computer that runs Harness Relay. On that computer:',
-      install: (min) => `Install the GitHub CLI (${min} or later): `,
-      installSite: 'download page, cli.github.com',
-      installOr: ', or with a command:',
-      linuxGuide: 'install guide',
-      login: 'Sign in to GitHub by running this command in a terminal (choose GitHub.com, then follow the steps in the browser): ',
+      missingIntro:
+        'This uses the GitHub CLI on the computer running Harness Relay. Install it and sign in directly from Settings → Tools → Common apps → GitHub:',
+      openSettings: 'Install GitHub CLI in Settings',
+      installInSettings: (min) =>
+        `In Settings → Tools → Common apps → GitHub, select "Install GitHub CLI" (${min} or later), then sign in to GitHub right there.`,
       signInHere: 'Sign in here: GitHub gives you a code to enter on its page, no terminal needed.',
       signInScope:
         "It signs in the GitHub CLI on that computer, with gh's usual access (repositories, organizations, gists), for every program there that uses gh, the members included.",
@@ -3908,7 +3908,6 @@ export const en: Messages = {
       loginHelp: 'About this command',
       noAccount: 'No GitHub account yet?',
       signup: 'Sign up for free',
-      restart: 'Still not found once it is installed? Restart Harness Relay so it reads the new PATH.',
       signedOutTitle: 'GitHub CLI (gh) is not signed in',
       signedOutIntro: 'gh is installed on the computer that runs Harness Relay, but not signed in to a GitHub account:',
       retryLink: 'Then come back and press "Create share link" again.',

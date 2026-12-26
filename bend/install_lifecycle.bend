@@ -345,3 +345,65 @@ def df_persist(d: DefaultFolderDecision) -> DefaultFolderPersist:
   match d:
     case DefaultFolderDec{_, _, p}:
       p
+
+# --- 5. GitHub CLI missing / signed-out guidance (`src/web/share.ts`, `GhHelp.tsx`) ---
+
+type GhProblemKind is Data:
+  GhProbMissing{}
+  GhProbSignedOut{}
+
+type GhHelpMode is Data:
+  GhHelpSignedIn{}
+  GhHelpInstallSettings{}
+  GhHelpSignIn{}
+
+type GhHelpDecision is Data:
+  GhHelpDec{
+    mode: GhHelpMode,
+    routes_to_github_settings: Bool,
+    shows_inline_signin: Bool,
+    shows_terminal_login: Bool
+  }
+
+# Mirrors `ghHelpView()` in `src/web/share.ts`.
+# Missing `gh` ALWAYS directs the user to Settings -> Tools -> Common apps -> GitHub
+# (`itemHref('github')`) instead of terminal install/login commands; signed-out `gh` offers
+# inline sign-in plus the terminal fallback; once signed in, all remediation actions clear.
+def gh_help_decision(problem: GhProblemKind, signed_in: Bool) -> GhHelpDecision:
+  match problem signed_in:
+    case _ True{}:
+      GhHelpDec{GhHelpSignedIn{}, False{}, False{}, False{}}
+    case GhProbMissing{} False{}:
+      GhHelpDec{GhHelpInstallSettings{}, True{}, False{}, False{}}
+    case GhProbSignedOut{} False{}:
+      GhHelpDec{GhHelpSignIn{}, False{}, True{}, True{}}
+
+def gh_help_mode(d: GhHelpDecision) -> GhHelpMode:
+  match d:
+    case GhHelpDec{m, _, _, _}:
+      m
+
+def gh_help_routes_to_settings(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, r, _, _}:
+      r
+
+def gh_help_shows_signin(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, _, s, _}:
+      s
+
+def gh_help_shows_terminal(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, _, _, t}:
+      t
+
+def gh_help_shows_signin_or_terminal(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, _, s, t}:
+      Bool.or(s, t)
+
+def gh_help_settings_and_terminal_both(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, r, _, t}:
+      Bool.and(r, t)

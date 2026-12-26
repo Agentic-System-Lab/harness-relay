@@ -725,16 +725,30 @@ export function shareScope(s: Pick<SharedPage, 'upTo'>, t: Messages): string {
   return s.upTo ? t.share.list.upTo(s.upTo.agentName) : t.share.list.whole;
 }
 
-/** Where to get, and how to sign in to, the GitHub CLI that creates and removes the gists. */
+/** Where to sign in to, or create an account for, GitHub when the GitHub CLI is signed out or missing. */
 export const GH_LINKS = {
-  site: 'https://cli.github.com/',
-  linux: 'https://github.com/cli/cli/blob/trunk/docs/install_linux.md',
   login: 'https://cli.github.com/manual/gh_auth_login',
   signup: 'https://github.com/signup',
 };
 
-/** The official install commands (cli/cli's docs/install_macos.md and install_windows.md). */
-export const GH_INSTALL = { macos: 'brew install gh', windows: 'winget install --id GitHub.cli --source winget' };
+/**
+ * What `GhHelp` shows for a GitHub CLI problem (`GH_MISSING` or `GH_SIGNED_OUT`), and once
+ * `GhSignIn` succeeds (`signedIn`). A missing `gh` always routes to Settings → Tools → Common apps →
+ * GitHub (`itemHref('github')`) to install and sign in there without terminal commands; a signed-out
+ * `gh` offers inline sign-in plus the terminal command fallback.
+ */
+export type GhHelpView =
+  | { mode: 'signed-in'; settingsItem: undefined; showSignIn: false; showTerminalLogin: false }
+  | { mode: 'install-in-settings'; settingsItem: 'github'; showSignIn: false; showTerminalLogin: false }
+  | { mode: 'sign-in'; settingsItem: undefined; showSignIn: true; showTerminalLogin: true };
+
+export function ghHelpView(problem: typeof GH_MISSING | typeof GH_SIGNED_OUT, signedIn: boolean): GhHelpView {
+  if (signedIn) return { mode: 'signed-in', settingsItem: undefined, showSignIn: false, showTerminalLogin: false };
+  if (problem === GH_MISSING) {
+    return { mode: 'install-in-settings', settingsItem: 'github', showSignIn: false, showTerminalLogin: false };
+  }
+  return { mode: 'sign-in', settingsItem: undefined, showSignIn: true, showTerminalLogin: true };
+}
 
 /**
  * The command that signs gh in on the computer that serves this page (`hostname`, the page's own). In

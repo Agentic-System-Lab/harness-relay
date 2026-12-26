@@ -62,11 +62,12 @@ import {
   plainLine,
   SHARE_CARD_PREFIX,
   SHARE_OPENING_CHARS,
+  ghHelpView,
   ghLoginCommand,
   ghProblem,
-  GH_INSTALL,
   GH_LINKS,
 } from '../src/web/share';
+import { itemHref } from '../src/web/route';
 import { quoteElementId, scrollToCenter } from '../src/web/review';
 import { resolveMemberProfileView } from '../src/web/avatars';
 import { SHARE_PROFILE_CLOSE_ID } from '../src/shared/avatar';
@@ -860,8 +861,36 @@ describe('when the GitHub CLI cannot be used', () => {
     expect(ghProblem(null)).toBeUndefined();
   });
 
-  it('points to the official install commands and pages', () => {
-    expect(GH_INSTALL).toEqual({ macos: 'brew install gh', windows: 'winget install --id GitHub.cli --source winget' });
+  it('routes missing gh directly to Settings → Tools → Common apps → GitHub and keeps sign-in for signed-out gh', () => {
+    const missing = ghHelpView('gh-missing', false);
+    expect(missing).toEqual({
+      mode: 'install-in-settings',
+      settingsItem: 'github',
+      showSignIn: false,
+      showTerminalLogin: false,
+    });
+    expect(itemHref(missing.settingsItem!)).toBe('#/settings/apps/github');
+
+    const signedOut = ghHelpView('gh-signed-out', false);
+    expect(signedOut).toEqual({
+      mode: 'sign-in',
+      settingsItem: undefined,
+      showSignIn: true,
+      showTerminalLogin: true,
+    });
+
+    expect(ghHelpView('gh-missing', true)).toEqual({
+      mode: 'signed-in',
+      settingsItem: undefined,
+      showSignIn: false,
+      showTerminalLogin: false,
+    });
+    expect(ghHelpView('gh-signed-out', true)).toEqual({
+      mode: 'signed-in',
+      settingsItem: undefined,
+      showSignIn: false,
+      showTerminalLogin: false,
+    });
     for (const url of Object.values(GH_LINKS)) expect(url).toMatch(/^https:\/\/(cli\.)?github\.com\//);
   });
 
