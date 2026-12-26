@@ -823,5 +823,218 @@ test.describe('landing hero peeking characters without JavaScript', () => {
         ),
       )
       .toBe(true);
+    // Extended section peeking sprites are present in the static HTML and decode cleanly when scrolled into view without JS.
+    await expect(page.locator('.section-peek-img')).toHaveCount(8);
+    for (const sel of ['#kits .section-peek-img', '#agents .section-peek-img', '#teams .section-peek-img', '#start .section-peek-img']) {
+      await page.locator(sel).first().scrollIntoViewIfNeeded();
+      await expect
+        .poll(() =>
+          page.evaluate((s) => [...document.querySelectorAll<HTMLImageElement>(s)].every((i) => i.complete && i.naturalWidth > 0), sel),
+        )
+        .toBe(true);
+    }
+    await page.goto(SITE_URL + 'use-cases/', { waitUntil: 'load' });
+    await expect(page.locator('.uc-cta .section-peek-img')).toHaveCount(2);
+    await page.locator('.uc-cta').scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.uc-cta .section-peek-img')].every((i) => i.complete && i.naturalWidth > 0),
+        ),
+      )
+      .toBe(true);
   });
+});
+
+test('extended section peeking characters render cleanly across viewports, themes, languages, lazy load, and kit-apply hop', async ({
+  page,
+}) => {
+  for (const path of ['', 'zh-TW/'] as const) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(SITE_URL + path, { waitUntil: 'load' });
+    await expect(page.locator('.section-peek-img')).toHaveCount(8);
+
+    // Below-the-fold sprites far down the page (#start) remain lazy-deferred on the initial cold load.
+    if (path === '') {
+      const startDeferred = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLImageElement>('#start .section-peek-img')].every(
+          (img) => img.getAttribute('loading') === 'lazy' && img.naturalWidth === 0,
+        ),
+      );
+      expect(startDeferred, '/ #start sprites lazy-deferred on initial load').toBe(true);
+    }
+
+    // Scroll each placement into view and verify every sprite decodes with expected distinct species/outfits and attributes.
+    const expectedPaths = [
+      { sel: '#kits .section-peek-img', patterns: [/copilot\/architect\.webp$/, /muse\/writer\.webp$/] },
+      { sel: '#agents .section-peek-img', patterns: [/cline\/builder\.webp$/, /acp\/default\.webp$/] },
+      { sel: '#teams .section-peek-img', patterns: [/goose\/reviewer\.webp$/, /pi\/designer\.webp$/] },
+      { sel: '#start .section-peek-img', patterns: [/opencode\/security\.webp$/, /openhands\/researcher\.webp$/] },
+    ] as const;
+
+    for (const { sel, patterns } of expectedPaths) {
+      await page.locator(sel).first().scrollIntoViewIfNeeded();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (s) =>
+              [...document.querySelectorAll<HTMLImageElement>(s)].map((img) => ({
+                src: img.getAttribute('src') ?? '',
+                loaded: img.complete && img.naturalWidth > 0,
+                loading: img.getAttribute('loading'),
+                decoding: img.getAttribute('decoding'),
+                fetchpriority: img.getAttribute('fetchpriority'),
+              })),
+            sel,
+          ),
+        )
+        .toEqual(
+          patterns.map((pattern) => ({
+            src: expect.stringMatching(pattern),
+            loaded: true,
+            loading: 'lazy',
+            decoding: 'async',
+            fetchpriority: 'low',
+          })),
+        );
+    }
+
+    // Geometry, non-overlap, tuck behind cards, flush horizon clip, hit-testing, and zero horizontal overflow across viewports & themes.
+    for (const width of [320, 390, 640, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+        const label = `${path || '/'} @ ${width}px (${theme})`;
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflowX, `${label} overflowX`).toBeLessThanOrEqual(0);
+
+        for (const [stageSel, cardSel] of [
+          ['.section-peek-kits', '#kits .kits-stage'],
+          ['.section-peek-backends', '#agents .ui-backends'],
+          ['.section-peek-teams', '#teams .picker'],
+        ] as const) {
+          const box = await page.evaluate(
+            ({ s, c }) => {
+              const stage = document.querySelector(s)!;
+              const top = stage.getBoundingClientRect().top + window.scrollY - 120;
+              window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+              const group = document.querySelector(`${s} .section-peek-group`)!.getBoundingClientRect();
+              const card = document.querySelector(c)!.getBoundingClientRect();
+              const hit = document.elementFromPoint(
+                Math.min(card.right - 16, Math.max(card.left + 16, group.left + group.width / 2)),
+                card.top + 10,
+              );
+              return {
+                peekTop: group.top,
+                peekBottom: group.bottom,
+                cardTop: card.top,
+                withinCardX: group.left >= card.left - 1 && group.right <= card.right + 1,
+                hitCard: Boolean(hit?.closest(c)),
+                hitPeek: Boolean(hit?.closest('.section-peek')),
+              };
+            },
+            { s: stageSel, c: cardSel },
+          );
+          expect(box.peekTop, `${label} ${stageSel} peeks above card`).toBeLessThan(box.cardTop);
+          expect(box.peekBottom, `${label} ${stageSel} tucks behind card`).toBeGreaterThan(box.cardTop);
+          expect(box.withinCardX, `${label} ${stageSel} stays within card horizontally`).toBe(true);
+          expect(box.hitCard && !box.hitPeek, `${label} ${stageSel} card remains interactive on top`).toBe(true);
+        }
+
+        // Kits peeking characters clear the section heading/lead text above.
+        const kitsClear = await page.evaluate(() => {
+          const head = document.querySelector('#kits .section-head')!.getBoundingClientRect();
+          const group = document.querySelector('.section-peek-kits .section-peek-group')!.getBoundingClientRect();
+          return group.top >= head.bottom - 1;
+        });
+        expect(kitsClear, `${label} #kits clears section head`).toBe(true);
+
+        // Quick start horizon peek sits flush on the top seam of #start and clears #faq text above.
+        await page.locator('#start').scrollIntoViewIfNeeded();
+        const startBox = await page.evaluate(() => {
+          const start = document.querySelector('#start')!.getBoundingClientRect();
+          const horizon = document.querySelector('#start .section-peek-horizon')!.getBoundingClientRect();
+          const group = document.querySelector('#start .section-peek-group')!.getBoundingClientRect();
+          const faqLast = document.querySelector('#faq .faq > div:last-child')!.getBoundingClientRect();
+          return {
+            flushDelta: Math.abs(horizon.bottom - start.top),
+            clearsFaq: horizon.top >= faqLast.bottom - 1,
+            withinViewport: group.left >= 0 && group.right <= window.innerWidth + 1,
+            tucksAtSeam: group.top < start.top && group.bottom > start.top,
+          };
+        });
+        expect(startBox.flushDelta, `${label} #start horizon flush`).toBeLessThanOrEqual(1.5);
+        expect(startBox.clearsFaq, `${label} #start clears #faq`).toBe(true);
+        expect(startBox.withinViewport, `${label} #start within viewport`).toBe(true);
+        expect(startBox.tucksAtSeam, `${label} #start tucks at seam`).toBe(true);
+      }
+    }
+
+    // Applying a scenario kit triggers the finite compositor-only hop on .section-peek-kits .section-peek.
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.locator('#kits .kit-apply').first().scrollIntoViewIfNeeded();
+    await page.locator('#kits .kit-apply').first().click();
+    const hopAnim = await page.evaluate(() => getComputedStyle(document.querySelector('.section-peek-kits .section-peek')!).animationName);
+    expect(hopAnim, `${path || '/'} kit apply triggers hop`).toBe('hero-peek-hop');
+  }
+
+  // Use-cases page CTA horizon peek (EN & zh-TW) across desktop and phone widths.
+  for (const path of ['use-cases/', 'zh-TW/use-cases/'] as const) {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.goto(SITE_URL + path, { waitUntil: 'load' });
+    await page.locator('.uc-cta').scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.uc-cta .section-peek-img')].map((img) => ({
+            src: img.getAttribute('src') ?? '',
+            loaded: img.complete && img.naturalWidth > 0,
+            loading: img.getAttribute('loading'),
+          })),
+        ),
+      )
+      .toEqual([
+        { src: expect.stringMatching(/acp\/lead\.webp$/), loaded: true, loading: 'lazy' },
+        { src: expect.stringMatching(/muse\/designer\.webp$/), loaded: true, loading: 'lazy' },
+      ]);
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const check = await page.evaluate(() => {
+        const cta = document.querySelector('.uc-cta')!.getBoundingClientRect();
+        const horizon = document.querySelector('.uc-cta .section-peek-horizon')!.getBoundingClientRect();
+        const group = document.querySelector('.uc-cta .section-peek-group')!.getBoundingClientRect();
+        return {
+          ctaWithinViewport: cta.left >= -1 && cta.right <= window.innerWidth + 1,
+          groupWithinViewport: group.left >= 0 && group.right <= window.innerWidth + 1,
+          flushDelta: Math.abs(horizon.bottom - cta.top),
+          tucksAtSeam: group.top < cta.top && group.bottom > cta.top,
+        };
+      });
+      expect(check.ctaWithinViewport, `${path} @ ${width}px cta within viewport`).toBe(true);
+      expect(check.groupWithinViewport, `${path} @ ${width}px peek within viewport`).toBe(true);
+      expect(check.flushDelta, `${path} @ ${width}px flush`).toBeLessThanOrEqual(1.5);
+      expect(check.tucksAtSeam, `${path} @ ${width}px tucks at seam`).toBe(true);
+    }
+  }
+});
+
+test('extended section peeking characters disable motion under prefers-reduced-motion: reduce', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto(SITE_URL + 'zh-TW/', { waitUntil: 'load' });
+  await page.locator('#kits .kit-apply').first().scrollIntoViewIfNeeded();
+  await page.locator('#kits .kit-apply').first().click();
+  const state = await page.evaluate(() => {
+    const peek = getComputedStyle(document.querySelector('.section-peek-kits .section-peek')!);
+    const group = getComputedStyle(document.querySelector('.section-peek-kits .section-peek-group')!);
+    const img = getComputedStyle(document.querySelector('.section-peek-kits .section-peek-img')!);
+    return {
+      peekAnim: peek.animationName,
+      groupTransitionMs: parseFloat(group.transitionDuration) * 1000,
+      opacity: img.opacity,
+    };
+  });
+  expect(state.peekAnim).toBe('none');
+  expect(state.groupTransitionMs).toBeLessThanOrEqual(0.02);
+  expect(state.opacity).toBe('1');
 });

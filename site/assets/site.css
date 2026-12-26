@@ -1937,6 +1937,183 @@ html:not(.js) .cases-toggle {
   margin-bottom: clamp(48px, 6vw, 76px);
 }
 
+/* Section peeking characters: extends the hero peeking stage to additional opaque cards
+   (.kits-stage, .ui-backends, .picker) and the top seam of .section.start / .uc-cta,
+   showcasing the remaining member species in distinct role outfits with zero JS and zero CLS. */
+.section-peek-stage {
+  --section-peek-size: 84px;
+  --section-peek-space: 52px;
+  --section-peek-inset: 28px;
+  --section-peek-overlap: -14px;
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  padding-top: var(--section-peek-space);
+}
+
+.section-peek-kits {
+  margin-top: calc(var(--section-peek-space) * -0.45);
+}
+
+.section-peek {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--section-peek-size);
+  z-index: 0;
+  pointer-events: none;
+  user-select: none;
+  contain: layout style;
+}
+
+.section-peek-stage > :not(.section-peek) {
+  position: relative;
+  z-index: 1;
+}
+
+.section-peek-group {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+.section-peek-left {
+  left: var(--section-peek-inset);
+}
+
+.section-peek-right {
+  right: var(--section-peek-inset);
+}
+
+.section-peek-item {
+  position: relative;
+  display: block;
+  width: var(--section-peek-size);
+  height: var(--section-peek-size);
+  flex: none;
+  transform-origin: 50% 88%;
+  transform: translate3d(0, var(--peek-y, 0px), 0) rotate(var(--peek-tilt, 0deg));
+}
+
+.section-peek-group > .section-peek-item + .section-peek-item {
+  margin-left: var(--section-peek-overlap);
+}
+
+.section-peek-a {
+  --peek-tilt: -5deg;
+  --peek-y: 2px;
+  z-index: 1;
+}
+
+.section-peek-b {
+  --peek-tilt: 5deg;
+  --peek-y: 0px;
+  z-index: 2;
+}
+
+.section-peek-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: 50% 85%;
+}
+
+.section.start {
+  position: relative;
+}
+
+.section-peek-horizon {
+  --section-peek-size: 88px;
+  --section-peek-visible: 56px;
+  --section-peek-headroom: 10px;
+  --section-peek-inset: 28px;
+  --section-peek-overlap: -14px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: calc(var(--section-peek-visible) + var(--section-peek-headroom));
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  contain: layout style;
+}
+
+.section-peek-horizon-wrap {
+  position: relative;
+  height: 100%;
+}
+
+.section-peek-horizon .section-peek-group {
+  top: var(--section-peek-headroom);
+  height: var(--section-peek-size);
+}
+
+.section-peek-horizon .section-peek-left {
+  left: calc(var(--gutter) + var(--section-peek-inset));
+}
+
+.section-peek-horizon .section-peek-right {
+  right: calc(var(--gutter) + var(--section-peek-inset));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .section-peek-group {
+    transition: transform 0.35s var(--ease);
+  }
+
+  .section-peek-stage:focus-within .section-peek-group,
+  .section.start:focus-within .section-peek-group {
+    transform: translate3d(0, -6px, 0);
+  }
+
+  @media (hover: hover) {
+    .section-peek-stage:hover .section-peek-group,
+    .section.start:hover .section-peek-group {
+      transform: translate3d(0, -6px, 0);
+    }
+  }
+
+  .section-peek-kits:has(.kit-panel.is-active.is-applied) .section-peek {
+    animation: hero-peek-hop 0.45s var(--ease) 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .section-peek-stage {
+    --section-peek-size: 64px;
+    --section-peek-space: 39px;
+    --section-peek-inset: 18px;
+    --section-peek-overlap: -10px;
+  }
+
+  .section-peek-horizon {
+    --section-peek-size: 66px;
+    --section-peek-visible: 42px;
+    --section-peek-inset: 14px;
+    --section-peek-overlap: -10px;
+  }
+}
+
+@media (max-width: 380px) {
+  .section-peek-stage {
+    --section-peek-size: 54px;
+    --section-peek-space: 33px;
+    --section-peek-inset: 14px;
+    --section-peek-overlap: -10px;
+  }
+
+  .section-peek-horizon {
+    --section-peek-size: 54px;
+    --section-peek-visible: 35px;
+    --section-peek-inset: 10px;
+    --section-peek-overlap: -10px;
+  }
+}
+
 /* Agents: all twelve members grouped by signed-in accounts and open-source (your own model),
    beside the app's Model connections excerpt. Each member's colour appears only on its dot. */
 .agents-grid {
