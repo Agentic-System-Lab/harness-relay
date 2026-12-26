@@ -36,6 +36,7 @@ import {
   allowedHostsOf,
   DESKTOP_KEYRING_SERVICE,
   ensureDefaultChatsDir,
+  envVar,
   finalizeDefaultFolder,
   loginShell,
   loginShellEnv,
@@ -785,24 +786,29 @@ function run(): void {
   }
 
   /**
-   * Resolves the fallback working directory (`RELAY_DEFAULT_CWD`): fresh installs get `~/Harness Relay/chats`
+   * Resolves the fallback working directory (`RELAY_DEFAULT_CWD`): fresh installs get `~/harnessrelay/chats`
    * created automatically and persisted in `desktop.json`; existing installs keep the user's home folder
    * unless changed in Settings or overridden by `RELAY_DEFAULT_CWD`.
    */
   async function resolveDesktopDefaultCwd(): Promise<string> {
     const home = homedir();
     const dataDir = nativeDataDir();
-    let hasExistingData = existsSync(join(dataDir, 'relay.db')) || Boolean(prefs.wslRan);
-    if (!hasExistingData && !prefs.defaultFolder && !env.RELAY_DEFAULT_CWD?.trim() && process.platform === 'win32') {
+    const envDefaultCwd = envVar(env, 'RELAY_DEFAULT_CWD');
+    let hasExistingData = existsSync(join(dataDir, 'relay.db')) || existsSync(join(userData, 'data', 'relay.db')) || Boolean(prefs.wslRan);
+    if (!hasExistingData && !prefs.defaultFolder && !envDefaultCwd?.trim() && process.platform === 'win32') {
       // A Windows install whose desktop.json was reset may still have an existing WSL2 database.
       const probed = await probeWslStatus(wslHost(env)).catch(() => undefined);
       if (probed?.hasWslData) {
         wslHasData = true;
         hasExistingData = true;
+      } else if (probed?.distroPresent && probed.problem) {
+        // Distro exists but DB probe failed transiently: fall back to home without locking desktop.json.
+        log.write(`[app] WSL2 data probe failed (${probed.problem}); keeping ${home} without persisting defaultFolder\n`);
+        return home;
       }
     }
     let decision = resolveDefaultFolder({
-      envDefaultCwd: env.RELAY_DEFAULT_CWD,
+      envDefaultCwd,
       saved: prefs.defaultFolder,
       hasExistingData,
       home,

@@ -37,7 +37,7 @@ src/main.ts          the window, the tray menu, updates, its own check (--smoke-
                      the only file that imports electron
 src/supervisor.ts    starting, watching and stopping the server; sign-in links and how many conversations
                      have agents at work
-src/env.ts           the login shell's environment (Windows': at a restart), the server's environment, and fresh-install ~/Harness Relay/chats creation
+src/env.ts           the login shell's environment (Windows': at a restart), the server's environment, and fresh-install ~/harnessrelay/chats creation
 src/wsl.ts           on Windows, the server in WSL2 by default: the app's own distribution (HarnessRelay) set up,
                      guided elevated install/update (`wsl --install --no-distribution`, `wsl --update`) and auto-apply,
                      the server copied in and run there through wsl.exe, its messages over stdio, Windows' paths

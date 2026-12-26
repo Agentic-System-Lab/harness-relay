@@ -959,17 +959,17 @@ describe('the account folders Harness Relay keeps (signInFolders)', () => {
     },
   );
 
-  it('allows edit mode in ~/Harness Relay/chats while still refusing the home folder itself', () => {
+  it('allows edit mode in ~/harnessrelay/chats while still refusing the home folder itself', () => {
     const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'relay-chats-protect-')));
     try {
-      const chats = join(fakeHome, 'Harness Relay', 'chats');
+      const chats = join(fakeHome, 'harnessrelay', 'chats');
       mkdirSync(chats, { recursive: true });
       const opts = { home: fakeHome, env: {} };
       expect(relayFolderRefusal({ permission: 'edit', cwd: fakeHome }, opts)).toBeDefined();
       expect(relayFolderRefusal({ permission: 'edit', cwd: chats }, opts)).toBeUndefined();
-      // Even with WSL2 Windows protected dirs (AppData, userData, Documents\PowerShell), ~/Harness Relay/chats stays editable.
+      // Even with WSL2 Windows protected dirs (AppData, userData, Documents\PowerShell), ~/harnessrelay/chats stays editable.
       const wslHome = join(fakeHome, 'win-user');
-      const wslChats = join(wslHome, 'Harness Relay', 'chats');
+      const wslChats = join(wslHome, 'harnessrelay', 'chats');
       const wslProtected = [
         join(wslHome, 'AppData'),
         join(wslHome, 'AppData', 'Roaming', 'Harness Relay'),

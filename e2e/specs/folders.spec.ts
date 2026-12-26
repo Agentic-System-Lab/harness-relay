@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import {
@@ -16,7 +16,7 @@ import {
 } from '../support/app';
 import { chatWith, CLIS, eachCli, endsTurnNote, member, needsBelowFull, withClis, writtenBy } from '../support/clis';
 
-/** The folders the box holds, as their chips' titles have them (each chip shows its folder's name only). */
+/** The folders the box holds, as their chips' titles have them (each chip shows its folder's full path). */
 const chipPaths = (chips: Locator) => chips.evaluateAll((els) => els.map((el) => el.getAttribute('title')));
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -77,8 +77,8 @@ test.describe('several working directories', () => {
     const box = page.getByRole('combobox', { name: 'Folders' });
     const chips = page.locator('.cwd-chip');
     await expect.poll(() => chipPaths(chips)).toEqual([relay.workDir]);
-    // The folder's name, not its whole path.
-    await expect(chips.first().locator('.cwd-chip-path')).toHaveText(basename(relay.workDir));
+    // Shows the folder's full path.
+    await expect(chips.first().locator('.cwd-chip-path')).toHaveText(relay.workDir);
     for (const dir of [second, third]) {
       await box.fill(dir);
       await box.press('Enter');
@@ -201,7 +201,7 @@ test.describe('desktop default chats folder', () => {
   test.use({
     serverEnv: async ({}, use) => {
       const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'relay-e2e-chats-')));
-      const chats = join(fakeHome, 'Harness Relay', 'chats');
+      const chats = join(fakeHome, 'harnessrelay', 'chats');
       mkdirSync(chats, { recursive: true });
       try {
         await use({ RELAY_DEFAULT_CWD: chats });
@@ -211,21 +211,37 @@ test.describe('desktop default chats folder', () => {
     },
   });
 
-  test('starts in ~/Harness Relay/chats with Approve for me allowed out of the box', async ({ page, serverEnv }) => {
+  test('starts in ~/harnessrelay/chats with full path shown and Approve for me allowed across viewports', async ({ page, serverEnv }) => {
     const expected = serverEnv.RELAY_DEFAULT_CWD!;
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await openSettingsCategory(page, 'Advanced');
     const card = page.locator('#settings-cwd');
     const settingsChips = card.locator('.cwd-chip');
     await expect.poll(() => chipPaths(settingsChips)).toEqual([expected]);
-    await expect(settingsChips.first().locator('.cwd-chip-path')).toHaveText('chats');
+    await expect(settingsChips.first().locator('.cwd-chip-path')).toHaveText(expected);
 
     await page.getByRole('button', { name: 'New chat' }).first().click();
+    await expect(page.locator('.chat-options > summary')).toContainText(expected);
     await page.locator('.chat-options > summary').click();
     const chatChips = page.locator('.cwd-chip');
     await expect.poll(() => chipPaths(chatChips)).toEqual([expected]);
-    await expect(chatChips.first().locator('.cwd-chip-path')).toHaveText('chats');
+    await expect(chatChips.first().locator('.cwd-chip-path')).toHaveText(expected);
     await expect(page.getByRole('button', { name: 'Approve for me', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+    // Verify full-path chip & summary stay overflow-free across phone, tablet, and desktop widths.
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `new chat horizontal overflow at ${width}px`).toBeLessThanOrEqual(0);
+    }
+
+    await page.goto(`${page.url().split('#')[0]}#/settings/cwd`);
+    await expect(card.locator('.cwd-chip-path').first()).toHaveText(expected);
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `settings horizontal overflow at ${width}px`).toBeLessThanOrEqual(0);
+    }
   });
 });
 

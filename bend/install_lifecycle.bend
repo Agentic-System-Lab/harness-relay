@@ -300,7 +300,7 @@ type DefaultFolderDecision is Data:
 
 # Mirrors `resolveDefaultFolder()` in `desktop/src/env.ts`.
 # Explicit `RELAY_DEFAULT_CWD` always wins; saved desktop preference is preserved without recreating
-# directories; existing installs keep home; fresh installs create and persist `~/Harness Relay/chats`.
+# directories; existing installs keep home; fresh installs create and persist `~/harnessrelay/chats`.
 def desktop_default_folder(
   has_env_override: Bool,
   saved: DefaultFolderSaved,
@@ -319,7 +319,7 @@ def desktop_default_folder(
       DefaultFolderDec{SourceChats{}, True{}, PersistChats{}}
 
 # Mirrors `finalizeDefaultFolder()` in `desktop/src/env.ts`.
-# If creating `~/Harness Relay/chats` fails (symlink, file in the way, permission denied),
+# If creating `~/harnessrelay/chats` fails (symlink, file in the way, permission denied),
 # fall back to `SourceHome` and never persist `PersistChats`.
 def desktop_default_folder_outcome(
   dec: DefaultFolderDecision,

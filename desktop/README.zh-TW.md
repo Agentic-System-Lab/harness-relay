@@ -36,7 +36,7 @@ npm install --prefix desktop     # Electron、electron-builder 與 esbuild，一
 src/main.ts          視窗、系統匣選單、更新、它自己的檢查（--smoke-test）與 app 的生命週期；
                      唯一匯入 electron 的檔案
 src/supervisor.ts    啟動、看顧與停止伺服器；登入連結，以及有幾個對話的 agent 正在工作
-src/env.ts           登入 shell 的環境（Windows 則是重新啟動時讀取的環境）、伺服器的環境，以及全新安裝 ~/Harness Relay/chats 資料夾建立
+src/env.ts           登入 shell 的環境（Windows 則是重新啟動時讀取的環境）、伺服器的環境，以及全新安裝 ~/harnessrelay/chats 資料夾建立
 src/wsl.ts           在 Windows 上預設讓伺服器在 WSL2 中執行：設定 app 自己的發行版（HarnessRelay）、
                      透過系統管理員提權引導安裝／更新 WSL（`wsl --install --no-distribution`、`wsl --update`）與自動套用，
                      把伺服器複製進去、透過 wsl.exe 在那裡執行，訊息走 stdio，以及 Windows 路徑的轉換

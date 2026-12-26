@@ -521,7 +521,7 @@ Against stand-ins for Render's and Neon's APIs on this computer (`support/cloud.
 | The file browser lists every working directory | Claude Code | **Files** has a **Folder** list with both folders; the second shows its own files. |
 | In parallel mode each member gets a worktree of each folder, and Apply applies them all | Claude Code, Codex | Both replies have a worktree change in each folder; **Apply** writes Codex's files in both folders. |
 | Settings' default working directories are where new chats start | — | A folder saved in **Settings → Advanced → Default folders** is in the box of the next new chat. |
-| Desktop default chats folder starts with Approve for me allowed | — | Starting with `RELAY_DEFAULT_CWD` pointing to `Harness Relay/chats` shows `chats` in **Settings → Advanced → Default folders** and opens **New chat** in `chats` with **Approve for me** selected rather than downgraded to Read-only. |
+| Desktop default chats folder starts with Approve for me allowed | — | Starting with `RELAY_DEFAULT_CWD` pointing to `harnessrelay/chats` shows the full path in **Settings → Advanced → Default folders**, **New chat**'s summary and folder chips, starts with **Approve for me** selected rather than Read-only, and stays free of horizontal overflow at 320px, 390px, 768px and 1280px. |
 | The folder dialog adds the folders chosen in it, and the chat starts in all of them | Linux only | **Choose folders…** (the fake `zenity`) adds two folders; the dialog opened inside the last folder, with several allowed and an English title; the new chat has the three folders. |
 | The folder dialog in Chinese, on a server without a UTF-8 locale | Linux only | The dialog's title is in Chinese and it gets `LC_CTYPE=C.UTF-8`; Cancel adds nothing. |
 

@@ -148,10 +148,13 @@ describe("the server's environment", () => {
     expect(env.RELAY_DEFAULT_CWD).toBe('/code');
   });
 
-  it('uses defaultCwd when provided and RELAY_DEFAULT_CWD is unset, and lets RELAY_DEFAULT_CWD override it', () => {
-    const chats = '/home/me/Harness Relay/chats';
+  it('uses defaultCwd when provided and RELAY_DEFAULT_CWD is unset, and lets RELAY_DEFAULT_CWD override it (case-insensitively)', () => {
+    const chats = '/home/me/harnessrelay/chats';
     expect(serverEnv({ ...o, base, defaultCwd: chats }).RELAY_DEFAULT_CWD).toBe(chats);
     expect(serverEnv({ ...o, base: { ...base, RELAY_DEFAULT_CWD: '/override' }, defaultCwd: chats }).RELAY_DEFAULT_CWD).toBe('/override');
+    expect(serverEnv({ ...o, base: { ...base, relay_default_cwd: '/lower-override' }, defaultCwd: chats }).RELAY_DEFAULT_CWD).toBe(
+      '/lower-override',
+    );
     expect(serverEnv({ ...o, base, defaultCwd: '   ' }).RELAY_DEFAULT_CWD).toBe('/home/me');
   });
 
@@ -214,16 +217,16 @@ describe("Windows' current environment, read again at a restart", () => {
 });
 
 describe('default chats folder for fresh desktop installs', () => {
-  it('builds ~/Harness Relay/chats on POSIX and Windows', () => {
-    expect(DEFAULT_CHATS_FOLDER).toEqual(['Harness Relay', 'chats']);
-    expect(defaultChatsDir('/Users/alice', posix.join)).toBe('/Users/alice/Harness Relay/chats');
-    expect(defaultChatsDir('/home/alice', posix.join)).toBe('/home/alice/Harness Relay/chats');
-    expect(defaultChatsDir('C:\\Users\\alice', win32.join)).toBe('C:\\Users\\alice\\Harness Relay\\chats');
+  it('builds ~/harnessrelay/chats on POSIX and Windows', () => {
+    expect(DEFAULT_CHATS_FOLDER).toEqual(['harnessrelay', 'chats']);
+    expect(defaultChatsDir('/Users/alice', posix.join)).toBe('/Users/alice/harnessrelay/chats');
+    expect(defaultChatsDir('/home/alice', posix.join)).toBe('/home/alice/harnessrelay/chats');
+    expect(defaultChatsDir('C:\\Users\\alice', win32.join)).toBe('C:\\Users\\alice\\harnessrelay\\chats');
   });
 
-  it('gives fresh installs ~/Harness Relay/chats, keeps existing installs on home, and always honors RELAY_DEFAULT_CWD', () => {
+  it('gives fresh installs ~/harnessrelay/chats, keeps existing installs on home, and always honors RELAY_DEFAULT_CWD', () => {
     const home = '/Users/alice';
-    const chats = '/Users/alice/Harness Relay/chats';
+    const chats = '/Users/alice/harnessrelay/chats';
     // Fresh install (no saved choice, no existing data): create chats and persist 'chats'.
     const fresh = resolveDefaultFolder({ hasExistingData: false, home, chatsDir: chats });
     expect(fresh).toEqual({ source: 'chats', cwd: chats, createChatsDir: true, persist: 'chats' });
@@ -261,40 +264,47 @@ describe('default chats folder for fresh desktop installs', () => {
     });
   });
 
-  it('creates Harness Relay/chats safely and is idempotent when already present', () => {
+  it('creates harnessrelay/chats safely and is idempotent when already present', () => {
     const fakeHome = mkdtempSync(join(dir, 'home-ok-'));
     const first = ensureDefaultChatsDir(fakeHome);
-    expect(first).toEqual({ ok: true, path: join(fakeHome, 'Harness Relay', 'chats') });
+    expect(first).toEqual({ ok: true, path: join(fakeHome, 'harnessrelay', 'chats') });
     expect(statSync(first.path).isDirectory()).toBe(true);
     // Running again succeeds cleanly.
     expect(ensureDefaultChatsDir(fakeHome)).toEqual(first);
   });
 
-  it('refuses a regular file in the way or a missing home folder', () => {
+  it('refuses a regular file, an existing git repository at ~/harnessrelay, or a missing home folder', () => {
     const fileParentHome = mkdtempSync(join(dir, 'home-file-parent-'));
-    writeFileSync(join(fileParentHome, 'Harness Relay'), 'not a folder');
+    writeFileSync(join(fileParentHome, 'harnessrelay'), 'not a folder');
     expect(ensureDefaultChatsDir(fileParentHome).ok).toBe(false);
 
     const fileChatsHome = mkdtempSync(join(dir, 'home-file-chats-'));
-    mkdirSync(join(fileChatsHome, 'Harness Relay'));
-    writeFileSync(join(fileChatsHome, 'Harness Relay', 'chats'), 'not a folder');
+    mkdirSync(join(fileChatsHome, 'harnessrelay'));
+    writeFileSync(join(fileChatsHome, 'harnessrelay', 'chats'), 'not a folder');
     expect(ensureDefaultChatsDir(fileChatsHome).ok).toBe(false);
+
+    const gitRepoHome = mkdtempSync(join(dir, 'home-git-parent-'));
+    mkdirSync(join(gitRepoHome, 'harnessrelay', '.git'), { recursive: true });
+    const gitRes = ensureDefaultChatsDir(gitRepoHome);
+    expect(gitRes.ok).toBe(false);
+    expect(gitRes.reason).toContain('git repository');
 
     expect(ensureDefaultChatsDir(join(dir, 'does-not-exist')).ok).toBe(false);
   });
 
-  posixIt('refuses symbolic links at Harness Relay or chats', () => {
+  it('refuses symbolic links (and NTFS junctions on Windows) at harnessrelay or chats', () => {
     const target = mkdtempSync(join(dir, 'symlink-target-'));
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
 
     const linkParentHome = mkdtempSync(join(dir, 'home-link-parent-'));
-    symlinkSync(target, join(linkParentHome, 'Harness Relay'));
+    symlinkSync(target, join(linkParentHome, 'harnessrelay'), linkType);
     const parentRes = ensureDefaultChatsDir(linkParentHome);
     expect(parentRes.ok).toBe(false);
     expect(parentRes.reason).toContain('symbolic link');
 
     const linkChatsHome = mkdtempSync(join(dir, 'home-link-chats-'));
-    mkdirSync(join(linkChatsHome, 'Harness Relay'));
-    symlinkSync(target, join(linkChatsHome, 'Harness Relay', 'chats'));
+    mkdirSync(join(linkChatsHome, 'harnessrelay'));
+    symlinkSync(target, join(linkChatsHome, 'harnessrelay', 'chats'), linkType);
     const chatsRes = ensureDefaultChatsDir(linkChatsHome);
     expect(chatsRes.ok).toBe(false);
     expect(chatsRes.reason).toContain('symbolic link');

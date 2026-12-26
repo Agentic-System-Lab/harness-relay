@@ -1155,8 +1155,8 @@ describe('guided WSL2 install, update, elevation, probing and atomic data placem
     expect(powershellExe({ SYSTEMROOT: 'D:\\Win' })).toBe('D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
   });
 
-  it('translates the fresh desktop chats folder path (with spaces) into WSL2 without overlapping protected Windows folders', () => {
-    const winChats = 'C:\\Users\\Ann\\Harness Relay\\chats';
+  it('translates the fresh desktop chats folder path into WSL2 without overlapping protected Windows folders', () => {
+    const winChats = 'C:\\Users\\Ann\\harnessrelay\\chats';
     const protectedDirs = windowsProtectedFolders({
       env: { USERPROFILE: 'C:\\Users\\Ann', LOCALAPPDATA: 'C:\\Users\\Ann\\AppData\\Local' },
       home: 'C:\\Users\\Ann',
@@ -1170,7 +1170,7 @@ describe('guided WSL2 install, update, elevation, probing and atomic data placem
       { PORT: '8787', HOST: '127.0.0.1', RELAY_DEFAULT_CWD: winChats },
       { windowsEnv: { SystemRoot: 'C:\\Windows' }, serverDir: '/home/relay/.harness-relay/server-1', protectedDirs },
     );
-    expect(launch.env.RELAY_DEFAULT_CWD).toBe('/mnt/c/Users/Ann/Harness Relay/chats');
+    expect(launch.env.RELAY_DEFAULT_CWD).toBe('/mnt/c/Users/Ann/harnessrelay/chats');
     expect(launch.env.WSLENV?.split(':')).toContain('RELAY_DEFAULT_CWD/u');
     const protectedInWsl = JSON.parse(launch.env.RELAY_WINDOWS_PROTECTED!) as string[];
     for (const p of protectedInWsl) {

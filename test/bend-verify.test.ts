@@ -10120,7 +10120,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const persistToTag = (p?: 'chats' | 'home') => (p === 'chats' ? 'PersistChats' : p === 'home' ? 'PersistHome' : 'PersistNone');
 
     const home = '/Users/alice';
-    const chats = '/Users/alice/Harness Relay/chats';
+    const chats = '/Users/alice/harnessrelay/chats';
 
     for (const hasEnv of [false, true]) {
       for (const saved of savedCases) {

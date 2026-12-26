@@ -54,7 +54,7 @@ export interface DesktopPrefs {
   wslRebootAt?: number;
   /**
    * Which fallback default working directory this desktop install uses when neither `RELAY_DEFAULT_CWD`
-   * nor Settings' saved `default_cwd` is set: `'chats'` (`~/Harness Relay/chats`) for a fresh install,
+   * nor Settings' saved `default_cwd` is set: `'chats'` (`~/harnessrelay/chats`) for a fresh install,
    * or `'home'` (the user's home folder) for an existing install upgraded from an earlier version.
    */
   defaultFolder?: 'chats' | 'home';
