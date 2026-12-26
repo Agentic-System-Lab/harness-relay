@@ -586,7 +586,7 @@ jobs:
           fi
           cp -R "${unpacked[0]}" "$stage/app"
           cp desktop/build/app/package.json desktop/build/app/LICENSE "$stage/meta/app/"
-          cp desktop/build/resources/icon.png "$stage/meta/resources/"
+          cp desktop/build/resources/icon.png desktop/build/resources/icon.ico "$stage/meta/resources/"
 
       - name: Upload unpacked Windows app for signing
         if: runner.os == 'Windows' && needs.win_signing.outputs.enabled == 'true'
@@ -746,11 +746,11 @@ jobs:
         run: |
           mkdir -p desktop/build/app desktop/build/resources
           cp signed-x64/meta/app/package.json signed-x64/meta/app/LICENSE desktop/build/app/
-          cp signed-x64/meta/resources/icon.png desktop/build/resources/
+          cp signed-x64/meta/resources/icon.png signed-x64/meta/resources/icon.ico desktop/build/resources/
           (cd desktop && npx electron-builder --prepackaged ../signed-x64/app --win nsis --x64 --publish never -c.nsis.packElevateHelper=false -c.artifactName='Harness-Relay-${env.RELAY_VERSION}-${os}-${arch}.${ext}')
 
           cp signed-arm64/meta/app/package.json signed-arm64/meta/app/LICENSE desktop/build/app/
-          cp signed-arm64/meta/resources/icon.png desktop/build/resources/
+          cp signed-arm64/meta/resources/icon.png signed-arm64/meta/resources/icon.ico desktop/build/resources/
           (cd desktop && npx electron-builder --prepackaged ../signed-arm64/app --win nsis --arm64 --publish never -c.nsis.packElevateHelper=false -c.artifactName='Harness-Relay-${env.RELAY_VERSION}-${os}-${arch}.${ext}')
 
           node scripts/sign-win.ts verify-file "signed-x64/app/Harness Relay.exe" "signed-arm64/app/Harness Relay.exe"

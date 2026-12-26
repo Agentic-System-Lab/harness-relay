@@ -37,6 +37,7 @@ electronFuses:
   # desktop/scripts/check-package.ts reads these back from the packaged app.
 mac:
   target: dmg
+  icon: icon.png
   category: public.app-category.developer-tools
   # Signed ad hoc, the same on every computer (not with a certificate found in the keychain): Apple
   # Silicon runs no unsigned code, and the fuses above change the binary after it was linked.
@@ -58,12 +59,23 @@ mac:
       to: zh_TW.lproj/InfoPlist.strings
 win:
   target: nsis
+  icon: icon.ico
+  # Ship icon.ico outside app.asar so Win32 LoadImageW (BrowserWindow icon) can read every size natively.
+  extraResources:
+    - from: build/resources/icon.ico
+      to: icon.ico
 nsis:
   oneClick: true
   perMachine: false
   # Per-user install never elevates, and keeping elevate.exe out avoids packing an unsigned helper
   # during `pack_win` (--prepackaged) and reduces antivirus false positives.
   packElevateHelper: false
+  include: nsis/installer.nsh
+  installerIcon: icon.ico
+  uninstallerIcon: icon.ico
+  installerHeaderIcon: icon.ico
 linux:
   target: AppImage
+  icon: icons
+  syncDesktopName: true
   category: Development

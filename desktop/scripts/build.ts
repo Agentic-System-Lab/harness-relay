@@ -31,7 +31,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { DESKTOP_ICONS, encodePngRgba, rasterizeIcon } from '../src/icons';
+import { buildWindowsIco, DESKTOP_ICONS, encodePngRgba, LINUX_ICON_SIZES, rasterizeIcon } from '../src/icons';
 import { appManifest } from '../src/manifest';
 import { encodeUpdateSource, updateSourceFingerprint, updateSourceFrom } from '../src/updateSource';
 import { devVersion, parseVersion, RELEASE_TIME_ZONE, semverOf, todayIn } from '../../scripts/release';
@@ -161,6 +161,16 @@ for (const icon of DESKTOP_ICONS) {
   const dir = icon.file === 'icon.png' ? join(OUT, 'resources') : join(OUT, 'app/icons');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, icon.file), encodePngRgba(icon.size, rasterizeIcon(icon)));
+}
+// Windows multi-resolution ICO (32-bit BGRA DIB for 16–128 px, PNG for 256 px): used directly by
+// electron-builder for the executable, installer, uninstaller, and shipped in resources/ for BrowserWindow.
+mkdirSync(join(OUT, 'resources'), { recursive: true });
+writeFileSync(join(OUT, 'resources', 'icon.ico'), buildWindowsIco());
+// Linux freedesktop hicolor icon set (16–512 px): electron-builder copies the whole set into the AppImage.
+const linuxIconsDir = join(OUT, 'resources', 'icons');
+mkdirSync(linuxIconsDir, { recursive: true });
+for (const size of LINUX_ICON_SIZES) {
+  writeFileSync(join(linuxIconsDir, `${size}x${size}.png`), encodePngRgba(size, rasterizeIcon({ size, style: 'app' })));
 }
 
 const from = `updates downloaded from ${updates.value.repo}${updates.value.token ? ', with a token' : ''}`;

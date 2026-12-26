@@ -155,7 +155,16 @@ import { cuaOutdated, cuaPreviousFolder, findCua, previousCua } from '../src/ser
 import { ComputerService } from '../src/server/computer/session';
 import { Handovers } from '../src/server/browser/handover';
 import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
-import { afterWslSetupCommand, migrationGate, rebootFailureOutcome, serverRuntime, wslActionFor, WSL_TRIES } from '../desktop/src/wsl';
+import {
+  afterWslSetupCommand,
+  migrationGate,
+  rebootFailureOutcome,
+  serverRuntime,
+  shouldRetryWslInstall,
+  wslActionFor,
+  WSL_TRIES,
+} from '../desktop/src/wsl';
+import { icoEncodingForSize, packagedIconsValid, trayIconPath, windowIconPath } from '../desktop/src/icons';
 import {
   canAdmitCustomAcp,
   customAcpClientRequestAllowed,
@@ -10014,6 +10023,85 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             tsAllowed = false;
           }
           expect(tsAllowed, `${cur.tag}/${installerValid}/${signerMatches}`).toBe(bendAllowed);
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend desktop_icons and wsl_should_retry_install against real TS code', async () => {
+    const deskIcons = await load('desktop_icons');
+    const wsl = await load('wsl_setup');
+    const bools = [false, true];
+    const platforms = [
+      { ts: 'darwin' as const, bend: { $: 'PlatDarwin' } },
+      { ts: 'win32' as const, bend: { $: 'PlatWin32' } },
+      { ts: 'linux' as const, bend: { $: 'PlatLinux' } },
+    ];
+
+    // 1. ICO frame encoding: < 256 must be DIB, 256 must be PNG.
+    for (const size of [16, 24, 32, 48, 64, 128, 256]) {
+      const bendEnc = (deskIcons.ico_entry_encoding!(size >= 256) as { $: string }).$;
+      expect(icoEncodingForSize(size)).toBe(bendEnc === 'EncPng' ? 'png' : 'dib');
+    }
+
+    // 2. Runtime BrowserWindow icon path resolution across platforms, packaged/dev modes, and icon.ico presence.
+    for (const plat of platforms) {
+      for (const packaged of bools) {
+        for (const icoOnDisk of bools) {
+          const bendKind = (deskIcons.window_icon_kind!(plat.bend, icoOnDisk) as { $: string }).$;
+          const resolved = windowIconPath({
+            platform: plat.ts,
+            packaged,
+            appPath: '/app.asar',
+            resourcesPath: '/res',
+            exists: () => icoOnDisk,
+          });
+          const tsKind = resolved === undefined ? 'WinIconNone' : resolved.endsWith('.ico') ? 'WinIconIco' : 'WinIconPng';
+          expect(tsKind, `${plat.ts} packaged=${packaged} icoOnDisk=${icoOnDisk}`).toBe(bendKind);
+        }
+      }
+    }
+
+    // 3. Tray icon style across platforms.
+    for (const plat of platforms) {
+      const bendTray = (deskIcons.tray_icon_kind!(plat.bend) as { $: string }).$;
+      const tsTray = trayIconPath({ platform: plat.ts, appPath: '/app' }).template ? 'TrayTemplate' : 'TrayColor';
+      expect(tsTray, plat.ts).toBe(bendTray);
+    }
+
+    // 4. Packaged icon completeness gate across platforms.
+    for (const plat of platforms) {
+      for (const hasRuntimePngs of bools) {
+        for (const hasPlatformIcon of bools) {
+          for (const hasDesktopName of bools) {
+            const bendOk = Boolean(deskIcons.packaged_icons_valid!(plat.bend, hasRuntimePngs, hasPlatformIcon, hasDesktopName));
+            const tsOk = packagedIconsValid({ platform: plat.ts, hasRuntimePngs, hasPlatformIcon, hasDesktopName });
+            expect(tsOk, `${plat.ts} rt=${hasRuntimePngs} plat=${hasPlatformIcon} dn=${hasDesktopName}`).toBe(bendOk);
+          }
+        }
+      }
+    }
+
+    // 5. WSL transient install retry gate across all problem kinds, attempt budgets, and transient flags.
+    const problems: { ts: WslProblem; bend: { $: string } }[] = [
+      { ts: 'not-installed', bend: { $: 'ProbNotInstalled' } },
+      { ts: 'not-enabled', bend: { $: 'ProbNotEnabled' } },
+      { ts: 'old', bend: { $: 'ProbOld' } },
+      { ts: 'wsl1', bend: { $: 'ProbWsl1' } },
+      { ts: 'virtualization', bend: { $: 'ProbVirtualization' } },
+      { ts: 'failed', bend: { $: 'ProbFailed' } },
+    ];
+    for (const belowMax of bools) {
+      for (const prob of problems) {
+        for (const isTransient of bools) {
+          const bendRetry = Boolean(wsl.wsl_should_retry_install!(belowMax, prob.bend, isTransient));
+          const tsRetry = shouldRetryWslInstall({
+            attempt: belowMax ? 1 : 3,
+            maxAttempts: 3,
+            problem: prob.ts,
+            transient: isTransient,
+          });
+          expect(tsRetry, `below=${belowMax} prob=${prob.ts} trans=${isTransient}`).toBe(bendRetry);
         }
       }
     }

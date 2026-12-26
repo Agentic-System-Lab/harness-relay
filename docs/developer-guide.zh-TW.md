@@ -1265,7 +1265,7 @@ Harness Relay 在 `bend/` 用 Bend 2 建模十四個範圍：權限（包括誰�
 - 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門、推薦情境工具包與內嵌技能編輯閘門（`bend/features.bend` 的 `rec_*`）、CSV／TSV 檔案預覽檢視模式／截斷／複製不變量（`bend/features.bend` 的 `delimited_*`）、節慶外觀偏好／語言分流／閏月排除／重疊優先權不變量（`bend/features.bend` 的 `seasonal_*`），或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
 - 持久執行：執行紀錄的狀態或階段、重新啟動中斷的執行的恢復、下一次執行開始時還沒結束的執行變成怎樣、計時器何時觸發或再被取走、成員的一輪何時因用量上限延後與何時再輪、暫停提醒、回合的看門狗、訊號的重試，或全新 session 的歷史縮短（`bend/durable.bend`）。
 - 階層式軟預算與登入失效主動提醒：各層級阻擋、Claude `--max-budget-usd` 剩餘預算與重試收緊、`auth` 失敗不盲目重試、帳號故障轉移優先、去重冷卻與恢復清除（`bend/budget_auth.bend`）。
-- 本機受管 Ollama 安裝／移除與快速連線閘門（`bend/ollama.bend`）、模型層級角色指引解析優先序、`extend`/`replace` 組合、私人端點託管家族隔離與唯讀優先序（`bend/role_guides.bend`）、外部工具安裝／更新／回滾／啟動恢復、最低版本擋關與原子可攜壓縮檔發佈不變量（`bend/install_lifecycle.bend`），以及 Windows WSL2 引導設定、UAC 提權邊界、重開機自動套用狀態轉換、重開機後失敗處理與原生資料遷移安全閘門（`bend/wsl_setup.bend`）。
+- 本機受管 Ollama 安裝／移除與快速連線閘門（`bend/ollama.bend`）、模型層級角色指引解析優先序、`extend`/`replace` 組合、私人端點託管家族隔離與唯讀優先序（`bend/role_guides.bend`）、外部工具安裝／更新／回滾／啟動恢復、最低版本擋關與原子可攜壓縮檔發佈不變量（`bend/install_lifecycle.bend`）、Windows WSL2 引導設定、UAC 提權邊界、重開機自動套用狀態轉換、重開機後失敗處理、暫時性發行版下載重試與原生資料遷移安全閘門（`bend/wsl_setup.bend`），以及跨平台桌面圖示編碼、執行期選用與打包完整性不變量（`bend/desktop_icons.bend`）。
 
 **哪些改動不需要 Bend：** 純 UI 樣式與文案、翻譯、純文件修改、CLI 串流 parser 接線，或不涉及安全性或狀態機不變量的排版調整。
 
