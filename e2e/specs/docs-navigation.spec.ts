@@ -423,3 +423,83 @@ test('opens Projects from Work with your team and follows an old project bookmar
     await expect(page).toHaveURL(SITE_URL + path + 'projects/');
   }
 });
+
+test('characters and outfits docs page supports matrix, filtering, dialog preview, jump links and zero overflow across viewports', async ({
+  page,
+}) => {
+  for (const [langPath, heading, cardsTab, filterMember, searchTerm, emptyQuery] of [
+    ['docs/', 'Characters and outfits', 'Filter cards', 'claude', 'regalia', 'zzzz-no-match'],
+    ['zh-TW/docs/', '角色與服裝', '篩選卡片瀏覽', 'claude', '首席', 'zzzz-不存在'],
+  ] as const) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(SITE_URL + langPath + 'agents/#character-avatars');
+    await page.locator('#character-avatars a[href="../avatars/"]').click();
+    await expect(page).toHaveURL(SITE_URL + langPath + 'avatars/');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
+
+    // Matrix shows all 12 × 9 = 108 sprites and loads them with natural dimensions.
+    const matrixCells = page.locator('[data-avatar-panel="matrix"] [data-avatar-open]');
+    await expect(matrixCells).toHaveCount(108);
+    const firstImg = matrixCells.first().locator('img');
+    await expect.poll(() => firstImg.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(256);
+
+    // Clicking a matrix cell opens the detail dialog; Escape closes and restores focus.
+    const leadCell = page.locator('[data-avatar-panel="matrix"] [data-avatar-open="claude:lead"]');
+    await leadCell.click();
+    const dialog = page.locator('[data-avatar-dialog]');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-avatar-dialog-title]')).toContainText('Claude Code');
+    await expect(dialog.locator('[data-avatar-dialog-chips] .chip')).toHaveCount(4);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(leadCell).toBeFocused();
+
+    // Keyboard tab navigation switches from Matrix to Filter cards.
+    const matrixTab = page.locator('[data-avatar-tab="matrix"]');
+    await matrixTab.focus();
+    await page.keyboard.press('ArrowRight');
+    const cardsTabBtn = page.getByRole('tab', { name: cardsTab });
+    await expect(cardsTabBtn).toBeFocused();
+    await expect(cardsTabBtn).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(108);
+
+    // Filter by member, outfit, search, empty state and reset.
+    await page.locator('[data-avatar-member]').selectOption(filterMember);
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(9);
+    await page.locator('[data-avatar-search]').fill(searchTerm);
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(1);
+    await page.locator('[data-avatar-search]').fill(emptyQuery);
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(0);
+    await expect(page.locator('[data-avatar-empty]')).toBeVisible();
+    await page.locator('[data-avatar-reset]').click();
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(108);
+    await expect(page.locator('[data-avatar-empty]')).toBeHidden();
+
+    // Jump button from #members table filters cards to that member.
+    await page.locator('[data-avatar-jump-member="codex"]').click();
+    await expect(page.locator('[data-avatar-member]')).toHaveValue('codex');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(9);
+
+    // No horizontal page overflow at phone, tablet and desktop widths, in light and dark themes.
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+        const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+        expect(fits, `${langPath}avatars/ at ${width}px (${theme})`).toBe(true);
+      }
+    }
+  }
+});
+
+test.describe('characters and outfits docs page without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('renders the complete 108-sprite static matrix and hides JS-only controls', async ({ page }) => {
+    await page.goto(SITE_URL + 'zh-TW/docs/avatars/');
+    await expect(page.locator('.avatar-toolbar')).toBeHidden();
+    await expect(page.locator('[data-avatar-panel="matrix"] [data-avatar-open]')).toHaveCount(108);
+    await expect(page.locator('#members table.doc-table tbody tr')).toHaveCount(12);
+    await expect(page.locator('#outfits table.doc-table tbody tr')).toHaveCount(9);
+  });
+});
