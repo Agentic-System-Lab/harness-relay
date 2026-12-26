@@ -5,9 +5,11 @@ import { randomUUID } from 'node:crypto';
 import { validateCustomAcpInput } from '../shared/customAcp';
 import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
+import { isLoopbackEmbeddingUrl } from './memoryEmbeddings';
 import { roundUsd } from '../shared/budget';
 import { commitPatternError, hasRules, tidyFolder, tidyPattern } from '../shared/checks';
 import {
+  LEAD_RUN_KINDS,
   LEAD_SKILL_AGENT_ID,
   ACCOUNT_ID_RE,
   AGENT_LIMITS,
@@ -91,6 +93,7 @@ import {
   type LabSettings,
   type LeadAgentSettings,
   type LeadNativeConfig,
+  type LeadRunKind,
   type McpServerUpdate,
   type NativeItemsOff,
   type NativeOnPart,
@@ -889,6 +892,30 @@ export function validateMemorySettings(input: unknown): Partial<MemorySettings> 
       bad(t().invalidField('archiveRetentionDays'));
     }
     out.archiveRetentionDays = b.archiveRetentionDays;
+  }
+  if (b.embedding !== undefined) {
+    if (!b.embedding || typeof b.embedding !== 'object' || Array.isArray(b.embedding)) {
+      bad(t().invalidField('embedding'));
+    }
+    const e = b.embedding as Record<string, unknown>;
+    if (typeof e.enabled !== 'boolean') bad(t().invalidField('embedding.enabled'));
+    const provider = e.provider === 'ollama' || e.provider === 'openai-local' ? e.provider : bad(t().invalidField('embedding.provider'));
+    const baseUrl = typeof e.baseUrl === 'string' ? e.baseUrl.trim() : '';
+    if (!isLoopbackEmbeddingUrl(baseUrl)) bad(t().invalidField('embedding.baseUrl'));
+    const model = typeof e.model === 'string' ? e.model.trim() : '';
+    if (!model || model.length > 160) bad(t().invalidField('embedding.model'));
+    out.embedding = { enabled: e.enabled, provider, baseUrl, model };
+  }
+  return out;
+}
+
+/** Optional per-LeadRunKind model/provider overrides (`SettingsUpdate.leadByKind`); null clears an override. */
+export function validateLeadByKind(input: unknown): Partial<Record<LeadRunKind, LeadAgentSettings | null>> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) bad(t().invalidField('leadByKind'));
+  const out: Partial<Record<LeadRunKind, LeadAgentSettings | null>> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    if (!(LEAD_RUN_KINDS as readonly string[]).includes(k)) bad(t().invalidField('leadByKind'));
+    out[k as LeadRunKind] = v === null ? null : validateLead(v);
   }
   return out;
 }

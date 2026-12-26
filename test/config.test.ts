@@ -45,6 +45,12 @@ describe('server configuration from the environment', () => {
       longTermMemory: true,
       memoryArchiveRetentionDays: 30,
       memoryLegacyRanking: false,
+      memoryEmbedding: {
+        enabled: false,
+        provider: 'ollama',
+        baseUrl: 'http://127.0.0.1:11434',
+        model: 'nomic-embed-text',
+      },
       suggestions: true,
       backgroundJobs: true,
       generativeUi: true,

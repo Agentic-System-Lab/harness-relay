@@ -1309,6 +1309,19 @@ const MIGRATIONS: string[] = [
     count           INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (conversation_id, channel)
   );`,
+  // 100: P1 M4 scope normalization & group_id, M1b optional local memory embeddings.
+  `ALTER TABLE memories ADD COLUMN normalized_cwd TEXT;
+  ALTER TABLE memories ADD COLUMN group_id TEXT;
+  CREATE INDEX IF NOT EXISTS memories_norm_cwd ON memories(normalized_cwd) WHERE normalized_cwd IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS memories_group ON memories(group_id) WHERE group_id IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS memory_embeddings (
+    note_id    TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+    model      TEXT NOT NULL,
+    dim        INTEGER NOT NULL,
+    vector     TEXT NOT NULL,
+    text_hash  TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
 ];
 
 /**

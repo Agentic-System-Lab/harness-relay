@@ -4703,7 +4703,7 @@ export class Orchestrator {
     } catch {
       return { failed: timeout.aborted && !signal.aborted ? t().approvalReviewTimeout : t().approvalReviewFailed('stopped') };
     }
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('approve');
     if (this.isPaused(lead.provider)) {
       release();
       return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
@@ -4777,7 +4777,7 @@ export class Orchestrator {
     } catch {
       return { failed: timeout.aborted && !signal.aborted ? t().approvalExplainTimeout : t().approvalExplainFailed('stopped') };
     }
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('approve');
     if (this.isPaused(lead.provider)) {
       release();
       return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
@@ -10647,7 +10647,7 @@ export class Orchestrator {
    */
   private async designTeam(conv: Conversation, run: Run): Promise<void> {
     const stages: PlanUsage[] = [];
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('design');
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'system' },
@@ -10876,7 +10876,7 @@ export class Orchestrator {
     // Reviewed again: what came before its card, which reads as it did when the card was made.
     const material = reviewMaterial(again ? conv.messages.slice(0, conv.messages.indexOf(again)) : conv.messages);
     if (!material.replies.length) return;
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('review');
     const replyIds = material.replies.map((m) => m.id);
     // In parallel mode with write access, what each member changed is in its own worktrees until it is
     // applied: the lead is told where, and may read them, as it may the other working directories.
@@ -13984,7 +13984,7 @@ export class Orchestrator {
     place: Pick<Conversation['settings'], 'permission' | 'cwd' | 'extraCwds'>,
     signal: AbortSignal,
   ): Promise<TeamRevision> {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('design');
     if (this.isPaused(lead.provider)) {
       throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
     }
@@ -16754,6 +16754,7 @@ export class Orchestrator {
         ...(hasMeeting ? (['meeting'] as const) : []),
         ...(hasPreview ? (['preview'] as const) : []),
         ...(hasWorkspaceIndex ? (['workspace'] as const) : []),
+        ...(this.memory.config.enabled ? (['memory'] as const) : []),
       ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))

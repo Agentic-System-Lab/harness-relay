@@ -49,8 +49,11 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 100 takes away: P1 Wave 3 memory scope columns & memory_embeddings table. */
+const UNDO_SCHEMA_100 =
+  'DROP TABLE IF EXISTS memory_embeddings; DROP INDEX IF EXISTS memories_group; DROP INDEX IF EXISTS memories_norm_cwd; ALTER TABLE memories DROP COLUMN group_id; ALTER TABLE memories DROP COLUMN normalized_cwd;';
 /** What a rewind to before schema 99 takes away: RFC-003 messages.silent and alert_dedupe table. */
-const UNDO_SCHEMA_99 = 'DROP TABLE IF EXISTS alert_dedupe; ALTER TABLE messages DROP COLUMN silent;';
+const UNDO_SCHEMA_99 = `${UNDO_SCHEMA_100} DROP TABLE IF EXISTS alert_dedupe; ALTER TABLE messages DROP COLUMN silent;`;
 /** What a rewind to before schema 98 takes away: RFC-002 reply clock columns, wake_reasons, and agent_task_views. */
 const UNDO_SCHEMA_98 = `${UNDO_SCHEMA_99} DROP TABLE IF EXISTS agent_task_views; DROP INDEX IF EXISTS durable_runs_wakes; ALTER TABLE durable_runs DROP COLUMN wake_reasons; ALTER TABLE task_messages DROP COLUMN reminder_of; ALTER TABLE task_messages DROP COLUMN reply_timeout_handed_at; ALTER TABLE task_messages DROP COLUMN reply_timed_out_at;`;
 /** What a rewind to before schema 97 takes away: RFC-001 memory columns, indexes, and derived FTS table. */

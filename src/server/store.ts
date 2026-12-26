@@ -5,6 +5,7 @@ import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcer
 import { redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { ftsToken, memoryTerms } from '../shared/memory';
+import { normalizeMemoryPath } from './memoryScope';
 import type { TaskBoardView } from '../shared/taskWake';
 import type { AlertDedupe } from '../shared/notify';
 import type { SilentReason } from '../shared/types';
@@ -1567,6 +1568,8 @@ interface MemoryRow {
   id: string;
   text: string;
   cwd: string | null;
+  normalized_cwd?: string | null;
+  group_id?: string | null;
   basis: string;
   state: string;
   pinned: string | null;
@@ -1611,6 +1614,8 @@ function toMemoryNote(r: MemoryRow): MemoryNote {
     id: r.id,
     text: r.text,
     ...(r.cwd ? { cwd: r.cwd } : {}),
+    ...(r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
+    ...(r.group_id ? { groupId: r.group_id } : {}),
     basis: (MEMORY_BASES as readonly string[]).includes(r.basis) ? (r.basis as MemoryNote['basis']) : 'inferred',
     state: (MEMORY_STATES as readonly string[]).includes(r.state) ? (r.state as MemoryNote['state']) : 'archived',
     ...(r.pinned === 'user' || r.pinned === 'lead' ? { pinned: r.pinned } : {}),
@@ -7462,17 +7467,22 @@ export class Store {
     return Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state != 'archived'").get() as { n: number }).n);
   }
 
-  /** Active pinned notes holding in `cwds` (everywhere or one of `cwds`), newest first. */
-  pinnedNotes(cwds: readonly string[]): MemoryNote[] {
+  /** Active pinned notes holding in `cwds` / `groupId` (everywhere, one of `cwds`/`normalized_cwd`, or matching `group_id`), newest first. */
+  pinnedNotes(cwds: readonly string[], groupId?: string): MemoryNote[] {
     return (
       this.db
         .prepare(
           `SELECT * FROM memories
            WHERE state = 'active' AND pinned IS NOT NULL
-             AND (cwd IS NULL OR cwd = '' OR cwd IN (SELECT value FROM json_each(?)))
+             AND (
+               ((cwd IS NULL OR cwd = '') AND (group_id IS NULL OR group_id = ''))
+               OR cwd IN (SELECT value FROM json_each(?))
+               OR normalized_cwd IN (SELECT value FROM json_each(?))
+               OR (? IS NOT NULL AND group_id = ?)
+             )
            ORDER BY updated_at DESC, rowid DESC`,
         )
-        .all(JSON.stringify(cwds)) as unknown as MemoryRow[]
+        .all(JSON.stringify(cwds), JSON.stringify(cwds), nul(groupId), nul(groupId)) as unknown as MemoryRow[]
     ).map(toMemoryNote);
   }
 
@@ -7483,6 +7493,7 @@ export class Store {
     convId: string | undefined,
     seenIds: readonly string[],
     limit: number,
+    groupId?: string,
   ): MemoryNote[] {
     if (!match || this._memoryIndexMode !== 'fts5') return [];
     return (
@@ -7491,30 +7502,95 @@ export class Store {
           `SELECT m.* FROM memories_fts f JOIN memories m ON m.seq = f.rowid
            WHERE memories_fts MATCH ?
              AND m.state = 'active' AND m.pinned IS NULL
-             AND (m.cwd IS NULL OR m.cwd = '' OR m.cwd IN (SELECT value FROM json_each(?)))
+             AND (
+               ((m.cwd IS NULL OR m.cwd = '') AND (m.group_id IS NULL OR m.group_id = ''))
+               OR m.cwd IN (SELECT value FROM json_each(?))
+               OR m.normalized_cwd IN (SELECT value FROM json_each(?))
+               OR (? IS NOT NULL AND m.group_id = ?)
+             )
              AND (? IS NULL OR m.conversation_id IS NULL OR m.conversation_id != ?)
              AND m.id NOT IN (SELECT value FROM json_each(?))
            ORDER BY m.updated_at DESC, m.rowid DESC
            LIMIT ?`,
         )
-        .all(match, JSON.stringify(cwds), nul(convId), nul(convId), JSON.stringify(seenIds), limit) as unknown as MemoryRow[]
+        .all(
+          match,
+          JSON.stringify(cwds),
+          JSON.stringify(cwds),
+          nul(groupId),
+          nul(groupId),
+          nul(convId),
+          nul(convId),
+          JSON.stringify(seenIds),
+          limit,
+        ) as unknown as MemoryRow[]
     ).map(toMemoryNote);
   }
 
   /** Full-corpus `n` and `avgdl` over the exact filter set of `recallCandidates()` (without MATCH). */
-  corpusStats(cwds: readonly string[], convId: string | undefined, seenIds: readonly string[]): { n: number; avgdl: number } {
+  corpusStats(
+    cwds: readonly string[],
+    convId: string | undefined,
+    seenIds: readonly string[],
+    groupId?: string,
+  ): { n: number; avgdl: number } {
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(terms_len, 1)), 0) AS total FROM memories m
          WHERE m.state = 'active' AND m.pinned IS NULL
-           AND (m.cwd IS NULL OR m.cwd = '' OR m.cwd IN (SELECT value FROM json_each(?)))
+           AND (
+             ((m.cwd IS NULL OR m.cwd = '') AND (m.group_id IS NULL OR m.group_id = ''))
+             OR m.cwd IN (SELECT value FROM json_each(?))
+             OR m.normalized_cwd IN (SELECT value FROM json_each(?))
+             OR (? IS NOT NULL AND m.group_id = ?)
+           )
            AND (? IS NULL OR m.conversation_id IS NULL OR m.conversation_id != ?)
            AND m.id NOT IN (SELECT value FROM json_each(?))`,
       )
-      .get(JSON.stringify(cwds), nul(convId), nul(convId), JSON.stringify(seenIds)) as { n: number; total: number };
+      .get(
+        JSON.stringify(cwds),
+        JSON.stringify(cwds),
+        nul(groupId),
+        nul(groupId),
+        nul(convId),
+        nul(convId),
+        JSON.stringify(seenIds),
+      ) as { n: number; total: number };
     const n = Number(row.n);
     const total = Number(row.total);
     return { n, avgdl: n > 0 ? total / n : 1 };
+  }
+
+  /** Cached local embeddings for `noteIds` (P1 M1b). */
+  memoryEmbeddingsByIds(noteIds: readonly string[]): Map<string, { model: string; dim: number; vector: number[]; textHash: string }> {
+    const out = new Map<string, { model: string; dim: number; vector: number[]; textHash: string }>();
+    if (!noteIds.length) return out;
+    const rows = this.db
+      .prepare('SELECT note_id, model, dim, vector, text_hash FROM memory_embeddings WHERE note_id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(noteIds)) as { note_id: string; model: string; dim: number; vector: string; text_hash: string }[];
+    for (const r of rows) {
+      const vec = parseJson<number[]>(r.vector, []);
+      if (Array.isArray(vec) && vec.length === r.dim) {
+        out.set(r.note_id, { model: r.model, dim: r.dim, vector: vec, textHash: r.text_hash });
+      }
+    }
+    return out;
+  }
+
+  saveMemoryEmbedding(noteId: string, model: string, vector: readonly number[], textHash: string, at = Date.now()): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_embeddings (note_id, model, dim, vector, text_hash, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(note_id) DO UPDATE SET
+           model = excluded.model, dim = excluded.dim, vector = excluded.vector,
+           text_hash = excluded.text_hash, updated_at = excluded.updated_at`,
+      )
+      .run(noteId, model, vector.length, JSON.stringify(vector), textHash, at);
+  }
+
+  pruneMismatchedEmbeddings(model: string, dim: number): number {
+    return Number(this.db.prepare('DELETE FROM memory_embeddings WHERE model != ? OR dim != ?').run(model, dim).changes);
   }
 
   /** Pending memory notes plus active notes with a pending archive/pin proposal, for the attention digest. */
@@ -7543,16 +7619,18 @@ export class Store {
       n.state === 'archived'
         ? (n.archivedAt ?? (existing?.state === 'archived' && existing.archived_at != null ? existing.archived_at : n.updatedAt))
         : null;
+    const normalizedCwd = n.cwd ? (n.normalizedCwd ?? normalizeMemoryPath(n.cwd)) : undefined;
     this.db
       .prepare(
         `INSERT INTO memories (
-           id, text, cwd, basis, state, pinned, author, replaces, conversation_id, message_id, reason,
+           id, text, cwd, normalized_cwd, group_id, basis, state, pinned, author, replaces, conversation_id, message_id, reason,
            created_at, updated_at, used_at, seq, terms_len, archived_at,
            proposed_op, proposed_by, proposed_reason, proposed_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           text = excluded.text, cwd = excluded.cwd, basis = excluded.basis, state = excluded.state, pinned = excluded.pinned,
+           text = excluded.text, cwd = excluded.cwd, normalized_cwd = excluded.normalized_cwd, group_id = excluded.group_id,
+           basis = excluded.basis, state = excluded.state, pinned = excluded.pinned,
            author = excluded.author, replaces = excluded.replaces, conversation_id = excluded.conversation_id,
            message_id = excluded.message_id, reason = excluded.reason, updated_at = excluded.updated_at, used_at = excluded.used_at,
            seq = COALESCE(memories.seq, excluded.seq), terms_len = excluded.terms_len, archived_at = excluded.archived_at,
@@ -7563,6 +7641,8 @@ export class Store {
         n.id,
         n.text,
         nul(n.cwd),
+        nul(normalizedCwd),
+        nul(n.groupId),
         n.basis,
         n.state,
         nul(n.pinned),

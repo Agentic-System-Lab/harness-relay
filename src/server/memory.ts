@@ -44,6 +44,8 @@ import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { dataAttr, dataBody } from './gateway';
 import { currentLang, t, withLang } from './i18n';
+import { LocalMemoryEmbeddings, isLoopbackEmbeddingUrl, type EmbedFetchFn } from './memoryEmbeddings';
+import { normalizeMemoryCwds, normalizeMemoryPath } from './memoryScope';
 import { parsePlanReply } from './planner';
 import { forwardText, isPass, memoryLine, renderBudgetedMemoryLines } from './prompt';
 import type { SettingsStore } from './settings';
@@ -76,6 +78,7 @@ const defaultSettings = (): MemorySettings => ({
   autoTidy: true,
   archiveRetentionDays: CONFIG.memoryArchiveRetentionDays,
   legacyRanking: CONFIG.memoryLegacyRanking,
+  embedding: { ...CONFIG.memoryEmbedding },
 });
 
 /** How a recalled note is kept in an agent's `seen` list (next to message ids), so it is recalled once per session. */
@@ -124,6 +127,10 @@ interface Meta {
    */
   saved: Partial<MemorySettings>;
   lastTidy?: MemoryTidyReport;
+  /** Timestamp of the last *successful* tidy run (B3: failed runs never suppress the next cadence). */
+  lastTidySuccessAt?: number;
+  /** Consecutive background tidy failure count for single health alert dedupe (B3). */
+  tidyFailureStreak?: number;
   purgedSinceView?: number;
 }
 
@@ -131,12 +138,16 @@ export class LongTermMemory {
   /** The tidying under way: `auto`, started by itself after a run rather than by the user's Tidy up now. */
   private tidyRun?: { abort: AbortController; done: Promise<void>; auto: boolean };
   private closing = false;
+  readonly embeddings: LocalMemoryEmbeddings;
 
   constructor(
     private store: Store,
     private settings: SettingsStore,
     private hooks: MemoryHooks = {},
-  ) {}
+    embedFetcher?: EmbedFetchFn,
+  ) {
+    this.embeddings = new LocalMemoryEmbeddings(store, embedFetcher);
+  }
 
   private meta(): Meta {
     let raw: Partial<Meta> = {};
@@ -156,10 +167,30 @@ export class LongTermMemory {
     ) {
       saved.archiveRetentionDays = s.archiveRetentionDays;
     }
+    if (s.embedding && typeof s.embedding === 'object' && !Array.isArray(s.embedding)) {
+      const e = s.embedding as Record<string, unknown>;
+      if (
+        typeof e.enabled === 'boolean' &&
+        (e.provider === 'ollama' || e.provider === 'openai-local') &&
+        typeof e.baseUrl === 'string' &&
+        isLoopbackEmbeddingUrl(e.baseUrl) &&
+        typeof e.model === 'string' &&
+        e.model.trim()
+      ) {
+        saved.embedding = {
+          enabled: e.enabled,
+          provider: e.provider,
+          baseUrl: e.baseUrl.trim(),
+          model: e.model.trim(),
+        };
+      }
+    }
     return {
       settings: { ...defaultSettings(), ...saved },
       saved,
       ...(raw.lastTidy && typeof raw.lastTidy.at === 'number' ? { lastTidy: raw.lastTidy } : {}),
+      ...(typeof raw.lastTidySuccessAt === 'number' ? { lastTidySuccessAt: raw.lastTidySuccessAt } : {}),
+      ...(typeof raw.tidyFailureStreak === 'number' && raw.tidyFailureStreak > 0 ? { tidyFailureStreak: raw.tidyFailureStreak } : {}),
       ...(typeof raw.purgedSinceView === 'number' && raw.purgedSinceView > 0 ? { purgedSinceView: raw.purgedSinceView } : {}),
     };
   }
@@ -243,8 +274,10 @@ export class LongTermMemory {
   forBriefing(conv: Conversation): { pinned: MemoryNote[]; review: boolean } | undefined {
     const { enabled, review } = this.config;
     if (!enabled) return undefined;
+    const cwds = normalizeMemoryCwds(cwdsOf(conv.settings));
+    const groupId = this.store.taskGroupOf(conv.id)?.id;
     const pinned = this.store
-      .pinnedNotes(cwdsOf(conv.settings))
+      .pinnedNotes(cwds, groupId)
       .sort((a, b) => Number(b.pinned === 'user') - Number(a.pinned === 'user') || b.updatedAt - a.updatedAt);
     return { pinned, review };
   }
@@ -294,7 +327,8 @@ export class LongTermMemory {
     }
     if (!allUniqueTerms.length) return [];
 
-    const cwds = cwdsOf(conv.settings);
+    const cwds = normalizeMemoryCwds(cwdsOf(conv.settings));
+    const groupId = this.store.taskGroupOf(conv.id)?.id;
     const seenNoteIds: string[] = [];
     for (const k of seen) if (k.startsWith('memory:')) seenNoteIds.push(k.slice('memory:'.length));
 
@@ -302,12 +336,19 @@ export class LongTermMemory {
     let stats: { n: number; avgdl: number } | undefined;
     if (this.store.memoryIndexMode() === 'fts5' && allUniqueTerms.length <= MEMORY_LIMITS.ftsQueryTerms) {
       const match = quoteFts(allUniqueTerms);
-      candidates = this.store.recallCandidates(match, cwds, conv.id, seenNoteIds, MEMORY_LIMITS.recallCandidates);
-      stats = this.store.corpusStats(cwds, conv.id, seenNoteIds);
+      candidates = this.store.recallCandidates(match, cwds, conv.id, seenNoteIds, MEMORY_LIMITS.recallCandidates, groupId);
+      stats = this.store.corpusStats(cwds, conv.id, seenNoteIds, groupId);
     } else {
       candidates = this.store
         .memoryNotes()
-        .filter((n) => n.state === 'active' && !n.pinned && inScope(n, cwds) && n.conversationId !== conv.id && !seen.has(memorySeenKey(n.id)));
+        .filter(
+          (n) =>
+            n.state === 'active' &&
+            !n.pinned &&
+            inScope(n, cwds, groupId) &&
+            n.conversationId !== conv.id &&
+            !seen.has(memorySeenKey(n.id)),
+        );
     }
     if (!candidates.length) return [];
 
@@ -361,6 +402,58 @@ export class LongTermMemory {
     });
     this.store.touchMemoryNotes(included.map((n) => n.id));
     return included;
+  }
+
+  /**
+   * On-demand active memory search for MCP `memory_search` tool (P1 M7) and hybrid M1b vector fusion.
+   * Strictly enforces `state === 'active'` and conversation scope (`cwds`, `normalizedCwd`, `groupId`).
+   */
+  async searchOnDemand(conv: Conversation, query: string, limit = 8, now = Date.now()): Promise<MemoryNote[]> {
+    const cfg = this.config;
+    if (!cfg.enabled || !query.trim()) return [];
+    const cwds = normalizeMemoryCwds(cwdsOf(conv.settings));
+    const groupId = this.store.taskGroupOf(conv.id)?.id;
+    const weights = cfg.legacyRanking ? NEUTRAL_WEIGHTS : RANK_WEIGHTS;
+    const terms = memoryTerms(query);
+    const allInScope = this.store.memoryNotes().filter((n) => n.state === 'active' && inScope(n, cwds, groupId));
+    if (!allInScope.length) return [];
+
+    // 1. Lexical leg (BM25 + multi-signal scoring)
+    const lexicalScored = terms.length
+      ? rankNotes(allInScope, query, 0)
+          .map(({ note, score: bm25User }) => {
+            const { relevance, score } = scoreNote(
+              { bm25User, bm25Mate: 0, inCwd: Boolean(note.cwd || note.groupId), basis: note.basis, updatedAt: note.updatedAt, usedAt: note.usedAt },
+              weights,
+              now,
+            );
+            return { note, relevance, score };
+          })
+          .filter((r) => r.relevance > 0)
+          .sort((a, b) => b.score - a.score || b.relevance - a.relevance)
+      : [];
+
+    // 2. Optional local vector leg (M1b: strictly loopback, off by default, fails cleanly to lexical)
+    const vectorHits = cfg.embedding?.enabled
+      ? await this.embeddings.search(cfg.embedding, query, allInScope, { limit: Math.max(limit * 2, 16) })
+      : [];
+
+    const lists: { source: 'lexical' | 'vector'; items: { id: string; score: number }[] }[] = [];
+    if (lexicalScored.length) {
+      lists.push({ source: 'lexical', items: lexicalScored.map((r) => ({ id: r.note.id, score: r.score })) });
+    }
+    if (vectorHits.length) {
+      lists.push({ source: 'vector', items: vectorHits });
+    }
+    if (!lists.length) return [];
+    const fused = fuseRanked(lists);
+    const byId = new Map(allInScope.map((n) => [n.id, n]));
+    const hits = fused
+      .map((f) => byId.get(f.id))
+      .filter((n): n is MemoryNote => Boolean(n))
+      .slice(0, Math.max(1, Math.min(20, limit)));
+    this.store.touchMemoryNotes(hits.map((n) => n.id), now);
+    return hits;
   }
 
   /**
@@ -465,25 +558,54 @@ export class LongTermMemory {
         out.push({ text: '', op: correcting ? 'updated' : 'saved', status: 'skipped', skipped: 'empty' });
         continue;
       }
-      const cwd = op.scope === 'project' ? conv.settings.cwd : op.scope === 'everywhere' ? undefined : correcting?.cwd;
+      const convGroupId = this.store.taskGroupOf(conv.id)?.id;
+      const cwd =
+        op.scope === 'project'
+          ? conv.settings.cwd
+          : op.scope === 'everywhere' || op.scope === 'group'
+            ? undefined
+            : correcting?.cwd;
+      const groupId =
+        op.scope === 'group'
+          ? convGroupId
+          : op.scope === 'project' || op.scope === 'everywhere'
+            ? undefined
+            : correcting?.groupId;
+      const effectiveScopeCwd = cwd ?? (groupId ? `group:${groupId}` : undefined);
       const basis = op.basis ?? 'inferred';
       const from = { conversationId: conv.id, messageId: msg.id };
       const waits = memoryNeedsReview({
         actor: 'agent',
-        cwd,
+        cwd: effectiveScopeCwd,
         review,
         replacesUserNote: Boolean(correcting && usersOwn(correcting)),
       });
       if (correcting && !waits) {
         const changed: MemoryNote = { ...correcting, text, basis, author, ...from, updatedAt: now };
-        if (cwd) changed.cwd = cwd;
-        else delete changed.cwd;
+        if (cwd) {
+          changed.cwd = cwd;
+          changed.normalizedCwd = normalizeMemoryPath(cwd);
+        } else {
+          delete changed.cwd;
+          delete changed.normalizedCwd;
+        }
+        if (groupId) changed.groupId = groupId;
+        else delete changed.groupId;
         save(changed);
         out.push({ id: changed.id, text, op: 'updated', status: changed.state, ...(cwd ? { cwd } : {}), basis });
         continue;
       }
       // A new note: one with the same text where it holds is not saved twice.
-      const twin = !correcting && [...byId.values()].find((n) => n.state !== 'archived' && n.cwd === cwd && sameText(n.text, text));
+      const normCwd = cwd ? normalizeMemoryPath(cwd) : undefined;
+      const twin =
+        !correcting &&
+        [...byId.values()].find(
+          (n) =>
+            n.state !== 'archived' &&
+            (n.cwd === cwd || (normCwd && n.normalizedCwd === normCwd)) &&
+            n.groupId === groupId &&
+            sameText(n.text, text),
+        );
       if (twin) {
         out.push({
           id: twin.id,
@@ -504,7 +626,8 @@ export class LongTermMemory {
       const note: MemoryNote = {
         id: newId(),
         text,
-        ...(cwd ? { cwd } : {}),
+        ...(cwd ? { cwd, ...(normCwd ? { normalizedCwd: normCwd } : {}) } : {}),
+        ...(groupId ? { groupId } : {}),
         basis,
         state: waits ? 'pending' : 'active',
         author,
@@ -677,7 +800,11 @@ export class LongTermMemory {
     const meta = this.meta();
     const { enabled, autoTidy } = meta.settings;
     if (!enabled || !autoTidy) return;
-    if (meta.lastTidy && Date.now() - meta.lastTidy.at < MEMORY_LIMITS.tidyHours * 3_600_000) return;
+    // B3: gate cadence on the last *successful* tidy (or a short 15-min backoff on repeated failure),
+    // never permanently suppressing tidying because of a failed run.
+    const lastOk = meta.lastTidySuccessAt ?? (meta.lastTidy && !meta.lastTidy.error ? meta.lastTidy.at : 0);
+    if (lastOk && Date.now() - lastOk < MEMORY_LIMITS.tidyHours * 3_600_000) return;
+    if (meta.lastTidy?.error && Date.now() - meta.lastTidy.at < 15 * 60_000) return;
     if (this.changedSince(this.store.memoryNotes(), meta) < MEMORY_LIMITS.tidyAfterChanges) return;
     this.startTidy(true);
   }
@@ -696,9 +823,13 @@ export class LongTermMemory {
     const done = withLang(lang, () => this.tidy(lang, abort.signal))
       .catch((err) => {
         if (abort.signal.aborted) return;
-        console.warn('[memory] could not tidy the notes:', (err as Error).message);
+        const msg = (err as Error).message;
         const meta = this.meta();
-        meta.lastTidy = { at: Date.now(), changes: 0, error: (err as Error).message.slice(0, 500) };
+        const streak = (meta.tidyFailureStreak ?? 0) + 1;
+        // B3: surface a single health warning on first failure (never spam on every repeat failure).
+        if (streak === 1) console.warn('[memory] could not tidy the notes:', msg);
+        meta.lastTidy = { at: Date.now(), changes: 0, error: msg.slice(0, 500) };
+        meta.tidyFailureStreak = streak;
         this.saveMeta(meta);
       })
       .finally(() => {
@@ -713,7 +844,7 @@ export class LongTermMemory {
     // The newest notes that agents get: those waiting for the user are the user's to decide.
     const notes = all.filter((n) => n.state === 'active').slice(0, MEMORY_LIMITS.tidyNotes);
     if (!notes.length) return;
-    const since = meta.lastTidy?.at ?? 0;
+    const since = meta.lastTidySuccessAt ?? (meta.lastTidy && !meta.lastTidy.error ? meta.lastTidy.at : 0);
     const sources = notes
       .filter((n) => n.updatedAt > since && n.author.kind === 'agent' && n.conversationId && n.messageId)
       .slice(0, TIDY_SOURCES)
@@ -721,7 +852,7 @@ export class LongTermMemory {
         const excerpt = this.sourceOf(n);
         return excerpt ? [{ note: n.id, ...excerpt }] : [];
       });
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('tidy');
     if (this.settings.isProviderPaused(lead.provider)) {
       throw new AgentRunError(t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
     }
@@ -779,7 +910,10 @@ export class LongTermMemory {
     for (const n of result.archived) this.hooks.cardChanged?.(n, 'archived');
     for (const n of result.proposed) this.hooks.cardChanged?.(n, 'proposed');
     const after = this.meta();
-    after.lastTidy = { at: Date.now(), changes: result.applied, ...(summary ? { summary: summary.slice(0, 1000) } : {}) };
+    const nowDone = Date.now();
+    after.lastTidy = { at: nowDone, changes: result.applied, ...(summary ? { summary: summary.slice(0, 1000) } : {}) };
+    after.lastTidySuccessAt = nowDone;
+    delete after.tidyFailureStreak;
     this.saveMeta(after);
   }
 

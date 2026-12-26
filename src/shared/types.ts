@@ -686,7 +686,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
  * `workspace` (read-only SQLite workspace metadata index, on by default via Settings → Tools → Tool library
  * or `RELAY_WORKSPACE_INDEX=off`).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace' | 'memory';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -1382,6 +1382,10 @@ export interface MemoryNote {
   text: string;
   /** The working directory it holds in (a conversation with it among its folders); absent: every conversation. */
   cwd?: string;
+  /** Canonical normalized root path (realpath + git repo/worktree root) kept alongside original `cwd` (P1 M4). */
+  normalizedCwd?: string;
+  /** Project (task group) id when explicitly scoped to a task group (`scope="group"`, P1 M4). */
+  groupId?: string;
   basis: MemoryBasis;
   state: MemoryState;
   /**
@@ -1410,6 +1414,15 @@ export interface MemoryNote {
   proposal?: MemoryProposal;
 }
 
+/** Optional local-only embedding settings for hybrid lexical + vector recall (P1 M1b, OFF by default). */
+export interface MemoryEmbeddingSettings {
+  enabled: boolean;
+  provider: 'ollama' | 'openai-local';
+  /** Must be a loopback URL (`127.0.0.1`, `localhost`, or `[::1]`). Non-loopback URLs are rejected fail-closed. */
+  baseUrl: string;
+  model: string;
+}
+
 export interface MemorySettings {
   /**
    * Agents read the notes and save new ones. The lead member's, in Settings → Members → Lead member: on by
@@ -1424,6 +1437,8 @@ export interface MemorySettings {
   archiveRetentionDays?: number;
   /** Use legacy BM25-only ranking (equivalent to `NEUTRAL_WEIGHTS`) instead of multi-signal ranking. Default false. */
   legacyRanking?: boolean;
+  /** Optional local loopback embedding endpoint for hybrid lexical + vector search (OFF by default, P1 M1b). */
+  embedding?: MemoryEmbeddingSettings;
 }
 
 /** The lead agent's last tidying: when it ended, how many changes it made, what it said, or why it failed. */
@@ -3200,6 +3215,8 @@ export interface TeamPlan {
   usage?: PlanUsage[];
   status: 'planning' | 'ready' | 'failed';
   lead: LeadAgentSettings;
+  /** Optional per-decision-kind lead model overrides (P1 B3; unset kinds inherit `lead`, zero hardcoded defaults). */
+  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /** The configured lead could not run for this design. */
   leadUnavailable?: boolean;
   /**
@@ -3297,6 +3314,8 @@ export interface ReviewStep {
 export interface LeadReview {
   status: 'reviewing' | 'ready' | 'failed' | 'skipped';
   lead: LeadAgentSettings;
+  /** Optional per-decision-kind lead model overrides (P1 B3; unset kinds inherit `lead`, zero hardcoded defaults). */
+  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /** Where the team got to, in a sentence or two. */
   summary?: string;
   highlights?: ReviewHighlight[];
@@ -7480,6 +7499,8 @@ export interface SettingsView {
   defaultEditRefused?: true;
   /** Designs the team in auto-team conversations. */
   lead: LeadAgentSettings;
+  /** Optional per-decision-kind lead model overrides (P1 B3; unset kinds inherit `lead`, zero hardcoded defaults). */
+  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /**
    * The folder the CLIs keep their own sign-in, settings and sessions in when Harness Relay runs
    * them (a subfolder per CLI: `claude`, `codex`, `grok`); empty = each CLI's usual home.
@@ -7666,6 +7687,8 @@ export interface SettingsUpdate {
    * lead stays on the same CLI (a config is one CLI's), so a client that does not know of it never erases it.
    */
   lead?: Omit<LeadAgentSettings, 'native'> & { native?: LeadNativeConfig | null };
+  /** Optional per-decision-kind lead overrides (`null` clears a kind back to inheriting `lead`, P1 B3). */
+  leadByKind?: Partial<Record<LeadRunKind, (Omit<LeadAgentSettings, 'native'> & { native?: LeadNativeConfig | null }) | null>>;
   /** Whether the lead agent names new conversations (`SettingsView.chatTitles`). */
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */

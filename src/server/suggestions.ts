@@ -466,7 +466,7 @@ export class Suggestions {
   }
 
   private async askLead(prompt: string, signal: AbortSignal): Promise<Record<string, any>> {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('suggest');
     if (this.settings.isProviderPaused(lead.provider)) {
       throw new AgentRunError(t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
     }

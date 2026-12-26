@@ -247,6 +247,7 @@ import {
   validateCustomAcpProbe,
   validateCustomAcpUpdate,
   validateLead,
+  validateLeadByKind,
   validateNativeItems,
   validateNativeOff,
   validDecisionModel,
@@ -947,6 +948,7 @@ export function createApp({
       defaultExtraCwds?: unknown;
       createCwd?: unknown;
       lead?: unknown;
+      leadByKind?: unknown;
       agentHome?: unknown;
       agentsViewUrl?: unknown;
       agentsViewLink?: unknown;
@@ -966,6 +968,18 @@ export function createApp({
       assertKnownProviders([lead.provider]);
       if (lead.provider !== settings.lead.provider && settings.isProviderPaused(lead.provider)) {
         throw new HttpError(409, t().memberPausedAssign(providerLabel(lead.provider, settings.customAcp.list())));
+      }
+    }
+    const leadByKind = b.leadByKind !== undefined ? validateLeadByKind(b.leadByKind) : undefined;
+    if (leadByKind) {
+      const providersToCheck = Object.values(leadByKind)
+        .filter((v): v is NonNullable<typeof v> => Boolean(v))
+        .map((v) => v.provider);
+      if (providersToCheck.length) assertKnownProviders(providersToCheck);
+      for (const v of Object.values(leadByKind)) {
+        if (v && settings.isProviderPaused(v.provider)) {
+          throw new HttpError(409, t().memberPausedAssign(providerLabel(v.provider, settings.customAcp.list())));
+        }
       }
     }
     // The team checks new chats start with: `null`, or a list without rules, for none.
@@ -993,6 +1007,7 @@ export function createApp({
       const leftOut = (b.lead as { native?: unknown }).native === undefined;
       settings.setLead(leftOut && saved.provider === lead.provider && saved.native ? { ...lead, native: saved.native } : lead);
     }
+    if (leadByKind !== undefined) settings.setLeadByKind(leadByKind);
     if (viewUrl !== undefined) settings.setAgentsViewUrl(viewUrl);
     if (viewLink !== undefined) settings.setAgentsViewLink(viewLink);
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);

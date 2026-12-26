@@ -533,7 +533,7 @@ export class LeadDrafts {
   private async runLead(d: DraftRun, signal: AbortSignal): Promise<DraftAnswer> {
     const stopped = () => new HttpError(409, t().draftStopped);
     if (signal.aborted) throw stopped();
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('draft');
     if (this.settings.isProviderPaused(lead.provider)) {
       throw new HttpError(409, t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
     }

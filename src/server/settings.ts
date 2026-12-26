@@ -37,6 +37,7 @@ import {
   leadRunForcedAllOff,
   leadRunMayTurnOn,
   resolveLeadNative,
+  LEAD_RUN_KINDS,
   type LeadRunKind,
   runNativeOff,
   runNativeOn,
@@ -461,6 +462,8 @@ export class SettingsStore {
   /** The default's other working directories, after `cwd`. */
   private extraCwds: string[];
   private leadAgent: LeadAgentSettings = { provider: 'claude' };
+  /** Optional per-LeadRunKind overrides (P1 B3: zero hardcoded defaults; unset kinds inherit `leadAgent`). */
+  private leadOverrides: Partial<Record<LeadRunKind, LeadAgentSettings>> = {};
   /** Whether a lead member has been saved in `app_settings` (either chosen by the user or adopted from the first ready member). */
   private leadSaved = false;
   private voiceSettings: VoiceSettings = {
@@ -644,6 +647,30 @@ export class SettingsStore {
         }
       } catch {
         /* keep the default */
+      }
+    }
+    const leadOverridesRow = db.prepare("SELECT value FROM app_settings WHERE key = 'lead_by_kind'").get() as { value: string } | undefined;
+    if (leadOverridesRow) {
+      try {
+        const parsed = JSON.parse(leadOverridesRow.value) as Record<string, LeadAgentSettings>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (!(LEAD_RUN_KINDS as readonly string[]).includes(k) || !v || typeof v !== 'object') continue;
+            const validLead =
+              isBuiltinProvider(v.provider) || (isCustomAcpProvider(v.provider) && this.customAcp.has(customAcpSlug(v.provider)));
+            if (!validLead) continue;
+            const native = isBuiltinProvider(v.provider) ? leadNativeFor(v.provider, v.native) : undefined;
+            this.leadOverrides[k as LeadRunKind] = {
+              provider: v.provider,
+              model: v.model || undefined,
+              effort: v.effort || undefined,
+              account: typeof v.account === 'string' && ACCOUNT_ID_RE.test(v.account) ? v.account : undefined,
+              ...(native ? { native } : {}),
+            };
+          }
+        }
+      } catch {
+        /* ignore malformed overrides */
       }
     }
     const voice = db.prepare("SELECT value FROM app_settings WHERE key = 'voice'").get() as { value: string } | undefined;
@@ -1336,6 +1363,69 @@ export class SettingsStore {
     };
   }
 
+  /** Optional per-LeadRunKind overrides (P1 B3). Unset kinds inherit `this.lead` — zero hardcoded defaults. */
+  get leadByKind(): Partial<Record<LeadRunKind, LeadAgentSettings>> {
+    const out: Partial<Record<LeadRunKind, LeadAgentSettings>> = {};
+    for (const [k, v] of Object.entries(this.leadOverrides) as [LeadRunKind, LeadAgentSettings | undefined][]) {
+      if (!v) continue;
+      out[k] = {
+        ...v,
+        ...(v.native
+          ? {
+              native: {
+                nativeOff: [...v.native.nativeOff],
+                nativeItems: Object.fromEntries(Object.entries(v.native.nativeItems).map(([nk, ids]) => [nk, [...(ids ?? [])]])),
+                nativeOn: [...v.native.nativeOn],
+              },
+            }
+          : {}),
+      };
+    }
+    return out;
+  }
+
+  /** Effective lead settings for a specific background/lead run kind: explicit override if set, else global `lead`. */
+  leadFor(kind: LeadRunKind): LeadAgentSettings {
+    const o = this.leadOverrides[kind];
+    if (!o) return this.lead;
+    return {
+      ...o,
+      ...(o.native
+        ? {
+            native: {
+              nativeOff: [...o.native.nativeOff],
+              nativeItems: Object.fromEntries(Object.entries(o.native.nativeItems).map(([nk, ids]) => [nk, [...(ids ?? [])]])),
+              nativeOn: [...o.native.nativeOn],
+            },
+          }
+        : {}),
+    };
+  }
+
+  /** Update per-LeadRunKind overrides (`null` removes an override so it inherits the global lead). */
+  setLeadByKind(patch: Partial<Record<LeadRunKind, LeadAgentSettings | null>>): void {
+    for (const [k, v] of Object.entries(patch) as [LeadRunKind, LeadAgentSettings | null | undefined][]) {
+      if (!(LEAD_RUN_KINDS as readonly string[]).includes(k)) continue;
+      if (v === null) {
+        delete this.leadOverrides[k];
+      } else if (v) {
+        const native = isBuiltinProvider(v.provider) ? leadNativeFor(v.provider, v.native) : undefined;
+        this.leadOverrides[k] = {
+          provider: v.provider,
+          model: v.model?.trim() || undefined,
+          effort: v.effort?.trim() || undefined,
+          account: v.account && this.hasAccount(v.provider, v.account) ? v.account : undefined,
+          ...(native ? { native } : {}),
+        };
+      }
+    }
+    if (Object.keys(this.leadOverrides).length) {
+      this.saveAppSetting('lead_by_kind', JSON.stringify(this.leadOverrides));
+    } else {
+      this.db.prepare("DELETE FROM app_settings WHERE key = 'lead_by_kind'").run();
+    }
+  }
+
   private leadListeners: Array<() => void> = [];
 
   /** Subscribe to changes to the configured lead member (`setLead()`). Returns an unsubscribe callback. */
@@ -1980,6 +2070,7 @@ export class SettingsStore {
       defaultCwd: this.cwd,
       defaultExtraCwds: [...this.extraCwds],
       lead: this.lead,
+      ...(Object.keys(this.leadOverrides).length ? { leadByKind: this.leadByKind } : {}),
       agentHome: this.agentHomeDir,
       agentsViewUrl: this.agentsView,
       agentsViewLink: this.agentsViewLinkValue,

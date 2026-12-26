@@ -15,6 +15,7 @@ import {
   SUB_MODEL_CLIS,
   type CostProxyLevel,
   type MailServer,
+  type MemoryEmbeddingSettings,
   type ServerLimits,
 } from '../shared/types';
 import { parseDirectComputer, type DirectComputer } from './computer/direct';
@@ -110,6 +111,8 @@ export interface ServerConfig extends ServerLimits {
   memoryArchiveRetentionDays: number;
   /** Whether to use legacy BM25-only memory ranking (`RELAY_MEMORY_LEGACY_RANKING=on`, default off). */
   memoryLegacyRanking: boolean;
+  /** Optional local-only embedding server defaults for long-term memory (`RELAY_MEMORY_EMBEDDING_*`, off by default). */
+  memoryEmbedding: MemoryEmbeddingSettings;
   /**
    * Whether the lead agent suggests topics to explore from the user's chats (`Suggestions.config`), until it is
    * changed in Settings → Members → Lead member: on unless `RELAY_SUGGESTIONS=off`.
@@ -386,6 +389,22 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     return n;
   })();
   const memoryLegacyRanking = onOff('RELAY_MEMORY_LEGACY_RANKING');
+  const memoryEmbeddingEnabled = onOff('RELAY_MEMORY_EMBEDDING_ENABLED');
+  const memoryEmbeddingProvider = (() => {
+    const raw = env.RELAY_MEMORY_EMBEDDING_PROVIDER?.trim().toLowerCase();
+    if (!raw || raw === 'ollama') return 'ollama' as const;
+    if (raw === 'openai-local' || raw === 'openai-compat') return 'openai-local' as const;
+    problems.push(`RELAY_MEMORY_EMBEDDING_PROVIDER=${env.RELAY_MEMORY_EMBEDDING_PROVIDER} must be ollama or openai-local.`);
+    return 'ollama' as const;
+  })();
+  const memoryEmbeddingUrl = local('RELAY_MEMORY_EMBEDDING_URL') ?? 'http://127.0.0.1:11434';
+  const memoryEmbeddingModel = env.RELAY_MEMORY_EMBEDDING_MODEL?.trim() || 'nomic-embed-text';
+  const memoryEmbedding: MemoryEmbeddingSettings = {
+    enabled: memoryEmbeddingEnabled,
+    provider: memoryEmbeddingProvider,
+    baseUrl: memoryEmbeddingUrl,
+    model: memoryEmbeddingModel,
+  };
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
   const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
@@ -514,6 +533,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     longTermMemory,
     memoryArchiveRetentionDays,
     memoryLegacyRanking,
+    memoryEmbedding,
     suggestions,
     backgroundJobs,
     generativeUi,

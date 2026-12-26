@@ -19,7 +19,7 @@ import { MEMORY_BASES, MEMORY_LIMITS, type MemoryBasis, type MemoryNote } from '
 
 /** What one block asks. */
 export type MemoryOp =
-  | { kind: 'remember'; text: string; id?: string; scope?: 'everywhere' | 'project'; basis?: MemoryBasis }
+  | { kind: 'remember'; text: string; id?: string; scope?: 'everywhere' | 'project' | 'group'; basis?: MemoryBasis }
   | { kind: 'forget'; id: string; reason?: string };
 
 /** What kind of change is attempted on a memory note. */
@@ -98,9 +98,10 @@ function attr(attrs: string, name: 'id' | 'scope' | 'basis'): string | undefined
   return value || undefined;
 }
 
-function scopeOf(value: string | undefined): 'everywhere' | 'project' | undefined {
+function scopeOf(value: string | undefined): 'everywhere' | 'project' | 'group' | undefined {
   const v = value?.toLowerCase();
   if (v === 'project' || v === 'here' || v === 'local' || v === 'folder') return 'project';
+  if (v === 'group' || v === 'task-group' || v === 'project-group') return 'group';
   if (v === 'everywhere' || v === 'global' || v === 'all') return 'everywhere';
   return undefined;
 }
@@ -652,9 +653,20 @@ export function fitSection(ordered: readonly MemoryNote[], o: FitOptions): FitRe
   return { notes: out, tokens: usedTokens, chars: usedChars };
 }
 
-/** Whether a note holds in a conversation with these working directories. */
-export function inScope(note: Pick<MemoryNote, 'cwd'>, cwds: readonly string[]): boolean {
-  return !note.cwd || cwds.includes(note.cwd);
+/**
+ * Whether a note holds in a conversation with these working directories (including normalized repo roots)
+ * and optional task group id (P1 M4). Strictly preserves hard isolation between unrelated repositories.
+ */
+export function inScope(
+  note: Pick<MemoryNote, 'cwd' | 'normalizedCwd' | 'groupId'>,
+  cwds: readonly string[],
+  groupId?: string,
+): boolean {
+  if (note.groupId) return Boolean(groupId && note.groupId === groupId);
+  if (!note.cwd && !note.normalizedCwd) return true;
+  if (note.cwd && cwds.includes(note.cwd)) return true;
+  if (note.normalizedCwd && cwds.includes(note.normalizedCwd)) return true;
+  return false;
 }
 
 /** Notes in order until their text reaches `chars` (one too long for what is left is passed over), at most `limit`. */
