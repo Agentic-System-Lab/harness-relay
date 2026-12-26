@@ -973,6 +973,7 @@ function plan(prompt, turn) {
       steps.push({
         type: 'approve',
         command: 'cp ../other/report.txt ./report.txt',
+        outsideSandbox: true,
         blockedPath: '../other/report.txt',
         ...withdraw,
       });
