@@ -2,6 +2,47 @@
 // Pure filter and keyboard helpers are tested in test/site-avatars.test.ts; the DOM wiring below
 // runs only in the browser and degrades gracefully to the full static 12x9 HTML matrix without JS.
 
+const ALLOWED_BASE_PATHS = new Map([
+  ['../../assets/avatars', '../../assets/avatars'],
+  ['../../../assets/avatars', '../../../assets/avatars'],
+]);
+
+const ALLOWED_SPECIES = new Map([
+  ['claude', 'claude'],
+  ['codex', 'codex'],
+  ['grok', 'grok'],
+  ['antigravity', 'antigravity'],
+  ['copilot', 'copilot'],
+  ['muse', 'muse'],
+  ['opencode', 'opencode'],
+  ['goose', 'goose'],
+  ['cline', 'cline'],
+  ['openhands', 'openhands'],
+  ['pi', 'pi'],
+  ['acp', 'acp'],
+]);
+
+const ALLOWED_OUTFITS = new Map([
+  ['default', 'default'],
+  ['architect', 'architect'],
+  ['builder', 'builder'],
+  ['reviewer', 'reviewer'],
+  ['security', 'security'],
+  ['designer', 'designer'],
+  ['researcher', 'researcher'],
+  ['writer', 'writer'],
+  ['lead', 'lead'],
+]);
+
+/** Build a sprite URL strictly from closed allowlists so untrusted DOM text never reaches `img.src`. */
+export function safeSpriteSrc(basePath, species, outfit) {
+  const safeBase = ALLOWED_BASE_PATHS.get(String(basePath ?? '').replace(/\/+$/, ''));
+  const safeSpecies = ALLOWED_SPECIES.get(String(species ?? ''));
+  const safeOutfit = ALLOWED_OUTFITS.get(String(outfit ?? ''));
+  if (!safeBase || !safeSpecies || !safeOutfit) return null;
+  return `${safeBase}/${safeSpecies}/${safeOutfit}.webp`;
+}
+
 /**
  * Filter avatar entries by optional member species, outfit key, and whitespace-separated search terms.
  * Each term must match the entry's lowercased `searchText`.
@@ -40,6 +81,11 @@ export function countLabel(shown, total, template) {
     .replaceAll('{total}', String(total));
 }
 
+function closestFromEvent(event, selector) {
+  const target = event?.target;
+  return target && typeof target.closest === 'function' ? target.closest(selector) : null;
+}
+
 /**
  * Wire interactive view tabs, member/outfit/search filtering, table jump links, and the detail
  * preview dialog on the characters & outfits docs page.
@@ -60,17 +106,29 @@ export function wire(doc = typeof document === 'undefined' ? null : document) {
   const members = Array.isArray(payload.members) ? payload.members : [];
   const outfits = Array.isArray(payload.outfits) ? payload.outfits : [];
   const labels = payload.labels || {};
-  const basePath = String(payload.basePath || '../../assets/avatars').replace(/\/+$/, '');
-  const memberById = new Map(members.map((m) => [m.id, m]));
-  const outfitById = new Map(outfits.map((o) => [o.id, o]));
+  const basePath = ALLOWED_BASE_PATHS.get(String(payload.basePath || '').replace(/\/+$/, '')) ?? '../../assets/avatars';
+  const parenOpen = labels.parenOpen ?? ' (';
+  const parenClose = labels.parenClose ?? ')';
+  const memberById = new Map();
+  for (const member of members) {
+    const safeId = ALLOWED_SPECIES.get(member?.id);
+    if (safeId) memberById.set(safeId, { ...member, id: safeId });
+  }
+  const outfitById = new Map();
+  for (const outfit of outfits) {
+    const safeId = ALLOWED_OUTFITS.get(outfit?.id);
+    if (safeId) outfitById.set(safeId, { ...outfit, id: safeId });
+  }
 
   const items = [];
-  for (const member of members) {
-    for (const outfit of outfits) {
+  for (const member of memberById.values()) {
+    for (const outfit of outfitById.values()) {
+      const src = safeSpriteSrc(basePath, member.id, outfit.id);
+      if (!src) continue;
       items.push({
         species: member.id,
         outfit: outfit.id,
-        src: `${basePath}/${member.id}/${outfit.id}.webp`,
+        src,
         searchText: [
           member.id,
           member.cli,
@@ -92,6 +150,7 @@ export function wire(doc = typeof document === 'undefined' ? null : document) {
 
   const tabs = [...root.querySelectorAll('[role="tab"][data-avatar-tab]')];
   const panels = new Map([...root.querySelectorAll('[role="tabpanel"][data-avatar-panel]')].map((p) => [p.dataset.avatarPanel, p]));
+  const controlsForm = root.querySelector('.avatar-controls');
   const memberSelect = root.querySelector('[data-avatar-member]');
   const outfitSelect = root.querySelector('[data-avatar-outfit]');
   const searchInput = root.querySelector('[data-avatar-search]');
@@ -186,16 +245,19 @@ export function wire(doc = typeof document === 'undefined' ? null : document) {
 
   function openDialog(species, outfit, trigger) {
     if (!dialog || typeof dialog.showModal !== 'function') return;
-    const member = memberById.get(species);
-    const outfitInfo = outfitById.get(outfit);
-    if (!member || !outfitInfo) return;
+    const safeSpecies = ALLOWED_SPECIES.get(species);
+    const safeOutfit = ALLOWED_OUTFITS.get(outfit);
+    const member = safeSpecies ? memberById.get(safeSpecies) : null;
+    const outfitInfo = safeOutfit ? outfitById.get(safeOutfit) : null;
+    const src = safeSpecies && safeOutfit ? safeSpriteSrc(basePath, safeSpecies, safeOutfit) : null;
+    if (!member || !outfitInfo || !src) return;
     lastTrigger = trigger || doc.activeElement;
 
-    if (dialogTitle) dialogTitle.textContent = `${member.cli} · ${member.name} (${member.otherName})`;
-    if (dialogSub) dialogSub.textContent = `${outfitInfo.name} (${outfitInfo.otherName})`;
-    if (dialogStage) dialogStage.className = `avatar-dialog-stage t-${member.id}`;
+    if (dialogTitle) dialogTitle.textContent = `${member.cli} · ${member.name}${parenOpen}${member.otherName}${parenClose}`;
+    if (dialogSub) dialogSub.textContent = `${outfitInfo.name}${parenOpen}${outfitInfo.otherName}${parenClose}`;
+    if (dialogStage) dialogStage.className = `avatar-dialog-stage t-${safeSpecies}`;
     if (dialogImg) {
-      dialogImg.src = `${basePath}/${member.id}/${outfitInfo.id}.webp`;
+      dialogImg.src = src;
       dialogImg.alt = `${member.cli} ${member.name} — ${outfitInfo.name}`;
     }
     if (dialogChips) {
@@ -236,10 +298,15 @@ export function wire(doc = typeof document === 'undefined' ? null : document) {
     });
   }
 
-  // Filters
+  // Filters (prevent implicit Enter reload; wait for IME composition to settle)
+  controlsForm?.addEventListener('submit', (event) => event.preventDefault());
   memberSelect?.addEventListener('change', renderCards);
   outfitSelect?.addEventListener('change', renderCards);
-  searchInput?.addEventListener('input', renderCards);
+  searchInput?.addEventListener('input', (event) => {
+    if (event.isComposing) return;
+    renderCards();
+  });
+  searchInput?.addEventListener('compositionend', renderCards);
   resetButton?.addEventListener('click', () => {
     if (memberSelect) memberSelect.value = '';
     if (outfitSelect) outfitSelect.value = '';
@@ -250,7 +317,7 @@ export function wire(doc = typeof document === 'undefined' ? null : document) {
 
   // Open detail dialog from matrix or cards
   root.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-avatar-open]');
+    const button = closestFromEvent(event, '[data-avatar-open]');
     if (!button) return;
     const [species, outfit] = String(button.dataset.avatarOpen || '').split(':');
     if (species && outfit) openDialog(species, outfit, button);
@@ -268,11 +335,11 @@ export function wire(doc = typeof document === 'undefined' ? null : document) {
     lastTrigger = null;
   });
 
-  // Jump links from #members and #outfits tables
-  const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  // Jump links from #members and #outfits tables: scroll the enclosing #browse section so its
+  // scroll-margin-top clears the sticky header, search bar and "On this page" bar on compact screens.
   doc.addEventListener('click', (event) => {
-    const jumpMember = event.target.closest('[data-avatar-jump-member]');
-    const jumpOutfit = event.target.closest('[data-avatar-jump-outfit]');
+    const jumpMember = closestFromEvent(event, '[data-avatar-jump-member]');
+    const jumpOutfit = closestFromEvent(event, '[data-avatar-jump-outfit]');
     if (!jumpMember && !jumpOutfit) return;
     if (jumpMember) {
       if (memberSelect) memberSelect.value = jumpMember.dataset.avatarJumpMember || '';
@@ -284,7 +351,9 @@ export function wire(doc = typeof document === 'undefined' ? null : document) {
     if (searchInput) searchInput.value = '';
     selectTab('cards');
     renderCards();
-    root.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const target = root.closest?.('section[id]') || root;
+    target.scrollIntoView?.({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
     (jumpMember ? memberSelect : outfitSelect)?.focus({ preventScroll: true });
   });
 

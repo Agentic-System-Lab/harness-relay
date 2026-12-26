@@ -6348,6 +6348,7 @@ html:has(.doc-toc) {
 
 .avatar-gallery {
   margin: 18px 0 24px;
+  scroll-margin-top: 84px;
 }
 
 .avatar-toolbar,
@@ -6375,7 +6376,7 @@ html:has(.doc-toc) {
 }
 
 .avatar-tab {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 14px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -6438,8 +6439,32 @@ html:has(.doc-toc) {
   font: 400 14px/1.3 var(--font);
 }
 
-.avatar-controls select {
+.avatar-select {
+  position: relative;
+  display: flex;
+  align-items: center;
   flex: 1 1 160px;
+  min-width: 0;
+}
+
+.avatar-select select {
+  width: 100%;
+  padding: 0 36px 0 12px;
+  appearance: none;
+  -webkit-appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.avatar-select svg {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
 }
 
 .avatar-controls input[type='search'] {
@@ -6581,10 +6606,14 @@ html:has(.doc-toc) {
   border: 1px solid transparent;
   border-radius: 12px;
   background: transparent;
+  cursor: default;
+}
+
+.js .avatar-cell-btn {
   cursor: pointer;
 }
 
-.avatar-cell-btn:hover {
+.js .avatar-cell-btn:hover {
   border-color: var(--border-strong);
   background: var(--surface);
 }
@@ -6672,14 +6701,14 @@ html:has(.doc-toc) {
 .js .avatar-jump {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: 44px;
   margin-top: 6px;
-  padding: 0 11px;
+  padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
   color: var(--text);
-  font: 600 12px/1 var(--font);
+  font: 600 13px/1 var(--font);
   cursor: pointer;
 }
 
@@ -6694,15 +6723,20 @@ html:has(.doc-toc) {
   gap: 10px;
 }
 
-.avatar-member-thumb {
+.doc-body .avatar-member-thumb {
   width: 40px;
   height: 40px;
+  aspect-ratio: 1;
   flex: none;
   padding: 3px;
   border: 1px solid color-mix(in srgb, var(--agent, var(--muted)) 35%, var(--border));
   border-radius: 10px;
   background: color-mix(in srgb, var(--agent, var(--muted)) 12%, var(--bg));
   object-fit: contain;
+}
+
+body:has(.avatar-dialog[open]) {
+  overflow: hidden;
 }
 
 .avatar-dialog {
@@ -6724,6 +6758,7 @@ html:has(.doc-toc) {
 
 .avatar-dialog-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 20px;
 }
@@ -6735,17 +6770,23 @@ html:has(.doc-toc) {
   gap: 12px;
 }
 
+.avatar-dialog-head > div {
+  min-width: 0;
+}
+
 .avatar-dialog-head h2 {
   margin: 0;
   font-size: 20px;
   line-height: 1.3;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .avatar-dialog-sub {
   margin: 2px 0 0;
   font-size: 14px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .avatar-dialog-close {
@@ -6754,13 +6795,19 @@ html:has(.doc-toc) {
   flex: none;
   width: 44px;
   height: 44px;
+  padding: 0;
   margin: -6px -6px 0 0;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);
   color: var(--text);
-  font: 400 22px/1 var(--font);
   cursor: pointer;
+}
+
+.avatar-dialog-close svg {
+  width: 18px;
+  height: 18px;
+  display: block;
 }
 
 .avatar-dialog-close:hover {
@@ -6788,6 +6835,17 @@ html:has(.doc-toc) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+}
+
+.avatar-dialog-chips .chip {
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .avatar-dialog-desc {
@@ -6805,13 +6863,6 @@ html:has(.doc-toc) {
   overflow-wrap: anywhere;
 }
 
-@media (pointer: coarse) {
-  .avatar-tab,
-  .js .avatar-jump {
-    min-height: 44px;
-  }
-}
-
 @media (max-width: 480px) {
   .avatar-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6821,9 +6872,40 @@ html:has(.doc-toc) {
     width: 100%;
     margin-left: 0;
   }
+
+  .avatar-member-cell {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .avatar-member-cell .avatar-row-cli {
+    white-space: normal;
+  }
+
+  .js .avatar-jump {
+    padding: 6px 10px;
+    line-height: 1.25;
+    text-align: left;
+  }
+}
+
+@media (max-width: 440px) {
+  .avatar-dialog {
+    width: calc(100% - 16px);
+    max-width: none;
+  }
+
+  .avatar-dialog-body {
+    padding: 16px;
+  }
 }
 
 @media (max-width: 320px) {
+  .avatar-tabs {
+    border-radius: 20px;
+  }
+
   .avatar-cards {
     grid-template-columns: minmax(0, 1fr);
   }

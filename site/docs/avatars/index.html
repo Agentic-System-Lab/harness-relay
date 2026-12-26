@@ -276,15 +276,15 @@
                   <thead>
                     <tr>
                       <th scope="col" class="avatar-row-head">Member / character</th>
-                      <th scope="col">Classic look<span>default</span></th>
-                      <th scope="col">Architect gear<span>architect</span></th>
-                      <th scope="col">Builder gear<span>builder</span></th>
-                      <th scope="col">Inspector gear<span>reviewer</span></th>
-                      <th scope="col">Guardian gear<span>security</span></th>
-                      <th scope="col">Creative gear<span>designer</span></th>
-                      <th scope="col">Scholar gear<span>researcher</span></th>
-                      <th scope="col">Editorial gear<span>writer</span></th>
-                      <th scope="col">Lead regalia<span>lead</span></th>
+                      <th scope="col">Classic look <span>default</span></th>
+                      <th scope="col">Architect gear <span>architect</span></th>
+                      <th scope="col">Builder gear <span>builder</span></th>
+                      <th scope="col">Inspector gear <span>reviewer</span></th>
+                      <th scope="col">Guardian gear <span>security</span></th>
+                      <th scope="col">Creative gear <span>designer</span></th>
+                      <th scope="col">Scholar gear <span>researcher</span></th>
+                      <th scope="col">Editorial gear <span>writer</span></th>
+                      <th scope="col">Lead regalia <span>lead</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -476,7 +476,7 @@
             <div id="avatar-panel-cards" role="tabpanel" aria-labelledby="avatar-tab-cards" data-avatar-panel="cards" hidden>
               <form class="avatar-controls" role="search" aria-label="Filter characters and outfits">
                 <label class="visually-hidden" for="avatar-filter-member">Filter by member</label>
-                <select id="avatar-filter-member" data-avatar-member>
+                <span class="avatar-select"><select id="avatar-filter-member" data-avatar-member>
                   <option value="">All members (12)</option>
                   <option value="claude">Claude Code — Ember Fox (暖焰靈狐)</option>
                   <option value="codex">Codex — Horned Owl (翠羽角鴞)</option>
@@ -490,9 +490,9 @@
                   <option value="openhands">OpenHands — River Otter (蔚浪河獺)</option>
                   <option value="pi">Pi — Slate Raccoon (岩影狡浣熊)</option>
                   <option value="acp">Custom ACP — Aero Hare-Bot (天翼機巧兔)</option>
-                </select>
+                </select><svg aria-hidden="true"><use href="#i-chevron" /></svg></span>
                 <label class="visually-hidden" for="avatar-filter-outfit">Filter by outfit</label>
-                <select id="avatar-filter-outfit" data-avatar-outfit>
+                <span class="avatar-select"><select id="avatar-filter-outfit" data-avatar-outfit>
                   <option value="">All outfits (9)</option>
                   <option value="default">Classic look (default)</option>
                   <option value="architect">Architect gear (architect)</option>
@@ -503,7 +503,7 @@
                   <option value="researcher">Scholar gear (researcher)</option>
                   <option value="writer">Editorial gear (writer)</option>
                   <option value="lead">Lead regalia (lead)</option>
-                </select>
+                </select><svg aria-hidden="true"><use href="#i-chevron" /></svg></span>
                 <label class="visually-hidden" for="avatar-filter-search">Search characters, outfits or keywords</label>
                 <input id="avatar-filter-search" type="search" placeholder="Search characters, outfits, keywords…" autocomplete="off" data-avatar-search />
                 <button class="avatar-reset" type="button" data-avatar-reset hidden>Reset</button>
@@ -701,7 +701,7 @@
             <tbody>
               <tr>
                 <th scope="row"><span class="keep">Classic look</span><br /><code>default</code></th>
-                <td>Default look for brand-named members without a specific role title, solo questions, and the Parallel comparison preset.<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="default">Filter this outfit</button></td>
+                <td>Default look for brand-named members without a specific role title, solo questions, and the Parallel comparison template.<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="default">Filter this outfit</button></td>
                 <td>Default / unroled member / Parallel comparison</td>
               </tr>
               <tr>
@@ -793,7 +793,7 @@
             <h2 id="avatar-dialog-title" data-avatar-dialog-title>Claude Code · Ember Fox (暖焰靈狐)</h2>
             <p class="avatar-dialog-sub" data-avatar-dialog-sub>Classic look (預設原畫造型)</p>
           </div>
-          <button class="avatar-dialog-close" type="button" data-avatar-dialog-close aria-label="Close">&times;</button>
+          <button class="avatar-dialog-close" type="button" data-avatar-dialog-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
         </div>
         <div class="avatar-dialog-stage t-claude" data-avatar-dialog-stage>
           <img src="../../assets/avatars/claude/default.webp" width="256" height="256" alt="Claude Code Ember Fox wearing Classic look" data-avatar-dialog-img />
@@ -905,7 +905,7 @@
       "id": "default",
       "name": "Classic look",
       "otherName": "預設原畫造型",
-      "desc": "Default look for brand-named members without a specific role title, solo questions, and the Parallel comparison preset.",
+      "desc": "Default look for brand-named members without a specific role title, solo questions, and the Parallel comparison template.",
       "keywords": "Default / unroled member / Parallel comparison",
       "animation": "bob (gentle idle bob)"
     },

@@ -463,31 +463,83 @@ test('characters and outfits docs page supports matrix, filtering, dialog previe
     await expect(cardsTabBtn).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(108);
 
-    // Filter by member, outfit, search, empty state and reset.
+    // Filter by member, outfit, search (including Enter without reload), empty state and reset.
     await page.locator('[data-avatar-member]').selectOption(filterMember);
     await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(9);
-    await page.locator('[data-avatar-search]').fill(searchTerm);
+    await page.locator('[data-avatar-outfit]').selectOption('security');
     await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(1);
-    await page.locator('[data-avatar-search]').fill(emptyQuery);
+    await page.locator('[data-avatar-member]').selectOption('');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(12);
+    await page.locator('[data-avatar-outfit]').selectOption('');
+    await page.locator('[data-avatar-member]').selectOption(filterMember);
+    const searchBox = page.locator('[data-avatar-search]');
+    await searchBox.fill(searchTerm);
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(1);
+    // Pressing Enter inside the search form must not reload the page or reset the active cards view.
+    await searchBox.press('Enter');
+    await expect(page).toHaveURL(SITE_URL + langPath + 'avatars/');
+    await expect(cardsTabBtn).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(1);
+
+    // Open detail dialog from a Filter card and close via the close button and backdrop click.
+    const cardTrigger = page.locator('[data-avatar-cards] .avatar-card').first();
+    await cardTrigger.click();
+    await expect(dialog).toBeVisible();
+    await dialog.locator('[data-avatar-dialog-close]').click();
+    await expect(dialog).toBeHidden();
+    await expect(cardTrigger).toBeFocused();
+    await cardTrigger.click();
+    await expect(dialog).toBeVisible();
+    await dialog.evaluate((el) => el.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await expect(dialog).toBeHidden();
+
+    await searchBox.fill(emptyQuery);
     await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(0);
     await expect(page.locator('[data-avatar-empty]')).toBeVisible();
     await page.locator('[data-avatar-reset]').click();
     await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(108);
     await expect(page.locator('[data-avatar-empty]')).toBeHidden();
 
-    // Jump button from #members table filters cards to that member.
+    // Jump buttons from #members and #outfits tables filter cards cleanly.
     await page.locator('[data-avatar-jump-member="codex"]').click();
     await expect(page.locator('[data-avatar-member]')).toHaveValue('codex');
     await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(9);
+    await page.locator('[data-avatar-jump-outfit="security"]').click();
+    await expect(page.locator('[data-avatar-member]')).toHaveValue('');
+    await expect(page.locator('[data-avatar-outfit]')).toHaveValue('security');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(12);
 
-    // No horizontal page overflow at phone, tablet and desktop widths, in light and dark themes.
-    for (const width of [320, 390, 768, 1280]) {
+    // No horizontal page overflow at 280px..1280px, in light and dark themes; detail dialog fits without overflow at 280px & 390px.
+    for (const width of [280, 320, 390, 768, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       for (const theme of ['light', 'dark'] as const) {
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
         const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
         expect(fits, `${langPath}avatars/ at ${width}px (${theme})`).toBe(true);
       }
+    }
+
+    // On a 390px phone, jumping from #members clears the sticky header, search bar and "On this page" bar.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-avatar-jump-member="claude"]').click();
+    const stickyBottom = await page.locator('.doc-toc-toggle').evaluate((el) => el.getBoundingClientRect().bottom);
+    await expect
+      .poll(() => page.locator('#browse').evaluate((el) => el.getBoundingClientRect().top), {
+        message: `${langPath}avatars/ jump clears sticky bars`,
+      })
+      .toBeGreaterThanOrEqual(stickyBottom - 1);
+
+    // On narrow phones (280px & 390px), the detail dialog (with longest animation chip) has zero horizontal overflow.
+    for (const width of [280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.locator('[data-avatar-cards] [data-avatar-open="claude:reviewer"]').click();
+      await expect(dialog).toBeVisible();
+      const dialogFits = await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+      expect(dialogFits, `${langPath}avatars/ dialog fits at ${width}px`).toBe(true);
+      const closeBox = await dialog.locator('[data-avatar-dialog-close]').boundingBox();
+      expect(closeBox && closeBox.x + closeBox.width <= width, `${langPath}avatars/ close button on screen at ${width}px`).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
     }
   }
 });
