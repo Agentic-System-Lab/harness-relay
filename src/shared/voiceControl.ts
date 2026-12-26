@@ -2,7 +2,7 @@
 // deterministic bilingual command parsing, tool schemas, safety guards, stale-context checks,
 // speech summary formatting, and keyboard shortcut matching.
 
-import type { ChatMessage, Conversation, Lang, VoiceCommand, VoiceForbiddenAction, VoiceShortcut } from './types';
+import type { ChatMessage, Conversation, HostCopilotMode, Lang, VoiceCommand, VoiceForbiddenAction, VoiceShortcut } from './types';
 import { VOICE_SHORTCUTS } from './types';
 
 /** Snapshot captured when voice input starts, used to drop stale commands after switching chats or pressing Stop. */
@@ -68,6 +68,41 @@ export function parseVoiceCommand(rawText: string): VoiceCommand {
   }
   if (/(?:一律|永遠|總是|全部)(?:允許|核准|同意|放行)|always\s+(?:allow|approve)/iu.test(text)) {
     return { type: 'forbidden', action: 'approve_always' };
+  }
+
+  // 1.5 Host Desktop Co-pilot quick bilingual rules (executed only when Labs Host Co-pilot is enabled).
+  if (/^(?:桌面)?(?:急停|緊急停止|停止控制|停手)|emergency\s+stop(?:\s+desktop)?$/iu.test(text)) {
+    return { type: 'host_emergency_stop' };
+  }
+  if (/^(?:列出|看看|有哪些)(?:桌面)?視窗|(?:list|show)\s+(?:desktop\s+)?windows$/iu.test(text)) {
+    return { type: 'host_list_windows' };
+  }
+  if (
+    /^(?:看看|看一下|觀察|截圖)(?:目前)?(?:桌面|螢幕|畫面|視窗)|^(?:see|inspect|look\s+at)\s+(?:the\s+)?(?:screen|window)$/iu.test(text)
+  ) {
+    return { type: 'host_see_screen' };
+  }
+  const clickZh = text.match(/^(?:請)?(?:幫我)?(?:雙擊|點兩下|右鍵點擊|點擊|按一下|按下)\s*(.+)$/u);
+  if (clickZh?.[1]?.trim()) {
+    const double = /(?:雙擊|點兩下)/u.test(text);
+    const right = /右鍵/u.test(text);
+    return { type: 'host_click', target: clickZh[1].trim(), ...(double ? { double: true } : {}), ...(right ? { button: 'right' } : {}) };
+  }
+  const clickEn = text.match(/^(?:please\s+)?(double\s+click|right\s+click|click)\s+(?:on\s+)?(.+)$/iu);
+  if (clickEn?.[2]?.trim()) {
+    const verb = clickEn[1]!.toLowerCase();
+    return {
+      type: 'host_click',
+      target: clickEn[2].trim(),
+      ...(verb.startsWith('double') ? { double: true } : {}),
+      ...(verb.startsWith('right') ? { button: 'right' } : {}),
+    };
+  }
+  if (/^(?:向下|往下)(?:捲動|滾動|滑動)|^scroll\s+down$/iu.test(text)) {
+    return { type: 'host_scroll', direction: 'down', amount: 420 };
+  }
+  if (/^(?:向上|往上)(?:捲動|滾動|滑動)|^scroll\s+up$/iu.test(text)) {
+    return { type: 'host_scroll', direction: 'up', amount: 420 };
   }
 
   // 2. Stop running conversation.
@@ -265,6 +300,51 @@ export function validateVoiceToolCall(name: string, rawArgs: unknown): VoiceComm
     }
     case 'confirm_team':
       return { type: 'confirm_team', accept: args.accept !== false };
+    case 'host_list_windows':
+      return { type: 'host_list_windows' };
+    case 'host_see_screen':
+      return { type: 'host_see_screen', ...(str('targetApp') ? { targetApp: str('targetApp') } : {}) };
+    case 'host_click': {
+      const elementId =
+        typeof args.elementId === 'number' && Number.isInteger(args.elementId) && args.elementId >= 1 ? args.elementId : undefined;
+      const x = typeof args.x === 'number' && Number.isFinite(args.x) ? args.x : undefined;
+      const y = typeof args.y === 'number' && Number.isFinite(args.y) ? args.y : undefined;
+      const target = str('target');
+      if (elementId === undefined && !target && (x === undefined || y === undefined)) return { type: 'unknown', text: '' };
+      return {
+        type: 'host_click',
+        ...(target ? { target } : {}),
+        ...(elementId !== undefined ? { elementId } : {}),
+        ...(x !== undefined && y !== undefined ? { x, y } : {}),
+        ...(args.double === true ? { double: true } : {}),
+        ...(args.button === 'right' ? { button: 'right' } : {}),
+      };
+    }
+    case 'host_type': {
+      const text = str('text');
+      if (!text) return { type: 'unknown', text: '' };
+      const elementId =
+        typeof args.elementId === 'number' && Number.isInteger(args.elementId) && args.elementId >= 1 ? args.elementId : undefined;
+      return {
+        type: 'host_type',
+        text,
+        ...(str('target') ? { target: str('target') } : {}),
+        ...(elementId !== undefined ? { elementId } : {}),
+        ...(args.submit === true ? { submit: true } : {}),
+      };
+    }
+    case 'host_hotkey': {
+      const keys = str('keys');
+      return keys ? { type: 'host_hotkey', keys } : { type: 'unknown', text: '' };
+    }
+    case 'host_scroll': {
+      const dir = str('direction') === 'up' ? 'up' : 'down';
+      const amount =
+        typeof args.amount === 'number' && Number.isFinite(args.amount) ? Math.max(80, Math.min(1800, Math.round(args.amount))) : 420;
+      return { type: 'host_scroll', direction: dir, amount };
+    }
+    case 'host_emergency_stop':
+      return { type: 'host_emergency_stop' };
     case 'forbidden': {
       const a = str('action') as VoiceForbiddenAction | undefined;
       if (a === 'delete_conversation' || a === 'send_outbox' || a === 'approve_always') {
@@ -603,12 +683,115 @@ export const VOICE_REALTIME_TOOLS = [
   },
 ] as const;
 
+/**
+ * Additional OpenAI Realtime tools exposed ONLY when Settings → Advanced → Labs →
+ * Host Desktop Co-pilot is enabled (`observe` or `assist`).
+ */
+export const HOST_COPILOT_REALTIME_TOOLS = [
+  {
+    type: 'function',
+    name: 'host_list_windows',
+    description: 'List visible desktop windows on the user’s computer and show which window is currently authorized for Host Co-pilot.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'host_see_screen',
+    description:
+      'Inspect the authorized native desktop window right now: returns its live Accessibility UI elements (numbered [1], [2], ...) and captures a fresh window screenshot.',
+    parameters: {
+      type: 'object',
+      properties: {
+        targetApp: { type: 'string', description: 'Optional app name to lock onto if no target window is selected yet.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'host_click',
+    description:
+      'Click (or in Observe mode, visually highlight without clicking) a UI element inside the authorized desktop window. Prefer elementId from host_see_screen, or describe the visual target for AX / open-source vision grounding.',
+    parameters: {
+      type: 'object',
+      properties: {
+        elementId: { type: 'integer', minimum: 1, description: 'Element number [n] from host_see_screen.' },
+        target: { type: 'string', description: 'Short visual/label description of the button or target (e.g. "Export button").' },
+        double: { type: 'boolean', description: 'True for double-click.' },
+        button: { type: 'string', enum: ['left', 'right'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'host_type',
+    description:
+      'Type text into the focused field (or specified elementId/target) inside the authorized desktop window. Never types passwords or secrets.',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Plain text to type.' },
+        elementId: { type: 'integer', minimum: 1, description: 'Optional element number [n] to click before typing.' },
+        target: { type: 'string', description: 'Optional visual/label description of the input field to click before typing.' },
+        submit: { type: 'boolean', description: 'Press Enter after typing.' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'host_hotkey',
+    description: 'Send a safe keyboard shortcut to the authorized desktop window (e.g. "cmd+k", "cmd+f", "enter", "escape", "tab").',
+    parameters: {
+      type: 'object',
+      properties: {
+        keys: { type: 'string', description: 'Shortcut joined with + (never cmd+q or destructive OS shortcuts).' },
+      },
+      required: ['keys'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'host_scroll',
+    description: 'Scroll up or down inside the authorized desktop window.',
+    parameters: {
+      type: 'object',
+      properties: {
+        direction: { type: 'string', enum: ['up', 'down'] },
+        amount: { type: 'integer', minimum: 80, maximum: 1800 },
+      },
+      required: ['direction'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'host_emergency_stop',
+    description: 'Immediately halt all Host Desktop Co-pilot actions and clear the desktop overlay.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+] as const;
+
 /** System instructions given to OpenAI Realtime for controlling Harness Relay safely. */
-export function realtimeSessionInstructions(lang: Lang): string {
+export function realtimeSessionInstructions(lang: Lang, hostCopilotMode: HostCopilotMode = 'off'): string {
   const languageNote =
     lang === 'zh-TW'
       ? 'Respond concisely in Traditional Chinese (繁體中文) unless the user speaks English.'
       : 'Respond concisely in English unless the user speaks Chinese.';
+  const hostNote =
+    hostCopilotMode === 'off'
+      ? []
+      : [
+          `Labs Host Desktop Co-pilot is ACTIVE in "${hostCopilotMode}" mode:`,
+          '- Always call host_see_screen first before clicking or typing so you know the numbered UI elements ([1], [2], ...) and live window state.',
+          hostCopilotMode === 'observe'
+            ? '- In "observe" mode you are READ-ONLY: calling host_click only highlights the element on screen without clicking; guide the user verbally.'
+            : '- In "assist" mode you may click, type, scroll, or send safe hotkeys strictly inside the user-authorized window. Never enter passwords or secrets; delegate complex local file/code work to Harness Relay agents via send_message.',
+          '- If the user says stop / emergency stop, call host_emergency_stop immediately.',
+        ];
   return [
     'You are the voice controller for Harness Relay, a local multi-agent task assistant.',
     languageNote,
@@ -618,6 +801,7 @@ export function realtimeSessionInstructions(lang: Lang): string {
     '2. Permission approvals via approve_once are strictly single-use (allow once or deny). Never grant permanent/always allow rules by voice.',
     '3. If multiple pending approvals or matching conversations exist, read their names briefly and ask the user which one they mean.',
     '4. Interrupting your own speech does not stop a running agent team unless the user explicitly asks to stop the conversation.',
+    ...hostNote,
   ].join('\n');
 }
 

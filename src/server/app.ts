@@ -138,6 +138,7 @@ import {
   UI_LIMITS,
   DECISION_MODEL_PRESETS,
   type DecisionPresetId,
+  type HostCopilotAction,
   type LabsView,
   type PlannedThread,
   type VoiceShortcut,
@@ -152,6 +153,7 @@ import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import { testDecisionEndpoint } from './decisionModel';
 import { DecisionModelManager, detectDecisionHardware, managedDecisionPreset } from './decisionSetup';
+import { HostCopilotService } from './hostCopilot';
 import { OllamaManager } from './ollama';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
@@ -251,6 +253,7 @@ import {
   validateNativeItems,
   validateNativeOff,
   validDecisionModel,
+  validHostCopilot,
   validLabs,
   validateMcpServer,
   validateProviderUpdate,
@@ -376,6 +379,8 @@ export interface AppDeps {
   desktopLang?: (lang: Lang) => void;
   /** Tells the desktop app the configured global voice-control shortcut; none for `npm start` and `npm run dev`. */
   desktopVoiceShortcut?: (shortcut: VoiceShortcut) => void;
+  /** Labs Host Desktop Co-pilot service (off by default, localhost-only). */
+  hostCopilot?: HostCopilotService;
   /** Optional network overrides for voice control parsing and Realtime SDP exchange (used in tests). */
   voiceControlDeps?: VoiceControlDeps;
   /** Accounts per CLI, team size and the turn timeout, from the environment (`config.ts`; others in tests). */
@@ -575,6 +580,7 @@ export function createApp({
   desktopWsl = new DesktopWsl(undefined),
   desktopLang,
   desktopVoiceShortcut,
+  hostCopilot = new HostCopilotService(settings, DATA_DIR),
   voiceControlDeps,
   limits,
   envLimits,
@@ -1046,10 +1052,115 @@ export function createApp({
       }
       return c.json(await labsView());
     }
+    if (raw && typeof raw === 'object' && raw.mode === undefined && raw.hostCopilot !== undefined) {
+      const hc = validHostCopilot(raw.hostCopilot, configured);
+      if (hc) {
+        settings.setHostCopilot(hc);
+        if (hc.mode === 'off') void hostCopilot.selectTargetWindow(null);
+      }
+      return c.json(await labsView());
+    }
     const labs = validLabs(raw, configured, (p, account) => settings.hasAccount(p, account));
     settings.setLabs(labs);
     if (labs.decision && !managedDecisionPreset(labs.decision)) decisionManager.stop();
+    if (labs.hostCopilot?.mode === 'off') void hostCopilot.selectTargetWindow(null);
     return c.json(await labsView());
+  });
+
+  // --- Labs → Host Desktop Co-pilot (localhost-only, opt-in) ----------------------------------------
+
+  const requireLocalHostCopilot = (c: Context) => {
+    if (!LOCAL_HOST.test(c.req.header('host') ?? '')) {
+      throw new HttpError(403, 'Host Desktop Co-pilot is only available from this computer (localhost).');
+    }
+  };
+
+  app.get('/api/labs/host-copilot/status', async (c) => {
+    requireLocalHostCopilot(c);
+    return c.json(await hostCopilot.status());
+  });
+
+  app.get('/api/labs/host-copilot/windows', async (c) => {
+    requireLocalHostCopilot(c);
+    return c.json({ windows: await hostCopilot.listWindows() });
+  });
+
+  app.post('/api/labs/host-copilot/target', async (c) => {
+    requireLocalHostCopilot(c);
+    const b = await body<{ windowId?: unknown }>(c);
+    if (b.windowId !== null && (typeof b.windowId !== 'number' || !Number.isInteger(b.windowId) || b.windowId < 0)) {
+      throw new HttpError(400, t().invalidField('windowId'));
+    }
+    const targetWindow = await hostCopilot.selectTargetWindow(b.windowId as number | null);
+    return c.json({ targetWindow: targetWindow ?? null });
+  });
+
+  app.post('/api/labs/host-copilot/observe', async (c) => {
+    requireLocalHostCopilot(c);
+    const b = await body<{ targetApp?: unknown; includeScreenshot?: unknown }>(c).catch(
+      () => ({}) as { targetApp?: unknown; includeScreenshot?: unknown },
+    );
+    const targetApp = typeof b.targetApp === 'string' && b.targetApp.trim() ? b.targetApp.trim().slice(0, 120) : undefined;
+    const includeScreenshot = b.includeScreenshot !== false;
+    return c.json(await hostCopilot.observe({ ...(targetApp ? { targetApp } : {}), includeScreenshot }));
+  });
+
+  app.post('/api/labs/host-copilot/act', async (c) => {
+    requireLocalHostCopilot(c);
+    const b = await body<Record<string, unknown>>(c);
+    const kind = typeof b?.kind === 'string' ? b.kind : '';
+    let action: HostCopilotAction;
+    if (kind === 'click') {
+      action = {
+        kind: 'click',
+        ...(typeof b.x === 'number' ? { x: b.x } : {}),
+        ...(typeof b.y === 'number' ? { y: b.y } : {}),
+        ...(typeof b.elementId === 'number' && Number.isInteger(b.elementId) && b.elementId >= 1 ? { elementId: b.elementId } : {}),
+        ...(typeof b.target === 'string' && b.target.trim() ? { target: b.target.trim().slice(0, 200) } : {}),
+        ...(b.button === 'right' ? { button: 'right' } : { button: 'left' }),
+        ...(b.double === true ? { double: true } : {}),
+      };
+    } else if (kind === 'type') {
+      if (typeof b.text !== 'string') throw new HttpError(400, t().invalidField('text'));
+      action = {
+        kind: 'type',
+        text: b.text,
+        ...(typeof b.elementId === 'number' && Number.isInteger(b.elementId) && b.elementId >= 1 ? { elementId: b.elementId } : {}),
+        ...(typeof b.target === 'string' && b.target.trim() ? { target: b.target.trim().slice(0, 200) } : {}),
+        ...(b.submit === true ? { submit: true } : {}),
+      };
+    } else if (kind === 'hotkey') {
+      if (typeof b.keys !== 'string') throw new HttpError(400, t().invalidField('keys'));
+      action = { kind: 'hotkey', keys: b.keys.slice(0, 64) };
+    } else if (kind === 'scroll') {
+      const deltaY = Number(b.deltaY);
+      if (!Number.isFinite(deltaY)) throw new HttpError(400, t().invalidField('deltaY'));
+      action = {
+        kind: 'scroll',
+        deltaY,
+        ...(typeof b.x === 'number' ? { x: b.x } : {}),
+        ...(typeof b.y === 'number' ? { y: b.y } : {}),
+      };
+    } else if (kind === 'focus') {
+      action = { kind: 'focus' };
+    } else {
+      throw new HttpError(400, t().invalidField('kind'));
+    }
+    return c.json(await hostCopilot.act(action));
+  });
+
+  app.post('/api/labs/host-copilot/emergency-stop', async (c) => {
+    requireLocalHostCopilot(c);
+    const b = await body<{ reason?: unknown }>(c).catch(() => ({}) as { reason?: unknown });
+    const reason = typeof b.reason === 'string' && b.reason.trim() ? b.reason.trim().slice(0, 160) : undefined;
+    hostCopilot.emergencyStop(reason);
+    return c.json({ ok: true, emergencyStopped: true });
+  });
+
+  app.post('/api/labs/host-copilot/resume', (c) => {
+    requireLocalHostCopilot(c);
+    hostCopilot.resume();
+    return c.json({ ok: true, emergencyStopped: false });
   });
   const decisionSetupView = async () => ({
     ...decisionManager.status(),

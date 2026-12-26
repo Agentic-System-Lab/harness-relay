@@ -3,7 +3,13 @@
 
 import { randomBytes } from 'node:crypto';
 import type { Lang, VoiceParseRequest, VoiceParseResponse, VoiceRealtimeSessionResponse } from '../shared/types';
-import { VOICE_REALTIME_TOOLS, parseVoiceCommand, realtimeSessionInstructions, validateVoiceToolCall } from '../shared/voiceControl';
+import {
+  HOST_COPILOT_REALTIME_TOOLS,
+  VOICE_REALTIME_TOOLS,
+  parseVoiceCommand,
+  realtimeSessionInstructions,
+  validateVoiceToolCall,
+} from '../shared/voiceControl';
 import { API_BACKEND_HOST } from './backends';
 import { HttpError } from './errors';
 import { currentLang, t } from './i18n';
@@ -141,10 +147,12 @@ export async function createRealtimeVoiceSession(
   }
 
   const v = settings.voice;
+  const hcMode = settings.hostCopilot()?.mode ?? 'off';
+  const tools = hcMode === 'off' ? [...VOICE_REALTIME_TOOLS] : [...VOICE_REALTIME_TOOLS, ...HOST_COPILOT_REALTIME_TOOLS];
   const session = {
     type: 'realtime',
     model: v.realtimeModel,
-    instructions: realtimeSessionInstructions(lang),
+    instructions: realtimeSessionInstructions(lang, hcMode),
     audio: {
       input: {
         turn_detection: {
@@ -156,7 +164,7 @@ export async function createRealtimeVoiceSession(
         voice: v.realtimeVoice,
       },
     },
-    tools: VOICE_REALTIME_TOOLS,
+    tools,
     tool_choice: 'auto',
   };
 

@@ -90,6 +90,7 @@ import { MeetingService, meetingTranscriptTool } from './meetings';
 import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
+import { HostCopilotService } from './hostCopilot';
 import { OllamaManager } from './ollama';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -477,6 +478,19 @@ const appDependencies = commonAppDependencies(sandboxSetup.linux, () => Boolean(
 // The language the chat in the desktop app's window shows: the app's menus follow it.
 const desktopLang = parent ? (lang: Lang) => parent.send({ type: 'lang', lang }) : undefined;
 const desktopVoiceShortcut = parent ? (shortcut: VoiceShortcut) => parent.send({ type: 'voice-shortcut', shortcut }) : undefined;
+const hostCopilot = new HostCopilotService(settings, DATA_DIR, {
+  onOverlay: parent
+    ? (u) =>
+        parent.send({
+          type: 'host-overlay',
+          active: u.active,
+          ...(u.bounds ? { bounds: u.bounds } : {}),
+          ...(u.label ? { label: u.label } : {}),
+          ...(u.point ? { point: u.point } : {}),
+          ...(u.mode ? { mode: u.mode } : {}),
+        })
+    : undefined,
+});
 // An installation that only previews static sites never needs to contact Docker. The marker
 // survives a crash. Serialize its first sweep with new starts so it only removes older containers.
 const previewOwner = createHash('sha256').update(realpathSync(DATA_DIR)).digest('hex');
@@ -554,6 +568,7 @@ const app = createApp({
   desktopWsl,
   desktopLang,
   desktopVoiceShortcut,
+  hostCopilot,
   push,
   alerts,
   scheduler,

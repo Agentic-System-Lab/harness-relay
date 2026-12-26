@@ -8,6 +8,10 @@ import {
   type Conversation,
   type ConversationSettings,
   type ConversationSummary,
+  type HostCopilotAction,
+  type HostCopilotActionResult,
+  type HostCopilotObservation,
+  type HostCopilotWindow,
   type Lang,
   type SearchResult,
   type SettingsView,
@@ -77,6 +81,10 @@ export interface VoiceExecutorHost {
     answerApproval: (id: string, approvalId: string, answer: ApprovalAnswer) => Promise<{ ok: true }>;
     confirmPlan: (id: string, messageId: string) => Promise<{ ok: true }>;
     declinePlan: (id: string, messageId: string) => Promise<{ ok: true }>;
+    hostCopilotWindows?: () => Promise<{ windows: HostCopilotWindow[] }>;
+    hostCopilotObserve?: (opts?: { targetApp?: string; includeScreenshot?: boolean }) => Promise<HostCopilotObservation>;
+    hostCopilotAct?: (action: HostCopilotAction) => Promise<HostCopilotActionResult>;
+    hostCopilotEmergencyStop?: (reason?: string) => Promise<{ ok: true; emergencyStopped: boolean }>;
   };
 }
 
@@ -618,6 +626,164 @@ export async function executeVoiceCommand(
             ? '已拒絕這份團隊設計。'
             : 'Declined the team design.',
         data: { confirmed: command.accept, conversationId: conv.id, messageId: pendingPlan.id },
+      };
+    }
+
+    case 'host_emergency_stop': {
+      if (!host.api.hostCopilotEmergencyStop) {
+        return {
+          ok: false,
+          spoken: zh ? '本機桌面語音共駕目前無法使用。' : 'Host Desktop Co-pilot is unavailable.',
+          data: { unavailable: true },
+        };
+      }
+      await host.api.hostCopilotEmergencyStop('Voice emergency stop');
+      return {
+        ok: true,
+        spoken: zh ? '已啟動本機桌面急停，所有桌面自動操作已鎖定。' : 'Emergency stop activated. All desktop actions are locked.',
+        data: { emergencyStopped: true },
+      };
+    }
+
+    case 'host_list_windows': {
+      if (!host.api.hostCopilotWindows) {
+        return {
+          ok: false,
+          spoken: zh ? '本機桌面語音共駕目前無法使用。' : 'Host Desktop Co-pilot is unavailable.',
+          data: { unavailable: true },
+        };
+      }
+      const { windows } = await host.api.hostCopilotWindows();
+      const eligible = windows.filter((w) => !w.denied);
+      if (eligible.length === 0) {
+        return {
+          ok: true,
+          spoken: zh ? '目前沒有可授權共駕的桌面視窗。' : 'No eligible desktop windows are open right now.',
+          data: { windows: [] },
+        };
+      }
+      const top = eligible.slice(0, 6);
+      const names = top.map((w) => (w.title ? `${w.appName}（${w.title.slice(0, 24)}）` : w.appName)).join(zh ? '、' : ', ');
+      return {
+        ok: true,
+        spoken: zh
+          ? `目前可共駕的桌面視窗有 ${eligible.length} 個，包括：${names}。`
+          : `Found ${eligible.length} eligible windows, including: ${names}.`,
+        data: {
+          windows: top.map((w) => ({ id: w.id, appName: w.appName, title: w.title, frontmost: w.frontmost })),
+        },
+      };
+    }
+
+    case 'host_see_screen': {
+      if (!host.api.hostCopilotObserve) {
+        return {
+          ok: false,
+          spoken: zh ? '本機桌面語音共駕目前無法使用。' : 'Host Desktop Co-pilot is unavailable.',
+          data: { unavailable: true },
+        };
+      }
+      const obs = await host.api.hostCopilotObserve({
+        ...(command.targetApp ? { targetApp: command.targetApp } : {}),
+        includeScreenshot: true,
+      });
+      return {
+        ok: true,
+        spoken: zh
+          ? `已觀察「${obs.window.appName}」視窗，偵測到 ${obs.elements.length} 個可互動元件。`
+          : `Observed "${obs.window.appName}" with ${obs.elements.length} interactive UI elements.`,
+        detail: obs.summary,
+        data: {
+          window: { id: obs.window.id, appName: obs.window.appName, title: obs.window.title, bounds: obs.window.bounds },
+          elementCount: obs.elements.length,
+          summary: obs.summary,
+          screenshotDataUrl: obs.screenshotDataUrl,
+        },
+      };
+    }
+
+    case 'host_click': {
+      if (!host.api.hostCopilotAct) {
+        return {
+          ok: false,
+          spoken: zh ? '本機桌面語音共駕目前無法使用。' : 'Host Desktop Co-pilot is unavailable.',
+          data: { unavailable: true },
+        };
+      }
+      const res = await host.api.hostCopilotAct({
+        kind: 'click',
+        ...(command.elementId !== undefined ? { elementId: command.elementId } : {}),
+        ...(command.target ? { target: command.target } : {}),
+        ...(command.x !== undefined && command.y !== undefined ? { x: command.x, y: command.y } : {}),
+        ...(command.double ? { double: true } : {}),
+        ...(command.button ? { button: command.button } : {}),
+      });
+      return {
+        ok: res.ok,
+        spoken: res.summary,
+        detail: `${res.source ?? 'direct'} · ${res.latencyMs} ms`,
+        data: { ...res },
+      };
+    }
+
+    case 'host_type': {
+      if (!host.api.hostCopilotAct) {
+        return {
+          ok: false,
+          spoken: zh ? '本機桌面語音共駕目前無法使用。' : 'Host Desktop Co-pilot is unavailable.',
+          data: { unavailable: true },
+        };
+      }
+      const res = await host.api.hostCopilotAct({
+        kind: 'type',
+        text: command.text,
+        ...(command.elementId !== undefined ? { elementId: command.elementId } : {}),
+        ...(command.target ? { target: command.target } : {}),
+        ...(command.submit ? { submit: true } : {}),
+      });
+      return {
+        ok: res.ok,
+        spoken: res.summary,
+        detail: `${res.source ?? 'direct'} · ${res.latencyMs} ms`,
+        data: { ...res },
+      };
+    }
+
+    case 'host_hotkey': {
+      if (!host.api.hostCopilotAct) {
+        return {
+          ok: false,
+          spoken: zh ? '本機桌面語音共駕目前無法使用。' : 'Host Desktop Co-pilot is unavailable.',
+          data: { unavailable: true },
+        };
+      }
+      const res = await host.api.hostCopilotAct({ kind: 'hotkey', keys: command.keys });
+      return {
+        ok: res.ok,
+        spoken: res.summary,
+        detail: `${res.latencyMs} ms`,
+        data: { ...res },
+      };
+    }
+
+    case 'host_scroll': {
+      if (!host.api.hostCopilotAct) {
+        return {
+          ok: false,
+          spoken: zh ? '本機桌面語音共駕目前無法使用。' : 'Host Desktop Co-pilot is unavailable.',
+          data: { unavailable: true },
+        };
+      }
+      const amount = command.amount ?? 420;
+      const res = await host.api.hostCopilotAct({
+        kind: 'scroll',
+        deltaY: command.direction === 'up' ? amount : -amount,
+      });
+      return {
+        ok: res.ok,
+        spoken: res.summary,
+        detail: `${res.latencyMs} ms`,
+        data: { ...res },
       };
     }
 

@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { VOICE_MAX_SECONDS, type ConversationSummary, type VoiceControlMode } from '../../shared/types';
+import {
+  VOICE_MAX_SECONDS,
+  type ConversationSummary,
+  type HostCopilotObservation,
+  type HostCopilotStatus,
+  type HostCopilotWindow,
+  type VoiceControlMode,
+} from '../../shared/types';
 import { matchesVoiceShortcut, type VoiceContextSnapshot } from '../../shared/voiceControl';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { Recorder, canRecord } from '../recorder';
 import { settingsHref, type Route } from '../route';
 import { stopMark } from '../stopMarks';
+import { ttsPlayer } from '../ttsPlayer';
 import { isAppWindow } from '../update';
 import { useVoiceStatus } from '../useVoice';
 import { encodeWav, formatClock, isSilent, toBase64 } from '../voice';
@@ -66,6 +74,33 @@ export function VoiceControlBar({
   const [result, setResult] = useState<VoiceExecutionResult | null>(null);
   const [error, setError] = useState('');
 
+  // Labs → Host Desktop Co-pilot state (only shown when enabled in Settings → Advanced → Labs).
+  const [hcStatus, setHcStatus] = useState<HostCopilotStatus | null>(null);
+  const [hcWindows, setHcWindows] = useState<HostCopilotWindow[]>([]);
+  const [hcObs, setHcObs] = useState<HostCopilotObservation | null>(null);
+  const [hcPoint, setHcPoint] = useState<{ x: number; y: number } | null>(null);
+  const [hcBusy, setHcBusy] = useState(false);
+
+  const refreshHostCopilot = useCallback(async () => {
+    try {
+      const st = await api.hostCopilotStatus();
+      setHcStatus(st);
+      if (st.settings.mode !== 'off' && st.supported) {
+        const { windows } = await api.hostCopilotWindows();
+        setHcWindows(windows);
+      } else {
+        setHcWindows([]);
+      }
+    } catch {
+      setHcStatus(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshHostCopilot();
+  }, [open, refreshHostCopilot]);
+
   // Keep latest state in refs so async transcription/Realtime callbacks always observe fresh app state.
   const openRef = useRef(open);
   openRef.current = open;
@@ -107,6 +142,10 @@ export function VoiceControlBar({
   const active = cmdState !== 'idle' || rtState !== 'disconnected';
   useEffect(() => {
     onActiveChange?.(active);
+    ttsPlayer.setCaptureActive(active, 'voice-control');
+    return () => {
+      ttsPlayer.setCaptureActive(false, 'voice-control');
+    };
   }, [active, onActiveChange]);
 
   const snapshotContext = useCallback((): VoiceContextSnapshot => {
@@ -182,6 +221,20 @@ export function VoiceControlBar({
         });
         const outcome = await executeVoiceCommand(parsed.command, captured, buildHost());
         setResult(outcome);
+        const shot = typeof outcome.data?.screenshotDataUrl === 'string' ? outcome.data.screenshotDataUrl : undefined;
+        if (shot && outcome.data?.window) {
+          setHcObs({
+            window: outcome.data.window as HostCopilotWindow,
+            elements: [],
+            screenshotDataUrl: shot,
+            capturedAt: Date.now(),
+            summary: typeof outcome.data.summary === 'string' ? outcome.data.summary : outcome.spoken,
+          });
+          setHcPoint(null);
+        }
+        const pt = outcome.data?.point as { x?: unknown; y?: unknown } | undefined;
+        if (pt && typeof pt.x === 'number' && typeof pt.y === 'number') setHcPoint({ x: pt.x, y: pt.y });
+        if (parsed.command.type.startsWith('host_')) void refreshHostCopilot();
         speakIfEnabled(outcome.spoken);
       } catch (err) {
         const msg = (err as Error).message;
@@ -276,7 +329,23 @@ export function VoiceControlBar({
       onState: (s) => setRtState(s),
       onUserTranscript: (text) => setHeard(text),
       onAssistantTranscript: (text) => setResult((prev) => ({ ok: true, spoken: text, choices: prev?.choices })),
-      onToolResult: (_name, res) => setResult(res),
+      onToolResult: (name, res) => {
+        setResult(res);
+        const shot = typeof res.data?.screenshotDataUrl === 'string' ? res.data.screenshotDataUrl : undefined;
+        if (shot && res.data?.window) {
+          setHcObs({
+            window: res.data.window as HostCopilotWindow,
+            elements: [],
+            screenshotDataUrl: shot,
+            capturedAt: Date.now(),
+            summary: typeof res.data.summary === 'string' ? res.data.summary : res.spoken,
+          });
+          setHcPoint(null);
+        }
+        const pt = res.data?.point as { x?: unknown; y?: unknown } | undefined;
+        if (pt && typeof pt.x === 'number' && typeof pt.y === 'number') setHcPoint({ x: pt.x, y: pt.y });
+        if (name.startsWith('host_')) void refreshHostCopilot();
+      },
       onError: (msg) => setError(msg),
       onBargeIn: () => stopTts(),
     });
@@ -565,6 +634,107 @@ export function VoiceControlBar({
           <DialogClose label={t.common.close} onClick={handleClose} />
         </div>
       </div>
+
+      {hcStatus && hcStatus.settings.mode !== 'off' && (
+        <div className="voice-control-host">
+          <span className={`pill${hcStatus.settings.mode === 'assist' ? ' ok' : ''}`}>{vc.hostCopilot.badge(hcStatus.settings.mode)}</span>
+          <select
+            className="voice-control-host-select"
+            aria-label={vc.hostCopilot.selectWindow}
+            disabled={hcBusy || !hcStatus.supported}
+            value={hcStatus.targetWindow?.id ?? ''}
+            onChange={(e) => {
+              const raw = e.target.value;
+              const id = raw ? Number(raw) : null;
+              setHcBusy(true);
+              setError('');
+              void api
+                .hostCopilotSelectTarget(id)
+                .then(() => {
+                  if (id === null) {
+                    setHcObs(null);
+                    setHcPoint(null);
+                  }
+                  return refreshHostCopilot();
+                })
+                .catch((err: Error) => setError(err.message))
+                .finally(() => setHcBusy(false));
+            }}
+          >
+            <option value="">{vc.hostCopilot.pickWindow}</option>
+            {hcWindows.map((w) => (
+              <option key={w.id} value={w.id} disabled={w.denied}>
+                {w.appName}
+                {w.title ? ` — ${w.title.slice(0, 40)}` : ''}
+                {w.denied ? ` (${vc.hostCopilot.protected})` : ''}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="ghost small-button" disabled={hcBusy} onClick={() => void refreshHostCopilot()}>
+            {vc.hostCopilot.refresh}
+          </button>
+          <button
+            type="button"
+            className="ghost small-button"
+            disabled={hcBusy || !hcStatus.targetWindow}
+            onClick={() => {
+              setHcBusy(true);
+              setError('');
+              void api
+                .hostCopilotObserve({ includeScreenshot: true })
+                .then((obs) => {
+                  setHcObs(obs);
+                  setHcPoint(null);
+                  setResult({
+                    ok: true,
+                    spoken: vc.hostCopilot.observed(obs.window.appName, obs.elements.length),
+                    detail: obs.summary,
+                  });
+                })
+                .catch((err: Error) => setError(err.message))
+                .finally(() => setHcBusy(false));
+            }}
+          >
+            {vc.hostCopilot.inspect}
+          </button>
+          <button
+            type="button"
+            className={`small-button ${hcStatus.emergencyStopped ? 'ghost' : 'voice-control-estop'}`}
+            disabled={hcBusy}
+            onClick={() => {
+              setHcBusy(true);
+              setError('');
+              void (hcStatus.emergencyStopped ? api.hostCopilotResume() : api.hostCopilotEmergencyStop())
+                .then(() => refreshHostCopilot())
+                .catch((err: Error) => setError(err.message))
+                .finally(() => setHcBusy(false));
+            }}
+          >
+            {hcStatus.emergencyStopped ? vc.hostCopilot.resume : vc.hostCopilot.emergencyStop}
+          </button>
+          <a className="ghost small-button" href={settingsHref('labs')}>
+            {vc.hostCopilot.labsLink}
+          </a>
+        </div>
+      )}
+
+      {hcObs?.screenshotDataUrl && (
+        <div className="voice-control-host-preview">
+          <div className="voice-control-host-shot">
+            <img src={hcObs.screenshotDataUrl} alt={hcObs.window.appName} />
+            {hcPoint && hcObs.window.bounds.width > 0 && hcObs.window.bounds.height > 0 && (
+              <span
+                className="voice-control-host-reticle"
+                style={{
+                  left: `${Math.max(0, Math.min(100, ((hcPoint.x - hcObs.window.bounds.x) / hcObs.window.bounds.width) * 100))}%`,
+                  top: `${Math.max(0, Math.min(100, ((hcPoint.y - hcObs.window.bounds.y) / hcObs.window.bounds.height) * 100))}%`,
+                }}
+                aria-hidden="true"
+              />
+            )}
+          </div>
+        </div>
+      )}
 
       {!isRealtime && cmdState === 'idle' && !heard && !result && !error && (
         <div className="voice-control-hints">

@@ -3,22 +3,28 @@ import {
   DECISION_BACKENDS,
   DECISION_GATES,
   DECISION_MODEL_PRESETS,
+  HOST_COPILOT_MODES,
   LAB_MODES,
   PROVIDER_LABEL,
   type DecisionPresetId,
   type DecisionSetupStatus,
+  type HostCopilotStatus,
   type LabMode,
   type LabsView,
   type ModelBackendsView,
   type ProviderModels,
   type ProviderStatus,
 } from '../../shared/types';
+import { HOST_COPILOT_OPEN_MODELS } from '../../shared/hostCopilot';
 import { api } from '../api';
 import { useT } from '../i18n';
 import {
   decisionChanged,
   decisionDraft,
   decisionFormFrom,
+  hostCopilotChanged,
+  hostCopilotDraft,
+  hostCopilotFormFrom,
   labChanged,
   labChoice,
   labCliAccounts,
@@ -31,6 +37,7 @@ import {
   labSourceKey,
   labSourceOf,
   type DecisionFormState,
+  type HostCopilotFormState,
   type LabSource,
 } from '../labs';
 import { sectionId } from '../route';
@@ -60,6 +67,12 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   const [setupStatus, setSetupStatus] = useState<DecisionSetupStatus>({ status: 'idle' });
   const [testing, setTesting] = useState(false);
 
+  const [hc, setHc] = useState<HostCopilotFormState>(() => hostCopilotFormFrom(undefined));
+  const [hcStatus, setHcStatus] = useState<HostCopilotStatus>();
+  const [hcBusy, setHcBusy] = useState(false);
+  const [hcProbing, setHcProbing] = useState(false);
+  const [hcNote, setHcNote] = useState<{ text: string; error?: boolean }>();
+
   const show = (v: LabsView, recommendedId?: DecisionPresetId) => {
     setView(v);
     setMode(v.mode);
@@ -69,6 +82,15 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
     const nextDec = decisionFormFrom(v.decision, recommendedId ?? setupStatus.hardware?.recommendedPresetId);
     setDecision(nextDec);
     setConfidenceText(String(nextDec.minConfidence));
+    setHc(hostCopilotFormFrom(v.hostCopilot));
+  };
+
+  const refreshHostCopilotStatus = () => {
+    setHcProbing(true);
+    api
+      .hostCopilotStatus()
+      .then(setHcStatus, () => setHcStatus(undefined))
+      .finally(() => setHcProbing(false));
   };
 
   useEffect(() => {
@@ -83,10 +105,12 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
         const nextDec = decisionFormFrom(labs.decision, setup.hardware?.recommendedPresetId);
         setDecision(nextDec);
         setConfidenceText(String(nextDec.minConfidence));
+        setHc(hostCopilotFormFrom(labs.hostCopilot));
       },
       (e: Error) => setNote({ text: e.message, error: true }),
     );
     api.backends().then(setBackends, () => undefined);
+    refreshHostCopilotStatus();
   }, []);
 
   // Poll setup status while one-click local install / server startup is running.
@@ -124,6 +148,40 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   const recommendedPresetId: DecisionPresetId = setupStatus.hardware?.recommendedPresetId ?? 'laya-auto';
   const selectedPreset = decision.presetId !== 'custom' ? DECISION_MODEL_PRESETS.find((p) => p.id === decision.presetId) : undefined;
   const setupRunning = setupStatus.status === 'installing' || setupStatus.status === 'starting';
+
+  const hcDraft = hostCopilotDraft(hc, connections);
+  const hcChanged = hcDraft.settings
+    ? hostCopilotChanged(view?.hostCopilot, hcDraft.settings)
+    : hc.mode !== (view?.hostCopilot?.mode ?? 'off');
+
+  const saveHostCopilot = async () => {
+    if (!view || !hcDraft.settings) return;
+    setHcBusy(true);
+    setHcNote(undefined);
+    try {
+      show(await api.updateLabs({ hostCopilot: hcDraft.settings }));
+      refreshHostCopilotStatus();
+      setHcNote({ text: l.hostCopilot.saved });
+    } catch (e) {
+      setHcNote({ text: (e as Error).message, error: true });
+    } finally {
+      setHcBusy(false);
+    }
+  };
+
+  const toggleEmergencyStop = async () => {
+    setHcBusy(true);
+    setHcNote(undefined);
+    try {
+      if (hcStatus?.emergencyStopped) await api.hostCopilotResume();
+      else await api.hostCopilotEmergencyStop();
+      refreshHostCopilotStatus();
+    } catch (e) {
+      setHcNote({ text: (e as Error).message, error: true });
+    } finally {
+      setHcBusy(false);
+    }
+  };
 
   const save = async () => {
     if (!draft.settings) return;
@@ -627,6 +685,164 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
             </button>
           </div>
           {decisionNote && <p className={decisionNote.error ? 'error-line' : 'muted small'}>{decisionNote.text}</p>}
+        </LibraryCategory>
+
+        <LibraryCategory id="labs-host-copilot" title={l.hostCopilot.title} hint={l.hostCopilot.summary}>
+          <p className="muted small">{l.hostCopilot.hint}</p>
+
+          {hcStatus && !hcStatus.supported && hcStatus.reason && <p className="warn-line">{hcStatus.reason}</p>}
+          {hcStatus?.emergencyStopped && (
+            <div className="labs-setup-actions">
+              <p className="warn-line">{l.hostCopilot.emergencyActive}</p>
+              <button type="button" className="ghost" disabled={hcBusy} onClick={() => void toggleEmergencyStop()}>
+                {l.hostCopilot.resume}
+              </button>
+            </div>
+          )}
+
+          {hcStatus && hcStatus.supported && (
+            <div className="labs-model">
+              <div className="labs-setup-actions">
+                <span className="small">
+                  <strong>{l.hostCopilot.permissionsTitle}</strong>
+                </span>
+                <span className={`pill${hcStatus.permissions.accessibility ? ' ok' : ''}`}>
+                  {l.hostCopilot.permAccessibility}:{' '}
+                  {hcStatus.permissions.accessibility ? l.hostCopilot.permReady : l.hostCopilot.permMissing}
+                </span>
+                <span className={`pill${hcStatus.permissions.screenRecording ? ' ok' : ''}`}>
+                  {l.hostCopilot.permScreen}: {hcStatus.permissions.screenRecording ? l.hostCopilot.permReady : l.hostCopilot.permMissing}
+                </span>
+                <span className={`pill${hcStatus.permissions.helperReady ? ' ok' : ''}`}>
+                  {l.hostCopilot.permHelper}: {hcStatus.permissions.helperReady ? l.hostCopilot.permReady : l.hostCopilot.permMissing}
+                </span>
+                <button type="button" className="ghost small-button" disabled={hcProbing} onClick={refreshHostCopilotStatus}>
+                  {l.hostCopilot.recheck}
+                </button>
+              </div>
+              {(!hcStatus.permissions.accessibility || !hcStatus.permissions.screenRecording) && (
+                <p className="muted small">{l.hostCopilot.permMacHint}</p>
+              )}
+            </div>
+          )}
+
+          <fieldset className="labs-options" disabled={!view || hcBusy}>
+            <legend className="visually-hidden">{l.hostCopilot.title}</legend>
+            {HOST_COPILOT_MODES.map((m) => {
+              const info = l.hostCopilot.modes[m];
+              return (
+                <label key={m} className={`labs-option${hc.mode === m ? ' on' : ''}`}>
+                  <input
+                    type="radio"
+                    name="labs-host-copilot-mode"
+                    value={m}
+                    checked={hc.mode === m}
+                    onChange={() => setHc((prev) => ({ ...prev, mode: m }))}
+                    aria-labelledby={`labs-hc-${m}-title`}
+                    aria-describedby={`labs-hc-${m}-body`}
+                  />
+                  <span className="labs-option-title" id={`labs-hc-${m}-title`}>
+                    {info.title}
+                  </span>
+                  <span className="labs-option-body" id={`labs-hc-${m}-body`}>
+                    <span className="small">{info.what}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+
+          {hc.mode !== 'off' && (
+            <div className="labs-model">
+              <label htmlFor="labs-hc-grounding" className="small">
+                {l.hostCopilot.groundingLabel}
+              </label>
+              <input
+                id="labs-hc-grounding"
+                list="labs-hc-model-suggestions"
+                value={hc.groundingModel}
+                placeholder={l.hostCopilot.groundingPlaceholder}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setHc((prev) => ({ ...prev, groundingModel: e.target.value }))}
+              />
+              <datalist id="labs-hc-model-suggestions">
+                {labModelSuggestions(backends).map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+              <p className="muted small">{l.hostCopilot.groundingHint}</p>
+
+              <div className="labs-installed">
+                <span className="muted small">{l.hostCopilot.openModelsTitle}</span>
+                <ul>
+                  {HOST_COPILOT_OPEN_MODELS.map((m) => (
+                    <li key={m.id}>
+                      <span className="small">
+                        <a href={m.hfUrl} target="_blank" rel="noreferrer">
+                          <code>{m.label}</code>
+                        </a>
+                        <span className="muted"> · {m.hint}</span>
+                      </span>
+                      {connections.length > 0 && (
+                        <button
+                          type="button"
+                          className="ghost small-button"
+                          onClick={() => {
+                            const pref = connections.find((c) => c === 'ollama') ?? connections[0]!;
+                            setHc((prev) => ({ ...prev, groundingModel: `${pref}/${m.suggestedSuffix}` }));
+                          }}
+                        >
+                          {m.suggestedSuffix}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <label className="check-row small">
+                <input
+                  type="checkbox"
+                  checked={hc.showOverlay}
+                  onChange={(e) => setHc((prev) => ({ ...prev, showOverlay: e.target.checked }))}
+                />
+                <span>{l.hostCopilot.showOverlay}</span>
+              </label>
+
+              <label htmlFor="labs-hc-apm" className="small">
+                {l.hostCopilot.apmLabel}
+              </label>
+              <input
+                id="labs-hc-apm"
+                type="number"
+                min={5}
+                max={120}
+                step={5}
+                value={hc.maxActionsPerMinute}
+                onChange={(e) => setHc((prev) => ({ ...prev, maxActionsPerMinute: Number(e.target.value) }))}
+              />
+
+              <p className="muted small">{l.hostCopilot.safetyNote}</p>
+              {hcDraft.problem && <p className="error-line">{l.hostCopilot.problems[hcDraft.problem]}</p>}
+            </div>
+          )}
+
+          <div className="button-row end">
+            {hcStatus && hc.mode !== 'off' && (
+              <button type="button" className="ghost" disabled={hcBusy} onClick={() => void toggleEmergencyStop()}>
+                {hcStatus.emergencyStopped ? l.hostCopilot.resume : l.hostCopilot.emergencyStop}
+              </button>
+            )}
+            <button
+              className="primary"
+              onClick={() => void saveHostCopilot()}
+              disabled={!view || hcBusy || !hcDraft.settings || !hcChanged}
+            >
+              {t.common.save}
+            </button>
+          </div>
+          {hcNote && <p className={hcNote.error ? 'error-line' : 'muted small'}>{hcNote.text}</p>}
         </LibraryCategory>
       </div>
     </section>

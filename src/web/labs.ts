@@ -14,6 +14,8 @@ import {
   type DecisionModelSettings,
   type DecisionModelView,
   type DecisionPresetId,
+  type HostCopilotMode,
+  type HostCopilotSettings,
   type LabMode,
   type LabSettings,
   type LabsView,
@@ -211,5 +213,53 @@ export function decisionChanged(view: DecisionModelView | undefined, next: Decis
   if ((view?.url ?? '') !== (next.url ?? '')) return true;
   if ((view?.systemoneModel ?? '') !== (next.systemoneModel ?? '')) return true;
   if (next.apiKey !== undefined) return true;
+  return false;
+}
+
+export interface HostCopilotFormState {
+  mode: HostCopilotMode;
+  groundingModel: string;
+  showOverlay: boolean;
+  maxActionsPerMinute: number;
+}
+
+export type HostCopilotProblem = 'model' | 'connection' | 'apm';
+
+export function hostCopilotFormFrom(view: HostCopilotSettings | undefined): HostCopilotFormState {
+  return {
+    mode: view?.mode ?? 'off',
+    groundingModel: view?.groundingModel ?? '',
+    showOverlay: view?.showOverlay !== false,
+    maxActionsPerMinute: view?.maxActionsPerMinute ?? 30,
+  };
+}
+
+export function hostCopilotDraft(
+  form: HostCopilotFormState,
+  connections: readonly string[],
+): { settings?: HostCopilotSettings; problem?: HostCopilotProblem } {
+  const apm = Math.round(form.maxActionsPerMinute);
+  if (!Number.isFinite(apm) || apm < 5 || apm > 120) return { problem: 'apm' };
+  const rawModel = form.groundingModel.trim();
+  if (rawModel) {
+    const parsed = parseBackendModel(rawModel);
+    if (!parsed) return { problem: 'model' };
+    if (!connections.includes(parsed.backend)) return { problem: 'connection' };
+  }
+  return {
+    settings: {
+      mode: form.mode,
+      ...(rawModel ? { groundingModel: rawModel } : {}),
+      showOverlay: form.showOverlay,
+      maxActionsPerMinute: apm,
+    },
+  };
+}
+
+export function hostCopilotChanged(view: HostCopilotSettings | undefined, next: HostCopilotSettings): boolean {
+  if ((view?.mode ?? 'off') !== next.mode) return true;
+  if ((view?.groundingModel ?? '') !== (next.groundingModel ?? '')) return true;
+  if ((view?.showOverlay !== false) !== (next.showOverlay !== false)) return true;
+  if ((view?.maxActionsPerMinute ?? 30) !== (next.maxActionsPerMinute ?? 30)) return true;
   return false;
 }

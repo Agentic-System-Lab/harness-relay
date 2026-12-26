@@ -22,7 +22,10 @@ import {
   DEFAULT_DECISION_CONFIDENCE,
   ENDPOINT_ID_RE,
   GROUP_LIMITS,
+  HOST_COPILOT_MODES,
   LAB_MODES,
+  type HostCopilotMode,
+  type HostCopilotSettings,
   MAX_CWDS,
   MAX_ACCOUNT_LABEL,
   MCP_NAME_RE,
@@ -416,6 +419,41 @@ export function validDecisionModel(input: unknown): DecisionModelSettings | unde
   };
 }
 
+export function validHostCopilot(input: unknown, configured: readonly string[]): HostCopilotSettings | undefined {
+  if (input === undefined) return undefined;
+  if (!input || typeof input !== 'object') bad(t().invalidField('hostCopilot'));
+  const h = input as Record<string, unknown>;
+  if (!(HOST_COPILOT_MODES as readonly unknown[]).includes(h.mode)) {
+    bad(t().invalidField('hostCopilot.mode'));
+  }
+  const mode = h.mode as HostCopilotMode;
+  const rawModel = typeof h.groundingModel === 'string' ? h.groundingModel.trim() : '';
+  if (rawModel) {
+    if (rawModel.length > 300) bad(t().labsBadModel(rawModel.slice(0, 40)));
+    const parsed = parseBackendModel(rawModel);
+    if (!parsed) bad(t().labsBadModel(rawModel));
+    if (!configured.includes(parsed.backend)) bad(t().labsNoConnection(parsed.backend));
+  }
+  const allowedApps = Array.isArray(h.allowedApps)
+    ? h.allowedApps
+        .filter((a): a is string => typeof a === 'string')
+        .map((a) => a.trim())
+        .filter((a) => a.length > 0 && a.length <= 100)
+        .slice(0, 30)
+    : undefined;
+  const showOverlay = h.showOverlay === undefined ? true : Boolean(h.showOverlay);
+  const rawApm = h.maxActionsPerMinute;
+  const maxActionsPerMinute = rawApm === undefined ? 30 : Math.max(5, Math.min(120, Math.round(Number(rawApm))));
+  if (!Number.isFinite(maxActionsPerMinute)) bad(t().invalidField('hostCopilot.maxActionsPerMinute'));
+  return {
+    mode,
+    ...(rawModel ? { groundingModel: rawModel } : {}),
+    ...(allowedApps && allowedApps.length > 0 ? { allowedApps } : {}),
+    showOverlay,
+    maxActionsPerMinute,
+  };
+}
+
 export function validLabs(
   input: unknown,
   configured: readonly string[],
@@ -424,8 +462,13 @@ export function validLabs(
   const l = (input ?? {}) as Partial<LabSettings>;
   if (!(LAB_MODES as readonly unknown[]).includes(l.mode)) bad(t().labsBadMode);
   const decision = validDecisionModel(l.decision);
-  const withDecision = (base: LabSettings): LabSettings => (decision ? { ...base, decision } : base);
-  if (l.mode !== 'rlm') return withDecision({ mode: l.mode as LabSettings['mode'] });
+  const hostCopilot = validHostCopilot(l.hostCopilot, configured);
+  const withExtras = (base: LabSettings): LabSettings => ({
+    ...base,
+    ...(decision ? { decision } : {}),
+    ...(hostCopilot ? { hostCopilot } : {}),
+  });
+  if (l.mode !== 'rlm') return withExtras({ mode: l.mode as LabSettings['mode'] });
   const id = typeof l.rlmModel === 'string' ? l.rlmModel.trim() : '';
   if (!id) bad(t().labsNoModel);
   if (id.length > 300) bad(t().labsBadModel(id.slice(0, 40)));
@@ -434,12 +477,12 @@ export function validLabs(
     if (!hasAccount(cli.provider, cli.account)) bad(t().labsNoCliAccount(PROVIDER_LABEL[cli.provider], cli.account));
     // A model of the user's own endpoints or API keys would go to the CLI's maker: asked on its connection instead.
     if (cli.model && parseBackendModel(cli.model)) bad(t().labsCliConnectionModel(PROVIDER_LABEL[cli.provider], cli.model));
-    return withDecision({ mode: 'rlm', rlmModel: cliSubModelId(cli) });
+    return withExtras({ mode: 'rlm', rlmModel: cliSubModelId(cli) });
   }
   const parsed = parseBackendModel(id);
   if (!parsed) bad(t().labsBadModel(id));
   if (!configured.includes(parsed.backend)) bad(t().labsNoConnection(parsed.backend));
-  return withDecision({ mode: 'rlm', rlmModel: id });
+  return withExtras({ mode: 'rlm', rlmModel: id });
 }
 
 /** An account's name: a string of up to `MAX_ACCOUNT_LABEL` characters, with no line breaks. */

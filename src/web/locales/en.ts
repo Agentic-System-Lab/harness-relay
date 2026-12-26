@@ -3189,6 +3189,52 @@ export const en: Messages = {
       },
       saved: 'Saved. Applies immediately to new turns and decisions.',
     },
+    hostCopilot: {
+      title: 'Host Desktop Co-pilot (Skydive-style)',
+      summary: 'Live voice + native window inspection & guarded GUI control on this computer (off by default)',
+      hint: 'Lets Voice Control observe and optionally assist inside a single native window you explicitly authorize on this computer. Password managers, terminals, secure password fields, and Harness Relay itself are permanently blocked.',
+      modes: {
+        off: {
+          title: 'Off',
+          what: 'No access to your desktop windows, Accessibility tree, or mouse/keyboard input.',
+        },
+        observe: {
+          title: 'Observe only (read-only)',
+          what: 'Reads the authorized window’s Accessibility elements and screenshot, and highlights targets on screen without clicking or typing.',
+        },
+        assist: {
+          title: 'Assist (guarded click & type)',
+          what: 'Fast-path clicks via Accessibility tree + optional open-source vision grounding inside the locked window, with instant Emergency Stop.',
+        },
+      },
+      permissionsTitle: 'Local permissions & helper',
+      recheck: 'Recheck',
+      permAccessibility: 'Accessibility',
+      permScreen: 'Screen Recording',
+      permHelper: 'Native helper',
+      permReady: 'Ready',
+      permMissing: 'Needed',
+      permMacHint:
+        'On macOS, grant Accessibility and Screen Recording in System Settings → Privacy & Security for the app or terminal running Harness Relay.',
+      groundingLabel: 'Vision grounding model (optional — for pure-canvas apps)',
+      groundingHint:
+        'Used only when a target is not in the Accessibility tree (e.g. Figma canvas, video timelines). Point to a local Ollama / vLLM / MLX model connection (<connection>/<model>) or a cloud vision model.',
+      groundingPlaceholder: 'e.g. ollama/ui-tars-1.5-7b or ollama/qwen3-vl:8b',
+      openModelsTitle: 'Recommended open-source GUI grounding models',
+      showOverlay: 'Show transparent target border & click marker over the authorized window (Desktop app)',
+      apmLabel: 'Max actions per minute (5–120)',
+      emergencyActive: 'Emergency Stop is active — all desktop actions are locked.',
+      emergencyStop: 'Emergency Stop',
+      resume: 'Resume co-pilot',
+      safetyNote:
+        'Hard guardrails: localhost-only; single authorized window bounds clamp; blocks password managers, terminals, AXSecureTextField, secret-like text, and destructive hotkeys (cmd+q, alt+f4).',
+      problems: {
+        model: 'Enter a model as <connection>/<model>, such as ollama/qwen3-vl:8b.',
+        connection: 'That model connection is not configured yet in Settings → Members → Model connections.',
+        apm: 'Rate limit must be between 5 and 120 actions per minute.',
+      },
+      saved: 'Saved. Open Voice Control to pick a target window.',
+    },
     saved: "Saved. It applies from the member's next turn.",
   },
   voice: {
@@ -3390,6 +3436,18 @@ export const en: Messages = {
       latest: 'Read latest reply',
       newChat: 'New chat',
       stop: 'Stop this chat',
+    },
+    hostCopilot: {
+      badge: (mode: string) => (mode === 'assist' ? 'Desktop Co-pilot · Assist' : 'Desktop Co-pilot · Observe'),
+      selectWindow: 'Authorized target window',
+      pickWindow: 'Select a native window to authorize…',
+      protected: 'protected',
+      refresh: 'Refresh',
+      inspect: 'See screen',
+      observed: (app: string, count: number) => `Observed ${app} (${count} UI elements).`,
+      emergencyStop: 'Emergency Stop',
+      resume: 'Resume',
+      labsLink: 'Labs',
     },
   },
 

@@ -7948,12 +7948,111 @@ export interface DecisionModelView extends Omit<DecisionModelSettings, 'apiKey'>
   apiKeyMasked?: string;
 }
 
+/**
+ * Settings → Advanced → Labs → Host Desktop Co-pilot (experimental Skydive-style live voice + screen control):
+ * off by default; explicitly opt-in on localhost/desktop to inspect and optionally assist inside an
+ * authorized native window while preserving hard denylists, secret/password guards, and an instant kill switch.
+ */
+export const HOST_COPILOT_MODES = ['off', 'observe', 'assist'] as const;
+export type HostCopilotMode = (typeof HOST_COPILOT_MODES)[number];
+
+export interface HostCopilotSettings {
+  mode: HostCopilotMode;
+  /** Optional vision grounding model (`<backend>/<model>`, e.g. `ollama/ui-tars-1.5-7b` or `ollama/qwen3-vl:8b`). */
+  groundingModel?: string;
+  /** Optional list of app names the user permits; empty means pick a single target window per session. */
+  allowedApps?: string[];
+  /** Show a non-interactive transparent highlight border & click marker over the target window in the desktop app. */
+  showOverlay?: boolean;
+  /** Rate limit on automated GUI actions per rolling minute (clamped 5..120, default 30). */
+  maxActionsPerMinute?: number;
+}
+
+export interface HostCopilotBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface HostCopilotWindow {
+  id: number;
+  pid: number;
+  appName: string;
+  bundleId?: string;
+  title: string;
+  bounds: HostCopilotBounds;
+  frontmost: boolean;
+  denied?: boolean;
+  denyReason?: string;
+}
+
+export interface HostCopilotElement {
+  /** 1-based reference number (`[1: ...]`) within the latest observation of the authorized window. */
+  id: number;
+  role: string;
+  title: string;
+  description?: string;
+  value?: string;
+  enabled: boolean;
+  secure?: boolean;
+  bounds: HostCopilotBounds;
+}
+
+export type HostCopilotAction =
+  | { kind: 'click'; x?: number; y?: number; elementId?: number; target?: string; button?: 'left' | 'right'; double?: boolean }
+  | { kind: 'type'; text: string; elementId?: number; target?: string; submit?: boolean }
+  | { kind: 'hotkey'; keys: string }
+  | { kind: 'scroll'; deltaY: number; x?: number; y?: number }
+  | { kind: 'focus' };
+
+export interface HostCopilotObservation {
+  window: HostCopilotWindow;
+  elements: HostCopilotElement[];
+  screenshotDataUrl?: string;
+  screenshotWidth?: number;
+  screenshotHeight?: number;
+  capturedAt: number;
+  summary: string;
+}
+
+export interface HostCopilotActionResult {
+  ok: boolean;
+  summary: string;
+  action: HostCopilotAction['kind'];
+  source?: 'ax' | 'grounding' | 'coordinates' | 'direct';
+  point?: { x: number; y: number };
+  latencyMs: number;
+  blocked?: string;
+  observation?: HostCopilotObservation;
+}
+
+export interface HostCopilotStatus {
+  platform: string;
+  supported: boolean;
+  reason?: string;
+  permissions: {
+    accessibility: boolean;
+    screenRecording: boolean;
+    guiSession: boolean;
+    helperReady: boolean;
+  };
+  settings: HostCopilotSettings;
+  emergencyStopped: boolean;
+  emergencyReason?: string;
+  targetWindow?: HostCopilotWindow;
+  actionsInLastMinute: number;
+  groundingModelConfigured: boolean;
+}
+
 export interface LabSettings {
   mode: LabMode;
   /** With `rlm`: the sub-model, as `<backend>/<model>` or `cli:<provider>[:<account>][/<model>]`. */
   rlmModel?: string;
   /** Optional Labs decision model settings. */
   decision?: DecisionModelSettings;
+  /** Optional Labs Host Desktop Co-pilot settings (off by default). */
+  hostCopilot?: HostCopilotSettings;
 }
 
 // --- Background jobs ------------------------------------------------------------------------
@@ -8316,6 +8415,13 @@ export type VoiceCommand =
   | { type: 'open_decision'; query?: string; index?: number }
   | { type: 'approve_once'; allow: boolean; conversationId?: string; approvalId?: string; note?: string }
   | { type: 'confirm_team'; accept: boolean }
+  | { type: 'host_list_windows' }
+  | { type: 'host_see_screen'; targetApp?: string }
+  | { type: 'host_click'; target?: string; elementId?: number; x?: number; y?: number; double?: boolean; button?: 'left' | 'right' }
+  | { type: 'host_type'; text: string; target?: string; elementId?: number; submit?: boolean }
+  | { type: 'host_hotkey'; keys: string }
+  | { type: 'host_scroll'; direction: 'up' | 'down'; amount?: number }
+  | { type: 'host_emergency_stop' }
   | { type: 'forbidden'; action: VoiceForbiddenAction; target?: string }
   | { type: 'unknown'; text: string };
 
@@ -8725,7 +8831,19 @@ export type ServerToDesktop =
    * The server asks the desktop app for the private Tailscale HTTPS address sharing `port` (in WSL2,
    * Tailscale runs on Windows where the server cannot reach it): answered by `phone-address`, its id.
    */
-  | { type: 'phone-address'; id: number; port: number };
+  | { type: 'phone-address'; id: number; port: number }
+  /**
+   * Labs Host Desktop Co-pilot overlay: tells the desktop app to show or hide a transparent,
+   * click-through highlight border & click marker around the authorized native window.
+   */
+  | {
+      type: 'host-overlay';
+      active: boolean;
+      bounds?: HostCopilotBounds;
+      label?: string;
+      point?: { x: number; y: number };
+      mode?: HostCopilotMode;
+    };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

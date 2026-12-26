@@ -681,6 +681,9 @@ function run(): void {
       case 'phone-address':
         void answerPhoneAddress(request);
         return;
+      case 'host-overlay':
+        updateHostOverlay(request);
+        return;
       default:
         // A request added to the supervisor's REQUESTS needs its own case here.
         request satisfies never;
@@ -787,6 +790,82 @@ function run(): void {
       /* kept for this run */
     }
     registerVoiceShortcut();
+  }
+
+  let hostOverlayWin: BrowserWindow | null = null;
+  let hostOverlayClearTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function closeHostOverlay(): void {
+    if (hostOverlayClearTimer) {
+      clearTimeout(hostOverlayClearTimer);
+      hostOverlayClearTimer = undefined;
+    }
+    if (hostOverlayWin && !hostOverlayWin.isDestroyed()) {
+      hostOverlayWin.destroy();
+    }
+    hostOverlayWin = null;
+  }
+
+  /**
+   * Show or hide a non-interactive, transparent highlight frame and click reticle over the
+   * user-authorized target window for Labs → Host Desktop Co-pilot.
+   */
+  function updateHostOverlay(req: Extract<ServerRequest, { type: 'host-overlay' }>): void {
+    if (!req.active || !req.bounds || req.bounds.width < 20 || req.bounds.height < 20) {
+      closeHostOverlay();
+      return;
+    }
+    const b = {
+      x: Math.round(req.bounds.x),
+      y: Math.round(req.bounds.y),
+      width: Math.round(req.bounds.width),
+      height: Math.round(req.bounds.height),
+    };
+    const isAssist = req.mode === 'assist';
+    const stroke = isAssist ? '#10b981' : '#2563eb';
+    const badge = (req.label ?? 'Host Co-pilot').replace(
+      /[&<>"']/g,
+      (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!,
+    );
+    const relX = req.point ? Math.round(req.point.x - b.x) : null;
+    const relY = req.point ? Math.round(req.point.y - b.y) : null;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+      html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
+      .frame{position:fixed;inset:0;border:2.5px solid ${stroke};border-radius:10px;box-sizing:border-box;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.28)}
+      .badge{position:fixed;top:8px;left:10px;background:${stroke};color:#fff;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;max-width:75%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 2px 8px rgba(0,0,0,0.22)}
+      .reticle{position:fixed;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:999px;border:3px solid ${stroke};background:rgba(255,255,255,0.2);box-shadow:0 0 0 4px rgba(37,99,235,0.18);animation:pulse 0.7s ease-out infinite}
+      @keyframes pulse{0%{transform:scale(0.85);opacity:1}100%{transform:scale(1.45);opacity:0.2}}
+    </style></head><body><div class="frame"></div><div class="badge">${badge}</div>${
+      relX !== null && relY !== null ? `<div class="reticle" style="left:${relX}px;top:${relY}px"></div>` : ''
+    }</body></html>`;
+
+    if (!hostOverlayWin || hostOverlayWin.isDestroyed()) {
+      hostOverlayWin = new BrowserWindow({
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        closable: false,
+        focusable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+      });
+      hostOverlayWin.setIgnoreMouseEvents(true, { forward: true });
+      hostOverlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    } else {
+      hostOverlayWin.setBounds(b, false);
+    }
+    void hostOverlayWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+    if (hostOverlayClearTimer) clearTimeout(hostOverlayClearTimer);
+    hostOverlayClearTimer = setTimeout(() => closeHostOverlay(), 45_000);
   }
 
   function openLog(): void {
@@ -2482,6 +2561,7 @@ function run(): void {
     event.preventDefault();
     if (quitting) return;
     quitting = true;
+    closeHostOverlay();
     globalShortcut.unregisterAll();
     void stopServer().finally(() => {
       setKeepAwake(false);

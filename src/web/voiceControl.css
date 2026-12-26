@@ -249,12 +249,86 @@
   border-radius: var(--radius);
 }
 
+.voice-control-host {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+
+.voice-control-host-select {
+  min-width: 180px;
+  max-width: 340px;
+  flex: 1 1 200px;
+  height: 30px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.voice-control-estop {
+  border: 1px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font-weight: 600;
+  border-radius: 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.voice-control-estop:hover {
+  background: color-mix(in srgb, var(--danger) 20%, transparent);
+}
+
+.voice-control-host-preview {
+  display: flex;
+  align-items: flex-start;
+  padding-top: 4px;
+}
+
+.voice-control-host-shot {
+  position: relative;
+  display: inline-block;
+  max-width: 320px;
+  max-height: 180px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.voice-control-host-shot img {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+}
+
+.voice-control-host-reticle {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 999px;
+  border: 2.5px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 22%, transparent);
+  pointer-events: none;
+}
+
 @media (pointer: coarse) {
   .voice-control-mode button,
   .voice-control-chip,
   .voice-control-choice,
   .voice-control-actions button,
-  .voice-control-actions a {
+  .voice-control-actions a,
+  .voice-control-host button,
+  .voice-control-host a,
+  .voice-control-host-select {
     min-height: 44px;
   }
 }

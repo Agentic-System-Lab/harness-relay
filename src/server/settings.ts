@@ -14,8 +14,10 @@ import {
   type CostOptimizationUpdate,
   type CostProxyLevel,
   DECISION_BACKENDS,
+  HOST_COPILOT_MODES,
   type DecisionModelSettings,
   type DecisionModelView,
+  type HostCopilotSettings,
   LAB_MODES,
   type LabSettings,
   type LimitSource,
@@ -1486,16 +1488,46 @@ export class SettingsStore {
           return decisionKey ? { ...rest, apiKey: decisionKey } : rest;
         })()
       : undefined;
+    const hostCopilot =
+      saved?.hostCopilot && (HOST_COPILOT_MODES as readonly unknown[]).includes(saved.hostCopilot.mode) ? saved.hostCopilot : undefined;
+    const extras = {
+      ...(decision ? { decision } : {}),
+      ...(hostCopilot ? { hostCopilot } : {}),
+    };
     if (saved && (LAB_MODES as readonly unknown[]).includes(saved.mode) && (saved.mode !== 'rlm' || typeof saved.rlmModel === 'string'))
       return {
         mode: saved.mode!,
         ...(saved.mode === 'rlm' ? { rlmModel: saved.rlmModel } : {}),
-        ...(decision ? { decision } : {}),
+        ...extras,
         source: 'saved',
       };
-    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, ...(decision ? { decision } : {}), source: 'env' };
-    if (env.runCode) return { mode: 'code', ...(decision ? { decision } : {}), source: 'env' };
-    return { mode: 'off', ...(decision ? { decision } : {}), source: 'default' };
+    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, ...extras, source: 'env' };
+    if (env.runCode) return { mode: 'code', ...extras, source: 'env' };
+    return { mode: 'off', ...extras, source: 'default' };
+  }
+
+  /** Saved Host Desktop Co-pilot settings (Labs), or undefined when unset. */
+  hostCopilot(): HostCopilotSettings | undefined {
+    return this.labs().hostCopilot;
+  }
+
+  /** Updates only the Labs Host Desktop Co-pilot settings without clobbering `mode` or `decision`. */
+  setHostCopilot(next: HostCopilotSettings): void {
+    const raw = parseJson(this.appSetting('labs') ?? 'null') as Partial<LabSettings> | null;
+    const prevDecision = this.labs().decision;
+    const storedDecision = prevDecision ? this.resolveDecisionForSave(prevDecision, prevDecision) : undefined;
+    const base =
+      raw && (LAB_MODES as readonly unknown[]).includes(raw.mode)
+        ? { mode: raw.mode, ...(raw.mode === 'rlm' && raw.rlmModel ? { rlmModel: raw.rlmModel } : {}) }
+        : {};
+    this.saveAppSetting(
+      'labs',
+      JSON.stringify({
+        ...base,
+        ...(storedDecision ? { decision: storedDecision } : {}),
+        hostCopilot: next,
+      }),
+    );
   }
 
   /** Decision model settings as saved in Labs, or undefined when off / unset. */
@@ -1516,29 +1548,40 @@ export class SettingsStore {
   setDecision(next: DecisionModelSettings): void {
     const raw = parseJson(this.appSetting('labs') ?? 'null') as Partial<LabSettings> | null;
     const prev = this.labs().decision;
+    const prevHostCopilot = this.labs().hostCopilot;
     const storedDecision = this.resolveDecisionForSave(next, prev);
     const base =
       raw && (LAB_MODES as readonly unknown[]).includes(raw.mode)
         ? { mode: raw.mode, ...(raw.mode === 'rlm' && raw.rlmModel ? { rlmModel: raw.rlmModel } : {}) }
         : {};
-    this.saveAppSetting('labs', JSON.stringify({ ...base, decision: storedDecision }));
+    this.saveAppSetting(
+      'labs',
+      JSON.stringify({
+        ...base,
+        decision: storedDecision,
+        ...(prevHostCopilot ? { hostCopilot: prevHostCopilot } : {}),
+      }),
+    );
   }
 
   /** Keeps Settings → Advanced → Labs' mode (validated by the caller: `validLabs()`), over the environment's from now on. */
   setLabs(labs: LabSettings): void {
     const prev = this.labs().decision;
+    const prevHostCopilot = this.labs().hostCopilot;
     const storedDecision =
       labs.decision !== undefined
         ? this.resolveDecisionForSave(labs.decision, prev)
         : prev
           ? this.resolveDecisionForSave(prev, prev)
           : undefined;
+    const storedHostCopilot = labs.hostCopilot !== undefined ? labs.hostCopilot : prevHostCopilot;
     this.saveAppSetting(
       'labs',
       JSON.stringify({
         mode: labs.mode,
         ...(labs.mode === 'rlm' ? { rlmModel: labs.rlmModel } : {}),
         ...(storedDecision ? { decision: storedDecision } : {}),
+        ...(storedHostCopilot ? { hostCopilot: storedHostCopilot } : {}),
       }),
     );
   }

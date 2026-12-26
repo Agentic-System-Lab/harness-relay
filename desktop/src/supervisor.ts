@@ -57,7 +57,9 @@ interface Request {
  */
 export type ServerRequest = Extract<
   ServerToDesktop,
-  { type: 'update-check' | 'update-install' | 'wsl-setup' | 'lang' | 'voice-shortcut' | 'pick-folder' | 'phone-address' }
+  {
+    type: 'update-check' | 'update-install' | 'wsl-setup' | 'lang' | 'voice-shortcut' | 'pick-folder' | 'phone-address' | 'host-overlay';
+  }
 >;
 const REQUESTS: ServerRequest['type'][] = [
   'update-check',
@@ -67,6 +69,7 @@ const REQUESTS: ServerRequest['type'][] = [
   'voice-shortcut',
   'pick-folder',
   'phone-address',
+  'host-overlay',
 ];
 
 export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [string]; request: [ServerRequest] }> {

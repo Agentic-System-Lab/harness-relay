@@ -35,6 +35,12 @@ import type {
   OllamaStatusView,
   DecisionPresetId,
   DecisionSetupStatus,
+  HostCopilotAction,
+  HostCopilotActionResult,
+  HostCopilotObservation,
+  HostCopilotSettings,
+  HostCopilotStatus,
+  HostCopilotWindow,
   LabSettings,
   CostOptimizationSettingsView,
   CostOptimizationUpdate,
@@ -1361,7 +1367,18 @@ export const api = {
   backends: () => request<ModelBackendsView>('GET', '/api/backends'),
   // Settings → Advanced → Labs
   labs: () => request<LabsView>('GET', '/api/labs'),
-  updateLabs: (b: LabSettings | { decision: NonNullable<LabSettings['decision']> }) => request<LabsView>('PUT', '/api/labs', b),
+  updateLabs: (b: LabSettings | { decision: NonNullable<LabSettings['decision']> } | { hostCopilot: HostCopilotSettings }) =>
+    request<LabsView>('PUT', '/api/labs', b),
+  hostCopilotStatus: () => request<HostCopilotStatus>('GET', '/api/labs/host-copilot/status'),
+  hostCopilotWindows: () => request<{ windows: HostCopilotWindow[] }>('GET', '/api/labs/host-copilot/windows'),
+  hostCopilotSelectTarget: (windowId: number | null) =>
+    request<{ targetWindow: HostCopilotWindow | null }>('POST', '/api/labs/host-copilot/target', { windowId }),
+  hostCopilotObserve: (opts?: { targetApp?: string; includeScreenshot?: boolean }) =>
+    request<HostCopilotObservation>('POST', '/api/labs/host-copilot/observe', opts ?? {}),
+  hostCopilotAct: (action: HostCopilotAction) => request<HostCopilotActionResult>('POST', '/api/labs/host-copilot/act', action),
+  hostCopilotEmergencyStop: (reason?: string) =>
+    request<{ ok: true; emergencyStopped: boolean }>('POST', '/api/labs/host-copilot/emergency-stop', reason ? { reason } : {}),
+  hostCopilotResume: () => request<{ ok: true; emergencyStopped: boolean }>('POST', '/api/labs/host-copilot/resume', {}),
   decisionSetupStatus: () => request<DecisionSetupStatus>('GET', '/api/labs/decision/setup'),
   setupDecisionModel: (presetId: DecisionPresetId) => request<DecisionSetupStatus>('POST', '/api/labs/decision/setup', { presetId }),
   stopDecisionSetup: () => request<DecisionSetupStatus>('DELETE', '/api/labs/decision/setup'),
