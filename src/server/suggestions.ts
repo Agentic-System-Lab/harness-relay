@@ -47,15 +47,15 @@ import type { Store } from './store';
  * A pass is one read-only run of the lead agent with no session kept (`freshState`), in an empty folder of
  * its own, asked for a JSON object; what it is given is data, never instructions. It is on by default: nothing
  * runs while the user (or `RELAY_SUGGESTIONS=off`) has it off, and nothing outside Harness Relay is read while
- * `outside` is off (off by default — reading external CLI sessions is opt-in).
+ * `outside` is off (on by default; users can untick it anytime in Settings).
  */
 
 /**
  * Until the user changes them in Settings → Members → Lead member: on, unless the environment turned it off
- * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), without reading the user's own sessions outside Harness Relay
- * (`outside: false`, opt-in) and without exploring by itself; a choice the user saved stays.
+ * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), reading the user's own sessions outside Harness Relay
+ * (`outside: true`) and without exploring by itself; a choice the user saved stays.
  */
-const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: false });
+const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: true });
 
 /** How often the timer asks whether a pass is due (it also is after each run). */
 export const LOOK_CHECK_MS = 30 * 60_000;

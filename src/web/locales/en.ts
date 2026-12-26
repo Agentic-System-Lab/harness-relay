@@ -7231,7 +7231,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add members in Settings (keys, Ollama, or custom ACP). Pause any member without signing out or removing it; toggle avatars above, set lead agent config, or use Search settings.',
+        body: 'Add members in Settings (keys, Ollama, or custom ACP). Pause without signing out; toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
         action: 'Open Settings',
       },
       {
@@ -7260,12 +7260,12 @@ export const en: Messages = {
       },
       {
         title: 'Automations',
-        body: 'Give the team a task on a schedule, or when something happens: a new mail, a pull request and more. Add a soft budget limit in More settings to cap unattended spend.',
+        body: 'Run tasks on a schedule, webhook, mail, or native file watch. Quiet background runs suppress empty alerts by default; Attention Digest surfaces issues. Add a soft budget in More settings.',
         action: 'New automation',
       },
       {
         title: 'Projects',
-        body: 'New project or Make it a project. Clarify in a read-only chat for a full brief, check plan assumptions, track verified cards and budgets, or ask the lead member (read-only) in a side panel.',
+        body: 'Clarify requirements in one reusable chat for a full brief, track verified cards and the shared working ledger, and ask the lead or message tasks by text or voice in Project messages.',
       },
       {
         title: 'Connect other devices',
@@ -7279,7 +7279,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'Manage team templates in Settings → Teams, tool library (MCP, skills, memory, token cost optimization—tracked in Question usage—hooks, checks) in Tools, and runtime limits in Advanced.',
+        body: 'Manage templates in Settings → Teams, tools (MCP, skills, memory, token cost optimization—in Question usage—hooks, checks) in Tools, quiet runs in Notifications, and 30 limits in Advanced.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
       {

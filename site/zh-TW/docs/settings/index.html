@@ -315,7 +315,7 @@
                 loading="lazy"
               />
             </a>
-            <figcaption>首席成員卡片內的「依任務種類分派模型」，附帶每個任務種類的文件連結。</figcaption>
+            <figcaption>首席成員卡片內的「依任務種類分派模型」：選取成員後右側會自動載入該成員可用模型下拉選單，並附帶每個任務種類的文件連結。</figcaption>
           </figure>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/settings-memory-overview-zh-TW.webp">
@@ -426,13 +426,14 @@
 
           <h3 id="advanced-limits">執行限制</h3>
           <p>
-            <b>設定 → 進階 → 執行限制</b>把全部 25 項環境變數上限直接搬到設定頁即時調整、無需重啟伺服器（每列均標示對應的 <code>RELAY_*</code> 環境變數、合法範圍，以及目前套用的是預設值、環境變數或自訂值）：
+            <b>設定 → 進階 → 執行限制</b>把全部 30 項環境變數上限分成五組搬到設定頁即時調整、無需重啟伺服器（每列均標示對應的 <code>RELAY_*</code> 環境變數、合法範圍，以及目前套用的是預設值、環境變數或自訂值）：
           </p>
           <ul>
-            <li><b>團隊與回合</b>：帳號上限、團隊成員上限、自動組隊人數上限、單輪逾時、團隊檢查自動修復次數、進度心跳、新 session 歷史字數預算，以及<b>全域同時執行對話上限</b>（<code>RELAY_MAX_CONCURRENT_RUNS</code>，0 代表不限）。</li>
+            <li><b>團隊與回合</b>：帳號上限、團隊成員上限、自動組隊人數上限、單輪逾時、團隊檢查自動修復次數，以及<b>全域同時執行對話上限</b>（<code>RELAY_MAX_CONCURRENT_RUNS</code>，0 代表不限）。</li>
+            <li><b>專案</b>：初始規劃任務上限（<code>RELAY_PROJECT_PLAN_MAX_THREADS</code>）、單次調整建議上限（<code>RELAY_PROJECT_ADJUSTMENT_LIMIT</code>）、跨任務連續自動喚醒次數（<code>RELAY_PROJECT_TASK_WAKES</code>）、單一任務依賴上限（<code>RELAY_PROJECT_MAX_DEPENDS_ON</code>）與專案看板卡片上限（<code>RELAY_PROJECT_MAX_CARDS</code>）。</li>
+            <li><b>失敗與重啟</b>：單輪失敗重試次數、模型自動切換次數、伺服器重啟後的自動接續次數、進度心跳與新 session 歷史字數預算。</li>
             <li><b>自動任務與跨任務協調</b>：事件重試次數與間隔、暫停提醒小時數、24 小時自主美元與 Token 預算、<b>等待回覆提醒</b>（<code>RELAY_EXPECT_REPLY_REMINDER_HOURS</code>）、<b>等待回覆逾時交還</b>（<code>RELAY_EXPECT_REPLY_TIMEOUT_HOURS</code>）、<b>跨任務喚醒合批視窗</b>（<code>RELAY_TASK_WAKE_BATCH_SECONDS</code>）、<b>跨任務喚醒限流視窗</b>（<code>RELAY_TASK_WAKE_WINDOW_MINUTES</code>）與<b>視窗內跨任務喚醒上限</b>（<code>RELAY_TASK_WAKES_PER_WINDOW</code>）。</li>
             <li><b>背景工作</b>：單一對話與整台伺服器同時執行的背景工作數、最長執行時限與連續自動喚醒次數。</li>
-            <li><b>失敗與重啟</b>：單輪失敗重試次數、模型自動切換次數，以及伺服器重啟後的自動接續次數。</li>
           </ul>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/settings-runtime-limits-zh-TW.webp">

@@ -320,7 +320,7 @@
                 loading="lazy"
               />
             </a>
-            <figcaption>Per-task model routing inside the Lead member card, with a direct link to what each task kind does.</figcaption>
+            <figcaption>Per-task model routing inside the Lead member card: choosing a member automatically loads its available models into the dropdown beside it, with a direct link to what each task kind does.</figcaption>
           </figure>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/settings-memory-overview-en.webp">
@@ -432,15 +432,16 @@
 
           <h3 id="advanced-limits">Runtime limits</h3>
           <p>
-            <b>Settings → Advanced → Runtime limits</b> exposes all 25 environment-backed operational limits for live editing
+            <b>Settings → Advanced → Runtime limits</b> exposes all 30 environment-backed operational limits across five groups for live editing
             without restarting the server (each row shows its <code>RELAY_*</code> variable name, valid range, and whether the
             current value comes from the default, your environment, or a custom override):
           </p>
           <ul>
-            <li><b>Teams &amp; turns</b>: max accounts, max team members, max auto-designed members, turn timeout, team check auto-fixes, turn heartbeat, fresh history character budget, and <b>Global max concurrent runs</b> (<code>RELAY_MAX_CONCURRENT_RUNS</code>, 0 = unlimited).</li>
+            <li><b>Teams &amp; turns</b>: max accounts, max team members, max auto-designed members, turn timeout, team check auto-fixes, and <b>Global max concurrent runs</b> (<code>RELAY_MAX_CONCURRENT_RUNS</code>, 0 = unlimited).</li>
+            <li><b>Projects</b>: initial plan task cap (<code>RELAY_PROJECT_PLAN_MAX_THREADS</code>), adjustment review change cap (<code>RELAY_PROJECT_ADJUSTMENT_LIMIT</code>), consecutive automatic task wakes (<code>RELAY_PROJECT_TASK_WAKES</code>), max upstream dependencies (<code>RELAY_PROJECT_MAX_DEPENDS_ON</code>), and max board cards (<code>RELAY_PROJECT_MAX_CARDS</code>).</li>
+            <li><b>Failures &amp; restarts</b>: automatic turn retries, model switches on failure, restart resume attempts, turn heartbeat, and fresh history character budget.</li>
             <li><b>Automations &amp; project coordination</b>: event retries and retry interval, pause reminder hours, 24-hour autonomous USD and token budgets, <b>expect-reply reminder hours</b> (<code>RELAY_EXPECT_REPLY_REMINDER_HOURS</code>), <b>expect-reply timeout hours</b> (<code>RELAY_EXPECT_REPLY_TIMEOUT_HOURS</code>), <b>cross-thread wake batch window</b> (<code>RELAY_TASK_WAKE_BATCH_SECONDS</code>), <b>wake rate-limit window</b> (<code>RELAY_TASK_WAKE_WINDOW_MINUTES</code>), and <b>max system wakes per window</b> (<code>RELAY_TASK_WAKES_PER_WINDOW</code>).</li>
             <li><b>Background jobs</b>: max concurrent jobs per chat and server-wide, max job duration, and consecutive job wakes.</li>
-            <li><b>Failures &amp; restarts</b>: automatic turn retries, model switches on failure, and restart resume attempts.</li>
           </ul>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/settings-runtime-limits-en.webp">

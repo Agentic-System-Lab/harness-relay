@@ -10836,3 +10836,19 @@ def Laws.human_waiting_user_always_yields_seat(wa):
       {==}
     case True{}:
       {==}
+
+def Laws.discovery_clarify_creates_only_when_missing(fp, hpc):
+  {==}
+
+def Laws.discovery_clarify_reuses_with_plan_followup():
+  {==}
+
+def Laws.discovery_clarify_reuses_without_followup_when_not_from_plan(hpc):
+  {==}
+
+def Laws.discovery_clarify_reuses_without_followup_when_plan_empty(fp):
+  match fp:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

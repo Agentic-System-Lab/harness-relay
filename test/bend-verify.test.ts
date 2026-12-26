@@ -314,6 +314,7 @@ import {
   discoveryBarActionAllowed,
   discoveryBarMode,
   discoveryCanStartSynthesis,
+  discoveryClarifyAction,
   discoveryShowsFollowUpRoute,
   hasUserAnsweredDiscoveryLead,
   projectClarificationBlocksPlan,
@@ -10936,6 +10937,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const wa of [false, true]) {
       for (const wu of [false, true]) {
         expect(shouldYieldSeat({ waitingApproval: wa, waitingUser: wu })).toBe(Boolean(orch.should_yield_seat!(wa, wu)));
+      }
+    }
+
+    const clarifyTag = (a: ReturnType<typeof discoveryClarifyAction>) =>
+      a === 'create-new' ? 'ClarifyCreateNew' : a === 'reuse-follow-up' ? 'ClarifyReuseFollowUp' : 'ClarifyReuseOnly';
+    for (const hasExistingDiscovery of [false, true]) {
+      for (const fromPlan of [false, true]) {
+        for (const hasPlanContext of [false, true]) {
+          const ts = discoveryClarifyAction({ hasExistingDiscovery, fromPlan, hasPlanContext });
+          const bend = proj.discovery_clarify_action!(hasExistingDiscovery, fromPlan, hasPlanContext) as { $: string };
+          expect(clarifyTag(ts)).toBe(bend.$);
+        }
       }
     }
   });

@@ -282,11 +282,17 @@ import {
   briefSynthesisCommitAllowed,
   briefSynthesisStartAction,
   buildDiscoveryOpeningMessage,
+  buildDiscoveryPlanFollowUpMessage,
   clarificationTranscript,
   latestCompletedMessageId,
   syncedDiscoveryLeadAgent,
 } from './projectDiscovery';
-import { discoveryCanStartSynthesis, hasUserAnsweredDiscoveryLead, projectClarificationBlocksPlan } from '../shared/projectDiscovery';
+import {
+  discoveryCanStartSynthesis,
+  discoveryClarifyAction,
+  hasUserAnsweredDiscoveryLead,
+  projectClarificationBlocksPlan,
+} from '../shared/projectDiscovery';
 import { snippet } from '../shared/notify';
 import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -6759,8 +6765,11 @@ export class Orchestrator {
   }
 
   /**
-   * Starts a read-only 1-on-1 requirements-clarification chat with the configured lead member inside a project
-   * (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * Starts (or continues an existing) read-only 1-on-1 requirements-clarification chat with the configured lead
+   * member inside a project (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * A project never spawns a duplicate discovery chat when one already exists: re-clarifying from a proposed plan
+   * returns the existing discovery chat and, when the plan carries direction/assumptions/open questions, posts a
+   * seeded follow-up message there to continue the same conversation.
    */
   async startProjectClarification(groupId: string, options: { fromPlan?: boolean } = {}): Promise<Conversation> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
@@ -6768,6 +6777,38 @@ export class Orchestrator {
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
     const existing = this.store.taskThreads(groupId);
+    const existingDiscovery = [...existing]
+      .reverse()
+      .map((th) => (th.role === 'discovery' ? this.store.get(th.id) : undefined))
+      .find((conv): conv is Conversation => Boolean(conv && !this.deleting.has(conv.id)));
+    const plan = options.fromPlan ? this.store.taskPlan(groupId) : undefined;
+    const hasPlanContext = Boolean(plan && (plan.direction || plan.assumptions?.length || plan.openQuestions?.length));
+    const action = discoveryClarifyAction({
+      hasExistingDiscovery: Boolean(existingDiscovery),
+      fromPlan: Boolean(options.fromPlan),
+      hasPlanContext,
+    });
+    if (action !== 'create-new' && existingDiscovery) {
+      this.syncDiscoveryLead(existingDiscovery);
+      if (action === 'reuse-follow-up' && plan) {
+        const lead = this.settings.lead;
+        if (this.isPaused(lead.provider)) {
+          throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+        }
+        const followUp = buildDiscoveryPlanFollowUpMessage({ plan, lang: currentLang() });
+        await this.send(existingDiscovery.id, followUp, undefined, false, undefined, {
+          followUp: 'team',
+          openingSource: 'project',
+        });
+      }
+      if (options.fromPlan) {
+        const hasExecTasks = this.store.taskThreads(groupId).some((th) => th.role !== 'discovery');
+        if (!hasExecTasks && !this.startingPlans.has(groupId) && !this.store.storedTaskPlan(groupId)?.launch) {
+          this.dropProjectPlan(groupId);
+        }
+      }
+      return this.store.get(existingDiscovery.id) ?? existingDiscovery;
+    }
     const used = new Set(existing.map((th) => projectTitleKey(th.title)));
     const baseTitle = t().projectDiscoveryTitle;
     let title = baseTitle;

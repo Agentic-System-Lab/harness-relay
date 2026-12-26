@@ -171,8 +171,8 @@ describe('guided tour', () => {
     expect(zhTW.tour.steps[agents]!.body).toContain('ACP');
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
     expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
-    expect(changed(parseGuide('20', guide({ seen: { agents: 73 } })), 'agents')).toBe(true);
-    expect(unread(parseGuide('20', guide({ seen: { agents: 74, chat: 64 } })))).toEqual([
+    expect(changed(parseGuide('20', guide({ seen: { agents: 80 } })), 'agents')).toBe(true);
+    expect(unread(parseGuide('20', guide({ seen: { agents: 81, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -320,7 +320,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 80, fingerprint: '052d0b6df177' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 81, fingerprint: '4fb2b03a67c9' });
   });
 
   it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {

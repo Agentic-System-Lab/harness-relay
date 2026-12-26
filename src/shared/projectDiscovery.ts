@@ -140,3 +140,21 @@ export function discoveryBarMode(o: {
   if (o.hasExecutionTasks) return 'with-tasks';
   return 'initial';
 }
+
+/**
+ * Action taken by `Orchestrator.startProjectClarification()` when starting or re-entering requirements
+ * clarification for a project: when a discovery chat already exists in the project, it ALWAYS reuses that
+ * chat instead of creating a duplicate (`reuse-follow-up` when pivoting from a proposed plan with context,
+ * `reuse-only` otherwise); only a project with no discovery chat creates a new one (`create-new`).
+ * Mirrors `discovery_clarify_action` in `bend/projects.bend`.
+ */
+export type DiscoveryClarifyAction = 'create-new' | 'reuse-only' | 'reuse-follow-up';
+
+export function discoveryClarifyAction(o: {
+  hasExistingDiscovery: boolean;
+  fromPlan: boolean;
+  hasPlanContext: boolean;
+}): DiscoveryClarifyAction {
+  if (!o.hasExistingDiscovery) return 'create-new';
+  return o.fromPlan && o.hasPlanContext ? 'reuse-follow-up' : 'reuse-only';
+}

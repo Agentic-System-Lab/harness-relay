@@ -8152,3 +8152,20 @@ law human_approval_always_yields_seat:
 law human_waiting_user_always_yields_seat:
   for wa: Bool
   {Orch.should_yield_seat(wa, True{}) == True{} : Bool}
+
+# Single discovery-chat reuse: re-clarifying from PlanCard or re-entering clarify never creates a duplicate discovery chat.
+law discovery_clarify_creates_only_when_missing:
+  for fp: Bool
+  for hpc: Bool
+  {Proj.discovery_clarify_action(False{}, fp, hpc) == Proj.ClarifyCreateNew{} : Proj.DiscoveryClarifyAction}
+
+law discovery_clarify_reuses_with_plan_followup:
+  {Proj.discovery_clarify_action(True{}, True{}, True{}) == Proj.ClarifyReuseFollowUp{} : Proj.DiscoveryClarifyAction}
+
+law discovery_clarify_reuses_without_followup_when_not_from_plan:
+  for hpc: Bool
+  {Proj.discovery_clarify_action(True{}, False{}, hpc) == Proj.ClarifyReuseOnly{} : Proj.DiscoveryClarifyAction}
+
+law discovery_clarify_reuses_without_followup_when_plan_empty:
+  for fp: Bool
+  {Proj.discovery_clarify_action(True{}, fp, False{}) == Proj.ClarifyReuseOnly{} : Proj.DiscoveryClarifyAction}
