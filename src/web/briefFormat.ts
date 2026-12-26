@@ -11,12 +11,13 @@ export type BriefSaveAction = 'none' | 'plan' | 'adjust';
 /**
  * Decides what follow-up action runs after saving a clarified goal and brief in `ProjectBriefDialog`
  * (mirrors `brief_save_action` in `bend/projects.bend`):
- * - When the user unticks the follow-up checkbox: `'none'` (save goal & brief only).
+ * - When the user unticks the follow-up checkbox or has not answered the lead member's questions yet:
+ *   `'none'` (never triggers initial planning or adjustment review).
  * - When the project has no execution tasks yet: `'plan'` (plan initial tasks for user review).
  * - When the project already has execution tasks: `'adjust'` (review & suggest adjustments for existing tasks).
  */
-export function briefSaveAction(hasExecutionTasks: boolean, runFollowUp: boolean): BriefSaveAction {
-  if (!runFollowUp) return 'none';
+export function briefSaveAction(hasExecutionTasks: boolean, runFollowUp: boolean, userAnsweredLead = true): BriefSaveAction {
+  if (!runFollowUp || !userAnsweredLead) return 'none';
   return hasExecutionTasks ? 'adjust' : 'plan';
 }
 

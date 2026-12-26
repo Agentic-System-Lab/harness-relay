@@ -45,6 +45,12 @@ import { OPEN_COMPUTER } from '../computer';
 import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } from '../../shared/review';
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
+import {
+  discoveryBarActionAllowed,
+  discoveryShowsFollowUpRoute,
+  hasDiscoveryLeadReply,
+  hasUserAnsweredDiscoveryLead,
+} from '../../shared/projectDiscovery';
 import { checksHold, latestChecks } from '../../shared/checks';
 import { handBackNote, handBackOf } from '../../shared/handBack';
 import { replyBlocksGoal } from '../../shared/tracking';
@@ -1700,8 +1706,17 @@ export function ChatView({
 
   // Stable while messages stream, so MessageItem (memoised) only re-renders the message that changed.
   const agents = state.conv?.agents;
+  const allowsFollowUpRoute = Boolean(
+    state.conv && discoveryShowsFollowUpRoute(state.conv.taskRole === 'discovery', state.conv.agents.length),
+  );
   const canFollowUp = Boolean(
-    state.conv && !state.running && !state.held && !state.conv.pause && !state.conv.queue?.length && !pendingPlan(state.conv.messages),
+    allowsFollowUpRoute &&
+    state.conv &&
+    !state.running &&
+    !state.held &&
+    !state.conv.pause &&
+    !state.conv.queue?.length &&
+    !pendingPlan(state.conv.messages),
   );
   const leadSource = useMemo(
     () => (lead ? { id: LEAD_SKILL_AGENT_ID, name: t.settings.lead, provider: lead.provider, role: '' } : undefined),
@@ -2058,7 +2073,7 @@ export function ChatView({
       : {};
   };
 
-  const selectedMessage = followUpChoice ? conv.messages.find((m) => m.id === followUpChoice.id) : undefined;
+  const selectedMessage = allowsFollowUpRoute && followUpChoice ? conv.messages.find((m) => m.id === followUpChoice.id) : undefined;
   const selectedAuthor = selectedMessage?.author;
   const selectedMember =
     selectedAuthor?.kind === 'agent'
@@ -2809,6 +2824,9 @@ export function ChatView({
             const hasExecutionTasks = Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
             const synth = conv.briefSynthesis;
             const synthState = synth?.state;
+            const hasLeadReply = hasDiscoveryLeadReply(conv.messages);
+            const answeredLead = hasUserAnsweredDiscoveryLead(conv.messages);
+            const canAct = discoveryBarActionAllowed(true, connected, running, answeredLead, Boolean(synthState));
             const barClass =
               synthState === 'ready' ? 'discovery-bar ready' : synthState === 'failed' ? 'discovery-bar warn' : 'discovery-bar';
             return (
@@ -2833,9 +2851,17 @@ export function ChatView({
                         ? synth?.draft?.summary || d.barReadyHint
                         : synthState === 'failed'
                           ? synth?.error || d.barFailedTitle
-                          : hasExecutionTasks
-                            ? d.barHintWithTasks
-                            : d.barHint}
+                          : !answeredLead
+                            ? hasLeadReply
+                              ? hasExecutionTasks
+                                ? d.barNeedAnswerHintWithTasks
+                                : d.barNeedAnswerHint
+                              : hasExecutionTasks
+                                ? d.barWaitingLeadHintWithTasks
+                                : d.barWaitingLeadHint
+                            : hasExecutionTasks
+                              ? d.barHintWithTasks
+                              : d.barHint}
                   </span>
                 </div>
                 <div className="discovery-bar-actions">
@@ -2859,10 +2885,7 @@ export function ChatView({
                   <button
                     type="button"
                     className="primary small-button"
-                    disabled={
-                      !connected ||
-                      (!synthState && (running || !conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')))
-                    }
+                    disabled={!canAct}
                     onClick={() => {
                       setBriefOpenedFromLink(false);
                       setBriefDialogOpen(true);
@@ -2884,9 +2907,9 @@ export function ChatView({
           })()}
         <Composer
           sources={sources}
-          followUpChoice={followUpChoice}
-          selectedName={selectedMember?.name}
-          selectedAgentId={selectedMember?.id}
+          followUpChoice={allowsFollowUpRoute ? followUpChoice : undefined}
+          selectedName={allowsFollowUpRoute ? selectedMember?.name : undefined}
+          selectedAgentId={allowsFollowUpRoute ? selectedMember?.id : undefined}
           onChooseFollowUp={chooseFollowUp}
           autoFocus={focusComposer}
           agents={conv.agents}
@@ -2993,6 +3016,7 @@ export function ChatView({
               synthesis={conv.briefSynthesis}
               openedFromLink={briefOpenedFromLink}
               latestMessageId={latestMessageId}
+              answeredLead={hasUserAnsweredDiscoveryLead(conv.messages)}
               hasExecutionTasks={Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'))}
               onClose={() => {
                 setBriefDialogOpen(false);

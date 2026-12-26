@@ -31,6 +31,7 @@ export function ProjectBriefDialog({
   synthesis: liveSynthesis,
   openedFromLink = false,
   latestMessageId,
+  answeredLead = true,
   hasExecutionTasks = false,
   onClose,
   onSaved,
@@ -43,6 +44,8 @@ export function ProjectBriefDialog({
   openedFromLink?: boolean;
   /** Latest completed message id in the discovery chat, to note when newer discussion arrived after synthesis started. */
   latestMessageId?: string;
+  /** True once the user has answered at least one completed lead member message in this discovery chat. */
+  answeredLead?: boolean;
   /** Initial hint from sidebar summaries; verified against `GET /api/groups/:id/task` when opened and before saving. */
   hasExecutionTasks?: boolean;
   onClose: () => void;
@@ -54,10 +57,11 @@ export function ProjectBriefDialog({
   const briefId = useId();
   const planId = useId();
 
-  const [phase, setPhase] = useState<'synthesizing' | 'ready' | 'failed'>(() => {
+  const [phase, setPhase] = useState<'needsAnswer' | 'synthesizing' | 'ready' | 'failed'>(() => {
     if (liveSynthesis?.state === 'ready' && liveSynthesis.draft) return 'ready';
     if (liveSynthesis?.state === 'failed') return 'failed';
-    return 'synthesizing';
+    if (liveSynthesis?.state === 'synthesizing') return 'synthesizing';
+    return answeredLead ? 'synthesizing' : 'needsAnswer';
   });
   const [activeSynthesis, setActiveSynthesis] = useState<ProjectBriefSynthesis | undefined>(liveSynthesis);
   const [summary, setSummary] = useState(() => liveSynthesis?.draft?.summary ?? '');
@@ -152,6 +156,10 @@ export function ProjectBriefDialog({
 
   const startSynthesize = useCallback(
     (force = false) => {
+      if (!answeredLead) {
+        setPhase('needsAnswer');
+        return;
+      }
       manualOverrideRef.current = false;
       seenSynthesizingRef.current = false;
       appliedVersionRef.current = null;
@@ -175,7 +183,7 @@ export function ProjectBriefDialog({
           setPhase('failed');
         });
     },
-    [group.id, convId, applySynthesis, onSaved],
+    [group.id, convId, answeredLead, applySynthesis, onSaved],
   );
 
   // Sync live SSE updates from `conv.briefSynthesis` (including external Stop/clear cancellation).
@@ -184,12 +192,20 @@ export function ProjectBriefDialog({
       if (seenSynthesizingRef.current && !stoppingRef.current) {
         seenSynthesizingRef.current = false;
         setActiveSynthesis(undefined);
-        void openManual(true);
+        if (answeredLead) void openManual(true);
+        else setPhase('needsAnswer');
       }
       return;
     }
     applySynthesis(liveSynthesis);
-  }, [liveSynthesis, applySynthesis, openManual]);
+  }, [liveSynthesis, answeredLead, applySynthesis, openManual]);
+
+  // If the user answers the lead member in another tab while this dialog is open on `needsAnswer`, unlock live.
+  useEffect(() => {
+    if (!answeredLead || phase !== 'needsAnswer' || liveSynthesis) return;
+    if (briefDialogShouldAutoStart(false, openedFromLink, true)) startSynthesize(false);
+    else void openManual(true);
+  }, [answeredLead, phase, liveSynthesis, openedFromLink, startSynthesize, openManual]);
 
   // Initial mount: check persisted synthesis state and board tasks; only auto-start when appropriate.
   useEffect(() => {
@@ -211,7 +227,9 @@ export function ProjectBriefDialog({
           if (mountReq !== mountGetIdRef.current || !mountedRef.current) return;
           if (synthesis) {
             applySynthesis(synthesis);
-          } else if (briefDialogShouldAutoStart(false, openedFromLink)) {
+          } else if (!answeredLead) {
+            setPhase('needsAnswer');
+          } else if (briefDialogShouldAutoStart(false, openedFromLink, answeredLead)) {
             startSynthesize(false);
           } else {
             void openManual(true);
@@ -219,7 +237,8 @@ export function ProjectBriefDialog({
         })
         .catch(() => {
           if (mountReq !== mountGetIdRef.current || !mountedRef.current) return;
-          if (briefDialogShouldAutoStart(false, openedFromLink)) startSynthesize(false);
+          if (!answeredLead) setPhase('needsAnswer');
+          else if (briefDialogShouldAutoStart(false, openedFromLink, answeredLead)) startSynthesize(false);
           else void openManual(true);
         });
     }
@@ -247,7 +266,8 @@ export function ProjectBriefDialog({
           } else if (seenSynthesizingRef.current) {
             seenSynthesizingRef.current = false;
             setActiveSynthesis(undefined);
-            void openManual(true);
+            if (answeredLead) void openManual(true);
+            else setPhase('needsAnswer');
           }
         })
         .catch(() => undefined);
@@ -257,7 +277,7 @@ export function ProjectBriefDialog({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [phase, group.id, convId, applySynthesis, openManual]);
+  }, [phase, group.id, convId, answeredLead, applySynthesis, openManual]);
 
   const stopSynthesis = async () => {
     stoppingRef.current = true;
@@ -306,7 +326,7 @@ export function ProjectBriefDialog({
   const briefTooLong = trimmedBrief.length > PROJECT_BRIEF_LIMITS.briefChars;
   const canSave = phase === 'ready' && Boolean(trimmedGoal) && !goalTooLong && !briefTooLong && !saving && !stopping;
   const dirty = phase === 'ready' && (goal !== initialGoal || brief !== initialBrief);
-  const saveAction = briefSaveAction(hasTasks, followUpAfter);
+  const saveAction = briefSaveAction(hasTasks, followUpAfter, answeredLead);
   const hasNewerMessages = Boolean(
     phase === 'ready' &&
     !manualOverrideRef.current &&
@@ -339,7 +359,7 @@ export function ProjectBriefDialog({
     if (!mountedRef.current) return;
     const authoritativeHasTasks = board ? board.threads.some((th) => th.role !== 'discovery') : hasTasks;
     if (board) setHasTasks(authoritativeHasTasks);
-    const nextAction = briefSaveAction(authoritativeHasTasks, followUpAfter);
+    const nextAction = briefSaveAction(authoritativeHasTasks, followUpAfter, answeredLead);
     if (nextAction === 'plan') {
       try {
         await api.planProject(group.id, 'review');
@@ -384,6 +404,11 @@ export function ProjectBriefDialog({
       className="task-dialog project-brief-dialog"
       footer={(close) => (
         <>
+          {phase === 'needsAnswer' && (
+            <button type="button" className="primary relay-dialog-primary" data-autofocus onClick={close}>
+              {t.common.close}
+            </button>
+          )}
           {phase === 'synthesizing' && (
             <>
               <button type="button" className="ghost" onClick={() => void stopSynthesis()} disabled={stopping}>
@@ -399,10 +424,12 @@ export function ProjectBriefDialog({
               <button type="button" className="ghost" onClick={close}>
                 {t.common.cancel}
               </button>
-              <button type="button" className="ghost" onClick={() => void openManual(false)}>
-                {d.editManually}
-              </button>
-              <button type="button" className="primary relay-dialog-primary" onClick={() => startSynthesize(true)}>
+              {answeredLead && (
+                <button type="button" className="ghost" onClick={() => void openManual(false)}>
+                  {d.editManually}
+                </button>
+              )}
+              <button type="button" className="primary relay-dialog-primary" disabled={!answeredLead} onClick={() => startSynthesize(true)}>
                 {d.retrySynthesize}
               </button>
             </>
@@ -425,6 +452,12 @@ export function ProjectBriefDialog({
         </>
       )}
     >
+      {phase === 'needsAnswer' && (
+        <p className="small muted" role="status">
+          {d.dialogNeedAnswer}
+        </p>
+      )}
+
       {phase === 'synthesizing' && (
         <div className="project-brief-working" role="status" aria-live="polite">
           <LogoSpinner size={18} />
@@ -446,7 +479,12 @@ export function ProjectBriefDialog({
           {noDraftNotice && (
             <div className="project-brief-stale-note" role="status">
               <span className="small muted">{d.noDraftNotice}</span>
-              <button type="button" className="ghost small-button" disabled={saving || stopping} onClick={() => startSynthesize(true)}>
+              <button
+                type="button"
+                className="ghost small-button"
+                disabled={saving || stopping || !answeredLead}
+                onClick={() => startSynthesize(true)}
+              >
                 {d.resummarize}
               </button>
             </div>
@@ -454,7 +492,12 @@ export function ProjectBriefDialog({
           {hasNewerMessages && (
             <div className="project-brief-stale-note" role="status">
               <span className="small muted">{d.newerMessagesNote}</span>
-              <button type="button" className="ghost small-button" disabled={saving || stopping} onClick={() => startSynthesize(true)}>
+              <button
+                type="button"
+                className="ghost small-button"
+                disabled={saving || stopping || !answeredLead}
+                onClick={() => startSynthesize(true)}
+              >
                 {d.resummarize}
               </button>
             </div>
@@ -618,8 +661,8 @@ export function ProjectBriefDialog({
             <input
               id={planId}
               type="checkbox"
-              checked={followUpAfter}
-              disabled={saving}
+              checked={answeredLead && followUpAfter}
+              disabled={saving || !answeredLead}
               onChange={(e) => setFollowUpAfter(e.target.checked)}
             />
             <span>{hasTasks ? d.reviewAfter : d.planAfter}</span>

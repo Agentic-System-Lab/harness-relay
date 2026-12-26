@@ -367,12 +367,13 @@ export function briefHeldPushValid(
 
 /**
  * Whether opening `ProjectBriefDialog` should automatically trigger a new background synthesis:
- * never when an existing synthesis already exists (synthesizing/ready/failed), and never when
- * opened from a notification deep-link (`#/c/<id>/brief`) whose draft was already saved or discarded.
+ * never when an existing synthesis already exists (synthesizing/ready/failed), never when opened
+ * from a notification deep-link (`#/c/<id>/brief`) whose draft was already saved or discarded, and
+ * never before the user has answered the lead member's questions (`userAnsweredLead`).
  * Mirrors `brief_synthesis_deep_link_autostarts` in `bend/projects.bend`.
  */
-export function briefDialogShouldAutoStart(hasExisting: boolean, openedFromLink: boolean): boolean {
-  return !hasExisting && !openedFromLink;
+export function briefDialogShouldAutoStart(hasExisting: boolean, openedFromLink: boolean, userAnsweredLead = true): boolean {
+  return !hasExisting && !openedFromLink && userAnsweredLead;
 }
 
 /** Where a sign-in expired notification opens: Settings -> Members, where CLI sign-ins live. */

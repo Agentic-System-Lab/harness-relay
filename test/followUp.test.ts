@@ -75,5 +75,8 @@ describe('local follow-up matching', () => {
     }
     expect(followUpSources({ ...conv, branch: { independent: true, afterId: reply.id, fromId: 'old', fromTitle: 'old' } })).toEqual([]);
     expect(followUpSources({ ...conv, queue: [user] })).toEqual([]);
+    // Single-lead project requirements-clarification chats omit the follow-up route bar; multi-member ones keep it.
+    expect(followUpSources({ ...conv, taskRole: 'discovery' })).toEqual([]);
+    expect(followUpSources({ ...conv, taskRole: 'discovery', agents: [qa, dev] }).map((m) => m.id)).toEqual(['r']);
   });
 });

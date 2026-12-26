@@ -2685,6 +2685,9 @@ export function createApp({
           })());
     const attachments = b.attachments === undefined ? undefined : decodeAttachments(b.attachments);
     if (attachments?.length) checkFolderNames(attachments);
+    if (b.task && start !== undefined && start !== 'clarify' && orchestrator.projectClarificationPending(group.id)) {
+      throw new HttpError(409, t().projectClarificationNeedsAnswer);
+    }
     // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
     // repository's own top folder. Multiple projects may share a folder. Checked before anything changes.
     let root: string | undefined;

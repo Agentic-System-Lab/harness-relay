@@ -4427,20 +4427,28 @@ law rec_cli_remove_requires_user_click:
   {Feat.rec_can_remove_cli(in_cat, is_cli, relay_managed, False{}) == False{} : Bool}
 
 # Saving a clarified project brief when execution tasks already exist NEVER starts a fresh initial
-# task plan (it reviews & adjusts existing tasks, or saves only when follow-up is unchecked).
+# task plan (it reviews & adjusts existing tasks, or saves only when follow-up is unchecked), and
+# saving before the user has answered the lead member NEVER triggers planning or adjustment review.
 law brief_save_with_tasks_never_plans:
   for f: Bool
-  {Proj.is_brief_save_plan(Proj.brief_save_action(True{}, f)) == False{} : Bool}
+  for a: Bool
+  {Proj.is_brief_save_plan(Proj.brief_save_action(True{}, f, a)) == False{} : Bool}
 
 law brief_save_without_followup_is_none:
   for t: Bool
-  {Proj.brief_save_action(t, False{}) == Proj.BriefSaveNone{} : Proj.BriefSaveAction}
+  for a: Bool
+  {Proj.brief_save_action(t, False{}, a) == Proj.BriefSaveNone{} : Proj.BriefSaveAction}
+
+law brief_save_unanswered_is_none:
+  for t: Bool
+  for f: Bool
+  {Proj.brief_save_action(t, f, False{}) == Proj.BriefSaveNone{} : Proj.BriefSaveAction}
 
 law brief_save_with_tasks_and_followup_adjusts:
-  {Proj.brief_save_action(True{}, True{}) == Proj.BriefSaveAdjust{} : Proj.BriefSaveAction}
+  {Proj.brief_save_action(True{}, True{}, True{}) == Proj.BriefSaveAdjust{} : Proj.BriefSaveAction}
 
 law brief_save_without_tasks_and_followup_plans:
-  {Proj.brief_save_action(False{}, True{}) == Proj.BriefSavePlan{} : Proj.BriefSaveAction}
+  {Proj.brief_save_action(False{}, True{}, True{}) == Proj.BriefSavePlan{} : Proj.BriefSaveAction}
 
 # Switching the global lead member NEVER overwrites a manually pinned discovery member, a
 # multi-member team, or a non-discovery conversation.
@@ -5856,14 +5864,21 @@ law matching_brief_outcome_flushes_held_push:
 
 law brief_deep_link_never_autostarts_synthesis:
   for ex: Bool
-  {Proj.brief_synthesis_deep_link_autostarts(ex, True{}) == False{} : Bool}
+  for ans: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(ex, True{}, ans) == False{} : Bool}
 
 law existing_brief_synthesis_never_autostarts_duplicate:
   for link: Bool
-  {Proj.brief_synthesis_deep_link_autostarts(True{}, link) == False{} : Bool}
+  for ans: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(True{}, link, ans) == False{} : Bool}
+
+law unanswered_brief_dialog_never_autostarts_synthesis:
+  for ex: Bool
+  for link: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(ex, link, False{}) == False{} : Bool}
 
 law manual_finalize_without_existing_starts_synthesis:
-  {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}) == True{} : Bool}
+  {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}, True{}) == True{} : Bool}
 
 # --- Default-disabled telemetry for coding agents and third-party tools ---
 
@@ -7615,3 +7630,99 @@ law gh_help_settings_and_terminal_exclusive:
   for prob: Inst.GhProblemKind
   for signed_in: Bool
   {Inst.gh_help_settings_and_terminal_both(Inst.gh_help_decision(prob, signed_in)) == False{} : Bool}
+
+# --- Requirements clarification answer-before-plan & single-lead follow-up --
+
+law discovery_synthesis_requires_user_answer:
+  for d: Bool
+  for r: Bool
+  {Proj.discovery_can_start_synthesis(d, r, False{}) == False{} : Bool}
+
+law discovery_synthesis_requires_discovery_chat:
+  for r: Bool
+  for a: Bool
+  {Proj.discovery_can_start_synthesis(False{}, r, a) == False{} : Bool}
+
+law discovery_synthesis_requires_idle:
+  for d: Bool
+  for a: Bool
+  {Proj.discovery_can_start_synthesis(d, True{}, a) == False{} : Bool}
+
+law discovery_synthesis_allowed_when_answered_and_idle:
+  {Proj.discovery_can_start_synthesis(True{}, False{}, True{}) == True{} : Bool}
+
+law discovery_bar_blocks_new_finalize_before_answer:
+  for d: Bool
+  for c: Bool
+  for r: Bool
+  {Proj.discovery_bar_action_allowed(d, c, r, False{}, False{}) == False{} : Bool}
+
+law discovery_bar_requires_connection:
+  for d: Bool
+  for r: Bool
+  for a: Bool
+  for ex: Bool
+  {Proj.discovery_bar_action_allowed(d, False{}, r, a, ex) == False{} : Bool}
+
+law discovery_bar_requires_discovery:
+  for c: Bool
+  for r: Bool
+  for a: Bool
+  for ex: Bool
+  {Proj.discovery_bar_action_allowed(False{}, c, r, a, ex) == False{} : Bool}
+
+law discovery_bar_allows_answered_idle:
+  {Proj.discovery_bar_action_allowed(True{}, True{}, False{}, True{}, False{}) == True{} : Bool}
+
+law discovery_answered_step_empty_false:
+  for seen: Bool
+  {Proj.discovery_answered_step(Nil{}, seen) == False{} : Bool}
+
+law discovery_answered_step_after_lead_answers:
+  for tail: List<&2, Proj.DiscoveryMsgKind>
+  {Proj.discovery_answered_step(Con{Proj.DiscUserAnswer{}, tail}, True{}) == True{} : Bool}
+
+law clarify_project_blocks_plan_before_answer:
+  for hd: Bool
+  {Proj.project_clarification_blocks_plan(True{}, False{}, hd, False{}) == True{} : Bool}
+
+law unanswered_discovery_blocks_plan:
+  for sc: Bool
+  {Proj.project_clarification_blocks_plan(sc, False{}, True{}, False{}) == True{} : Bool}
+
+law answered_discovery_allows_plan:
+  for sc: Bool
+  for he: Bool
+  for hd: Bool
+  {Proj.project_clarification_blocks_plan(sc, he, hd, True{}) == False{} : Bool}
+
+law project_with_exec_tasks_allows_plan:
+  for sc: Bool
+  for hd: Bool
+  for ans: Bool
+  {Proj.project_clarification_blocks_plan(sc, True{}, hd, ans) == False{} : Bool}
+
+law non_clarify_without_discovery_allows_plan:
+  for he: Bool
+  for ans: Bool
+  {Proj.project_clarification_blocks_plan(False{}, he, False{}, ans) == False{} : Bool}
+
+law discovery_lead_only_not_answered:
+  {Proj.discovery_user_answered_lead(Con{Proj.DiscRelayOrEmpty{}, Con{Proj.DiscLeadDone{}, Nil{}}}) == False{} : Bool}
+
+law discovery_user_before_lead_not_answered:
+  {Proj.discovery_user_answered_lead(Con{Proj.DiscUserAnswer{}, Con{Proj.DiscLeadDone{}, Nil{}}}) == False{} : Bool}
+
+law discovery_user_after_lead_is_answered:
+  for tail: List<&2, Proj.DiscoveryMsgKind>
+  {Proj.discovery_user_answered_lead(Con{Proj.DiscRelayOrEmpty{}, Con{Proj.DiscLeadDone{}, Con{Proj.DiscUserAnswer{}, tail}}}) == True{} : Bool}
+
+law single_lead_discovery_hides_follow_up_route:
+  {Proj.discovery_shows_follow_up_route(True{}, False{}) == False{} : Bool}
+
+law non_discovery_keeps_follow_up_route:
+  for m: Bool
+  {Proj.discovery_shows_follow_up_route(False{}, m) == True{} : Bool}
+
+law multi_member_discovery_keeps_follow_up_route:
+  {Proj.discovery_shows_follow_up_route(True{}, True{}) == True{} : Bool}

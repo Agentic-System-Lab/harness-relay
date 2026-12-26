@@ -41,6 +41,7 @@ interface Props {
   askId: string;
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   adjustmentPlan?: ProjectAdjustmentPlan;
+  clarificationPending?: boolean;
   routedKeys: ReadonlySet<string>;
   onMarkRouted: (key: string) => void;
   onRoute: (task: ProjectAskSuggestedTask) => Promise<{ ok: true } | { ok: false; error?: string }>;
@@ -65,6 +66,7 @@ export function ProjectAskPanel({
   askId,
   threads,
   adjustmentPlan,
+  clarificationPending = false,
   routedKeys,
   onMarkRouted,
   onRoute,
@@ -332,6 +334,7 @@ export function ProjectAskPanel({
     if (
       sendingAdjustKey ||
       requestedAdjustmentKeys.has(key) ||
+      clarificationPending ||
       !askAdjustmentStartsReview(true, Boolean(adjustment.request.trim()), adjustmentBusyOrRetry)
     ) {
       return;
@@ -517,13 +520,19 @@ export function ProjectAskPanel({
                                   disabled={
                                     sent ||
                                     sendingAdjustKey !== null ||
+                                    clarificationPending ||
                                     !askAdjustmentStartsReview(true, Boolean(m.suggestedAdjustment.request.trim()), adjustmentBusyOrRetry)
                                   }
                                   onClick={() => void requestAdjustment(key, m.suggestedAdjustment!)}
                                 >
                                   {sent ? k.adjustmentRequested : adjustBusy ? t.common.loading : k.requestAdjustment}
                                 </button>
-                                {!sent && adjustmentBusyOrRetry && <span className="muted small">{k.adjustmentBusy}</span>}
+                                {!sent && clarificationPending && (
+                                  <span className="muted small">{t.taskGroup.discovery.planBlockedByClarify}</span>
+                                )}
+                                {!sent && !clarificationPending && adjustmentBusyOrRetry && (
+                                  <span className="muted small">{k.adjustmentBusy}</span>
+                                )}
                               </>
                             );
                           })()}

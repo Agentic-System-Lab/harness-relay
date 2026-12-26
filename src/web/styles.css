@@ -16625,8 +16625,20 @@ mark.side-follow-up-mark:focus-visible {
 .discovery-bar-copy strong {
   font-size: 13px;
 }
-.discovery-bar button {
+.discovery-bar button,
+.discovery-bar a.primary,
+.discovery-bar a.ghost {
   flex: 0 0 auto;
+}
+.discovery-bar a.primary,
+.discovery-bar a.ghost {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.task-board .discovery-bar {
+  max-width: none;
+  margin: 0;
 }
 .held-opening-bar.warn {
   border-left-color: var(--warn);
@@ -16867,6 +16879,8 @@ mark.side-follow-up-mark:focus-visible {
 }
 @media (max-width: 600px), (pointer: coarse) {
   .discovery-bar button,
+  .discovery-bar a.primary,
+  .discovery-bar a.ghost,
   .global-brief-strip button,
   .project-brief-stale-note button,
   .project-brief-controls button,

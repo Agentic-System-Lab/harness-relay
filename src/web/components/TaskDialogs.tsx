@@ -334,12 +334,14 @@ export function StartField({
   value,
   options,
   existing,
+  disabledOptions,
   help,
   onChange,
 }: {
   value: ProjectStart;
   options: readonly ProjectStart[];
   existing: boolean;
+  disabledOptions?: ReadonlySet<ProjectStart>;
   help?: string;
   onChange: (value: ProjectStart) => void;
 }) {
@@ -351,9 +353,10 @@ export function StartField({
       {help && <span className="muted small task-choice-help">{help}</span>}
       {options.map((s) => {
         const copy = existing ? (s === 'review' ? k.start.convertReview : k.start.convertManual) : k.start[s];
+        const disabled = Boolean(disabledOptions?.has(s));
         return (
           <label key={s}>
-            <input type="radio" name={name} value={s} checked={value === s} onChange={() => onChange(s)} />
+            <input type="radio" name={name} value={s} checked={value === s} disabled={disabled} onChange={() => onChange(s)} />
             <span>
               <span className="task-start-label">{copy.label}</span>
               <span className="muted small">{copy.hint}</span>
@@ -418,6 +421,8 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const headingId = useId();
   const drawer = useRef<HTMLElement>(null);
   const hasTasks = board.threads.some((th) => th.role !== 'discovery');
+  const clarifyLocked = Boolean(board.clarificationPending);
+  const lockedStarts = clarifyLocked ? new Set<ProjectStart>(['review', 'auto', 'manual']) : undefined;
   const startOptions = projectStartOptions(hasTasks);
   const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
   const initialPermission: PermissionLevel = board.permission ?? 'auto';
@@ -445,7 +450,8 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
     budget: !parsedBudget.error && !sameBudget(parsedBudget.value, board.budget),
   };
   const dirty = Object.values(changed).some(Boolean) || Boolean(parsedBudget.error);
-  const ready = Boolean(trimmedName && trimmedGoal) && !parsedBudget.error && dirty;
+  const startBlocked = Boolean(changed.start && lockedStarts?.has(start));
+  const ready = Boolean(trimmedName && trimmedGoal) && !parsedBudget.error && !startBlocked && dirty;
 
   const save = async () => {
     if (busy || !ready) return;
@@ -591,7 +597,14 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
               setError('');
             }}
           />
-          <StartField value={start} options={startOptions} existing={hasTasks} help={s.startHelp} onChange={setStart} />
+          <StartField
+            value={start}
+            options={startOptions}
+            existing={hasTasks}
+            disabledOptions={lockedStarts}
+            help={clarifyLocked ? k.discovery.settingsClarifyLock : s.startHelp}
+            onChange={setStart}
+          />
           <ReviewField
             value={review}
             disabled={busy}

@@ -1833,6 +1833,8 @@ const zhTW = {
     '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。只讀取資料夾與附加檔案，不修改檔案。',
   projectBriefEmpty: '這則對話還沒有可以整理的需求討論內容',
   projectBriefWrongGroup: '這個對話不屬於這個專案',
+  projectBriefNotDiscovery: '這個對話不是需求釐清對話',
+  projectClarificationNeedsAnswer: '請先在需求釐清對話中回答首席成員的問題，才能整理目標並規劃任務',
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
@@ -4012,6 +4014,8 @@ const en: ServerMessages = {
     'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Read-only.',
   projectBriefEmpty: 'This conversation has no discussion to summarize yet',
   projectBriefWrongGroup: 'This conversation does not belong to this project',
+  projectBriefNotDiscovery: 'This conversation is not a requirements-clarification chat',
+  projectClarificationNeedsAnswer: 'Answer the lead member’s questions in the clarification chat first before finalizing or planning tasks',
   projectRootInRepo: (root: string) =>
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
   projectCopyTooBig: (files: number) =>

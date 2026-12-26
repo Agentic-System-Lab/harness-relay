@@ -254,6 +254,7 @@ import {
   latestCompletedMessageId,
   syncedDiscoveryLeadAgent,
 } from './projectDiscovery';
+import { discoveryCanStartSynthesis, hasUserAnsweredDiscoveryLead, projectClarificationBlocksPlan } from '../shared/projectDiscovery';
 import { snippet } from '../shared/notify';
 import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -2172,6 +2173,7 @@ export class Orchestrator {
         if (this.deletingProjects.has(id)) return new HttpError(409, t().projectPlanChanged);
         return undefined;
       },
+      clarificationPending: (id) => this.projectClarificationPending(id),
       create: (id, threads) => this.plannedChats(id, threads),
       open: (group, id, message) => this.openPlannedChat(group, id, message, true),
       wake: (convId) => {
@@ -6242,11 +6244,33 @@ export class Orchestrator {
    * proposed for the user's review on its board, or, with `auto`, its chats started at once
    * (`startPlannedThreads()`). A failure is kept too, with why. A plan already under way is stopped first.
    */
+  /**
+   * Whether `groupId` is waiting for the user to answer the lead member's questions in a
+   * requirements-clarification (`discovery`) chat before task planning is allowed.
+   * Mirrors `project_clarification_blocks_plan` in `bend/projects.bend`.
+   */
+  projectClarificationPending(groupId: string): boolean {
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) return false;
+    const threads = this.store.taskThreads(groupId);
+    const hasExecTasks = threads.some((th) => th.role !== 'discovery');
+    const discoveryThreads = threads.filter((th) => th.role === 'discovery');
+    const hasDiscovery = discoveryThreads.length > 0;
+    const startClarify = group.task.start === 'clarify';
+    if (hasExecTasks || (!startClarify && !hasDiscovery)) return false;
+    const anyDiscoveryAnswered = discoveryThreads.some((th) => {
+      const conv = this.store.get(th.id);
+      return conv ? hasUserAnsweredDiscoveryLead(conv.messages) : false;
+    });
+    return projectClarificationBlocksPlan({ startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered });
+  }
+
   planProject(groupId: string, mode: 'review' | 'auto', request = ''): void {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    if (this.projectClarificationPending(groupId)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     // A project that already has conversations never auto-starts new tasks without user review (`effective_project_start`).
     const effectiveMode: 'review' | 'auto' = mode === 'auto' && this.store.taskThreads(groupId).length > 0 ? 'review' : mode;
     this.planning.get(groupId)?.abort();
@@ -6360,6 +6384,12 @@ export class Orchestrator {
       // Mark the auto-seeded opening with `openingSource: 'project'` so Relay-generated text and any
       // lead-authored plan direction/assumptions/openQuestions stay `OriginSuggested{}` (never trusted as user words).
       await this.send(chat.id, opening, undefined, false, undefined, { followUp: 'team', openingSource: 'project' });
+      // Opening clarification before execution tasks exist aborts any in-flight plan and clears any stale
+      // unreserved plan so the board shows the clarification banner and cannot re-plan/start before the user answers.
+      const hasExecTasks = this.store.taskThreads(groupId).some((th) => th.role !== 'discovery');
+      if (!hasExecTasks && !this.startingPlans.has(groupId) && !this.store.storedTaskPlan(groupId)?.launch) {
+        this.dropProjectPlan(groupId);
+      }
     } catch (err) {
       if (!this.runs.has(chat.id)) this.store.delete(chat.id);
       throw err;
@@ -6406,11 +6436,19 @@ export class Orchestrator {
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
     const force = options.force === true;
+    const answered = hasUserAnsweredDiscoveryLead(conv.messages);
     const existing = this.store.briefSynthesis(convId);
-    if (briefSynthesisStartAction(existing, force) === 'reuse' && this.briefSyntheses.has(convId)) {
+    if (
+      conv.taskRole === 'discovery' &&
+      answered &&
+      briefSynthesisStartAction(existing, force) === 'reuse' &&
+      this.briefSyntheses.has(convId)
+    ) {
       return existing!;
     }
     if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    if (conv.taskRole !== 'discovery') throw new HttpError(400, t().projectBriefNotDiscovery);
+    if (!discoveryCanStartSynthesis(true, false, answered)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const known = await this.threadSecrets(conv);
     if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
       known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
@@ -6422,11 +6460,19 @@ export class Orchestrator {
     const latestConv = this.store.get(convId);
     if (!latestConv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    const latestAnswered = hasUserAnsweredDiscoveryLead(latestConv.messages);
     const afterAwait = this.store.briefSynthesis(convId);
-    if (briefSynthesisStartAction(afterAwait, force) === 'reuse' && this.briefSyntheses.has(convId)) {
+    if (
+      latestConv.taskRole === 'discovery' &&
+      latestAnswered &&
+      briefSynthesisStartAction(afterAwait, force) === 'reuse' &&
+      this.briefSyntheses.has(convId)
+    ) {
       return afterAwait!;
     }
     if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    if (latestConv.taskRole !== 'discovery') throw new HttpError(400, t().projectBriefNotDiscovery);
+    if (!discoveryCanStartSynthesis(true, false, latestAnswered)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const transcript = clarificationTranscript(latestConv.messages, undefined, known);
     if (!transcript.length) throw new HttpError(400, t().projectBriefEmpty);
 
@@ -6627,6 +6673,9 @@ export class Orchestrator {
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
     let prior = this.store.storedTaskPlan(groupId);
+    if (!prior?.launch && this.projectClarificationPending(groupId)) {
+      throw new HttpError(409, t().projectClarificationNeedsAnswer);
+    }
     const priorVersion = prior && (prior.version ?? String(prior.at));
     if (version !== undefined && version !== priorVersion) throw new HttpError(409, t().projectPlanChanged);
     const previous = prior?.threads;
@@ -11360,7 +11409,10 @@ export class Orchestrator {
    */
   taskBoard(groupId: string): TaskBoard | undefined {
     const board = this.store.taskBoard(groupId);
-    if (board) this.enrichTaskThreads(groupId, board.threads);
+    if (board) {
+      this.enrichTaskThreads(groupId, board.threads);
+      if (this.projectClarificationPending(groupId)) board.clarificationPending = true;
+    }
     return board;
   }
 
