@@ -1,11 +1,61 @@
-import { PROJECT_ASK_TARGET, type ProjectMessageTargetKind } from './types';
+import {
+  PROJECT_ASK_TARGET,
+  type ProjectAskMessageStatus,
+  type ProjectAskThread,
+  type ProjectMessageSort,
+  type ProjectMessageTargetKind,
+  type TaskMessage,
+} from './types';
 
 /*
- * Pure invariants for Ask the Project (read-only lead member Q&A & task routing on the project board).
+ * Pure invariants for Ask the Project (read-only lead member Q&A & task routing on the project board)
+ * and Project Messages time sorting.
  * Mirrors `default_message_target`, `composer_broadcast_idle_hint`, `composer_submit_wakes_task`,
  * `ask_route_target_allowed`, `ask_route_wakes_task`, `ask_adjustment_starts_review`,
- * `task_message_visible_to_thread`, `project_ask_commit_allowed`, and `project_ask_can_send` in `bend/projects.bend`.
+ * `task_message_visible_to_thread`, `project_ask_commit_allowed`, `project_ask_can_send`,
+ * `default_message_sort`, `project_message_time_order`, `project_ask_apply_delta`, and
+ * `project_ask_merge_message` in `bend/projects.bend`.
  */
+
+export type MessageOrderCmp = 'lt' | 'eq' | 'gt';
+export type ProjectAskMergeChoice = 'keep-prev' | 'take-next' | 'take-next-keep-prev-text';
+
+/** Default Project Messages time sort order (`default_message_sort` in `bend/projects.bend`): always newest first. */
+export function defaultProjectMessageSort(): ProjectMessageSort {
+  return 'newest';
+}
+
+/**
+ * Three-way ordering decision for Project Messages sorted by time
+ * (`project_message_time_order` in `bend/projects.bend`):
+ * - `'newest'` (default): higher `createdAt` sorts before lower `createdAt`; equal timestamps break ties by higher `seq`.
+ * - `'oldest'`: lower `createdAt` sorts before higher `createdAt`; equal timestamps break ties by lower `seq`.
+ */
+export function projectMessageTimeOrder(sort: ProjectMessageSort, tsCmp: MessageOrderCmp, seqCmp: MessageOrderCmp): MessageOrderCmp {
+  const base = tsCmp !== 'eq' ? tsCmp : seqCmp;
+  if (sort === 'oldest') return base;
+  return base === 'gt' ? 'lt' : base === 'lt' ? 'gt' : 'eq';
+}
+
+/** Comparator sorting project messages by time (`'newest'` default: `createdAt DESC, seq DESC`; `'oldest'`: `createdAt ASC, seq ASC`). */
+export function compareProjectMessagesByTime(
+  a: Pick<TaskMessage, 'createdAt' | 'seq'>,
+  b: Pick<TaskMessage, 'createdAt' | 'seq'>,
+  sort: ProjectMessageSort = 'newest',
+): number {
+  const tsCmp: MessageOrderCmp = a.createdAt > b.createdAt ? 'gt' : a.createdAt < b.createdAt ? 'lt' : 'eq';
+  const seqCmp: MessageOrderCmp = a.seq > b.seq ? 'gt' : a.seq < b.seq ? 'lt' : 'eq';
+  const ord = projectMessageTimeOrder(sort, tsCmp, seqCmp);
+  return ord === 'lt' ? -1 : ord === 'gt' ? 1 : 0;
+}
+
+/** Comparator sorting project messages from newest (most recent) to oldest (`createdAt DESC`, tie-breaker `seq DESC`). */
+export function compareProjectMessagesNewestFirst(
+  a: Pick<TaskMessage, 'createdAt' | 'seq'>,
+  b: Pick<TaskMessage, 'createdAt' | 'seq'>,
+): number {
+  return compareProjectMessagesByTime(a, b, 'newest');
+}
 
 /** Classifies a raw composer `<select>` value into its semantic recipient kind. */
 export function messageTargetKind(to: string): ProjectMessageTargetKind {
@@ -108,4 +158,70 @@ export function projectAskCanSend(
   closingOrDeleting: boolean,
 ): boolean {
   return threadExists && sameProject && !isStreaming && !leadPaused && !closingOrDeleting;
+}
+
+/**
+ * Whether a live SSE text delta may update a message inside a `ProjectAskThread`
+ * (`project_ask_apply_delta` in `bend/projects.bend`): ONLY when the message is still
+ * `'streaming'` and its ID matches. Terminal messages (`done`, `error`, `aborted`) are never mutated.
+ */
+export function projectAskApplyDelta(status: ProjectAskMessageStatus, idMatches: boolean): boolean {
+  return status === 'streaming' && idMatches;
+}
+
+/**
+ * Monotonic merge rule for a single `ProjectAskMessage` across HTTP/SSE snapshots
+ * (`project_ask_merge_message` in `bend/projects.bend`):
+ * - Never regress a terminal message (`done`, `error`, `aborted`) back to `'streaming'`.
+ * - Never shorten live streamed text while both snapshots are `'streaming'`.
+ */
+export function projectAskMergeMessage(
+  prevStatus: ProjectAskMessageStatus,
+  nextStatus: ProjectAskMessageStatus,
+  prevTextLonger: boolean,
+): ProjectAskMergeChoice {
+  if (prevStatus !== 'streaming' && nextStatus === 'streaming') return 'keep-prev';
+  if (prevStatus === 'streaming' && nextStatus === 'streaming' && prevTextLonger) return 'take-next-keep-prev-text';
+  return 'take-next';
+}
+
+/** Applies a live SSE text delta to the matching streaming agent message in `thread`, if any. */
+export function applyProjectAskDelta(
+  thread: ProjectAskThread | null | undefined,
+  messageId: string,
+  text: string,
+): ProjectAskThread | null | undefined {
+  if (!thread) return thread;
+  let changed = false;
+  const messages = thread.messages.map((m) => {
+    if (!projectAskApplyDelta(m.status, m.id === messageId)) return m;
+    if (m.text === text) return m;
+    changed = true;
+    return { ...m, text };
+  });
+  return changed ? { ...thread, messages } : thread;
+}
+
+/**
+ * Monotonically merges an HTTP/SSE `ProjectAskThread` snapshot into the current client state so a
+ * slower response can never overwrite newer live SSE deltas or regress a completed/stopped/errored
+ * message back to `'streaming'`.
+ */
+export function mergeProjectAskThread(prev: ProjectAskThread | null | undefined, next: ProjectAskThread): ProjectAskThread {
+  if (!prev || prev.id !== next.id || prev.groupId !== next.groupId) return next;
+  if (next.updatedAt < prev.updatedAt) return prev;
+  const prevById = new Map(prev.messages.map((m) => [m.id, m]));
+  const merged = next.messages.map((m) => {
+    const old = prevById.get(m.id);
+    if (!old) return m;
+    const choice = projectAskMergeMessage(old.status, m.status, old.text.length > m.text.length);
+    if (choice === 'keep-prev') return old;
+    if (choice === 'take-next-keep-prev-text') return { ...m, text: old.text };
+    return m;
+  });
+  return {
+    ...next,
+    updatedAt: Math.max(prev.updatedAt, next.updatedAt),
+    messages: merged,
+  };
 }

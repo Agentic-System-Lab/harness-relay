@@ -5406,7 +5406,9 @@ export class Store {
         )
         .run(agentMsgId, threadId, groupId, nextSeq + 2, now);
       this.db
-        .prepare(`UPDATE project_ask_threads SET lead_provider = ?, lead_name = ?, updated_at = ? WHERE id = ? AND group_id = ?`)
+        .prepare(
+          `UPDATE project_ask_threads SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?`,
+        )
         .run(opts.leadProvider, opts.leadName, now, threadId, groupId);
       this.db
         .prepare(
@@ -5572,7 +5574,7 @@ export class Store {
         );
       if (Number(res.changes) === 0) return false;
       this.db
-        .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ? AND group_id = ?')
+        .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?')
         .run(now, threadId, groupId);
       this.db
         .prepare(
@@ -5583,21 +5585,22 @@ export class Store {
     });
   }
 
-  /** Marks any streaming agent message in `threadId` as `'aborted'` and returns the updated thread. */
-  stopProjectAskThread(groupId: string, threadId: string, now = Date.now()): ProjectAskThread | undefined {
+  /** Marks any streaming agent message in `threadId` as `'aborted'` (keeping any partial streamed text) and returns the updated thread. */
+  stopProjectAskThread(groupId: string, threadId: string, now = Date.now(), partialText?: string): ProjectAskThread | undefined {
     return transaction(this.db, () => {
       const exists = this.db.prepare('SELECT 1 FROM project_ask_threads WHERE id = ? AND group_id = ?').get(threadId, groupId);
       if (!exists) return undefined;
       const res = this.db
         .prepare(
           `UPDATE project_ask_messages
-           SET status = 'aborted'
+           SET status = 'aborted',
+               text = CASE WHEN ? IS NOT NULL AND length(?) > 0 THEN ? ELSE text END
            WHERE thread_id = ? AND group_id = ? AND role = 'agent' AND status = 'streaming'`,
         )
-        .run(threadId, groupId);
+        .run(nul(partialText), nul(partialText), nul(partialText), threadId, groupId);
       if (Number(res.changes) > 0) {
         this.db
-          .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ? AND group_id = ?')
+          .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?')
           .run(now, threadId, groupId);
         this.db
           .prepare(

@@ -9026,6 +9026,87 @@ def Laws.project_ask_closing_blocks_followup(exists, same_project, streaming, pa
 def Laws.project_ask_valid_followup_can_send():
   {==}
 
+def Laws.project_message_default_sort_is_newest():
+  {==}
+
+def Laws.project_message_newest_higher_ts_first(seq_cmp):
+  {==}
+
+def Laws.project_message_newest_lower_ts_after(seq_cmp):
+  {==}
+
+def Laws.project_message_newest_tie_higher_seq_first():
+  {==}
+
+def Laws.project_message_oldest_lower_ts_first(seq_cmp):
+  {==}
+
+def Laws.project_message_oldest_higher_ts_after(seq_cmp):
+  {==}
+
+def Laws.project_message_oldest_tie_lower_seq_first():
+  {==}
+
+def Laws.project_message_equal_ts_and_seq_is_equal(sort):
+  match sort:
+    case Proj.MsgSortNewest{}:
+      {==}
+    case Proj.MsgSortOldest{}:
+      {==}
+
+def Laws.project_message_newest_and_oldest_are_reverse(ts_cmp, seq_cmp):
+  match ts_cmp:
+    case Proj.CmpLt{}:
+      {==}
+    case Proj.CmpEq{}:
+      {==}
+    case Proj.CmpGt{}:
+      {==}
+
+def Laws.project_ask_delta_applies_to_matching_streaming():
+  {==}
+
+def Laws.project_ask_delta_wrong_id_ignored(status):
+  match status:
+    case Proj.AskStreaming{}:
+      {==}
+    case Proj.AskDone{}:
+      {==}
+    case Proj.AskError{}:
+      {==}
+    case Proj.AskAborted{}:
+      {==}
+
+def Laws.project_ask_delta_never_mutates_done(id_matches):
+  {==}
+
+def Laws.project_ask_delta_never_mutates_error(id_matches):
+  {==}
+
+def Laws.project_ask_delta_never_mutates_aborted(id_matches):
+  {==}
+
+def Laws.project_ask_merge_never_regresses_done(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_never_regresses_error(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_never_regresses_aborted(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_never_shortens_live_stream():
+  {==}
+
+def Laws.project_ask_merge_accepts_done_transition(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_accepts_error_transition(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_accepts_aborted_transition(prev_longer):
+  {==}
+
 def Laws.workspace_ask_chat_route_requires_existing(is_proj, has_sched, valid_set, valid_act):
   {==}
 
@@ -9600,6 +9681,94 @@ def Laws.workspace_ask_button_error_when_idle_with_error():
   {==}
 
 def Laws.workspace_ask_button_idle_when_clean():
+  {==}
+
+def Laws.phone_origin_requires_https(ts, path, port, allow):
+  {==}
+
+def Laws.phone_origin_requires_ts_net(https, path, port, allow):
+  match https:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.phone_origin_rejects_path_or_creds(https, ts, port, allow):
+  match https ts:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.phone_origin_requires_valid_port(https, ts, path, allow):
+  match https ts path:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.phone_origin_requires_allowlist(https, ts, path, port):
+  match https ts path port:
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.phone_origin_allows_valid_entry():
+  {==}
+
+def Laws.tailscale_serve_rejects_funnel(http_tcp, other, target):
+  {==}
+
+def Laws.tailscale_serve_rejects_http_or_tcp_forward(funnel, other, target):
+  match funnel:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.tailscale_serve_rejects_other_handlers(funnel, http_tcp, target):
+  match funnel http_tcp:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.tailscale_serve_requires_target_port(funnel, http_tcp, other):
+  match funnel http_tcp other:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.tailscale_serve_allows_private_root_proxy():
+  {==}
+
+def Laws.phone_address_route_none_without_ts_net_host(has_parent):
+  {==}
+
+def Laws.phone_address_route_uses_desktop_parent_when_present():
+  {==}
+
+def Laws.phone_address_route_uses_local_tailscale_without_parent():
   {==}
 
 # --- Windows Certum SimplySign Automated Code Signing -----------------------

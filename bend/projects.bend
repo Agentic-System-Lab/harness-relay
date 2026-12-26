@@ -1561,3 +1561,77 @@ def project_ask_can_send(
       True{}
     case _ _ _ _ _:
       False{}
+
+# Project Messages time sorting (`defaultProjectMessageSort`, `projectMessageTimeOrder` in `src/shared/projectAsk.ts`):
+# defaults to newest first (`MsgSortNewest`), and supports switching to oldest first (`MsgSortOldest`).
+type MsgSort is Data:
+  MsgSortNewest{}
+  MsgSortOldest{}
+
+def default_message_sort() -> MsgSort:
+  MsgSortNewest{}
+
+type MsgCmp is Data:
+  CmpLt{}
+  CmpEq{}
+  CmpGt{}
+
+def flip_cmp(c: MsgCmp) -> MsgCmp:
+  match c:
+    case CmpLt{}:
+      CmpGt{}
+    case CmpEq{}:
+      CmpEq{}
+    case CmpGt{}:
+      CmpLt{}
+
+def project_message_time_order(sort: MsgSort, ts_cmp: MsgCmp, seq_cmp: MsgCmp) -> MsgCmp:
+  match sort ts_cmp:
+    case MsgSortNewest{} CmpEq{}:
+      flip_cmp(seq_cmp)
+    case MsgSortNewest{} other:
+      flip_cmp(other)
+    case MsgSortOldest{} CmpEq{}:
+      seq_cmp
+    case MsgSortOldest{} other:
+      other
+
+# Ask-the-Project live SSE streaming invariants (`projectAskApplyDelta`, `projectAskMergeMessage` in `src/shared/projectAsk.ts`):
+type AskMsgStatus is Data:
+  AskStreaming{}
+  AskDone{}
+  AskError{}
+  AskAborted{}
+
+type AskMergeChoice is Data:
+  MergeKeepPrev{}
+  MergeTakeNext{}
+  MergeTakeNextKeepPrevText{}
+
+# A live SSE text delta may update a message ONLY when it is still `streaming` and its id matches.
+def project_ask_apply_delta(status: AskMsgStatus, id_matches: Bool) -> Bool:
+  match status id_matches:
+    case AskStreaming{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Monotonic snapshot merge for Ask-the-Project messages:
+# - Never regress a terminal message (`done` / `error` / `aborted`) back to `streaming`.
+# - Never shorten live streamed text when both snapshots are `streaming`.
+def project_ask_merge_message(
+  prev: AskMsgStatus,
+  next: AskMsgStatus,
+  prev_longer: Bool
+) -> AskMergeChoice:
+  match prev next prev_longer:
+    case AskDone{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskError{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskAborted{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskStreaming{} AskStreaming{} True{}:
+      MergeTakeNextKeepPrevText{}
+    case _ _ _:
+      MergeTakeNext{}

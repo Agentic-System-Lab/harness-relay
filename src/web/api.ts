@@ -780,6 +780,22 @@ export const api = {
     }),
   projectAskThread: (id: string, askId: string, signal?: AbortSignal) =>
     request<ProjectAskThread>('GET', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`, undefined, signal),
+  /** Live SSE stream for Ask-the-Project text deltas and thread updates (uses header auth via fetch). */
+  projectAskEvents: async (id: string, askId: string, signal: AbortSignal, resent = false): Promise<Response> => {
+    const key = readKey();
+    const res = await fetch(`/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/events`, {
+      headers: headers(false, key),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (res.status === 401 && (await signedOut(err.code, key, { resent }))) {
+        return api.projectAskEvents(id, askId, signal, true);
+      }
+      throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
+    }
+    return res;
+  },
   stopProjectAsk: (id: string, askId: string) =>
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
   workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),

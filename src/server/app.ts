@@ -510,6 +510,26 @@ export function isLoopbackWebhookRequest(peer: string | undefined, hasIncoming: 
   return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
 }
 
+/**
+ * Validates a candidate Tailscale pairing origin for `POST /api/auth/codes`:
+ * must be an `https://<name>.ts.net[:port]` origin (no path, query, fragment or credentials,
+ * valid port 1–65535 when present) whose hostname (case-insensitive) is in `extraHosts`.
+ * Mirrors `phone_origin_allowed` in `bend/security.bend`.
+ */
+export function allowedPhoneOrigin(url: string | undefined, extraHosts: readonly string[]): string | undefined {
+  if (!url) return undefined;
+  const m = /^https:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ts\.net)(?::([1-9]\d{0,4}))?$/i.exec(url);
+  if (!m) return undefined;
+  const host = m[1]!.toLowerCase();
+  const portStr = m[2];
+  if (portStr !== undefined) {
+    const port = Number(portStr);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  }
+  const allowed = extraHosts.some((h) => h.trim().toLowerCase() === host);
+  return allowed ? `https://${host}${portStr ? `:${portStr}` : ''}` : undefined;
+}
+
 const FORWARDED_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'] as const;
 
 export function createApp({
@@ -606,8 +626,9 @@ export function createApp({
 
   // This server launches coding agents that can edit files, so only the local UI may talk to it:
   // block DNS-rebinding (Host) and cross-site requests (Origin / non-JSON simple POSTs).
+  const allowedExtraHosts = new Set(extraHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
   const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
-  const hostAllowed = (h: string) => LOCAL_HOST.test(h) || extraHosts.includes(h.replace(/:\d+$/, ''));
+  const hostAllowed = (h: string) => LOCAL_HOST.test(h) || allowedExtraHosts.has(h.replace(/:\d+$/, '').toLowerCase());
 
   // Immediately tear down previews and open SSE streams whenever a browser session is revoked.
   auth?.onRevoke((id) => void previews.revokeBrowser(id));
@@ -619,7 +640,7 @@ export function createApp({
     if (origin?.startsWith('https://')) return true;
     const xfProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
     const host = (c.req.header('host') ?? '').replace(/:\d+$/, '').toLowerCase();
-    return xfProto === 'https' && extraHosts.some((h) => h.toLowerCase() === host);
+    return xfProto === 'https' && allowedExtraHosts.has(host);
   }
 
   /**
@@ -769,9 +790,10 @@ export function createApp({
   /** A code for another device (a phone), from a browser that is signed in. */
   app.post('/api/auth/codes', async (c) => {
     if (!auth) throw new HttpError(404, 'Signing in is off');
-    const url = await phoneAddress?.();
-    const origin =
-      url && /^https:\/\/[a-z0-9.-]+\.ts\.net(?::\d{1,5})?$/i.test(url) && hostAllowed(url.slice('https://'.length)) ? url : undefined;
+    const url = await Promise.resolve()
+      .then(() => phoneAddress?.())
+      .catch(() => undefined);
+    const origin = allowedPhoneOrigin(url, extraHosts);
     return c.json({ ...auth.createCode(CODE_TTL_MS.device), ...(origin ? { phoneUrl: origin } : {}) });
   });
 
@@ -3088,6 +3110,104 @@ export function createApp({
     return c.json(orchestrator.projectAskThread(group.id, c.req.param('askId')));
   });
 
+  app.get('/api/groups/:id/task/asks/:askId/events', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const askId = c.req.param('askId');
+    // Validate project & thread ownership before opening the SSE stream (404 on missing/cross-project).
+    orchestrator.projectAskThread(group.id, askId);
+    const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
+    const SSE_MAX_QUEUE_EVENTS = 500;
+    const res = streamSSE(c, async (stream) => {
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const queue: string[] = [];
+      let queuedBytes = 0;
+      const notify = () => {
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const enqueue = (payload: string) => {
+        if (closed || stream.aborted) return;
+        const bytes = Buffer.byteLength(payload);
+        if (queue.length > 0 && (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES)) {
+          closed = true;
+          queue.length = 0;
+          queuedBytes = 0;
+          unsubscribe();
+          stream.abort();
+          notify();
+          return;
+        }
+        queue.push(payload);
+        queuedBytes += bytes;
+        notify();
+      };
+      const unsubscribe = orchestrator.subscribeProjectAsk(
+        group.id,
+        askId,
+        (ev) => {
+          if (closed) return;
+          enqueue(JSON.stringify(ev));
+        },
+        () => {
+          closed = true;
+          unsubscribe();
+          notify();
+        },
+      );
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      try {
+        let initialThread: ReturnType<typeof orchestrator.projectAskThread>;
+        try {
+          initialThread = orchestrator.projectAskThread(group.id, askId);
+        } catch {
+          return;
+        }
+        const initial = JSON.stringify({ type: 'thread', thread: initialThread });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: initial });
+        while (!stream.aborted && !closed) {
+          if (queue.length) {
+            const next = queue.shift()!;
+            queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(next));
+            await stream.writeSSE({ data: next });
+            continue;
+          }
+          let timedOut = false;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              timedOut = true;
+              resolve();
+            }, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          if (timedOut && !stream.aborted && !closed) {
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+      } finally {
+        closed = true;
+        unsubscribe();
+        unsubRevoke();
+        notify();
+      }
+    });
+    res.headers.set('cache-control', 'no-store');
+    return res;
+  });
+
   app.post('/api/groups/:id/task/asks/:askId/stop', (c) => {
     const group = getTaskGroup(c.req.param('id'));
     return c.json(orchestrator.stopProjectAsk(group.id, c.req.param('askId')));
@@ -3199,10 +3319,9 @@ export function createApp({
   app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
 
   app.get('/api/workspace/ask/events', (c) => {
-    c.header('cache-control', 'no-store');
     const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
     const SSE_MAX_QUEUE_EVENTS = 500;
-    return streamSSE(c, async (stream) => {
+    const res = streamSSE(c, async (stream) => {
       let closed = false;
       let wake: (() => void) | undefined;
       const queue: string[] = [];
@@ -3274,6 +3393,8 @@ export function createApp({
         notify();
       }
     });
+    res.headers.set('cache-control', 'no-store');
+    return res;
   });
 
   app.post('/api/workspace/ask', async (c) => {

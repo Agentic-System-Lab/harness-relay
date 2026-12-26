@@ -146,8 +146,10 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     await routeBtn.click();
     await expect(routes.first().getByRole('button', { name: 'Sent to “Auth API”' })).toBeDisabled();
 
-    // Named message now appears in Project messages and wakes Auth API.
+    // Named message now appears at the top of Project messages (newest first) and wakes Auth API.
     await expect(page.locator('.task-message').filter({ hasText: 'Auth API' })).toBeVisible({ timeout: TURN_MS });
+    await expect(page.locator('.task-message').first()).toContainText('Auth API');
+    await expect(page.locator('.task-message').last()).toContainText('What was delivered for auth?');
     await expect
       .poll(
         async () =>
@@ -230,7 +232,10 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       .toBe('proposed');
   });
 
-  test('supports Stop cancellation inside the side panel and recovers from lead errors', async ({ page, relay }) => {
+  test('streams live answers over SSE, supports Stop cancellation preserving partial text, and recovers from lead errors', async ({
+    page,
+    relay,
+  }) => {
     const { groupId } = await createCompletedProject(relay, {
       tasks: [{ title: 'Auth API', purpose: 'Implement OAuth login' }],
     });
@@ -239,7 +244,9 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     const composer = page.locator('.task-composer');
     await expect(composer.getByRole('combobox')).toHaveValue('__lead__');
 
-    // Start a slow ask, open its progress in the right-hand side panel, and cancel via Stop.
+    // Start a slow ask, open its progress in the right-hand side panel, verify live streamed text
+    // appears BEFORE completion while Stop + streaming spinner are still active, and cancel via Stop
+    // preserving the streamed partial text alongside "Stopped".
     await composer.getByRole('textbox').fill('Explain everything e2e:slowask=10');
     await composer.getByRole('button', { name: 'Ask', exact: true }).click();
     const slowRow = page.locator('.task-message').filter({ hasText: 'Explain everything' });
@@ -250,8 +257,13 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     await expect(panel).toBeVisible();
     const stopBtn = panel.getByRole('button', { name: 'Stop', exact: true });
     await expect(stopBtn).toBeVisible();
+    // Live SSE streaming renders partial answer Markdown while the turn is still streaming!
+    await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('Overview for “Launch v2”', { timeout: TURN_MS });
+    await expect(stopBtn).toBeVisible();
+    await expect(panel.locator('.side-follow-up-msg.agent .typing')).toBeVisible();
     await stopBtn.click();
     await expect(panel).toContainText('Stopped');
+    await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('Overview for “Launch v2”');
     await expect(slowRow).toContainText('Stopped');
     await panel.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(panel).toHaveCount(0);
@@ -385,6 +397,8 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     const composer = page.locator('.task-composer');
     const selectBox = await composer.getByRole('combobox').boundingBox();
     expect(selectBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    const sortBox = await page.getByRole('combobox', { name: 'Sort', exact: true }).boundingBox();
+    expect(sortBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
     await composer.getByRole('textbox').fill('Summarize auth work and add an audit task e2e:askadjust');
     const submitBtn = composer.getByRole('button', { name: 'Ask', exact: true });

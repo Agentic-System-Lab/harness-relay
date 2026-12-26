@@ -5947,12 +5947,18 @@ export interface ProjectAskThread {
   messages: ProjectAskMessage[];
 }
 
+/** Time sort direction for Project Messages (`newest` by default). */
+export type ProjectMessageSort = 'newest' | 'oldest';
+
 /** Response from `POST /api/groups/:id/task/ask` when starting a background Ask-the-Project turn. */
 export interface ProjectAskStartResponse {
   thread: ProjectAskThread;
   /** Created `task_messages` row when starting a new Q&A thread from Project Messages; omitted on side-panel follow-ups. */
   message?: TaskMessage;
 }
+
+/** Live Server-Sent Events emitted by `GET /api/groups/:id/task/asks/:askId/events`. */
+export type ProjectAskStreamEvent = { type: 'thread'; thread: ProjectAskThread } | { type: 'delta'; messageId: string; text: string };
 
 /** Bounds for global Ask-the-Lead workspace Q&A & routing (`POST /api/workspace/ask`). */
 export const WORKSPACE_ASK_LIMITS = {
@@ -8600,7 +8606,9 @@ export type DesktopToServer =
   /** Windows: its WSL2 runtime/setup status, each time that changes and once the server listens. */
   | { type: 'wsl'; wsl: DesktopWslStatus }
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
-  | { type: 'picked-folder'; id: number; folders: string[] };
+  | { type: 'picked-folder'; id: number; folders: string[] }
+  /** The private Tailscale HTTPS address sharing the server's port (`phone-address`, by its id), or undefined when none. */
+  | { type: 'phone-address'; id: number; url?: string };
 
 /** What the server tells the desktop app that started it. */
 export type ServerToDesktop =
@@ -8627,7 +8635,12 @@ export type ServerToDesktop =
    * The server in WSL (desktop/src/wsl.ts) asks the app to open Windows' folder dialog (WSL has none of
    * its own), titled `title`, at `start` (a path the server reads): answered by `picked-folder`, its id.
    */
-  | { type: 'pick-folder'; id: number; title: string; start: string };
+  | { type: 'pick-folder'; id: number; title: string; start: string }
+  /**
+   * The server asks the desktop app for the private Tailscale HTTPS address sharing `port` (in WSL2,
+   * Tailscale runs on Windows where the server cannot reach it): answered by `phone-address`, its id.
+   */
+  | { type: 'phone-address'; id: number; port: number };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

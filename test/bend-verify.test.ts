@@ -14,16 +14,24 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  applyProjectAskDelta,
   askAdjustmentStartsReview,
   askRouteWakesTask,
   canRouteAskToTask,
+  compareProjectMessagesByTime,
   composerShowsIdleBroadcastHint,
   composerSubmitWakesTask,
+  defaultProjectMessageSort,
   defaultProjectMessageTarget,
+  mergeProjectAskThread,
+  projectAskApplyDelta,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskMergeMessage,
+  projectMessageTimeOrder,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
+import { messageRows } from '../src/web/projectMessages';
 import {
   canRouteWorkspaceAsk,
   normalizeWorkspaceRouteKind,
@@ -248,7 +256,8 @@ import {
   type ProviderModels,
 } from '../src/shared/types';
 import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents } from '../src/server/planner';
-import { createApp, isLoopbackWebhookRequest } from '../src/server/app';
+import { allowedPhoneOrigin, createApp, isLoopbackWebhookRequest } from '../src/server/app';
+import { phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
 import { ProviderService } from '../src/server/providers';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
@@ -9192,6 +9201,126 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+    // Cross-check Project Messages time sorting (default newest first + oldest first) against `bend/projects.bend`.
+    const sortToTag = { newest: 'MsgSortNewest', oldest: 'MsgSortOldest' } as const;
+    const tagToSort = { MsgSortNewest: 'newest', MsgSortOldest: 'oldest' } as const;
+    expect(defaultProjectMessageSort()).toBe(tagToSort[(projMod.default_message_sort!() as { $: keyof typeof tagToSort }).$]);
+    const cmpToTag = { lt: 'CmpLt', eq: 'CmpEq', gt: 'CmpGt' } as const;
+    const tagToCmp = { CmpLt: 'lt', CmpEq: 'eq', CmpGt: 'gt' } as const;
+    for (const sort of ['newest', 'oldest'] as const) {
+      for (const tsCmp of ['lt', 'eq', 'gt'] as const) {
+        for (const seqCmp of ['lt', 'eq', 'gt'] as const) {
+          const expected =
+            tagToCmp[
+              (
+                projMod.project_message_time_order!({ $: sortToTag[sort] }, { $: cmpToTag[tsCmp] }, { $: cmpToTag[seqCmp] }) as {
+                  $: keyof typeof tagToCmp;
+                }
+              ).$
+            ];
+          expect(projectMessageTimeOrder(sort, tsCmp, seqCmp)).toBe(expected);
+          const aTs = tsCmp === 'gt' ? 20 : tsCmp === 'lt' ? 10 : 15;
+          const bTs = 15;
+          const aSeq = seqCmp === 'gt' ? 2 : seqCmp === 'lt' ? 0 : 1;
+          const bSeq = 1;
+          const sign = compareProjectMessagesByTime({ createdAt: aTs, seq: aSeq }, { createdAt: bTs, seq: bSeq }, sort);
+          expect(sign < 0 ? 'lt' : sign > 0 ? 'gt' : 'eq').toBe(expected);
+        }
+      }
+    }
+    const sampleMsgs = [
+      { id: 'old', seq: 1, createdAt: 1000, text: 'old' },
+      { id: 'tie-a', seq: 2, createdAt: 2000, text: 'tie-a' },
+      { id: 'tie-b', seq: 3, createdAt: 2000, text: 'tie-b' },
+      { id: 'new', seq: 4, createdAt: 3000, text: 'new' },
+    ];
+    const rowLabels = { fromUser: 'You', toAll: 'All', toMe: 'Me', toLead: 'Lead' };
+    expect(messageRows(sampleMsgs, () => undefined, rowLabels).map((r) => r.message.id)).toEqual(['new', 'tie-b', 'tie-a', 'old']);
+    expect(messageRows(sampleMsgs, () => undefined, rowLabels, 'oldest').map((r) => r.message.id)).toEqual([
+      'old',
+      'tie-a',
+      'tie-b',
+      'new',
+    ]);
+
+    // Cross-check Ask-the-Project streaming delta & monotonic merge invariants against `bend/projects.bend`.
+    const statusToTag = {
+      streaming: 'AskStreaming',
+      done: 'AskDone',
+      error: 'AskError',
+      aborted: 'AskAborted',
+    } as const;
+    const mergeTagToChoice = {
+      MergeKeepPrev: 'keep-prev',
+      MergeTakeNext: 'take-next',
+      MergeTakeNextKeepPrevText: 'take-next-keep-prev-text',
+    } as const;
+    const statuses = ['streaming', 'done', 'error', 'aborted'] as const;
+    for (const status of statuses) {
+      for (const idMatches of bools) {
+        const expected = projMod.project_ask_apply_delta!({ $: statusToTag[status] }, idMatches);
+        expect(projectAskApplyDelta(status, idMatches)).toBe(expected);
+        const sample = {
+          id: 't1',
+          groupId: 'p1',
+          messageId: 'm1',
+          leadProvider: 'claude' as const,
+          leadName: 'Claude Code',
+          createdAt: 1,
+          updatedAt: 1,
+          messages: [{ id: 'a1', seq: 2, role: 'agent' as const, text: 'old', status, createdAt: 1 }],
+        };
+        const after = applyProjectAskDelta(sample, idMatches ? 'a1' : 'other', 'new')!;
+        expect(after.messages[0]!.text === 'new').toBe(expected);
+      }
+      for (const nextStatus of statuses) {
+        for (const prevLonger of bools) {
+          const expected =
+            mergeTagToChoice[
+              (
+                projMod.project_ask_merge_message!({ $: statusToTag[status] }, { $: statusToTag[nextStatus] }, prevLonger) as {
+                  $: keyof typeof mergeTagToChoice;
+                }
+              ).$
+            ];
+          expect(projectAskMergeMessage(status, nextStatus, prevLonger)).toBe(expected);
+          const prevText = prevLonger ? 'longer live text' : 'short';
+          const nextText = prevLonger ? 'short' : 'longer next text';
+          const merged = mergeProjectAskThread(
+            {
+              id: 't1',
+              groupId: 'p1',
+              messageId: 'm1',
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              createdAt: 1,
+              updatedAt: 2,
+              messages: [{ id: 'a1', seq: 2, role: 'agent', text: prevText, status, createdAt: 1 }],
+            },
+            {
+              id: 't1',
+              groupId: 'p1',
+              messageId: 'm1',
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              createdAt: 1,
+              updatedAt: 2,
+              messages: [{ id: 'a1', seq: 2, role: 'agent', text: nextText, status: nextStatus, createdAt: 1 }],
+            },
+          );
+          if (expected === 'keep-prev') {
+            expect(merged.messages[0]!.status).toBe(status);
+            expect(merged.messages[0]!.text).toBe(prevText);
+          } else if (expected === 'take-next-keep-prev-text') {
+            expect(merged.messages[0]!.status).toBe(nextStatus);
+            expect(merged.messages[0]!.text).toBe(prevText);
+          } else {
+            expect(merged.messages[0]!.status).toBe(nextStatus);
+            expect(merged.messages[0]!.text).toBe(nextText);
+          }
+        }
+      }
+    }
     // Cross-check real Store SQL isolation for `toLead` project messages against `task_message_visible_to_thread`.
     const db = openDatabase(':memory:');
     try {
@@ -9723,6 +9852,95 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } finally {
       db.close();
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks Tailscale pairing QR origin, Serve admission, and lookup route against security.bend', async () => {
+    const sec = await load('security');
+    const bools = [false, true] as const;
+
+    // 1. phone_origin_allowed vs allowedPhoneOrigin() across all 32 boolean combinations.
+    for (const isHttps of bools) {
+      for (const isTsNet of bools) {
+        for (const hasPathOrCreds of bools) {
+          for (const portValid of bools) {
+            for (const hostInAllowlist of bools) {
+              const bendAllowed = sec.phone_origin_allowed!(isHttps, isTsNet, hasPathOrCreds, portValid, hostInAllowlist);
+              const scheme = isHttps ? 'https' : 'http';
+              const host = isTsNet ? 'DESKTOP-WIN.tail1234.ts.net' : 'desktop-win.example.com';
+              const port = portValid ? ':8443' : ':70000';
+              const suffix = hasPathOrCreds ? '/extra' : '';
+              const url = `${scheme}://${host}${port}${suffix}`;
+              const extraHosts = hostInAllowlist ? [host.toLowerCase()] : ['other.tail1234.ts.net'];
+              const tsAllowed = Boolean(allowedPhoneOrigin(url, extraHosts));
+              expect(tsAllowed, JSON.stringify({ isHttps, isTsNet, hasPathOrCreds, portValid, hostInAllowlist })).toBe(bendAllowed);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. tailscale_serve_entry_allowed vs servedUrl() for both background and Foreground configs (HTTP & TCPForward).
+    for (const foreground of bools) {
+      for (const tcpKind of ['https', 'http', 'tcp-forward'] as const) {
+        const isHttpOrTcp = tcpKind !== 'https';
+        for (const isFunnel of bools) {
+          for (const hasOtherHandlers of bools) {
+            for (const proxiesTarget of bools) {
+              const bendAllowed = sec.tailscale_serve_entry_allowed!(isFunnel, isHttpOrTcp, hasOtherHandlers, proxiesTarget);
+              const hostPort = 'win-box.tail1234.ts.net:443';
+              const tcpListener =
+                tcpKind === 'http' ? { HTTP: true } : tcpKind === 'tcp-forward' ? { TCPForward: '127.0.0.1:22' } : { HTTPS: true };
+              const layer = {
+                TCP: { '443': tcpListener },
+                Web: {
+                  [hostPort]: {
+                    Handlers: {
+                      '/': { Proxy: proxiesTarget ? 'http://127.0.0.1:8787' : 'http://127.0.0.1:9999' },
+                      ...(hasOtherHandlers ? { '/other': { Proxy: 'http://127.0.0.1:3000' } } : {}),
+                    },
+                  },
+                },
+                ...(isFunnel ? { AllowFunnel: { [hostPort]: true } } : {}),
+              };
+              const json = JSON.stringify(foreground ? { Foreground: { s1: layer } } : layer);
+              const tsAllowed = Boolean(servedUrl(json, 8787));
+              expect(tsAllowed, JSON.stringify({ foreground, tcpKind, isFunnel, hasOtherHandlers, proxiesTarget })).toBe(bendAllowed);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. phone_address_route vs phoneAddressRoute() and resolvePhoneAddress().
+    const routeTag = (v: unknown) => {
+      const tag = (v as { $?: string })?.$;
+      return tag === 'PhoneRouteNone' ? 'none' : tag === 'PhoneRouteDesktopParent' ? 'desktop-parent' : 'local-tailscale';
+    };
+    for (const hasTsNet of bools) {
+      for (const hasParent of bools) {
+        const bendRoute = routeTag(sec.phone_address_route!(hasTsNet, hasParent));
+        const extraHosts = hasTsNet ? ['WIN-PC.tail1234.ts.net'] : ['example.com'];
+        expect(phoneAddressRoute(extraHosts, hasParent)).toBe(bendRoute);
+        let called: 'none' | 'desktop-parent' | 'local-tailscale' = 'none';
+        await resolvePhoneAddress({
+          extraHosts,
+          port: 8787,
+          ...(hasParent
+            ? {
+                askParent: async () => {
+                  called = 'desktop-parent';
+                  return 'https://win-pc.tail1234.ts.net';
+                },
+              }
+            : {}),
+          localServedUrl: async () => {
+            called = 'local-tailscale';
+            return 'https://win-pc.tail1234.ts.net';
+          },
+        });
+        expect(called).toBe(bendRoute);
+      }
     }
   });
 

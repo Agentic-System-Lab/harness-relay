@@ -627,6 +627,8 @@ function run(): void {
   // Three minutes to start: after an update, macOS may ask for the keychain before the server listens.
   const supervisor = new Supervisor({ fork: (childEnv) => forkNow(childEnv), portFree, startTimeoutMs: 180_000 });
   let previous: ServerState = supervisor.state;
+  /** Incremented whenever a server instance starts or stops so stale async IPC replies are dropped. */
+  let serverGen = 0;
   const log = new ServerLog(logFile);
   supervisor.on('output', (chunk) => log.write(chunk));
   // Asked from the chat (Settings' Version card, Sandboxes WSL2 setup, the dialog offering a new
@@ -649,12 +651,16 @@ function run(): void {
       case 'pick-folder':
         void pickFolderForServer(request);
         return;
+      case 'phone-address':
+        void answerPhoneAddress(request);
+        return;
       default:
         // A request added to the supervisor's REQUESTS needs its own case here.
         request satisfies never;
     }
   });
   supervisor.on('state', (state) => {
+    if (state.kind === 'running' || previous.kind === 'running') serverGen++;
     updateTray();
     // A server that just started (or started again) learns what the chat shows of updates.
     if (state.kind === 'running') tellServer();
@@ -717,6 +723,44 @@ function run(): void {
     const tailscale = new Tailscale(bin, env);
     const status = await tailscale.status();
     return { tailscale, dnsName: status.dnsName, running: status.running };
+  }
+
+  /**
+   * Answers the server's live Tailscale Serve lookup (`phone-address`): in WSL2, Tailscale runs on
+   * Windows where the server cannot reach it, and on every platform this uses the desktop app's own
+   * environment and keeps the tray's copied address in step.
+   */
+  async function answerPhoneAddress(request: Extract<ServerRequest, { type: 'phone-address' }>): Promise<void> {
+    const gen = serverGen;
+    let url: string | undefined;
+    try {
+      const state = supervisor.state;
+      if (state.kind !== 'running' || request.port !== state.port) {
+        if (state.kind === 'running') supervisor.tell({ type: 'phone-address', id: request.id });
+        return;
+      }
+      const port = state.port;
+      let bin = findTailscale(env);
+      if (!bin) {
+        await loadEnv(true);
+        if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+        bin = findTailscale(env);
+      }
+      if (bin) {
+        const ts = new Tailscale(bin, env);
+        const [status, served] = await Promise.all([ts.status(), ts.servedUrl(port)]);
+        url = status.running ? served : undefined;
+      }
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      if (url !== phoneUrl) {
+        phoneUrl = url;
+        updateTray();
+      }
+    } catch {
+      url = undefined;
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+    }
+    supervisor.tell({ type: 'phone-address', id: request.id, ...(url ? { url } : {}) });
   }
 
   /** Starts the server (once at a time), then opens the chat's window if asked; explains a failure. */

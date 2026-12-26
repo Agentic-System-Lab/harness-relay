@@ -418,6 +418,53 @@ def telemetry_config_disabled(telemetry_enabled: Bool, always_isolated: Bool) ->
     case False{}:
       Bool.not(telemetry_enabled)
 
+# Tailscale pairing origin validation (`allowedPhoneOrigin()` in `src/server/app.ts`):
+# `POST /api/auth/codes` emits `phoneUrl` ONLY when the URL is an `https://<name>.ts.net[:port]`
+# origin (no path, query, fragment or credentials, valid port 1..65535 when present) whose hostname
+# is in `RELAY_ALLOWED_HOSTS` (matched case-insensitively).
+def phone_origin_allowed(
+  is_https: Bool,
+  is_ts_net: Bool,
+  has_path_or_creds: Bool,
+  port_valid: Bool,
+  host_in_allowlist: Bool
+) -> Bool:
+  Bool.and(is_https,
+    Bool.and(is_ts_net,
+      Bool.and(Bool.not(has_path_or_creds),
+        Bool.and(port_valid, host_in_allowlist))))
+
+# Tailscale Serve entry admission (`servedUrl()` in `src/server/tailscale.ts`):
+# Covers both background (`--bg`) and `Foreground` Serve layers. Rejects public Funnel, HTTP/TCP
+# forwarding listeners, multi-handler configs (paths other than `/`), and proxies to another port.
+def tailscale_serve_entry_allowed(
+  is_funnel: Bool,
+  is_http_or_tcp_forward: Bool,
+  has_other_handlers: Bool,
+  proxies_target_port: Bool
+) -> Bool:
+  Bool.and(Bool.not(is_funnel),
+    Bool.and(Bool.not(is_http_or_tcp_forward),
+      Bool.and(Bool.not(has_other_handlers), proxies_target_port)))
+
+# Tailscale Serve phone-address lookup route (`phoneAddressRoute()` / `resolvePhoneAddress()` in `src/server/tailscale.ts`):
+# Without a `.ts.net` host in `RELAY_ALLOWED_HOSTS`, never queries Tailscale or the desktop parent.
+# With a desktop parent (including Windows WSL2 over stdio, where Tailscale runs on Windows), asks
+# the desktop parent; otherwise (`npm start`), runs local `tailscale`.
+type PhoneAddressRoute is Data:
+  PhoneRouteNone{}
+  PhoneRouteDesktopParent{}
+  PhoneRouteLocalTailscale{}
+
+def phone_address_route(has_ts_net_allowed: Bool, has_desktop_parent: Bool) -> PhoneAddressRoute:
+  match has_ts_net_allowed has_desktop_parent:
+    case False{} _:
+      PhoneRouteNone{}
+    case True{} True{}:
+      PhoneRouteDesktopParent{}
+    case True{} False{}:
+      PhoneRouteLocalTailscale{}
+
 # Windows Certum SimplySign automated code signing gate (`scripts/sign-win.ts`, `.github/workflows/release.yml`).
 # Fail-closed configuration validation:
 # - Without `CERTUM_CERT_ALIAS` and no other Certum settings: cleanly disabled (`WinSignDisabled`).

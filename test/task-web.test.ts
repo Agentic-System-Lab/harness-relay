@@ -517,15 +517,36 @@ describe('searching project messages', () => {
     toLead: '首席成員',
   });
 
-  it('matches literal substrings in bodies, current and former chats, member names and localized participants', () => {
+  it('orders project messages newest first by default, supports oldest first, never mutates input, and breaks equal-timestamp ties by seq', () => {
+    expect(messages.map((m) => m.id)).toEqual(['1', '2', '3', '4']);
+    expect(rows.map((r) => r.message.id)).toEqual(['4', '3', '2', '1']);
+    const oldestRows = messageRows(
+      messages,
+      (id) => (id === 'design-a' ? '設計' : undefined),
+      { fromUser: '你', toAll: '所有對話', toMe: '我', toLead: '首席成員' },
+      'oldest',
+    );
+    expect(oldestRows.map((r) => r.message.id)).toEqual(['1', '2', '3', '4']);
+    const tied: TaskMessage[] = [
+      { id: 'a', seq: 10, createdAt: 5000, text: 'older seq' },
+      { id: 'b', seq: 12, createdAt: 5000, text: 'newer seq' },
+      { id: 'c', seq: 9, createdAt: 6000, text: 'newer time' },
+      { id: 'd', seq: 11, createdAt: 5000, text: 'middle seq' },
+    ];
+    const labels = { fromUser: '你', toAll: '所有對話', toMe: '我', toLead: '首席成員' };
+    expect(messageRows(tied, () => undefined, labels, 'newest').map((r) => r.message.id)).toEqual(['c', 'b', 'd', 'a']);
+    expect(messageRows(tied, () => undefined, labels, 'oldest').map((r) => r.message.id)).toEqual(['a', 'd', 'b', 'c']);
+  });
+
+  it('matches literal substrings in bodies, current and former chats, member names and localized participants (newest first)', () => {
     const matching = (query: string) => searchMessages(rows, [query], '', '').map((r) => r.message.id);
     expect(matching('付時')).toEqual(['1']);
     expect(matching('c++  [V2]')).toEqual(['1']);
-    expect(matching('設計')).toEqual(['2', '3']);
+    expect(matching('設計')).toEqual(['3', '2']);
     expect(matching('文件')).toEqual(['2']);
-    expect(matching('@cLaUdE')).toEqual(['2', '3']);
-    expect(matching('你')).toEqual(['1', '4']);
-    expect(matching('所有對話')).toEqual(['1', '3']);
+    expect(matching('@cLaUdE')).toEqual(['3', '2']);
+    expect(matching('你')).toEqual(['4', '1']);
+    expect(matching('所有對話')).toEqual(['3', '1']);
     expect(matching('首席成員')).toEqual(['4']);
     expect(snippetAround('a'.repeat(200) + messages[0]!.text, ['c++  [v2]'], 20, true)).toContain('C++  [v2]');
     expect(snippetAround('a'.repeat(4000), ['a'], 120, true).length).toBe(121);
@@ -535,23 +556,36 @@ describe('searching project messages', () => {
 
   it('intersects filters by identity including the user, lead member, and broadcast, even with duplicate chat titles', () => {
     expect(messageParties(rows, 'from')).toEqual([
-      { id: 'design-a', title: '設計 · design-a' },
       { id: 'design-b', title: '設計 · design-b' },
+      { id: 'design-a', title: '設計 · design-a' },
     ]);
+    // Keeps the newest historical title for a deleted thread that sent messages under two titles.
+    const renamedRows = messageRows(
+      [
+        { id: 'r1', seq: 1, createdAt: 1000, text: 'old', from: { threadId: 'gone', title: 'Old Title', name: 'Claude' } },
+        { id: 'r2', seq: 2, createdAt: 2000, text: 'new', from: { threadId: 'gone', title: 'New Title', name: 'Claude' } },
+      ],
+      () => undefined,
+      { fromUser: '你', toAll: '所有對話', toMe: '我', toLead: '首席成員' },
+    );
+    expect(messageParties(renamedRows, 'from')).toEqual([{ id: 'gone', title: 'New Title' }]);
+
     expect(messageParties(rows, 'to')).toEqual([{ id: 'docs', title: '文件' }]);
-    expect(searchMessages(rows, ['review'], 'design-a', 'docs')).toEqual([rows[1]]);
+    const byId = (id: string) => rows.find((r) => r.message.id === id)!;
+    expect(searchMessages(rows, ['review'], 'design-a', 'docs')).toEqual([byId('2')]);
     expect(searchMessages(rows, ['review'], 'design-b', 'docs')).toEqual([]);
-    expect(searchMessages(rows, [], NO_THREAD, NO_THREAD)).toEqual([rows[0]]);
-    expect(searchMessages(rows, [], '', NO_THREAD)).toEqual([rows[0], rows[2]]);
-    expect(searchMessages(rows, [], NO_THREAD, LEAD_RECIPIENT)).toEqual([rows[3]]);
+    expect(searchMessages(rows, [], NO_THREAD, NO_THREAD)).toEqual([byId('1')]);
+    expect(searchMessages(rows, [], '', NO_THREAD)).toEqual([byId('3'), byId('1')]);
+    expect(searchMessages(rows, [], NO_THREAD, LEAD_RECIPIENT)).toEqual([byId('4')]);
     expect(searchMessages(rows, [], '', USER_RECIPIENT)).toEqual([]);
   });
 
-  it('divides the feed at local midnight while keeping arrival order', () => {
+  it('divides the feed at local midnight while keeping newest-first order', () => {
     const date = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'Asia/Taipei' });
+    const byId = (id: string) => rows.find((r) => r.message.id === id)!;
     expect(messageDays(rows, date)).toEqual([
-      { day: 'November 30, 2026', rows: [rows[0]] },
-      { day: 'December 1, 2026', rows: [rows[1], rows[2], rows[3]] },
+      { day: 'December 1, 2026', rows: [byId('4'), byId('3'), byId('2')] },
+      { day: 'November 30, 2026', rows: [byId('1')] },
     ]);
   });
 });

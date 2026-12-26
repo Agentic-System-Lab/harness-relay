@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { validTimeZone } from '../shared/schedule';
 import {
+  PROJECT_ASK_LIMITS,
   PROVIDERS,
   providerLabel,
   isSubModelCli,
@@ -389,11 +390,12 @@ export class LeadDrafts {
     history: readonly ProjectAskHistoryEntry[] = [],
     signal?: AbortSignal,
     knownSecretValues: readonly string[] = [],
-    opts: { askId?: string; excludeMessageId?: string } = {},
+    opts: { askId?: string; excludeMessageId?: string; onPartialAnswer?: (text: string) => void } = {},
   ): Promise<ProjectAskReply> {
     const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
     const brief = board.brief ?? this.store.projectBriefText(board.groupId);
     const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
+    let lastStreamed = '';
     const answer = await this.run({
       key: opts.askId ? `project-ask.${board.groupId}.${opts.askId}` : `project-ask.${board.groupId}`,
       projectGroup: board.groupId,
@@ -408,6 +410,17 @@ export class LeadDrafts {
       systemPrompt: PROJECT_ASK_BRIEFING,
       outputSchema: PROJECT_ASK_SCHEMA,
       signal,
+      ...(opts.onPartialAnswer
+        ? {
+            onText: (rawSoFar) => {
+              const partial = extractStreamingJsonAnswer(rawSoFar, knownSecretValues, PROJECT_ASK_LIMITS.answerChars);
+              if (partial && partial !== lastStreamed) {
+                lastStreamed = partial;
+                opts.onPartialAnswer!(partial);
+              }
+            },
+          }
+        : {}),
     });
     return this.decide(() => ({ ...decideProjectAsk(answer.raw, snapshot.threads, question, knownSecretValues), meta: answer.meta }));
   }

@@ -6732,6 +6732,86 @@ law project_ask_closing_blocks_followup:
 law project_ask_valid_followup_can_send:
   {Proj.project_ask_can_send(True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
 
+law project_message_default_sort_is_newest:
+  {Proj.default_message_sort() == Proj.MsgSortNewest{} : Proj.MsgSort}
+
+law project_message_newest_higher_ts_first:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpGt{}, seq_cmp) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_newest_lower_ts_after:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpLt{}, seq_cmp) == Proj.CmpGt{} : Proj.MsgCmp}
+
+law project_message_newest_tie_higher_seq_first:
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpEq{}, Proj.CmpGt{}) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_oldest_lower_ts_first:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpLt{}, seq_cmp) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_oldest_higher_ts_after:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpGt{}, seq_cmp) == Proj.CmpGt{} : Proj.MsgCmp}
+
+law project_message_oldest_tie_lower_seq_first:
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpEq{}, Proj.CmpLt{}) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_equal_ts_and_seq_is_equal:
+  for sort: Proj.MsgSort
+  {Proj.project_message_time_order(sort, Proj.CmpEq{}, Proj.CmpEq{}) == Proj.CmpEq{} : Proj.MsgCmp}
+
+law project_message_newest_and_oldest_are_reverse:
+  for ts_cmp: Proj.MsgCmp
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, ts_cmp, seq_cmp) == Proj.flip_cmp(Proj.project_message_time_order(Proj.MsgSortOldest{}, ts_cmp, seq_cmp)) : Proj.MsgCmp}
+
+law project_ask_delta_applies_to_matching_streaming:
+  {Proj.project_ask_apply_delta(Proj.AskStreaming{}, True{}) == True{} : Bool}
+
+law project_ask_delta_wrong_id_ignored:
+  for status: Proj.AskMsgStatus
+  {Proj.project_ask_apply_delta(status, False{}) == False{} : Bool}
+
+law project_ask_delta_never_mutates_done:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskDone{}, id_matches) == False{} : Bool}
+
+law project_ask_delta_never_mutates_error:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskError{}, id_matches) == False{} : Bool}
+
+law project_ask_delta_never_mutates_aborted:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskAborted{}, id_matches) == False{} : Bool}
+
+law project_ask_merge_never_regresses_done:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskDone{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_regresses_error:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskError{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_regresses_aborted:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskAborted{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_shortens_live_stream:
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskStreaming{}, True{}) == Proj.MergeTakeNextKeepPrevText{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_done_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskDone{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_error_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskError{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_aborted_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskAborted{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
 # --- Global Ask the Lead Member (read-only workspace Q&A & verified routing) ---
 
 law workspace_ask_chat_route_requires_existing:
@@ -7192,6 +7272,83 @@ law workspace_ask_button_error_when_idle_with_error:
 
 law workspace_ask_button_idle_when_clean:
   {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadNone{}) == Feat.WAskBtnIdle{} : Feat.WorkspaceAskButtonState}
+
+# --- Tailscale pairing QR origin & route ------------------------------------
+
+law phone_origin_requires_https:
+  for ts: Bool
+  for path: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(False{}, ts, path, port, allow) == False{} : Bool}
+
+law phone_origin_requires_ts_net:
+  for https: Bool
+  for path: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, False{}, path, port, allow) == False{} : Bool}
+
+law phone_origin_rejects_path_or_creds:
+  for https: Bool
+  for ts: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, ts, True{}, port, allow) == False{} : Bool}
+
+law phone_origin_requires_valid_port:
+  for https: Bool
+  for ts: Bool
+  for path: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, ts, path, False{}, allow) == False{} : Bool}
+
+law phone_origin_requires_allowlist:
+  for https: Bool
+  for ts: Bool
+  for path: Bool
+  for port: Bool
+  {Sec.phone_origin_allowed(https, ts, path, port, False{}) == False{} : Bool}
+
+law phone_origin_allows_valid_entry:
+  {Sec.phone_origin_allowed(True{}, True{}, False{}, True{}, True{}) == True{} : Bool}
+
+law tailscale_serve_rejects_funnel:
+  for http_tcp: Bool
+  for other: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(True{}, http_tcp, other, target) == False{} : Bool}
+
+law tailscale_serve_rejects_http_or_tcp_forward:
+  for funnel: Bool
+  for other: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, True{}, other, target) == False{} : Bool}
+
+law tailscale_serve_rejects_other_handlers:
+  for funnel: Bool
+  for http_tcp: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, http_tcp, True{}, target) == False{} : Bool}
+
+law tailscale_serve_requires_target_port:
+  for funnel: Bool
+  for http_tcp: Bool
+  for other: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, http_tcp, other, False{}) == False{} : Bool}
+
+law tailscale_serve_allows_private_root_proxy:
+  {Sec.tailscale_serve_entry_allowed(False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law phone_address_route_none_without_ts_net_host:
+  for has_parent: Bool
+  {Sec.phone_address_route(False{}, has_parent) == Sec.PhoneRouteNone{} : Sec.PhoneAddressRoute}
+
+law phone_address_route_uses_desktop_parent_when_present:
+  {Sec.phone_address_route(True{}, True{}) == Sec.PhoneRouteDesktopParent{} : Sec.PhoneAddressRoute}
+
+law phone_address_route_uses_local_tailscale_without_parent:
+  {Sec.phone_address_route(True{}, False{}) == Sec.PhoneRouteLocalTailscale{} : Sec.PhoneAddressRoute}
 
 # --- Windows Certum SimplySign Automated Code Signing -----------------------
 
