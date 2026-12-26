@@ -256,7 +256,8 @@ function appPath(name: 'appData' | 'desktop' | 'documents'): string | undefined 
  */
 function repairWindowsShortcuts(): void {
   if (process.platform !== 'win32' || !app.isPackaged) return;
-  const expectedIcon = resolveWindowsShortcutIcon({ resourcesPath: process.resourcesPath, version: __RELAY_VERSION__ });
+  // Use app.getVersion() (semver from package.json) so it matches NSIS's ${VERSION} in icon-${VERSION}-<tick>.ico.
+  const expectedIcon = resolveWindowsShortcutIcon({ resourcesPath: process.resourcesPath, version: app.getVersion() });
   if (!expectedIcon) return;
   const candidates = windowsShortcutCandidates({
     desktopDir: appPath('desktop'),

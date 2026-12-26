@@ -624,30 +624,53 @@ describe("the desktop app's icons", () => {
     expect(shortcutIconSource({ hasResourcesIco: false, versionedCopyOk: true })).toBe('app-exe');
     expect(shortcutIconSource({ hasResourcesIco: false, versionedCopyOk: false })).toBe('app-exe');
 
-    // Prefers an existing per-install versioned icon written by NSIS customInstall.
+    // Prefers an existing per-install versioned icon written by NSIS customInstall (semver matching app.getVersion()),
+    // preferring tick-busted NSIS copies over static version copies, using numeric tick ordering, and enforcing version boundaries.
     expect(
       resolveWindowsShortcutIcon({
         resourcesPath: resDir,
-        version: '2026-12-26.3',
-        readdir: () => ['app.asar', 'icon.ico', 'icon-2026.1226.3-98765.ico'],
+        version: '2026.1226.3',
+        readdir: () => ['app.asar', 'icon.ico', 'icon-2026.1226.3.ico', 'icon-2026.1226.3-90000.ico', 'icon-2026.1226.3-100000.ico'],
         exists: () => true,
         copyFile: () => {
           throw new Error('should not copy when NSIS versioned icon already exists');
         },
       }),
-    ).toBe(`${resDir}\\icon-2026.1226.3-98765.ico`);
+    ).toBe(`${resDir}\\icon-2026.1226.3-100000.ico`);
+
+    // Version prefix boundary: 2026.1226.1 must not confuse 2026.1226.10-999.ico with its own version.
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026.1226.1',
+        readdir: () => ['icon.ico', 'icon-2026.1226.1-50.ico', 'icon-2026.1226.10-999.ico'],
+        exists: () => true,
+      }),
+    ).toBe(`${resDir}\\icon-2026.1226.1-50.ico`);
+
+    // Dev versions with spaces/parentheses sanitize cleanly without trailing hyphens.
+    const devCopied: string[] = [];
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026-12-26-dev (a9c718be)',
+        readdir: () => ['icon.ico'],
+        exists: (p) => p === `${resDir}\\icon.ico` || devCopied.includes(p),
+        copyFile: (_src, dst) => devCopied.push(dst),
+      }),
+    ).toBe(`${resDir}\\icon-2026-12-26-dev-a9c718be.ico`);
 
     // Creates a versioned icon from icon.ico when none exists yet; falls back to static icon.ico on EACCES.
     const copied: string[] = [];
     expect(
       resolveWindowsShortcutIcon({
         resourcesPath: resDir,
-        version: '2026-12-26.3',
+        version: '2026.1226.3',
         readdir: () => ['icon.ico'],
         exists: (p) => p === `${resDir}\\icon.ico` || copied.includes(p),
         copyFile: (_src, dst) => copied.push(dst),
       }),
-    ).toBe(`${resDir}\\icon-2026-12-26.3.ico`);
+    ).toBe(`${resDir}\\icon-2026.1226.3.ico`);
     expect(
       resolveWindowsShortcutIcon({
         resourcesPath: resDir,

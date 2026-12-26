@@ -292,8 +292,14 @@ export function resolveWindowsShortcutIcon(o: {
   const exists = o.exists ?? existsSync;
   const listDir = o.readdir ?? readdirSync;
   const copyFile = o.copyFile ?? copyFileSync;
-  const safeVersion = o.version.trim().replace(/[^A-Za-z0-9._-]+/g, '-') || 'current';
-  const versionPrefix = `icon-${safeVersion}`.toLowerCase();
+  const safeVersion =
+    o.version
+      .trim()
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'current';
+  const versionLower = safeVersion.toLowerCase();
+  const exactName = `icon-${versionLower}.ico`;
+  const tickPrefix = `icon-${versionLower}-`;
 
   let entries: string[] = [];
   try {
@@ -301,9 +307,11 @@ export function resolveWindowsShortcutIcon(o: {
   } catch {
     entries = [];
   }
-  const versioned = entries.filter((name) => VERSIONED_ICO_RE.test(name)).sort();
-  const preferred = versioned.filter((name) => name.toLowerCase().startsWith(versionPrefix));
-  const picked = preferred.at(-1) ?? versioned.at(-1);
+  const byNumericName = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
+  const versioned = entries.filter((name) => VERSIONED_ICO_RE.test(name)).sort(byNumericName);
+  const preferredTick = versioned.filter((name) => name.toLowerCase().startsWith(tickPrefix));
+  const preferredExact = versioned.filter((name) => name.toLowerCase() === exactName);
+  const picked = preferredTick.at(-1) ?? preferredExact.at(-1) ?? versioned.at(-1);
   if (picked) {
     const full = winPath.join(o.resourcesPath, picked);
     if (exists(full)) return full;
