@@ -1013,8 +1013,14 @@ html:not(.js) .theme-toggle {
     transition: transform 0.35s var(--ease);
   }
 
-  .hero-ask-stage:is(:hover, :focus-within) .hero-peek-group {
+  .hero-ask-stage:focus-within .hero-peek-group {
     transform: translate3d(0, -6px, 0);
+  }
+
+  @media (hover: hover) {
+    .hero-ask-stage:hover .hero-peek-group {
+      transform: translate3d(0, -6px, 0);
+    }
   }
 
   .hero-peek-claude .hero-peek-img,
@@ -1027,7 +1033,7 @@ html:not(.js) .theme-toggle {
     animation: hero-peek-play-r var(--peek-dur, 11s) ease-in-out var(--peek-delay, 0s) 1 backwards;
   }
 
-  .hero-ask-stage:has(.ask.is-sending) .hero-peek-img {
+  .hero-ask-stage:has(.ask.is-sending) .hero-peek {
     animation: hero-peek-hop 0.45s var(--ease) 1;
   }
 
@@ -1117,10 +1123,10 @@ html:not(.js) .theme-toggle {
 @keyframes hero-peek-hop {
   0%,
   100% {
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
   45% {
-    transform: translate3d(0, -9px, 0) scale(1.04);
+    transform: translate3d(0, -9px, 0);
   }
 }
 

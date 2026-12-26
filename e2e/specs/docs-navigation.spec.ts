@@ -731,14 +731,61 @@ test('landing hero peeks four distinct outfitted agents (top-left & top-right) c
       }
     }
 
-    // Example pill interaction and submission still work seamlessly with the peeking stage wrapper.
+    // Example pill interaction and submission still work seamlessly with the peeking stage wrapper,
+    // and submitting must not snap peeking characters back to opacity: 0 or restart their entrance animation.
     await page.setViewportSize({ width: 1280, height: 844 });
+    // Wait until the initial ~0.8s entrance has settled so all four images are fully visible before submitting.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.hero-peek-img')].every(
+            (el) => parseFloat(getComputedStyle(el).opacity) >= 0.99,
+          ),
+        ),
+      )
+      .toBe(true);
     const firstExample = page.locator('.hero .ask-example').first();
     await firstExample.click();
     await expect(page.locator('[data-ask-send]')).toBeEnabled();
     await page.locator('[data-ask-send]').click();
     await expect(page.locator('[data-ask-preview]')).toHaveClass(/is-open/);
+    const afterSubmit = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLImageElement>('.hero-peek-img')].map((el) => {
+        const s = getComputedStyle(el);
+        const anim = el.getAnimations()[0];
+        return {
+          opacity: parseFloat(s.opacity),
+          currentTime: typeof anim?.currentTime === 'number' ? anim.currentTime : null,
+        };
+      }),
+    );
+    for (const entry of afterSubmit) {
+      expect(entry.opacity, `${path || '/'} stays visible after submit`).toBeGreaterThanOrEqual(0.99);
+      if (entry.currentTime !== null) {
+        expect(entry.currentTime, `${path || '/'} entrance does not restart from 0 after submit`).toBeGreaterThan(800);
+      }
+    }
   }
+});
+
+test.describe('landing hero peeking characters on touch devices', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('does not leave peeking groups stuck lifted after tapping Send question', async ({ page }) => {
+    await page.goto(SITE_URL + 'zh-TW/', { waitUntil: 'load' });
+    await page.locator('.hero .ask-example').first().tap();
+    await page.locator('[data-ask-send]').tap();
+    await expect(page.locator('[data-ask-preview]')).toHaveClass(/is-open/);
+    // Focus moved to .hero-preview; on hover:none devices :hover must not keep .hero-peek-group translated upward.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const t = getComputedStyle(document.querySelector('.hero-peek-left')!).transform;
+          return t === 'none' || t === 'matrix(1, 0, 0, 1, 0, 0)';
+        }),
+      )
+      .toBe(true);
+  });
 });
 
 test('landing hero peeking characters disable all motion under prefers-reduced-motion: reduce', async ({ page }) => {

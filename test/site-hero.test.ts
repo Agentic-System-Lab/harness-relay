@@ -112,11 +112,18 @@ describe("the landing page's hero", () => {
     // Animations are gated inside prefers-reduced-motion: no-preference and stop after finite cycles (WCAG 2.2.2).
     const motionStart = css.indexOf('@media (prefers-reduced-motion: no-preference) {', css.indexOf('.hero-preview-note'));
     expect(motionStart).toBeGreaterThan(-1);
-    const motionBlock = css.slice(motionStart, css.indexOf('\n}\n', motionStart));
+    const motionBlock = css.slice(motionStart, css.indexOf('\n@keyframes hero-peek-play-l', motionStart));
     expect(motionBlock).toContain('hero-peek-play-l');
     expect(motionBlock).toContain('hero-peek-play-r');
     expect(motionBlock).toContain('hero-peek-hop');
     expect(motionBlock).not.toContain('infinite');
+    // Submit hop animates .hero-peek rather than replacing animation-name on .hero-peek-img (which would restart the entrance).
+    expect(motionBlock).toContain('.hero-ask-stage:has(.ask.is-sending) .hero-peek {');
+    expect(motionBlock).not.toContain('.hero-ask-stage:has(.ask.is-sending) .hero-peek-img');
+    // Hover lift is gated behind @media (hover: hover) so touch devices do not stick in a lifted state after tapping.
+    expect(motionBlock).toContain('@media (hover: hover)');
+    expect(motionBlock).toContain('.hero-ask-stage:hover .hero-peek-group');
+    expect(motionBlock).toContain('.hero-ask-stage:focus-within .hero-peek-group');
 
     // Keyframes animate only GPU-composited properties (transform and opacity) without CSS variables
     // (var() inside @keyframes or multiple simultaneous transform animations forces Blink off the compositor).
