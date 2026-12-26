@@ -18,6 +18,7 @@ import {
 import { Highlight } from './Highlight';
 import { ArrowUpRightIcon } from './icons';
 import { LogoSpinner } from './Logo';
+import { ProjectAskAttachments } from './ProjectAskPanel';
 
 interface Props {
   id: string;
@@ -215,7 +216,15 @@ export function ProjectMessages({ id, recent, pending, updatedAt, titleOf, openA
                     <span className="visually-hidden">{search.jump} </span>
                     <MessageHeading row={row} terms={terms} stamp={formats.stamp} />
                     <span className="task-message-snippet">
-                      <Highlight text={snippetAround(row.message.text, terms, 120, true)} terms={terms} />
+                      <Highlight
+                        text={snippetAround(
+                          row.message.text || row.message.ask?.attachments?.map((a) => a.name).join(', ') || '',
+                          terms,
+                          120,
+                          true,
+                        )}
+                        terms={terms}
+                      />
                     </span>
                   </button>
                 </li>
@@ -296,7 +305,14 @@ export function ProjectMessages({ id, recent, pending, updatedAt, titleOf, openA
                               )}
                             </dl>
                           )}
-                          <p className="task-message-text">{chosen ? <Highlight text={message.text} terms={terms} /> : message.text}</p>
+                          {message.toLead && message.askId && message.ask?.attachments?.length ? (
+                            <div className="task-message-attachments">
+                              <ProjectAskAttachments groupId={id} askId={message.askId} files={message.ask.attachments} />
+                            </div>
+                          ) : null}
+                          {message.text && (
+                            <p className="task-message-text">{chosen ? <Highlight text={message.text} terms={terms} /> : message.text}</p>
+                          )}
                           {message.toLead && message.askId && onOpenAsk && (
                             <div className="task-message-ask-row">
                               {message.ask?.status === 'streaming' && (

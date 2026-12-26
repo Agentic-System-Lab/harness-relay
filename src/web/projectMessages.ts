@@ -65,7 +65,8 @@ export function searchMessages(rows: MessageRow[], terms: string[], sender: stri
     ) {
       return false;
     }
-    return !pattern || [message.text, from, agent, to].some((text) => text.search(pattern) >= 0);
+    const attachmentNames = message.ask?.attachments?.map((a) => a.name) ?? [];
+    return !pattern || [message.text, from, agent, to, ...attachmentNames].some((text) => text.search(pattern) >= 0);
   });
 }
 

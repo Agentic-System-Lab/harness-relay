@@ -19,7 +19,7 @@ import {
   type TaskThread,
 } from '../../shared/types';
 import { composerShowsIdleBroadcastHint, defaultProjectMessageTarget, messageTargetKind } from '../../shared/projectAsk';
-import { api, projectFilesId } from '../api';
+import { api, projectFilesId, type AttachmentUpload } from '../api';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
 import { BudgetBadge } from './BudgetFields';
@@ -82,6 +82,7 @@ import { ProjectBriefViewerDialog } from './ProjectBriefDialog';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
+import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { MenuButton, type MenuItem } from './MenuButton';
 import { TaskMap } from './TaskMap';
 import { DependsEditor } from './TaskDepends';
@@ -219,7 +220,7 @@ function ProjectProgress({ board, threads }: { board: Board; threads: readonly C
   }
   return (
     <section className="project-progress" aria-labelledby={heading}>
-      <div className="project-progress-head">
+      <div className={`project-progress-head${summary.phase === 'active' ? '' : ' is-phase'}`}>
         <h2 id={heading}>{k.projectProgress}</h2>
         {summary.phase === 'active' ? (
           percentText !== undefined && (
@@ -1025,7 +1026,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               threads={board.threads}
               anyTaskActive={threads.some((c) => c.running || c.hasQueuedMessages)}
               onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))}
-              onAsk={(question) => act(() => api.askProject(id, question))}
+              onAsk={(question, attachments) => act(() => api.askProject(id, question, undefined, attachments))}
             />
           </ProjectMessages>
         </div>
@@ -2218,49 +2219,94 @@ function MessageComposer({
   threads: TaskThread[];
   anyTaskActive: boolean;
   onSend: (text: string, to?: string) => Promise<boolean>;
-  onAsk: (question: string) => Promise<boolean>;
+  onAsk: (question: string, attachments?: AttachmentUpload[]) => Promise<boolean>;
 }) {
   const { t } = useI18n();
   const k = t.taskGroup;
   const [text, setText] = useState('');
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [fileError, setFileError] = useState('');
   const [pickedTo, setPickedTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useId();
+  const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setFileError);
 
   useEffect(() => {
     setPickedTo(null);
     setText('');
+    setFiles([]);
+    setFileError('');
   }, [projectId]);
 
   const defaultTo = defaultProjectMessageTarget(threads.length > 0, anyTaskActive) === 'ask-lead' ? PROJECT_ASK_TARGET : '';
   const to = pickedTo ?? defaultTo;
   const targetKind = messageTargetKind(to);
+  const askMode = targetKind === 'ask-lead';
+  useEffect(() => {
+    if (pickedTo === null && askMode && files.length > 0) setPickedTo(PROJECT_ASK_TARGET);
+  }, [pickedTo, askMode, files.length]);
+  useEffect(() => {
+    if (!askMode) {
+      setFiles([]);
+      setFileError('');
+    }
+  }, [askMode]);
   const recipientGone = Boolean(
     (targetKind === 'named-task' && !threads.some((thread) => thread.id === to)) || (targetKind === 'all-tasks' && !threads.length),
   );
   const selectedThread = targetKind === 'named-task' ? threads.find((thread) => thread.id === to) : undefined;
   const idleBroadcast = threads.length > 0 && composerShowsIdleBroadcastHint(targetKind, anyTaskActive);
+  const canSubmit = !busy && !recipientGone && (Boolean(text.trim()) || (askMode && files.length > 0));
 
   return (
     <form
-      className="task-composer"
+      className={`task-composer${askMode && dragging ? ' dragging' : ''}`}
+      {...(askMode ? dropZone : {})}
       onSubmit={(e) => {
         e.preventDefault();
         const value = text.trim();
-        if (!value || busy || recipientGone) return;
+        if (!canSubmit) return;
         setBusy(true);
-        const run = targetKind === 'ask-lead' ? onAsk(value) : onSend(value, to || undefined);
-        void run.then((sent) => {
-          setBusy(false);
-          if (sent) setText('');
-        });
+        setFileError('');
+        void (async () => {
+          try {
+            let sent: boolean;
+            if (askMode) {
+              const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
+              sent = await onAsk(value, uploads);
+            } else {
+              sent = await onSend(value, to || undefined);
+            }
+            if (sent) {
+              setText('');
+              setFiles([]);
+              setFileError('');
+            }
+          } catch (err) {
+            setFileError((err as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        })();
       }}
     >
       <div className="task-composer-to">
         <label htmlFor={`${field}-to`} className="small">
           {k.messageTo}
         </label>
-        <select id={`${field}-to`} disabled={busy} value={to} onChange={(e) => setPickedTo(e.target.value)}>
+        <select
+          id={`${field}-to`}
+          disabled={busy}
+          value={to}
+          onChange={(e) => {
+            const next = e.target.value;
+            setPickedTo(next);
+            if (messageTargetKind(next) !== 'ask-lead') {
+              setFiles([]);
+              setFileError('');
+            }
+          }}
+        >
           {recipientGone && (
             <option value={to} disabled>
               {k.chooseRecipient}
@@ -2275,7 +2321,7 @@ function MessageComposer({
           ))}
         </select>
       </div>
-      {targetKind === 'ask-lead' && <p className="task-composer-hint muted small">{k.askProject.hint}</p>}
+      {askMode && <p className="task-composer-hint muted small">{k.askProject.hint}</p>}
       {idleBroadcast && (
         <p className="task-composer-hint warn small" role="status">
           {k.askProject.idleBroadcastHint}
@@ -2286,22 +2332,50 @@ function MessageComposer({
           {selectedThread.purpose ? k.askProject.namedTaskHintWithPurpose(selectedThread.purpose) : k.askProject.namedTaskHint}
         </p>
       )}
+      {askMode && fileError && (
+        <div className="error-line" role="alert">
+          <span>{fileError}</span>
+          <button
+            type="button"
+            className="icon-button side-follow-up-alert-close"
+            onClick={() => setFileError('')}
+            aria-label={t.common.close}
+          >
+            <svg
+              width={14}
+              height={14}
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+      )}
+      {askMode && <AttachmentTray files={files} removeFile={removeFile} />}
       <textarea
         rows={2}
         value={text}
         disabled={busy}
-        maxLength={targetKind === 'ask-lead' ? PROJECT_ASK_LIMITS.questionChars : TASK_LIMITS.messageChars}
-        placeholder={targetKind === 'ask-lead' ? k.askProject.placeholder : k.messagePlaceholder}
-        aria-label={targetKind === 'ask-lead' ? k.askProject.placeholder : k.messagePlaceholder}
+        maxLength={askMode ? PROJECT_ASK_LIMITS.questionChars : TASK_LIMITS.messageChars}
+        placeholder={askMode ? k.askProject.placeholder : k.messagePlaceholder}
+        aria-label={askMode ? k.askProject.placeholder : k.messagePlaceholder}
+        onPaste={askMode ? onPaste : undefined}
         onChange={(e) => {
           const next = e.target.value;
           if (pickedTo === null && next.trim()) setPickedTo(to);
           setText(next);
+          if (fileError) setFileError('');
         }}
       />
-      <div className="task-form-actions">
-        <button type="submit" className="primary" disabled={busy || recipientGone || !text.trim()}>
-          {targetKind === 'ask-lead' ? k.askProject.ask : k.send}
+      <div className={`task-form-actions${askMode ? ' task-composer-actions-ask' : ''}`}>
+        {askMode && <AttachmentPicker addFiles={addFiles} onNotice={setFileError} />}
+        <button type="submit" className="primary" disabled={!canSubmit}>
+          {askMode ? k.askProject.ask : k.send}
         </button>
       </div>
     </form>

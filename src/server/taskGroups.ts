@@ -465,6 +465,7 @@ export function applyTaskOps(
   messageId?: string,
   finished = true,
   provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
+  maxCards: number = TASK_LIMITS.cards,
 ): { groupId: string; name: string; actions: TaskPartAction[] } | undefined {
   const group = store.taskGroupOf(conv.id);
   if (!group) return undefined;
@@ -727,6 +728,7 @@ export function applyTaskOps(
         author: { kind: 'agent', name: agent.name, threadId: conv.id },
       },
       now,
+      maxCards,
     );
     if (!made) {
       return { kind: 'card', title, op: 'created', status: op.status ?? 'todo', skipped: 'full' };
@@ -803,6 +805,7 @@ export function taskNow(
   conv: Conversation,
   seen: ReadonlySet<string>,
   member?: Pick<AgentConfig, 'permission'>,
+  maxWakes?: number,
 ): TaskNow | undefined {
   const group = store.taskGroupOf(conv.id);
   const ours = [...seen].filter((k) => k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN));
@@ -825,6 +828,7 @@ export function taskNow(
     cards: store.taskCards(group.id),
     ...(folders ? { folders } : {}),
     review: group.task.review,
+    ...(maxWakes !== undefined ? { maxWakes } : {}),
   });
   const key = `${TASK_SEEN}${group.id}:${createHash('sha256').update(context).digest('hex').slice(0, 16)}`;
   const readPrefix = `${TASK_READ_SEEN}${group.id}:`;

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
+import { readConfig } from '../src/server/config';
 import { runners } from '../src/server/agents';
 import { claudeBackgroundHoldMs, claudeFeatureEnv } from '../src/server/agents/claude';
 import { codexConfig } from '../src/server/agents/codex';
@@ -276,6 +277,13 @@ describe('dynamic runtime consumers', () => {
     const keys = LIMIT_GROUPS.flatMap((g) => g.keys);
     expect([...keys].sort()).toEqual([...SERVER_LIMIT_KEYS].sort());
     expect(new Set(keys).size).toBe(keys.length);
+    expect(LIMIT_GROUPS.find((g) => g.id === 'projects')!.keys).toEqual([
+      'projectPlanMaxThreads',
+      'projectAdjustmentLimit',
+      'projectTaskWakes',
+      'projectMaxDependsOn',
+      'projectMaxCards',
+    ]);
     expect(LIMIT_GROUPS.find((g) => g.id === 'recovery')!.keys).toEqual([
       'turnRetries',
       'modelSwitches',
@@ -512,5 +520,107 @@ describe('UI runtime limits helpers and store push', () => {
     expect(store.get().checkAutoFixes).toBe(8);
     expect(heard).toHaveBeenCalledTimes(1);
     off();
+  });
+
+  it('parses RELAY_PROJECT_* startup env vars and applies live Settings overrides without restart', async () => {
+    const parsed = readConfig({
+      RELAY_PROJECT_PLAN_MAX_THREADS: '12',
+      RELAY_PROJECT_ADJUSTMENT_LIMIT: '14',
+      RELAY_PROJECT_TASK_WAKES: '6',
+      RELAY_PROJECT_MAX_DEPENDS_ON: '15',
+      RELAY_PROJECT_MAX_CARDS: '350',
+    });
+    expect(parsed.problems).toEqual([]);
+    expect(parsed.config.projectPlanMaxThreads).toBe(12);
+    expect(parsed.config.projectAdjustmentLimit).toBe(14);
+    expect(parsed.config.projectTaskWakes).toBe(6);
+    expect(parsed.config.projectMaxDependsOn).toBe(15);
+    expect(parsed.config.projectMaxCards).toBe(350);
+
+    const invalid = readConfig({
+      RELAY_PROJECT_PLAN_MAX_THREADS: '0',
+      RELAY_PROJECT_MAX_CARDS: '5',
+    });
+    expect(invalid.problems.length).toBe(2);
+
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const orchestrator = new Orchestrator(store, hub, settings);
+      const app = createApp({ auth: null, store, settings, hub, orchestrator, providers: new ProviderService(settings) });
+      const req = (method: string, path: string, body?: unknown) =>
+        app.request(path, {
+          method,
+          headers: { host: '127.0.0.1:8789', origin: 'http://127.0.0.1:8789', 'content-type': 'application/json' },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+
+      const savedRes = await req('PUT', '/api/settings/limits', {
+        projectPlanMaxThreads: 10,
+        projectAdjustmentLimit: 12,
+        projectTaskWakes: 5,
+        projectMaxDependsOn: 12,
+        projectMaxCards: 10,
+      });
+      expect(savedRes.status).toBe(200);
+      const view = (await savedRes.json()) as LimitsSettingsView;
+      expect(view.effective.projectPlanMaxThreads).toBe(10);
+      expect(view.effective.projectAdjustmentLimit).toBe(12);
+      expect(view.effective.projectTaskWakes).toBe(5);
+      expect(view.effective.projectMaxDependsOn).toBe(12);
+      expect(view.effective.projectMaxCards).toBe(10);
+      expect(view.sources.projectPlanMaxThreads).toBe('saved');
+
+      // Live projectMaxCards override takes effect immediately on POST /api/groups/:id/task/cards.
+      const gRes = await req('POST', '/api/groups', { name: 'Limits Project' });
+      const group = (await gRes.json()) as { id: string };
+      await req('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Test limits' });
+      for (let i = 0; i < 10; i++) {
+        expect((await req('POST', `/api/groups/${group.id}/task/cards`, { title: `Card ${i}` })).status).toBe(200);
+      }
+      expect((await req('POST', `/api/groups/${group.id}/task/cards`, { title: 'Card 11' })).status).toBe(409);
+
+      // Live projectMaxDependsOn override takes effect immediately on PUT /api/conversations/:id/task-depends.
+      expect((await req('PUT', '/api/settings/limits', { projectMaxDependsOn: 1 })).status).toBe(200);
+      const makeTask = async (title: string) => {
+        const res = await req('POST', '/api/conversations', {
+          title,
+          groupId: group.id,
+          agents: [{ id: 'a', name: 'Claude', provider: 'claude', role: '' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: process.cwd() },
+        });
+        return ((await res.json()) as { id: string }).id;
+      };
+      const t1 = await makeTask('Task A');
+      const t2 = await makeTask('Task B');
+      const t3 = await makeTask('Task C');
+      expect((await req('PUT', `/api/conversations/${t3}/task-depends`, { dependsOn: [t1] })).status).toBe(200);
+      expect((await req('PUT', `/api/conversations/${t3}/task-depends`, { dependsOn: [t1, t2] })).status).toBe(400);
+
+      // Live projectTaskWakes and projectMaxCards propagate to agent prompts (taskContext / undoneLine / undoneNote).
+      const { taskContext, undoneLine, undoneNote } = await import('../src/server/prompt');
+      const ctx = taskContext({
+        name: 'Limits Project',
+        goal: 'Test limits',
+        self: { id: t1, title: 'Task A' },
+        threads: [{ id: t1, title: 'Task A' }],
+        cards: [],
+        maxWakes: 7,
+      });
+      expect(ctx).toContain('7 times in a row at most before it waits for the user');
+      const fullCard = {
+        kind: 'card' as const,
+        op: 'created' as const,
+        title: 'Overflow',
+        status: 'todo' as const,
+        skipped: 'full' as const,
+      };
+      expect(undoneLine(fullCard, 'Your', 25)).toContain('the board holds its most cards (25)');
+      expect(undoneNote([fullCard], { maxCards: 25 })).toContain('the board holds its most cards (25)');
+    } finally {
+      db.close();
+    }
   });
 });

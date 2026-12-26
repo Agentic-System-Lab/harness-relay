@@ -378,3 +378,73 @@ test('a project with lead review enabled reviews planned tasks and pre-checks ne
   await expect(reopenDialog).toHaveCount(0);
   expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === plain.id)?.task?.leadReview).toBeUndefined();
 });
+
+test('a long held opening scrolls inside its preview without squeezing the chat header, and the navbar back link returns to the project', async ({
+  page,
+  relay,
+}) => {
+  const { id, chats } = await project(relay, 'Long Plan', 'manual', ['Upstream']);
+  const longMessage = Array.from(
+    { length: 40 },
+    (_, i) =>
+      `Requirement item ${i + 1}: Verify the held opening preview scrolls cleanly without pushing or squeezing the top chat header.`,
+  ).join('\n');
+  const downstream = await relay.api<Conversation>('/api/conversations', {
+    body: {
+      title: 'Downstream Task',
+      groupId: id,
+      dependsOn: [chats['Upstream']!],
+      waitForDepends: true,
+      firstMessage: longMessage,
+      agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+      settings: { mode: 'relay', rounds: 1, maxHops: 8, permission: 'read-only', cwd: relay.workDir },
+    },
+  });
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${relay.base}/#/c/${downstream.id}`);
+  const head = page.locator('.chat-head');
+  await expect(head).toBeVisible();
+  const beforeHead = (await head.boundingBox())!;
+  expect(beforeHead.y).toBeGreaterThanOrEqual(0);
+  expect(beforeHead.height).toBeGreaterThanOrEqual(48);
+
+  const preview = page.locator('.held-opening-preview');
+  await preview.locator('summary').click();
+  const previewBody = preview.locator('p');
+  await expect(previewBody).toBeVisible();
+
+  const metrics = await previewBody.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      overflowY: cs.overflowY,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    };
+  });
+  expect(['auto', 'scroll']).toContain(metrics.overflowY);
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight + 40);
+
+  const afterHead = (await head.boundingBox())!;
+  expect(afterHead.y).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(afterHead.height - beforeHead.height)).toBeLessThanOrEqual(2);
+
+  // Verify the preview pane actually scrolls vertically and zero horizontal overflow occurs.
+  const scrolled = await previewBody.evaluate((el) => {
+    el.scrollTop = 120;
+    return el.scrollTop;
+  });
+  expect(scrolled).toBeGreaterThan(0);
+  const overflowDesktop = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflowDesktop).toBeLessThanOrEqual(1);
+
+  // Narrow viewport: back link remains visible with zero horizontal overflow, and clicking returns to the project page.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const backLink = page.locator('.chat-project-back');
+  await expect(backLink).toBeVisible();
+  const overflowMobile = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflowMobile).toBeLessThanOrEqual(1);
+  await backLink.click();
+  await expect(page).toHaveURL(new RegExp(`#/task/${id}$`));
+  await expect(page.getByRole('heading', { level: 1, name: 'Long Plan' })).toBeVisible();
+});

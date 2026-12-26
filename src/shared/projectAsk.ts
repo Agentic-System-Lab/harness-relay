@@ -161,6 +161,57 @@ export function projectAskCanSend(
 }
 
 /**
+ * Pure content gate (`project_ask_has_content` in `bend/projects.bend`):
+ * an Ask-the-Project question (new, follow-up, or edit) is non-empty when it has text OR attached files/folders.
+ */
+export function projectAskHasContent(hasText: boolean, hasAttachments: boolean): boolean {
+  return hasText || hasAttachments;
+}
+
+/**
+ * Pure edit-and-resend gate (`project_ask_can_edit` in `bend/projects.bend`):
+ * an existing Ask-the-Project user question may be edited and re-asked ONLY when the thread exists in the
+ * same project, the target message is a user message in that thread, no answer is streaming, the lead
+ * member is not paused, the server/project is not closing or deleting, and the edited message has content
+ * (non-empty text or preserved attachments).
+ */
+export function projectAskCanEdit(
+  threadExists: boolean,
+  sameProject: boolean,
+  targetIsUser: boolean,
+  isStreaming: boolean,
+  leadPaused: boolean,
+  closingOrDeleting: boolean,
+  hasContent: boolean,
+): boolean {
+  return threadExists && sameProject && targetIsUser && !isStreaming && !leadPaused && !closingOrDeleting && hasContent;
+}
+
+/**
+ * Pure attachment-isolation gate (`project_ask_uploads_allowed` in `bend/projects.bend`):
+ * ONLY an Ask-the-Project run targeting the exact owning project and thread that actually has user uploads
+ * may receive a staged read-only copy of that thread's uploads. Every other run (conversations, execution
+ * tasks, global Ask-the-Lead, other projects, other ask threads, and attachment-free project asks) is denied.
+ */
+export function projectAskUploadsAllowed(
+  isProjectAsk: boolean,
+  sameProject: boolean,
+  sameThread: boolean,
+  hasAttachments: boolean,
+): boolean {
+  return isProjectAsk && sameProject && sameThread && hasAttachments;
+}
+
+/**
+ * Pure toolless-run gate (`project_ask_toolless` in `bend/projects.bend`):
+ * an Ask-the-Project run uses toolless mode on a sub-model CLI ONLY when there is no project folder,
+ * no project goal attachments, and no user-uploaded ask attachments to inspect.
+ */
+export function projectAskToolless(isSubModelCli: boolean, hasProjectFolder: boolean, hasGoalFiles: boolean, hasUploads: boolean): boolean {
+  return isSubModelCli && !hasProjectFolder && !hasGoalFiles && !hasUploads;
+}
+
+/**
  * Whether a live SSE text delta may update a message inside a `ProjectAskThread`
  * (`project_ask_apply_delta` in `bend/projects.bend`): ONLY when the message is still
  * `'streaming'` and its ID matches. Terminal messages (`done`, `error`, `aborted`) are never mutated.

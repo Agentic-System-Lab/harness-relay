@@ -195,6 +195,10 @@ a.group-board {
   gap: 4px 12px;
 }
 
+.project-progress-head.is-phase {
+  justify-content: flex-start;
+}
+
 .project-progress-head h2,
 .project-progress-head strong {
   margin: 0;
@@ -596,6 +600,12 @@ a.group-board {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  border-radius: 10px;
+}
+
+.task-composer.dragging {
+  outline: 2px dashed var(--accent, var(--info));
+  outline-offset: 4px;
 }
 
 .task-composer textarea {
@@ -609,6 +619,22 @@ a.group-board {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.task-form-actions.task-composer-actions-ask {
+  justify-content: space-between;
+}
+
+.task-message-attachments {
+  margin-top: 2px;
+}
+
+.task-message-attachments .msg-attachments {
+  margin-bottom: 4px;
+}
+
+.task-message-attachments .msg-images > a {
+  max-width: min(260px, 100%);
 }
 
 .task-section {

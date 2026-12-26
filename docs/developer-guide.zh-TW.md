@@ -41,7 +41,7 @@ src/
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   shared/projectProgress.ts 階層式專案進度模型（以執行任務為主骨架、未完成任務的卡片採有界子進度，嚴格避免假 100%，對應 `bend/projects.bend`）
   shared/projectDiscovery.ts 專案需求釐清純邏輯不變量：使用者須先於首席成員回覆後作答（`isDiscoveryUserAnswer`、`hasUserAnsweredDiscoveryLead`）、規格整理與提示列關卡（`discoveryCanStartSynthesis`、`discoveryBarActionAllowed`）、專案規劃任務關卡（`projectClarificationBlocksPlan`），以及單一首席成員需求釐清對話省略追問切換列（`discoveryShowsFollowUpRoute`，對應 `bend/projects.bend`）
-  shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
+  shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、內容／編輯／上傳隔離／無工具守衛（`projectAskHasContent`、`projectAskCanEdit`、`projectAskUploadsAllowed`、`projectAskToolless`）、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
   shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機工作目錄執行政策（`workspaceAskRunPolicy`）、內容與隔離上傳附件沙箱守衛（`workspaceAskHasContent`、`workspaceAskUploadsAllowed`）、背景送出／提交／狀態守衛與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
@@ -104,11 +104,11 @@ src/
     projectDiscovery.ts    專案需求釐清對話：開場提示、完整遮罩對話紀錄擷取、唯讀目標與完整規格草稿整理
     projectPlan.ts         首席成員為專案規劃的對話：它讀什麼（目標附件、完整規格、專案資料夾、現有對話的節錄）、假設與待釐清問題，每個規劃的對話可以手動編輯（editPlannedThread）
     adjustmentReviews.ts projectAdjustments.ts  首席成員對專案任務的調整建議：有版本、只套用使用者勾選的、在同一個交易裡完成
-    projectAsk.ts          「詢問整個專案」首席成員唯讀問答（`POST /api/groups/:id/task/ask`）：有界遮罩專案脈絡、提示詞、接續問答歷史清理與驗證後的執行任務推薦
+    projectAsk.ts          「詢問整個專案」首席成員唯讀問答（`POST /api/groups/:id/task/ask`、`PUT /api/groups/:id/task/asks/:askId/messages/:messageId`、`GET /api/groups/:id/task/asks/:askId/attachments/:attachmentId`）：有界遮罩專案脈絡、單串問答隔離附件格式化與接續問答歷史清理、提示詞與驗證後的執行任務推薦
     workspaceAsk.ts        全工作區「快速問首席成員」背景唯讀問答（`GET/POST/DELETE /api/workspace/ask`、`PUT /api/workspace/ask/messages/:messageId`、`GET /api/workspace/ask/attachments/:attachmentId`、`GET /api/workspace/ask/events`）：有界且已遮罩機密的工作區快照（對話、自動任務、專案、收件匣、功能設定）、中英文查詢斷詞、使用者上傳檔案／資料夾格式化與歷史清理、含遮罩保護的串流 JSON 回答解析（`extractStreamingJsonAnswer`）、提示詞與即時伺服器驗證導向過濾
     projectSecrets.ts redact.ts  專案訊息與卡片要遮掉的：各家格式的金鑰（redactKeyFormats），以及對話知道是密鑰的值（knownSecrets）
     projectFolders.ts      專案資料夾：讓專案資料夾成為 repository 的頂層（projectRoot）、過濾機密檔案後的快照（projectHead）、移進來的對話把檔案複製到團隊的 worktree，失敗時復原
-    projectInputs.ts       附在專案目標上的檔案，為一次執行複製到它自己的資料夾，放在成員自己的位置（伺服器執行期間不變），沙箱裡不讓它讀其他成員與其他執行的；啟動時移除之前伺服器留下的副本
+    projectInputs.ts       附在專案目標上的檔案（以及透過 `stageProjectRunInputs` 暫存的「詢問整個專案」單串問答上傳檔案／資料夾），為一次執行複製到它自己的資料夾，放在成員自己的位置（伺服器執行期間不變），沙箱裡不讓它讀其他成員與其他執行的；啟動時移除之前伺服器留下的副本
                            （importChatFiles）、根目錄裡以檔名看出是密鑰、不給執行讀的檔案（secretFile、secretScan）、找出分享裡的密鑰（secretsInChange）、回合會被告知什麼
     treeScan.ts            每個列出資料夾內容的保護都經過的走訪（密鑰檔案、團隊檢查的受保護路徑、要遮掉的 .env 檔）：讀過每個資料夾而不卡住 event loop，
                            沒讀到的資料夾列出來、整個擋住（scanTree），以及沙箱要的路徑（coverPaths）
@@ -594,6 +594,11 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_PAUSE_REMINDER_HOURS` | `4` | 自動任務在它自己的對話裡等使用者回答幾小時後，提醒一次：在那個對話裡、用通知，也放進收件匣（0–168；0：不提醒，已設好的也不送）。每次開新對話的自動任務不提醒：它的下一次照樣在新對話裡執行。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_AUTONOMOUS_BUDGET_USD` | `20` | 當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計美金軟上限（1–100000；不可設為 0 關閉）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_AUTONOMOUS_BUDGET_TOKENS` | `20000000` | 當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計 Token（輸入＋輸出）軟上限（1000–10000000000；不可設為 0 關閉）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_PROJECT_PLAN_MAX_THREADS` | `6` | 首席成員為專案規劃初始任務時，單次最多可提議幾個任務對話（1–20；不限制日後手動新增或移入的總任務數）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_PROJECT_ADJUSTMENT_LIMIT` | `8` | 首席成員執行單次專案調整檢視時，最多可提議幾項變更（新增任務、修訂職責、重開卡片、通知任務、更新目標／規格；1–20）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_PROJECT_TASK_WAKES` | `3` | 沒有使用者訊息介入時，一個專案任務最多連續被其他任務指名訊息自動喚醒幾次才交還給使用者確認（1–20）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_PROJECT_MAX_DEPENDS_ON` | `10` | 專案中單一任務最多可設定依賴幾個前置任務（1–30）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_PROJECT_MAX_CARDS` | `200` | 單一專案看板最多可保留幾張任務卡片（10–1000）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_VOICE_MODEL_BASE_URL` | Hugging Face，固定在一個 commit | 語音輸入下載模型的 http(s) 資料夾（`<url>/ggml-<model>.bin`），例如鏡像站。每個檔案仍會比對固定的大小與 SHA-256 |
 | `RELAY_VOICE_ENGINE_BASE_URL` | GitHub 上 whisper.cpp 的 release（macOS 預編譯版為 `whisper-<tag>`） | 語音輸入下載預編譯引擎的 http(s) 資料夾（`<url>/<壓縮檔>`，檔名見 `ENGINE_BUILDS`），同樣會檢查大小與 SHA-256 |
 | `RELAY_VOICE_DIR` | `<資料資料夾>/voice` | 語音輸入存放模型與引擎的地方：絕對路徑，或以 `~/` 開頭的路徑。不能在暫存資料夾裡（伺服器會拒絕啟動）；工作目錄包含它或在它裡面時，可編輯模式會被拒絕，因為那裡的引擎在沙箱外執行（預設的資料夾也一樣）。引擎提供靜態檔案的空資料夾仍放在資料資料夾裡（`voice-public`）。在這裡移除語音輸入時，會依檔名刪掉 Harness Relay 下載的檔案（模型、這個版本的引擎），以及它建立、已經變空的資料夾；其他的都不會動 |
@@ -743,8 +748,10 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/groups/:id/task/messages` | 依時間先後傳回這個專案保留的所有 `TaskMessage[]`（最近 500 則一般或已處理訊息，另含所有待使用者處理的訊息），供看板搜尋與查看前後文。一般看板只載入最新的 100 則 |
 | `GET /api/groups/:id/task/attachments/:attachmentId` | 下載專案目標的附件。資料夾以 ZIP 提供 |
 | `POST /api/groups/:id/task/messages` | `{ text, to? }` → `TaskMessage`。最多 4000 字。`to` 指定對話，閒置時會開始一回合。省略 `to` 時由各任務在下一回合讀取。從看板傳給自己（`toUser: true`）或偽造 `toLead: true` 皆回 400；成員使用 `<task-message to="user">` 將訊息交給使用者 |
-| `POST /api/groups/:id/task/ask` | `{ question, threadId? }` → `ProjectAskStartResponse`（`{ thread, message? }`）。在背景啟動首席成員嚴格唯讀問答（`dataOnly: true`），綜覽專案目標、規格、各任務摘要、看板卡片、近期訊息與專案資料夾，絕不喚醒任何任務；未指定 `threadId` 時同步在 `task_messages` 記錄一則對執行任務不可見的「你 → 首席成員」訊息（`to_lead = 1`），指定 `threadId` 時在同一串問答中接續追問 |
-| `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄與串流中的即時文字、狀態、用量統計、最多 3 個經伺服器驗證的非需求釐清執行任務推薦，以及選填的 `suggestedAdjustment` 專案調整建議），供右側回答面板顯示（不屬此專案時回 404） |
+| `POST /api/groups/:id/task/ask` | `{ question?, threadId?, attachments? }` → `ProjectAskStartResponse`（`{ thread, message? }`）。在背景啟動首席成員嚴格唯讀問答（`dataOnly: true`），綜覽專案目標、規格、各任務摘要、看板卡片、近期訊息、專案資料夾，以及該串問答附帶的隔離檔案／資料夾（存於 `data/attachments/project-ask/<groupId>/<askId>/`，在 `protectedReads()` 中無條件禁止直接讀取，僅由 `stageProjectRunInputs` 於單一二元樹槽位暫時唯讀掛載給該次執行），絕不喚醒任何任務；未指定 `threadId` 時同步在 `task_messages` 記錄一則對執行任務不可見的「你 → 首席成員」訊息（`to_lead = 1`），指定 `threadId` 時在同一串問答中接續追問 |
+| `PUT /api/groups/:id/task/asks/:askId/messages/:messageId` | `{ question? }` → `ProjectAskThread`。編輯「詢問整個專案」中較早的使用者問題，保留該題附加檔案（有附件時允許清空文字），刪除該題原回覆、其後所有對話輪次與被截斷輪次的磁碟附件；若編輯第一題則同步更新 `task_messages.text`，並啟動新一輪背景唯讀回答（無文字且無附件回 400、串流中回 409、非此專案／問答或非使用者訊息回 404） |
+| `GET /api/groups/:id/task/asks/:askId/attachments/:attachmentId` | 讀取「詢問整個專案」上傳的檔案或資料夾，嚴格比對 `(groupId, askId, attachmentId)`（列入 `BROWSER_LOADS` 以供 `<img>` 與下載）：安全圖片類型以內嵌顯示、其他檔案強制下載、資料夾即時打包 `.zip` 下載，並加上 `X-Content-Type-Options: nosniff` 與 `Content-Security-Policy: default-src 'none'; sandbox`（不存在或跨專案／跨問答一律回 404） |
+| `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄、每題附件與串流中的即時文字、狀態、用量統計、最多 3 個經伺服器驗證的非需求釐清執行任務推薦，以及選填的 `suggestedAdjustment` 專案調整建議），供右側回答面板顯示（不屬此專案時回 404） |
 | `GET /api/groups/:id/task/asks/:askId/events` | Server-Sent Events 串流（`ProjectAskStreamEvent`），推送初始 `ProjectAskThread` 快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止更新（不屬此專案回 404，非專案回 409） |
 | `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`（保留已串流的部分回答文字），回傳更新後的 `ProjectAskThread` |
 | `GET /api/workspace/ask` | `WorkspaceAskThread`：已持久化的全工作區「快速問首席成員」問答紀錄（含串流中的即時文字與附加檔案／資料夾） |

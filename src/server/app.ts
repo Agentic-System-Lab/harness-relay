@@ -173,6 +173,8 @@ import {
   checkFolderNames,
   decodeAttachments,
   isInlineImage,
+  projectAskAttachmentPath,
+  projectAskAttachmentsDir,
   safeFileName,
   sideAttachmentPath,
   sideAttachmentsDir,
@@ -748,7 +750,7 @@ export function createApp({
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
   const BROWSER_LOADS =
-    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip)|workspace\/ask\/attachments\/[^/]+)$/;
+    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/(files\/(raw|download|zip)|task\/asks\/[^/]+\/attachments\/[^/]+)|workspace\/ask\/attachments\/[^/]+)$/;
 
   // --- Signing in ---------------------------------------------------------------------
 
@@ -2600,6 +2602,7 @@ export function createApp({
       }
       await previews.stop(projectPreviewOwner(id));
       store.deleteGroup(id);
+      orchestrator.removeProjectAskFiles(id);
     });
     // The chats it kept: a review they waited for is settled.
     orchestrator.leftProject(id, threads);
@@ -2752,6 +2755,7 @@ export function createApp({
     }
     // A plain group again: a review its chats waited for is settled, and any board preview stops.
     if (!b.task) {
+      orchestrator.removeProjectAskFiles(group.id);
       await previews.stop(projectPreviewOwner(group.id));
       orchestrator.leftProject(group.id, threads);
     }
@@ -2823,9 +2827,14 @@ export function createApp({
     const group = getTaskGroup(c.req.param('id'));
     const b = await body<{ threads?: unknown; version?: unknown }>(c);
     if (b.version !== undefined && (typeof b.version !== 'string' || !b.version)) throw new HttpError(400, t().invalidField('version'));
+    const liveLimits = settings.limits();
+    const priorThreads = store.taskPlan(group.id)?.threads?.length ?? 0;
     let threads: PlannedThread[];
     try {
-      threads = plannedThreads(b.threads);
+      threads = plannedThreads(b.threads, [], {
+        maxThreads: Math.max(liveLimits.projectPlanMaxThreads, priorThreads),
+        maxDepends: liveLimits.projectMaxDependsOn,
+      });
     } catch {
       throw new HttpError(400, t().invalidField('threads'));
     }
@@ -2849,10 +2858,16 @@ export function createApp({
       renameMentions?: unknown;
     }>(c);
     if (typeof b.version !== 'string' || !b.version) throw new HttpError(400, t().invalidField('version'));
+    const liveLimits = settings.limits();
+    const maxPlanDepends = Math.max(
+      liveLimits.projectPlanMaxThreads,
+      liveLimits.projectMaxDependsOn,
+      store.taskPlan(group.id)?.threads?.length ?? 0,
+    );
     const dependsOn = b.dependsOn ?? [];
     if (
       !Array.isArray(dependsOn) ||
-      dependsOn.length > PROJECT_PLAN_LIMITS.threads ||
+      dependsOn.length > maxPlanDepends ||
       !dependsOn.every((title) => typeof title === 'string' && [...title].length <= PROJECT_PLAN_LIMITS.title)
     ) {
       throw new HttpError(400, t().invalidField('dependsOn'));
@@ -2959,9 +2974,10 @@ export function createApp({
     }
     let dependsOn: string[] | undefined;
     if (b.dependsOn !== undefined) {
+      const maxDepends = settings.limits().projectMaxDependsOn;
       if (
         !Array.isArray(b.dependsOn) ||
-        b.dependsOn.length > TASK_LIMITS.dependsOn ||
+        b.dependsOn.length > maxDepends ||
         !b.dependsOn.every((title) => typeof title === 'string' && [...title].length <= CHAT_TITLE_CHARS)
       ) {
         throw new HttpError(400, t().invalidField('dependsOn'));
@@ -2999,10 +3015,15 @@ export function createApp({
     const group = getTaskGroup(c.req.param('id'));
     const b = await body<{ version?: unknown; ids?: unknown }>(c);
     if (typeof b.version !== 'string' || !b.version) throw new HttpError(400, t().invalidField('version'));
+    const maxItems = Math.max(
+      settings.limits().projectAdjustmentLimit,
+      ADJUSTMENT_LIMIT,
+      store.storedAdjustments(group.id)?.items?.length ?? 0,
+    );
     if (
       !Array.isArray(b.ids) ||
       !b.ids.length ||
-      b.ids.length > ADJUSTMENT_LIMIT ||
+      b.ids.length > maxItems ||
       !b.ids.every((i) => typeof i === 'string' && i) ||
       new Set(b.ids).size !== b.ids.length
     )
@@ -3021,14 +3042,20 @@ export function createApp({
   app.post('/api/groups/:id/task/cards', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
     const b = await body<{ title?: unknown; notes?: unknown; status?: unknown; threadId?: unknown }>(c);
-    const card = store.addTaskCard(group.id, {
-      title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true),
-      notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) || undefined,
-      status: b.status === undefined ? 'todo' : cardStatus(b.status),
-      threadId: threadOf(store, group.id, b.threadId, 'threadId') ?? undefined,
-      author: { kind: 'user' },
-    });
-    if (!card) throw new HttpError(409, t().taskBoardFull(TASK_LIMITS.cards));
+    const maxCards = settings.limits().projectMaxCards;
+    const card = store.addTaskCard(
+      group.id,
+      {
+        title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true),
+        notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) || undefined,
+        status: b.status === undefined ? 'todo' : cardStatus(b.status),
+        threadId: threadOf(store, group.id, b.threadId, 'threadId') ?? undefined,
+        author: { kind: 'user' },
+      },
+      Date.now(),
+      maxCards,
+    );
+    if (!card) throw new HttpError(409, t().taskBoardFull(maxCards));
     return c.json(card);
   });
 
@@ -3100,19 +3127,34 @@ export function createApp({
 
   // Read-only background Q&A against the whole project via the lead member: never wakes execution tasks.
   app.post('/api/groups/:id/task/ask', async (c) => {
-    const b = await body<{ question?: unknown; threadId?: unknown }>(c);
+    const b = await body<{ question?: unknown; threadId?: unknown; attachments?: AttachmentUpload[] }>(c);
     const group = getTaskGroup(c.req.param('id'));
-    const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, true);
+    const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, false);
     if (b.threadId !== undefined && (typeof b.threadId !== 'string' || !b.threadId.trim())) {
       throw new HttpError(400, t().invalidField('threadId'));
     }
     const threadId = typeof b.threadId === 'string' ? b.threadId.trim() : undefined;
-    return c.json(orchestrator.startProjectAsk(group.id, question, threadId));
+    return c.json(orchestrator.startProjectAsk(group.id, question, threadId, b.attachments));
   });
 
   app.get('/api/groups/:id/task/asks/:askId', (c) => {
     const group = getTaskGroup(c.req.param('id'));
     return c.json(orchestrator.projectAskThread(group.id, c.req.param('askId')));
+  });
+
+  app.put('/api/groups/:id/task/asks/:askId/messages/:messageId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ question?: unknown }>(c);
+    const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, false);
+    return c.json(orchestrator.editProjectAsk(group.id, c.req.param('askId'), c.req.param('messageId'), question));
+  });
+
+  app.get('/api/groups/:id/task/asks/:askId/attachments/:attachmentId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const askId = c.req.param('askId');
+    const part = store.projectAskAttachment(group.id, askId, c.req.param('attachmentId'));
+    if (!part) throw new HttpError(404, t().attachmentNotFound);
+    return serveAttachment(c, projectAskAttachmentsDir(group.id, askId), projectAskAttachmentPath(group.id, askId, part), part);
   });
 
   app.get('/api/groups/:id/task/asks/:askId/events', (c) => {
@@ -3958,8 +4000,16 @@ export function createApp({
     if (!groupId || !store.getGroup(groupId)?.task) throw new HttpError(400, t().taskDepends.notInProject);
     const threads = store.taskThreads(groupId);
     const discovery = new Set(threads.filter((th) => th.role === 'discovery').map((th) => th.id));
-    const problem = dependsProblem(new Set(threads.map((thread) => thread.id)), dependsGraph(threads), id, dependsOn, discovery);
-    if (problem) throw new HttpError(400, t().taskDepends[problem]);
+    const maxDepends = settings.limits().projectMaxDependsOn;
+    const problem = dependsProblem(
+      new Set(threads.map((thread) => thread.id)),
+      dependsGraph(threads),
+      id,
+      dependsOn,
+      discovery,
+      maxDepends,
+    );
+    if (problem) throw new HttpError(400, problem === 'tooMany' ? t().taskDependsTooMany(maxDepends) : t().taskDepends[problem]);
     return dependsOn;
   }
 

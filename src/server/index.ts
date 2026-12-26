@@ -60,6 +60,7 @@ import {
   protectedReads,
   relayTmpDir,
   voiceDirProblem,
+  projectAskAttachmentsRoot,
   workspaceAskAttachmentsRoot,
 } from './protect';
 import { prepareProjectInputs } from './projectInputs';
@@ -131,13 +132,15 @@ if (!lockDataDir(DATA_DIR)) {
 }
 
 prepareProjectInputs();
-// Kept in every sandbox's deny list from the first turn on (`protectedReads()`), except Ask-the-Lead runs with uploads.
-{
-  const wsUploads = workspaceAskAttachmentsRoot();
-  mkdirSync(wsUploads, { recursive: true, mode: 0o700 });
-  const st = lstatSync(wsUploads);
+// Kept in every sandbox's deny list from the first turn on (`protectedReads()`).
+for (const [label, dir] of [
+  ['Ask-the-Lead', workspaceAskAttachmentsRoot()],
+  ['Ask-the-Project', projectAskAttachmentsRoot()],
+] as const) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
   if (st.isSymbolicLink() || !st.isDirectory()) {
-    throw new Error(`Invalid Ask-the-Lead attachments directory: ${wsUploads}`);
+    throw new Error(`Invalid ${label} attachments directory: ${dir}`);
   }
 }
 const db = openDatabase(DB_FILE);
