@@ -23,7 +23,13 @@ import { nativeOffTotal } from './native';
 /** A part's draft after the user changed `patch`: a change back to the saved value leaves the draft. */
 export function draftWith<T extends object>(saved: T, draft: Partial<T>, patch: Partial<T>): Partial<T> {
   const next: Partial<T> = { ...draft, ...patch };
-  for (const key of Object.keys(patch) as (keyof T)[]) if (next[key] === saved[key]) delete next[key];
+  for (const key of Object.keys(patch) as (keyof T)[]) {
+    const a = next[key];
+    const b = saved[key];
+    if (a === b || (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && JSON.stringify(a) === JSON.stringify(b))) {
+      delete next[key];
+    }
+  }
   return next;
 }
 

@@ -22,7 +22,13 @@ import { SectionTitle } from './SectionTitle';
  * Settings → Notifications: system notifications (push ones too where the browser has them) and a
  * sound when agents finish or need the user, and for which of those; in this browser only.
  */
-export function NotificationsCard() {
+export function NotificationsCard({
+  quietRuns,
+  onQuietRuns,
+}: {
+  quietRuns?: boolean;
+  onQuietRuns?: (on: boolean) => Promise<void>;
+} = {}) {
   const t = useT();
   const n = t.notifications;
   const prefs = useAlertPrefs();
@@ -31,6 +37,7 @@ export function NotificationsCard() {
   const [permission, setPermission] = useState(notifyPermission);
   const [note, setNote] = useState<{ text: string; error?: boolean }>();
   const [busy, setBusy] = useState(false);
+  const [quietBusy, setQuietBusy] = useState(false);
   const app = isAppWindow(navigator.userAgent);
   const notifying = prefs.notify && permission === 'granted';
 
@@ -121,6 +128,27 @@ export function NotificationsCard() {
           <span>{n.needs}</span>
         </label>
       </fieldset>
+
+      {quietRuns !== undefined && onQuietRuns && (
+        <div className="alert-option">
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={quietRuns}
+              disabled={quietBusy}
+              onChange={(e) => {
+                setQuietBusy(true);
+                setNote(undefined);
+                void onQuietRuns(e.target.checked)
+                  .catch((err) => setNote({ text: (err as Error).message, error: true }))
+                  .finally(() => setQuietBusy(false));
+              }}
+            />
+            <span>{n.quietRuns}</span>
+          </label>
+          <p className="muted small">{n.quietRunsHint}</p>
+        </div>
+      )}
 
       <div className="button-row">
         <button type="button" className="ghost" onClick={() => void test()} disabled={!notifying || busy}>

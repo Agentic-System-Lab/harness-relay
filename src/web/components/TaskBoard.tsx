@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  LEDGER_CATEGORIES,
   PROJECT_ASK_LIMITS,
   PROJECT_ASK_TARGET,
   PROJECT_BRIEF_FILENAME,
@@ -9,7 +10,9 @@ import {
   isFolderAttachment,
   type Conversation,
   type ConversationSummary,
+  type LedgerCategory,
   type PlannedThread,
+  type ProjectLedgerEntry,
   type ProjectPlan,
   type TaskAutomation,
   type TaskPartAction,
@@ -424,16 +427,52 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     }
   }, [id]);
 
+  const [ledger, setLedger] = useState<ProjectLedgerEntry[]>([]);
+  const [ledgerCat, setLedgerCat] = useState<LedgerCategory>('constraint');
+  const [ledgerText, setLedgerText] = useState('');
+  const [ledgerBusy, setLedgerBusy] = useState(false);
+
+  const loadLedger = useCallback(async () => {
+    try {
+      const res = await api.projectLedger(id);
+      setLedger(res.entries);
+    } catch {
+      /* ignore when not a task group */
+    }
+  }, [id]);
+
   const hasStreamingAsk = Boolean(board?.messages.some((m) => m.ask?.status === 'streaming'));
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
     void load();
+    void loadLedger();
+    // P2 B9: subscribe to global SSE push events for immediate TaskBoard & Ledger refresh (with polling fallback).
+    let es: EventSource | undefined;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource(`/api/events?groupId=${encodeURIComponent(id)}`);
+        es.onmessage = () => {
+          if (document.visibilityState === 'visible') {
+            void load();
+            void loadLedger();
+          }
+        };
+      } catch {
+        /* fallback to polling */
+      }
+    }
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void load();
+      if (document.visibilityState === 'visible') {
+        void load();
+        void loadLedger();
+      }
     }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [load]);
+    return () => {
+      clearInterval(timer);
+      es?.close();
+    };
+  }, [id, load, loadLedger]);
 
   // Poll slightly faster while any Ask-the-Project run is answering in the background so status updates promptly.
   useEffect(() => {
@@ -959,6 +998,102 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               <ul className="task-threads">{threads.map((c) => row(c))}</ul>
             ) : (
               <p className="task-empty">{k.noThreads}</p>
+            )}
+          </section>
+
+          <section className="task-section project-ledger-section" aria-labelledby={`${id}-ledger`}>
+            <div className="task-section-head">
+              <h2 id={`${id}-ledger`} tabIndex={-1}>
+                {t.longTerm.ledgerTitle}
+              </h2>
+            </div>
+            <p className="muted small">{t.longTerm.ledgerHint}</p>
+            <div className="project-ledger-add">
+              <select
+                aria-label={t.longTerm.ledgerTitle}
+                value={ledgerCat}
+                onChange={(e) => setLedgerCat(e.target.value as LedgerCategory)}
+              >
+                {LEDGER_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {t.longTerm.ledgerCategories[cat]}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={ledgerText}
+                placeholder={t.longTerm.ledgerAddPlaceholder}
+                onChange={(e) => setLedgerText(e.target.value)}
+              />
+              <button
+                type="button"
+                className="primary small-button"
+                disabled={ledgerBusy || !ledgerText.trim()}
+                onClick={async () => {
+                  setLedgerBusy(true);
+                  try {
+                    const res = await api.addProjectLedger(id, { category: ledgerCat, text: ledgerText.trim() });
+                    setLedger(res.entries);
+                    setLedgerText('');
+                  } finally {
+                    setLedgerBusy(false);
+                  }
+                }}
+              >
+                {t.longTerm.ledgerAdd}
+              </button>
+            </div>
+            {ledger.length === 0 ? (
+              <p className="muted small">{t.longTerm.ledgerEmpty}</p>
+            ) : (
+              <ul className="project-ledger-list">
+                {ledger.map((entry) => (
+                  <li key={entry.id} className={`project-ledger-item project-ledger-${entry.state}`}>
+                    <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>
+                      {t.longTerm.ledgerCategories[entry.category]}
+                    </span>
+                    {entry.state === 'pending' && <span className="ledger-pending-badge">{t.longTerm.ledgerPending}</span>}
+                    <span className="project-ledger-text">{entry.text}</span>
+                    <div className="button-row">
+                      {entry.state === 'pending' && (
+                        <button
+                          type="button"
+                          className="primary small-button"
+                          disabled={ledgerBusy}
+                          onClick={async () => {
+                            setLedgerBusy(true);
+                            try {
+                              const res = await api.updateProjectLedger(id, entry.id, { state: 'active' });
+                              setLedger(res.entries);
+                            } finally {
+                              setLedgerBusy(false);
+                            }
+                          }}
+                        >
+                          {t.longTerm.ledgerApprove}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={ledgerBusy}
+                        onClick={async () => {
+                          setLedgerBusy(true);
+                          try {
+                            const res = await api.deleteProjectLedger(id, entry.id);
+                            setLedger(res.entries);
+                          } finally {
+                            setLedgerBusy(false);
+                          }
+                        }}
+                      >
+                        {t.longTerm.delete}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
 

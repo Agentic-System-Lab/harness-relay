@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEve
 import {
   AGENT_LIMITS,
   LANGS,
+  LEAD_RUN_KINDS,
   MAX_ACCOUNT_LABEL,
   OPEN_PROVIDERS,
   PROVIDERS,
@@ -27,6 +28,7 @@ import {
   type Lang,
   type LeadAgentSettings,
   type LeadNativeConfig,
+  type LeadRunKind,
   type LoginMethod,
   type LoginSessionView,
   type MemorySettings,
@@ -594,6 +596,7 @@ export function SettingsPage({
               {settings && leadShown && (
                 <LeadCard
                   lead={settings.lead}
+                  leadByKind={settings.leadByKind}
                   chatTitles={settings.chatTitles}
                   focusReading={settings.focusReading}
                   providers={providers}
@@ -699,7 +702,13 @@ export function SettingsPage({
             </CategoryPanel>
 
             <CategoryPanel category="notifications" shown={shownCategory}>
-              <NotificationsCard />
+              <NotificationsCard
+                quietRuns={settings?.quietRuns}
+                onQuietRuns={async (on) => {
+                  const view = await api.updateSettings({ quietRuns: on });
+                  setSettings(view);
+                }}
+              />
               <HomeScreenGuide phone={browsers.phone} />
             </CategoryPanel>
 
@@ -1199,6 +1208,7 @@ function MembersOverview({
  */
 function LeadCard({
   lead: saved,
+  leadByKind: savedLeadByKind,
   chatTitles,
   focusReading,
   providers,
@@ -1207,6 +1217,7 @@ function LeadCard({
   onSettings,
 }: {
   lead: LeadAgentSettings;
+  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /** Whether the lead agent names new chats, as saved (its row's draft until the card's Save). */
   chatTitles: boolean;
   /** Whether chats open in focus reading, as saved (its row's draft until the card's Save). */
@@ -1218,6 +1229,8 @@ function LeadCard({
 }) {
   const t = useT();
   const [lead, setLead] = useState<LeadAgentSettings>(saved);
+  const [routingDraft, setRoutingDraft] = useState<Partial<Record<LeadRunKind, LeadAgentSettings | null>>>({});
+  useEffect(() => setRoutingDraft({}), [savedLeadByKind]);
   // A failed save is shown as an error, so it cannot pass for "saved".
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1250,7 +1263,9 @@ function LeadCard({
     (lead.effort ?? '') === (saved.effort ?? '') &&
     (lead.account ?? '') === (saved.account ?? '') &&
     sameLeadNative(lead.native, saved.native);
-  const unchanged = leadUnchanged && titles === chatTitles && focus === focusReading && !changes(memoryDraft) && !changes(suggestionsDraft);
+  const routingChanged = Object.keys(routingDraft).length > 0;
+  const unchanged =
+    leadUnchanged && !routingChanged && titles === chatTitles && focus === focusReading && !changes(memoryDraft) && !changes(suggestionsDraft);
 
   const [savedShown, flashSaved] = useSavedNote();
 
@@ -1259,14 +1274,16 @@ function LeadCard({
     setBusy(true);
     setError('');
     try {
-      if (!leadUnchanged || titles !== chatTitles || focus !== focusReading) {
+      if (!leadUnchanged || routingChanged || titles !== chatTitles || focus !== focusReading) {
         const view = await api.updateSettings({
           ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
+          ...(routingChanged ? { leadByKind: routingDraft } : {}),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
         });
         // The next chat this browser opens opens as it will stay (`focusReading()`).
         saveFocusReading(browserStorage(), view.focusReading);
+        setRoutingDraft({});
         onSettings(view);
       }
       // A draft changed again while it was saved stays, to be saved next.
@@ -1368,6 +1385,56 @@ function LeadCard({
             saved={saved.provider === lead.provider ? saved.native : undefined}
             onChange={(native) => setLead({ ...lead, native })}
           />
+        </LibraryCategory>
+        <LibraryCategory id={LEAD_ROWS.routing} title={t.longTerm.routingTitle} hint={t.longTerm.routingSummary}>
+          <div className="lead-routing-section">
+            <p className="muted small">{t.longTerm.routingHint}</p>
+            <div className="lead-routing-list">
+              {LEAD_RUN_KINDS.map((kind) => {
+                const eff = kind in routingDraft ? routingDraft[kind] : savedLeadByKind?.[kind];
+                const curProvider = eff?.provider ?? '';
+                const curModel = eff?.model ?? '';
+                const available = providers.filter((p) => !p.paused && p.installed);
+                return (
+                  <div key={kind} className="lead-routing-row">
+                    <span className="small lead-routing-label">{t.longTerm.routingKindLabels[kind] ?? kind}</span>
+                    <select
+                      aria-label={`${t.longTerm.routingKindLabels[kind] ?? kind} provider`}
+                      value={curProvider}
+                      onChange={(e) => {
+                        const nextP = e.target.value as Provider | '';
+                        setRoutingDraft((d) => ({
+                          ...d,
+                          [kind]: nextP ? { provider: nextP, ...(curModel ? { model: curModel } : {}) } : null,
+                        }));
+                      }}
+                    >
+                      <option value="">{t.longTerm.routingInherit}</option>
+                      {available.map((p) => (
+                        <option key={p.provider} value={p.provider}>
+                          {providerLabel(p.provider, providers)}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      disabled={!curProvider}
+                      placeholder={t.longTerm.routingModelPlaceholder}
+                      value={curModel}
+                      onChange={(e) => {
+                        if (!curProvider) return;
+                        const model = e.target.value;
+                        setRoutingDraft((d) => ({
+                          ...d,
+                          [kind]: { provider: curProvider as Provider, ...(model.trim() ? { model } : {}) },
+                        }));
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.chatTitles} title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
           <ChatTitlesSection on={titles} onChange={setTitles} />
