@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 101 takes away: P1 Wave 4 tables (`memory_tidy_runs`, `project_ledger`, `expired_approvals`). */
+const UNDO_SCHEMA_101 =
+  'DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals; DROP INDEX IF EXISTS project_ledger_group_state; DROP TABLE IF EXISTS project_ledger; DROP INDEX IF EXISTS memory_tidy_runs_started; DROP TABLE IF EXISTS memory_tidy_runs;';
 /** What a rewind to before schema 100 takes away: P1 Wave 3 memory scope columns & memory_embeddings table. */
-const UNDO_SCHEMA_100 =
-  'DROP TABLE IF EXISTS memory_embeddings; DROP INDEX IF EXISTS memories_group; DROP INDEX IF EXISTS memories_norm_cwd; ALTER TABLE memories DROP COLUMN group_id; ALTER TABLE memories DROP COLUMN normalized_cwd;';
+const UNDO_SCHEMA_100 = `${UNDO_SCHEMA_101} DROP TABLE IF EXISTS memory_embeddings; DROP INDEX IF EXISTS memories_group; DROP INDEX IF EXISTS memories_norm_cwd; ALTER TABLE memories DROP COLUMN group_id; ALTER TABLE memories DROP COLUMN normalized_cwd;`;
 /** What a rewind to before schema 99 takes away: RFC-003 messages.silent and alert_dedupe table. */
 const UNDO_SCHEMA_99 = `${UNDO_SCHEMA_100} DROP TABLE IF EXISTS alert_dedupe; ALTER TABLE messages DROP COLUMN silent;`;
 /** What a rewind to before schema 98 takes away: RFC-002 reply clock columns, wake_reasons, and agent_task_views. */

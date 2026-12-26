@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import { projectLedgerNeedsReview, splitLedgerBlocks } from '../shared/projectLedger';
 import { taskProgressDone } from '../shared/projectProgress';
 import { projectAskCanSend, projectAskCommitAllowed } from '../shared/projectAsk';
 import { workspaceAskCanSend, workspaceAskCommitAllowed, workspaceAskHasContent } from '../shared/workspaceAsk';
@@ -4190,7 +4191,37 @@ export class Orchestrator {
     provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<{ shares: string[]; undone: TaskUndone[] }> {
     const none = { shares: [], undone: [] };
-    if (!this.store.taskGroupOf(conv.id)) return none;
+    const taskGroup = this.store.taskGroupOf(conv.id);
+    if (!taskGroup) return none;
+    // P1 B1: extract `<ledger category="...">` blocks from finished agent replies; ALWAYS enters `pending` (A6).
+    if (finished) {
+      const ledgerNow = Date.now();
+      for (let i = from; i < msg.parts.length; i++) {
+        const part = msg.parts[i]!;
+        if (part.type !== 'text') continue;
+        const lSplit = splitLedgerBlocks(part.text);
+        if (!lSplit.ops.length) continue;
+        for (const lop of lSplit.ops) {
+          this.store.saveProjectLedgerEntry({
+            id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+            groupId: taskGroup.id,
+            category: lop.category,
+            text: lop.text,
+            state: projectLedgerNeedsReview('agent') ? 'pending' : 'active',
+            author: { kind: 'agent', name: agent.name, provider: agent.provider },
+            conversationId: conv.id,
+            messageId: msg.id,
+            createdAt: ledgerNow,
+            updatedAt: ledgerNow,
+          });
+        }
+        if (lSplit.text) part.text = lSplit.text;
+        else {
+          msg.parts.splice(i, 1);
+          i--;
+        }
+      }
+    }
     const ops: TaskOp[] = [];
     const splits: { part: Extract<MessagePart, { type: 'text' }>; text: string }[] = [];
     for (let i = from; i < msg.parts.length; i++) {
@@ -11885,6 +11916,15 @@ export class Orchestrator {
       scope.kind === 'project' ? { groupId: scope.groupId, convIds: convIds ?? [] } : undefined,
     );
     const memoryReview = scope.kind === 'all' ? this.store.pendingMemoryReviewSummary() : undefined;
+    const titleById = new Map(allConvs.map((c) => [c.id, c.title]));
+    const expiredApprovals = this.store.expiredApprovals(convIds).map((e) => ({
+      id: e.id,
+      conversationId: e.conversationId,
+      title: titleById.get(e.conversationId) ?? e.conversationId,
+      toolName: e.toolName,
+      summary: e.summary,
+      expiredAt: e.expiredAt,
+    }));
 
     return buildAttention(
       {
@@ -11893,11 +11933,26 @@ export class Orchestrator {
         replyTimeouts,
         outbox,
         briefs,
+        expiredApprovals,
         ...(memoryReview ? { memoryReview } : {}),
       },
       scope,
       this.clock(),
     );
+  }
+
+  /**
+   * User-clicked one-click rerun for a restart-expired approval (P1 B11).
+   * Dismisses the expired approval record and re-runs the interrupted agent turn cleanly via `retry()`.
+   * NEVER auto-executes tools directly and NEVER mutates `allowRules`.
+   */
+  async rerunExpiredApproval(convId: string, approvalId: string): Promise<void> {
+    const rec = this.store.expiredApproval(approvalId);
+    if (!rec || rec.conversationId !== convId || rec.dismissedAt !== undefined) {
+      throw new HttpError(404, t().messageNotFound);
+    }
+    this.store.dismissExpiredApproval(approvalId, this.clock());
+    await this.retry(convId, rec.messageId);
   }
 
   /**
@@ -14799,6 +14854,14 @@ export class Orchestrator {
       durable.transition(runId, 'aborted', { detail: { reason: 'gone' } });
       return undefined;
     }
+    // P1 B11: if this run was waiting on a human approval that expired across restart, NEVER auto-retry the turn.
+    // Surface a readable hand-back card listing tool name + masked summary so the user decides whether to rerun.
+    const expired = this.store.expiredApprovals([conv.id]);
+    if (expired.length > 0) {
+      durable.transition(runId, 'aborted', { detail: { reason: 'expired-approval' } });
+      this.handBack(conv, 'expired-approval', t().expiredApprovalHandBack(expired));
+      return undefined;
+    }
     const cp = rec.checkpoint;
     // A run that was over and handing what came next to the run its end started (`DurableCheckpoint.outcome`): no turn
     // of it is left, and its tracking schedule already had its end (`trackedRunEnded()`).
@@ -15156,6 +15219,8 @@ export class Orchestrator {
           }
           return false;
         }
+        case 'schedule_retry':
+          return false;
       }
     });
   }

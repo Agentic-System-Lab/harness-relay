@@ -17,7 +17,9 @@ import {
   type MemoryNoteUpdate,
   type MemoryPartNote,
   type MemorySettings,
+  type MemoryTidyPreview,
   type MemoryTidyReport,
+  type MemoryTidyRunRecord,
   type MemoryView,
   type Provider,
 } from '../shared/types';
@@ -131,6 +133,8 @@ interface Meta {
   lastTidySuccessAt?: number;
   /** Consecutive background tidy failure count for single health alert dedupe (B3). */
   tidyFailureStreak?: number;
+  /** Rotating cold-note cursor for M3 so notes beyond `tidyNotes` (300) reach 100% inspection coverage. */
+  tidyCursor?: number;
   purgedSinceView?: number;
 }
 
@@ -191,6 +195,7 @@ export class LongTermMemory {
       ...(raw.lastTidy && typeof raw.lastTidy.at === 'number' ? { lastTidy: raw.lastTidy } : {}),
       ...(typeof raw.lastTidySuccessAt === 'number' ? { lastTidySuccessAt: raw.lastTidySuccessAt } : {}),
       ...(typeof raw.tidyFailureStreak === 'number' && raw.tidyFailureStreak > 0 ? { tidyFailureStreak: raw.tidyFailureStreak } : {}),
+      ...(typeof raw.tidyCursor === 'number' && Number.isInteger(raw.tidyCursor) && raw.tidyCursor >= 0 ? { tidyCursor: raw.tidyCursor } : {}),
       ...(typeof raw.purgedSinceView === 'number' && raw.purgedSinceView > 0 ? { purgedSinceView: raw.purgedSinceView } : {}),
     };
   }
@@ -248,7 +253,13 @@ export class LongTermMemory {
       proposals,
       ...(purged ? { purgedSinceView: purged } : {}),
       index: this.store.memoryIndexMode(),
+      tidyRuns: this.store.memoryTidyRuns(20),
     };
+  }
+
+  /** Recent tidy audit records (`GET /api/memory/tidy-runs`, P1 M3). */
+  tidyRuns(limit = 20): MemoryTidyRunRecord[] {
+    return this.store.memoryTidyRuns(limit);
   }
 
   /**
@@ -817,10 +828,49 @@ export class LongTermMemory {
     this.startTidy(false);
   }
 
+  /**
+   * Dry-run tidy preview (P1 M3): runs Tier 1 (exact rule dedupe) and Tier 2 (lexical near-duplicate clustering)
+   * with ZERO mutations to `memories`, records a `dry_run = 1` audit row in `memory_tidy_runs`, and returns the preview.
+   */
+  dryRunTidy(): MemoryTidyPreview {
+    if (!this.config.enabled) throw new HttpError(409, t().memoryOff);
+    const startedAt = Date.now();
+    const meta = this.meta();
+    const active = this.store.memoryNotes().filter((n) => n.state === 'active');
+    const { batch } = selectTidyBatch(active, meta.tidyCursor ?? 0, MEMORY_LIMITS.tidyNotes);
+    const plan = planTieredTidy(batch, this.config.review);
+    const preview: MemoryTidyPreview = {
+      scanned: batch.length,
+      ruleDeduped: plan.ruleChanges.length,
+      nearDeduped: plan.nearChanges.length,
+      llmCalled: false,
+      changes: [
+        ...plan.ruleChanges.map((c) => ({ ...c, tier: 'rule' as const })),
+        ...plan.nearChanges.map((c) => ({ ...c, tier: 'near' as const })),
+      ],
+      summary: `Preview scanned ${batch.length} active notes: ${plan.ruleChanges.length} exact duplicate(s), ${plan.nearChanges.length} near-duplicate candidate(s).`,
+    };
+    this.store.recordMemoryTidyRun({
+      id: `tr_${randomBytes(5).toString('hex')}`,
+      startedAt,
+      endedAt: Date.now(),
+      auto: false,
+      dryRun: true,
+      scanned: preview.scanned,
+      ruleDeduped: preview.ruleDeduped,
+      nearDeduped: preview.nearDeduped,
+      llmCalled: false,
+      applied: 0,
+      summary: preview.summary,
+    });
+    return preview;
+  }
+
   private startTidy(auto: boolean): void {
     const abort = new AbortController();
     const lang = currentLang();
-    const done = withLang(lang, () => this.tidy(lang, abort.signal))
+    const startedAt = Date.now();
+    const done = withLang(lang, () => this.tidy(lang, abort.signal, auto, startedAt))
       .catch((err) => {
         if (abort.signal.aborted) return;
         const msg = (err as Error).message;
@@ -831,6 +881,19 @@ export class LongTermMemory {
         meta.lastTidy = { at: Date.now(), changes: 0, error: msg.slice(0, 500) };
         meta.tidyFailureStreak = streak;
         this.saveMeta(meta);
+        this.store.recordMemoryTidyRun({
+          id: `tr_${randomBytes(5).toString('hex')}`,
+          startedAt,
+          endedAt: Date.now(),
+          auto,
+          dryRun: false,
+          scanned: 0,
+          ruleDeduped: 0,
+          nearDeduped: 0,
+          llmCalled: false,
+          applied: 0,
+          error: msg.slice(0, 500),
+        });
       })
       .finally(() => {
         this.tidyRun = undefined;
@@ -838,12 +901,14 @@ export class LongTermMemory {
     this.tidyRun = { abort, done, auto };
   }
 
-  private async tidy(lang: Lang, signal: AbortSignal): Promise<void> {
+  private async tidy(lang: Lang, signal: AbortSignal, auto = false, startedAt = Date.now()): Promise<void> {
     const meta = this.meta();
     const all = this.store.memoryNotes();
-    // The newest notes that agents get: those waiting for the user are the user's to decide.
-    const notes = all.filter((n) => n.state === 'active').slice(0, MEMORY_LIMITS.tidyNotes);
-    if (!notes.length) return;
+    const active = all.filter((n) => n.state === 'active');
+    if (!active.length) return;
+    // M3: cold-note cursor rotation ensures notes beyond `tidyNotes` (300) reach 100% coverage across passes.
+    const { batch: notes, nextCursor } = selectTidyBatch(active, meta.tidyCursor ?? 0, MEMORY_LIMITS.tidyNotes);
+    const tiered = planTieredTidy(notes, this.config.review);
     const since = meta.lastTidySuccessAt ?? (meta.lastTidy && !meta.lastTidy.error ? meta.lastTidy.at : 0);
     const sources = notes
       .filter((n) => n.updatedAt > since && n.author.kind === 'agent' && n.conversationId && n.messageId)
@@ -877,7 +942,7 @@ export class LongTermMemory {
       systemPrompt: TIDY_BRIEFING,
       cwd: this.settings.defaultCwd,
       permission: 'read-only',
-      timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+      timeoutMs: Math.min(this.settings.limits().turnTimeoutMinutes * 60_000, 10 * 60_000),
       stateKey: stateKeys.memory(),
       // Nothing of an earlier tidying is read again: each one starts from the notes as they are.
       freshState: true,
@@ -890,11 +955,17 @@ export class LongTermMemory {
       },
     });
     if (signal.aborted) return;
-    const { changes, summary } = parseTidyReply(reply);
+    const { changes: llmChanges, summary } = parseTidyReply(reply);
+    // Combine Tier 1 exact-rule dedupes with Tier 3 LLM changes (deduplicating target ids).
+    const ruleIds = new Set(tiered.ruleChanges.map((c) => c.id).filter(Boolean));
+    const combinedChanges: TidyChange[] = [
+      ...tiered.ruleChanges,
+      ...llmChanges.filter((c) => !c.id || !ruleIds.has(c.id)),
+    ];
     // The notes as they are now: the user or an agent may have changed some while the lead agent read.
     const current = new Map(this.store.memoryNotes().map((n) => [n.id, n]));
     const given = new Set(notes.filter((n) => current.get(n.id)?.updatedAt === n.updatedAt).map((n) => n.id));
-    const result = applyTidy(changes, current, given, lead.provider, Date.now(), this.config.review);
+    const result = applyTidy(combinedChanges, current, given, lead.provider, Date.now(), this.config.review);
     this.store.memoryWrites(() => {
       // Write new/updated/proposed notes first; verify merged replacement exists before archiving replaced rows.
       const archivedIds = new Set(result.archived.map((n) => n.id));
@@ -913,8 +984,22 @@ export class LongTermMemory {
     const nowDone = Date.now();
     after.lastTidy = { at: nowDone, changes: result.applied, ...(summary ? { summary: summary.slice(0, 1000) } : {}) };
     after.lastTidySuccessAt = nowDone;
+    after.tidyCursor = nextCursor;
     delete after.tidyFailureStreak;
     this.saveMeta(after);
+    this.store.recordMemoryTidyRun({
+      id: `tr_${randomBytes(5).toString('hex')}`,
+      startedAt,
+      endedAt: nowDone,
+      auto,
+      dryRun: false,
+      scanned: notes.length,
+      ruleDeduped: tiered.ruleChanges.length,
+      nearDeduped: tiered.nearChanges.length,
+      llmCalled: true,
+      applied: result.applied,
+      ...(summary ? { summary: summary.slice(0, 1000) } : {}),
+    });
   }
 
   /** The record a note is checked against: the user's messages before the reply that saved it, and that reply. */
@@ -1208,4 +1293,126 @@ export function applyTidy(
     }
   }
   return { saved: [...out.values()], archived, proposed, mergedChecks, applied };
+}
+
+/**
+ * Cold-note cursor batch selection (P1 M3):
+ * When active notes exceed `limit` (300), rotates deterministically through `[cursor .. cursor+limit)`
+ * wrapping around so cold notes 301..N achieve 100% inspection coverage across passes.
+ */
+export function selectTidyBatch(
+  active: readonly MemoryNote[],
+  cursor: number,
+  limit: number,
+): { batch: MemoryNote[]; nextCursor: number } {
+  if (active.length <= limit) return { batch: [...active], nextCursor: 0 };
+  const start = ((cursor % active.length) + active.length) % active.length;
+  const batch: MemoryNote[] = [];
+  for (let i = 0; i < limit; i++) {
+    batch.push(active[(start + i) % active.length]!);
+  }
+  const nextCursor = (start + limit) % active.length;
+  return { batch, nextCursor };
+}
+
+/**
+ * Tier 1 (exact rule dedupe) + Tier 2 (lexical near-duplicate clustering) deterministic tidy planner (P1 M3).
+ * Never touches user-owned notes; computes `needsReview` via `memoryChangeReview()`.
+ */
+export function planTieredTidy(
+  notes: readonly MemoryNote[],
+  review: boolean,
+): {
+  ruleChanges: (TidyChange & { needsReview: boolean })[];
+  nearChanges: (TidyChange & { needsReview: boolean })[];
+} {
+  const scopeKey = (n: MemoryNote) => `${n.normalizedCwd ?? n.cwd ?? ''}\0${n.groupId ?? ''}`;
+  const normText = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const noteRank = (n: MemoryNote) =>
+    (usersOwn(n) ? 1000 : 0) + (n.pinned ? 100 : 0) + BASIS_RANK[n.basis] * 10 + (n.updatedAt / 1e15);
+
+  const ruleChanges: (TidyChange & { needsReview: boolean })[] = [];
+  const exactDropped = new Set<string>();
+  const byExact = new Map<string, MemoryNote[]>();
+  for (const n of notes) {
+    if (n.state !== 'active') continue;
+    const k = `${scopeKey(n)}\0${normText(n.text)}`;
+    const list = byExact.get(k) ?? [];
+    list.push(n);
+    byExact.set(k, list);
+  }
+  for (const group of byExact.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => noteRank(b) - noteRank(a));
+    for (const dup of group.slice(1)) {
+      if (usersOwn(dup)) continue;
+      const verdict = memoryChangeReview({
+        actor: 'lead',
+        op: 'archive',
+        cwd: dup.cwd,
+        review,
+        usersOwn: false,
+        pinnedBy: dup.pinned,
+      });
+      if (verdict === 'refuse') continue;
+      exactDropped.add(dup.id);
+      ruleChanges.push({
+        op: 'remove',
+        id: dup.id,
+        reason: 'Exact duplicate of another active note in the same scope',
+        needsReview: verdict === 'review',
+      });
+    }
+  }
+
+  // Tier 2: lexical Jaccard near-duplicate pairs within the same canonical scope.
+  const nearChanges: (TidyChange & { needsReview: boolean })[] = [];
+  const nearSeen = new Set<string>();
+  const byScope = new Map<string, { note: MemoryNote; terms: Set<string> }[]>();
+  for (const n of notes) {
+    if (n.state !== 'active' || exactDropped.has(n.id)) continue;
+    const terms = new Set(memoryTerms(n.text));
+    if (terms.size < 3) continue;
+    const sk = scopeKey(n);
+    const list = byScope.get(sk) ?? [];
+    list.push({ note: n, terms });
+    byScope.set(sk, list);
+  }
+  for (const bucket of byScope.values()) {
+    for (let i = 0; i < bucket.length; i++) {
+      const a = bucket[i]!;
+      if (nearSeen.has(a.note.id)) continue;
+      for (let j = i + 1; j < bucket.length; j++) {
+        const b = bucket[j]!;
+        if (nearSeen.has(b.note.id)) continue;
+        let inter = 0;
+        for (const t of a.terms) if (b.terms.has(t)) inter++;
+        const union = a.terms.size + b.terms.size - inter;
+        const jaccard = union > 0 ? inter / union : 0;
+        if (jaccard >= 0.72) {
+          const [keep, drop] = noteRank(a.note) >= noteRank(b.note) ? [a.note, b.note] : [b.note, a.note];
+          if (usersOwn(drop)) continue;
+          const verdict = memoryChangeReview({
+            actor: 'lead',
+            op: 'archive',
+            cwd: drop.cwd,
+            review,
+            usersOwn: false,
+            pinnedBy: drop.pinned,
+          });
+          if (verdict === 'refuse') continue;
+          nearSeen.add(drop.id);
+          nearChanges.push({
+            op: 'merge',
+            ids: [keep.id, drop.id],
+            text: keep.text,
+            reason: `Near-duplicate (${Math.round(jaccard * 100)}% lexical overlap)`,
+            needsReview: verdict === 'review',
+          });
+        }
+      }
+    }
+  }
+
+  return { ruleChanges, nearChanges };
 }

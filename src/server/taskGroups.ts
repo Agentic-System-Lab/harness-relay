@@ -21,6 +21,7 @@ import {
 import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp } from '../shared/task';
 import { closesLoop } from '../shared/taskDepends';
 import { taskDelta, type TaskBoardView } from '../shared/taskWake';
+import { renderProjectLedgerBlock } from '../shared/projectLedger';
 import { HttpError } from './errors';
 import { isApprovedTaskNote, t } from './i18n';
 import { TASK_LEFT, taskContext, taskDeltaSection, taskMessagesSection } from './prompt';
@@ -448,6 +449,33 @@ function blankNamed(a: TaskPartAction, blank: (text: string) => { text: string; 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /**
+ * Server-only extraction of the latest real human user words from `messages` for cross-thread handoffs (P1 B4).
+ * Strictly ignores agent replies and system-generated user turns (`autoFix`, `scheduled`, `suggested`, `job`, agent `taskWake`),
+ * masks secrets via `redactKeyFormats` + `redactValues`, and bounds length to `TASK_LIMITS.handoffFieldChars`.
+ * Agents can NEVER forge or supply this field (rejects N16).
+ */
+export function extractLatestUserWords(messages: readonly ChatMessage[], known: readonly string[] = []): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind !== 'user') continue;
+    if (m.autoFix || m.scheduled || m.suggested || m.eventSource === 'job') continue;
+    if (m.taskWake && !('byUser' in m.taskWake)) continue;
+    const raw = m.parts
+      .map((p) => (p.type === 'text' ? p.text : ''))
+      .join('\n')
+      .trim();
+    if (!raw) continue;
+    const masked = redactValues(redactKeyFormats(raw).text, known).text;
+    const cleaned = masked.replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
+    return cleaned.length > TASK_LIMITS.handoffFieldChars
+      ? `${cleaned.slice(0, TASK_LIMITS.handoffFieldChars - 1).trimEnd()}…`
+      : cleaned;
+  }
+  return undefined;
+}
+
+/**
  * Applies a reply's task blocks for the thread `conv` of its task group: messages sent, cards made or changed, the
  * thread's purpose said. Returns what each block did, for the reply's card: every block has its line, done or not and
  * why; undefined when the conversation is not a thread of a task group (the blocks then stay in the text). A block is
@@ -482,6 +510,7 @@ export function applyTaskOps(
   const hiddenOf = (n: number) => (n ? { hidden: n } : {});
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
+  const serverUserWords = extractLatestUserWords(conv.messages, known);
   // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
   // Discovery chats never enter task-review, so their messages are never held indefinitely.
   const held = holdsTaskMessage(group.task.review, false, conv.taskRole === 'discovery') ? { held: true as const } : {};
@@ -508,7 +537,7 @@ export function applyTaskOps(
         const risks = cleanField(op.handoff.risks);
         const artifact = cleanField(op.handoff.artifact);
         if (owner || criteria || scope || risks || artifact) {
-          // Agents can never set `artifactVerified` or `changedFiles`: those come only from `shareWork()`.
+          // Agents can never set `artifactVerified`, `changedFiles`, or `userWords`: those come only from the server.
           handoff = {
             ...(owner ? { owner } : {}),
             ...(criteria ? { criteria } : {}),
@@ -517,6 +546,9 @@ export function applyTaskOps(
             ...(artifact ? { artifact } : {}),
           };
         }
+      }
+      if (serverUserWords) {
+        handoff = { ...(handoff ?? {}), userWords: serverUserWords };
       }
       const hidden = hiddenOf(totalHidden);
       const target = messageTarget(op.to);
@@ -823,6 +855,7 @@ export function taskNow(
   const folders = root
     ? { root, ...(inIt ? { inIt: true } : {}), ...(inIt && !sharesWithProject(store, conv, member) ? { readOnly: true } : {}) }
     : undefined;
+  const ledgerBlock = renderProjectLedgerBlock(store.projectLedger(group.id));
   const context = taskContext({
     name: group.name,
     goal: group.task.goal,
@@ -831,6 +864,7 @@ export function taskNow(
     cards,
     ...(folders ? { folders } : {}),
     review: group.task.review,
+    ...(ledgerBlock ? { ledgerBlock } : {}),
   });
   const digest = createHash('sha256').update(context).digest('hex').slice(0, 16);
   const key = `${TASK_SEEN}${group.id}:${digest}`;

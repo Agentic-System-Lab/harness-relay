@@ -1311,6 +1311,7 @@ export const en: Messages = {
       'task-permission': 'Back to you: a lower-permission task messaged this task; paused for your confirmation.',
       'task-reply-cycle': 'Back to you: a message expecting a reply would form a circular wait; paused for you to break the loop.',
       'task-reply-timeout': 'Back to you: waiting for another task to reply timed out.',
+      'expired-approval': 'Back to you: a pending approval expired during a server restart (not auto-executed); review and rerun if desired.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',

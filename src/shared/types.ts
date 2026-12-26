@@ -1466,6 +1466,77 @@ export interface MemoryView {
   purgedSinceView?: number;
   /** Lexical index backend currently active for recall (`fts5` or `scan` fallback). */
   index?: 'fts5' | 'scan';
+  /** Recent tidy audit records from `memory_tidy_runs` (P1 M3). */
+  tidyRuns?: MemoryTidyRunRecord[];
+}
+
+export interface MemoryTidyRunRecord {
+  id: string;
+  startedAt: number;
+  endedAt: number;
+  auto: boolean;
+  dryRun: boolean;
+  scanned: number;
+  ruleDeduped: number;
+  nearDeduped: number;
+  llmCalled: boolean;
+  applied: number;
+  summary?: string;
+  error?: string;
+}
+
+export interface MemoryTidyPreview {
+  scanned: number;
+  ruleDeduped: number;
+  nearDeduped: number;
+  llmCalled: boolean;
+  changes: {
+    op: 'update' | 'merge' | 'remove' | 'pin' | 'unpin';
+    id?: string;
+    ids?: string[];
+    text?: string;
+    reason?: string;
+    tier: 'rule' | 'near' | 'llm';
+    needsReview?: boolean;
+  }[];
+  summary?: string;
+}
+
+export const LEDGER_CATEGORIES = ['constraint', 'decision', 'open_question', 'correction'] as const;
+export type LedgerCategory = (typeof LEDGER_CATEGORIES)[number];
+export type LedgerState = 'active' | 'pending' | 'archived';
+
+export const LEDGER_LIMITS = {
+  maxEntriesPerProject: 200,
+  maxEntryChars: 500,
+  promptTokens: 900,
+  minConstraintTokens: 220,
+  minOpenQuestionTokens: 220,
+} as const;
+
+export interface ProjectLedgerEntry {
+  id: string;
+  groupId: string;
+  category: LedgerCategory;
+  text: string;
+  state: LedgerState;
+  author: MemoryAuthor;
+  conversationId?: string;
+  messageId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ExpiredApprovalRecord {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  partIdx: number;
+  toolName: string;
+  summary: string;
+  createdAt: number;
+  expiredAt: number;
+  dismissedAt?: number;
 }
 
 export interface MemoryNoteCreate {
@@ -2346,6 +2417,7 @@ export const HAND_BACK_REASONS = [
   'task-permission',
   'task-reply-cycle',
   'task-reply-timeout',
+  'expired-approval',
   'task-review',
   'task-unshared',
   'budget',
@@ -5187,7 +5259,8 @@ export type DurableTimerKind =
   | 'queue_retry'
   | 'task_wake'
   | 'reply_reminder'
-  | 'reply_timeout';
+  | 'reply_timeout'
+  | 'schedule_retry';
 
 /**
  * A timer's life: `pending` until it is due; `claimed` once the scheduler took it to act on, until what it starts holds
@@ -5776,6 +5849,8 @@ export interface TaskMessageHandoff {
   artifactVerified?: true;
   /** Authoritative count of changed files when attached by `shareWork()`. */
   changedFiles?: number;
+  /** Server-extracted latest human user words from the sender conversation (P1 B4; never model-authored). */
+  userWords?: string;
 }
 
 /** One card of a task board. */

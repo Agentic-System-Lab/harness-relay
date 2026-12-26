@@ -1322,6 +1322,47 @@ const MIGRATIONS: string[] = [
     text_hash  TEXT NOT NULL,
     updated_at INTEGER NOT NULL
   );`,
+  // 101: P1 Wave 4 — M3 tidy audit log, B1 project working state ledger, B11 restart-surviving expired approvals.
+  `CREATE TABLE IF NOT EXISTS memory_tidy_runs (
+    id           TEXT PRIMARY KEY,
+    started_at   INTEGER NOT NULL,
+    ended_at     INTEGER NOT NULL,
+    auto         INTEGER NOT NULL DEFAULT 0,
+    dry_run      INTEGER NOT NULL DEFAULT 0,
+    scanned      INTEGER NOT NULL DEFAULT 0,
+    rule_deduped INTEGER NOT NULL DEFAULT 0,
+    near_deduped INTEGER NOT NULL DEFAULT 0,
+    llm_called   INTEGER NOT NULL DEFAULT 0,
+    applied      INTEGER NOT NULL DEFAULT 0,
+    summary      TEXT,
+    error        TEXT
+  );
+  CREATE INDEX IF NOT EXISTS memory_tidy_runs_started ON memory_tidy_runs(started_at DESC);
+  CREATE TABLE IF NOT EXISTS project_ledger (
+    id              TEXT PRIMARY KEY,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    category        TEXT NOT NULL CHECK (category IN ('constraint', 'decision', 'open_question', 'correction')),
+    text            TEXT NOT NULL,
+    state           TEXT NOT NULL CHECK (state IN ('active', 'pending', 'archived')),
+    author          TEXT NOT NULL,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+    message_id      TEXT,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS project_ledger_group_state ON project_ledger(group_id, state, updated_at DESC);
+  CREATE TABLE IF NOT EXISTS expired_approvals (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id      TEXT NOT NULL,
+    part_idx        INTEGER NOT NULL,
+    tool_name       TEXT NOT NULL,
+    summary         TEXT NOT NULL,
+    created_at      INTEGER NOT NULL,
+    expired_at      INTEGER NOT NULL,
+    dismissed_at    INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS expired_approvals_active ON expired_approvals(conversation_id, dismissed_at) WHERE dismissed_at IS NULL;`,
 ];
 
 /**

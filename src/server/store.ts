@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
-import { redactSecrets } from './redact';
+import { redactKeyFormats, redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { ftsToken, memoryTerms } from '../shared/memory';
 import { normalizeMemoryPath } from './memoryScope';
@@ -31,9 +31,14 @@ import type {
   ConversationSummary,
   AlertKind,
   ActiveBriefSynthesis,
+  ExpiredApprovalRecord,
   InboxItem,
   InboxProjectAdjustment,
   InboxProjectBrief,
+  LedgerCategory,
+  LedgerState,
+  MemoryTidyRunRecord,
+  ProjectLedgerEntry,
   InboxReadRequest,
   InboxSummary,
   Lang,
@@ -531,7 +536,8 @@ function parseMessageHandoff(json: string | null): TaskMessageHandoff | undefine
   const artifactVerified = raw.artifactVerified === true ? (true as const) : undefined;
   const changedFiles =
     typeof raw.changedFiles === 'number' && Number.isInteger(raw.changedFiles) && raw.changedFiles >= 0 ? raw.changedFiles : undefined;
-  if (!owner && !criteria && !scope && !risks && !artifact && changedFiles === undefined) return undefined;
+  const userWords = str('userWords');
+  if (!owner && !criteria && !scope && !risks && !artifact && changedFiles === undefined && !userWords) return undefined;
   return {
     ...(owner ? { owner } : {}),
     ...(criteria ? { criteria } : {}),
@@ -540,6 +546,7 @@ function parseMessageHandoff(json: string | null): TaskMessageHandoff | undefine
     ...(artifact ? { artifact } : {}),
     ...(artifact && artifactVerified ? { artifactVerified } : {}),
     ...(changedFiles !== undefined ? { changedFiles } : {}),
+    ...(userWords ? { userWords } : {}),
   };
 }
 
@@ -1725,14 +1732,27 @@ export class Store {
     transaction(db, () => {
       const waiting = db
         .prepare(
-          `SELECT p.message_id, p.idx, p.type, p.data FROM message_parts p JOIN messages m ON m.id = p.message_id
+          `SELECT m.conversation_id, m.created_at, p.message_id, p.idx, p.type, p.data
+           FROM message_parts p JOIN messages m ON m.id = p.message_id
            WHERE m.status = 'streaming' AND p.type IN ('approval', 'handover')`,
         )
-        .all() as { message_id: string; idx: number; type: string; data: string | null }[];
+        .all() as { conversation_id: string; created_at: number; message_id: string; idx: number; type: string; data: string | null }[];
       const expire = db.prepare('UPDATE message_parts SET data = ? WHERE message_id = ? AND idx = ?');
+      const recordExpired = db.prepare(
+        `INSERT OR IGNORE INTO expired_approvals (id, conversation_id, message_id, part_idx, tool_name, summary, created_at, expired_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const now = Date.now();
       for (const r of waiting) {
         const data = parseJson<Record<string, unknown>>(r.data, {});
         if (data.status === 'pending' || (r.type === 'handover' && data.status === 'active')) {
+          if (r.type === 'approval' && data.status === 'pending') {
+            const toolName = String(data.tool ?? data.title ?? 'approval').slice(0, 120);
+            const rawSummary = String(data.detail ?? data.description ?? data.title ?? toolName);
+            const summary = redactKeyFormats(rawSummary).text.replace(/\s+/g, ' ').trim().slice(0, 300);
+            const approvalId = `exp_${r.message_id}_${r.idx}`;
+            recordExpired.run(approvalId, r.conversation_id, r.message_id, r.idx, toolName, summary, r.created_at, now);
+          }
           const { deadline: _deadline, ...rest } = data;
           expire.run(
             JSON.stringify({ ...rest, status: 'expired', ...(r.type === 'handover' ? { ended: 'turn' } : {}) }),
@@ -7766,6 +7786,246 @@ export class Store {
     this.db
       .prepare("INSERT INTO app_settings (key, value) VALUES ('memory', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(json);
+  }
+
+  // --- Memory tidy audit log (P1 M3) ------------------------------------------------------------
+
+  recordMemoryTidyRun(r: MemoryTidyRunRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_tidy_runs (
+           id, started_at, ended_at, auto, dry_run, scanned, rule_deduped, near_deduped, llm_called, applied, summary, error
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        r.id,
+        r.startedAt,
+        r.endedAt,
+        r.auto ? 1 : 0,
+        r.dryRun ? 1 : 0,
+        r.scanned,
+        r.ruleDeduped,
+        r.nearDeduped,
+        r.llmCalled ? 1 : 0,
+        r.applied,
+        nul(r.summary),
+        nul(r.error),
+      );
+    // Keep audit table bounded to latest 200 runs.
+    this.db
+      .prepare(
+        `DELETE FROM memory_tidy_runs WHERE id NOT IN (SELECT id FROM memory_tidy_runs ORDER BY started_at DESC LIMIT 200)`,
+      )
+      .run();
+  }
+
+  memoryTidyRuns(limit = 20): MemoryTidyRunRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM memory_tidy_runs ORDER BY started_at DESC LIMIT ?')
+      .all(Math.max(1, Math.min(200, limit))) as {
+      id: string;
+      started_at: number;
+      ended_at: number;
+      auto: number;
+      dry_run: number;
+      scanned: number;
+      rule_deduped: number;
+      near_deduped: number;
+      llm_called: number;
+      applied: number;
+      summary: string | null;
+      error: string | null;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      startedAt: r.started_at,
+      endedAt: r.ended_at,
+      auto: Boolean(r.auto),
+      dryRun: Boolean(r.dry_run),
+      scanned: r.scanned,
+      ruleDeduped: r.rule_deduped,
+      nearDeduped: r.near_deduped,
+      llmCalled: Boolean(r.llm_called),
+      applied: r.applied,
+      ...(r.summary ? { summary: r.summary } : {}),
+      ...(r.error ? { error: r.error } : {}),
+    }));
+  }
+
+  // --- Project working state ledger (P1 B1) -----------------------------------------------------
+
+  projectLedger(groupId: string, includeArchived = false): ProjectLedgerEntry[] {
+    const sql = includeArchived
+      ? 'SELECT * FROM project_ledger WHERE group_id = ? ORDER BY updated_at DESC, rowid DESC'
+      : "SELECT * FROM project_ledger WHERE group_id = ? AND state != 'archived' ORDER BY updated_at DESC, rowid DESC";
+    const rows = this.db.prepare(sql).all(groupId) as {
+      id: string;
+      group_id: string;
+      category: LedgerCategory;
+      text: string;
+      state: LedgerState;
+      author: string;
+      conversation_id: string | null;
+      message_id: string | null;
+      created_at: number;
+      updated_at: number;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      groupId: r.group_id,
+      category: r.category,
+      text: r.text,
+      state: r.state,
+      author: memoryAuthorOf(r.author),
+      ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
+      ...(r.message_id ? { messageId: r.message_id } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  projectLedgerEntry(id: string): ProjectLedgerEntry | undefined {
+    const r = this.db.prepare('SELECT * FROM project_ledger WHERE id = ?').get(id) as
+      | {
+          id: string;
+          group_id: string;
+          category: LedgerCategory;
+          text: string;
+          state: LedgerState;
+          author: string;
+          conversation_id: string | null;
+          message_id: string | null;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    if (!r) return undefined;
+    return {
+      id: r.id,
+      groupId: r.group_id,
+      category: r.category,
+      text: r.text,
+      state: r.state,
+      author: memoryAuthorOf(r.author),
+      ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
+      ...(r.message_id ? { messageId: r.message_id } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  saveProjectLedgerEntry(entry: ProjectLedgerEntry): void {
+    this.db
+      .prepare(
+        `INSERT INTO project_ledger (id, group_id, category, text, state, author, conversation_id, message_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           category = excluded.category, text = excluded.text, state = excluded.state,
+           author = excluded.author, updated_at = excluded.updated_at`,
+      )
+      .run(
+        entry.id,
+        entry.groupId,
+        entry.category,
+        entry.text,
+        entry.state,
+        JSON.stringify(entry.author),
+        entry.conversationId && !this.deleted.has(entry.conversationId) ? entry.conversationId : null,
+        entry.conversationId && !this.deleted.has(entry.conversationId) ? nul(entry.messageId) : null,
+        entry.createdAt,
+        entry.updatedAt,
+      );
+  }
+
+  deleteProjectLedgerEntry(id: string): boolean {
+    return Number(this.db.prepare('DELETE FROM project_ledger WHERE id = ?').run(id).changes) > 0;
+  }
+
+  // --- Restart-surviving expired approvals (P1 B11) ---------------------------------------------
+
+  expiredApprovals(convIds?: readonly string[]): ExpiredApprovalRecord[] {
+    const rows = convIds
+      ? (this.db
+          .prepare(
+            `SELECT * FROM expired_approvals
+             WHERE dismissed_at IS NULL AND conversation_id IN (SELECT value FROM json_each(?))
+             ORDER BY expired_at DESC`,
+          )
+          .all(JSON.stringify(convIds)) as {
+          id: string;
+          conversation_id: string;
+          message_id: string;
+          part_idx: number;
+          tool_name: string;
+          summary: string;
+          created_at: number;
+          expired_at: number;
+          dismissed_at: number | null;
+        }[])
+      : (this.db
+          .prepare('SELECT * FROM expired_approvals WHERE dismissed_at IS NULL ORDER BY expired_at DESC')
+          .all() as {
+          id: string;
+          conversation_id: string;
+          message_id: string;
+          part_idx: number;
+          tool_name: string;
+          summary: string;
+          created_at: number;
+          expired_at: number;
+          dismissed_at: number | null;
+        }[]);
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      messageId: r.message_id,
+      partIdx: r.part_idx,
+      toolName: r.tool_name,
+      summary: r.summary,
+      createdAt: r.created_at,
+      expiredAt: r.expired_at,
+      ...(r.dismissed_at !== null ? { dismissedAt: r.dismissed_at } : {}),
+    }));
+  }
+
+  expiredApproval(id: string): ExpiredApprovalRecord | undefined {
+    const r = this.db.prepare('SELECT * FROM expired_approvals WHERE id = ?').get(id) as
+      | {
+          id: string;
+          conversation_id: string;
+          message_id: string;
+          part_idx: number;
+          tool_name: string;
+          summary: string;
+          created_at: number;
+          expired_at: number;
+          dismissed_at: number | null;
+        }
+      | undefined;
+    if (!r) return undefined;
+    return {
+      id: r.id,
+      conversationId: r.conversation_id,
+      messageId: r.message_id,
+      partIdx: r.part_idx,
+      toolName: r.tool_name,
+      summary: r.summary,
+      createdAt: r.created_at,
+      expiredAt: r.expired_at,
+      ...(r.dismissed_at !== null ? { dismissedAt: r.dismissed_at } : {}),
+    };
+  }
+
+  dismissExpiredApproval(id: string, at = Date.now()): boolean {
+    return Number(this.db.prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE id = ? AND dismissed_at IS NULL').run(at, id).changes) > 0;
+  }
+
+  dismissExpiredApprovalsForConversation(convId: string, at = Date.now()): number {
+    return Number(
+      this.db
+        .prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE conversation_id = ? AND dismissed_at IS NULL')
+        .run(at, convId).changes,
+    );
   }
 
   // Suggestions to explore (Labs; src/server/suggestions.ts) ----------------------------------

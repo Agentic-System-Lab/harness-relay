@@ -115,6 +115,10 @@ import {
   type ScheduleUpdate,
   type Lang,
   type PickedFolders,
+  LEDGER_CATEGORIES,
+  LEDGER_LIMITS,
+  type LedgerCategory,
+  type ProjectLedgerEntry,
   type Provider,
   type ServerEvent,
   type ReportScreenshots,
@@ -1738,9 +1742,19 @@ export function createApp({
     memory.remove(c.req.param('id'));
     return c.json(memory.view());
   });
-  app.post('/api/memory/tidy', (c) => {
+  app.post('/api/memory/tidy', async (c) => {
+    const b = await body<{ dryRun?: unknown }>(c).catch(() => ({ dryRun: undefined }));
+    if (b && b.dryRun === true) {
+      const preview = memory.dryRunTidy();
+      return c.json({ preview, view: memory.view() });
+    }
     memory.tidyNow();
     return c.json(memory.view());
+  });
+  app.get('/api/memory/tidy-runs', (c) => {
+    const raw = Number(c.req.query('limit') ?? 20);
+    const limit = Number.isInteger(raw) && raw > 0 ? Math.min(200, raw) : 20;
+    return c.json({ runs: memory.tidyRuns(limit) });
   });
 
   // Suggestions to explore (src/server/suggestions.ts): each change answers with the whole view, as the lead member's card in Settings shows it.
@@ -2787,6 +2801,92 @@ export function createApp({
     c.json(orchestrator.attentionDigest({ kind: 'project', groupId: getTaskGroup(c.req.param('id')).id })),
   );
   app.get('/api/attention', (c) => c.json(orchestrator.attentionDigest({ kind: 'all' })));
+
+  // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes enter pending).
+  app.get('/api/groups/:id/task/ledger', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const includeArchived = c.req.query('archived') === '1';
+    return c.json({ entries: store.projectLedger(group.id, includeArchived) });
+  });
+  app.post('/api/groups/:id/task/ledger', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ category?: unknown; text?: unknown }>(c);
+    if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
+      throw new HttpError(400, t().invalidField('category'));
+    }
+    const text = typeof b.text === 'string' ? b.text.trim() : '';
+    if (!text || text.length > LEDGER_LIMITS.maxEntryChars) throw new HttpError(400, t().invalidField('text'));
+    const existing = store.projectLedger(group.id);
+    if (existing.length >= LEDGER_LIMITS.maxEntriesPerProject) {
+      throw new HttpError(409, t().invalidField('ledger'));
+    }
+    const now = Date.now();
+    const entry: ProjectLedgerEntry = {
+      id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      groupId: group.id,
+      category: b.category as LedgerCategory,
+      text,
+      state: 'active',
+      author: { kind: 'user' },
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.saveProjectLedgerEntry(entry);
+    return c.json({ entry, entries: store.projectLedger(group.id) }, 201);
+  });
+  app.patch('/api/groups/:id/task/ledger/:entryId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const existing = store.projectLedgerEntry(c.req.param('entryId'));
+    if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
+    const b = await body<{ category?: unknown; text?: unknown; state?: unknown }>(c);
+    const next: ProjectLedgerEntry = { ...existing, updatedAt: Date.now() };
+    if (b.category !== undefined) {
+      if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
+        throw new HttpError(400, t().invalidField('category'));
+      }
+      next.category = b.category as LedgerCategory;
+    }
+    if (b.text !== undefined) {
+      const text = typeof b.text === 'string' ? b.text.trim() : '';
+      if (!text || text.length > LEDGER_LIMITS.maxEntryChars) throw new HttpError(400, t().invalidField('text'));
+      next.text = text;
+      next.author = { kind: 'user' };
+    }
+    if (b.state !== undefined) {
+      if (b.state !== 'active' && b.state !== 'archived') throw new HttpError(400, t().invalidField('state'));
+      next.state = b.state;
+    }
+    store.saveProjectLedgerEntry(next);
+    return c.json({ entry: next, entries: store.projectLedger(group.id) });
+  });
+  app.delete('/api/groups/:id/task/ledger/:entryId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const existing = store.projectLedgerEntry(c.req.param('entryId'));
+    if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
+    store.deleteProjectLedgerEntry(existing.id);
+    return c.json({ entries: store.projectLedger(group.id) });
+  });
+
+  // P1 B11: Restart-surviving readable expired approvals (inspect, dismiss, or user-clicked turn rerun).
+  app.get('/api/conversations/:id/expired-approvals', (c) => {
+    const id = c.req.param('id');
+    if (!store.get(id)) throw new HttpError(404, t().conversationNotFound);
+    return c.json({ expiredApprovals: store.expiredApprovals([id]) });
+  });
+  app.post('/api/conversations/:id/expired-approvals/:approvalId/dismiss', (c) => {
+    const id = c.req.param('id');
+    const approvalId = c.req.param('approvalId');
+    const rec = store.expiredApproval(approvalId);
+    if (!rec || rec.conversationId !== id) throw new HttpError(404, t().messageNotFound);
+    store.dismissExpiredApproval(approvalId);
+    return c.json({ expiredApprovals: store.expiredApprovals([id]) });
+  });
+  app.post('/api/conversations/:id/expired-approvals/:approvalId/rerun', async (c) => {
+    const id = c.req.param('id');
+    const approvalId = c.req.param('approvalId');
+    await orchestrator.rerunExpiredApproval(id, approvalId);
+    return c.json({ ok: true, expiredApprovals: store.expiredApprovals([id]) });
+  });
 
   // Only the signed-in browser can download an original from the project it belongs to.
   app.get('/api/groups/:id/task/attachments/:attachmentId', (c) => {

@@ -114,8 +114,6 @@ export class Scheduler {
   private stopped = false;
   /** When the durable tables were last kept short: the store did at its start (`Store`), taken as the first tick. */
   private prunedAt?: number;
-  /** Conversations whose due time was found busy: that time, and when it was first tried. Retried, not missed. */
-  private retrying = new Map<string, { due: number; since: number }>();
   /** The checks of what automations wait for, under way: one at a time for each (whether it is the user's own). */
   private checks = new Map<string, { done: Promise<void>; force: boolean }>();
   /** The one more check asked for after the one under way (`check(…, again)`). */
@@ -196,6 +194,25 @@ export class Scheduler {
       if (this.stopped) return;
       const claimed = this.store.durable.claimTimer(due.id, now);
       if (!claimed) continue;
+      if (claimed.kind === 'schedule_retry') {
+        try {
+          if (claimed.conversationId) {
+            const conv = this.store.get(claimed.conversationId);
+            const s = conv?.schedule;
+            const payload = claimed.payload as { due?: number; since?: number; madeId?: string | null };
+            const validMade = (s?.id ?? null) === (payload.madeId ?? null);
+            if (conv && s && s.enabled && validMade && s.nextRunAt === payload.due) {
+              await this.fire(claimed.conversationId, now, payload.since);
+            }
+          }
+          this.store.durable.fireClaims([{ id: claimed.id, generation: claimed.generation ?? 0 }]);
+        } catch (err) {
+          this.store.durable.fireClaims([{ id: claimed.id, generation: claimed.generation ?? 0 }]);
+          if (!(err instanceof HttpError && err.status === 404))
+            console.error('[scheduler] could not handle schedule_retry timer:', err);
+        }
+        continue;
+      }
       try {
         await this.orchestrator.handleDurableTimer(claimed);
       } catch (err) {
@@ -503,7 +520,11 @@ export class Scheduler {
     this.orchestrator.emitConversation(conv);
   }
 
-  private async fire(convId: string, now: number): Promise<void> {
+  private retryTimerKey(convId: string): string {
+    return `schedule_retry:${convId}`;
+  }
+
+  private async fire(convId: string, now: number, durableSince?: number): Promise<void> {
     if (this.stopped) return;
     const conv = this.store.get(convId);
     if (!conv) return;
@@ -515,8 +536,17 @@ export class Scheduler {
     // A tracking schedule's time whose run failed, tried again: sent as that time, its tries counted.
     const retry = s.tracking?.retry?.at === due ? s.tracking.retry : undefined;
     const late = now - due > MISSED_AFTER_MS;
-    const busyFor = this.retrying.get(convId);
-    const since = busyFor?.due === due ? busyFor.since : undefined;
+    const retryKey = this.retryTimerKey(convId);
+    const pendingRetry = this.store.durable.timerByKey(retryKey);
+    const pendingPayload =
+      pendingRetry && pendingRetry.status === 'pending'
+        ? (pendingRetry.payload as { due?: number; since?: number; madeId?: string | null })
+        : undefined;
+    const matchingRetry =
+      pendingPayload && pendingPayload.due === due && (pendingPayload.madeId ?? null) === (s.id ?? null)
+        ? pendingPayload.since
+        : undefined;
+    const since = durableSince ?? matchingRetry;
     // Notes and the run's system messages are written in the language the schedule was saved in.
     await withLang(s.lang, async () => {
       let outcome: Outcome;
@@ -533,9 +563,17 @@ export class Scheduler {
           // says why; the next one comes as it would.
           outcome = { result: 'skipped', reason: sent.reason };
         } else if (sent.result === 'busy') {
-          // Tried again at the next look; after a while, given up.
-          if (now - (since ?? now) < BUSY_RETRY_MS) {
-            this.retrying.set(convId, { due, since: since ?? now });
+          // Persisted in `durable_timers` so busy retries survive server restarts within the 30-min window (P1 B8).
+          const firstSince = since ?? now;
+          if (now - firstSince < BUSY_RETRY_MS) {
+            this.store.durable.cancelTimerByKey(retryKey);
+            this.store.durable.scheduleTimer({
+              kind: 'schedule_retry',
+              dedupeKey: retryKey,
+              conversationId: convId,
+              wakeAt: now + TICK_MS,
+              payload: { due, since: firstSince, madeId: s.id ?? null },
+            });
             return;
           }
           outcome = { result: 'skipped', reason: sent.reason ?? t().scheduleBusy };
@@ -543,7 +581,7 @@ export class Scheduler {
           outcome = sent;
         }
       }
-      this.retrying.delete(convId);
+      this.store.durable.cancelTimerByKey(retryKey);
       // Changed or removed while it was being sent: the new one keeps its own times.
       if (conv.schedule !== s) return;
       const tripped = this.record(conv, s, due, now, outcome);

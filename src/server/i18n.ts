@@ -1146,6 +1146,8 @@ const zhTW = {
     `Harness Relay 提醒：「${fromTitle}」仍在等你回覆它 ${hours} 小時前的訊息（#${seq}）。`,
   taskReplyTimeout: (toTitle: string, hours: number) =>
     `等待「${toTitle}」回覆已超過 ${hours} 小時仍未收到回覆，已先交還給你決定下一步。`,
+  expiredApprovalHandBack: (items: readonly { toolName: string; summary: string }[]) =>
+    `伺服器重啟前有 ${items.length} 個待核准的操作已過期（未自動執行）：${items.map((x) => `${x.toolName}（${x.summary}）`).join('；')}。請檢視後決定是否重新執行這個回合。`,
   taskReplyAsked: (agent: string, titles: readonly string[]) =>
     `有其他任務（${titles.map((title) => `「${title}」`).join('、')}）正在等待回覆，但這則回覆沒有送出 <task-message>；Harness Relay 已請 @${agent} 補回。`,
   // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
@@ -3301,6 +3303,8 @@ const en: ServerMessages = {
     `Harness Relay reminder: "${fromTitle}" is still waiting for your reply to its message from ${hours} hour(s) ago (#${seq}).`,
   taskReplyTimeout: (toTitle, hours) =>
     `Waiting for a reply from "${toTitle}" exceeded ${hours} hour(s) with no response; handed back to you to decide the next step.`,
+  expiredApprovalHandBack: (items) =>
+    `${items.length} pending approval request(s) expired across a server restart and were not auto-executed: ${items.map((x) => `${x.toolName} (${x.summary})`).join('; ')}. Review and rerun the turn if you still want to proceed.`,
   taskReplyAsked: (agent, titles) =>
     titles.length === 1
       ? `Task "${titles[0]}" is waiting for a reply, and this reply did not send a <task-message> back, so Harness Relay asked @${agent} to reply.`
