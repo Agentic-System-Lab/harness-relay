@@ -43,6 +43,7 @@ import {
 } from '../src/server/workspaceAsk';
 import { workspaceAskAttachmentPath, workspaceAskAttachmentsDir } from '../src/server/attachments';
 import { createApp } from '../src/server/app';
+import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
 import { HandoffStore } from '../src/server/handoffs';
 import { openDatabase } from '../src/server/db';
 import { protectedReads, realPath } from '../src/server/protect';
@@ -1387,5 +1388,102 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     );
     expect(prompt).toContain('doc.pdf');
     expect(prompt).toContain(workspaceAskAttachmentPath(part));
+  });
+
+  it('enforces auth and BROWSER_LOADS cookie-only access for GET /api/workspace/ask/attachments/:attachmentId', async () => {
+    const auth = new AuthStore(db);
+    const signIn = auth.redeem(auth.createCode(60_000).code, 'Workspace ask attachment auth test')!;
+    const authedApp = createApp({ auth, store, orchestrator, settings, hub: new Hub(), providers: new ProviderService(settings) });
+    const baseHeaders = { Host: 'localhost:8787' };
+    const cookieOnly = { ...baseHeaders, Cookie: `${SESSION_COOKIE}=${signIn.cookie}` };
+    const authedJson = {
+      ...cookieOnly,
+      Origin: 'http://localhost:8787',
+      'Content-Type': 'application/json',
+      'X-Relay-Key': signIn.key,
+    };
+
+    const originalRunner = runners.claude;
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING && o.systemPrompt !== WORKSPACE_ASK_FILES_BRIEFING) {
+          return originalRunner.run(o);
+        }
+        const raw = JSON.stringify({ answer: 'Auth ok', routes: [] });
+        o.onEvent({ type: 'text', text: raw });
+        return { text: raw, structured: { answer: 'Auth ok', routes: [] } };
+      },
+    };
+    try {
+      // Cookie-only POST without X-Relay-Key is rejected (401).
+      const postCookieOnly = await authedApp.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...cookieOnly, Origin: 'http://localhost:8787', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: 'No key' }),
+      });
+      expect(postCookieOnly.status).toBe(401);
+
+      // Authenticated POST with cookie + X-Relay-Key uploads an attachment.
+      const upload = await authedApp.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: authedJson,
+        body: JSON.stringify({
+          question: 'With key',
+          attachments: [{ name: 'secret-note.txt', mimeType: 'text/plain', data: Buffer.from('private body').toString('base64') }],
+        }),
+      });
+      expect(upload.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+
+      const thread = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      const attId = thread.messages[0]!.attachments![0]!.id;
+      const url = `/api/workspace/ask/attachments/${attId}`;
+
+      // Unauthenticated GET -> 401; cookie-only GET (no X-Relay-Key) -> 200 via BROWSER_LOADS.
+      expect((await authedApp.request(url, { headers: baseHeaders })).status).toBe(401);
+      const cookieRes = await authedApp.request(url, { headers: cookieOnly });
+      expect(cookieRes.status).toBe(200);
+      expect(await cookieRes.text()).toBe('private body');
+
+      // Clean up after auth test.
+      expect((await authedApp.request('/api/workspace/ask', { method: 'DELETE', headers: authedJson })).status).toBe(200);
+    } finally {
+      runners.claude = originalRunner;
+    }
+  });
+
+  it('preserves user attachments across mergeWorkspaceAskThread HTTP/SSE merges and stale-snapshot rejection', () => {
+    const att = { type: 'attachment' as const, id: 'att-1', name: 'plan.md', mimeType: 'text/markdown', size: 12 };
+    const prev: WorkspaceAskThread = {
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      updatedAt: 200,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Inspect', attachments: [att], status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: 'Longer live delta text', status: 'streaming', createdAt: 100 },
+      ],
+    };
+    const nextSnapshot: WorkspaceAskThread = {
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      updatedAt: 205,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Inspect', attachments: [att], status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: 'Short', status: 'streaming', createdAt: 100 },
+      ],
+    };
+    const merged = mergeWorkspaceAskThread(prev, nextSnapshot);
+    expect(merged.messages[0]!.attachments).toEqual([att]);
+    expect(merged.messages[1]!.text).toBe('Longer live delta text');
+
+    // Stale snapshot (older updatedAt) cannot drop newer attachments or state.
+    const stale: WorkspaceAskThread = {
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      updatedAt: 150,
+      messages: [{ id: 'u0', seq: 1, role: 'user', text: 'Old', status: 'done', createdAt: 50 }],
+    };
+    expect(mergeWorkspaceAskThread(merged, stale).messages[0]!.attachments).toEqual([att]);
   });
 });

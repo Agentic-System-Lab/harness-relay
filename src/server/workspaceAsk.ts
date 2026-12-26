@@ -93,7 +93,8 @@ export function formatWorkspaceAskAttachments(files: readonly AttachmentPart[]):
   const what = files.some(isFolderAttachment)
     ? 'these files and folders; read them from these paths with your read-only file tools (list a folder to see its files)'
     : 'these files; read them from these paths with your read-only file tools';
-  return `<attachments>\nThe user attached ${what}:\n${lines.join('\n')}\n</attachments>`;
+  const body = dataBody(`The user attached ${what}:\n${lines.join('\n')}`, WORKSPACE_ASK_TAGS);
+  return `<attachments>\n${body}\n</attachments>`;
 }
 
 /** Compact, accurate reference of Harness Relay features and exact in-app routes for "how to use" questions. */

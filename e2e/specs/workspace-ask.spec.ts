@@ -421,6 +421,16 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
       await expect(firstUser.locator('.file-chip', { hasText: 'notes.txt' })).toBeVisible();
       await expect(firstUser.locator('.file-chip', { hasText: 'pasted.log' })).toBeVisible();
       await expect(firstUser.locator('.file-chip', { hasText: 'specs' })).toHaveAttribute('download', 'specs.zip');
+      // Attachments inside the user bubble align to the right edge of the bubble's content box.
+      const attachRightDelta = await firstUser.evaluate((el) => {
+        const bubble = el.querySelector('.side-follow-up-bubble');
+        const chip = el.querySelector('.side-follow-up-bubble .file-chip');
+        if (!bubble || !chip) return 999;
+        const padRight = parseFloat(getComputedStyle(bubble).paddingRight) || 0;
+        const innerRight = bubble.getBoundingClientRect().right - padRight - 1;
+        return Math.abs(innerRight - chip.getBoundingClientRect().right);
+      });
+      expect(attachRightDelta).toBeLessThanOrEqual(2);
 
       const firstAgent = panel.locator('.side-follow-up-msg.agent').first();
       await expect(firstAgent).toContainText('notes.txt', { timeout: TURN_MS });

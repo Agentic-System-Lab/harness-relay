@@ -41,7 +41,7 @@ src/
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   shared/projectProgress.ts 階層式專案進度模型（以執行任務為主骨架、未完成任務的卡片採有界子進度，嚴格避免假 100%，對應 `bend/projects.bend`）
   shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
-  shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機檔案與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
+  shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機工作目錄執行政策（`workspaceAskRunPolicy`）、內容與隔離上傳附件沙箱守衛（`workspaceAskHasContent`、`workspaceAskUploadsAllowed`）、背景送出／提交／狀態守衛與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
   shared/authAlert.ts      登入失效主動提醒規則（伺服器，在 bend/budget_auth.bend 中證明）：依（provider, account）冷卻去重（`AuthAlertTracker`、`authAlertDecision`、`authStateAfterEvent`）
@@ -104,7 +104,7 @@ src/
     projectPlan.ts         首席成員為專案規劃的對話：它讀什麼（目標附件、完整規格、專案資料夾、現有對話的節錄）、假設與待釐清問題，每個規劃的對話可以手動編輯（editPlannedThread）
     adjustmentReviews.ts projectAdjustments.ts  首席成員對專案任務的調整建議：有版本、只套用使用者勾選的、在同一個交易裡完成
     projectAsk.ts          「詢問整個專案」首席成員唯讀問答（`POST /api/groups/:id/task/ask`）：有界遮罩專案脈絡、提示詞、接續問答歷史清理與驗證後的執行任務推薦
-    workspaceAsk.ts        全工作區「快速問首席成員」背景唯讀問答（`GET/POST/DELETE /api/workspace/ask`、`GET /api/workspace/ask/events`）：有界且已遮罩機密的工作區快照（對話、自動任務、專案、收件匣、功能設定）、中英文查詢斷詞、含遮罩保護的串流 JSON 回答解析（`extractStreamingJsonAnswer`）、提示詞與即時伺服器驗證導向過濾
+    workspaceAsk.ts        全工作區「快速問首席成員」背景唯讀問答（`GET/POST/DELETE /api/workspace/ask`、`PUT /api/workspace/ask/messages/:messageId`、`GET /api/workspace/ask/attachments/:attachmentId`、`GET /api/workspace/ask/events`）：有界且已遮罩機密的工作區快照（對話、自動任務、專案、收件匣、功能設定）、中英文查詢斷詞、使用者上傳檔案／資料夾格式化與歷史清理、含遮罩保護的串流 JSON 回答解析（`extractStreamingJsonAnswer`）、提示詞與即時伺服器驗證導向過濾
     projectSecrets.ts redact.ts  專案訊息與卡片要遮掉的：各家格式的金鑰（redactKeyFormats），以及對話知道是密鑰的值（knownSecrets）
     projectFolders.ts      專案資料夾：讓專案資料夾成為 repository 的頂層（projectRoot）、過濾機密檔案後的快照（projectHead）、移進來的對話把檔案複製到團隊的 worktree，失敗時復原
     projectInputs.ts       附在專案目標上的檔案，為一次執行複製到它自己的資料夾，放在成員自己的位置（伺服器執行期間不變），沙箱裡不讓它讀其他成員與其他執行的；啟動時移除之前伺服器留下的副本

@@ -11674,12 +11674,18 @@ export class Orchestrator {
     }
     // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
     const savedFiles = decoded.length ? writeAttachmentsIn(workspaceAskAttachmentsDir(), decoded) : [];
-    const appended = this.store.appendWorkspaceAskTurn({
-      question,
-      ...(savedFiles.length ? { attachments: savedFiles } : {}),
-      leadProvider: lead.provider,
-      leadName,
-    });
+    let appended: ReturnType<Store['appendWorkspaceAskTurn']>;
+    try {
+      appended = this.store.appendWorkspaceAskTurn({
+        question,
+        ...(savedFiles.length ? { attachments: savedFiles } : {}),
+        leadProvider: lead.provider,
+        leadName,
+      });
+    } catch (err) {
+      if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
+      throw err;
+    }
     if (!appended.ok) {
       if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
       throw new HttpError(409, t().workspaceAskBusy);
