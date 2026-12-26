@@ -651,7 +651,8 @@ export function resolveBlockedFolderCandidate(
   // into granting its parent directory (such as homedir() or a sibling project).
   const rawResolved = resolve(raw);
   const rawFolded = foldCase(rawResolved);
-  if (rawResolved.split(/[\\/]+/).filter(Boolean).some((seg) => BLOCKED_FOLDER_DENY_NAMES.has(seg.toLowerCase()))) return undefined;
+  const rawSegments = rawResolved.split(/[\\/]+/).filter(Boolean);
+  if (rawSegments.some((seg) => BLOCKED_FOLDER_DENY_NAMES.has(seg.toLowerCase()))) return undefined;
   const sysTrees = [...BLOCKED_FOLDER_SYSTEM_TREES, ...windowsBlockedTrees()];
   const homeSensitives = [join(homedir(), 'Library'), join(homedir(), '.local')];
   for (const tree of [...sysTrees, ...homeSensitives]) {
