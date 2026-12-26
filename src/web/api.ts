@@ -1241,9 +1241,14 @@ export const api = {
       'POST',
       `/api/conversations/${encodeURIComponent(convId)}/expired-approvals/${encodeURIComponent(approvalId)}/rerun`,
     ),
-  projectLedger: (groupId: string) => request<{ entries: ProjectLedgerEntry[] }>('GET', `/api/groups/${encodeURIComponent(groupId)}/task/ledger`),
+  projectLedger: (groupId: string) =>
+    request<{ entries: ProjectLedgerEntry[] }>('GET', `/api/groups/${encodeURIComponent(groupId)}/task/ledger`),
   addProjectLedger: (groupId: string, b: { category: LedgerCategory; text: string }) =>
-    request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>('POST', `/api/groups/${encodeURIComponent(groupId)}/task/ledger`, b),
+    request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/ledger`,
+      b,
+    ),
   updateProjectLedger: (groupId: string, entryId: string, b: { category?: LedgerCategory; text?: string; state?: 'active' | 'archived' }) =>
     request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
       'PATCH',

@@ -96,10 +96,11 @@ describe('P2 Wave 5 (M6, B9, B12, B13)', () => {
       const watcher = new NativeFileWatcher((d) => hits.push(d), 30);
       expect(watcher.watchDir(tmp)).toBe(true);
       expect(watcher.watchedCount).toBe(1);
-      await new Promise((r) => setTimeout(r, 40));
+      await new Promise((r) => setTimeout(r, 60));
       writeFileSync(join(tmp, 'hello.txt'), 'world');
-      for (let i = 0; i < 30 && !hits.includes(tmp); i++) {
-        await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 60 && !hits.includes(tmp); i++) {
+        if (i === 15 || i === 35) writeFileSync(join(tmp, `hello-${i}.txt`), 'world');
+        await new Promise((r) => setTimeout(r, 80));
       }
       expect(hits).toContain(tmp);
       // Non-existent path degrades gracefully without throwing

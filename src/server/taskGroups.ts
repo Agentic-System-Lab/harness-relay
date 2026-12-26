@@ -468,9 +468,7 @@ export function extractLatestUserWords(messages: readonly ChatMessage[], known: 
     const masked = redactValues(redactKeyFormats(raw).text, known).text;
     const cleaned = masked.replace(/\s+/g, ' ').trim();
     if (!cleaned) continue;
-    return cleaned.length > TASK_LIMITS.handoffFieldChars
-      ? `${cleaned.slice(0, TASK_LIMITS.handoffFieldChars - 1).trimEnd()}…`
-      : cleaned;
+    return cleaned.length > TASK_LIMITS.handoffFieldChars ? `${cleaned.slice(0, TASK_LIMITS.handoffFieldChars - 1).trimEnd()}…` : cleaned;
   }
   return undefined;
 }
@@ -547,9 +545,6 @@ export function applyTaskOps(
           };
         }
       }
-      if (serverUserWords) {
-        handoff = { ...(handoff ?? {}), userWords: serverUserWords };
-      }
       const hidden = hiddenOf(totalHidden);
       const target = messageTarget(op.to);
       const to = target === 'thread' ? findThread(threads, op.to!) : undefined;
@@ -593,6 +588,7 @@ export function applyTaskOps(
         : 'ignored';
       const expectReply = replyMode === 'open' ? { expectReply: true as const } : {};
       const replyCycle = replyMode === 'cycle' ? { replyCycle: true as const } : {};
+      const storedHandoff = target === 'thread' && to && serverUserWords ? { ...(handoff ?? {}), userWords: serverUserWords } : handoff;
       store.addTaskMessage(
         group.id,
         {
@@ -603,7 +599,7 @@ export function applyTaskOps(
           ...(to ? { to: { threadId: to.id, title: to.title } } : {}),
           ...(target === 'user' ? { toUser: true as const } : {}),
           text,
-          ...(handoff ? { handoff } : {}),
+          ...(storedHandoff ? { handoff: storedHandoff } : {}),
           ...expectReply,
           ...replyCycle,
           ...hold,
@@ -940,7 +936,9 @@ export function taskNow(
   }
   return {
     ...(taskBlock ? { task: taskBlock } : {}),
-    ...(messages.length ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq, messageCount: messages.length } : {}),
+    ...(messages.length
+      ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq, messageCount: messages.length }
+      : {}),
     ...(expectingReplies.length ? { expectingReplies } : {}),
     ...(fresh ? { viewCommit: { groupId: group.id, digest, view: nextView } } : {}),
     keys: [key, `${readPrefix}${readSeq}`],

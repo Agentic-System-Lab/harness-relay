@@ -6,16 +6,7 @@
  *   immediately so other conversations can make progress; on resume, it reacquires in FIFO order.
  */
 
-export const RUN_ENTRY_POINTS = [
-  'user',
-  'schedule',
-  'event',
-  'webhook',
-  'task-wake',
-  'job-wake',
-  'follow-up',
-  'resume',
-] as const;
+export const RUN_ENTRY_POINTS = ['user', 'schedule', 'event', 'webhook', 'task-wake', 'job-wake', 'follow-up', 'resume'] as const;
 
 export type RunEntryPoint = (typeof RUN_ENTRY_POINTS)[number];
 

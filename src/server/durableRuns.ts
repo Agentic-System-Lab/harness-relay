@@ -313,6 +313,7 @@ export class DurableRunStore {
       .prepare(
         `SELECT started_at FROM durable_runs
          WHERE conversation_id = ? AND origin = 'project_wake' AND started_at >= ?
+           AND COALESCE(json_extract(checkpoint, '$.userRequested'), 0) != 1
          ORDER BY started_at ASC`,
       )
       .all(conversationId, sinceMs) as { started_at: number }[];
@@ -609,9 +610,8 @@ export class DurableRunStore {
   }): DurableTimerRecord {
     return transaction(this.db, () => {
       const ts = this.now();
-      const existing = this.db
-        .prepare('SELECT * FROM durable_timers WHERE dedupe_key = ?')
-        .get(opts.dedupeKey) as unknown as TimerRow | undefined;
+      const existing = this.db.prepare('SELECT * FROM durable_timers WHERE dedupe_key = ?').get(opts.dedupeKey) as unknown as
+        TimerRow | undefined;
       if (existing && existing.status === 'pending') {
         const prevPayload = parseJson<Record<string, unknown>>(existing.payload, {});
         const nextPayload = opts.merge(prevPayload);

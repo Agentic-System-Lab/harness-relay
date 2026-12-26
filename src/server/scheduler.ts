@@ -209,8 +209,7 @@ export class Scheduler {
           this.store.durable.fireClaims([{ id: claimed.id, generation: claimed.generation ?? 0 }]);
         } catch (err) {
           this.store.durable.fireClaims([{ id: claimed.id, generation: claimed.generation ?? 0 }]);
-          if (!(err instanceof HttpError && err.status === 404))
-            console.error('[scheduler] could not handle schedule_retry timer:', err);
+          if (!(err instanceof HttpError && err.status === 404)) console.error('[scheduler] could not handle schedule_retry timer:', err);
         }
         continue;
       }
@@ -544,9 +543,7 @@ export class Scheduler {
         ? (pendingRetry.payload as { due?: number; since?: number; madeId?: string | null })
         : undefined;
     const matchingRetry =
-      pendingPayload && pendingPayload.due === due && (pendingPayload.madeId ?? null) === (s.id ?? null)
-        ? pendingPayload.since
-        : undefined;
+      pendingPayload && pendingPayload.due === due && (pendingPayload.madeId ?? null) === (s.id ?? null) ? pendingPayload.since : undefined;
     const since = durableSince ?? matchingRetry;
     // Notes and the run's system messages are written in the language the schedule was saved in.
     await withLang(s.lang, async () => {

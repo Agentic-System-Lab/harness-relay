@@ -208,7 +208,9 @@ describe('RFC-001 M1a: FTS5 lexical index, multi-signal ranking, and neutral par
     const oldTime = 1_700_000_000_000;
     store.memoryWrites(() => {
       for (let i = 0; i < MEMORY_LIMITS.maxNotes; i++) {
-        store.saveMemoryNote(mkNote({ id: `m_arch_${i}`, text: `archived ${i}`, state: 'archived', updatedAt: oldTime, archivedAt: oldTime }));
+        store.saveMemoryNote(
+          mkNote({ id: `m_arch_${i}`, text: `archived ${i}`, state: 'archived', updatedAt: oldTime, archivedAt: oldTime }),
+        );
       }
     });
     expect(store.memoryCount()).toBe(0);
@@ -228,12 +230,35 @@ describe('RFC-001 M1a: FTS5 lexical index, multi-signal ranking, and neutral par
   });
 
   it('fuses multiple ranked lists deterministically via RRF (fuseRanked)', () => {
-    const single = fuseRanked([{ source: 'lexical', items: [{ id: 'a', score: 5 }, { id: 'b', score: 2 }] }]);
-    expect(single).toEqual([{ id: 'a', score: 5 }, { id: 'b', score: 2 }]);
+    const single = fuseRanked([
+      {
+        source: 'lexical',
+        items: [
+          { id: 'a', score: 5 },
+          { id: 'b', score: 2 },
+        ],
+      },
+    ]);
+    expect(single).toEqual([
+      { id: 'a', score: 5 },
+      { id: 'b', score: 2 },
+    ]);
 
     const multi = fuseRanked([
-      { source: 'lexical', items: [{ id: 'a', score: 5 }, { id: 'b', score: 2 }] },
-      { source: 'vector', items: [{ id: 'b', score: 0.95 }, { id: 'c', score: 0.9 }] },
+      {
+        source: 'lexical',
+        items: [
+          { id: 'a', score: 5 },
+          { id: 'b', score: 2 },
+        ],
+      },
+      {
+        source: 'vector',
+        items: [
+          { id: 'b', score: 0.95 },
+          { id: 'c', score: 0.9 },
+        ],
+      },
     ]);
     expect(multi[0]!.id).toBe('b');
     expect(multi.map((x) => x.id)).toContain('a');

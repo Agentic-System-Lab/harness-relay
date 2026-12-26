@@ -1,10 +1,31 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { JOB_LIMITS, type ChatMessage, type DetachedJobRecord, type JobMetric, type JobPart, type JobStatus, type Lang, type ServerLimits } from '../shared/types';
+import {
+  JOB_LIMITS,
+  type ChatMessage,
+  type DetachedJobRecord,
+  type JobMetric,
+  type JobPart,
+  type JobStatus,
+  type Lang,
+  type ServerLimits,
+} from '../shared/types';
 import { AgentRunError } from './agents/types';
 import { checkEnv, keptOutput, sandboxDenial } from './checkCommands';
 import { CONFIG } from './config';

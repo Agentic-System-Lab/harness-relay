@@ -526,7 +526,9 @@
             <a href="../conversations/#conversation-groups">organize your groups</a>. You review what it wrote, and nothing is
             saved until you save it. Five folded rows below it in the same card open with a click: <b>Agent config</b>,
             <b>Name new chats</b>, <b>Long-term memory</b>, <b>Suggestions to explore</b> and
-            <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. The last four are on by
+            <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. You can also expand <b>Model routing by task</b>
+            to override the lead member, model, or effort for specific tasks (such as team design, lead review, or memory tidy)
+            while keeping the default for everything else. The last four are on by
             default, and each can be adjusted or turned off there; with <b>Name new chats</b> off, new chats keep the first line
             of their first message as their title. <b>Agent config</b> chooses what the lead member's CLI loads by itself in its own runs
             (<a href="#lead-agent-config">below</a>). What you change in the card, the lead member and the rows' switches and options
@@ -573,7 +575,13 @@
           <p>
             Opened, its row lets you search, add, edit, pin, set aside and delete notes, and choose whether folder notes
             wait for you to keep them (notes members save or correct for every conversation always wait for you to keep
-            them first). Now and then the lead member tidies them against the chats they came from, or at once
+            them first). Notes are isolated per repository (shared across git worktrees of the same repo) and ranked within
+            a token budget. When a member or the lead proposes archiving or replacing a note, you can accept or reject the
+            proposal directly; archived notes stay recoverable for your configured retention window (default 30 days) before
+            being purged. You can also preview what a cleanup would change with <b>Preview tidy</b> (dry run, zero model
+            calls), inspect recent tidy runs, or optionally enable a local semantic search model (Ollama or a local
+            OpenAI-compatible endpoint). Members can also save time-bounded reminders with an expiry date, which are archived
+            automatically once expired. Now and then the lead member tidies them against the chats they came from, or at once
             with <b>Tidy up now</b>; it never changes notes you wrote, and members never delete a note. Untick
             <b>Let members read and save long-term memory</b> and click the card's <b>Save</b> to turn it off; the notes stay.
           </p>

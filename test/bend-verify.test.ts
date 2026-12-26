@@ -10656,4 +10656,154 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend memory_change_review, project_ledger_needs_review, and quiet_outcome against real TypeScript functions', async () => {
+    const feat = await load('features');
+    const { memoryChangeReview, countsTowardLimit } = await import('../src/shared/memory');
+    const { projectLedgerNeedsReview } = await import('../src/shared/projectLedger');
+    const { quietOutcome } = await import('../src/shared/notify');
+
+    const actors = [
+      { ts: 'user' as const, bend: { $: 'MemActorUser' } },
+      { ts: 'agent' as const, bend: { $: 'MemActorAgent' } },
+      { ts: 'lead' as const, bend: { $: 'MemActorLead' } },
+    ];
+    const ops = [
+      { ts: 'write' as const, bend: { $: 'MemOpWrite' } },
+      { ts: 'correct' as const, bend: { $: 'MemOpCorrect' } },
+      { ts: 'archive' as const, bend: { $: 'MemOpArchive' } },
+      { ts: 'pin' as const, bend: { $: 'MemOpPin' } },
+      { ts: 'unpin' as const, bend: { $: 'MemOpUnpin' } },
+    ];
+    const scopes = [
+      { ts: undefined, bend: { $: 'ScopeEverywhere' } },
+      { ts: '/tmp/proj', bend: { $: 'ScopeProject' } },
+    ];
+    const pins = [
+      { ts: undefined, bend: { $: 'PinNone' } },
+      { ts: 'lead' as const, bend: { $: 'PinLead' } },
+      { ts: 'user' as const, bend: { $: 'PinUser' } },
+    ];
+    const verdictTag = { apply: 'MemApply', review: 'MemReview', refuse: 'MemRefuse' } as const;
+
+    for (const a of actors) {
+      expect(projectLedgerNeedsReview(a.ts)).toBe(Boolean(feat.project_ledger_needs_review!(a.bend)));
+      for (const op of ops) {
+        for (const sc of scopes) {
+          for (const rev of [false, true]) {
+            for (const uo of [false, true]) {
+              for (const pb of pins) {
+                const ts = memoryChangeReview({ actor: a.ts, op: op.ts, cwd: sc.ts, review: rev, usersOwn: uo, pinnedBy: pb.ts });
+                const bend = feat.memory_change_review!(a.bend, op.bend, sc.bend, rev, uo, pb.bend) as { $: string };
+                expect(verdictTag[ts], `${a.ts}/${op.ts}/${sc.ts}/${rev}/${uo}/${pb.ts}`).toBe(bend.$);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(countsTowardLimit({ state: 'archived' })).toBe(Boolean(feat.memory_counts_toward_limit!(true)));
+    expect(countsTowardLimit({ state: 'active' })).toBe(Boolean(feat.memory_counts_toward_limit!(false)));
+
+    for (const qe of [false, true]) {
+      for (const qo of [false, true]) {
+        for (const ur of [false, true]) {
+          for (const ap of [false, true]) {
+            for (const nc of [false, true]) {
+              for (const nn of [false, true]) {
+                for (const nt of [false, true]) {
+                  const ts = quietOutcome({
+                    origin: qo ? 'schedule' : 'user',
+                    byUser: ur,
+                    stoppedByUser: false,
+                    replies: [{ status: 'done', textPassed: ap, quietParts: nt, changedFiles: nc ? 0 : 1 }],
+                    needNow: nn ? undefined : 'approval',
+                    needAtStart: undefined,
+                    checksFailed: false,
+                    leadReviewWritten: false,
+                    refusedApprovals: 0,
+                    quietRunsOff: !qe,
+                  });
+                  const bend = Boolean(feat.quiet_outcome!(qe, qo, ur, ap, nc, nn, nt));
+                  expect(ts).toBe(bend);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend decide_task_wake_kind, repeat_failure_notifies, admit_run, and should_yield_seat against real TypeScript functions', async () => {
+    const proj = await load('projects');
+    const auto = await load('automations');
+    const orch = await load('orchestrator');
+    const { decideTaskWake } = await import('../src/shared/taskWake');
+    const { repeatFailureStep } = await import('../src/shared/notify');
+    const { admitRun, shouldYieldSeat } = await import('../src/shared/runAdmission');
+
+    for (const byUser of [false, true]) {
+      for (const approved of [false, true]) {
+        for (const underCap of [false, true]) {
+          for (const batchZero of [false, true]) {
+            const ts = decideTaskWake({
+              now: 100_000,
+              cause: approved ? { kind: 'approved' } : { kind: 'task-message' },
+              byUser,
+              batchMs: batchZero ? 0 : 3000,
+              windowMs: 60_000,
+              perWindow: 3,
+              recentStarts: underCap ? [90_000] : [70_000, 80_000, 90_000],
+            });
+            const bend = proj.decide_task_wake_kind!(byUser, approved, underCap, batchZero) as { $: string };
+            expect(ts.do === 'now' ? 'WakeNow' : 'WakeDelay').toBe(bend.$);
+          }
+        }
+      }
+    }
+
+    for (const qe of [false, true]) {
+      for (const same of [false, true]) {
+        const ts = repeatFailureStep(same ? { key: 'k1', firstAt: 1000, lastAt: 2000, count: 1 } : undefined, 'k1', 3000);
+        const tsNotifies = qe ? ts.alert : true;
+        const bend = Boolean(auto.repeat_failure_notifies!(qe, same));
+        expect(tsNotifies).toBe(bend);
+      }
+    }
+
+    const entries = [
+      { ts: 'user' as const, bend: { $: 'EntryUser' } },
+      { ts: 'schedule' as const, bend: { $: 'EntrySchedule' } },
+      { ts: 'event' as const, bend: { $: 'EntryEvent' } },
+      { ts: 'webhook' as const, bend: { $: 'EntryWebhook' } },
+      { ts: 'task-wake' as const, bend: { $: 'EntryTaskWake' } },
+      { ts: 'job-wake' as const, bend: { $: 'EntryJobWake' } },
+      { ts: 'follow-up' as const, bend: { $: 'EntryFollowUp' } },
+      { ts: 'resume' as const, bend: { $: 'EntryResume' } },
+    ];
+    for (const ep of entries) {
+      for (const limitZero of [false, true]) {
+        for (const hasSeat of [false, true]) {
+          for (const underLimit of [false, true]) {
+            const ts = admitRun({
+              limit: limitZero ? 0 : 2,
+              activeSeats: underLimit ? 1 : 2,
+              entryPoint: ep.ts,
+              hasSeat,
+            });
+            const bend = Boolean(orch.admit_run!(limitZero, hasSeat, underLimit, ep.bend));
+            expect(ts === 'admit').toBe(bend);
+          }
+        }
+      }
+    }
+
+    for (const wa of [false, true]) {
+      for (const wu of [false, true]) {
+        expect(shouldYieldSeat({ waitingApproval: wa, waitingUser: wu })).toBe(Boolean(orch.should_yield_seat!(wa, wu)));
+      }
+    }
+  });
 });

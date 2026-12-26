@@ -40,8 +40,7 @@ export function memorySearchTool(memory: LongTermMemory, store: Store): GatewayT
       }
       const query = typeof args.query === 'string' ? args.query.trim() : '';
       if (!query) return { text: 'Query must not be empty.' };
-      const limit =
-        typeof args.limit === 'number' && Number.isInteger(args.limit) ? Math.max(1, Math.min(20, args.limit)) : 8;
+      const limit = typeof args.limit === 'number' && Number.isInteger(args.limit) ? Math.max(1, Math.min(20, args.limit)) : 8;
       const conv = store.get(ctx.convId);
       if (!conv) return { text: 'No matching active memory notes found.' };
       const hits = await memory.searchOnDemand(conv, query, limit);

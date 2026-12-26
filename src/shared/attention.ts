@@ -1,9 +1,5 @@
 import { alertDetail, needsOf, snippet } from './notify';
-import type {
-  ConversationSummary,
-  HandBackReason,
-  TaskBoard,
-} from './types';
+import type { ConversationSummary, HandBackReason, TaskBoard } from './types';
 
 /*
  * Zero-model cross-conversation attention digest (RFC-003 B10).
@@ -31,9 +27,10 @@ export const ATTENTION_KINDS = [
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
 /** Fixed total priority order (1..15): live turn blocks first, then agent asks, stops, then deferred items. */
-export const ATTENTION_PRIORITY: Record<AttentionKind, number> = Object.fromEntries(
-  ATTENTION_KINDS.map((k, i) => [k, i + 1]),
-) as Record<AttentionKind, number>;
+export const ATTENTION_PRIORITY: Record<AttentionKind, number> = Object.fromEntries(ATTENTION_KINDS.map((k, i) => [k, i + 1])) as Record<
+  AttentionKind,
+  number
+>;
 
 export interface AttentionRef {
   conversationId?: string;
@@ -127,11 +124,7 @@ export function compareAttentionItems(a: AttentionItem, b: AttentionItem): numbe
  * - Message/action-level items (`to-user`, `outbox`, `expired-approval`) stay independent.
  * - Quiet replies (`lastSilent`) never produce attention items.
  */
-export function buildAttention(
-  src: AttentionSources,
-  scope: AttentionDigest['scope'],
-  now = Date.now(),
-): AttentionDigest {
+export function buildAttention(src: AttentionSources, scope: AttentionDigest['scope'], now = Date.now()): AttentionDigest {
   const byKey = new Map<string, AttentionItem>();
   const convBest = new Map<string, AttentionItem>();
   const timeoutBySender = new Map<string, AttentionReplyTimeoutSource>();

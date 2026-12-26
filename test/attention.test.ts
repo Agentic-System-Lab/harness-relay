@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from '../src/server/db';
 import { Store } from '../src/server/store';
-import {
-  ATTENTION_KINDS,
-  ATTENTION_MAX_ITEMS,
-  ATTENTION_PRIORITY,
-  buildAttention,
-  type AttentionSources,
-} from '../src/shared/attention';
+import { ATTENTION_KINDS, ATTENTION_MAX_ITEMS, ATTENTION_PRIORITY, buildAttention, type AttentionSources } from '../src/shared/attention';
 import {
   AlertTracker,
   NEEDS_KINDS,
@@ -68,16 +62,10 @@ describe('RFC-003 B7-1: quietOutcome() truth table & fail-closed red lines (U1, 
     const nonQuietTypes: MessagePart['type'][] = ['tool', 'approval', 'memory', 'task', 'outbox', 'command', 'schedule', 'steps', 'job'];
     for (const t of nonQuietTypes) {
       expect(QUIET_PARTS.includes(t)).toBe(false);
-      expect(
-        quietOutcome(quietFacts({ replies: [{ status: 'done', textPassed: true, quietParts: false, changedFiles: 0 }] })),
-      ).toBe(false);
+      expect(quietOutcome(quietFacts({ replies: [{ status: 'done', textPassed: true, quietParts: false, changedFiles: 0 }] }))).toBe(false);
     }
-    expect(
-      quietOutcome(quietFacts({ replies: [{ status: 'done', textPassed: true, quietParts: true, changedFiles: 1 }] })),
-    ).toBe(false);
-    expect(
-      quietOutcome(quietFacts({ replies: [{ status: 'error', textPassed: true, quietParts: true, changedFiles: 0 }] })),
-    ).toBe(false);
+    expect(quietOutcome(quietFacts({ replies: [{ status: 'done', textPassed: true, quietParts: true, changedFiles: 1 }] }))).toBe(false);
+    expect(quietOutcome(quietFacts({ replies: [{ status: 'error', textPassed: true, quietParts: true, changedFiles: 0 }] }))).toBe(false);
   });
 
   it('never hides NEEDS_KINDS behind lastSilent and preserves lastSilent across AlertTracker round-trips (U2)', () => {
@@ -200,7 +188,14 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       messages: [],
       links: [],
       pendingForUser: [
-        { id: 'tm1', seq: 1, toUser: true, text: 'Need decision', createdAt: 120, from: { threadId: 'c_stalled', title: 'Stalled Only', name: 'Alice' } },
+        {
+          id: 'tm1',
+          seq: 1,
+          toUser: true,
+          text: 'Need decision',
+          createdAt: 120,
+          from: { threadId: 'c_stalled', title: 'Stalled Only', name: 'Alice' },
+        },
       ],
     };
 
@@ -272,7 +267,14 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
       agents: [],
       messages: [
-        { id: 'm_1', author: { kind: 'agent', agentId: 'a1' }, createdAt: 2, status: 'done', silent: 'quiet-pass', parts: [{ type: 'text', text: '[PASS]' }] },
+        {
+          id: 'm_1',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2,
+          status: 'done',
+          silent: 'quiet-pass',
+          parts: [{ type: 'text', text: '[PASS]' }],
+        },
       ],
       agentState: {},
       worktrees: {},

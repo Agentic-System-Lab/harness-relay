@@ -1265,7 +1265,12 @@ function LeadCard({
     sameLeadNative(lead.native, saved.native);
   const routingChanged = Object.keys(routingDraft).length > 0;
   const unchanged =
-    leadUnchanged && !routingChanged && titles === chatTitles && focus === focusReading && !changes(memoryDraft) && !changes(suggestionsDraft);
+    leadUnchanged &&
+    !routingChanged &&
+    titles === chatTitles &&
+    focus === focusReading &&
+    !changes(memoryDraft) &&
+    !changes(suggestionsDraft);
 
   const [savedShown, flashSaved] = useSavedNote();
 

@@ -1,11 +1,4 @@
-import {
-  MEMORY_BASES,
-  MEMORY_KINDS,
-  MEMORY_LIMITS,
-  type MemoryBasis,
-  type MemoryKind,
-  type MemoryNote,
-} from './types';
+import { MEMORY_BASES, MEMORY_KINDS, MEMORY_LIMITS, type MemoryBasis, type MemoryKind, type MemoryNote } from './types';
 
 /*
  * Long-term memory: notes that last across conversations (docs/architecture.md, "Long-term memory").
@@ -533,11 +526,9 @@ export const RANK_WEIGHTS: RankWeights = {
 export function scoreNote(s: NoteSignals, w: RankWeights, now: number): { relevance: number; score: number } {
   const relevance = s.bm25User + w.mate * s.bm25Mate;
   const ageMs = Math.max(0, now - s.updatedAt);
-  const recency =
-    w.recencyFloor === 1 ? 1 : w.recencyFloor + (1 - w.recencyFloor) * 2 ** (-ageMs / (w.recencyHalfLifeDays * 86_400_000));
+  const recency = w.recencyFloor === 1 ? 1 : w.recencyFloor + (1 - w.recencyFloor) * 2 ** (-ageMs / (w.recencyHalfLifeDays * 86_400_000));
   const useAgeMs = s.usedAt !== undefined ? Math.max(0, now - s.usedAt) : 0;
-  const use =
-    w.useBoost === 0 || s.usedAt === undefined ? 1 : 1 + w.useBoost * 2 ** (-useAgeMs / (w.useHalfLifeDays * 86_400_000));
+  const use = w.useBoost === 0 || s.usedAt === undefined ? 1 : 1 + w.useBoost * 2 ** (-useAgeMs / (w.useHalfLifeDays * 86_400_000));
   return { relevance, score: relevance * (s.inCwd ? w.cwd : 1) * w.basis[s.basis] * recency * use };
 }
 
@@ -620,7 +611,9 @@ export function estimateTokens(s: string): number {
 }
 
 const GRAPHEME_SEGMENTER =
-  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : undefined;
 
 /** Split a string into grapheme clusters so clipping never breaks surrogate pairs or combining marks. */
 export function splitGraphemes(s: string): string[] {
@@ -712,11 +705,7 @@ export function fitSection(ordered: readonly MemoryNote[], o: FitOptions): FitRe
  * Whether a note holds in a conversation with these working directories (including normalized repo roots)
  * and optional task group id (P1 M4). Strictly preserves hard isolation between unrelated repositories.
  */
-export function inScope(
-  note: Pick<MemoryNote, 'cwd' | 'normalizedCwd' | 'groupId'>,
-  cwds: readonly string[],
-  groupId?: string,
-): boolean {
+export function inScope(note: Pick<MemoryNote, 'cwd' | 'normalizedCwd' | 'groupId'>, cwds: readonly string[], groupId?: string): boolean {
   if (note.groupId) return Boolean(groupId && note.groupId === groupId);
   if (!note.cwd && !note.normalizedCwd) return true;
   if (note.cwd && cwds.includes(note.cwd)) return true;

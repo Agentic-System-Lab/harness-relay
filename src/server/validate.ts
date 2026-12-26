@@ -890,7 +890,12 @@ export function validateMemorySettings(input: unknown): Partial<MemorySettings> 
     out[key] = b[key];
   }
   if (b.archiveRetentionDays !== undefined) {
-    if (typeof b.archiveRetentionDays !== 'number' || !Number.isInteger(b.archiveRetentionDays) || b.archiveRetentionDays < 0 || b.archiveRetentionDays > 365) {
+    if (
+      typeof b.archiveRetentionDays !== 'number' ||
+      !Number.isInteger(b.archiveRetentionDays) ||
+      b.archiveRetentionDays < 0 ||
+      b.archiveRetentionDays > 365
+    ) {
       bad(t().invalidField('archiveRetentionDays'));
     }
     out.archiveRetentionDays = b.archiveRetentionDays;

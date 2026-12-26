@@ -165,11 +165,7 @@ export function LongTermMemorySection({
 
             <div className="memory-embedding-box">
               <label className="check-row">
-                <input
-                  type="checkbox"
-                  checked={embedding.enabled}
-                  onChange={(e) => setEmbedding({ enabled: e.target.checked })}
-                />
+                <input type="checkbox" checked={embedding.enabled} onChange={(e) => setEmbedding({ enabled: e.target.checked })} />
                 <span>{m.embeddingEnabled}</span>
               </label>
               <p className="muted small">{m.embeddingHint}</p>

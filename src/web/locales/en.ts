@@ -1311,7 +1311,8 @@ export const en: Messages = {
       'task-permission': 'Back to you: a lower-permission task messaged this task; paused for your confirmation.',
       'task-reply-cycle': 'Back to you: a message expecting a reply would form a circular wait; paused for you to break the loop.',
       'task-reply-timeout': 'Back to you: waiting for another task to reply timed out.',
-      'expired-approval': 'Back to you: a pending approval expired during a server restart (not auto-executed); review and rerun if desired.',
+      'expired-approval':
+        'Back to you: a pending approval expired during a server restart (not auto-executed); review and rerun if desired.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
@@ -2111,12 +2112,15 @@ export const en: Messages = {
     lastTidyFailed: (when: string, error: string) => `The last tidying failed (${when}): ${error}`,
     changedSince: (n: number) => `${n} ${n === 1 ? 'note' : 'notes'} changed since the last tidying`,
     archiveRetention: 'Archived note retention (days)',
-    archiveRetentionHint: 'Archived notes older than this are purged automatically by the system (0 = keep forever; default env: RELAY_MEMORY_ARCHIVE_RETENTION_DAYS).',
+    archiveRetentionHint:
+      'Archived notes older than this are purged automatically by the system (0 = keep forever; default env: RELAY_MEMORY_ARCHIVE_RETENTION_DAYS).',
     legacyRanking: 'Use legacy keyword-only ranking (disable multi-signal scoring)',
-    legacyRankingHint: 'Reverts recall to legacy BM25-only scoring without recency, basis trust, or teammate query boosts (RELAY_MEMORY_LEGACY_RANKING).',
+    legacyRankingHint:
+      'Reverts recall to legacy BM25-only scoring without recency, basis trust, or teammate query boosts (RELAY_MEMORY_LEGACY_RANKING).',
     embeddingTitle: 'Local semantic vector recall (optional, loopback only)',
     embeddingEnabled: 'Enable local vector hybrid recall (off by default)',
-    embeddingHint: 'Connects strictly to a loopback (127.0.0.1 / localhost / [::1]) Ollama or OpenAI-compatible server; falls back cleanly to lexical search when offline (RELAY_MEMORY_EMBEDDING_*).',
+    embeddingHint:
+      'Connects strictly to a loopback (127.0.0.1 / localhost / [::1]) Ollama or OpenAI-compatible server; falls back cleanly to lexical search when offline (RELAY_MEMORY_EMBEDDING_*).',
     embeddingProvider: 'Local provider format',
     embeddingUrl: 'Loopback endpoint URL',
     embeddingModel: 'Embedding model name',
@@ -2156,7 +2160,8 @@ export const en: Messages = {
     attentionRerun: 'Rerun turn',
     attentionDismiss: 'Dismiss',
     ledgerTitle: 'Project working state ledger',
-    ledgerHint: 'Shared constraints, open questions, corrections, and decisions across project threads. Agent proposals always wait for approval before zero-model injection.',
+    ledgerHint:
+      'Shared constraints, open questions, corrections, and decisions across project threads. Agent proposals always wait for approval before zero-model injection.',
     ledgerAddPlaceholder: 'Add a shared constraint, decision, or open question…',
     ledgerAdd: 'Add entry',
     ledgerApprove: 'Approve',
@@ -3713,7 +3718,8 @@ export const en: Messages = {
     done: 'A reply is done (or ended with an error)',
     needs: 'I am needed: an approval, a team to confirm, a question, a team back to me at a limit, suggested project adjustments',
     quietRuns: 'Keep quiet on empty background runs and alert once per repeated failure',
-    quietRunsHint: 'System-triggered unattended runs where every member passes with no file changes or action items stay silent; repeated identical failures alert once (RELAY_QUIET_RUNS). User-started runs and items needing you are never silenced.',
+    quietRunsHint:
+      'System-triggered unattended runs where every member passes with no file changes or action items stay silent; repeated identical failures alert once (RELAY_QUIET_RUNS). User-started runs and items needing you are never silenced.',
     test: 'Send a test notification',
     testSent:
       "Test notification sent: it may take a moment to arrive. If it never does, check that the browser and the system allow this site's notifications.",

@@ -1,10 +1,5 @@
 import { estimateTokens } from './memory';
-import {
-  LEDGER_CATEGORIES,
-  LEDGER_LIMITS,
-  type LedgerCategory,
-  type ProjectLedgerEntry,
-} from './types';
+import { LEDGER_CATEGORIES, LEDGER_LIMITS, type LedgerCategory, type ProjectLedgerEntry } from './types';
 
 /*
  * Project Working State Ledger (P1 B1):
@@ -108,7 +103,10 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
   }
 
   return {
-    text: kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
+    text: kept
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim(),
     ops,
   };
 }
@@ -131,9 +129,7 @@ export function selectBudgetedLedger(
   entries: readonly ProjectLedgerEntry[],
   maxTokens: number = LEDGER_LIMITS.promptTokens,
 ): { selected: Record<LedgerCategory, ProjectLedgerEntry[]>; totalTokens: number; dropped: number } {
-  const active = entries
-    .filter((e) => e.state === 'active')
-    .sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : 1));
+  const active = entries.filter((e) => e.state === 'active').sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : 1));
 
   const byCat: Record<LedgerCategory, ProjectLedgerEntry[]> = {
     constraint: [],

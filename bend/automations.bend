@@ -311,3 +311,12 @@ def quiet_hours_defers(in_quiet: Bool, is_urgent: Bool) -> Bool:
       True{}
     case False{} False{}:
       False{}
+
+# Mirrors `repeatFailureStep()` in `src/shared/notify.ts` (RFC-003 B7):
+# First occurrence of a failure key ALWAYS notifies; identical consecutive failure while `quiet_enabled` is silent.
+def repeat_failure_notifies(quiet_enabled: Bool, same_as_prev: Bool) -> Bool:
+  match quiet_enabled same_as_prev:
+    case True{} True{}:
+      False{}
+    case _ _:
+      True{}

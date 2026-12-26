@@ -155,14 +155,7 @@ import type {
   SideFollowUpThread,
   WakeReason,
 } from '../shared/types';
-import {
-  failureKey,
-  needsOf,
-  QUIET_ORIGINS,
-  QUIET_PARTS,
-  quietOutcome,
-  repeatFailureStep,
-} from '../shared/notify';
+import { failureKey, needsOf, QUIET_ORIGINS, QUIET_PARTS, quietOutcome, repeatFailureStep } from '../shared/notify';
 import { buildAttention, type AttentionDigest } from '../shared/attention';
 import type { AlertKind, ConversationSummary } from '../shared/types';
 import {
@@ -175,7 +168,17 @@ import {
   type TaskWakeTimerPayload,
   type WakeCause,
 } from '../shared/taskWake';
-import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, reconcileDetachedJobs, type Job, type JobPlace } from './jobs';
+import {
+  JobManager,
+  JobRefused,
+  defaultJobDeps,
+  jobEventText,
+  jobLine,
+  jobWakesInARow,
+  reconcileDetachedJobs,
+  type Job,
+  type JobPlace,
+} from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -2064,13 +2067,19 @@ export class Orchestrator {
     const prev = this.wakeTimers.get(dedupeKey);
     if (prev) clearTimeout(prev);
     if (this.closing) return;
-    const delay = Math.max(0, Math.min(2_147_000_000, wakeAt - Date.now()));
+    const now = this.clock();
+    const delay = Math.max(1, Math.min(2_147_000_000, wakeAt - now));
     const handle = setTimeout(() => {
       this.wakeTimers.delete(dedupeKey);
       if (this.closing) return;
+      const tNow = this.clock();
       const pending = this.store.durable.timerByKey(dedupeKey);
-      if (!pending || pending.wakeAt > Date.now()) return;
-      const claimed = this.store.durable.claimTimer(pending.id, Date.now());
+      if (!pending || pending.status !== 'pending') return;
+      if (pending.wakeAt > tNow) {
+        this.armSoon(dedupeKey, pending.wakeAt);
+        return;
+      }
+      const claimed = this.store.durable.claimTimer(pending.id, tNow);
       if (claimed) void this.handleDurableTimer(claimed);
     }, delay);
     handle.unref?.();
@@ -9118,10 +9127,10 @@ export class Orchestrator {
           ? opts.restart.userRequested
           : Boolean(
               opts.userRequested ||
-                opts.request ||
-                (opts.taskWake && 'byUser' in opts.taskWake) ||
-                opts.wakeReasons?.includes('approved') ||
-                !QUIET_ORIGINS.includes(origin!),
+              opts.request ||
+              (opts.taskWake && 'byUser' in opts.taskWake) ||
+              opts.wakeReasons?.includes('approved') ||
+              !QUIET_ORIGINS.includes(origin!),
             ),
         needAtStart: needsOf({
           running: false,
@@ -9264,7 +9273,14 @@ export class Orchestrator {
                     : 'user';
     let runThrew: string | undefined;
     activeRun.done = (async () => {
-      await this.admission.acquire(convId, entryPoint, this.settings.limits().globalMaxConcurrentRuns, activeRun.abort.signal);
+      if (activeRun.abort.signal.aborted) return;
+      try {
+        await this.admission.acquire(convId, entryPoint, this.settings.limits().globalMaxConcurrentRuns, activeRun.abort.signal);
+      } catch (err) {
+        if (activeRun.abort.signal.aborted) return;
+        throw err;
+      }
+      if (activeRun.abort.signal.aborted) return;
       return this.execute(conv, posted, activeRun, only, resume);
     })()
       .catch((err) => {
@@ -13069,6 +13085,13 @@ export class Orchestrator {
     if (this.closing || this.deleting.has(convId)) return false;
     const pending = this.store.pendingTaskWake(convId);
     if (!pending) return false;
+    const byUser = Boolean(pending.request);
+    const conv = this.store.get(convId);
+    // If consecutive autonomous wakes are already exhausted, pass directly to `wakeThread()` so it immediately
+    // hands back (`task-wakes`) rather than deferring behind a rolling rate-limit window.
+    if (!byUser && conv && wakesInARow(conv.messages) >= TASK_LIMITS.wakes) {
+      return this.wakeThread(convId, { reasons: reasonsForCauses([cause]) });
+    }
     const now = this.clock();
     const limits = this.settings.limits();
     const batchMs = limits.taskWakeBatchSeconds * 1000;
@@ -13079,7 +13102,7 @@ export class Orchestrator {
     const d = decideTaskWake({
       now,
       cause,
-      byUser: Boolean(pending.request),
+      byUser,
       batchMs,
       windowMs,
       perWindow,

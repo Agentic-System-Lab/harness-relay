@@ -5295,9 +5295,8 @@ export class Store {
 
   /** Fetch one raw `task_messages` row by `(groupId, seq)` to re-verify open reply expectation before acting on a timer. */
   taskMessageRow(groupId: string, seq: number): TaskMessageRow | undefined {
-    return this.db
-      .prepare('SELECT * FROM task_messages WHERE group_id = ? AND seq = ?')
-      .get(groupId, seq) as unknown as TaskMessageRow | undefined;
+    return this.db.prepare('SELECT * FROM task_messages WHERE group_id = ? AND seq = ?').get(groupId, seq) as unknown as
+      TaskMessageRow | undefined;
   }
 
   /**
@@ -5387,13 +5386,10 @@ export class Store {
   /** Persisted baseline timestamp when reply clocks were first enabled on this database (avoids instant mass timeouts on upgrade). */
   replyClockUpgradeAt(now = Date.now()): number {
     const row = this.db.prepare("SELECT value FROM app_settings WHERE key = 'reply_clock_upgrade_at'").get() as
-      | { value: string }
-      | undefined;
+      { value: string } | undefined;
     const parsed = row ? Number(row.value) : NaN;
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    this.db
-      .prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('reply_clock_upgrade_at', ?)")
-      .run(String(now));
+    this.db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('reply_clock_upgrade_at', ?)").run(String(now));
     return now;
   }
 
@@ -7417,24 +7413,17 @@ export class Store {
     try {
       const enabled = opts?.probe
         ? opts.probe()
-        : Boolean(
-            (this.db.prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5') AS ok").get() as { ok: number } | undefined)?.ok,
-          );
+        : Boolean((this.db.prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5') AS ok").get() as { ok: number } | undefined)?.ok);
       if (!enabled) {
         this._memoryIndexMode = 'scan';
         return 'scan';
       }
       this.db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(terms, tokenize = 'ascii')");
-      const activeCount = Number(
-        (this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n,
-      );
+      const activeCount = Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n);
       const indexedCount = Number((this.db.prepare('SELECT COUNT(*) AS n FROM memories_fts').get() as { n: number }).n);
-      const missingTermsLen = Boolean(
-        this.db.prepare("SELECT 1 FROM memories WHERE state = 'active' AND terms_len IS NULL LIMIT 1").get(),
-      );
-      const metaRaw = (
-        this.db.prepare("SELECT value FROM app_settings WHERE key = 'memory_index'").get() as { value: string } | undefined
-      )?.value;
+      const missingTermsLen = Boolean(this.db.prepare("SELECT 1 FROM memories WHERE state = 'active' AND terms_len IS NULL LIMIT 1").get());
+      const metaRaw = (this.db.prepare("SELECT value FROM app_settings WHERE key = 'memory_index'").get() as { value: string } | undefined)
+        ?.value;
       const meta = parseJson<{ v?: number; rows?: number }>(metaRaw ?? null, {});
       if (meta.v !== version || meta.rows !== activeCount || indexedCount !== activeCount || missingTermsLen) {
         transaction(this.db, () => {
@@ -7464,7 +7453,9 @@ export class Store {
             }
           }
           this.db
-            .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .prepare(
+              "INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )
             .run(JSON.stringify({ v: version, rows: active }));
         });
       }
@@ -7574,15 +7565,10 @@ export class Store {
            AND (? IS NULL OR m.conversation_id IS NULL OR m.conversation_id != ?)
            AND m.id NOT IN (SELECT value FROM json_each(?))`,
       )
-      .get(
-        JSON.stringify(cwds),
-        JSON.stringify(cwds),
-        nul(groupId),
-        nul(groupId),
-        nul(convId),
-        nul(convId),
-        JSON.stringify(seenIds),
-      ) as { n: number; total: number };
+      .get(JSON.stringify(cwds), JSON.stringify(cwds), nul(groupId), nul(groupId), nul(convId), nul(convId), JSON.stringify(seenIds)) as {
+      n: number;
+      total: number;
+    };
     const n = Number(row.n);
     const total = Number(row.total);
     return { n, avgdl: n > 0 ? total / n : 1 };
@@ -7636,10 +7622,8 @@ export class Store {
   /** Saves a note, new or changed (the whole row), keeping `seq`, `terms_len`, `archived_at`, proposals, and FTS in sync. */
   saveMemoryNote(n: MemoryNote): void {
     const existing = this.db.prepare('SELECT seq, state, archived_at FROM memories WHERE id = ?').get(n.id) as
-      | { seq: number | null; state: string; archived_at: number | null }
-      | undefined;
-    const seq =
-      existing?.seq ?? Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM memories').get() as { m: number }).m) + 1;
+      { seq: number | null; state: string; archived_at: number | null } | undefined;
+    const seq = existing?.seq ?? Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM memories').get() as { m: number }).m) + 1;
     const terms = memoryTerms(n.text);
     const termsLen = Math.max(1, terms.length);
     const archivedAt =
@@ -7699,9 +7683,7 @@ export class Store {
         if (n.state === 'active') {
           this.db.prepare('INSERT INTO memories_fts (rowid, terms) VALUES (?, ?)').run(seq, terms.map(ftsToken).join(' '));
         }
-        const activeCount = Number(
-          (this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n,
-        );
+        const activeCount = Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n);
         this.db
           .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(JSON.stringify({ v: MEMORY_TERMS_VERSION, rows: activeCount }));
@@ -7723,9 +7705,7 @@ export class Store {
     if (deleted && this._memoryIndexMode === 'fts5' && existing?.seq != null) {
       try {
         this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(existing.seq);
-        const activeCount = Number(
-          (this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n,
-        );
+        const activeCount = Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n);
         this.db
           .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(JSON.stringify({ v: MEMORY_TERMS_VERSION, rows: activeCount }));
@@ -7854,9 +7834,7 @@ export class Store {
       );
     // Keep audit table bounded to latest 200 runs.
     this.db
-      .prepare(
-        `DELETE FROM memory_tidy_runs WHERE id NOT IN (SELECT id FROM memory_tidy_runs ORDER BY started_at DESC LIMIT 200)`,
-      )
+      .prepare(`DELETE FROM memory_tidy_runs WHERE id NOT IN (SELECT id FROM memory_tidy_runs ORDER BY started_at DESC LIMIT 200)`)
       .run();
   }
 
@@ -8003,9 +7981,7 @@ export class Store {
           expired_at: number;
           dismissed_at: number | null;
         }[])
-      : (this.db
-          .prepare('SELECT * FROM expired_approvals WHERE dismissed_at IS NULL ORDER BY expired_at DESC')
-          .all() as {
+      : (this.db.prepare('SELECT * FROM expired_approvals WHERE dismissed_at IS NULL ORDER BY expired_at DESC').all() as {
           id: string;
           conversation_id: string;
           message_id: string;
@@ -8058,14 +8034,15 @@ export class Store {
   }
 
   dismissExpiredApproval(id: string, at = Date.now()): boolean {
-    return Number(this.db.prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE id = ? AND dismissed_at IS NULL').run(at, id).changes) > 0;
+    return (
+      Number(this.db.prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE id = ? AND dismissed_at IS NULL').run(at, id).changes) > 0
+    );
   }
 
   dismissExpiredApprovalsForConversation(convId: string, at = Date.now()): number {
     return Number(
-      this.db
-        .prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE conversation_id = ? AND dismissed_at IS NULL')
-        .run(at, convId).changes,
+      this.db.prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE conversation_id = ? AND dismissed_at IS NULL').run(at, convId)
+        .changes,
     );
   }
 

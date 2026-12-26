@@ -1050,9 +1050,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               <ul className="project-ledger-list">
                 {ledger.map((entry) => (
                   <li key={entry.id} className={`project-ledger-item project-ledger-${entry.state}`}>
-                    <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>
-                      {t.longTerm.ledgerCategories[entry.category]}
-                    </span>
+                    <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>{t.longTerm.ledgerCategories[entry.category]}</span>
                     {entry.state === 'pending' && <span className="ledger-pending-badge">{t.longTerm.ledgerPending}</span>}
                     <span className="project-ledger-text">{entry.text}</span>
                     <div className="button-row">

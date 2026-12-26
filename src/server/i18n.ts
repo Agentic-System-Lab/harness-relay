@@ -1144,8 +1144,7 @@ const zhTW = {
     '其他任務傳來了要求回覆的訊息，但會與目前等待中的回覆形成循環等待，已先暫停自動喚醒並交還給你。確認內容後可按「立即處理待讀訊息」或直接回覆打破僵局。',
   taskReplyReminder: (fromTitle: string, hours: number, seq: number) =>
     `Harness Relay 提醒：「${fromTitle}」仍在等你回覆它 ${hours} 小時前的訊息（#${seq}）。`,
-  taskReplyTimeout: (toTitle: string, hours: number) =>
-    `等待「${toTitle}」回覆已超過 ${hours} 小時仍未收到回覆，已先交還給你決定下一步。`,
+  taskReplyTimeout: (toTitle: string, hours: number) => `等待「${toTitle}」回覆已超過 ${hours} 小時仍未收到回覆，已先交還給你決定下一步。`,
   expiredApprovalHandBack: (items: readonly { toolName: string; summary: string }[]) =>
     `伺服器重啟前有 ${items.length} 個待核准的操作已過期（未自動執行）：${items.map((x) => `${x.toolName}（${x.summary}）`).join('；')}。請檢視後決定是否重新執行這個回合。`,
   taskReplyAsked: (agent: string, titles: readonly string[]) =>

@@ -7882,3 +7882,127 @@ law non_discovery_keeps_follow_up_route:
 
 law multi_member_discovery_keeps_follow_up_route:
   {Proj.discovery_shows_follow_up_route(True{}, True{}) == True{} : Bool}
+
+# --- Harness Improvements v2 (RFC-001 M2, RFC-002 B5/B6, RFC-003 B7, P1 B1, P2 B12) ---
+
+# RFC-001 M2: Memory governance symmetry — archive & pin on `everywhere` always wait for review;
+# user-owned notes are refused for agent/lead archive/pin; only lead-pinned notes may be unpinned by lead.
+law memory_archive_everywhere_needs_review:
+  for rev: Bool
+  for pb: Feat.PinnedBy
+  {Feat.memory_change_review(Feat.MemActorAgent{}, Feat.MemOpArchive{}, Feat.ScopeEverywhere{}, rev, False{}, pb) == Feat.MemReview{} : Feat.MemoryVerdict}
+
+law memory_lead_pin_everywhere_needs_review:
+  for rev: Bool
+  for pb: Feat.PinnedBy
+  {Feat.memory_change_review(Feat.MemActorLead{}, Feat.MemOpPin{}, Feat.ScopeEverywhere{}, rev, False{}, pb) == Feat.MemReview{} : Feat.MemoryVerdict}
+
+law memory_agent_cannot_archive_user_note:
+  for sc: Feat.MemoryScopeKind
+  for rev: Bool
+  for pb: Feat.PinnedBy
+  {Feat.memory_change_review(Feat.MemActorAgent{}, Feat.MemOpArchive{}, sc, rev, True{}, pb) == Feat.MemRefuse{} : Feat.MemoryVerdict}
+
+law memory_lead_cannot_unpin_user_pin:
+  for sc: Feat.MemoryScopeKind
+  for rev: Bool
+  for uo: Bool
+  {Feat.memory_change_review(Feat.MemActorLead{}, Feat.MemOpUnpin{}, sc, rev, uo, Feat.PinUser{}) == Feat.MemRefuse{} : Feat.MemoryVerdict}
+
+law memory_archived_never_counts_toward_limit:
+  {Feat.memory_counts_toward_limit(True{}) == False{} : Bool}
+
+law memory_active_counts_toward_limit:
+  {Feat.memory_counts_toward_limit(False{}) == True{} : Bool}
+
+law memory_retention_zero_never_expires:
+  for a: Bool
+  for ts: Bool
+  for pc: Bool
+  {Feat.memory_archive_expired(a, ts, False{}, pc) == False{} : Bool}
+
+# RFC-002 B5/B6: Task wake decision & one-shot reply-timeout hand-back.
+law user_board_message_always_wakes_now:
+  for ap: Bool
+  for cap: Bool
+  for bz: Bool
+  {Proj.decide_task_wake_kind(True{}, ap, cap, bz) == Proj.WakeNow{} : Proj.WakeDecisionKind}
+
+law task_wake_over_window_cap_defers:
+  for bz: Bool
+  {Proj.decide_task_wake_kind(False{}, False{}, False{}, bz) == Proj.WakeDelay{} : Proj.WakeDecisionKind}
+
+law reply_timeout_already_handed_never_repeats:
+  for to: Bool
+  for res: Bool
+  {Proj.reply_timeout_hands_back_once(to, True{}, res) == False{} : Bool}
+
+law reply_timeout_resolved_never_hands_back:
+  for to: Bool
+  for ah: Bool
+  {Proj.reply_timeout_hands_back_once(to, ah, True{}) == False{} : Bool}
+
+# RFC-003 B7: Deterministic quiet runs & once-per-failure deduplication.
+law user_requested_run_never_silent:
+  for qe: Bool
+  for qo: Bool
+  for ap: Bool
+  for nc: Bool
+  for nn: Bool
+  for nt: Bool
+  {Feat.quiet_outcome(qe, qo, True{}, ap, nc, nn, nt) == False{} : Bool}
+
+law run_with_needs_never_silent:
+  for qe: Bool
+  for qo: Bool
+  for ur: Bool
+  for ap: Bool
+  for nc: Bool
+  for nt: Bool
+  {Feat.quiet_outcome(qe, qo, ur, ap, nc, False{}, nt) == False{} : Bool}
+
+law alert_need_never_silenced_by_last_silent:
+  for r: Bool
+  for nr: Bool
+  for re: Feat.RunEndKind
+  for ls: Bool
+  {Feat.alert_transition_silent(r, True{}, nr, re, ls) == Feat.AlertNeed{} : Feat.AlertKind}
+
+law repeat_failure_first_always_notifies:
+  for qe: Bool
+  {Auto.repeat_failure_notifies(qe, False{}) == True{} : Bool}
+
+law repeat_failure_same_silenced_when_quiet_on:
+  {Auto.repeat_failure_notifies(True{}, True{}) == False{} : Bool}
+
+# P1 B1 (A6): Project working state ledger — agent & lead writes ALWAYS pending; user writes active.
+law agent_project_ledger_always_pending:
+  {Feat.project_ledger_needs_review(Feat.MemActorAgent{}) == True{} : Bool}
+
+law lead_project_ledger_always_pending:
+  {Feat.project_ledger_needs_review(Feat.MemActorLead{}) == True{} : Bool}
+
+law user_project_ledger_immediately_active:
+  {Feat.project_ledger_needs_review(Feat.MemActorUser{}) == False{} : Bool}
+
+# P2 B12: Single global run concurrency gate — NO follow-up bypass (N16) + human-wait seat yielding.
+law admission_followup_never_bypasses_limit:
+  {Orch.admit_run(False{}, False{}, False{}, Orch.EntryFollowUp{}) == False{} : Bool}
+
+law admission_all_entries_blocked_at_limit:
+  for ep: Orch.RunEntryKind
+  {Orch.admit_run(False{}, False{}, False{}, ep) == False{} : Bool}
+
+law admission_unlimited_always_admits:
+  for hs: Bool
+  for ul: Bool
+  for ep: Orch.RunEntryKind
+  {Orch.admit_run(True{}, hs, ul, ep) == True{} : Bool}
+
+law human_approval_always_yields_seat:
+  for wu: Bool
+  {Orch.should_yield_seat(True{}, wu) == True{} : Bool}
+
+law human_waiting_user_always_yields_seat:
+  for wa: Bool
+  {Orch.should_yield_seat(wa, True{}) == True{} : Bool}

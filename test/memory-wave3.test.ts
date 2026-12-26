@@ -96,7 +96,15 @@ describe('P1 Wave 3 (M4, M1b, M7, B3)', () => {
       const convWt = makeConv('c_wt', wtA);
       const recalledWt = mem.recall(
         convWt,
-        [{ id: 'u1', author: { kind: 'user' }, createdAt: Date.now(), parts: [{ type: 'text', text: 'Should I run pnpm test for repo-a?' }], status: 'done' }],
+        [
+          {
+            id: 'u1',
+            author: { kind: 'user' },
+            createdAt: Date.now(),
+            parts: [{ type: 'text', text: 'Should I run pnpm test for repo-a?' }],
+            status: 'done',
+          },
+        ],
         new Set(),
       );
       expect(recalledWt.map((n) => n.id)).toContain('m_repoa');
@@ -105,7 +113,15 @@ describe('P1 Wave 3 (M4, M1b, M7, B3)', () => {
       const convB = makeConv('c_b', repoB);
       const recalledB = mem.recall(
         convB,
-        [{ id: 'u2', author: { kind: 'user' }, createdAt: Date.now(), parts: [{ type: 'text', text: 'Should I run pnpm test for repo-a?' }], status: 'done' }],
+        [
+          {
+            id: 'u2',
+            author: { kind: 'user' },
+            createdAt: Date.now(),
+            parts: [{ type: 'text', text: 'Should I run pnpm test for repo-a?' }],
+            status: 'done',
+          },
+        ],
         new Set(),
       );
       expect(recalledB).toHaveLength(0);
@@ -150,14 +166,30 @@ describe('P1 Wave 3 (M4, M1b, M7, B3)', () => {
 
       const hitsC2 = mem.recall(
         c2,
-        [{ id: 'u1', author: { kind: 'user' }, createdAt: Date.now(), parts: [{ type: 'text', text: 'How does GraphQL federation work here?' }], status: 'done' }],
+        [
+          {
+            id: 'u1',
+            author: { kind: 'user' },
+            createdAt: Date.now(),
+            parts: [{ type: 'text', text: 'How does GraphQL federation work here?' }],
+            status: 'done',
+          },
+        ],
         new Set(),
       );
       expect(hitsC2.map((n) => n.id)).toContain(saved.id);
 
       const hitsOther = mem.recall(
         cOther,
-        [{ id: 'u2', author: { kind: 'user' }, createdAt: Date.now(), parts: [{ type: 'text', text: 'How does GraphQL federation work here?' }], status: 'done' }],
+        [
+          {
+            id: 'u2',
+            author: { kind: 'user' },
+            createdAt: Date.now(),
+            parts: [{ type: 'text', text: 'How does GraphQL federation work here?' }],
+            status: 'done',
+          },
+        ],
         new Set(),
       );
       expect(hitsOther).toHaveLength(0);
@@ -239,10 +271,47 @@ describe('P1 Wave 3 (M4, M1b, M7, B3)', () => {
       store.create(convA);
 
       const now = Date.now();
-      store.saveMemoryNote({ id: 'm_act', text: 'Deploy staging with flyctl deploy', cwd: dirA, basis: 'checked', state: 'active', author: { kind: 'user' }, createdAt: now, updatedAt: now });
-      store.saveMemoryNote({ id: 'm_pend', text: 'Pending flyctl deploy secret', cwd: dirA, basis: 'inferred', state: 'pending', author: { kind: 'user' }, createdAt: now, updatedAt: now });
-      store.saveMemoryNote({ id: 'm_arch', text: 'Archived flyctl deploy note', cwd: dirA, basis: 'inferred', state: 'archived', author: { kind: 'user' }, createdAt: now, updatedAt: now, archivedAt: now });
-      store.saveMemoryNote({ id: 'm_other', text: 'Other repo flyctl deploy', cwd: dirB, basis: 'checked', state: 'active', author: { kind: 'user' }, createdAt: now, updatedAt: now });
+      store.saveMemoryNote({
+        id: 'm_act',
+        text: 'Deploy staging with flyctl deploy',
+        cwd: dirA,
+        basis: 'checked',
+        state: 'active',
+        author: { kind: 'user' },
+        createdAt: now,
+        updatedAt: now,
+      });
+      store.saveMemoryNote({
+        id: 'm_pend',
+        text: 'Pending flyctl deploy secret',
+        cwd: dirA,
+        basis: 'inferred',
+        state: 'pending',
+        author: { kind: 'user' },
+        createdAt: now,
+        updatedAt: now,
+      });
+      store.saveMemoryNote({
+        id: 'm_arch',
+        text: 'Archived flyctl deploy note',
+        cwd: dirA,
+        basis: 'inferred',
+        state: 'archived',
+        author: { kind: 'user' },
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: now,
+      });
+      store.saveMemoryNote({
+        id: 'm_other',
+        text: 'Other repo flyctl deploy',
+        cwd: dirB,
+        basis: 'checked',
+        state: 'active',
+        author: { kind: 'user' },
+        createdAt: now,
+        updatedAt: now,
+      });
 
       const mem = new LongTermMemory(store, settings);
       mem.updateSettings({ enabled: true });

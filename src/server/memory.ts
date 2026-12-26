@@ -195,7 +195,9 @@ export class LongTermMemory {
       ...(raw.lastTidy && typeof raw.lastTidy.at === 'number' ? { lastTidy: raw.lastTidy } : {}),
       ...(typeof raw.lastTidySuccessAt === 'number' ? { lastTidySuccessAt: raw.lastTidySuccessAt } : {}),
       ...(typeof raw.tidyFailureStreak === 'number' && raw.tidyFailureStreak > 0 ? { tidyFailureStreak: raw.tidyFailureStreak } : {}),
-      ...(typeof raw.tidyCursor === 'number' && Number.isInteger(raw.tidyCursor) && raw.tidyCursor >= 0 ? { tidyCursor: raw.tidyCursor } : {}),
+      ...(typeof raw.tidyCursor === 'number' && Number.isInteger(raw.tidyCursor) && raw.tidyCursor >= 0
+        ? { tidyCursor: raw.tidyCursor }
+        : {}),
       ...(typeof raw.purgedSinceView === 'number' && raw.purgedSinceView > 0 ? { purgedSinceView: raw.purgedSinceView } : {}),
     };
   }
@@ -442,7 +444,14 @@ export class LongTermMemory {
       ? rankNotes(allInScope, query, 0)
           .map(({ note, score: bm25User }) => {
             const { relevance, score } = scoreNote(
-              { bm25User, bm25Mate: 0, inCwd: Boolean(note.cwd || note.groupId), basis: note.basis, updatedAt: note.updatedAt, usedAt: note.usedAt },
+              {
+                bm25User,
+                bm25Mate: 0,
+                inCwd: Boolean(note.cwd || note.groupId),
+                basis: note.basis,
+                updatedAt: note.updatedAt,
+                usedAt: note.usedAt,
+              },
               weights,
               now,
             );
@@ -471,7 +480,10 @@ export class LongTermMemory {
       .map((f) => byId.get(f.id))
       .filter((n): n is MemoryNote => Boolean(n))
       .slice(0, Math.max(1, Math.min(20, limit)));
-    this.store.touchMemoryNotes(hits.map((n) => n.id), now);
+    this.store.touchMemoryNotes(
+      hits.map((n) => n.id),
+      now,
+    );
     return hits;
   }
 
@@ -550,7 +562,14 @@ export class LongTermMemory {
               proposal: { op: 'archive', by: author, ...(reason ? { reason } : {}), at: now },
             };
             save(proposed);
-            out.push({ id: note.id, text: note.text, op: 'forgotten', status: 'proposed', ...(note.cwd ? { cwd: note.cwd } : {}), basis: note.basis });
+            out.push({
+              id: note.id,
+              text: note.text,
+              op: 'forgotten',
+              status: 'proposed',
+              ...(note.cwd ? { cwd: note.cwd } : {}),
+              basis: note.basis,
+            });
             c.cards.push({ note: proposed, status: 'proposed' });
           }
         } else {
@@ -579,17 +598,9 @@ export class LongTermMemory {
       }
       const convGroupId = this.store.taskGroupOf(conv.id)?.id;
       const cwd =
-        op.scope === 'project'
-          ? conv.settings.cwd
-          : op.scope === 'everywhere' || op.scope === 'group'
-            ? undefined
-            : correcting?.cwd;
+        op.scope === 'project' ? conv.settings.cwd : op.scope === 'everywhere' || op.scope === 'group' ? undefined : correcting?.cwd;
       const groupId =
-        op.scope === 'group'
-          ? convGroupId
-          : op.scope === 'project' || op.scope === 'everywhere'
-            ? undefined
-            : correcting?.groupId;
+        op.scope === 'group' ? convGroupId : op.scope === 'project' || op.scope === 'everywhere' ? undefined : correcting?.groupId;
       const effectiveScopeCwd = cwd ?? (groupId ? `group:${groupId}` : undefined);
       const basis = op.basis ?? 'inferred';
       const from = { conversationId: conv.id, messageId: msg.id };
@@ -980,10 +991,7 @@ export class LongTermMemory {
     const { changes: llmChanges, summary } = parseTidyReply(reply);
     // Combine Tier 1 exact-rule dedupes with Tier 3 LLM changes (deduplicating target ids).
     const ruleIds = new Set(tiered.ruleChanges.map((c) => c.id).filter(Boolean));
-    const combinedChanges: TidyChange[] = [
-      ...tiered.ruleChanges,
-      ...llmChanges.filter((c) => !c.id || !ruleIds.has(c.id)),
-    ];
+    const combinedChanges: TidyChange[] = [...tiered.ruleChanges, ...llmChanges.filter((c) => !c.id || !ruleIds.has(c.id))];
     // The notes as they are now: the user or an agent may have changed some while the lead agent read.
     const current = new Map(this.store.memoryNotes().map((n) => [n.id, n]));
     const given = new Set(notes.filter((n) => current.get(n.id)?.updatedAt === n.updatedAt).map((n) => n.id));
@@ -1322,11 +1330,7 @@ export function applyTidy(
  * When active notes exceed `limit` (300), rotates deterministically through `[cursor .. cursor+limit)`
  * wrapping around so cold notes 301..N achieve 100% inspection coverage across passes.
  */
-export function selectTidyBatch(
-  active: readonly MemoryNote[],
-  cursor: number,
-  limit: number,
-): { batch: MemoryNote[]; nextCursor: number } {
+export function selectTidyBatch(active: readonly MemoryNote[], cursor: number, limit: number): { batch: MemoryNote[]; nextCursor: number } {
   if (active.length <= limit) return { batch: [...active], nextCursor: 0 };
   const start = ((cursor % active.length) + active.length) % active.length;
   const batch: MemoryNote[] = [];
@@ -1350,8 +1354,7 @@ export function planTieredTidy(
 } {
   const scopeKey = (n: MemoryNote) => `${n.normalizedCwd ?? n.cwd ?? ''}\0${n.groupId ?? ''}`;
   const normText = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-  const noteRank = (n: MemoryNote) =>
-    (usersOwn(n) ? 1000 : 0) + (n.pinned ? 100 : 0) + BASIS_RANK[n.basis] * 10 + (n.updatedAt / 1e15);
+  const noteRank = (n: MemoryNote) => (usersOwn(n) ? 1000 : 0) + (n.pinned ? 100 : 0) + BASIS_RANK[n.basis] * 10 + n.updatedAt / 1e15;
 
   const ruleChanges: (TidyChange & { needsReview: boolean })[] = [];
   const exactDropped = new Set<string>();

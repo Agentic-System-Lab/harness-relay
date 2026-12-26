@@ -442,6 +442,13 @@
               (backed by passing team checks or a verified project share ref), or <b>Approved</b> (confirmed by you via task review
               or the <b>Approve</b> button on the card). Agents see these labels too so self-reported claims stay separate from verified evidence and user approval.
             </li>
+            <li>
+              Below the cards, the <b>Working state ledger</b> keeps project-wide decisions, hard constraints, open questions, and
+              current status visible to every task within a fixed prompt budget (preserving constraints and open questions). You can
+              add entries directly; anything proposed by an agent waits for your approval before entering prompts. Cross-thread wake
+              batching, rolling rate limits, reply reminder/timeout clocks, and global concurrent run limits can be adjusted under
+              <b>Settings → Advanced → Runtime limits</b>.
+            </li>
           </ul>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-card-edit-en.webp" width="952" height="479" loading="lazy" alt="In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save." />

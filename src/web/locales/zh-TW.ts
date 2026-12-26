@@ -2153,12 +2153,14 @@ export const zhTW = {
     lastTidyFailed: (when: string, error: string) => `上次整理失敗（${when}）：${error}`,
     changedSince: (n: number) => `自上次整理後有 ${n} 則記憶變動`,
     archiveRetention: '擱置記憶保留天數',
-    archiveRetentionHint: '已擱置的記憶超過指定天數後由系統自動清除（0 = 永不自動清除；可由 RELAY_MEMORY_ARCHIVE_RETENTION_DAYS 設定預設值）。',
+    archiveRetentionHint:
+      '已擱置的記憶超過指定天數後由系統自動清除（0 = 永不自動清除；可由 RELAY_MEMORY_ARCHIVE_RETENTION_DAYS 設定預設值）。',
     legacyRanking: '使用舊版純關鍵字排序（關閉多訊號加權）',
     legacyRankingHint: '開啟後退回僅依 BM25 相關度排序，停用時效、來源信任與隊友訊息召回加權（RELAY_MEMORY_LEGACY_RANKING）。',
     embeddingTitle: '本機語意向量召回（選用，僅限本機）',
     embeddingEnabled: '啟用本機向量融合召回（預設關閉）',
-    embeddingHint: '僅允許連線本機 loopback（127.0.0.1 / localhost / [::1]）的 Ollama 或 OpenAI 相容端點，離線時自動退回關鍵字檢索（RELAY_MEMORY_EMBEDDING_*）。',
+    embeddingHint:
+      '僅允許連線本機 loopback（127.0.0.1 / localhost / [::1]）的 Ollama 或 OpenAI 相容端點，離線時自動退回關鍵字檢索（RELAY_MEMORY_EMBEDDING_*）。',
     embeddingProvider: '向量端點格式',
     embeddingUrl: '本機端點網址',
     embeddingModel: '向量模型名稱',
@@ -3735,7 +3737,8 @@ export const zhTW = {
     done: '回覆完成（或出錯）',
     needs: '需要你：核准、確認團隊、回答問題、團隊到了上限交還給你、建議調整專案任務',
     quietRuns: '背景自動執行無新產出時保持靜默，同錯只報一次',
-    quietRunsHint: '由系統觸發的無人值守回合若全員 PASS 且無檔案變動或待決項目，不發出完成通知；相同錯誤連續發生時只提醒一次（RELAY_QUIET_RUNS）。使用者主動發起或需要你決定的項目永不靜默。',
+    quietRunsHint:
+      '由系統觸發的無人值守回合若全員 PASS 且無檔案變動或待決項目，不發出完成通知；相同錯誤連續發生時只提醒一次（RELAY_QUIET_RUNS）。使用者主動發起或需要你決定的項目永不靜默。',
     test: '傳送測試通知',
     testSent: '已送出測試通知，可能要稍等片刻才會出現。如果一直沒收到，請確認瀏覽器與系統都允許這個網站的通知。',
     testLocal: '已顯示測試通知。',

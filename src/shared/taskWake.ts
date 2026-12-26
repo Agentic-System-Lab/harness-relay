@@ -1,9 +1,4 @@
-import {
-  WAKE_REASONS,
-  type DurableRunOrigin,
-  type TaskCardStatus,
-  type WakeReason,
-} from './types';
+import { WAKE_REASONS, type DurableRunOrigin, type TaskCardStatus, type WakeReason } from './types';
 
 /*
  * Zero-model cross-conversation coordination (RFC-002: B5, B6, B2).
@@ -28,10 +23,7 @@ export interface TaskWakeTimerPayload {
 }
 
 /** Pure timing decision for `requestTaskWake()`: when to run, never whether (gates live in `wakeThread()`). */
-export type TaskWakeDecision =
-  | { do: 'now' }
-  | { do: 'batch'; wakeAt: number }
-  | { do: 'defer'; wakeAt: number; why: 'rate' | 'retry' };
+export type TaskWakeDecision = { do: 'now' } | { do: 'batch'; wakeAt: number } | { do: 'defer'; wakeAt: number; why: 'rate' | 'retry' };
 
 /** Backoff schedule for transient `startInBackground()` launch failures (30 s, 2 min, 10 min). */
 export const TASK_WAKE_RETRY_DELAYS = [30_000, 120_000, 600_000] as const;
@@ -62,9 +54,10 @@ export function reasonsForCauses(causes: readonly WakeCause[]): WakeReason[] {
 
 /** Merge a new wake cause into an existing `task_wake` timer payload. */
 export function mergeWakePayload(prev: unknown, cause: WakeCause, now: number): TaskWakeTimerPayload {
-  const p =
-    prev && typeof prev === 'object' && !Array.isArray(prev) ? (prev as Partial<TaskWakeTimerPayload>) : undefined;
-  const set = new Set<WakeReason>(Array.isArray(p?.reasons) ? p.reasons.filter((r): r is WakeReason => (WAKE_REASONS as readonly string[]).includes(r)) : []);
+  const p = prev && typeof prev === 'object' && !Array.isArray(prev) ? (prev as Partial<TaskWakeTimerPayload>) : undefined;
+  const set = new Set<WakeReason>(
+    Array.isArray(p?.reasons) ? p.reasons.filter((r): r is WakeReason => (WAKE_REASONS as readonly string[]).includes(r)) : [],
+  );
   set.add(reasonForCause(cause));
   const attempt = cause.kind === 'retry' ? cause.attempt : p?.attempt;
   return {
@@ -99,9 +92,7 @@ export function decideTaskWake(i: {
     return { do: 'defer', wakeAt: i.now + TASK_WAKE_RETRY_DELAYS[idx]!, why: 'retry' };
   }
   const free =
-    i.perWindow > 0 && i.recentStarts.length >= i.perWindow
-      ? i.recentStarts[i.recentStarts.length - i.perWindow]! + i.windowMs
-      : i.now;
+    i.perWindow > 0 && i.recentStarts.length >= i.perWindow ? i.recentStarts[i.recentStarts.length - i.perWindow]! + i.windowMs : i.now;
   const coalesce = i.batchMs > 0 && (i.cause.kind === 'task-message' || i.cause.kind === 'reply-reminder');
   const batchTarget = coalesce ? Math.min(i.pendingAt ?? Infinity, i.now + i.batchMs) : i.now;
   const want = Math.max(free, batchTarget);
@@ -113,11 +104,7 @@ export function decideTaskWake(i: {
  * Canonical ordered `WakeReason[]` for a turn prompt's `<wake>` header (empty for user-initiated turns).
  * Contains only enum tokens — never free text.
  */
-export function wakeReasonsOf(o: {
-  origin: DurableRunOrigin;
-  causes?: readonly WakeReason[];
-  cutOff?: boolean;
-}): WakeReason[] {
+export function wakeReasonsOf(o: { origin: DurableRunOrigin; causes?: readonly WakeReason[]; cutOff?: boolean }): WakeReason[] {
   const base: Record<DurableRunOrigin, WakeReason[]> = {
     user: [],
     manual_schedule: ['manual-schedule'],

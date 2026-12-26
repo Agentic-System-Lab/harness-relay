@@ -8,12 +8,7 @@ import { SettingsStore } from '../src/server/settings';
 import { LongTermMemory, planTieredTidy, selectTidyBatch } from '../src/server/memory';
 import { applyTaskOps, extractLatestUserWords } from '../src/server/taskGroups';
 import { taskMessagesSection } from '../src/server/prompt';
-import {
-  projectLedgerNeedsReview,
-  renderProjectLedgerBlock,
-  selectBudgetedLedger,
-  splitLedgerBlocks,
-} from '../src/shared/projectLedger';
+import { projectLedgerNeedsReview, renderProjectLedgerBlock, selectBudgetedLedger, splitLedgerBlocks } from '../src/shared/projectLedger';
 import { Scheduler } from '../src/server/scheduler';
 import { buildAttention } from '../src/shared/attention';
 import type { Conversation, MemoryNote, ProjectLedgerEntry } from '../src/shared/types';

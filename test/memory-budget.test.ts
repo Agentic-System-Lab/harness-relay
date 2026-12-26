@@ -89,9 +89,9 @@ describe('RFC-001 M2: memoryChangeReview() truth table & lifecycle helpers', () 
 
 describe('RFC-001 M5: token-aware memory budget & grapheme-safe clipping', () => {
   it('calibrates estimateTokens() within [0.9x, 2.0x] of offline BPE and SentencePiece fixtures', () => {
-    const fixture = JSON.parse(
-      readFileSync(join(process.cwd(), 'test/fixtures/memory-token-calibration.json'), 'utf8'),
-    ) as { samples: { name: string; text: string; bpeTokens: number; spTokens: number }[] };
+    const fixture = JSON.parse(readFileSync(join(process.cwd(), 'test/fixtures/memory-token-calibration.json'), 'utf8')) as {
+      samples: { name: string; text: string; bpeTokens: number; spTokens: number }[];
+    };
     for (const s of fixture.samples) {
       const est = estimateTokens(s.text);
       expect(est, `${s.name} vs BPE`).toBeGreaterThanOrEqual(Math.floor(s.bpeTokens * 0.9));
@@ -104,9 +104,7 @@ describe('RFC-001 M5: token-aware memory budget & grapheme-safe clipping', () =>
   it('keeps rendered English, Traditional Chinese, and mixed sections within both token and char budgets', () => {
     const wrapper = '<memory_notes>\n\n</memory_notes>';
     const corpora = [
-      Array.from({ length: 20 }, (_, i) =>
-        makeNote({ id: `en_${i}`, text: `English note ${i}: `.repeat(20), pinned: 'lead' }),
-      ),
+      Array.from({ length: 20 }, (_, i) => makeNote({ id: `en_${i}`, text: `English note ${i}: `.repeat(20), pinned: 'lead' })),
       Array.from({ length: 20 }, (_, i) =>
         makeNote({ id: `zh_${i}`, text: `繁體中文重要記憶內容第${i}筆，包含系統架構原則與限制。`.repeat(15), pinned: 'lead' }),
       ),
@@ -130,10 +128,7 @@ describe('RFC-001 M5: token-aware memory budget & grapheme-safe clipping', () =>
 
   it('clips a rank-0 high-score long note on grapheme boundaries without splitting surrogate pairs, at most once', () => {
     const emojiRun = '🚀✨🧪👨‍👩‍👧‍👦中文記憶內容'.repeat(70);
-    const notes = [
-      makeNote({ id: 'm_top', text: emojiRun }),
-      makeNote({ id: 'm_second', text: emojiRun }),
-    ];
+    const notes = [makeNote({ id: 'm_top', text: emojiRun }), makeNote({ id: 'm_second', text: emojiRun })];
     const res = fitSection(notes, {
       maxTokens: 350,
       maxChars: MEMORY_LIMITS.recallChars,
