@@ -7636,8 +7636,30 @@ law discovery_bar_blocks_new_finalize_before_answer:
   for r: Bool
   {Proj.discovery_bar_action_allowed(d, c, r, False{}, False{}) == False{} : Bool}
 
+law discovery_bar_requires_connection:
+  for d: Bool
+  for r: Bool
+  for a: Bool
+  for ex: Bool
+  {Proj.discovery_bar_action_allowed(d, False{}, r, a, ex) == False{} : Bool}
+
+law discovery_bar_requires_discovery:
+  for c: Bool
+  for r: Bool
+  for a: Bool
+  for ex: Bool
+  {Proj.discovery_bar_action_allowed(False{}, c, r, a, ex) == False{} : Bool}
+
 law discovery_bar_allows_answered_idle:
   {Proj.discovery_bar_action_allowed(True{}, True{}, False{}, True{}, False{}) == True{} : Bool}
+
+law discovery_answered_step_empty_false:
+  for seen: Bool
+  {Proj.discovery_answered_step(Nil{}, seen) == False{} : Bool}
+
+law discovery_answered_step_after_lead_answers:
+  for tail: List<&2, Proj.DiscoveryMsgKind>
+  {Proj.discovery_answered_step(Con{Proj.DiscUserAnswer{}, tail}, True{}) == True{} : Bool}
 
 law clarify_project_blocks_plan_before_answer:
   for hd: Bool

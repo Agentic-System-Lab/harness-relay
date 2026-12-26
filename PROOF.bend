@@ -10195,6 +10195,82 @@ def Laws.discovery_bar_blocks_new_finalize_before_answer(d, c, r):
 def Laws.discovery_bar_allows_answered_idle():
   {==}
 
+def Laws.discovery_bar_requires_connection(d, r, a, ex):
+  match d r a ex:
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} True{} False{}:
+      {==}
+    case False{} True{} True{} True{}:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} True{} False{}:
+      {==}
+    case True{} False{} True{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.discovery_bar_requires_discovery(c, r, a, ex):
+  match c r a ex:
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} True{} False{}:
+      {==}
+    case False{} True{} True{} True{}:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} True{} False{}:
+      {==}
+    case True{} False{} True{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.discovery_answered_step_empty_false(seen):
+  {==}
+
+def Laws.discovery_answered_step_after_lead_answers(tail):
+  {==}
+
 def Laws.clarify_project_blocks_plan_before_answer(hd):
   {==}
 

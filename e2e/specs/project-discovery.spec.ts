@@ -78,8 +78,13 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   await expect(settingsDrawer).toContainText(en.taskGroup.discovery.settingsClarifyLock);
   await expect(settingsDrawer.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeDisabled();
   await expect(settingsDrawer.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) })).toBeDisabled();
+  await expect(settingsDrawer.getByRole('radio', { name: new RegExp(en.taskGroup.start.manual.label) })).toBeDisabled();
   await settingsDrawer.getByRole('button', { name: en.common.cancel }).click();
   await expect(settingsDrawer).toHaveCount(0);
+
+  // Project adjustments also stays locked while clarification awaits the user's answer.
+  await page.getByRole('button', { name: en.taskGroup.adjustments.toggle }).click();
+  await expect(page.getByRole('button', { name: en.taskGroup.adjustments.ask })).toBeDisabled();
 
   // Click "Answer questions" on the project page banner -> returns to the clarification chat.
   await boardBanner.getByRole('link', { name: en.taskGroup.discovery.boardOpenChat }).click();

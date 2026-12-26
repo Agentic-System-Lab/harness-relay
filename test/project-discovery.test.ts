@@ -190,6 +190,7 @@ describe('project discovery pure helpers', () => {
     const opening = msg('m0', { kind: 'user' }, 'Auto opening', { suggested: true, openingSource: 'project' });
     const leadStreaming = msg('m1s', { kind: 'agent', agentId: 'lead' }, 'Thinking...', { status: 'streaming' });
     const leadError = msg('m1e', { kind: 'agent', agentId: 'lead' }, 'Failed', { status: 'error' });
+    const leadPassed = msg('m1p', { kind: 'agent', agentId: 'lead' }, '[PASS]', { passed: true });
     const leadDone = msg('m1', { kind: 'agent', agentId: 'lead' }, 'What are your constraints?');
     const userAnswer = msg('m2', { kind: 'user' }, 'OAuth2 only, p95 < 200ms.');
     const userUiReply = msg('m2u', { kind: 'user' }, '', {
@@ -217,11 +218,12 @@ describe('project discovery pure helpers', () => {
     expect(isDiscoveryUserAnswer(userCardAnswer)).toBe(true);
     expect(isDiscoveryUserAnswer(userAttachment)).toBe(true);
 
-    // Chronological ordering: user answer MUST come strictly after a completed lead reply.
-    expect(hasDiscoveryLeadReply([opening, leadStreaming, leadError])).toBe(false);
+    // Chronological ordering: user answer MUST come strictly after a completed non-passing lead reply.
+    expect(hasDiscoveryLeadReply([opening, leadStreaming, leadError, leadPassed])).toBe(false);
     expect(hasDiscoveryLeadReply([opening, leadDone])).toBe(true);
     expect(hasUserAnsweredDiscoveryLead([opening])).toBe(false);
     expect(hasUserAnsweredDiscoveryLead([opening, leadStreaming])).toBe(false);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadPassed, userAnswer])).toBe(false);
     expect(hasUserAnsweredDiscoveryLead([opening, leadDone])).toBe(false);
     expect(hasUserAnsweredDiscoveryLead([opening, leadError, userAnswer, leadDone])).toBe(false);
     expect(hasUserAnsweredDiscoveryLead([opening, leadDone, msg('w', { kind: 'user' }, 'wake', { taskWake: { byUser: true } })])).toBe(
@@ -351,23 +353,75 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
         threads: [{ title: 'Auth', purpose: 'OAuth2 login', message: 'Build OAuth2' }],
         meta: { durationMs: 10 },
       });
-      const blockedCases = [
-        { label: 'POST /clarify/synthesize', path: `/api/groups/${group.id}/task/clarify/synthesize`, body: { conversationId } },
-        { label: 'POST /task/plan', path: `/api/groups/${group.id}/task/plan`, body: { mode: 'review' } },
+      const adjSpy = vi
+        .spyOn(orchestrator.drafts, 'adjustments')
+        .mockResolvedValue([{ id: 'adj-1', kind: 'add', title: 'Bypass', purpose: 'Bypass', message: 'Run', reason: 'Test' }]);
+      const blockedCases: Array<{ label: string; method: string; path: string; body: unknown }> = [
+        {
+          label: 'POST /clarify/synthesize',
+          method: 'POST',
+          path: `/api/groups/${group.id}/task/clarify/synthesize`,
+          body: { conversationId },
+        },
+        { label: 'POST /task/plan', method: 'POST', path: `/api/groups/${group.id}/task/plan`, body: { mode: 'review' } },
         {
           label: 'POST /task/plan/start',
+          method: 'POST',
           path: `/api/groups/${group.id}/task/plan/start`,
           body: { threads: [{ title: 'Auth', purpose: 'OAuth2 login', message: 'Build OAuth2' }] },
         },
+        {
+          label: 'POST /task/adjustments',
+          method: 'POST',
+          path: `/api/groups/${group.id}/task/adjustments`,
+          body: { version: null, request: 'Plan tasks now', initial: true },
+        },
+        {
+          label: 'PUT /task start=review',
+          method: 'PUT',
+          path: `/api/groups/${group.id}/task`,
+          body: { task: true, start: 'review' },
+        },
+        {
+          label: 'PUT /task start=auto',
+          method: 'PUT',
+          path: `/api/groups/${group.id}/task`,
+          body: { task: true, start: 'auto' },
+        },
+        {
+          label: 'PUT /task start=manual',
+          method: 'PUT',
+          path: `/api/groups/${group.id}/task`,
+          body: { task: true, start: 'manual' },
+        },
       ];
       for (const tc of blockedCases) {
-        const res = await send('POST', tc.path, tc.body);
+        const res = await send(tc.method, tc.path, tc.body);
         expect(res.status, tc.label).toBe(409);
       }
+      // Automatic activity adjustment review is also skipped while clarification is pending.
+      orchestrator.adjustments.activity(group.id);
+      await orchestrator.adjustments.settled();
+      // Even if a pre-existing unreserved adjustment proposal existed, apply() must refuse with 409 while clarification is pending.
+      store.setAdjustments(group.id, {
+        version: 'v-stale',
+        state: 'proposed',
+        at: Date.now(),
+        items: [{ id: 'adj-1', kind: 'add', title: 'Bypass', purpose: 'Bypass', message: 'Run', reason: 'Test' }],
+        targets: { 'adj-1': 't1' },
+      });
+      expect(
+        (await send('POST', `/api/groups/${group.id}/task/adjustments/apply`, { version: 'v-stale', ids: ['adj-1'] })).status,
+        'POST /task/adjustments/apply',
+      ).toBe(409);
+      store.setAdjustments(group.id, null);
+
       expect(synthSpy).not.toHaveBeenCalled();
       expect(planSpy).not.toHaveBeenCalled();
+      expect(adjSpy).not.toHaveBeenCalled();
       expect(store.briefSynthesis(conversationId)).toBeUndefined();
       expect(store.taskPlan(group.id)).toBeUndefined();
+      expect(store.getGroup(group.id)?.task?.start).toBe('clarify');
       expect(store.notifications()).toHaveLength(0);
       expect(store.taskThreads(group.id)).toHaveLength(1);
 

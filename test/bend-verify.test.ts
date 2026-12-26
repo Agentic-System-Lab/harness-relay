@@ -6437,6 +6437,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   body: JSON.stringify({ threads: [{ title: 'Bypass', purpose: 'Bypass', message: 'Do it' }] }),
                 });
                 expect(startRes.status, gid).toBe(409);
+                const adjRes = await app.request(`/api/groups/${gid}/task/adjustments`, {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify({ version: null, request: 'Bypass via adjustments', initial: true }),
+                });
+                expect(adjRes.status, gid).toBe(409);
+                const putStartRes = await app.request(`/api/groups/${gid}/task`, {
+                  method: 'PUT',
+                  headers,
+                  body: JSON.stringify({ task: true, start: 'review' }),
+                });
+                expect(putStartRes.status, gid).toBe(409);
               }
             }
           }

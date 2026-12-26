@@ -422,7 +422,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const drawer = useRef<HTMLElement>(null);
   const hasTasks = board.threads.some((th) => th.role !== 'discovery');
   const clarifyLocked = Boolean(board.clarificationPending);
-  const lockedStarts = clarifyLocked ? new Set<ProjectStart>(['review', 'auto']) : undefined;
+  const lockedStarts = clarifyLocked ? new Set<ProjectStart>(['review', 'auto', 'manual']) : undefined;
   const startOptions = projectStartOptions(hasTasks);
   const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
   const initialPermission: PermissionLevel = board.permission ?? 'auto';

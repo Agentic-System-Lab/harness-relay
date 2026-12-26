@@ -27,6 +27,8 @@ const QUIESCENCE_REVIEW_REQUEST =
 
 interface ProjectChats {
   unavailable(groupId: string): HttpError | undefined;
+  /** True while requirements clarification awaits the user's answer to the lead member before planning/adjusting tasks. */
+  clarificationPending?(groupId: string): boolean;
   create(groupId: string, threads: PlannedThread[]): Conversation[];
   open(groupId: string, id: string, message: string): Promise<void>;
   /** Wakes an existing task after a user-approved `kind: 'message'` adjustment was posted to it. */
@@ -57,6 +59,7 @@ export class AdjustmentReviews {
 
   /** Triggered only by a member posting a project message or reporting a card change. */
   activity(id: string): void {
+    if (this.chats.clarificationPending?.(id)) return;
     if (this.store.adjustmentReviewedAt(id) + ADJUSTMENT_COOLDOWN > Date.now() || this.store.taskPlan(id)) return;
     const current = this.store.storedAdjustments(id);
     if (current && !current.launch?.complete && (current.state === 'planning' || current.launch || current.items?.length)) return;
@@ -121,6 +124,7 @@ export class AdjustmentReviews {
 
   private startReview(id: string, request: string, automatic: boolean, initial = false): void {
     this.ensureAvailable(id);
+    if (this.chats.clarificationPending?.(id)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const board = this.store.adjustmentBoard(id);
     if (!board) throw new HttpError(404, t().groupNotFound);
     const current = this.store.storedAdjustments(id);
@@ -222,6 +226,9 @@ export class AdjustmentReviews {
     this.ensureAvailable(id);
     const changed = () => new HttpError(409, t().projectPlanChanged);
     const current = this.store.storedAdjustments(id);
+    if (!current?.launch && this.chats.clarificationPending?.(id)) {
+      throw new HttpError(409, t().projectClarificationNeedsAnswer);
+    }
     if (!ids.length || new Set(ids).size !== ids.length) throw changed();
     if (!current || current.version !== version) {
       const accepted = this.store.acceptedAdjustments(id);

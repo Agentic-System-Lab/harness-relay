@@ -2173,6 +2173,7 @@ export class Orchestrator {
         if (this.deletingProjects.has(id)) return new HttpError(409, t().projectPlanChanged);
         return undefined;
       },
+      clarificationPending: (id) => this.projectClarificationPending(id),
       create: (id, threads) => this.plannedChats(id, threads),
       open: (group, id, message) => this.openPlannedChat(group, id, message, true),
       wake: (convId) => {
@@ -6383,9 +6384,10 @@ export class Orchestrator {
       // Mark the auto-seeded opening with `openingSource: 'project'` so Relay-generated text and any
       // lead-authored plan direction/assumptions/openQuestions stay `OriginSuggested{}` (never trusted as user words).
       await this.send(chat.id, opening, undefined, false, undefined, { followUp: 'team', openingSource: 'project' });
-      // Pivoting from a proposed/failed PlanCard into clarification sets aside the stale plan so the board
-      // cannot re-plan or start stale tasks before the user answers the lead member's clarifying questions.
-      if (options.fromPlan && plan && !this.startingPlans.has(groupId) && !this.store.storedTaskPlan(groupId)?.launch) {
+      // Opening clarification before execution tasks exist aborts any in-flight plan and clears any stale
+      // unreserved plan so the board shows the clarification banner and cannot re-plan/start before the user answers.
+      const hasExecTasks = this.store.taskThreads(groupId).some((th) => th.role !== 'discovery');
+      if (!hasExecTasks && !this.startingPlans.has(groupId) && !this.store.storedTaskPlan(groupId)?.launch) {
         this.dropProjectPlan(groupId);
       }
     } catch (err) {

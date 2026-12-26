@@ -12,6 +12,7 @@ export type DiscoveryMessageLike = Pick<
   ChatMessage,
   | 'author'
   | 'status'
+  | 'passed'
   | 'parts'
   | 'scheduled'
   | 'eventSource'
@@ -37,22 +38,22 @@ export function isDiscoveryUserAnswer(m: DiscoveryMessageLike): boolean {
   );
 }
 
-/** Whether the lead member has completed at least one reply in the clarification chat. */
-export function hasDiscoveryLeadReply(messages: readonly Pick<ChatMessage, 'author' | 'status'>[]): boolean {
-  return messages.some((m) => m.author.kind === 'agent' && m.status === 'done');
+/** Whether the lead member has completed at least one non-passing reply in the clarification chat. */
+export function hasDiscoveryLeadReply(messages: readonly Pick<ChatMessage, 'author' | 'status' | 'passed'>[]): boolean {
+  return messages.some((m) => m.author.kind === 'agent' && m.status === 'done' && !m.passed);
 }
 
 /**
  * Whether the user has answered the lead member's questions in a clarification chat:
  * requires at least one genuine user answer (`isDiscoveryUserAnswer()`) strictly AFTER a
- * completed lead member reply (`author.kind === 'agent' && status === 'done'`).
+ * completed non-passing lead member reply (`author.kind === 'agent' && status === 'done' && !passed`).
  *
  * Once answered, subsequent lead confirmations or follow-ups do not re-lock the chat.
  */
 export function hasUserAnsweredDiscoveryLead(messages: readonly DiscoveryMessageLike[]): boolean {
   let seenLeadReply = false;
   for (const m of messages) {
-    if (m.author.kind === 'agent' && m.status === 'done') {
+    if (m.author.kind === 'agent' && m.status === 'done' && !m.passed) {
       seenLeadReply = true;
       continue;
     }

@@ -192,12 +192,20 @@ export function ProjectBriefDialog({
       if (seenSynthesizingRef.current && !stoppingRef.current) {
         seenSynthesizingRef.current = false;
         setActiveSynthesis(undefined);
-        void openManual(true);
+        if (answeredLead) void openManual(true);
+        else setPhase('needsAnswer');
       }
       return;
     }
     applySynthesis(liveSynthesis);
-  }, [liveSynthesis, applySynthesis, openManual]);
+  }, [liveSynthesis, answeredLead, applySynthesis, openManual]);
+
+  // If the user answers the lead member in another tab while this dialog is open on `needsAnswer`, unlock live.
+  useEffect(() => {
+    if (!answeredLead || phase !== 'needsAnswer' || liveSynthesis) return;
+    if (briefDialogShouldAutoStart(false, openedFromLink, true)) startSynthesize(false);
+    else void openManual(true);
+  }, [answeredLead, phase, liveSynthesis, openedFromLink, startSynthesize, openManual]);
 
   // Initial mount: check persisted synthesis state and board tasks; only auto-start when appropriate.
   useEffect(() => {
@@ -258,7 +266,8 @@ export function ProjectBriefDialog({
           } else if (seenSynthesizingRef.current) {
             seenSynthesizingRef.current = false;
             setActiveSynthesis(undefined);
-            void openManual(true);
+            if (answeredLead) void openManual(true);
+            else setPhase('needsAnswer');
           }
         })
         .catch(() => undefined);
@@ -268,7 +277,7 @@ export function ProjectBriefDialog({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [phase, group.id, convId, applySynthesis, openManual]);
+  }, [phase, group.id, convId, answeredLead, applySynthesis, openManual]);
 
   const stopSynthesis = async () => {
     stoppingRef.current = true;

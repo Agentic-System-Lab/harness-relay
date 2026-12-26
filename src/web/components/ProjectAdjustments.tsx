@@ -45,12 +45,14 @@ export function ProjectAdjustments({
   id,
   visible,
   plan,
+  clarificationPending = false,
   threads,
   reload,
 }: {
   id: string;
   visible: boolean;
   plan?: ProjectAdjustmentPlan;
+  clarificationPending?: boolean;
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   reload: () => Promise<void>;
 }) {
@@ -173,18 +175,20 @@ export function ProjectAdjustments({
             maxLength={REVISE_REQUEST_MAX}
             value={context}
             onChange={(e) => setContext(e.target.value)}
-            disabled={busy}
+            disabled={busy || clarificationPending}
           />
-          <button type="submit" className="ghost small-button" disabled={busy}>
+          <button type="submit" className="ghost small-button" disabled={busy || clarificationPending}>
             {plan?.state === 'failed' ? t.dialogs.retry : plan ? k.again : k.ask}
           </button>
         </form>
       )}
+      {clarificationPending && <p className="muted small task-plan-note">{t.taskGroup.discovery.planBlockedByClarify}</p>}
       {plan && plan.state !== 'applying' && (
         <AdjustmentChoices
           key={`${adjustmentProposalId(plan)}:${plan.retryIds ? 'retry' : 'open'}`}
           projectId={id}
           plan={plan}
+          clarificationPending={clarificationPending}
           threads={threads}
           busy={busy}
           onEditing={onEditing}
@@ -204,6 +208,7 @@ export function ProjectAdjustments({
 function AdjustmentChoices({
   projectId,
   plan,
+  clarificationPending = false,
   threads,
   busy,
   onEditing,
@@ -213,6 +218,7 @@ function AdjustmentChoices({
 }: {
   projectId: string;
   plan: ProjectAdjustmentPlan;
+  clarificationPending?: boolean;
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   busy: boolean;
   onEditing: (editing: boolean) => void;
@@ -342,7 +348,7 @@ function AdjustmentChoices({
           <button
             type="button"
             className="primary small-button"
-            disabled={busy || !ids.length || editing.size > 0}
+            disabled={busy || !ids.length || editing.size > 0 || (clarificationPending && !plan.retryIds)}
             onClick={() => void apply(ids)}
           >
             {plan.retryIds ? k.retryOpenings : k.apply(ids.length)}

@@ -925,6 +925,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               id={id}
               visible={reviewOpen}
               plan={board.adjustmentPlan}
+              clarificationPending={Boolean(board.clarificationPending)}
               threads={board.threads}
               reload={async () => {
                 await Promise.all([load(), onChanged?.()]);
@@ -1035,6 +1036,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             askId={openAskId}
             threads={board.threads}
             adjustmentPlan={board.adjustmentPlan}
+            clarificationPending={Boolean(board.clarificationPending)}
             routedKeys={routedAskKeys}
             onMarkRouted={(key) =>
               setRoutedAskKeys((prev) => {
@@ -1240,6 +1242,7 @@ function PlanCard({
           {k.failed(plan.error ?? '')}
         </p>
         {again}
+        {clarificationPending && <p className="muted small task-plan-note">{t.taskGroup.discovery.planBlockedByClarify}</p>}
         <div className="task-plan-actions">
           <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
             {k.dismiss}
