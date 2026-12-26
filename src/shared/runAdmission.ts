@@ -106,6 +106,12 @@ export class RunAdmissionGate {
     return this.acquire(convId, entryPoint, limit, signal);
   }
 
+  /** Updates the live concurrency limit and immediately wakes queued waiters when capacity increases. */
+  updateLimit(limit: number): void {
+    this.currentLimit = limit;
+    this.drain();
+  }
+
   /** Release a seat at run end (also removes and rejects any pending queue entries for `convId`). */
   release(convId: string, limit?: number): void {
     if (limit !== undefined) this.currentLimit = limit;

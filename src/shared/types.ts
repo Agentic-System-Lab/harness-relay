@@ -3422,8 +3422,6 @@ export interface ReviewStep {
 export interface LeadReview {
   status: 'reviewing' | 'ready' | 'failed' | 'skipped';
   lead: LeadAgentSettings;
-  /** Optional per-decision-kind lead model overrides (P1 B3; unset kinds inherit `lead`, zero hardcoded defaults). */
-  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /** Where the team got to, in a sentence or two. */
   summary?: string;
   highlights?: ReviewHighlight[];

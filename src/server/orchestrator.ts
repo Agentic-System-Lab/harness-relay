@@ -209,6 +209,7 @@ import {
   GIT_MISSING,
   HOOK_PROVIDERS,
   LEAD_SKILL_AGENT_ID,
+  LEDGER_LIMITS,
   leadRecord,
   MEMORY_LIMITS,
   TASK_LIMITS,
@@ -4223,12 +4224,15 @@ export class Orchestrator {
     // P1 B1: extract `<ledger category="...">` blocks from finished agent replies; ALWAYS enters `pending` (A6).
     if (finished) {
       const ledgerNow = Date.now();
+      let remainingLedgerRoom = Math.max(0, LEDGER_LIMITS.maxEntriesPerProject - this.store.projectLedger(taskGroup.id).length);
+      let insertedLedger = 0;
       for (let i = from; i < msg.parts.length; i++) {
         const part = msg.parts[i]!;
         if (part.type !== 'text') continue;
         const lSplit = splitLedgerBlocks(part.text);
         if (!lSplit.ops.length) continue;
         for (const lop of lSplit.ops) {
+          if (remainingLedgerRoom <= 0) break;
           this.store.saveProjectLedgerEntry({
             id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
             groupId: taskGroup.id,
@@ -4241,12 +4245,17 @@ export class Orchestrator {
             createdAt: ledgerNow,
             updatedAt: ledgerNow,
           });
+          remainingLedgerRoom--;
+          insertedLedger++;
         }
         if (lSplit.text) part.text = lSplit.text;
         else {
           msg.parts.splice(i, 1);
           i--;
         }
+      }
+      if (insertedLedger > 0) {
+        this.hub.emitGlobal({ type: 'board_changed', groupId: taskGroup.id, at: ledgerNow });
       }
     }
     const ops: TaskOp[] = [];
@@ -5626,7 +5635,7 @@ export class Orchestrator {
     const plan = conv.messages.findLast((m) => m.plan?.forSchedule && m.plan.status === 'ready' && m.plan.confirmedAt)?.plan;
     const reqs = requested.map((r): SkillRequest => {
       if (r.agentId || !r.provider) return r;
-      if (r.source === 'builtin' && r.provider === this.settings.lead.provider) {
+      if (r.source === 'builtin' && r.provider === this.settings.leadFor('doctor').provider) {
         return { name: r.name, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID };
       }
       const [use] = assignSkills([{ name: r.name, source: r.source, provider: r.provider }], conv.agents, plan?.skills);
@@ -6791,15 +6800,18 @@ export class Orchestrator {
     if (action !== 'create-new' && existingDiscovery) {
       this.syncDiscoveryLead(existingDiscovery);
       if (action === 'reuse-follow-up' && plan) {
-        const lead = this.settings.lead;
-        if (this.isPaused(lead.provider)) {
-          throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+        const targetProvider = existingDiscovery.agents[0]?.provider ?? this.settings.lead.provider;
+        if (this.isPaused(targetProvider)) {
+          throw new HttpError(409, t().leadPaused(this.pausedLabel(targetProvider)));
         }
+        this.cancelBriefSynthesisForConversation(existingDiscovery.id);
         const followUp = buildDiscoveryPlanFollowUpMessage({ plan, lang: currentLang() });
         await this.send(existingDiscovery.id, followUp, undefined, false, undefined, {
           followUp: 'team',
           openingSource: 'project',
         });
+      } else if (options.fromPlan) {
+        this.cancelBriefSynthesisForConversation(existingDiscovery.id);
       }
       if (options.fromPlan) {
         const hasExecTasks = this.store.taskThreads(groupId).some((th) => th.role !== 'discovery');
@@ -8246,7 +8258,7 @@ export class Orchestrator {
    * always uses the lead's CLI, account, model and effort, even in a chat whose team has no member on it.
    */
   private leadSkillMember(): AgentConfig {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('doctor');
     return {
       id: LEAD_SKILL_AGENT_ID,
       name: t().leadSkillName,
@@ -8372,11 +8384,12 @@ export class Orchestrator {
 
   /** Whether the configured lead member's CLI is currently available to run built-in skills at `permission`. */
   private async leadSkillAvailable(permission: Permission = 'read-only'): Promise<boolean> {
-    if (this.isPaused(this.settings.lead.provider)) return false;
+    const doctorLead = this.settings.leadFor('doctor');
+    if (this.isPaused(doctorLead.provider)) return false;
     if (!this.hasPlanner) return true;
     try {
       const ctx = await this.planner.context(undefined, undefined, false, permission);
-      return ctx.available.includes(this.settings.lead.provider);
+      return ctx.available.includes(doctorLead.provider);
     } catch {
       return false;
     }
@@ -8421,7 +8434,7 @@ export class Orchestrator {
   private async teamlessMenu(settings: SkillSettings): Promise<SkillMenu> {
     // Which CLIs and accounts the lead agent could choose: no CLI asked what it loads here (that is `known()`'s).
     const ctx = await this.planner.context(undefined, undefined, false, settings.permission);
-    const lead = this.settings.lead.provider;
+    const lead = this.settings.leadFor('doctor').provider;
     const order = [...ctx.available].filter((p) => !this.isPaused(p)).sort((a, b) => Number(b === lead) - Number(a === lead));
     const groups = await Promise.all(
       order.map(async (p) => {
@@ -8449,7 +8462,7 @@ export class Orchestrator {
       if (req.agentId) {
         if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
       } else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
-        if (req.provider !== this.settings.lead.provider) return undefined;
+        if (req.provider !== this.settings.leadFor('doctor').provider) return undefined;
       } else {
         return undefined;
       }
@@ -8507,7 +8520,7 @@ export class Orchestrator {
           if (req.agentId) {
             if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
           } else if (req.provider && conv.settings.autoTeam) {
-            if (req.provider !== this.settings.lead.provider) return undefined;
+            if (req.provider !== this.settings.leadFor('doctor').provider) return undefined;
           } else {
             return undefined;
           }
@@ -8665,8 +8678,8 @@ export class Orchestrator {
       pair.members.push(a);
       pairs.set(key, pair);
     }
-    // Always include the configured lead's own (provider, account) pair even if team members use another account.
-    const lead = this.settings.lead;
+    // Always include the configured doctor lead's own (provider, account) pair even if team members use another account.
+    const lead = this.settings.leadFor('doctor');
     const leadAccount = this.settings.resolveAccount(lead.provider, lead.account);
     const leadKey = `${lead.provider}\0${leadAccount}`;
     if (!pairs.has(leadKey) && (!ctx || ctx.available.includes(lead.provider))) {
@@ -16553,6 +16566,7 @@ export class Orchestrator {
             type Answer = ApprovalAnswer & { expired?: boolean; withdrawn?: boolean };
             let explainStop: AbortController | undefined;
             let grantedFolder: string | undefined;
+            let yieldedApprovalSeat = false;
             let answer: Answer;
             try {
               answer = await new Promise<Answer>((resolve) => {
@@ -16622,30 +16636,32 @@ export class Orchestrator {
                 };
                 this.approvals.set(part.id, pending);
                 this.emitStatus(conv.id);
-                // P2 B12: waiting on human approval yields the global execution seat immediately.
-                this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
-                this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
                 if (run.abort.signal.aborted) onAbort();
                 else if (withdrawn?.aborted) onWithdrawn();
                 // Approved before it was shown (the same request earlier in the run): it goes through at once.
                 else if (part.review?.status === 'approved') pending.resolve({ allow: true });
-                else if (reviewing)
-                  void review!.verdict.then((v) => {
-                    // Answered meanwhile (by the user, or the run ended): the review is moot.
-                    if (pending.done || this.approvals.get(part.id) !== pending) return;
-                    part.review = v;
-                    if (v.status === 'approved') return pending.resolve({ allow: true });
-                    // Now it waits for the user.
-                    pending.reviewing = false;
-                    this.hub.emit(conv.id, { type: 'message', message: msg });
-                    saveReply(true);
-                    this.emitStatus(conv.id);
-                  });
+                else {
+                  // P2 B12: waiting on human approval yields the global execution seat immediately.
+                  yieldedApprovalSeat = this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+                  this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
+                  if (reviewing)
+                    void review!.verdict.then((v) => {
+                      // Answered meanwhile (by the user, or the run ended): the review is moot.
+                      if (pending.done || this.approvals.get(part.id) !== pending) return;
+                      part.review = v;
+                      if (v.status === 'approved') return pending.resolve({ allow: true });
+                      // Now it waits for the user.
+                      pending.reviewing = false;
+                      this.hub.emit(conv.id, { type: 'message', message: msg });
+                      saveReply(true);
+                      this.emitStatus(conv.id);
+                    });
+                }
               });
             } finally {
               endWait?.();
             }
-            if (!run.abort.signal.aborted && !turnOver) {
+            if (yieldedApprovalSeat && !run.abort.signal.aborted && !turnOver) {
               await this.admission
                 .reacquire(conv.id, 'resume', this.settings.limits().globalMaxConcurrentRuns, run.abort.signal)
                 .catch(() => undefined);

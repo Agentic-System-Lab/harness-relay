@@ -5101,16 +5101,23 @@ describe('Store schedules', () => {
     expect(reloaded.messages[1]!.meta?.compaction).toEqual(compaction);
   });
 
-  it('repairs pre-merge harness-improvements-v2 databases at schema 102 without duplicate column errors', () => {
-    // Simulate a DB created on the branch before main's migration 97 (`project_ask_messages.attachments_json`)
-    // was merged in: migrations 98..103 are already present, `attachments_json` is missing, and user_version = 102.
+  it('repairs pre-merge harness-improvements-v2 databases at schema 102 and intermediate schema 97 without duplicate column errors', () => {
+    // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing).
     db.exec('ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;');
-    const repaired = reopen();
-    const version = Number((repaired.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    expect(version).toBe(103);
-    const askCols = (repaired.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
+    const repaired102 = reopen();
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(103);
+    const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('attachments_json');
-    const memCols = (repaired.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
+    const memCols = (repaired102.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
     expect(memCols).toContain('kind');
+
+    // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..103 missing).
+    repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
+    const repaired97 = reopen();
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(103);
+    const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
+    expect(askCols2).toContain('attachments_json');
+    const memCols2 = (repaired97.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
+    expect(memCols2).toContain('kind');
   });
 });

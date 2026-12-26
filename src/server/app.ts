@@ -2011,6 +2011,9 @@ export function createApp({
     if ('autonomousBudgetUsd' in b || 'autonomousBudgetTokens' in b) {
       orchestrator.clearAutonomousBudgetHandBacks();
     }
+    if ('globalMaxConcurrentRuns' in b) {
+      orchestrator.admission.updateLimit(res.effective.globalMaxConcurrentRuns);
+    }
     return c.json(res);
   });
 
@@ -2811,7 +2814,7 @@ export function createApp({
   // P2 B9: Global/project SSE push stream for TaskBoard & Attention updates (reduces polling).
   app.get('/api/events', (c) => {
     const groupFilter = c.req.query('groupId');
-    return streamSSE(c, async (stream) => {
+    const res = streamSSE(c, async (stream) => {
       let closed = false;
       let wake: (() => void) | undefined;
       const queue: string[] = [];
@@ -2830,10 +2833,18 @@ export function createApp({
         if (!closed && !stream.aborted) void stream.writeSSE({ event: 'ping', data: '' }).catch(() => undefined);
       }, 25_000);
       heartbeat.unref();
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+        stream.abort();
+        wake?.();
+      });
       stream.onAbort(() => {
         closed = true;
         clearInterval(heartbeat);
         unsub();
+        unsubRevoke();
         wake?.();
       });
       try {
@@ -2852,8 +2863,11 @@ export function createApp({
         closed = true;
         clearInterval(heartbeat);
         unsub();
+        unsubRevoke();
       }
     });
+    res.headers.set('cache-control', 'no-store');
+    return res;
   });
 
   // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes enter pending).

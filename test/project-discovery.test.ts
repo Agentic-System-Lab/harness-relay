@@ -563,8 +563,17 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       expect(store.taskThreads(group.id).filter((th) => th.role === 'discovery')).toHaveLength(1);
       expect(store.get(firstId)!.messages).toHaveLength(countAfterFirst);
 
-      // 3. After a proposed plan exists, clicking "Clarify with the lead member" (`fromPlan: true`) reuses the SAME
-      // discovery chat, seeds the plan's assumptions/open questions as a follow-up, and drops the stale proposed plan.
+      // 3. After a proposed plan exists (and even with a stale brief synthesis present), clicking "Clarify with the
+      // lead member" (`fromPlan: true`) reuses the SAME discovery chat, clears the stale synthesis, seeds the plan's
+      // assumptions/open questions as a follow-up, and drops the stale proposed plan.
+      store.setBriefSynthesis(firstId, {
+        groupId: group.id,
+        conversationId: firstId,
+        version: 'v-stale',
+        state: 'ready',
+        at: Date.now(),
+        draft: { goal: 'Old goal', brief: '# Old brief', summary: 'Old' },
+      });
       store.setTaskPlan(group.id, {
         state: 'proposed',
         mode: 'review',
@@ -584,6 +593,7 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       });
       expect(store.taskThreads(group.id).filter((th) => th.role === 'discovery')).toHaveLength(1);
       expect(store.taskPlan(group.id)).toBeUndefined();
+      expect(store.briefSynthesis(firstId)).toBeUndefined();
       const allTexts = store
         .get(firstId)!
         .messages.flatMap((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text))

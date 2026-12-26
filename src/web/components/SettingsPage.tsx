@@ -1307,7 +1307,8 @@ function LeadCard({
   const { lang, t } = useI18n();
   const [lead, setLead] = useState<LeadAgentSettings>(saved);
   const [routingDraft, setRoutingDraft] = useState<Partial<Record<LeadRunKind, LeadAgentSettings | null>>>({});
-  useEffect(() => setRoutingDraft({}), [savedLeadByKind]);
+  const savedRoutingKey = JSON.stringify(savedLeadByKind ?? null);
+  useEffect(() => setRoutingDraft({}), [savedRoutingKey]);
   // A failed save is shown as an error, so it cannot pass for "saved".
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1488,7 +1489,7 @@ function LeadCard({
                   <div key={kind} className="lead-routing-row">
                     <span className="small lead-routing-label">{kindLabel}</span>
                     <select
-                      aria-label={`${kindLabel} provider`}
+                      aria-label={`${kindLabel} ${t.longTerm.routingMemberLabel}`}
                       value={curProvider}
                       onChange={(e) => {
                         const nextP = e.target.value as Provider | '';

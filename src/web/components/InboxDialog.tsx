@@ -196,7 +196,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
                 {attention.items.slice(0, 12).map((ai: AttentionItem) => (
                   <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
                     <div className="attention-main">
-                      <span className="attention-kind-pill small">{ai.kind}</span>
+                      <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
                       <a
                         className="attention-title"
                         href={

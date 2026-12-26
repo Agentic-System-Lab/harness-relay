@@ -131,7 +131,7 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
       'href',
       /\/docs\/agents\/#lead-model-routing$/,
     );
-    const designProvider = routingRow.getByLabel('Auto-team design provider');
+    const designProvider = routingRow.getByLabel('Auto-team design member');
     const designModel = routingRow.getByLabel('Auto-team design Model');
     await expect(designModel).toBeDisabled();
     await designProvider.selectOption('claude');
@@ -147,6 +147,18 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
     expect(savedSettings.leadByKind?.design).toEqual({ provider: 'claude', model: claudeModelValues[0]! });
     await captureViewports('settings-lead-routing', async () => {
       await routingRow.scrollIntoViewIfNeeded();
+    });
+
+    // Open Suggestions to explore row & verify outside sessions toggle is checked by default
+    const sugRow = page.locator('#settings-lead-suggestions');
+    await expect(sugRow).toBeVisible();
+    if (!(await sugRow.evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await sugRow.locator(':scope > summary').click();
+    }
+    const outsideChk = sugRow.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/i });
+    if (await outsideChk.count()) await expect(outsideChk).toBeChecked();
+    await captureViewports('settings-suggestions', async () => {
+      await sugRow.scrollIntoViewIfNeeded();
     });
 
     // B. Settings -> Notifications (quietRuns toggle)
@@ -306,7 +318,7 @@ test.describe('harness-improvements-v2 UI (zh-TW 繁體中文)', () => {
       'href',
       /\/zh-TW\/docs\/agents\/#lead-model-routing$/,
     );
-    const designProvider = routingRow.getByLabel('設計自動團隊 provider');
+    const designProvider = routingRow.getByLabel('設計自動團隊 成員');
     const designModel = routingRow.getByLabel('設計自動團隊 模型');
     await expect(designModel).toBeDisabled();
     await designProvider.selectOption('claude');
@@ -319,6 +331,17 @@ test.describe('harness-improvements-v2 UI (zh-TW 繁體中文)', () => {
     await expect(designModel).toHaveValue(claudeModelValues[0]!);
     await captureViewports('zh-TW-settings-lead-routing', async () => {
       await routingRow.scrollIntoViewIfNeeded();
+    });
+
+    const sugRow = page.locator('#settings-lead-suggestions');
+    await expect(sugRow).toBeVisible();
+    if (!(await sugRow.evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await sugRow.locator(':scope > summary').click();
+    }
+    const outsideChk = sugRow.getByRole('checkbox', { name: /也讀取我在 Harness Relay 以外/ });
+    if (await outsideChk.count()) await expect(outsideChk).toBeChecked();
+    await captureViewports('zh-TW-settings-suggestions', async () => {
+      await sugRow.scrollIntoViewIfNeeded();
     });
 
     // B. 設定 -> 通知（安靜背景執行）

@@ -3,8 +3,13 @@ import { linkSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, type Database } from '../src/server/db';
+import { AuthStore } from '../src/server/auth';
+import { createApp } from '../src/server/app';
 import { Store } from '../src/server/store';
 import { SettingsStore } from '../src/server/settings';
+import { ProviderService } from '../src/server/providers';
+import { Orchestrator } from '../src/server/orchestrator';
+import { runners } from '../src/server/agents/index';
 import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { LocalMemoryEmbeddings } from '../src/server/memoryEmbeddings';
 import { Hub } from '../src/server/hub';
@@ -294,13 +299,132 @@ describe('P2 Wave 5 (M6, B9, B12, B13)', () => {
       const badLimits = settings.setLimits({ expectReplyReminderHours: 12, expectReplyTimeoutHours: 6 });
       expect('error' in badLimits).toBe(true);
 
-      // 5. RunAdmissionGate.release() rejects queued waiter promises for that conversation
+      // 5. RunAdmissionGate.release() rejects queued waiter promises for that conversation,
+      // and updateLimit() immediately wakes queued waiters when concurrency capacity increases.
       const gate = new RunAdmissionGate();
       await gate.acquire('c_hold', 'user', 1);
       const queued = gate.acquire('c_wait', 'follow-up', 1);
       gate.release('c_wait', 1);
       await expect(queued).rejects.toThrow('released');
-      gate.release('c_hold', 1);
+      let wokeByLimitRaise = false;
+      const queued2 = gate.acquire('c_wait2', 'user', 1).then(() => {
+        wokeByLimitRaise = true;
+      });
+      expect(gate.queuedCount).toBe(1);
+      gate.updateLimit(2);
+      await queued2;
+      expect(wokeByLimitRaise).toBe(true);
+      gate.release('c_hold', 2);
+      gate.release('c_wait2', 2);
+    });
+
+    it('C1: GET /api/events sends cache-control: no-store and terminates immediately when the browser session is revoked', async () => {
+      const auth = new AuthStore(db);
+      const hub = new Hub();
+      const providers = new ProviderService(settings);
+      const orchestrator = new Orchestrator(store, hub, settings);
+      const app = createApp({ auth, store, settings, hub, orchestrator, providers });
+      try {
+        const { code } = auth.createCode(60_000);
+        const redeemed = auth.redeem(code, 'Test browser');
+        expect(redeemed).toBeTruthy();
+        const res = await app.request(`/api/events?key=${encodeURIComponent(redeemed!.key)}`, {
+          headers: {
+            host: '127.0.0.1:8787',
+            cookie: `relay_session=${redeemed!.cookie}`,
+          },
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('cache-control')).toBe('no-store');
+        const reader = res.body!.getReader();
+        const first = await reader.read();
+        expect(first.done).toBe(false);
+        // Revoking the session closes the SSE stream without sending any post-revocation events.
+        expect(auth.revoke(redeemed!.id)).toBe(true);
+        hub.emitGlobal({ type: 'attention_changed', conversationId: 'c_secret', at: Date.now() });
+        const decoder = new TextDecoder();
+        let after = '';
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          after += decoder.decode(chunk.value, { stream: true });
+        }
+        expect(after).not.toContain('c_secret');
+      } finally {
+        await orchestrator.stopAll();
+      }
+    });
+
+    it('B1: per-task lead routing applies overrides for project-draft, data-draft, and doctor at runtime', async () => {
+      settings.setLead({ provider: 'claude', model: 'claude-sonnet-4-6' });
+      settings.setLeadByKind({
+        'project-draft': { provider: 'grok', model: 'grok-proj' },
+        'data-draft': { provider: 'codex', model: 'codex-data' },
+        doctor: { provider: 'grok', model: 'grok-doc' },
+      });
+      expect(settings.leadFor('project-draft')).toEqual({ provider: 'grok', model: 'grok-proj' });
+      expect(settings.leadFor('data-draft')).toEqual({ provider: 'codex', model: 'codex-data' });
+      expect(settings.leadFor('doctor')).toEqual({ provider: 'grok', model: 'grok-doc' });
+
+      const hub = new Hub();
+      const orchestrator = new Orchestrator(store, hub, settings);
+      const seen: { provider: string; model?: string }[] = [];
+      const origGrok = runners.grok;
+      const origCodex = runners.codex;
+      runners.grok = {
+        ...origGrok,
+        run: async (opts) => {
+          seen.push({ provider: 'grok', model: opts.model });
+          opts.onEvent({ type: 'text', text: '{"direction":"ok","threads":[{"title":"T","purpose":"P","message":"M"}]}' });
+          return { sessionId: 's-grok' };
+        },
+      };
+      runners.codex = {
+        ...origCodex,
+        run: async (opts) => {
+          seen.push({ provider: 'codex', model: opts.model });
+          opts.onEvent({ type: 'text', text: '{"answer":"All quiet","conversations":[]}' });
+          return { sessionId: 's-codex' };
+        },
+      };
+      try {
+        // 1. doctor skillMenu uses leadFor('doctor') (grok)
+        const conv = makeConv('c_doc', tmp);
+        store.create(conv);
+        const menu = await orchestrator.skillMenu(conv.id);
+        expect(menu.groups[0]?.provider).toBe('grok');
+
+        // 2. project-draft uses grok-proj
+        store.createGroup({ id: 'g_proj', name: 'Proj' });
+        store.setTaskGroup('g_proj', true, 'Ship feature', Date.now(), { root: tmp });
+        await orchestrator.drafts.project({ groupId: 'g_proj', name: 'Proj', goal: 'Ship feature' });
+        expect(seen.some((s) => s.provider === 'grok' && s.model === 'grok-proj')).toBe(true);
+
+        // 3. data-draft (workspaceAsk without attachments) uses codex-data
+        await orchestrator.drafts.workspaceAsk({
+          question: 'Status?',
+          conversations: [],
+          groups: [],
+          notifications: [],
+          setup: {
+            lead: 'claude',
+            focusReading: true,
+            longTermMemory: true,
+            suggestions: true,
+            costOptimization: true,
+            voiceMode: 'local',
+            voiceReady: false,
+            connectedApps: [],
+            pausedProviders: [],
+            customAcpCount: 0,
+          },
+        });
+        expect(seen.some((s) => s.provider === 'codex' && s.model === 'codex-data')).toBe(true);
+      } finally {
+        runners.grok = origGrok;
+        runners.codex = origCodex;
+        await orchestrator.stopAll();
+      }
     });
   });
 });
