@@ -34,10 +34,18 @@ describe('finding tailscale', () => {
     expect(findTailscale({ PATH: 'C:\\Windows;C:\\Tools\\' }, 'win32', (p) => p === 'C:\\Tools\\tailscale.exe')).toBe(
       'C:\\Tools\\tailscale.exe',
     );
-    // Plain env objects from mergeWindowsEnv keep Windows' `Path` casing and may contain quoted segments.
+    // Plain env objects from mergeWindowsEnv keep Windows' `Path` casing and may contain quoted/blank segments.
     expect(
-      findTailscale({ Path: 'C:\\Windows; "C:\\Custom Tailscale\\" ' }, 'win32', (p) => p === 'C:\\Custom Tailscale\\tailscale.exe'),
+      findTailscale(
+        { Path: 'C:\\Windows; "   " ; "C:\\Custom Tailscale\\" ' },
+        'win32',
+        (p) => p === 'C:\\Custom Tailscale\\tailscale.exe',
+      ),
     ).toBe('C:\\Custom Tailscale\\tailscale.exe');
+    // Blank ProgramFiles falls back to C:\Program Files.
+    expect(findTailscale({ Path: '', ProgramFiles: '  ' }, 'win32', (p) => p === 'C:\\Program Files\\Tailscale\\tailscale.exe')).toBe(
+      'C:\\Program Files\\Tailscale\\tailscale.exe',
+    );
     expect(
       findTailscale({ PATH: 'C:\\Windows', ProgramFiles: 'D:\\Programs' }, 'win32', (p) => p === 'D:\\Programs\\Tailscale\\tailscale.exe'),
     ).toBe('D:\\Programs\\Tailscale\\tailscale.exe');
@@ -139,18 +147,58 @@ describe('the shared address', () => {
     expect(sharePlan(fg, 8787)).toEqual({ kind: 'shared', url: 'https://my-win.tail1234.ts.net' });
   });
 
-  it('rejects Foreground Funnel, HTTP/TCPForward, and cross-layer handler conflicts', () => {
+  it('rejects Foreground Funnel, HTTP/TCPForward, trailing-dot mismatches, malformed host keys, non-string Proxy, and cross-layer conflicts', () => {
     const fgFunnel = JSON.stringify({
       Foreground: {
         'sess-1': {
           TCP: { '443': { HTTPS: true } },
-          Web: { 'My-Win.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+          Web: { 'My-Win.tail1234.ts.net.:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
           AllowFunnel: { 'my-win.tail1234.ts.net:443': true },
         },
       },
     });
     expect(servedUrl(fgFunnel, 8787)).toBeUndefined();
     expect(freeHttpsPort(fgFunnel, 8787)).toBe(8443);
+
+    // Top-level Web sharing Relay conflicted by a Foreground AllowFunnel, TCPForward, or extra handler (even with trailing-dot mismatch).
+    const crossFunnel = JSON.stringify({
+      TCP: { '443': { HTTPS: true } },
+      Web: { 'my-win.tail1234.ts.net.:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+      Foreground: { s1: { AllowFunnel: { 'my-win.tail1234.ts.net:443': true } } },
+    });
+    expect(servedUrl(crossFunnel, 8787)).toBeUndefined();
+    expect(freeHttpsPort(crossFunnel, 8787)).toBe(8443);
+
+    const crossTcpForward = JSON.stringify({
+      Web: { 'my-win.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+      Foreground: { s1: { TCP: { '443': { TCPForward: '127.0.0.1:22' } } } },
+    });
+    expect(servedUrl(crossTcpForward, 8787)).toBeUndefined();
+    expect(freeHttpsPort(crossTcpForward, 8787)).toBe(8443);
+
+    const crossOtherPath = JSON.stringify({
+      Web: { 'my-win.tail1234.ts.net.:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+      Foreground: { s1: { Web: { 'my-win.tail1234.ts.net:443': { Handlers: { '/api': { Proxy: 'http://127.0.0.1:3000' } } } } } },
+    });
+    expect(servedUrl(crossOtherPath, 8787)).toBeUndefined();
+    expect(freeHttpsPort(crossOtherPath, 8787)).toBe(8443);
+
+    // Colon-less malformed Web key must never bypass TCP conflict checks or emit a pairing URL.
+    const noPortKey = JSON.stringify({
+      TCP: { '443': { HTTP: true } },
+      Web: { 'my-win.tail1234.ts.net': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+    });
+    expect(servedUrl(noPortKey, 8787)).toBeUndefined();
+
+    // Non-string Proxy values in malformed JSON fail closed without throwing.
+    for (const badProxy of [8787, {}, ['http://127.0.0.1:8787'], true]) {
+      const malformed = JSON.stringify({
+        TCP: { '443': { HTTPS: true } },
+        Web: { 'my-win.tail1234.ts.net:443': { Handlers: { '/': { Proxy: badProxy } } } },
+      });
+      expect(servedUrl(malformed, 8787)).toBeUndefined();
+      expect(freeHttpsPort(malformed, 8787)).toBe(8443);
+    }
 
     const fgOtherService = JSON.stringify({
       Foreground: {

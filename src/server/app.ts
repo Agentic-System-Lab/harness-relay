@@ -790,7 +790,10 @@ export function createApp({
   /** A code for another device (a phone), from a browser that is signed in. */
   app.post('/api/auth/codes', async (c) => {
     if (!auth) throw new HttpError(404, 'Signing in is off');
-    const origin = allowedPhoneOrigin(await phoneAddress?.(), extraHosts);
+    const url = await Promise.resolve()
+      .then(() => phoneAddress?.())
+      .catch(() => undefined);
+    const origin = allowedPhoneOrigin(url, extraHosts);
     return c.json({ ...auth.createCode(CODE_TTL_MS.device), ...(origin ? { phoneUrl: origin } : {}) });
   });
 

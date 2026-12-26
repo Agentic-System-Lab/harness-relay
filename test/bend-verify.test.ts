@@ -9750,16 +9750,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 2. tailscale_serve_entry_allowed vs servedUrl() for both background and Foreground configs.
+    // 2. tailscale_serve_entry_allowed vs servedUrl() for both background and Foreground configs (HTTP & TCPForward).
     for (const foreground of bools) {
-      for (const isFunnel of bools) {
-        for (const isHttpOrTcp of bools) {
+      for (const tcpKind of ['https', 'http', 'tcp-forward'] as const) {
+        const isHttpOrTcp = tcpKind !== 'https';
+        for (const isFunnel of bools) {
           for (const hasOtherHandlers of bools) {
             for (const proxiesTarget of bools) {
               const bendAllowed = sec.tailscale_serve_entry_allowed!(isFunnel, isHttpOrTcp, hasOtherHandlers, proxiesTarget);
               const hostPort = 'win-box.tail1234.ts.net:443';
+              const tcpListener =
+                tcpKind === 'http' ? { HTTP: true } : tcpKind === 'tcp-forward' ? { TCPForward: '127.0.0.1:22' } : { HTTPS: true };
               const layer = {
-                TCP: { '443': isHttpOrTcp ? { HTTP: true } : { HTTPS: true } },
+                TCP: { '443': tcpListener },
                 Web: {
                   [hostPort]: {
                     Handlers: {
@@ -9772,7 +9775,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               };
               const json = JSON.stringify(foreground ? { Foreground: { s1: layer } } : layer);
               const tsAllowed = Boolean(servedUrl(json, 8787));
-              expect(tsAllowed, JSON.stringify({ foreground, isFunnel, isHttpOrTcp, hasOtherHandlers, proxiesTarget })).toBe(bendAllowed);
+              expect(tsAllowed, JSON.stringify({ foreground, tcpKind, isFunnel, hasOtherHandlers, proxiesTarget })).toBe(bendAllowed);
             }
           }
         }

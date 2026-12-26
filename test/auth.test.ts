@@ -393,6 +393,27 @@ describe('the API with sign-in', () => {
       body: '{}',
     });
     expect(await codeRes.json()).toMatchObject({ phoneUrl: 'https://desktop-win.tail1234.ts.net' });
+
+    // A failing phoneAddress lookup never breaks sign-in code generation.
+    const failing = createApp({
+      auth,
+      store: mixedStore,
+      settings: mixedSettings,
+      hub: mixedHub,
+      orchestrator: new Orchestrator(mixedStore, mixedHub, mixedSettings),
+      providers: new ProviderService(mixedSettings),
+      extraHosts: ['desktop-win.tail1234.ts.net'],
+      phoneAddress: () => Promise.reject(new Error('tailscale ipc error')),
+    });
+    const fallbackRes = await failing.request('/api/auth/codes', {
+      method: 'POST',
+      headers: { host: '127.0.0.1:8787', 'content-type': 'application/json', cookie, [AUTH_KEY_HEADER]: key },
+      body: '{}',
+    });
+    expect(fallbackRes.status).toBe(200);
+    const fallbackBody = (await fallbackRes.json()) as { code?: string; phoneUrl?: string };
+    expect(fallbackBody.code).toEqual(expect.any(String));
+    expect(fallbackBody).not.toHaveProperty('phoneUrl');
   });
 
   it('gives a signed-in browser a code for another device, lists the browsers and signs one out', async () => {

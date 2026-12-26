@@ -18,7 +18,7 @@ function envVar(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform)
 /** Standard Windows Tailscale CLI locations (modern `Tailscale` and legacy `Tailscale IPN`). */
 function windowsKnownTailscales(env: NodeJS.ProcessEnv): string[] {
   const roots = [
-    envVar(env, 'ProgramFiles', 'win32') ?? 'C:\\Program Files',
+    envVar(env, 'ProgramFiles', 'win32')?.trim() || 'C:\\Program Files',
     envVar(env, 'ProgramW6432', 'win32'),
     envVar(env, 'ProgramFiles(x86)', 'win32'),
   ]
@@ -65,7 +65,12 @@ export function findTailscale(
     platform === 'win32'
       ? rawPath
           .split(sep)
-          .map((d) => d.trim().replace(/^"+|"+$/g, ''))
+          .map((d) =>
+            d
+              .trim()
+              .replace(/^"+|"+$/g, '')
+              .trim(),
+          )
           .filter(Boolean)
       : searchDirs(rawPath, mounts);
   for (const dir of dirs) {
@@ -101,14 +106,15 @@ export function parseStatus(json: string): TailscaleStatus {
 }
 
 /** Whether a serve handler's target is this computer's `port`. */
-function proxiesTo(target: string, port: number): boolean {
+function proxiesTo(target: unknown, port: number): boolean {
+  if (typeof target !== 'string') return false;
   const m = /^(?:https?:\/\/)?(127\.0\.0\.1|localhost|\[::1\])?:?(\d+)\/?$/i.exec(target.trim());
   return !!m && Number(m[2]) === port;
 }
 
 interface ServeConfig {
   TCP?: Record<string, { HTTPS?: boolean; HTTP?: boolean; TCPForward?: string }>;
-  Web?: Record<string, { Handlers?: Record<string, { Proxy?: string; Path?: string; Text?: string }> }>;
+  Web?: Record<string, { Handlers?: Record<string, { Proxy?: unknown; Path?: string; Text?: string }> }>;
   /** `<name>:<port>` published to the internet (Funnel). */
   AllowFunnel?: Record<string, boolean>;
   /** Ephemeral foreground `tailscale serve` sessions (started without `--bg`), keyed by session ID. */
@@ -124,20 +130,41 @@ function serveConfig(json: string): ServeConfig | undefined {
   }
 }
 
+/** Normalizes a Serve `<host>:<port>` key (case-insensitive, stripping any trailing DNS dot before `:`). */
+function normalizeHostPort(hostPort: string): string {
+  return hostPort
+    .trim()
+    .toLowerCase()
+    .replace(/\.(:|$)/, '$1');
+}
+
+/** Parses a Serve `<host>:<port>` key, requiring a non-empty host and valid port 1–65535. */
+function parseHostPort(hostPort: string): { normalized: string; host: string; portStr: string } | undefined {
+  const normalized = normalizeHostPort(hostPort);
+  const m = /^([^:\s]+):([1-9]\d{0,4})$/.exec(normalized);
+  if (!m) return undefined;
+  const port = Number(m[2]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  return { normalized, host: m[1]!, portStr: m[2]! };
+}
+
 /** Top-level serve configuration plus any active foreground `tailscale serve` sessions. */
 function serveLayers(config: ServeConfig): ServeConfig[] {
   const fg = config.Foreground && typeof config.Foreground === 'object' ? Object.values(config.Foreground) : [];
   return [config, ...fg.filter((layer): layer is ServeConfig => Boolean(layer && typeof layer === 'object' && !Array.isArray(layer)))];
 }
 
-function hasFunnelOnHostPort(layers: readonly ServeConfig[], hostPort: string): boolean {
-  const target = hostPort.toLowerCase();
-  return layers.some((layer) => Object.entries(layer.AllowFunnel ?? {}).some(([hp, on]) => Boolean(on) && hp.toLowerCase() === target));
+function hasFunnelOnHostPort(layers: readonly ServeConfig[], normalizedHostPort: string): boolean {
+  return layers.some((layer) =>
+    Object.entries(layer.AllowFunnel ?? {}).some(([hp, on]) => Boolean(on) && normalizeHostPort(hp) === normalizedHostPort),
+  );
 }
 
 function hasFunnelOnPort(layers: readonly ServeConfig[], https: number): boolean {
   const suffix = `:${https}`;
-  return layers.some((layer) => Object.entries(layer.AllowFunnel ?? {}).some(([hp, on]) => Boolean(on) && hp.endsWith(suffix)));
+  return layers.some((layer) =>
+    Object.entries(layer.AllowFunnel ?? {}).some(([hp, on]) => Boolean(on) && normalizeHostPort(hp).endsWith(suffix)),
+  );
 }
 
 function hasTcpConflict(layers: readonly ServeConfig[], portStr: string): boolean {
@@ -147,14 +174,13 @@ function hasTcpConflict(layers: readonly ServeConfig[], portStr: string): boolea
   });
 }
 
-function hasWebConflict(layers: readonly ServeConfig[], hostPort: string, port: number): boolean {
-  const target = hostPort.toLowerCase();
+function hasWebConflict(layers: readonly ServeConfig[], normalizedHostPort: string, port: number): boolean {
   return layers.some((layer) =>
     Object.entries(layer.Web ?? {}).some(([hp, web]) => {
-      if (hp.toLowerCase() !== target) return false;
+      if (normalizeHostPort(hp) !== normalizedHostPort) return false;
       if (Object.keys(web?.Handlers ?? {}).some((path) => path !== '/')) return true;
       const root = web?.Handlers?.['/'];
-      return Boolean(root && !(root.Proxy && proxiesTo(root.Proxy, port)));
+      return Boolean(root && !proxiesTo(root.Proxy, port));
     }),
   );
 }
@@ -170,16 +196,13 @@ export function servedUrl(json: string, port: number): string | undefined {
   const layers = serveLayers(config);
   for (const layer of layers) {
     for (const [hostPort, web] of Object.entries(layer.Web ?? {})) {
-      const portStr = hostPort.split(':').at(-1)!;
-      if (hasTcpConflict(layers, portStr) || hasFunnelOnHostPort(layers, hostPort)) continue;
-      if (hasWebConflict(layers, hostPort, port)) continue;
+      const parsed = parseHostPort(hostPort);
+      if (!parsed) continue;
+      if (hasTcpConflict(layers, parsed.portStr) || hasFunnelOnHostPort(layers, parsed.normalized)) continue;
+      if (hasWebConflict(layers, parsed.normalized, port)) continue;
       const root = web?.Handlers?.['/'];
-      if (!root?.Proxy || !proxiesTo(root.Proxy, port)) continue;
-      const host = hostPort
-        .replace(/:443$/, '')
-        .replace(/\.(:|$)/, '$1')
-        .toLowerCase();
-      return `https://${host}`;
+      if (!root || !proxiesTo(root.Proxy, port)) continue;
+      return `https://${parsed.host}${parsed.portStr === '443' ? '' : `:${parsed.portStr}`}`;
     }
   }
   return undefined;
@@ -200,10 +223,10 @@ export function freeHttpsPort(json: string, port: number): number | undefined {
     if (hasFunnelOnPort(layers, https)) return false;
     for (const layer of layers) {
       for (const [hostPort, web] of Object.entries(layer.Web ?? {})) {
-        if (!hostPort.endsWith(`:${https}`)) continue;
+        if (!normalizeHostPort(hostPort).endsWith(`:${https}`)) continue;
         if (Object.keys(web?.Handlers ?? {}).some((path) => path !== '/')) return false;
         const root = web?.Handlers?.['/'];
-        if (root && !(root.Proxy && proxiesTo(root.Proxy, port))) return false;
+        if (root && !proxiesTo(root.Proxy, port)) return false;
       }
     }
     return true;
