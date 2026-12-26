@@ -37,7 +37,7 @@ src/main.ts          the window, the tray menu, updates, its own check (--smoke-
                      the only file that imports electron
 src/supervisor.ts    starting, watching and stopping the server; sign-in links and how many conversations
                      have agents at work
-src/env.ts           the login shell's environment (Windows': at a restart), and the server's
+src/env.ts           the login shell's environment (Windows': at a restart), the server's environment, and fresh-install ~/Harness Relay/chats creation
 src/wsl.ts           on Windows, the server in WSL2 by default: the app's own distribution (HarnessRelay) set up,
                      guided elevated install/update (`wsl --install --no-distribution`, `wsl --update`) and auto-apply,
                      the server copied in and run there through wsl.exe, its messages over stdio, Windows' paths
@@ -54,7 +54,7 @@ src/displayPicker.ts what a meeting's getDisplayMedia gets: macOS's own picker o
                      own picker of screens and windows; the system's audio (loopback) beside the video
 ../src/server/tailscale.ts  sharing with the tailnet (tailscale serve)
 src/autostart.ts     open at login on Linux
-src/prefs.ts         desktop.json: the port, the window's size, the tailnet name, the language, where the server runs
+src/prefs.ts         desktop.json: the port, the window's size, the tailnet name, the language, where the server runs, and the fallback default folder
 src/profile.ts       the window's browser folder, kept from agents
 src/log.ts           the server's log
 src/manifest.ts      the app folder's package.json

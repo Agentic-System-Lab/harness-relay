@@ -35,10 +35,13 @@ import { chosenWithoutPicker, displayStreams, macSystemPickerAvailable, macSyste
 import {
   allowedHostsOf,
   DESKTOP_KEYRING_SERVICE,
+  ensureDefaultChatsDir,
+  finalizeDefaultFolder,
   loginShell,
   loginShellEnv,
   mergeShellEnv,
   mergeWindowsEnv,
+  resolveDefaultFolder,
   serverEnv,
   windowsEnv,
   withCommonPaths,
@@ -402,12 +405,15 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
       const base = withoutOwnSettings(process.env);
       // The fake CLIs are Windows' programs: in WSL2 none answers.
       const fakes = clis && !wsl ? withFakeClis(base, clis, home) : undefined;
+      const chats = ensureDefaultChatsDir(home);
+      check(chats.ok, `creates the default chats folder (${chats.path})`);
       const childEnv = serverEnv({
         base: fakes?.env ?? base,
         dataDir: join(home, 'data'),
         webDir: join(serverDir(), 'web'),
         port: 0,
         home,
+        defaultCwd: chats.path,
         allowedHosts: [],
         browserDir: join(home, 'browser'),
       });
@@ -416,6 +422,13 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
       check(state.kind === 'running', `starts the server ${wsl ? 'in WSL2' : 'in a utility process'} (${state.kind})`);
       const url = (state as Extract<ServerState, { kind: 'running' }>).url;
       const auth = await checkServer(url, () => supervisor.signInLink(), check);
+      {
+        const sr = await fetch(`${url}/api/settings`, { headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url } });
+        const sv = sr.ok ? ((await sr.json()) as { defaultCwd?: unknown; defaultEditRefused?: unknown }) : undefined;
+        const expectedCwd = wsl ? wslPathOf(chats.path, SMOKE_DISTRO) : chats.path;
+        check(sv?.defaultCwd === expectedCwd, `sets the default folder to ${expectedCwd} (${String(sv?.defaultCwd)})`);
+        if (!wsl) check(!sv?.defaultEditRefused, 'allows file changes in the default chats folder');
+      }
       if (wsl) {
         // The setup put in everything Settings looks for: no sandbox lacks anything there.
         const r = await fetch(`${url}/api/sandbox-setup`, { headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url } });
@@ -771,6 +784,49 @@ function run(): void {
     supervisor.tell({ type: 'phone-address', id: request.id, ...(url ? { url } : {}) });
   }
 
+  /**
+   * Resolves the fallback working directory (`RELAY_DEFAULT_CWD`): fresh installs get `~/Harness Relay/chats`
+   * created automatically and persisted in `desktop.json`; existing installs keep the user's home folder
+   * unless changed in Settings or overridden by `RELAY_DEFAULT_CWD`.
+   */
+  async function resolveDesktopDefaultCwd(): Promise<string> {
+    const home = homedir();
+    const dataDir = nativeDataDir();
+    let hasExistingData = existsSync(join(dataDir, 'relay.db')) || Boolean(prefs.wslRan);
+    if (!hasExistingData && !prefs.defaultFolder && !env.RELAY_DEFAULT_CWD?.trim() && process.platform === 'win32') {
+      // A Windows install whose desktop.json was reset may still have an existing WSL2 database.
+      const probed = await probeWslStatus(wslHost(env)).catch(() => undefined);
+      if (probed?.hasWslData) {
+        wslHasData = true;
+        hasExistingData = true;
+      }
+    }
+    let decision = resolveDefaultFolder({
+      envDefaultCwd: env.RELAY_DEFAULT_CWD,
+      saved: prefs.defaultFolder,
+      hasExistingData,
+      home,
+    });
+    if (decision.createChatsDir) {
+      const ensured = ensureDefaultChatsDir(home);
+      if (!ensured.ok) {
+        log.write(
+          `[app] could not create default chats folder ${ensured.path} (${ensured.reason ?? 'unknown'}); falling back to ${home}\n`,
+        );
+      }
+      decision = finalizeDefaultFolder(decision, ensured.ok, home);
+    }
+    if (decision.persist && prefs.defaultFolder !== decision.persist) {
+      prefs = { ...prefs, defaultFolder: decision.persist };
+      try {
+        savePrefs(prefsFile, prefs);
+      } catch {
+        /* kept for this run */
+      }
+    }
+    return decision.cwd;
+  }
+
   /** Starts the server (once at a time), then opens the chat's window if asked; explains a failure. */
   async function startServer(o: { openWindow: boolean; freshEnv?: boolean }): Promise<void> {
     if (starting) return starting;
@@ -779,16 +835,18 @@ function run(): void {
       const net = await tailnet();
       rememberTailnet(net.dnsName);
       const name = tailnetName(net.dnsName, prefs.tailnetName);
+      openLog();
+      const defaultCwd = await resolveDesktopDefaultCwd();
       const childEnv = serverEnv({
         base: env,
         dataDir: join(userData, 'data'),
         webDir: join(serverDir(), 'web'),
         port: prefs.port,
         home: homedir(),
+        defaultCwd,
         allowedHosts: name ? [name] : [],
         browserDir: browser,
       });
-      openLog();
       await useRuntime(childEnv);
       const state = await supervisor.start(childEnv, prefs.port);
       if (state.kind !== 'running') return state;

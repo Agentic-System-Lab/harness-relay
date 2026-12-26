@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { expect, test } from '../fixtures';
@@ -193,6 +194,38 @@ test.describe('several working directories', () => {
     await page.getByRole('button', { name: 'New chat' }).first().click();
     await page.locator('.chat-options > summary').click();
     await expect.poll(() => chipPaths(page.locator('.cwd-chip'))).toEqual([relay.workDir, second]);
+  });
+});
+
+test.describe('desktop default chats folder', () => {
+  test.use({
+    serverEnv: async ({}, use) => {
+      const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'relay-e2e-chats-')));
+      const chats = join(fakeHome, 'Harness Relay', 'chats');
+      mkdirSync(chats, { recursive: true });
+      try {
+        await use({ RELAY_DEFAULT_CWD: chats });
+      } finally {
+        rmSync(fakeHome, { recursive: true, force: true });
+      }
+    },
+  });
+
+  test('starts in ~/Harness Relay/chats with Approve for me allowed out of the box', async ({ page, serverEnv }) => {
+    const expected = serverEnv.RELAY_DEFAULT_CWD!;
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await openSettingsCategory(page, 'Advanced');
+    const card = page.locator('#settings-cwd');
+    const settingsChips = card.locator('.cwd-chip');
+    await expect.poll(() => chipPaths(settingsChips)).toEqual([expected]);
+    await expect(settingsChips.first().locator('.cwd-chip-path')).toHaveText('chats');
+
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    await page.locator('.chat-options > summary').click();
+    const chatChips = page.locator('.cwd-chip');
+    await expect.poll(() => chipPaths(chatChips)).toEqual([expected]);
+    await expect(chatChips.first().locator('.cwd-chip-path')).toHaveText('chats');
+    await expect(page.getByRole('button', { name: 'Approve for me', exact: true })).toHaveAttribute('aria-pressed', 'true');
   });
 });
 

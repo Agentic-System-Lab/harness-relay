@@ -378,7 +378,8 @@
             <code>gh attestation verify Harness-Relay-… --repo Agentic-System-Lab/harness-relay</code>。
           </p>
           <p>
-            接著 Harness Relay 會在它自己的視窗打開對話，已經登入，不用輸入代碼。在 Mac 上，之後成員第一次在「文件」或「桌面」等資料夾工作，或你第一次使用語音輸入時，macOS
+            接著 Harness Relay 會在它自己的視窗打開對話，已經登入，不用輸入代碼。全新安裝時，它也會自動建立
+            <code>~/Harness Relay/chats</code>（Windows 上為 <code>C:\Users\你\Harness Relay\chats</code>）作為預設資料夾，讓你不必先挑選專案資料夾就能直接用<b>替我核准</b>開始對話。在 Mac 上，之後成員第一次在「文件」或「桌面」等資料夾工作，或你第一次使用語音輸入時，macOS
             會詢問 Harness Relay 能否這樣做。詢問裡寫的是這個 app 的名稱，因為成員在它裡面執行：請選<b>允許</b>。
           </p>
           <h3 id="language-and-appearance">介面語言、外觀與使用導覽</h3>
@@ -512,7 +513,7 @@
               要連對話與設定一起移除，刪除 app 的資料夾：macOS 的 <code>~/Library/Application Support/Harness Relay</code>（還有 <code>~/Library/Logs/Harness Relay</code>）、Windows 的
               <code>%APPDATA%\Harness Relay</code>（WSL2 的部分，請在終端機執行 <code>wsl --unregister HarnessRelay</code>，<code>%LOCALAPPDATA%\Harness Relay\wsl</code> 還在的話也一併刪除）、Linux 的 <code>~/.config/Harness Relay</code>。你的 API key 在系統金鑰儲存區的 <code>harness-relay-desktop</code>
               名下（macOS 的「鑰匙圈存取」、Windows 的認證管理員，或 Linux 的 keyring）：刪除這些項目。在 WSL2 中執行的伺服器存的 API key
-              在它的資料裡，<code>wsl --unregister HarnessRelay</code> 會連同其他資料一起刪除。
+              在它的資料裡，<code>wsl --unregister HarnessRelay</code> 會連同其他資料一起刪除。你工作檔案所在的 <code>~/Harness Relay/chats</code> 資料夾不會被刪除。
             </li>
           </ol>
         </section>

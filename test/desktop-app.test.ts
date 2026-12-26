@@ -140,6 +140,15 @@ describe("the desktop app's settings", () => {
     for (const bad of ['0', '-1', '1.5', '"2"', '1000']) expect('wslFailed' in parsePrefs(`{"wslFailed": ${bad}}`), bad).toBe(false);
   });
 
+  it('keeps the fallback defaultFolder choice (chats or home), and ignores invalid values', () => {
+    expect(parsePrefs('{"defaultFolder": "chats"}').defaultFolder).toBe('chats');
+    expect(parsePrefs('{"defaultFolder": "home"}').defaultFolder).toBe('home');
+    expect('defaultFolder' in parsePrefs('{}')).toBe(false);
+    for (const bad of ['"CHATS"', '"desktop"', 'true', '1', 'null']) {
+      expect('defaultFolder' in parsePrefs(`{"defaultFolder": ${bad}}`), bad).toBe(false);
+    }
+  });
+
   it("keeps this computer's tailnet name, when it is a host name", () => {
     expect(parsePrefs('{"tailnetName": "My-Mac.tail1234.ts.net"}').tailnetName).toBe('my-mac.tail1234.ts.net');
     for (const bad of ['"evil.example/path"', '"localhost"', '"a b.ts.net"', '42', '""']) {

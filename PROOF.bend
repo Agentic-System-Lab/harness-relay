@@ -9999,3 +9999,37 @@ def Laws.wsl_install_never_retries_not_installed(below, trans):
 
 def Laws.wsl_install_retries_transient_failed_within_budget():
   {==}
+
+# --- Desktop default working directory (`desktop/src/env.ts`) ---------------
+
+def Laws.default_folder_env_override_always_wins(saved, existing):
+  {==}
+
+def Laws.default_folder_fresh_install_uses_and_creates_chats():
+  {==}
+
+def Laws.default_folder_existing_install_never_switches_to_chats():
+  {==}
+
+def Laws.default_folder_saved_chats_persists_across_restarts(existing):
+  {==}
+
+def Laws.default_folder_saved_home_stays_home(existing):
+  {==}
+
+def Laws.default_folder_existing_data_never_creates_chats(has_env, saved):
+  match has_env saved:
+    case True{} _:
+      {==}
+    case False{} Inst.SavedNone{}:
+      {==}
+    case False{} Inst.SavedChats{}:
+      {==}
+    case False{} Inst.SavedHome{}:
+      {==}
+
+def Laws.default_folder_create_failure_falls_back_to_home():
+  {==}
+
+def Laws.default_folder_create_success_keeps_chats():
+  {==}
