@@ -46,14 +46,21 @@ import {
   displayMediaDecision,
   guardContents,
   HIDDEN_ARG,
+  ie4uinitExe,
+  isHarnessRelayShortcut,
   launchCommand,
   linkAction,
   needsRestartFor,
   permissionAllowed,
   permissionChecked,
+  planWindowsShortcutRepair,
   reopenAction,
+  resolveWindowsShortcutIcon,
+  shortcutIconSource,
+  shortcutRepairAction,
   startedAtLogin,
   tailnetName,
+  windowsShortcutCandidates,
 } from '../desktop/src/lifecycle';
 import { packagedApps } from '../desktop/scripts/packaged';
 import { appManifest } from '../desktop/src/manifest';
@@ -583,9 +590,19 @@ describe("the desktop app's icons", () => {
     expect(builderCfg).toContain('syncDesktopName: true');
     const nsh = readFileSync(join(process.cwd(), 'desktop', 'nsis', 'installer.nsh'), 'utf8');
     expect(nsh).toContain('!macro customInstall');
-    expect(nsh).toContain('CreateShortCut "$newStartMenuLink" "$appExe"');
-    expect(nsh).toContain('CreateShortCut "$newDesktopLink" "$appExe"');
-    expect(nsh).toContain('SHChangeNotify(i 0x8000000, i 0, i 0, i 0)');
+    expect(nsh).toContain('GetTickCount');
+    expect(nsh).toContain('CopyFileW');
+    expect(nsh).toContain('icon-${VERSION}-$R9.ico');
+    expect(nsh).toContain('!insertmacro _relayWriteShortcut "$newStartMenuLink" "$R8" "true"');
+    expect(nsh).toContain('!insertmacro _relayWriteShortcut "$newDesktopLink" "$R8" "true"');
+    expect(nsh).toContain('$PROFILE\\Desktop\\${SHORTCUT_NAME}.lnk');
+    expect(nsh).toContain('User Pinned\\TaskBar\\${SHORTCUT_NAME}.lnk');
+    expect(nsh).toContain('WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayIcon" "$R8"');
+    expect(nsh).toContain('SHChangeNotify(i 0x00002000, i 0x1005');
+    expect(nsh).toContain('SHChangeNotify(i 0x08000000, i 0x1000, p 0, p 0)');
+    expect(nsh).toContain('ie4uinit.exe" -show');
+    // Must refresh existing shortcuts on both fresh installs and updates (not gated on $keepShortcuts == "true").
+    expect(nsh).not.toContain('$keepShortcuts == "true"');
     const releaseYml = readFileSync(join(process.cwd(), '.github', 'workflows', 'release.yml'), 'utf8');
     expect(releaseYml).toContain('cp desktop/build/resources/icon.png desktop/build/resources/icon.ico "$stage/meta/resources/"');
     expect(releaseYml).toContain('cp signed-x64/meta/resources/icon.png signed-x64/meta/resources/icon.ico desktop/build/resources/');
@@ -594,6 +611,192 @@ describe("the desktop app's icons", () => {
     expect(packagedIconsValid({ platform: 'win32', hasRuntimePngs: true, hasPlatformIcon: true, hasDesktopName: false })).toBe(true);
     expect(packagedIconsValid({ platform: 'linux', hasRuntimePngs: true, hasPlatformIcon: true, hasDesktopName: false })).toBe(false);
     expect(packagedIconsValid({ platform: 'linux', hasRuntimePngs: true, hasPlatformIcon: true, hasDesktopName: true })).toBe(true);
+  });
+
+  it('cache-busts and self-heals Windows shortcut icons without touching deleted or unrelated shortcuts', () => {
+    const resDir = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\resources';
+    const exe = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\Harness Relay.exe';
+    const appId = 'io.github.agentic-system-lab.harness-relay';
+
+    // Pure source selection.
+    expect(shortcutIconSource({ hasResourcesIco: true, versionedCopyOk: true })).toBe('versioned-ico');
+    expect(shortcutIconSource({ hasResourcesIco: true, versionedCopyOk: false })).toBe('static-ico');
+    expect(shortcutIconSource({ hasResourcesIco: false, versionedCopyOk: true })).toBe('app-exe');
+    expect(shortcutIconSource({ hasResourcesIco: false, versionedCopyOk: false })).toBe('app-exe');
+
+    // Prefers an existing per-install versioned icon written by NSIS customInstall.
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026-12-26.3',
+        readdir: () => ['app.asar', 'icon.ico', 'icon-2026.1226.3-98765.ico'],
+        exists: () => true,
+        copyFile: () => {
+          throw new Error('should not copy when NSIS versioned icon already exists');
+        },
+      }),
+    ).toBe(`${resDir}\\icon-2026.1226.3-98765.ico`);
+
+    // Creates a versioned icon from icon.ico when none exists yet; falls back to static icon.ico on EACCES.
+    const copied: string[] = [];
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026-12-26.3',
+        readdir: () => ['icon.ico'],
+        exists: (p) => p === `${resDir}\\icon.ico` || copied.includes(p),
+        copyFile: (_src, dst) => copied.push(dst),
+      }),
+    ).toBe(`${resDir}\\icon-2026-12-26.3.ico`);
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026-12-26.3',
+        readdir: () => ['icon.ico'],
+        exists: (p) => p === `${resDir}\\icon.ico`,
+        copyFile: () => {
+          throw new Error('EACCES');
+        },
+      }),
+    ).toBe(`${resDir}\\icon.ico`);
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026-12-26.3',
+        readdir: () => [],
+        exists: () => false,
+      }),
+    ).toBeUndefined();
+
+    // Ownership checks: matches expected exe, matching AUMI, or NSIS old-install retargeted exe, never unrelated apps.
+    expect(isHarnessRelayShortcut({ target: exe }, exe, appId)).toBe(true);
+    expect(isHarnessRelayShortcut({ target: 'C:\\Some\\Other.exe', appUserModelId: appId }, exe, appId)).toBe(true);
+    expect(
+      isHarnessRelayShortcut({ target: 'C:\\Users\\Alice\\AppData\\Local\\Temp\\ns42.tmp\\old-install\\Harness Relay.exe' }, exe, appId),
+    ).toBe(true);
+    expect(isHarnessRelayShortcut({ target: 'C:\\Program Files\\Other\\Harness Relay.exe' }, exe, appId)).toBe(false);
+    expect(isHarnessRelayShortcut({ target: 'C:\\Windows\\notepad.exe', appUserModelId: 'com.other.app' }, exe, appId)).toBe(false);
+
+    const freshIcon = `${resDir}\\icon-2026.1226.3-98765.ico`;
+    // Repairs shortcut still pointing at Harness Relay.exe,0 (poisoned Explorer icon cache key).
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: exe, iconIndex: 0, appUserModelId: appId },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }),
+    ).toEqual({
+      action: 'repair',
+      update: {
+        target: exe,
+        cwd: 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay',
+        icon: freshIcon,
+        iconIndex: 0,
+        appUserModelId: appId,
+      },
+    });
+    // Repairs shortcut pointing at a missing/old versioned .ico, non-zero iconIndex, retargeted exe, or missing AUMI.
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: freshIcon, iconIndex: 0, appUserModelId: appId },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => false,
+      }).action,
+    ).toBe('repair');
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: freshIcon, iconIndex: 1, appUserModelId: appId },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }).action,
+    ).toBe('repair');
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: {
+          target: 'C:\\Users\\Alice\\AppData\\Local\\Temp\\ns99.tmp\\old-install\\Harness Relay.exe',
+          icon: '',
+          appUserModelId: appId,
+        },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }).action,
+    ).toBe('repair');
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: freshIcon, iconIndex: 0, appUserModelId: '' },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }).action,
+    ).toBe('repair');
+
+    // Healthy shortcut is a no-op (idempotent).
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: freshIcon, iconIndex: 0, appUserModelId: appId },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }),
+    ).toEqual({ action: 'ok' });
+
+    // Missing shortcut (user deleted it) or unrelated shortcut is always skipped.
+    expect(
+      planWindowsShortcutRepair({
+        exists: false,
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+      }),
+    ).toEqual({ action: 'skip' });
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: 'C:\\Tools\\Custom.exe', icon: 'C:\\Tools\\Custom.exe', iconIndex: 0 },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+      }),
+    ).toEqual({ action: 'skip' });
+    expect(shortcutRepairAction({ exists: true, owned: true, targetMatches: true, iconIsFreshIco: true, aumiMatches: true })).toBe('ok');
+
+    // Candidate deduplication: local desktop matches profile desktop (3 paths), OneDrive desktop differs (4 paths).
+    expect(
+      windowsShortcutCandidates({
+        desktopDir: 'C:\\Users\\Alice\\Desktop',
+        profileDir: 'C:\\Users\\Alice',
+        appDataDir: 'C:\\Users\\Alice\\AppData\\Roaming',
+      }),
+    ).toEqual([
+      'C:\\Users\\Alice\\Desktop\\Harness Relay.lnk',
+      'C:\\Users\\Alice\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Harness Relay.lnk',
+      'C:\\Users\\Alice\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\Harness Relay.lnk',
+    ]);
+    expect(
+      windowsShortcutCandidates({
+        desktopDir: 'C:\\Users\\Alice\\OneDrive\\Desktop',
+        profileDir: 'C:\\Users\\Alice',
+        appDataDir: 'C:\\Users\\Alice\\AppData\\Roaming',
+      }),
+    ).toHaveLength(4);
+    expect(ie4uinitExe({ SystemRoot: 'D:\\Win' })).toBe('D:\\Win\\System32\\ie4uinit.exe');
+    expect(ie4uinitExe({})).toBe('C:\\Windows\\System32\\ie4uinit.exe');
   });
 });
 

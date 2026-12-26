@@ -9952,6 +9952,65 @@ def Laws.desktop_linux_packaged_icons_require_desktop_name(has_rt, has_plat):
     case True{} True{}:
       {==}
 
+def Laws.desktop_win_shortcut_prefers_versioned_ico():
+  {==}
+
+def Laws.desktop_win_shortcut_falls_back_to_static_ico_on_copy_error():
+  {==}
+
+def Laws.desktop_win_shortcut_uses_exe_only_without_ico(copy_ok):
+  match copy_ok:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_win_shortcut_never_creates_missing(owned, tm, fresh, aumi):
+  match owned tm fresh aumi:
+    case _ _ _ _:
+      {==}
+
+def Laws.desktop_win_shortcut_never_modifies_unowned(tm, fresh, aumi):
+  match tm fresh aumi:
+    case _ _ _:
+      {==}
+
+def Laws.desktop_win_shortcut_idempotent_when_healthy():
+  {==}
+
+def Laws.desktop_win_shortcut_repairs_stale_icon(tm, aumi):
+  match tm aumi:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.desktop_win_shortcut_repairs_retargeted_exe(fresh, aumi):
+  match fresh aumi:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.desktop_win_shortcut_repairs_mismatched_aumi(tm, fresh):
+  match tm fresh:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
 def Laws.wsl_install_never_exceeds_max_attempts(prob, trans):
   match prob trans:
     case _ _:

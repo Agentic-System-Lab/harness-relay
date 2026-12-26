@@ -165,6 +165,7 @@ import {
   WSL_TRIES,
 } from '../desktop/src/wsl';
 import { icoEncodingForSize, packagedIconsValid, trayIconPath, windowIconPath } from '../desktop/src/icons';
+import { planWindowsShortcutRepair, resolveWindowsShortcutIcon, shortcutIconSource, shortcutRepairAction } from '../desktop/src/lifecycle';
 import {
   canAdmitCustomAcp,
   customAcpClientRequestAllowed,
@@ -10077,6 +10078,89 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             const bendOk = Boolean(deskIcons.packaged_icons_valid!(plat.bend, hasRuntimePngs, hasPlatformIcon, hasDesktopName));
             const tsOk = packagedIconsValid({ platform: plat.ts, hasRuntimePngs, hasPlatformIcon, hasDesktopName });
             expect(tsOk, `${plat.ts} rt=${hasRuntimePngs} plat=${hasPlatformIcon} dn=${hasDesktopName}`).toBe(bendOk);
+          }
+        }
+      }
+    }
+
+    // 4b. Windows shortcut icon cache-busting source selection across all inputs, cross-checked against
+    // both `shortcutIconSource` and real `resolveWindowsShortcutIcon`.
+    const iconSrcMap = {
+      IconVersionedIco: 'versioned-ico',
+      IconStaticIco: 'static-ico',
+      IconAppExe: 'app-exe',
+    } as const;
+    for (const hasResourcesIco of bools) {
+      for (const versionedCopyOk of bools) {
+        const bendSrc = (deskIcons.shortcut_icon_source!(hasResourcesIco, versionedCopyOk) as { $: keyof typeof iconSrcMap }).$;
+        expect(shortcutIconSource({ hasResourcesIco, versionedCopyOk }), `ico=${hasResourcesIco} copy=${versionedCopyOk}`).toBe(
+          iconSrcMap[bendSrc],
+        );
+        const copied = new Set<string>();
+        const resolved = resolveWindowsShortcutIcon({
+          resourcesPath: 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\resources',
+          version: '2026-12-26.3',
+          readdir: () => (hasResourcesIco ? ['icon.ico'] : []),
+          exists: (p) => (p.toLowerCase().endsWith('\\icon.ico') ? hasResourcesIco : copied.has(p)),
+          copyFile: (_src, dst) => {
+            if (!versionedCopyOk) throw new Error('EACCES');
+            copied.add(dst);
+          },
+        });
+        const actualKind =
+          resolved === undefined ? 'app-exe' : resolved.toLowerCase().endsWith('\\icon.ico') ? 'static-ico' : 'versioned-ico';
+        expect(actualKind, `resolveWindowsShortcutIcon ico=${hasResourcesIco} copy=${versionedCopyOk}`).toBe(iconSrcMap[bendSrc]);
+      }
+    }
+
+    // 4c. Runtime Windows shortcut self-heal gate across all 2^5 = 32 combinations, cross-checked
+    // against both `shortcutRepairAction` and real `planWindowsShortcutRepair`.
+    const repairMap = {
+      ShortcutSkip: 'skip',
+      ShortcutOk: 'ok',
+      ShortcutRepair: 'repair',
+    } as const;
+    const expectedExe = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\Harness Relay.exe';
+    const expectedIcon = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\resources\\icon-2026.1226.3-42.ico';
+    const expectedAppId = 'io.github.agentic-system-lab.harness-relay';
+    for (const exists of bools) {
+      for (const owned of bools) {
+        for (const targetMatches of bools) {
+          for (const iconIsFreshIco of bools) {
+            for (const aumiMatches of bools) {
+              const bendAct = (
+                deskIcons.shortcut_repair_action!(exists, owned, targetMatches, iconIsFreshIco, aumiMatches) as {
+                  $: keyof typeof repairMap;
+                }
+              ).$;
+              expect(
+                shortcutRepairAction({ exists, owned, targetMatches, iconIsFreshIco, aumiMatches }),
+                `e=${exists} o=${owned} t=${targetMatches} i=${iconIsFreshIco} a=${aumiMatches}`,
+              ).toBe(repairMap[bendAct]);
+
+              // Drive the real `planWindowsShortcutRepair` over feasible combinations:
+              // (an unowned shortcut cannot simultaneously match expectedExe or expectedAppId).
+              if (!owned && (targetMatches || aumiMatches)) continue;
+              const target = !owned
+                ? 'C:\\Other\\OtherApp.exe'
+                : targetMatches
+                  ? expectedExe
+                  : 'C:\\Users\\Alice\\AppData\\Local\\Temp\\ns1234.tmp\\old-install\\Harness Relay.exe';
+              const icon = iconIsFreshIco ? expectedIcon : expectedExe;
+              const appUserModelId = !owned ? 'com.other.app' : aumiMatches ? expectedAppId : '';
+              const plan = planWindowsShortcutRepair({
+                exists,
+                details: exists ? { target, icon, iconIndex: 0, appUserModelId } : undefined,
+                expectedExe,
+                expectedIcon,
+                expectedAppId,
+                iconExists: () => true,
+              });
+              expect(
+                plan.action,
+                `planWindowsShortcutRepair e=${exists} o=${owned} t=${targetMatches} i=${iconIsFreshIco} a=${aumiMatches}`,
+              ).toBe(repairMap[bendAct]);
+            }
           }
         }
       }

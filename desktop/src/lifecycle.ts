@@ -3,8 +3,8 @@
  * tested: what opening the app again does, when a stopped server is worth a notification, which
  * address the browser opens, and how the app is started at login.
  */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, readdirSync } from 'node:fs';
+import { join, win32 as winPath } from 'node:path';
 import type { ServerState } from './supervisor';
 
 /** Passed when the app is started at login (Windows, Linux): it then does not open the browser. */
@@ -218,4 +218,210 @@ export function windowIconPath(o: {
 export function trayIconPath(o: { platform: NodeJS.Platform; appPath: string }): { path: string; template: boolean } {
   const mac = o.platform === 'darwin';
   return { path: join(o.appPath, 'icons', mac ? 'trayTemplate.png' : 'tray.png'), template: mac };
+}
+
+export type ShortcutIconSource = 'versioned-ico' | 'static-ico' | 'app-exe';
+
+/**
+ * Selects which icon file a Windows shortcut should reference (mirrored by `bend/desktop_icons.bend`):
+ * - `'versioned-ico'`: a fresh per-install `resources/icon-<version>-<token>.ico` copy so Windows
+ *   Explorer's `(IconLocationPath, IconIndex)` icon cache cannot serve a stale/blank cached entry;
+ * - `'static-ico'`: `resources/icon.ico` if creating the versioned copy failed;
+ * - `'app-exe'`: `Harness Relay.exe` only when `resources/icon.ico` is unavailable.
+ */
+export function shortcutIconSource(o: { hasResourcesIco: boolean; versionedCopyOk: boolean }): ShortcutIconSource {
+  if (!o.hasResourcesIco) return 'app-exe';
+  return o.versionedCopyOk ? 'versioned-ico' : 'static-ico';
+}
+
+export type ShortcutRepairAction = 'skip' | 'ok' | 'repair';
+
+/**
+ * Pure decision gate for runtime Windows shortcut self-healing (mirrored by `bend/desktop_icons.bend`):
+ * - `'skip'` when the shortcut does not exist (never recreates a deleted shortcut) or does not
+ *   belong to Harness Relay (never hijacks an unrelated shortcut);
+ * - `'ok'` when target, icon (an existing `.ico` matching the fresh icon at index 0), and AUMI match;
+ * - `'repair'` when an existing Harness Relay shortcut has a stale/retargeted exe path, points at an
+ *   `.exe` or missing/outdated icon, or has a mismatched AppUserModelID.
+ */
+export function shortcutRepairAction(o: {
+  exists: boolean;
+  owned: boolean;
+  targetMatches: boolean;
+  iconIsFreshIco: boolean;
+  aumiMatches: boolean;
+}): ShortcutRepairAction {
+  if (!o.exists || !o.owned) return 'skip';
+  if (o.targetMatches && o.iconIsFreshIco && o.aumiMatches) return 'ok';
+  return 'repair';
+}
+
+export interface WindowsShortcutDetails {
+  target?: string;
+  icon?: string;
+  iconIndex?: number;
+  appUserModelId?: string;
+}
+
+export interface WindowsShortcutUpdate {
+  target: string;
+  cwd: string;
+  icon: string;
+  iconIndex: number;
+  appUserModelId: string;
+}
+
+function normalizeWinPath(p: string): string {
+  return p.trim().replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
+}
+
+const VERSIONED_ICO_RE = /^icon-[A-Za-z0-9._-]+\.ico$/i;
+
+/**
+ * Resolves the cache-busted `.ico` inside `resourcesPath` for Windows shortcuts: prefers an existing
+ * per-install `icon-*.ico` written by NSIS `customInstall`, otherwise creates `icon-<version>.ico`
+ * from `resources/icon.ico` (falling back to `resources/icon.ico` if the directory is read-only).
+ */
+export function resolveWindowsShortcutIcon(o: {
+  resourcesPath: string;
+  version: string;
+  readdir?: (dir: string) => string[];
+  exists?: (path: string) => boolean;
+  copyFile?: (src: string, dst: string) => void;
+}): string | undefined {
+  const exists = o.exists ?? existsSync;
+  const listDir = o.readdir ?? readdirSync;
+  const copyFile = o.copyFile ?? copyFileSync;
+  const safeVersion = o.version.trim().replace(/[^A-Za-z0-9._-]+/g, '-') || 'current';
+  const versionPrefix = `icon-${safeVersion}`.toLowerCase();
+
+  let entries: string[] = [];
+  try {
+    entries = listDir(o.resourcesPath);
+  } catch {
+    entries = [];
+  }
+  const versioned = entries.filter((name) => VERSIONED_ICO_RE.test(name)).sort();
+  const preferred = versioned.filter((name) => name.toLowerCase().startsWith(versionPrefix));
+  const picked = preferred.at(-1) ?? versioned.at(-1);
+  if (picked) {
+    const full = winPath.join(o.resourcesPath, picked);
+    if (exists(full)) return full;
+  }
+
+  const staticIco = winPath.join(o.resourcesPath, 'icon.ico');
+  const hasResourcesIco = exists(staticIco);
+  if (!hasResourcesIco) return undefined;
+
+  const versionedIco = winPath.join(o.resourcesPath, `icon-${safeVersion}.ico`);
+  let versionedCopyOk = exists(versionedIco);
+  if (!versionedCopyOk) {
+    try {
+      copyFile(staticIco, versionedIco);
+      versionedCopyOk = exists(versionedIco);
+    } catch {
+      versionedCopyOk = false;
+    }
+  }
+  const source = shortcutIconSource({ hasResourcesIco, versionedCopyOk });
+  return source === 'versioned-ico' ? versionedIco : staticIco;
+}
+
+/**
+ * Returns whether an existing Windows `.lnk` belongs to Harness Relay: either its AppUserModelID
+ * matches, its target matches `expectedExe`, or Windows retargeted it into an NSIS `old-install`
+ * temp directory during an upgrade (`electron-builder#10837`).
+ */
+export function isHarnessRelayShortcut(details: WindowsShortcutDetails, expectedExe: string, expectedAppId: string): boolean {
+  const normExe = normalizeWinPath(expectedExe);
+  const normTarget = normalizeWinPath(details.target ?? '');
+  const normAppId = expectedAppId.trim().toLowerCase();
+  const normAumi = details.appUserModelId?.trim().toLowerCase() ?? '';
+  if (normAppId && normAumi === normAppId) return true;
+  if (normExe && normTarget === normExe) return true;
+  const exeBase = winPath.basename(normExe);
+  if (exeBase && normTarget.endsWith(`\\old-install\\${exeBase}`)) return true;
+  return false;
+}
+
+/**
+ * Decides whether a candidate Windows shortcut should be skipped, left untouched, or updated so its
+ * target, fresh `.ico` icon location (index 0), and AppUserModelID are healthy.
+ */
+export function planWindowsShortcutRepair(o: {
+  exists: boolean;
+  details?: WindowsShortcutDetails;
+  expectedExe: string;
+  expectedIcon: string;
+  expectedAppId: string;
+  iconExists?: (path: string) => boolean;
+}): { action: ShortcutRepairAction; update?: WindowsShortcutUpdate } {
+  const details = o.details;
+  const owned = o.exists && !!details && isHarnessRelayShortcut(details, o.expectedExe, o.expectedAppId);
+  const normExpectedExe = normalizeWinPath(o.expectedExe);
+  const normExpectedIcon = normalizeWinPath(o.expectedIcon);
+  const targetMatches = owned && normalizeWinPath(details.target ?? '') === normExpectedExe;
+  const iconPath = details?.icon?.trim() ?? '';
+  const iconCheck = o.iconExists ?? existsSync;
+  const iconIsFreshIco =
+    owned &&
+    !!iconPath &&
+    iconPath.toLowerCase().endsWith('.ico') &&
+    normalizeWinPath(iconPath) === normExpectedIcon &&
+    (details.iconIndex ?? 0) === 0 &&
+    iconCheck(iconPath);
+  const aumiMatches = owned && (details.appUserModelId?.trim().toLowerCase() ?? '') === o.expectedAppId.trim().toLowerCase();
+  const action = shortcutRepairAction({
+    exists: o.exists,
+    owned,
+    targetMatches,
+    iconIsFreshIco,
+    aumiMatches,
+  });
+  if (action !== 'repair') return { action };
+  return {
+    action,
+    update: {
+      target: o.expectedExe,
+      cwd: winPath.dirname(o.expectedExe),
+      icon: o.expectedIcon,
+      iconIndex: 0,
+      appUserModelId: o.expectedAppId,
+    },
+  };
+}
+
+/**
+ * Deduplicated Windows shortcut paths managed for Harness Relay (Desktop, local-profile Desktop when
+ * OneDrive redirects Desktop, Start Menu, and Taskbar pinned shortcut).
+ */
+export function windowsShortcutCandidates(o: {
+  desktopDir?: string;
+  profileDir?: string;
+  appDataDir?: string;
+  shortcutName?: string;
+}): string[] {
+  const name = `${o.shortcutName?.trim() || 'Harness Relay'}.lnk`;
+  const raw: string[] = [];
+  if (o.desktopDir?.trim()) raw.push(winPath.join(o.desktopDir.trim(), name));
+  if (o.profileDir?.trim()) raw.push(winPath.join(o.profileDir.trim(), 'Desktop', name));
+  if (o.appDataDir?.trim()) {
+    raw.push(winPath.join(o.appDataDir.trim(), 'Microsoft', 'Windows', 'Start Menu', 'Programs', name));
+    raw.push(winPath.join(o.appDataDir.trim(), 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', name));
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of raw) {
+    const key = normalizeWinPath(p);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
+/** Resolves Windows' built-in `ie4uinit.exe` under SystemRoot so PATH lookup cannot hijack it. */
+export function ie4uinitExe(env: NodeJS.ProcessEnv = process.env): string {
+  const root = env.SystemRoot?.trim() || env.SYSTEMROOT?.trim() || 'C:\\Windows';
+  return winPath.join(root, 'System32', 'ie4uinit.exe');
 }
