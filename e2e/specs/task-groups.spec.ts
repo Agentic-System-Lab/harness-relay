@@ -410,6 +410,11 @@ test.describe('projects', () => {
     relay,
   }) => {
     test.setTimeout(TURN_MS * 3);
+    // Relax rolling wake window & batch delay so both back-to-back consecutive wake-cap cycles run immediately.
+    await relay.api('/api/settings/limits', {
+      method: 'PUT',
+      body: { taskWakeBatchSeconds: 0, taskWakesPerWindow: 20 },
+    });
     const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Loop guard' } });
     await relay.api(`/api/groups/${project.id}/task`, { method: 'PUT', body: { task: true, goal: 'Coordinate schema and API' } });
     const schemaId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'roundtable', rounds: 1 }, 'Schema');
@@ -927,7 +932,14 @@ test.describe('projects', () => {
     await page.goto(`${relay.base}/#/task/${id}`);
     // Its sections in the page's order: its progress, what waits for the user, the tasks, then the board they share and
     // the messages.
-    await expect(page.locator('.task-board h2')).toHaveText(['Project progress', 'For me to handle', 'Tasks', 'Board', 'Project messages']);
+    await expect(page.locator('.task-board h2')).toHaveText([
+      'Project progress',
+      'For me to handle',
+      'Tasks',
+      'Project working state ledger',
+      'Board',
+      'Project messages',
+    ]);
     await expect(page.getByRole('region', { name: 'Tasks', exact: true })).toContainText('No tasks yet. Choose New task');
     await expect(page.locator('.task-composer')).toHaveCount(1);
     await expect(page.locator('.task-composer').getByRole('combobox').locator('option')).toHaveText(['Ask the project (Lead member)']);
@@ -974,6 +986,7 @@ test.describe('projects', () => {
       'For me to handle',
       'The lead member’s plan',
       'Tasks',
+      'Project working state ledger',
       'Board',
       'Project messages',
     ]);
@@ -2140,7 +2153,7 @@ test.describe('projects', () => {
       const nav = page.getByRole('navigation', { name: '專案頁區段' });
       // The shortcuts in the order of the page's sections: the tasks before the board.
       await expect(nav.getByRole('button')).toHaveText(['總覽', '待處理', '任務', '看板', '訊息']);
-      await expect(page.locator('.task-board h2')).toHaveText(['專案進度', '待我處理', '任務', '看板', '專案訊息']);
+      await expect(page.locator('.task-board h2')).toHaveText(['專案進度', '待我處理', '任務', '專案工作狀態帳本', '看板', '專案訊息']);
       for (const [label, heading] of [
         ['訊息', '專案訊息'],
         ['任務', '任務'],

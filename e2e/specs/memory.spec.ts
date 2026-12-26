@@ -99,9 +99,11 @@ test.describe('long-term memory', () => {
     await mine.getByRole('button', { name: 'Pin', exact: true }).click();
     await expect(mine.getByRole('button', { name: 'Unpin' })).toBeVisible();
 
-    // The fake lead agent pins the first note an agent wrote that is not pinned yet.
+    // The fake lead agent proposes pinning the global note; RFC-001 M2 routes global non-user changes through
+    // user review (`Accept proposal`) before taking effect.
     await memory.getByRole('button', { name: 'Tidy up now' }).click();
     await expect(memory.getByRole('status')).toContainText('The fake lead agent read 2 notes.');
+    await agents.getByRole('button', { name: 'Accept proposal' }).click();
     await expect(agents.getByLabel('Pinned by the lead member')).toBeVisible();
     const view = await relay.api<MemoryView>('/api/memory');
     expect(view.notes.map((n) => n.pinned).sort()).toEqual(['lead', 'user']);
@@ -181,15 +183,18 @@ test.describe('long-term memory in a new install', () => {
     // In the lead member's card, a folded row each, with a few words, as the tool library's.
     await page.goto(`${relay.base}/#/settings/lead`);
     const rows = page.locator('#settings-lead .library-category');
-    await expect(rows).toHaveCount(5);
-    // The lead member's own agent config first.
+    await expect(rows).toHaveCount(6);
+    // The lead member's own agent config first, followed by per-task lead routing.
     await expect(rows.nth(0).locator(':scope > summary')).toContainText(
       'MCP servers, skills, hooks, tools, instructions and memory for the lead member alone',
     );
-    await expect(rows.nth(1).locator(':scope > summary')).toContainText('Title each new chat from its first message');
-    await expect(rows.nth(2).locator(':scope > summary')).toContainText('Keep what members learn for later chats');
-    await expect(rows.nth(3).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
-    await expect(rows.nth(4).locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
+    await expect(rows.nth(1).locator(':scope > summary')).toContainText(
+      'Override member or model for memory tidy, review, approval checks, and other lead tasks',
+    );
+    await expect(rows.nth(2).locator(':scope > summary')).toContainText('Title each new chat from its first message');
+    await expect(rows.nth(3).locator(':scope > summary')).toContainText('Keep what members learn for later chats');
+    await expect(rows.nth(4).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
+    await expect(rows.nth(5).locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
     for (const row of await rows.all()) expect(await row.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
     await expect(page.locator('#settings-lead').getByRole('checkbox')).toHaveCount(0);
     const memory = await leadMemory(page);
