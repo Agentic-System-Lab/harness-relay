@@ -63,6 +63,8 @@ import {
   BOTTOM_SLACK,
   applyStates as findApplyStates,
   branchSource,
+  canDeleteFromChatMenu,
+  chatDeleteConfirmKind,
   draftStatus,
   followsAfterScroll,
   isTeamResult,
@@ -124,7 +126,7 @@ import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { DiffView } from './ChangesCard';
 import { Composer } from './Composer';
 import { Deferred, lazyPart } from './Deferred';
-import { pinnedAt, type PendingPins } from '../sidebar';
+import { branchCount, pinnedAt, type PendingPins } from '../sidebar';
 import {
   ArrowDownIcon,
   ArrowUpRightIcon,
@@ -141,6 +143,7 @@ import {
   PreviewIcon,
   ShareIcon,
   SpeakerIcon,
+  TrashIcon,
   UsersIcon,
 } from './icons';
 import { parseMeetingTime } from '../../shared/meeting';
@@ -338,6 +341,7 @@ interface Props {
   pins: PendingPins;
   onPin: (id: string, pinned: boolean) => void;
   onChanged: () => void;
+  onDeleted?: (id: string) => void;
 }
 
 /**
@@ -610,11 +614,13 @@ export function ChatView({
   pins,
   onPin,
   onChanged,
+  onDeleted,
 }: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
   const [error, setError] = useState('');
   const [openingBusy, setOpeningBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [connected, setConnected] = useState(false);
   /** The conversation is gone (deleted): stop reconnecting. */
   const [gone, setGone] = useState(false);
@@ -2150,6 +2156,28 @@ export function ChatView({
     if (!title?.trim() || title.trim() === heading) return;
     await api.updateConversation(conv.id, { title }).catch((e: Error) => setError(e.message));
   };
+  const canDelete = canDeleteFromChatMenu({ hasConversation: Boolean(conv), hasHandler: Boolean(onDeleted), deleting });
+  const deleteCurrent = async () => {
+    if (!canDelete || !onDeleted) return;
+    closeMenu(true);
+    const branches = branchCount(conversations ?? [], conv.id);
+    const message =
+      chatDeleteConfirmKind(branches) === 'branched'
+        ? t.sidebar.confirmDeleteBranched(conv.title, branches)
+        : t.sidebar.confirmDelete(conv.title);
+    if (!confirm(message)) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await api.deleteConversation(conv.id);
+    } catch (e) {
+      setDeleting(false);
+      setError(t.sidebar.deleteFailed((e as Error).message));
+      return;
+    }
+    setGone(true);
+    onDeleted(conv.id);
+  };
 
   return (
     <div
@@ -2359,6 +2387,21 @@ export function ChatView({
               <ComputerIcon size={16} />
               <span className="button-label">{t.computer.button}</span>
             </button>
+            {onDeleted && (
+              <>
+                <hr className="chat-head-actions-divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="ghost small-button head-button danger delete-head-button"
+                  disabled={!canDelete}
+                  title={t.sidebar.deleteConversation}
+                  onClick={() => void deleteCurrent()}
+                >
+                  <TrashIcon size={16} />
+                  <span className="button-label">{t.sidebar.deleteConversation}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
         <div className="chat-head-sub">

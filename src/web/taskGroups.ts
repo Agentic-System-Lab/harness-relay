@@ -465,3 +465,41 @@ export function projectGoalFolds(hasGoal: boolean, overflows: boolean, opened: b
 export function projectGoalShowsToggle(hasGoal: boolean, overflows: boolean): boolean {
   return hasGoal && overflows;
 }
+
+/**
+ * Vertical scroll alignment when jumping to the Project adjustments panel (`#<id>-adjustments`):
+ * center the panel in the visible scrollport whenever it fits across phone, tablet, and desktop,
+ * and fall back to `'start'` only when the panel itself is taller than the available scrollport
+ * (or dimensions are non-positive) so its heading and primary controls are never clipped above the top edge.
+ * Mirrors `adjustment_jump_align` in `bend/projects.bend`.
+ */
+export function adjustmentJumpAlign(panelHeight: number, viewHeight: number): 'center' | 'start' {
+  return panelHeight > 0 && viewHeight > 0 && panelHeight <= viewHeight ? 'center' : 'start';
+}
+
+/**
+ * Whether an initial adjustments-route jump should keep re-centering the panel on async layout shifts
+ * (`ResizeObserver`): only while the panel stays visible and the user has not yet scrolled, touched,
+ * clicked, or pressed a key. Mirrors `adjustment_jump_follows_resize` in `bend/projects.bend`.
+ */
+export function adjustmentJumpFollowsResize(panelHidden: boolean, userInteracted: boolean): boolean {
+  return !panelHidden && !userInteracted;
+}
+
+/**
+ * Whether `PendingProjectMessages` shows every pending `to-user` message instead of the first `previewCount`:
+ * true when the user clicked Show more, or when a deep-linked `targetSeq` sits beyond the preview slice so
+ * jumping from the notification inbox always reveals and highlights the targeted item.
+ * Mirrors `pending_messages_expanded` in `bend/projects.bend`.
+ */
+export function pendingMessagesExpanded(
+  messages: readonly { seq: number }[],
+  targetSeq: number | undefined,
+  userExpanded: boolean,
+  previewCount = 3,
+): boolean {
+  if (userExpanded) return true;
+  if (targetSeq === undefined) return false;
+  const idx = messages.findIndex((m) => m.seq === targetSeq);
+  return idx >= previewCount;
+}

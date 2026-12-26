@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import type { InboxItem } from '../../src/shared/types';
+import type { ConversationGroup, InboxItem, TaskBoard } from '../../src/shared/types';
 import {
   acceptNextDialog,
   confirmTeam,
@@ -353,5 +353,121 @@ test.describe('the notification inbox', () => {
     await expect(dialog).toBeHidden();
     await expand.click();
     await expect(bell(page)).toHaveAccessibleName('Notifications');
+  });
+
+  test('inbox categories stay in a single horizontally scrollable tab row and clicking to-user jumps to and highlights the item in project For me to handle', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 4);
+    // Create a project with 4 pending to-user messages so the 4th lies beyond the 3-item preview slice.
+    const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Highlight Project' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Ship pending message highlight' },
+    });
+    const taskConv = await relay.api<{ id: string }>('/api/conversations', {
+      body: {
+        title: 'API design',
+        agents: [{ name: 'Claude', provider: 'claude', role: 'Engineer' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    await relay.api(`/api/conversations/${taskConv.id}/group`, {
+      method: 'PUT',
+      body: { groupId: group.id, confirmTask: true },
+    });
+    await page.goto(`${relay.base}/#/c/${taskConv.id}`);
+    for (let i = 1; i <= 4; i++) {
+      await send(page, `Decision needed #${i} e2e:taskmsg=user`);
+      await finishedReply(page, 'Claude');
+    }
+    const board = await relay.api<TaskBoard>(`/api/groups/${group.id}/task`);
+    expect(board.pendingForUser.length).toBe(4);
+    const fourth = board.pendingForUser[3]!;
+
+    // Navigate Home, open the Notification Inbox, verify single-row scrollable category tabs across viewports.
+    await page.goto(`${relay.base}/#/`);
+    await bell(page).click();
+    const dialog = inbox(page);
+    await expect(dialog).toBeVisible();
+
+    const tablist = dialog.getByRole('tablist');
+    const tabs = tablist.getByRole('tab');
+    await expect(tabs).toHaveCount(3);
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 740 });
+      const check = await tablist.evaluate((el) => {
+        const btns = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
+        const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top));
+        const heights = btns.map((b) => Math.round(b.getBoundingClientRect().height));
+        const minTop = Math.min(...tops);
+        const maxTop = Math.max(...tops);
+        return {
+          singleRow: maxTop - minTop <= 2,
+          overflowX: getComputedStyle(el).overflowX,
+          minHeight: Math.min(...heights),
+          docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+        };
+      });
+      expect(check.singleRow, `single row at ${width}px`).toBe(true);
+      expect(['auto', 'scroll']).toContain(check.overflowX);
+      expect(check.docOverflow, `doc overflow at ${width}px`).toBe(false);
+      if (width <= 600) {
+        expect(check.minHeight, `touch height at ${width}px`).toBeGreaterThanOrEqual(44);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Keyboard ArrowRight / ArrowLeft / End / Home move between category tabs.
+    const notifTab = tablist.getByRole('tab', { name: /Notifications/ });
+    const attnTab = tablist.getByRole('tab', { name: /Needs attention/ });
+    const suggTab = tablist.getByRole('tab', { name: /Suggestions/ });
+    await notifTab.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('End');
+    await expect(suggTab).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Home');
+    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
+
+    // Clearing notifications stays on the Notifications tab instead of teleporting to Needs attention.
+    await expect(dialog.getByRole('button', { name: 'Clear all' })).toBeEnabled();
+    page.once('dialog', (d) => void d.accept());
+    await dialog.getByRole('button', { name: 'Clear all' }).click();
+    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
+
+    // Switch to the Needs attention tab and confirm localized label ("Project message", never raw "to-user").
+    await attnTab.click();
+    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    const targetItem = dialog.locator('.attention-item.attention-to-user').filter({ hasText: 'Decision needed 4' });
+    await expect(targetItem).toBeVisible();
+    await expect(targetItem.locator('.attention-kind-pill')).toHaveText('Project message');
+
+    // Clicking the 4th to-user item navigates to #/task/<id>/pending/<seq>, auto-expands past the 3-item preview, and highlights it!
+    await targetItem.locator('a.attention-title').click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/pending/${fourth.seq}$`));
+    const highlighted = page.locator(`[id="${group.id}-pending-msg-${fourth.seq}"]`);
+    await expect(highlighted).toBeVisible({ timeout: TURN_MS });
+    await expect(highlighted).toHaveClass(/project-pending-highlight/);
+    await expect(highlighted).toContainText('Decision needed #4');
+
+    // "Show fewer" collapses immediately even while the highlight is still active.
+    await page.getByRole('button', { name: 'Show fewer' }).click();
+    await expect(highlighted).toHaveCount(0);
+
+    // Re-opening the same to-user item from the inbox while already on the same URL re-expands and re-highlights it,
+    // and the item remains visible even after the 4s transient highlight fades.
+    await bell(page).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('tab', { name: /Needs attention/ }).click();
+    await dialog.locator('.attention-item.attention-to-user').filter({ hasText: 'Decision needed 4' }).locator('a.attention-title').click();
+    await expect(dialog).toBeHidden();
+    await expect(highlighted).toBeVisible({ timeout: TURN_MS });
+    await expect(highlighted).toHaveClass(/project-pending-highlight/);
+    await expect(highlighted).not.toHaveClass(/project-pending-highlight/, { timeout: 6500 });
+    await expect(highlighted).toBeVisible();
   });
 });

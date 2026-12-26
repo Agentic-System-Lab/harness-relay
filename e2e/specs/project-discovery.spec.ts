@@ -287,12 +287,79 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
   await expect(bar).toContainText(en.taskGroup.discovery.barCompletedHint);
   await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toHaveCount(0);
   await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalizeWithTasks })).toHaveCount(0);
-  await bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments }).click();
 
-  // Navigates straight to #/task/<id>/adjustments and opens Project adjustments (not a fresh PlanCard).
-  await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/adjustments$`), { timeout: TURN_MS });
-  await expect(page.getByRole('heading', { name: en.taskGroup.adjustments.title })).toBeVisible({ timeout: TURN_MS });
-  await expect(page.getByRole('region', { name: en.taskGroup.plan.title })).toHaveCount(0);
+  // Clicking "Go to Project adjustments" centers the Project adjustments panel in the visible screen across all device sizes.
+  const viewports = [
+    { width: 320, height: 740 },
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
+    { width: 1280, height: 800 },
+  ];
+  for (const vp of viewports) {
+    await page.setViewportSize(vp);
+    await page.goto(`${relay.base}/#/c/${conversationId}`);
+    await expect(bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments })).toBeVisible({ timeout: TURN_MS });
+    await bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments }).click();
+
+    // Navigates straight to #/task/<id>/adjustments and opens Project adjustments (not a fresh PlanCard).
+    await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/adjustments$`), { timeout: TURN_MS });
+    const panel = page.locator(`[id="${group.id}-adjustments"]`);
+    await expect(panel).toBeVisible({ timeout: TURN_MS });
+    await expect(page.getByRole('region', { name: en.taskGroup.plan.title })).toHaveCount(0);
+
+    // Wait for centering to settle and assert the panel sits in the vertical middle of the visible scrollport with zero horizontal overflow.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate((panelId) => {
+            const el = document.getElementById(panelId);
+            const scroller = document.querySelector<HTMLElement>('.task-page');
+            if (!el || !scroller) return null;
+            const r = el.getBoundingClientRect();
+            const sr = scroller.getBoundingClientRect();
+            const cs = getComputedStyle(scroller);
+            const padTop = Number.parseFloat(cs.scrollPaddingTop) || 0;
+            const padBot = Number.parseFloat(cs.scrollPaddingBottom) || 0;
+            const viewTop = sr.top + padTop;
+            const viewBottom = sr.top + scroller.clientHeight - padBot;
+            const viewMid = (viewTop + viewBottom) / 2;
+            const panelMid = (r.top + r.bottom) / 2;
+            const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+            const clampedEdge = scroller.scrollTop <= 1 || scroller.scrollTop >= maxScroll - 1;
+            const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+            return {
+              diff: Math.abs(panelMid - viewMid),
+              inView: r.top >= viewTop - 2 && r.bottom <= viewBottom + 2,
+              clampedEdge,
+              overflow,
+            };
+          }, `${group.id}-adjustments`),
+        { timeout: 5000 },
+      )
+      .toEqual(expect.objectContaining({ overflow: false, inView: true }));
+
+    const metrics = await page.evaluate((panelId) => {
+      const el = document.getElementById(panelId)!;
+      const scroller = document.querySelector<HTMLElement>('.task-page')!;
+      const r = el.getBoundingClientRect();
+      const sr = scroller.getBoundingClientRect();
+      const cs = getComputedStyle(scroller);
+      const padTop = Number.parseFloat(cs.scrollPaddingTop) || 0;
+      const padBot = Number.parseFloat(cs.scrollPaddingBottom) || 0;
+      const viewMid = (sr.top + padTop + sr.top + scroller.clientHeight - padBot) / 2;
+      const panelMid = (r.top + r.bottom) / 2;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      return {
+        diff: Math.abs(panelMid - viewMid),
+        clamped: scroller.scrollTop <= 1 || scroller.scrollTop >= maxScroll - 1,
+      };
+    }, `${group.id}-adjustments`);
+    if (!metrics.clamped) {
+      expect(metrics.diff, `centered at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(24);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
 });
 
 test('Background brief synthesis keeps running after leaving the screen, notifies via strip and inbox, and clicking jumps directly back to the brief dialog', async ({

@@ -27,16 +27,18 @@ import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '..
 import { navigate } from '../App';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
-import { OPEN_ADJUSTMENTS } from '../alerts';
+import { OPEN_ADJUSTMENTS, OPEN_PENDING_MESSAGE } from '../alerts';
 import { useI18n, useT } from '../i18n';
 import { hashFor, type ProjectSection } from '../route';
-import { prefersReducedMotion, scrollInContainer } from '../scroll';
+import { parseScrollEdge, prefersReducedMotion, scrollInContainer } from '../scroll';
 import { siteDocUrl } from '../siteDocs';
 import {
   CARD_SORTS,
   COLUMN_CARDS,
   DESKTOP,
   PROJECT_GOAL_FOLD_LINES,
+  adjustmentJumpAlign,
+  adjustmentJumpFollowsResize,
   awaitsReview,
   heldBy,
   boardCardsHeight,
@@ -110,6 +112,8 @@ interface Props {
   section?: ProjectSection;
   /** Opened from a project adjustment notification (#/task/<id>/adjustments): expand and jump to the panel. */
   adjustments?: true;
+  /** Opened from an inbox `to-user` attention item (#/task/<id>/pending/<seq>): scroll to and highlight it. */
+  pendingSeq?: number;
   /** Refresh the sidebar's conversation list after an action that changes a task's status. */
   onChanged?: () => void | Promise<void>;
 }
@@ -337,7 +341,7 @@ function ProjectAutomations({ automations }: { automations: TaskAutomation[] }) 
   );
 }
 
-export function TaskBoard({ id, conversations, seen, section, adjustments, onChanged }: Props) {
+export function TaskBoard({ id, conversations, seen, section, adjustments, pendingSeq, onChanged }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -377,6 +381,17 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setReviewOpen(true);
     setReviewJumpSeq((n) => n + 1);
   }, []);
+  /** Pending `to-user` message jumped to from the notification inbox: expanded, scrolled into view, and highlighted. */
+  const [pendingJump, setPendingJump] = useState<{ seq: number; token: number } | null>(() =>
+    pendingSeq !== undefined ? { seq: pendingSeq, token: 1 } : null,
+  );
+  const [highlightedPendingSeq, setHighlightedPendingSeq] = useState<number | undefined>(pendingSeq);
+  const jumpedPendingToken = useRef(0);
+  const pendingHighlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusPendingMessage = useCallback((seq: number) => {
+    setHighlightedPendingSeq(seq);
+    setPendingJump((prev) => ({ seq, token: (prev?.token ?? 0) + 1 }));
+  }, []);
   /** Project settings' drawer, open (for this project's page only). */
   const [adjustingFor, setAdjustingFor] = useState<string | null>(null);
   /** Card jumped to from a task row (list or map details): briefly highlighted and scrolled into view on the board. */
@@ -385,6 +400,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     clearTimeout(highlightTimer.current);
+    clearTimeout(pendingHighlightTimer.current);
     setHighlightedCardId(null);
     setJumpTarget(null);
     setViewingBriefId(null);
@@ -393,7 +409,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setRoutedAskKeys(new Set());
     setRequestedAdjustmentKeys(new Set());
     setJumpMessage(null);
-    return () => clearTimeout(highlightTimer.current);
+    return () => {
+      clearTimeout(highlightTimer.current);
+      clearTimeout(pendingHighlightTimer.current);
+    };
   }, [id]);
   useEffect(() => {
     if (!board?.root) setAppPreview(null);
@@ -486,11 +505,13 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     return () => clearInterval(timer);
   }, [hasStreamingAsk, load]);
 
-  // Opened from a notification (#/task/<id>/adjustments, or clicking it again while already there): expand and focus.
+  // Opened from a notification or clarification CTA (#/task/<id>/adjustments, or clicking it again while already there): expand and focus.
   const boardLoaded = useRef(false);
   boardLoaded.current = Boolean(board);
+  const openedWithAdjustments = useRef(Boolean(adjustments));
   useEffect(() => {
     if (!adjustments) return;
+    openedWithAdjustments.current = true;
     openAdjustments();
     if (boardLoaded.current) void load();
   }, [adjustments, load, openAdjustments]);
@@ -504,21 +525,125 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     window.addEventListener(OPEN_ADJUSTMENTS, onOpen);
     return () => window.removeEventListener(OPEN_ADJUSTMENTS, onOpen);
   }, [id, load, openAdjustments]);
+  const pageRef = useRef<HTMLDivElement>(null);
   const hasBoard = Boolean(board);
   useEffect(() => {
     if (!hasBoard || !reviewOpen || reviewJumpSeq <= jumpedReviewSeq.current) return;
     const panel = document.getElementById(`${id}-adjustments`);
-    if (!panel || panel.hidden) return;
+    const scroller = pageRef.current;
+    if (!panel || panel.hidden || !scroller) return;
     jumpedReviewSeq.current = reviewJumpSeq;
+    const fromRoute = openedWithAdjustments.current;
+    openedWithAdjustments.current = false;
+    const alignPanel = (behavior: ScrollBehavior) => {
+      const cs = getComputedStyle(scroller);
+      const viewHeight =
+        scroller.clientHeight -
+        parseScrollEdge(cs.scrollPaddingTop, scroller.clientHeight, false) -
+        parseScrollEdge(cs.scrollPaddingBottom, scroller.clientHeight, false);
+      const block = adjustmentJumpAlign(panel.getBoundingClientRect().height, viewHeight);
+      scrollInContainer(panel, { block, behavior, container: scroller });
+    };
     const reduced = prefersReducedMotion();
-    scrollInContainer(panel, { block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+    const immediate = fromRoute || reduced;
+    alignPanel(immediate ? 'instant' : 'smooth');
     panel.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+    if (!immediate) return;
+    // Keep the panel centered while async content above or inside it settles (goal fold, task map, ledger, fonts),
+    // stopping immediately on the first user scroll, touch, click, or key press.
+    let interacted = false;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const frame = requestAnimationFrame(() => {
+      if (adjustmentJumpFollowsResize(Boolean(panel.hidden), interacted)) alignPanel('instant');
+    });
+    const resize = new ResizeObserver(() => {
+      if (adjustmentJumpFollowsResize(Boolean(panel.hidden), interacted)) alignPanel('instant');
+    });
+    for (const child of scroller.children) resize.observe(child);
+    resize.observe(panel);
+    const stop = () => {
+      interacted = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      resize.disconnect();
+      for (const e of events) scroller.removeEventListener(e, stop);
+    };
+    for (const e of events) scroller.addEventListener(e, stop, { passive: true });
+    const timer = setTimeout(stop, 2500);
+    return stop;
   }, [hasBoard, reviewOpen, reviewJumpSeq, id]);
+
+  // Opened from an inbox `to-user` item (#/task/<id>/pending/<seq>, or re-clicked while already there):
+  // reveal it in For me to handle, scroll it into view, and highlight it clearly.
+  const openedWithPendingSeq = useRef(pendingSeq !== undefined);
+  useEffect(() => {
+    if (pendingSeq === undefined) return;
+    openedWithPendingSeq.current = true;
+    focusPendingMessage(pendingSeq);
+    if (boardLoaded.current) void load();
+  }, [pendingSeq, load, focusPendingMessage]);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const detail = (e as CustomEvent<{ groupId?: string; seq?: number }>).detail;
+      if (!detail || (detail.groupId && detail.groupId !== id) || detail.seq === undefined) return;
+      focusPendingMessage(detail.seq);
+      void load();
+    };
+    window.addEventListener(OPEN_PENDING_MESSAGE, onOpen);
+    return () => window.removeEventListener(OPEN_PENDING_MESSAGE, onOpen);
+  }, [id, load, focusPendingMessage]);
+  useEffect(() => {
+    if (!hasBoard || !pendingJump || pendingJump.token <= jumpedPendingToken.current) return;
+    const scroller = pageRef.current;
+    if (!scroller) return;
+    const targetEl = document.getElementById(`${id}-pending-msg-${pendingJump.seq}`) ?? document.getElementById(`${id}-pending`);
+    if (!targetEl) return;
+    jumpedPendingToken.current = pendingJump.token;
+    const fromRoute = openedWithPendingSeq.current;
+    openedWithPendingSeq.current = false;
+    const alignTarget = (behavior: ScrollBehavior) => {
+      const currentEl = document.getElementById(`${id}-pending-msg-${pendingJump.seq}`) ?? document.getElementById(`${id}-pending`);
+      if (!currentEl) return;
+      const cs = getComputedStyle(scroller);
+      const viewHeight =
+        scroller.clientHeight -
+        parseScrollEdge(cs.scrollPaddingTop, scroller.clientHeight, false) -
+        parseScrollEdge(cs.scrollPaddingBottom, scroller.clientHeight, false);
+      const block = adjustmentJumpAlign(currentEl.getBoundingClientRect().height, viewHeight);
+      scrollInContainer(currentEl, { block, behavior, container: scroller });
+    };
+    const reduced = prefersReducedMotion();
+    const immediate = fromRoute || reduced;
+    alignTarget(immediate ? 'instant' : 'smooth');
+    document.getElementById(`${id}-pending`)?.focus({ preventScroll: true });
+    clearTimeout(pendingHighlightTimer.current);
+    pendingHighlightTimer.current = setTimeout(() => setHighlightedPendingSeq(undefined), 4000);
+    if (!immediate) return;
+    let interacted = false;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const frame = requestAnimationFrame(() => {
+      if (adjustmentJumpFollowsResize(false, interacted)) alignTarget('instant');
+    });
+    const resize = new ResizeObserver(() => {
+      if (adjustmentJumpFollowsResize(false, interacted)) alignTarget('instant');
+    });
+    for (const child of scroller.children) resize.observe(child);
+    resize.observe(targetEl);
+    const stop = () => {
+      interacted = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      resize.disconnect();
+      for (const e of events) scroller.removeEventListener(e, stop);
+    };
+    for (const e of events) scroller.addEventListener(e, stop, { passive: true });
+    const timer = setTimeout(stop, 2500);
+    return stop;
+  }, [hasBoard, pendingJump, id]);
 
   // On a phone the page keeps a band of its colour at its top as it scrolls, under the menu button
   // (design 10.8), so that nothing passes beneath the button: a hairline under it once the page has
   // scrolled, and the task's name in it once the title has gone under it.
-  const pageRef = useRef<HTMLDivElement>(null);
   const bandRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const planBannerRef = useRef<HTMLDivElement>(null);
@@ -856,6 +981,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             scheduleProposals={board.scheduleProposals}
             waiting={board.waiting}
             messages={board.pendingForUser}
+            targetSeq={pendingJump?.seq}
+            jumpToken={pendingJump?.token}
+            highlightedSeq={highlightedPendingSeq}
             threads={board.threads}
             formatTime={cardTime.format}
             onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
@@ -1212,7 +1340,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
           </Deferred>
         ) : null}
       </div>
-      <ProjectSectionNav id={id} page={pageRef} start={section} />
+      <ProjectSectionNav
+        id={id}
+        page={pageRef}
+        start={pendingSeq !== undefined ? undefined : section}
+        suppressOverviewReset={Boolean(adjustments || pendingSeq !== undefined)}
+      />
       {viewingBriefId && (
         <ProjectBriefViewerDialog groupId={id} groupName={board.name} fileId={viewingBriefId} onClose={() => setViewingBriefId(null)} />
       )}

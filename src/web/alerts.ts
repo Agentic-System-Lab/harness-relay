@@ -459,6 +459,9 @@ export const OPEN_ADJUSTMENTS = 'relay:open-adjustments';
 /** The event that opens a discovery chat's brief dialog when the page is already on `#/c/<id>/brief`. */
 export const OPEN_BRIEF = 'relay:open-brief';
 
+/** The event that scrolls to and highlights a project's pending to-user message when already on its route. */
+export const OPEN_PENDING_MESSAGE = 'relay:open-pending-message';
+
 /** Whether a link's fragment is the inbox's (`INBOX_HASH`). */
 export const opensInbox = (hash: string): boolean => hash.replace(/^#\/?/, '') === 'inbox';
 

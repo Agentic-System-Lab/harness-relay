@@ -18,6 +18,7 @@ import { api } from '../api';
 import { navigate, type Route } from '../App';
 import { hashFor, settingsHref } from '../route';
 import { useT, type Messages } from '../i18n';
+import { chatDeleteConfirmKind } from '../chat';
 import { branchCount, readHealthNames, readyCount, writeHealthNames, type PendingPins } from '../sidebar';
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
@@ -121,7 +122,11 @@ export function Sidebar({
   const remove = async (c: ConversationSummary) => {
     // The conversations branched from it stay, under its place in the sidebar.
     const branches = branchCount(conversations, c.id);
-    if (!confirm(branches ? t.sidebar.confirmDeleteBranched(c.title, branches) : t.sidebar.confirmDelete(c.title))) return;
+    const prompt =
+      chatDeleteConfirmKind(branches) === 'branched'
+        ? t.sidebar.confirmDeleteBranched(c.title, branches)
+        : t.sidebar.confirmDelete(c.title);
+    if (!confirm(prompt)) return;
     try {
       await api.deleteConversation(c.id);
     } catch (e) {

@@ -908,6 +908,13 @@ function RelayApp() {
     setRoute((r) => (r.page === 'chat' && r.id === convId && r.brief ? { page: 'chat', id: convId } : r));
   }, []);
 
+  const handleConversationDeleted = (id: string) => {
+    void meetingManager.onConversationDeleted(id);
+    ttsPlayer.onConversationDeleted(id);
+    refreshConversations();
+    if (route.page === 'chat' && route.id === id) navigate({ page: 'home' });
+  };
+
   return (
     <MemberProfileProvider signedIn providers={providers}>
       <div className={`app ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'sidebar-collapsed' : ''}`}>
@@ -948,12 +955,7 @@ function RelayApp() {
           seen={seen ?? {}}
           providers={providers}
           onChanged={refreshConversations}
-          onDeleted={(id) => {
-            void meetingManager.onConversationDeleted(id);
-            ttsPlayer.onConversationDeleted(id);
-            refreshConversations();
-            if (route.page === 'chat' && route.id === id) navigate({ page: 'home' });
-          }}
+          onDeleted={handleConversationDeleted}
         />
         <div className="sidebar-scrim" onClick={() => setSidebarOpen(false)} />
         <div className="main-col">
@@ -1127,6 +1129,7 @@ function RelayApp() {
                 pins={pins}
                 onPin={pinConversation}
                 onChanged={refreshConversations}
+                onDeleted={handleConversationDeleted}
               />
             )}
             {route.page === 'task' && (
@@ -1136,6 +1139,7 @@ function RelayApp() {
                   id={route.id}
                   section={route.section}
                   adjustments={route.adjustments}
+                  pendingSeq={route.pendingSeq}
                   conversations={conversations}
                   seen={seen ?? {}}
                   onChanged={refreshConversations}

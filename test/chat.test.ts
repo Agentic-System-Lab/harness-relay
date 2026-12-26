@@ -27,6 +27,8 @@ import {
   branchSource,
   BUTTON_HOLD_MS,
   buttonHeld,
+  canDeleteFromChatMenu,
+  chatDeleteConfirmKind,
   draftStatus,
   enterSends,
   focusBoxAfterAnswer,
@@ -1033,5 +1035,17 @@ describe('resolved approval grouping and deduplication across permission modes',
     });
     expect(approvalNeedsAttention(mixed)).toBe(true);
     expect(approvalDisplayMode(0)).toBe('empty');
+  });
+
+  it('guards chat header menu deletion against missing state or in-flight deletes and selects branch-aware prompts', () => {
+    expect(canDeleteFromChatMenu({ hasConversation: true, hasHandler: true, deleting: false })).toBe(true);
+    expect(canDeleteFromChatMenu({ hasConversation: false, hasHandler: true, deleting: false })).toBe(false);
+    expect(canDeleteFromChatMenu({ hasConversation: true, hasHandler: false, deleting: false })).toBe(false);
+    expect(canDeleteFromChatMenu({ hasConversation: true, hasHandler: true, deleting: true })).toBe(false);
+
+    expect(chatDeleteConfirmKind(0)).toBe('plain');
+    expect(chatDeleteConfirmKind(-1)).toBe('plain');
+    expect(chatDeleteConfirmKind(1)).toBe('branched');
+    expect(chatDeleteConfirmKind(3)).toBe('branched');
   });
 });

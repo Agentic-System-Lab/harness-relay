@@ -1633,3 +1633,57 @@ def turn_recalled_sources(enabled: Bool, is_fresh: Bool, has_pinned: Bool, has_r
               TurnMemRecalledOnly{}
             case False{}:
               TurnMemNone{}
+
+# Mirrors `canDeleteFromChatMenu()` and `chatDeleteConfirmKind()` in `src/web/chat.ts`:
+# Every conversation kind (regular chat, project task, discovery chat, automation chat, and meeting
+# notes chat) offers Delete conversation uniformly in the top-right `⋯` menu whenever loaded with a
+# delete handler and not already deleting; branched conversations always warn that child branches stay.
+type ChatKind is Data:
+  ChatNormal{}
+  ChatProject{}
+  ChatDiscovery{}
+  ChatAutomation{}
+  ChatMeeting{}
+
+type ChatDeleteConfirm is Data:
+  ConfirmPlain{}
+  ConfirmBranched{}
+
+def chat_menu_can_delete(
+  kind: ChatKind,
+  has_conv: Bool,
+  has_handler: Bool,
+  deleting: Bool
+) -> Bool:
+  match kind has_conv has_handler deleting:
+    case _ True{} True{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+def chat_delete_confirm_kind(has_branches: Bool) -> ChatDeleteConfirm:
+  match has_branches:
+    case True{}:
+      ConfirmBranched{}
+    case False{}:
+      ConfirmPlain{}
+
+# Mirrors `defaultInboxTab()` in `src/web/inbox.ts`:
+# Single-row inbox category tabs default to Notifications when present, else Needs attention,
+# else Suggestions, falling back to Notifications when all three are empty.
+type InboxTabKind is Data:
+  TabNotifications{}
+  TabAttention{}
+  TabSuggestions{}
+
+def default_inbox_tab(has_notif: Bool, has_attn: Bool, has_sugg: Bool) -> InboxTabKind:
+  match has_notif has_attn has_sugg:
+    case True{} _ _:
+      TabNotifications{}
+    case False{} True{} _:
+      TabAttention{}
+    case False{} False{} True{}:
+      TabSuggestions{}
+    case False{} False{} False{}:
+      TabNotifications{}
+
