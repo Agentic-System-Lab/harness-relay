@@ -991,6 +991,8 @@ test.describe('on a phone', () => {
         .getByRole('button', { name: /^Notifications/ })
         .tap();
       const inbox = page.getByRole('dialog', { name: 'Notifications' });
+      // The earlier unconfirmed team puts an item in Needs attention (which opens first); switch to Notifications to inspect the line naming a member.
+      await inbox.getByRole('tab', { name: /^Notifications/ }).tap();
       // Its line names a member.
       await expect(
         inbox
