@@ -435,6 +435,14 @@ function projectAskReply(prompt) {
       /* ignore */
     }
   }
+  const attachmentsBlock = tag(prompt, 'attachments');
+  const attachedNames = [];
+  if (attachmentsBlock) {
+    for (const line of attachmentsBlock.split('\n')) {
+      const m = /^- ([^(\n]+?)(?:\s*\(|:)/.exec(line.trim());
+      if (m) attachedNames.push(m[1].trim());
+    }
+  }
   const d = directivesIn(question);
   const slow = slowMs(d.slowask);
   if (d.askfail) return { text: 'Not valid JSON for ask project.', slow };
@@ -451,6 +459,7 @@ function projectAskReply(prompt) {
         `- **目標**：${project.goal}`,
         `- **任務數**：${execThreads.length} 個執行任務（${execThreads.map((t) => t.title).join('、') || '無'}）`,
         ...(cardSummary ? [`- **看板卡片**：${cardSummary}`] : []),
+        ...(attachedNames.length > 0 ? [`- **附加檔案**：${attachedNames.join('、')}`] : []),
         ...(prevCount > 0 ? [`- **接續對話**：已參考先前 ${prevCount} 輪問答`] : []),
         '',
         `針對你的問題「${cleanQ}」，以上資訊來自唯讀彙整，沒有喚醒任何已完成的任務。`,
@@ -461,6 +470,7 @@ function projectAskReply(prompt) {
         `- **Goal**: ${project.goal}`,
         `- **Execution tasks**: ${execThreads.length} (${execThreads.map((t) => t.title).join(', ') || 'none'})`,
         ...(cardSummary ? [`- **Board cards**: ${cardSummary}`] : []),
+        ...(attachedNames.length > 0 ? [`- **Attached files**: ${attachedNames.join(', ')}`] : []),
         ...(prevCount > 0 ? [`- **Follow-up context**: built on ${prevCount} prior Q&A turn(s)`] : []),
         '',
         `Answered “${cleanQ}” in read-only mode without waking any finished tasks.`,

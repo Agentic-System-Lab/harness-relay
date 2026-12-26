@@ -3229,6 +3229,7 @@ details.sub .model-picker {
    rows (.chat-head-top, .chat-head-sub) join one grid here; phones and tablets show only the top one. */
 .chat-head {
   position: relative;
+  flex-shrink: 0;
   container: chat-head / inline-size;
   display: grid;
   grid-template-columns: minmax(80px, 1fr) minmax(0, auto) auto;
@@ -3261,9 +3262,74 @@ details.sub .model-picker {
 .chat-title-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
+}
+
+.chat-project-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 150px;
+  min-height: 28px;
+  padding: 2px 8px 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    color 0.14s ease,
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.chat-project-back:hover {
+  color: var(--text);
+  border-color: var(--border-strong, var(--border));
+  background: var(--surface-2, var(--surface));
+}
+
+.chat-project-back svg {
+  flex-shrink: 0;
+}
+
+.chat-project-back-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .chat-project-back {
+    padding: 4px;
+    min-width: 30px;
+    justify-content: center;
+  }
+
+  .chat-project-back-name {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .chat-project-back {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 10px 0 6px;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 520px) {
+  .chat-project-back {
+    padding: 0;
+  }
 }
 
 .chat-title-row .chat-title {
@@ -16025,6 +16091,8 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .side-follow-up-head {
+  position: relative;
+  z-index: 1;
   flex: none;
   display: flex;
   align-items: center;
@@ -16439,6 +16507,8 @@ mark.side-follow-up-mark:focus-visible {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
+    /* Keep the 44px touch target without expanding the context header row past desktop spacing. */
+    margin-block: -13px;
   }
   .side-follow-up-edit-box .edit-foot button {
     min-height: 44px;
@@ -16711,6 +16781,7 @@ mark.side-follow-up-mark:focus-visible {
   margin: 0 auto 8px;
   width: 100%;
   max-width: var(--chat-max, 820px);
+  flex-shrink: 0;
   border: 1px solid var(--border);
   border-left: 3px solid var(--info);
   border-radius: 0 10px 10px 0;
@@ -16741,6 +16812,9 @@ mark.side-follow-up-mark:focus-visible {
   max-width: none;
   margin: 0;
 }
+.held-opening-bar {
+  align-items: flex-start;
+}
 .held-opening-bar.warn {
   border-left-color: var(--warn);
 }
@@ -16749,12 +16823,18 @@ mark.side-follow-up-mark:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  flex: 0 0 auto;
 }
 .held-opening-preview {
   margin-top: 4px;
+  min-width: 0;
 }
 .held-opening-preview p {
   margin: 4px 0 0;
+  padding-right: 6px;
+  max-height: min(36dvh, 280px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 13px;

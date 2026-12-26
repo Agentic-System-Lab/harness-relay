@@ -229,6 +229,17 @@ export function workspaceAskAttachmentsRoot(dataDir = DATA_DIR): string {
 }
 
 /**
+ * Isolated attachments folder for Ask-the-Project user uploads (`DATA_DIR/attachments/project-ask/<groupId>/<askId>`):
+ * unconditionally kept in every sandbox's deny list (`protectedReads()` / `agentProtectedReads()`) with no exemption.
+ * Authorized Ask-the-Project runs only receive a per-run staged read-only copy of their own thread's uploads inside
+ * a binary-tree `ProjectInputReaders` slot, so no other conversation, execution task, project, or sibling ask thread
+ * can ever read another thread's persisted uploads.
+ */
+export function projectAskAttachmentsRoot(dataDir = DATA_DIR): string {
+  return join(dataDir, 'attachments', 'project-ask');
+}
+
+/**
  * The folders of Harness Relay's own sandbox's runs (`relaySandboxRoot()`, `relaySandboxHostRoot()` in
  * `relaySandbox.ts`, which a test keeps equal to these): each run's own folder, where a fixed command's
  * run finds its secrets file. Kept from the other CLIs' sandboxes (`agentProtectedReads`); the relay
@@ -470,6 +481,7 @@ export function protectedReads(
     ...(computerToken ? [computerToken] : []),
     ...(o.projectInputDenials?.length ? o.projectInputDenials : [projectInputsRoot(o.dataDir)]),
     ...(o.allowWorkspaceAskAttachments ? [] : [workspaceAskAttachmentsRoot(o.dataDir)]),
+    projectAskAttachmentsRoot(o.dataDir),
   ];
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).

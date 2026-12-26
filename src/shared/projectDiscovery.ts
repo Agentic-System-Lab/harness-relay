@@ -115,3 +115,28 @@ export function projectClarificationBlocksPlan(o: {
 export function discoveryShowsFollowUpRoute(isDiscovery: boolean, agentCount: number): boolean {
   return !(isDiscovery && agentCount <= 1);
 }
+
+/**
+ * Display mode of the requirements-clarification bar above a discovery chat composer.
+ * Active brief synthesis states always take precedence; otherwise a pending project task plan
+ * (`planning`, `starting`, `proposed`) replaces the initial "Finalize goal & plan tasks" CTA so
+ * users are not misled into clicking it again after already finalizing.
+ * Mirrors `discovery_bar_mode` in `bend/projects.bend`.
+ */
+export type DiscoveryBarMode =
+  'synthesizing' | 'ready' | 'failed' | 'plan-planning' | 'plan-starting' | 'plan-proposed' | 'with-tasks' | 'initial';
+
+export function discoveryBarMode(o: {
+  synthState?: 'synthesizing' | 'ready' | 'failed';
+  planState?: 'planning' | 'proposed' | 'starting' | 'failed';
+  hasExecutionTasks: boolean;
+}): DiscoveryBarMode {
+  if (o.synthState === 'synthesizing') return 'synthesizing';
+  if (o.synthState === 'ready') return 'ready';
+  if (o.synthState === 'failed') return 'failed';
+  if (o.planState === 'planning') return 'plan-planning';
+  if (o.planState === 'starting') return 'plan-starting';
+  if (o.planState === 'proposed') return 'plan-proposed';
+  if (o.hasExecutionTasks) return 'with-tasks';
+  return 'initial';
+}

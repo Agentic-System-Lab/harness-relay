@@ -35,6 +35,8 @@ interface ProjectChats {
   wake?(convId: string): void;
   /** Called once a review finishes with at least one suggested adjustment. */
   proposed?(proposal: ProposedProjectAdjustments): void;
+  /** Current maximum dependencies per task (`projectMaxDependsOn`). */
+  maxDepends?(): number;
 }
 
 /** Planning never changes the board's work. Only apply() receives an explicit, versioned selection. */
@@ -209,7 +211,7 @@ export class AdjustmentReviews {
     if (adjustmentTarget(board, old) !== current.targets?.[old.id]) {
       throw new HttpError(409, t().projectAdjustmentTargetChanged(old.title), 'adjustment-target-changed');
     }
-    const result = editAdjustmentItem(current.items ?? [], itemId, edit, board);
+    const result = editAdjustmentItem(current.items ?? [], itemId, edit, board, this.chats.maxDepends?.());
     if (typeof result === 'string') {
       const title = (edit.title ?? '').replace(/\s+/g, ' ').trim();
       if (result === 'titleInPlan') throw new HttpError(409, t().projectAdjustmentTitleInPlan(title));
@@ -249,7 +251,13 @@ export class AdjustmentReviews {
     const freshReserve = !current.launch;
     const plan = current.launch
       ? { ...current, state: 'applying' as const, error: undefined }
-      : this.store.reserveAdjustments(id, version, ids, additions.length ? this.chats.create(id, additions) : []);
+      : this.store.reserveAdjustments(
+          id,
+          version,
+          ids,
+          additions.length ? this.chats.create(id, additions) : [],
+          this.chats.maxDepends?.(),
+        );
     if (current.launch) this.store.setAdjustments(id, plan);
     if (freshReserve) {
       for (const item of messages) this.chats.wake?.(item.threadId);

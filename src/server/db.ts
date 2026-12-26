@@ -1269,6 +1269,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;`,
   // 96: user-uploaded files and folders on global Ask-the-Lead messages (`WorkspaceAskMessage.attachments`, JSON).
   `ALTER TABLE workspace_ask_messages ADD COLUMN attachments_json TEXT;`,
+  // 97: user-uploaded files and folders on Ask-the-Project messages (`ProjectAskMessage.attachments`, JSON).
+  `ALTER TABLE project_ask_messages ADD COLUMN attachments_json TEXT;`,
 ];
 
 /**

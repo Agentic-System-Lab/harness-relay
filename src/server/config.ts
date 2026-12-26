@@ -220,6 +220,11 @@ const RANGES = {
   RELAY_PAUSE_REMINDER_HOURS: [SERVER_LIMIT_SPECS.pauseReminderHours.min, SERVER_LIMIT_SPECS.pauseReminderHours.max],
   RELAY_AUTONOMOUS_BUDGET_USD: [SERVER_LIMIT_SPECS.autonomousBudgetUsd.min, SERVER_LIMIT_SPECS.autonomousBudgetUsd.max],
   RELAY_AUTONOMOUS_BUDGET_TOKENS: [SERVER_LIMIT_SPECS.autonomousBudgetTokens.min, SERVER_LIMIT_SPECS.autonomousBudgetTokens.max],
+  RELAY_PROJECT_PLAN_MAX_THREADS: [SERVER_LIMIT_SPECS.projectPlanMaxThreads.min, SERVER_LIMIT_SPECS.projectPlanMaxThreads.max],
+  RELAY_PROJECT_ADJUSTMENT_LIMIT: [SERVER_LIMIT_SPECS.projectAdjustmentLimit.min, SERVER_LIMIT_SPECS.projectAdjustmentLimit.max],
+  RELAY_PROJECT_TASK_WAKES: [SERVER_LIMIT_SPECS.projectTaskWakes.min, SERVER_LIMIT_SPECS.projectTaskWakes.max],
+  RELAY_PROJECT_MAX_DEPENDS_ON: [SERVER_LIMIT_SPECS.projectMaxDependsOn.min, SERVER_LIMIT_SPECS.projectMaxDependsOn.max],
+  RELAY_PROJECT_MAX_CARDS: [SERVER_LIMIT_SPECS.projectMaxCards.min, SERVER_LIMIT_SPECS.projectMaxCards.max],
 } as const;
 
 /** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
@@ -458,6 +463,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     pauseReminderHours: whole('RELAY_PAUSE_REMINDER_HOURS', DEFAULT_LIMITS.pauseReminderHours),
     autonomousBudgetUsd: whole('RELAY_AUTONOMOUS_BUDGET_USD', DEFAULT_LIMITS.autonomousBudgetUsd),
     autonomousBudgetTokens: whole('RELAY_AUTONOMOUS_BUDGET_TOKENS', DEFAULT_LIMITS.autonomousBudgetTokens),
+    projectPlanMaxThreads: whole('RELAY_PROJECT_PLAN_MAX_THREADS', DEFAULT_LIMITS.projectPlanMaxThreads),
+    projectAdjustmentLimit: whole('RELAY_PROJECT_ADJUSTMENT_LIMIT', DEFAULT_LIMITS.projectAdjustmentLimit),
+    projectTaskWakes: whole('RELAY_PROJECT_TASK_WAKES', DEFAULT_LIMITS.projectTaskWakes),
+    projectMaxDependsOn: whole('RELAY_PROJECT_MAX_DEPENDS_ON', DEFAULT_LIMITS.projectMaxDependsOn),
+    projectMaxCards: whole('RELAY_PROJECT_MAX_CARDS', DEFAULT_LIMITS.projectMaxCards),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir,
@@ -516,6 +526,11 @@ export function limitsOf(c: ServerLimits): ServerLimits {
     pauseReminderHours: c.pauseReminderHours,
     autonomousBudgetUsd: c.autonomousBudgetUsd,
     autonomousBudgetTokens: c.autonomousBudgetTokens,
+    projectPlanMaxThreads: c.projectPlanMaxThreads,
+    projectAdjustmentLimit: c.projectAdjustmentLimit,
+    projectTaskWakes: c.projectTaskWakes,
+    projectMaxDependsOn: c.projectMaxDependsOn,
+    projectMaxCards: c.projectMaxCards,
   };
 }
 

@@ -52,6 +52,11 @@ test.describe('limits the environment sets', () => {
       pauseReminderHours: 8,
       autonomousBudgetUsd: 20,
       autonomousBudgetTokens: 20_000_000,
+      projectPlanMaxThreads: 6,
+      projectAdjustmentLimit: 8,
+      projectTaskWakes: 3,
+      projectMaxDependsOn: 10,
+      projectMaxCards: 200,
     });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
@@ -126,13 +131,17 @@ test.describe('limits the environment sets', () => {
     const group = (name: string) => card.locator('.runtime-limits-group', { has: page.locator(`summary[aria-label="${name}"]`) });
     const open = (name: string) => group(name).locator('summary').click();
     const groups = card.locator('.runtime-limits-group');
-    await expect(groups).toHaveCount(4);
+    await expect(groups).toHaveCount(5);
     for (const g of await groups.all()) await expect(g).toHaveJSProperty('open', false);
     await expect(group('Failures & restarts').locator('summary')).toContainText('Retries, model switches');
     await open('Teams & turns');
     await open('Background jobs');
+    await open('Projects');
     await expect(card.locator('[data-limit-key="maxTeamAgents"]')).toContainText('From env');
     await expect(card.locator('[data-limit-key="checkAutoFixes"]')).toContainText('Default');
+    await expect(card.locator('[data-limit-key="projectPlanMaxThreads"]')).toContainText('Default');
+    await expect(card.locator('#runtime-limit-projectPlanMaxThreads')).toHaveValue('6');
+    await expect(card.locator('#runtime-limit-projectMaxCards')).toHaveValue('200');
     // An automation's event retries and its reminder, in a group of their own.
     const automations = group('Automations');
     await open('Automations');
@@ -167,18 +176,20 @@ test.describe('limits the environment sets', () => {
     await expect(card.locator('[data-limit-key="maxAutoTeamAgents"]')).not.toContainText('Currently capped at the team member limit');
     await expect(save).toBeDisabled();
 
-    // Raise team size, auto-team cap, turn timeout, check auto-fixes and job limits live.
+    // Raise team size, auto-team cap, turn timeout, check auto-fixes, job limits, and project plan cap live.
     await card.locator('#runtime-limit-maxTeamAgents').fill('4');
     await card.locator('#runtime-limit-maxAutoTeamAgents').fill('3');
     await card.locator('#runtime-limit-turnTimeoutMinutes').fill('120');
     await card.locator('#runtime-limit-checkAutoFixes').fill('5');
     await card.locator('#runtime-limit-jobsPerChat').fill('2');
     await card.locator('#runtime-limit-jobsRunning').fill('6');
+    await card.locator('#runtime-limit-projectPlanMaxThreads').fill('10');
     await expect(save).toBeEnabled();
     await save.click();
     await expect(card).toContainText('Saved — takes effect immediately.');
     await expect(card.locator('[data-limit-key="maxTeamAgents"]')).toContainText('Custom');
     await expect(card.locator('[data-limit-key="checkAutoFixes"]')).toContainText('Custom');
+    await expect(card.locator('[data-limit-key="projectPlanMaxThreads"]')).toContainText('Custom');
 
     expect(await relay.api('/api/limits')).toEqual({
       maxAccounts: 2,
@@ -200,6 +211,11 @@ test.describe('limits the environment sets', () => {
       pauseReminderHours: 8,
       autonomousBudgetUsd: 20,
       autonomousBudgetTokens: 20_000_000,
+      projectPlanMaxThreads: 10,
+      projectAdjustmentLimit: 8,
+      projectTaskWakes: 3,
+      projectMaxDependsOn: 10,
+      projectMaxCards: 200,
     });
 
     // Live effect: a 3-member preset is now accepted immediately without restarting the server.
@@ -254,6 +270,11 @@ test.describe('limits the environment sets', () => {
       pauseReminderHours: 8,
       autonomousBudgetUsd: 20,
       autonomousBudgetTokens: 20_000_000,
+      projectPlanMaxThreads: 6,
+      projectAdjustmentLimit: 8,
+      projectTaskWakes: 3,
+      projectMaxDependsOn: 10,
+      projectMaxCards: 200,
     });
   });
 
@@ -287,9 +308,9 @@ test.describe('limits the environment sets', () => {
       await page.setViewportSize({ width: 320, height: 640 });
       await page.goto(`${relay.base}/#/settings/limits`);
       await page.reload();
-      await expect(card.locator('.runtime-limits-group')).toHaveCount(4);
+      await expect(card.locator('.runtime-limits-group')).toHaveCount(5);
       for (const summary of await card.locator('.runtime-limits-group > summary').all()) await summary.click();
-      await expect(rows).toHaveCount(19);
+      await expect(rows).toHaveCount(24);
       expect(await overflow(), `${lang} at 320`).toEqual([]);
       expect(await sideways(), `${lang} at 320`).toBeLessThanOrEqual(0);
       // The longest variable, RELAY_FRESH_HISTORY_MAX_CHARS, wraps after a `_` rather than leave its row.

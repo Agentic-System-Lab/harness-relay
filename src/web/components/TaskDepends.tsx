@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { closesLoop, type DependsGraph } from '../../shared/taskDepends';
-import { TASK_LIMITS, type TaskThreadRole } from '../../shared/types';
+import type { TaskThreadRole } from '../../shared/types';
 import { useI18n } from '../i18n';
+import { useLimits } from '../limits';
 
 /**
  * Which of the project's other tasks a task depends on (design 10.8, "依賴的任務"): a checkbox for each, in the
  * project's order. A task that depends on this one already (directly or not) cannot be picked, and says why;
- * nor can more than `TASK_LIMITS.dependsOn`. `self`: the task whose dependencies these are, once it exists.
+ * nor can more than the live `projectMaxDependsOn` limit (`RELAY_PROJECT_MAX_DEPENDS_ON`). `self`: the task whose
+ * dependencies these are, once it exists.
  */
 export function DependsPicker({
   tasks,
@@ -28,10 +30,11 @@ export function DependsPicker({
   disabled?: boolean;
 }) {
   const { t } = useI18n();
+  const { projectMaxDependsOn } = useLimits();
   const k = t.taskGroup.depends;
   const helpId = useId();
   const fullId = useId();
-  const atLimit = value.length >= TASK_LIMITS.dependsOn;
+  const atLimit = value.length >= projectMaxDependsOn;
   const others = tasks.filter((task) => task.id !== self && task.role !== 'discovery' && task.taskRole !== 'discovery');
   // Its own dependencies are being replaced: only a path from another task back to it would close a loop.
   const rest = new Map(graph);
@@ -72,7 +75,7 @@ export function DependsPicker({
           })}
           {atLimit && others.length > value.length && (
             <p id={fullId} className="muted small task-depends-full">
-              {k.full(TASK_LIMITS.dependsOn)}
+              {k.full(projectMaxDependsOn)}
             </p>
           )}
         </div>

@@ -9,7 +9,7 @@ import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { GENERATED_MEDIA_FILE_RE, GENERATED_MEDIA_SINGLE_RE } from './generatedMedia';
 import { t } from './i18n';
-import { workspaceAskAttachmentsRoot } from './protect';
+import { projectAskAttachmentsRoot, workspaceAskAttachmentsRoot } from './protect';
 import { DATA_DIR } from './settings';
 
 /** A file the user attached, as the browser sends it, or a folder (`files` in place of `data`). */
@@ -59,6 +59,24 @@ export function workspaceAskAttachmentsDir(): string {
 
 export function workspaceAskAttachmentPath(a: Pick<AttachmentPart, 'id' | 'name'>): string {
   return join(workspaceAskAttachmentsDir(), a.id, safeFileName(a.name));
+}
+
+/**
+ * Per-project isolated attachments folder for Ask-the-Project user uploads (`DATA_DIR/attachments/project-ask/<groupId>`).
+ * The root `projectAskAttachmentsRoot()` is unconditionally denied in `protectedReads()` for every run;
+ * authorized Ask-the-Project runs only read per-run staged copies inside an isolated binary-tree slot.
+ */
+export function projectAskProjectAttachmentsDir(groupId: string): string {
+  return join(projectAskAttachmentsRoot(DATA_DIR), groupId);
+}
+
+/** Per-thread isolated attachments folder for one Ask-the-Project thread (`DATA_DIR/attachments/project-ask/<groupId>/<askId>`). */
+export function projectAskAttachmentsDir(groupId: string, askId: string): string {
+  return join(projectAskProjectAttachmentsDir(groupId), askId);
+}
+
+export function projectAskAttachmentPath(groupId: string, askId: string, a: Pick<AttachmentPart, 'id' | 'name'>): string {
+  return join(projectAskAttachmentsDir(groupId, askId), a.id, safeFileName(a.name));
 }
 
 /** A file name that is safe to put on disk (no directories, no control characters). */
@@ -495,6 +513,60 @@ export function removeWorkspaceAskAttachments(parts?: AttachmentPart[]): void {
     }
   } catch {
     /* best effort */
+  }
+}
+
+/**
+ * Removes user-uploaded attachments for Ask-the-Project safely while keeping `projectAskAttachmentsRoot()`
+ * itself intact so running sandboxes denying that root inode keep denying it.
+ * - With `askId` and `parts`: removes only the listed attachment directories in that thread.
+ * - With `askId` only: removes that single thread's attachment directory.
+ * - With `groupId` only (project deleted or demoted): removes that project's attachment directory.
+ */
+export function removeProjectAskAttachments(groupId: string, askId?: string, parts?: AttachmentPart[]): void {
+  if (parts) {
+    if (!askId) return;
+    const root = projectAskAttachmentsDir(groupId, askId);
+    if (!isRealDirectorySync(root)) return;
+    for (const p of parts) safeRemoveAttachmentTree(join(root, p.id));
+    return;
+  }
+  const target = askId ? projectAskAttachmentsDir(groupId, askId) : projectAskProjectAttachmentsDir(groupId);
+  safeRemoveAttachmentTree(target);
+}
+
+/**
+ * Stages a read-only copy of ONLY the listed Ask-the-Project attachments for `(groupId, askId)` into
+ * a per-run isolated slot directory (`targetDir`). Never follows symlinks and skips missing entries.
+ */
+export async function stageProjectAskAttachments(
+  groupId: string,
+  askId: string,
+  targetDir: string,
+  parts: readonly AttachmentPart[],
+): Promise<void> {
+  const fromRoot = projectAskAttachmentsDir(groupId, askId);
+  if (!(await isRealDirectory(fromRoot))) return;
+  const seen = new Set<string>();
+  for (const p of parts) {
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    const srcPartDir = join(fromRoot, p.id);
+    if (!(await isRealDirectory(srcPartDir))) continue;
+    const dstPartDir = join(targetDir, p.id);
+    await mkdir(dstPartDir, { recursive: true, mode: 0o700 });
+    const src = projectAskAttachmentPath(groupId, askId, p);
+    const dst = join(dstPartDir, safeFileName(p.name));
+    if (isFolderAttachment(p)) {
+      if (!(await isRealDirectory(src))) continue;
+      try {
+        await cp(src, dst, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+      continue;
+    }
+    await copyRegularNoFollow(src, dst);
   }
 }
 

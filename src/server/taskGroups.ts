@@ -465,6 +465,7 @@ export function applyTaskOps(
   messageId?: string,
   finished = true,
   provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
+  maxCards: number = TASK_LIMITS.cards,
 ): { groupId: string; name: string; actions: TaskPartAction[] } | undefined {
   const group = store.taskGroupOf(conv.id);
   if (!group) return undefined;
@@ -727,6 +728,7 @@ export function applyTaskOps(
         author: { kind: 'agent', name: agent.name, threadId: conv.id },
       },
       now,
+      maxCards,
     );
     if (!made) {
       return { kind: 'card', title, op: 'created', status: op.status ?? 'todo', skipped: 'full' };

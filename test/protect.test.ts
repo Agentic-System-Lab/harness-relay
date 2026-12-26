@@ -47,6 +47,7 @@ import {
   voiceDirProblem,
   voiceFolder,
   windowsProtectedDirs,
+  projectAskAttachmentsRoot,
   workspaceAskAttachmentsRoot,
 } from '../src/server/protect';
 import { withLang } from '../src/server/i18n';
@@ -128,6 +129,14 @@ describe('what agents may not read', () => {
     expect(
       protectedReads({ platform: 'linux', home, dataDir: data, allowWorkspaceAskAttachments: true }).map((p) => resolve(p)),
     ).not.toContain(wsUploads);
+    // Ask-the-Project uploads folder is unconditionally denied for every run (even when workspace-ask uploads or projectInputDenials are active).
+    const projUploads = projectAskAttachmentsRoot(data);
+    mkdirSync(projUploads, { recursive: true });
+    expect(protectedReads({ platform: 'linux', home, dataDir: data }).map((p) => resolve(p))).toContain(projUploads);
+    expect(protectedReads({ platform: 'linux', home, dataDir: data, allowWorkspaceAskAttachments: true }).map((p) => resolve(p))).toContain(
+      projUploads,
+    );
+    expect(agentProtectedReads({ platform: 'linux', home, dataDir: data }).map((p) => resolve(p))).toContain(projUploads);
   });
 
   it("takes the desktop app's own browser folder, where its window keeps its cookie and key", () => {
