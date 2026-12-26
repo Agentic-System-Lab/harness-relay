@@ -279,6 +279,82 @@ test('scrolling closes only automatic branches and preserves manual choices and 
   await expect(advanced).toHaveJSProperty('open', false);
 });
 
+/** Verify the three stacked sticky bars (.site-header, .doc-nav, .doc-toc) sit flush with zero exposed gap while scrolled. */
+async function checkStickyBarsSeamless(page: Page, label: string) {
+  await page.evaluate(() => window.scrollTo(0, 600));
+  const m = await page.evaluate(() => {
+    const header = document.querySelector('.site-header')!.getBoundingClientRect();
+    const nav = document.querySelector('[data-doc-nav]')!.getBoundingClientRect();
+    const toc = document.querySelector('.doc-toc')!.getBoundingClientRect();
+    const xs = [Math.ceil(nav.left) + 16, Math.floor((nav.left + nav.right) / 2), Math.floor(nav.right) - 16];
+    const leaked: { x: number; y: number; hit: string }[] = [];
+    for (let y = 0; y < Math.floor(toc.bottom); y += 1) {
+      for (const x of xs) {
+        const el = document.elementFromPoint(x, y);
+        if (!el || !el.closest('.site-header, [data-doc-nav], .doc-toc')) {
+          leaked.push({ x, y, hit: el ? `${el.tagName}.${el.className}` : 'null' });
+        }
+      }
+    }
+    return {
+      scrollY: window.scrollY,
+      headerBottom: header.bottom,
+      navLeft: nav.left,
+      navRight: nav.right,
+      navTop: nav.top,
+      navBottom: nav.bottom,
+      tocLeft: toc.left,
+      tocRight: toc.right,
+      tocTop: toc.top,
+      tocBottom: toc.bottom,
+      leaked,
+    };
+  });
+  expect(m.scrollY, `${label}: page must be scrolled so sticky clamping engages`).toBeGreaterThan(8);
+  expect(m.navTop, `${label}: doc-nav top must not leave a gap below site-header`).toBeLessThanOrEqual(m.headerBottom);
+  expect(m.headerBottom - m.navTop, `${label}: doc-nav should tuck only behind the 1px header border`).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(m.tocTop - m.navBottom), `${label}: doc-toc must sit flush below doc-nav`).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(m.tocLeft - m.navLeft), `${label}: doc-toc left aligns with doc-nav`).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.tocRight - m.navRight), `${label}: doc-toc right aligns with doc-nav`).toBeLessThanOrEqual(1);
+  expect(m.leaked, `${label}: scrolled content must not peek between sticky bars`).toEqual([]);
+}
+
+test('sticky docs navbars stay flush with zero gap across all compact viewport widths, languages, themes and search focus', async ({
+  page,
+}) => {
+  const widths = [280, 320, 360, 390, 412, 480, 640, 641, 768, 1024, 1180];
+  for (const path of ['docs/avatars/', 'zh-TW/docs/avatars/']) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(SITE_URL + path);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+        await checkStickyBarsSeamless(page, `${path} ${width}px (${theme})`);
+      }
+    }
+    // Focusing search expands it to 100% width and hides the page picker; sticky alignment must still hold.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const searchInput = page.locator('[data-doc-search-input]');
+    await searchInput.focus();
+    await checkStickyBarsSeamless(page, `${path} 390px (search focused)`);
+    await searchInput.blur();
+    // Returning to desktop (> 1180px, fine pointer) restores the three-column layout.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(page.locator('.doc-toc-toggle')).toBeHidden();
+    expect(await page.locator('.site-header').evaluate((el) => el.getBoundingClientRect().height)).toBeCloseTo(65, 0);
+  }
+});
+
+test.describe('on a high-DPR Android phone viewport (fractional DPR)', () => {
+  test.use({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, hasTouch: true });
+
+  test('sticky docs navbars stay flush with zero gap at fractional DPR', async ({ page }) => {
+    await page.goto(SITE_URL + 'zh-TW/docs/avatars/');
+    await checkStickyBarsSeamless(page, 'zh-TW/docs/avatars/ 412px@2.625x');
+  });
+});
+
 test.describe('on a large landscape touch tablet', () => {
   test.use({ hasTouch: true, viewport: { width: 1366, height: 1024 } });
 
@@ -293,6 +369,8 @@ test.describe('on a large landscape touch tablet', () => {
     await toggle.tap();
     await expect(toc.locator('a[aria-current="true"]')).toHaveAttribute('href', '#android');
     expect(await page.locator('#android').evaluate((el) => el.getBoundingClientRect().top)).toBeCloseTo(position, 0);
+    await toggle.tap();
+    await checkStickyBarsSeamless(page, 'docs/phone/ 1366px touch');
   });
 });
 

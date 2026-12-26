@@ -101,6 +101,7 @@
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --gutter: clamp(28px, 7.2vw, 60px);
+  --header-height: 64px;
   color-scheme: light;
 }
 
@@ -579,7 +580,7 @@ p {
   display: flex;
   align-items: center;
   gap: 28px;
-  height: 64px;
+  height: var(--header-height);
 }
 
 .brand {
@@ -915,8 +916,8 @@ html:not(.js) .theme-toggle {
 }
 
 @media (max-width: 640px) {
-  .header-row {
-    height: 60px;
+  :root {
+    --header-height: 60px;
   }
 
   h1 {
@@ -6129,7 +6130,7 @@ html:has(.doc-toc) {
     column-gap: 8px;
     margin-bottom: 0;
     position: sticky;
-    top: 64px;
+    top: var(--header-height);
     z-index: 40;
   }
 
@@ -6164,7 +6165,7 @@ html:has(.doc-toc) {
   }
 
   html.js:has(.doc-nav) {
-    --doc-search-bottom: 126px; /* header 64 + search row 46 + padding 16 */
+    --doc-search-bottom: calc(var(--header-height) + 62px); /* header + search row 46 + padding 16 */
     --doc-contents-height: max(44px, 2.75rem);
     /* Keep focusing the sticky controls from scrolling the article backwards behind them. */
     scroll-padding-top: 0;
@@ -6182,7 +6183,9 @@ html:has(.doc-toc) {
     border: 0;
     border-radius: 0;
     background: var(--bg);
-    box-shadow: 0 1px var(--border);
+    box-shadow:
+      0 1px var(--border),
+      0 -1px var(--bg);
   }
 
   .js .doc-toc-title {
