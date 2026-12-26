@@ -974,6 +974,8 @@ export function jobTools(maxHours: number | (() => number) = () => CONFIG.jobMax
 export function readDetachedJobStatus(statusFile: string): { exitCode: number; endedAt: number } | undefined {
   let fd: number | undefined;
   try {
+    // Windows has no O_NOFOLLOW: reject symlinks/junctions before opening.
+    if (!constants.O_NOFOLLOW && lstatSync(statusFile).isSymbolicLink()) return undefined;
     fd = openSync(statusFile, READ_FLAGS);
     const st = fstatSync(fd);
     if (!st.isFile() || st.nlink > 1 || st.size > 4096) return undefined;
