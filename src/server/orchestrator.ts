@@ -247,7 +247,7 @@ import type { TraceSink } from './agentsview';
 import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
-import { LeadDrafts } from './leadDrafts';
+import { draftsDir, LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
 import type { ProjectBriefAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
@@ -4696,7 +4696,7 @@ export class Orchestrator {
       release();
       return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
     }
-    const own = questionDir();
+    const own = questionDir(draftsDir());
     const toolless = isSubModelCli(lead.provider);
     try {
       let reply = '';
@@ -4712,7 +4712,7 @@ export class Orchestrator {
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildApprovalExplainPrompt(input),
         systemPrompt: APPROVAL_EXPLAINER_BRIEFING,
-        ...(toolless ? { toolless: true } : { outputSchema: APPROVAL_EXPLAIN_SCHEMA, protectedPaths: agentProtectedReads() }),
+        ...(toolless ? { toolless: true } : { outputSchema: APPROVAL_EXPLAIN_SCHEMA }),
         cwd: own.cwd,
         permission: 'read-only',
         timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,

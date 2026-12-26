@@ -513,6 +513,8 @@ describe('Approve for me', () => {
     const explainerCall = calls.find((c) => c.name === 'explainer')!;
     expect(explainerCall.permission).toBe('read-only');
     expect(explainerCall.asksApproval).toBeUndefined();
+    expect(explainerCall.cwd).not.toBe(conv.settings.cwd);
+    expect(explainerCall.cwd).toContain('drafts');
 
     orchestrator.answerApproval(conv.id, part.id, { allow: false });
     await finish(conv.id);
