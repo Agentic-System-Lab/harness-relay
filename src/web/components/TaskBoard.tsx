@@ -27,7 +27,7 @@ import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '..
 import { navigate } from '../App';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
-import { OPEN_ADJUSTMENTS, OPEN_PENDING_MESSAGE } from '../alerts';
+import { OPEN_ADJUSTMENTS, OPEN_PENDING_LEDGER, OPEN_PENDING_MESSAGE } from '../alerts';
 import { useI18n, useT } from '../i18n';
 import { hashFor, type ProjectSection } from '../route';
 import { parseScrollEdge, prefersReducedMotion, scrollInContainer } from '../scroll';
@@ -114,6 +114,8 @@ interface Props {
   adjustments?: true;
   /** Opened from an inbox `to-user` attention item (#/task/<id>/pending/<seq>): scroll to and highlight it. */
   pendingSeq?: number;
+  /** Opened from an inbox `ledger-review` attention item (#/task/<id>/pending/ledger/<entryId>): scroll to and highlight it. */
+  pendingLedgerId?: string;
   /** Refresh the sidebar's conversation list after an action that changes a task's status. */
   onChanged?: () => void | Promise<void>;
 }
@@ -341,7 +343,7 @@ function ProjectAutomations({ automations }: { automations: TaskAutomation[] }) 
   );
 }
 
-export function TaskBoard({ id, conversations, seen, section, adjustments, pendingSeq, onChanged }: Props) {
+export function TaskBoard({ id, conversations, seen, section, adjustments, pendingSeq, pendingLedgerId, onChanged }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -392,6 +394,17 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     setHighlightedPendingSeq(seq);
     setPendingJump((prev) => ({ seq, token: (prev?.token ?? 0) + 1 }));
   }, []);
+  /** Pending working-state ledger entry jumped to from the notification inbox: scrolled into view and highlighted. */
+  const [pendingLedgerJump, setPendingLedgerJump] = useState<{ entryId: string; token: number } | null>(() =>
+    pendingLedgerId ? { entryId: pendingLedgerId, token: 1 } : null,
+  );
+  const [highlightedLedgerId, setHighlightedLedgerId] = useState<string | undefined>(pendingLedgerId);
+  const jumpedLedgerToken = useRef(0);
+  const ledgerHighlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusPendingLedger = useCallback((entryId: string) => {
+    setHighlightedLedgerId(entryId);
+    setPendingLedgerJump((prev) => ({ entryId, token: (prev?.token ?? 0) + 1 }));
+  }, []);
   /** Project settings' drawer, open (for this project's page only). */
   const [adjustingFor, setAdjustingFor] = useState<string | null>(null);
   /** Card jumped to from a task row (list or map details): briefly highlighted and scrolled into view on the board. */
@@ -401,6 +414,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   useEffect(() => {
     clearTimeout(highlightTimer.current);
     clearTimeout(pendingHighlightTimer.current);
+    clearTimeout(ledgerHighlightTimer.current);
     setHighlightedCardId(null);
     setJumpTarget(null);
     setViewingBriefId(null);
@@ -412,6 +426,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     return () => {
       clearTimeout(highlightTimer.current);
       clearTimeout(pendingHighlightTimer.current);
+      clearTimeout(ledgerHighlightTimer.current);
     };
   }, [id]);
   useEffect(() => {
@@ -450,6 +465,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   }, [id]);
 
   const [ledger, setLedger] = useState<ProjectLedgerEntry[]>([]);
+  const [ledgerLoaded, setLedgerLoaded] = useState(false);
   const [ledgerCat, setLedgerCat] = useState<LedgerCategory>('constraint');
   const [ledgerText, setLedgerText] = useState('');
   const [ledgerBusy, setLedgerBusy] = useState(false);
@@ -460,6 +476,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
       setLedger(res.entries);
     } catch {
       /* ignore when not a task group */
+    } finally {
+      setLedgerLoaded(true);
     }
   }, [id]);
 
@@ -467,6 +485,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
+    setLedgerLoaded(false);
     void load();
     void loadLedger();
     // P2 B9: subscribe to global SSE push events for immediate TaskBoard & Ledger refresh (with polling fallback).
@@ -640,6 +659,80 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     const timer = setTimeout(stop, 2500);
     return stop;
   }, [hasBoard, pendingJump, id]);
+
+  // Opened from an inbox `ledger-review` item (#/task/<id>/pending/ledger/<entryId>, or re-clicked while already there):
+  // scroll to and highlight the pending working-state ledger entry inside For me to handle.
+  const openedWithPendingLedger = useRef(Boolean(pendingLedgerId));
+  useEffect(() => {
+    if (!pendingLedgerId) return;
+    openedWithPendingLedger.current = true;
+    focusPendingLedger(pendingLedgerId);
+    if (boardLoaded.current) {
+      void load();
+      void loadLedger();
+    }
+  }, [pendingLedgerId, load, loadLedger, focusPendingLedger]);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const detail = (e as CustomEvent<{ groupId?: string; entryId?: string }>).detail;
+      if (!detail || (detail.groupId && detail.groupId !== id) || !detail.entryId) return;
+      focusPendingLedger(detail.entryId);
+      void load();
+      void loadLedger();
+    };
+    window.addEventListener(OPEN_PENDING_LEDGER, onOpen);
+    return () => window.removeEventListener(OPEN_PENDING_LEDGER, onOpen);
+  }, [id, load, loadLedger, focusPendingLedger]);
+  useEffect(() => {
+    if (!hasBoard || !ledgerLoaded || !pendingLedgerJump || pendingLedgerJump.token <= jumpedLedgerToken.current) return;
+    const scroller = pageRef.current;
+    if (!scroller) return;
+    const targetEl =
+      document.getElementById(`${id}-pending-ledger-${pendingLedgerJump.entryId}`) ?? document.getElementById(`${id}-pending`);
+    if (!targetEl) return;
+    jumpedLedgerToken.current = pendingLedgerJump.token;
+    const fromRoute = openedWithPendingLedger.current;
+    openedWithPendingLedger.current = false;
+    const alignTarget = (behavior: ScrollBehavior) => {
+      const currentEl =
+        document.getElementById(`${id}-pending-ledger-${pendingLedgerJump.entryId}`) ?? document.getElementById(`${id}-pending`);
+      if (!currentEl) return;
+      const cs = getComputedStyle(scroller);
+      const viewHeight =
+        scroller.clientHeight -
+        parseScrollEdge(cs.scrollPaddingTop, scroller.clientHeight, false) -
+        parseScrollEdge(cs.scrollPaddingBottom, scroller.clientHeight, false);
+      const block = adjustmentJumpAlign(currentEl.getBoundingClientRect().height, viewHeight);
+      scrollInContainer(currentEl, { block, behavior, container: scroller });
+    };
+    const reduced = prefersReducedMotion();
+    const immediate = fromRoute || reduced;
+    alignTarget(immediate ? 'instant' : 'smooth');
+    document.getElementById(`${id}-pending`)?.focus({ preventScroll: true });
+    clearTimeout(ledgerHighlightTimer.current);
+    ledgerHighlightTimer.current = setTimeout(() => setHighlightedLedgerId(undefined), 4000);
+    if (!immediate) return;
+    let interacted = false;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const frame = requestAnimationFrame(() => {
+      if (adjustmentJumpFollowsResize(false, interacted)) alignTarget('instant');
+    });
+    const resize = new ResizeObserver(() => {
+      if (adjustmentJumpFollowsResize(false, interacted)) alignTarget('instant');
+    });
+    for (const child of scroller.children) resize.observe(child);
+    resize.observe(targetEl);
+    const stop = () => {
+      interacted = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      resize.disconnect();
+      for (const e of events) scroller.removeEventListener(e, stop);
+    };
+    for (const e of events) scroller.addEventListener(e, stop, { passive: true });
+    const timer = setTimeout(stop, 2500);
+    return stop;
+  }, [hasBoard, ledgerLoaded, pendingLedgerJump, id]);
 
   // On a phone the page keeps a band of its colour at its top as it scrolls, under the menu button
   // (design 10.8), so that nothing passes beneath the button: a hairline under it once the page has
@@ -979,6 +1072,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             openingFailed={board.threads.filter((th) => Boolean(th.held && th.openingError))}
             stalledBlockers={board.threads.filter((th) => Boolean(th.stalled))}
             scheduleProposals={board.scheduleProposals}
+            pendingLedger={ledger.filter((e) => e.state === 'pending')}
+            highlightedLedgerId={highlightedLedgerId}
             waiting={board.waiting}
             messages={board.pendingForUser}
             targetSeq={pendingJump?.seq}
@@ -987,6 +1082,18 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             threads={board.threads}
             formatTime={cardTime.format}
             onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
+            onApproveLedger={(entryId) =>
+              act(async () => {
+                const res = await api.updateProjectLedger(id, entryId, { state: 'active' });
+                setLedger(res.entries);
+              })
+            }
+            onDeleteLedger={(entryId) =>
+              act(async () => {
+                const res = await api.deleteProjectLedger(id, entryId);
+                setLedger(res.entries);
+              })
+            }
             onReadNow={(convId) => act(() => api.readTaskMessages(id, convId))}
             onApprove={(convId) => act(() => api.approveTask(convId))}
             onShare={(convId) =>
@@ -1195,6 +1302,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                             try {
                               const res = await api.updateProjectLedger(id, entry.id, { state: 'active' });
                               setLedger(res.entries);
+                              await onChanged?.();
                             } finally {
                               setLedgerBusy(false);
                             }
@@ -1212,6 +1320,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                           try {
                             const res = await api.deleteProjectLedger(id, entry.id);
                             setLedger(res.entries);
+                            await onChanged?.();
                           } finally {
                             setLedgerBusy(false);
                           }
@@ -1343,8 +1452,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
       <ProjectSectionNav
         id={id}
         page={pageRef}
-        start={pendingSeq !== undefined ? undefined : section}
-        suppressOverviewReset={Boolean(adjustments || pendingSeq !== undefined)}
+        start={pendingSeq !== undefined || pendingLedgerId !== undefined ? undefined : section}
+        suppressOverviewReset={Boolean(adjustments || pendingSeq !== undefined || pendingLedgerId !== undefined)}
       />
       {viewingBriefId && (
         <ProjectBriefViewerDialog groupId={id} groupName={board.name} fileId={viewingBriefId} onClose={() => setViewingBriefId(null)} />

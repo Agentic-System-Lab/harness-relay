@@ -2226,6 +2226,7 @@ export const zhTW = {
       blocked: '目標卡住',
       outbox: '待確認送出',
       adjustments: '調整建議',
+      'ledger-review': '帳本待確認',
       'memory-review': '記憶待審核',
       brief: '規格待儲存',
       'opening-error': '啟動失敗',

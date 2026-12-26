@@ -462,6 +462,9 @@ export const OPEN_BRIEF = 'relay:open-brief';
 /** The event that scrolls to and highlights a project's pending to-user message when already on its route. */
 export const OPEN_PENDING_MESSAGE = 'relay:open-pending-message';
 
+/** The event that scrolls to and highlights a project's pending working-state ledger entry when already on its route. */
+export const OPEN_PENDING_LEDGER = 'relay:open-pending-ledger';
+
 /** Whether a link's fragment is the inbox's (`INBOX_HASH`). */
 export const opensInbox = (hash: string): boolean => hash.replace(/^#\/?/, '') === 'inbox';
 

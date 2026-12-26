@@ -8305,6 +8305,14 @@ law attention_to_user_without_seq_targets_pending_section:
   for has_conv: Bool
   {Proj.attention_target(Proj.AttnToUser{}, True{}, has_conv, False{}) == Proj.TargetPending{} : Proj.AttentionTarget}
 
+law attention_ledger_review_with_id_always_targets_pending_highlight:
+  for has_conv: Bool
+  {Proj.attention_target(Proj.AttnLedgerReview{}, True{}, has_conv, True{}) == Proj.TargetPendingWithLedger{} : Proj.AttentionTarget}
+
+law attention_ledger_review_without_id_targets_pending_section:
+  for has_conv: Bool
+  {Proj.attention_target(Proj.AttnLedgerReview{}, True{}, has_conv, False{}) == Proj.TargetPending{} : Proj.AttentionTarget}
+
 law attention_adjustments_targets_adjustments_panel:
   for has_conv: Bool
   for has_seq: Bool

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { AttentionDigest, AttentionItem } from '../../shared/attention';
 import type { InboxItem, InboxSummary, Suggestion } from '../../shared/types';
 import { api } from '../api';
-import { OPEN_ADJUSTMENTS, OPEN_BRIEF, OPEN_LEAD_ASK, OPEN_PENDING_MESSAGE } from '../alerts';
+import { OPEN_ADJUSTMENTS, OPEN_BRIEF, OPEN_LEAD_ASK, OPEN_PENDING_LEDGER, OPEN_PENDING_MESSAGE } from '../alerts';
 import { useT } from '../i18n';
 import {
   INBOX_TABS,
@@ -52,6 +52,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const tabButtonRefs = useRef<Partial<Record<InboxTab, HTMLButtonElement | null>>>({});
   const userPickedTab = useRef(false);
   const initialTabApplied = useRef(false);
+  const [tabReady, setTabReady] = useState(false);
   const [activeTab, setActiveTab] = useState<InboxTab>('attention');
   const [items, setItems] = useState<InboxItem[]>();
   const [attention, setAttention] = useState<AttentionDigest>();
@@ -98,6 +99,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
         suggestions: suggestions.list.length,
       }),
     );
+    setTabReady(true);
   }, [items, attention, suggestions]);
 
   /** The suggestions waiting for the user: those not seen yet are marked seen, as they are shown now. */
@@ -199,6 +201,8 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     if (!opensElsewhere && location.hash === href) {
       if (ai.kind === 'to-user' && ai.ref.groupId && ai.ref.taskSeq !== undefined) {
         window.dispatchEvent(new CustomEvent(OPEN_PENDING_MESSAGE, { detail: { groupId: ai.ref.groupId, seq: ai.ref.taskSeq } }));
+      } else if (ai.kind === 'ledger-review' && ai.ref.groupId && ai.ref.ledgerEntryId) {
+        window.dispatchEvent(new CustomEvent(OPEN_PENDING_LEDGER, { detail: { groupId: ai.ref.groupId, entryId: ai.ref.ledgerEntryId } }));
       } else if (ai.kind === 'adjustments' && ai.ref.groupId) {
         window.dispatchEvent(new CustomEvent(OPEN_ADJUSTMENTS, { detail: ai.ref.groupId }));
       } else if (ai.kind === 'brief' && ai.ref.conversationId) {
@@ -212,6 +216,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const selectTab = (tab: InboxTab, focus = false) => {
     userPickedTab.current = true;
     initialTabApplied.current = true;
+    setTabReady(true);
     setActiveTab(tab);
     const btn = tabButtonRefs.current[tab];
     if (btn) {
@@ -231,11 +236,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     attention: { label: m.tabAttention, count: attention?.items.length ?? 0 },
     suggestions: { label: m.tabSuggestions, count: suggestions?.list.length ?? 0 },
   };
-  const initialLoading =
-    !error &&
-    !initialTabApplied.current &&
-    !userPickedTab.current &&
-    (items === undefined || attention === undefined || suggestions === undefined);
+  const initialLoading = !error && !tabReady;
 
   return createPortal(
     <div className="modal-scrim" onClick={onClose}>

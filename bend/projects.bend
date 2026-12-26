@@ -1954,16 +1954,19 @@ def pending_messages_expanded(
       False{}
 
 # Mirrors `attentionHref()` in `src/web/inbox.ts`:
-# Clicking a `to-user` item in the notification inbox ALWAYS routes to the project's For me to handle
-# section (with its seq when present), NEVER the source conversation even when `has_conv == True`.
+# Clicking a `to-user` or `ledger-review` item in the notification inbox ALWAYS routes to the project's
+# For me to handle section (with its seq or ledger entry id when present), NEVER the source conversation
+# even when `has_conv == True`.
 type AttentionRouteKind is Data:
   AttnToUser{}
+  AttnLedgerReview{}
   AttnAdjustments{}
   AttnBrief{}
   AttnOther{}
 
 type AttentionTarget is Data:
   TargetPendingWithSeq{}
+  TargetPendingWithLedger{}
   TargetPending{}
   TargetAdjustments{}
   TargetBrief{}
@@ -1975,12 +1978,16 @@ def attention_target(
   kind: AttentionRouteKind,
   has_group: Bool,
   has_conv: Bool,
-  has_seq: Bool
+  has_item_id: Bool
 ) -> AttentionTarget:
-  match kind has_group has_conv has_seq:
+  match kind has_group has_conv has_item_id:
     case AttnToUser{} True{} _ True{}:
       TargetPendingWithSeq{}
     case AttnToUser{} True{} _ False{}:
+      TargetPending{}
+    case AttnLedgerReview{} True{} _ True{}:
+      TargetPendingWithLedger{}
+    case AttnLedgerReview{} True{} _ False{}:
       TargetPending{}
     case AttnAdjustments{} True{} _ _:
       TargetAdjustments{}

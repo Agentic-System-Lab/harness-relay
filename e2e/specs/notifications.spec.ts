@@ -485,4 +485,62 @@ test.describe('the notification inbox', () => {
     await expect(highlighted).not.toHaveClass(/project-pending-highlight/, { timeout: 6500 });
     await expect(highlighted).toBeVisible();
   });
+
+  test('pending project working state ledger entries appear in Needs attention and For me to handle with click-to-highlight and in-place approval', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 3);
+    const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Ledger Project' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Ship static site via GitHub Pages', start: 'manual' },
+    });
+    const conv = await relay.api<{ id: string }>('/api/conversations', {
+      body: {
+        title: 'Deploy worker',
+        agents: [{ name: 'Claude', provider: 'claude', role: 'Engineer' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    await relay.api(`/api/conversations/${conv.id}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+
+    await page.goto(`${relay.base}/#/c/${conv.id}`);
+    await send(page, 'Deploy exclusively to GitHub Pages via Actions e2e:ledger=decision');
+    await finishedReply(page, 'Claude');
+
+    const ledgerRes = await relay.api<{ entries: { id: string; state: string; text: string }[] }>(`/api/groups/${group.id}/task/ledger`);
+    expect(ledgerRes.entries).toHaveLength(1);
+    const pendingEntry = ledgerRes.entries[0]!;
+    expect(pendingEntry.state).toBe('pending');
+
+    // Open Notification Inbox from Home: Needs attention is active first with localized "Ledger pending" pill.
+    await page.goto(`${relay.base}/#/`);
+    await bell(page).click();
+    const dialog = page.getByRole('dialog', { name: 'Notifications' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('tab', { name: /Needs attention/ })).toHaveAttribute('aria-selected', 'true');
+    const attnLedger = dialog.locator('.attention-item.attention-ledger-review').filter({ hasText: 'Deploy exclusively to GitHub Pages' });
+    await expect(attnLedger).toBeVisible({ timeout: TURN_MS });
+    await expect(attnLedger.locator('.attention-kind-pill')).toHaveText('Ledger pending');
+
+    // Clicking the inbox item navigates to #/task/<id>/pending/ledger/<entryId> and highlights it inside For me to handle.
+    await attnLedger.locator('a.attention-title').click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/pending/ledger/${pendingEntry.id}$`));
+    const highlighted = page.locator(`[id="${group.id}-pending-ledger-${pendingEntry.id}"]`);
+    await expect(highlighted).toBeVisible({ timeout: TURN_MS });
+    await expect(highlighted).toHaveClass(/project-pending-highlight/);
+    await expect(highlighted).toContainText('Deploy exclusively to GitHub Pages');
+
+    // Approving right inside For me to handle activates the ledger entry and clears it from both For me to handle and Needs attention.
+    await highlighted.getByRole('button', { name: 'Approve' }).click();
+    await expect(highlighted).toHaveCount(0, { timeout: TURN_MS });
+    const afterLedger = await relay.api<{ entries: { id: string; state: string }[] }>(`/api/groups/${group.id}/task/ledger`);
+    expect(afterLedger.entries[0]?.state).toBe('active');
+
+    await bell(page).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.attention-item.attention-ledger-review')).toHaveCount(0);
+  });
 });

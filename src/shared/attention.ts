@@ -1,5 +1,5 @@
 import { alertDetail, needsOf, snippet } from './notify';
-import type { ConversationSummary, HandBackReason, TaskBoard } from './types';
+import type { ConversationSummary, HandBackReason, LedgerCategory, TaskBoard } from './types';
 
 /*
  * Zero-model cross-conversation attention digest (RFC-003 B10).
@@ -17,6 +17,7 @@ export const ATTENTION_KINDS = [
   'blocked',
   'outbox',
   'adjustments',
+  'ledger-review',
   'memory-review',
   'brief',
   'opening-error',
@@ -26,7 +27,7 @@ export const ATTENTION_KINDS = [
 
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
-/** Fixed total priority order (1..15): live turn blocks first, then agent asks, stops, then deferred items. */
+/** Fixed total priority order (1..16): live turn blocks first, then agent asks, stops, then deferred items. */
 export const ATTENTION_PRIORITY: Record<AttentionKind, number> = Object.fromEntries(ATTENTION_KINDS.map((k, i) => [k, i + 1])) as Record<
   AttentionKind,
   number
@@ -36,6 +37,7 @@ export interface AttentionRef {
   conversationId?: string;
   groupId?: string;
   taskSeq?: number;
+  ledgerEntryId?: string;
   outboxId?: string;
   noteId?: string;
   approvalId?: string;
@@ -88,6 +90,16 @@ export interface AttentionBriefSource {
   createdAt: number;
 }
 
+export interface AttentionLedgerPendingSource {
+  id: string;
+  groupId: string;
+  groupName: string;
+  category: LedgerCategory;
+  text: string;
+  createdAt: number;
+  conversationId?: string;
+}
+
 export interface AttentionExpiredApprovalSource {
   id: string;
   conversationId: string;
@@ -103,6 +115,7 @@ export interface AttentionSources {
   replyTimeouts?: readonly AttentionReplyTimeoutSource[];
   outbox?: readonly AttentionOutboxSource[];
   briefs?: readonly AttentionBriefSource[];
+  ledgerPending?: readonly AttentionLedgerPendingSource[];
   memoryReview?: { count: number; oldestAt?: number };
   expiredApprovals?: readonly AttentionExpiredApprovalSource[];
 }
@@ -270,6 +283,23 @@ export function buildAttention(src: AttentionSources, scope: AttentionDigest['sc
       ...(b.detail ? { detail: snippet(b.detail) } : {}),
       since: b.createdAt,
       ref: { ...(b.conversationId ? { conversationId: b.conversationId } : {}), ...(b.groupId ? { groupId: b.groupId } : {}) },
+    });
+  }
+
+  // 4b. Pending project working state ledger proposals awaiting user approval (P1 B1)
+  for (const entry of src.ledgerPending ?? []) {
+    add({
+      key: `ledger-review:${entry.groupId}:${entry.id}`,
+      kind: 'ledger-review',
+      priority: ATTENTION_PRIORITY['ledger-review'],
+      title: entry.groupName,
+      detail: snippet(entry.text),
+      since: entry.createdAt,
+      ref: {
+        groupId: entry.groupId,
+        ledgerEntryId: entry.id,
+        ...(entry.conversationId ? { conversationId: entry.conversationId } : {}),
+      },
     });
   }
 

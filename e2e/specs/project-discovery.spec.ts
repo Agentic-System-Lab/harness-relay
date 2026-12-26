@@ -267,8 +267,10 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
   await finishedReply(page, 'Lead member');
   // Before execution tasks exist, the discovery chat composer is visible so the user can answer the lead member.
   await expect(page.locator('.composer')).toHaveCount(1);
-  await send(page, 'Focus on APAC and EU launch channels first.');
+  await send(page, 'Focus on APAC and EU launch channels first. e2e:ask');
   await finishedReply(page, 'Lead member');
+  // While still in discovery before execution tasks exist, the lead's follow-up question shows the waiting banner.
+  await expect(page.locator('.approval-banner')).toBeVisible();
 
   // Add an active execution task inside the same project.
   const execTask = await relay.api<{ id: string }>('/api/conversations', {
@@ -284,7 +286,8 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
   });
 
   // Once execution tasks exist and the discovery chat is idle, the bar switches to the completed state,
-  // routes straight to Project adjustments (primary CTA, no duplicate update button), and hides the chat composer and re-run actions.
+  // routes straight to Project adjustments (primary CTA, no duplicate update button), and hides the chat composer,
+  // unanswered-question prompts, and re-run actions.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await expect(bar).toContainText(en.taskGroup.discovery.barCompletedTitle, { timeout: TURN_MS });
   await expect(bar).toContainText(en.taskGroup.discovery.barCompletedHint);
@@ -292,10 +295,15 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
   await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalizeWithTasks })).toHaveCount(0);
   await expect(bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments })).toHaveClass(/\bprimary\b/);
   await expect(page.locator('.composer')).toHaveCount(0);
+  await expect(page.locator('.approval-banner')).toHaveCount(0);
+  await expect(page.locator('.ask-card')).toHaveCount(0);
   await expect(page.getByRole('button', { name: en.message.retry, exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: en.message.edit, exact: true })).toHaveCount(0);
   // Read-only and extension actions (copy, branch) remain available on the completed record.
   await expect(page.getByRole('button', { name: en.message.branch, exact: true }).first()).toBeVisible();
+  // And the completed discovery chat no longer surfaces as a stale "Answer needed" item in Needs attention.
+  const attnAfter = await relay.api<{ items: { kind: string; ref: { conversationId?: string } }[] }>('/api/attention');
+  expect(attnAfter.items.some((i) => i.kind === 'answer' && i.ref.conversationId === conversationId)).toBe(false);
 
   // Clicking "Go to Project adjustments" centers the Project adjustments panel in the visible screen across all device sizes.
   const viewports = [

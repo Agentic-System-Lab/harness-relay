@@ -11042,15 +11042,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // Attention item routing cross-checks (especially `to-user` -> project pending highlight).
+    // Attention item routing cross-checks (`to-user` & `ledger-review` -> project pending highlight).
     const attnKinds = [
       { ts: 'to-user' as const, bend: { $: 'AttnToUser' } },
+      { ts: 'ledger-review' as const, bend: { $: 'AttnLedgerReview' } },
       { ts: 'adjustments' as const, bend: { $: 'AttnAdjustments' } },
       { ts: 'brief' as const, bend: { $: 'AttnBrief' } },
       { ts: 'answer' as const, bend: { $: 'AttnOther' } },
     ];
     const classifyHref = (href: string): string => {
       if (href === '#/task/g1/pending/7') return 'TargetPendingWithSeq';
+      if (href === '#/task/g1/pending/ledger/pl_7') return 'TargetPendingWithLedger';
       if (href === '#/task/g1/pending') return 'TargetPending';
       if (href === '#/task/g1/adjustments') return 'TargetAdjustments';
       if (href === '#/c/c1/brief') return 'TargetBrief';
@@ -11061,16 +11063,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const k of attnKinds) {
       for (const hasGroup of [false, true]) {
         for (const hasConv of [false, true]) {
-          for (const hasSeq of [false, true]) {
+          for (const hasItemId of [false, true]) {
             const href = attentionHref({
               kind: k.ts,
               ref: {
                 ...(hasGroup ? { groupId: 'g1' } : {}),
                 ...(hasConv ? { conversationId: 'c1' } : {}),
-                ...(hasSeq ? { taskSeq: 7 } : {}),
+                ...(hasItemId && k.ts === 'to-user' ? { taskSeq: 7 } : {}),
+                ...(hasItemId && k.ts === 'ledger-review' ? { ledgerEntryId: 'pl_7' } : {}),
               },
             });
-            const bend = proj.attention_target!(k.bend, hasGroup, hasConv, hasSeq) as { $: string };
+            const bend = proj.attention_target!(k.bend, hasGroup, hasConv, hasItemId) as { $: string };
             expect(classifyHref(href)).toBe(bend.$);
           }
         }

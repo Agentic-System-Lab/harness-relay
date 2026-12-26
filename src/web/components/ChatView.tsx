@@ -2002,7 +2002,7 @@ export function ChatView({
         hasExecutionTasks,
       })
     : 'initial';
-  const showComposer = discoveryShowsComposer(isDiscovery, discoveryMode, running || held || command);
+  const showComposer = discoveryShowsComposer(isDiscovery, discoveryMode, running || held || command || Boolean(conv.queue?.length));
   // The lead agent's team design waits for the user: once they confirm it, the team answers.
   const awaitingConfirm = Boolean(pendingPlan(conv.messages));
   // An active hand-back note whose pending project messages can be processed directly from the chat.
@@ -2054,7 +2054,7 @@ export function ChatView({
   const leadText = leadLabel(lead ?? { provider: 'claude' });
   // An agent asked the user something and the team waits: its latest questions, and who asked.
   const lastUser = conv.messages.findLastIndex((m) => m.author.kind === 'user');
-  const questions = running ? [] : askingReplies(conv.messages, conv.pause);
+  const questions = running || !showComposer ? [] : askingReplies(conv.messages, conv.pause);
   // Still waited for while the team replies to another card's answer: answered once that is over.
   const answerLaterIds = new Set(running ? askingReplies(conv.messages, conv.pause).map((m) => m.id) : []);
   // Each of them gave the user steps to take (a steps card), and asked nothing else.
@@ -2689,6 +2689,7 @@ export function ChatView({
                 leadReview={m.plan || m.review ? Boolean(conv.settings.leadReview) : undefined}
                 readNext={m.review && m.review.status !== 'ready' ? i > nextReview : undefined}
                 onReviewAgain={
+                  showComposer &&
                   connected &&
                   mayReviewAgain({
                     busy: running,
@@ -2744,13 +2745,15 @@ export function ChatView({
                 <strong>{t.appPreview.notReadyTitle}</strong>
                 <span className="muted small">{notReady.problem}</span>
               </div>
-              <button
-                type="button"
-                className="ghost preview-fix"
-                onClick={() => onUseStep(`@${notReady.agentName} ${t.appPreview.notReadyDraft(notReady.problem)}`)}
-              >
-                {t.appPreview.askFix(notReady.agentName)}
-              </button>
+              {showComposer && (
+                <button
+                  type="button"
+                  className="ghost preview-fix"
+                  onClick={() => onUseStep(`@${notReady.agentName} ${t.appPreview.notReadyDraft(notReady.problem)}`)}
+                >
+                  {t.appPreview.askFix(notReady.agentName)}
+                </button>
+              )}
             </section>
           )}
           {readyCard && ready && (
@@ -3274,8 +3277,8 @@ export function ChatView({
               setAppPreview(null);
               setPreviewHidden(false);
             }}
-            onFeedback={onUseStep}
-            onSendMessage={connected ? (text) => send(text, []) : undefined}
+            onFeedback={showComposer ? onUseStep : undefined}
+            onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
           />
         </Deferred>
       )}

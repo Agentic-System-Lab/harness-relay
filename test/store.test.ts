@@ -2197,6 +2197,45 @@ describe('Store (SQLite)', () => {
     expect(new Store(db).list(() => false).find((c) => c.id === 'auto')?.confirmTeam).toBeUndefined();
   });
 
+  it('suppresses stale asking flag on idle completed project discovery chats once execution tasks exist', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'disc-proj', name: 'Proj' });
+    store.setTaskGroup('disc-proj', true, 'Clarify', 1000);
+    const disc: Conversation = {
+      ...sampleConversation(),
+      id: 'disc-1',
+      pause: { mode: 'roundtable', askers: ['a1'], rest: [], participants: ['a1'], round: 1, rounds: 1 },
+    };
+    store.create(disc);
+    store.moveToGroup('disc-1', 'disc-proj');
+    store.setTaskRole('disc-1', 'discovery');
+    store.saveMeta(disc);
+    // Before any execution tasks exist, discovery still reports asking: true.
+    expect(store.list(() => false).find((c) => c.id === 'disc-1')?.asking).toBe(true);
+    expect(new Store(db).list(() => false).find((c) => c.id === 'disc-1')?.asking).toBe(true);
+
+    // Once an execution task exists in the project, an idle discovery chat no longer reports asking: true.
+    const execTask: Conversation = {
+      ...sampleConversation(),
+      id: 'exec-1',
+    };
+    store.create(execTask);
+    store.moveToGroup('exec-1', 'disc-proj');
+    expect(store.list(() => false).find((c) => c.id === 'disc-1')?.asking).toBeUndefined();
+    expect(new Store(db).list(() => false).find((c) => c.id === 'disc-1')?.asking).toBeUndefined();
+
+    // If the discovery chat is still running or waiting, asking remains visible.
+    expect(store.list((id) => id === 'disc-1').find((c) => c.id === 'disc-1')?.asking).toBe(true);
+    expect(
+      store
+        .list(
+          () => false,
+          (id) => id === 'disc-1',
+        )
+        .find((c) => c.id === 'disc-1')?.asking,
+    ).toBe(true);
+  });
+
   it("keeps each member's own limit, only the one its CLI has, in conversations and templates", () => {
     const store = new Store(db);
     const conv: Conversation = {

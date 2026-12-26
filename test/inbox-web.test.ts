@@ -220,10 +220,14 @@ describe('the notification inbox in the page', () => {
     expect(nextInboxTab('attention', 'End')).toBe('suggestions');
   });
 
-  it('routes inbox to-user attention items to the project pending section with highlight seq and localizes every AttentionKind', () => {
-    // Even when `conversationId` names the source task, `to-user` opens the project's For me to handle section.
+  it('routes inbox to-user and ledger-review attention items to the project pending section with highlight target and localizes every AttentionKind', () => {
+    // Even when `conversationId` names the source task, `to-user` and `ledger-review` open the project's For me to handle section.
     expect(attentionHref({ kind: 'to-user', ref: { groupId: 'g/1', taskSeq: 19, conversationId: 'c1' } })).toBe('#/task/g%2F1/pending/19');
     expect(attentionHref({ kind: 'to-user', ref: { groupId: 'g1', conversationId: 'c1' } })).toBe('#/task/g1/pending');
+    expect(attentionHref({ kind: 'ledger-review', ref: { groupId: 'g/1', ledgerEntryId: 'pl_abc', conversationId: 'c1' } })).toBe(
+      '#/task/g%2F1/pending/ledger/pl_abc',
+    );
+    expect(attentionHref({ kind: 'ledger-review', ref: { groupId: 'g1', conversationId: 'c1' } })).toBe('#/task/g1/pending');
     expect(attentionHref({ kind: 'adjustments', ref: { groupId: 'g1' } })).toBe('#/task/g1/adjustments');
     expect(attentionHref({ kind: 'brief', ref: { groupId: 'g1', conversationId: 'c1' } })).toBe('#/c/c1/brief');
     expect(attentionHref({ kind: 'answer', ref: { conversationId: 'c2' } })).toBe('#/c/c2');
@@ -237,5 +241,7 @@ describe('the notification inbox in the page', () => {
     }
     expect(en.longTerm.attentionKindLabels['to-user']).toBe('Project message');
     expect(zhTW.longTerm.attentionKindLabels['to-user']).toBe('專案訊息');
+    expect(en.longTerm.attentionKindLabels['ledger-review']).toBe('Ledger pending');
+    expect(zhTW.longTerm.attentionKindLabels['ledger-review']).toBe('帳本待確認');
   });
 });

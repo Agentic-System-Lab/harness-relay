@@ -239,6 +239,8 @@ export function nextInboxTab(current: InboxTab, key: 'ArrowLeft' | 'ArrowRight' 
  * Where clicking a Needs-attention item in the notification inbox opens:
  * - `to-user`: ALWAYS the project's For me to handle section (`#/task/<groupId>/pending/<seq>`) so the user sees
  *   and handles the highlighted item in place, even when `ref.conversationId` names the source task.
+ * - `ledger-review`: ALWAYS the project's For me to handle section (`#/task/<groupId>/pending/ledger/<entryId>`)
+ *   so the user sees and approves or removes the highlighted pending ledger entry in place.
  * - `adjustments`: the project's adjustments panel (`#/task/<groupId>/adjustments`).
  * - `brief`: the discovery chat's brief dialog (`#/c/<conversationId>/brief`).
  * - Otherwise its conversation, its project page, or Settings → Lead member.
@@ -251,6 +253,14 @@ export function attentionHref(item: Pick<AttentionItem, 'kind' | 'ref'>): string
       id: item.ref.groupId,
       section: 'pending',
       ...(item.ref.taskSeq !== undefined ? { pendingSeq: item.ref.taskSeq } : {}),
+    });
+  }
+  if (item.kind === 'ledger-review' && item.ref.groupId) {
+    return hashFor({
+      page: 'task',
+      id: item.ref.groupId,
+      section: 'pending',
+      ...(item.ref.ledgerEntryId ? { pendingLedgerId: item.ref.ledgerEntryId } : {}),
     });
   }
   if (item.kind === 'adjustments' && item.ref.groupId) {

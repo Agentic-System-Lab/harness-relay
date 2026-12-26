@@ -10991,6 +10991,20 @@ def Laws.attention_to_user_without_seq_targets_pending_section(has_conv):
     case False{}:
       {==}
 
+def Laws.attention_ledger_review_with_id_always_targets_pending_highlight(has_conv):
+  match has_conv:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.attention_ledger_review_without_id_targets_pending_section(has_conv):
+  match has_conv:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.attention_adjustments_targets_adjustments_panel(has_conv, has_seq):
   match has_conv has_seq:
     case True{} True{}:

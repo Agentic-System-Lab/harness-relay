@@ -2188,6 +2188,7 @@ export const en: Messages = {
       blocked: 'Goal held up',
       outbox: 'Pending send',
       adjustments: 'Adjustments',
+      'ledger-review': 'Ledger pending',
       'memory-review': 'Memory review',
       brief: 'Brief ready',
       'opening-error': 'Start failed',
