@@ -469,15 +469,24 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   const [ledgerCat, setLedgerCat] = useState<LedgerCategory>('constraint');
   const [ledgerText, setLedgerText] = useState('');
   const [ledgerBusy, setLedgerBusy] = useState(false);
+  const ledgerAsked = useRef(0);
+
+  const applyLedger = useCallback((entries: ProjectLedgerEntry[]) => {
+    ledgerAsked.current += 1;
+    setLedger(entries);
+    setLedgerLoaded(true);
+  }, []);
 
   const loadLedger = useCallback(async () => {
+    const n = ++ledgerAsked.current;
     try {
       const res = await api.projectLedger(id);
+      if (n !== ledgerAsked.current) return;
       setLedger(res.entries);
     } catch {
       /* ignore when not a task group */
     } finally {
-      setLedgerLoaded(true);
+      if (n === ledgerAsked.current) setLedgerLoaded(true);
     }
   }, [id]);
 
@@ -1085,13 +1094,13 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             onApproveLedger={(entryId) =>
               act(async () => {
                 const res = await api.updateProjectLedger(id, entryId, { state: 'active' });
-                setLedger(res.entries);
+                applyLedger(res.entries);
               })
             }
             onDeleteLedger={(entryId) =>
               act(async () => {
                 const res = await api.deleteProjectLedger(id, entryId);
-                setLedger(res.entries);
+                applyLedger(res.entries);
               })
             }
             onReadNow={(convId) => act(() => api.readTaskMessages(id, convId))}
@@ -1272,7 +1281,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   setLedgerBusy(true);
                   try {
                     const res = await api.addProjectLedger(id, { category: ledgerCat, text: ledgerText.trim() });
-                    setLedger(res.entries);
+                    applyLedger(res.entries);
                     setLedgerText('');
                   } finally {
                     setLedgerBusy(false);
@@ -1301,7 +1310,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                             setLedgerBusy(true);
                             try {
                               const res = await api.updateProjectLedger(id, entry.id, { state: 'active' });
-                              setLedger(res.entries);
+                              applyLedger(res.entries);
                               await onChanged?.();
                             } finally {
                               setLedgerBusy(false);
@@ -1319,7 +1328,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                           setLedgerBusy(true);
                           try {
                             const res = await api.deleteProjectLedger(id, entry.id);
-                            setLedger(res.entries);
+                            applyLedger(res.entries);
                             await onChanged?.();
                           } finally {
                             setLedgerBusy(false);
