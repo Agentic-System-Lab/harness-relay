@@ -232,12 +232,13 @@ test.describe('the guided tour', () => {
     // The chat's computer is new since then: unread, not updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('use Search or Ask lead (text/voice) to check progress and route anywhere.');
+    await expect(tour(page)).toContainText('Follow replies, listen, or stop; use Search or Ask lead (voice in/out) to check progress.');
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
-    await expect(tour(page)).toContainText('ask that member privately in a side panel');
-    await expect(tour(page)).toContainText('past follow-ups stay clickable, including on shared pages');
+    await expect(tour(page)).toContainText('Listen to any reply or round briefing');
+    await expect(tour(page)).toContainText('follow up privately on a reply or selection in a side panel');
+    await expect(tour(page)).toContainText('past follow-ups stay clickable');
     await expect(tour(page)).toContainText('/ picks skills; replies can hold cards');
     // Views & app previews: dedicated topic for interactive views, SVGs, diagrams, live app previews, region tagging, and auto-refresh.
     await listed(page, 'Views & app previews').click();

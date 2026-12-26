@@ -530,6 +530,8 @@ test.describe('the sidebar', () => {
     const actions = page.locator('.chat-head-actions');
     await expect(actions.getByRole('button')).toHaveText([
       'Pin',
+      'Auto-read new replies',
+      'Live streaming speech',
       'Share',
       'Files',
       'Automation',
