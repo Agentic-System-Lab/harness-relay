@@ -29,9 +29,6 @@ process.env.RELAY_SUGGESTIONS = 'off';
 process.env.RELAY_BACKGROUND_JOBS = 'off';
 process.env.RELAY_WORKSPACE_INDEX = 'off';
 process.env.RELAY_COST_PROXY = 'off';
-// Cross-thread wake coalescing defaults to 3 s in production (RFC-002); tests expect immediate wakes unless
-// they explicitly configure `taskWakeBatchSeconds` (`test/task-wake-rfc002.test.ts`).
-process.env.RELAY_TASK_WAKE_BATCH_SECONDS = '0';
 
 /*
  * Windows' temporary folder may be named by its short 8.3 name (`C:\Users\RUNNER~1\…` for a user
