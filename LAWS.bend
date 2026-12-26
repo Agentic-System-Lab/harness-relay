@@ -7594,3 +7594,24 @@ law default_folder_create_failure_falls_back_to_home:
 
 law default_folder_create_success_keeps_chats:
   {Inst.desktop_default_folder_outcome(Inst.desktop_default_folder(False{}, Inst.SavedNone{}, False{}), True{}) == Inst.DefaultFolderDec{Inst.SourceChats{}, True{}, Inst.PersistChats{}} : Inst.DefaultFolderDecision}
+
+# --- GitHub CLI missing / signed-out guidance (`src/web/share.ts`) ----------
+
+law gh_help_missing_routes_to_settings:
+  {Inst.gh_help_decision(Inst.GhProbMissing{}, False{}) == Inst.GhHelpDec{Inst.GhHelpInstallSettings{}, True{}, False{}, False{}} : Inst.GhHelpDecision}
+
+law gh_help_signed_out_offers_signin:
+  {Inst.gh_help_decision(Inst.GhProbSignedOut{}, False{}) == Inst.GhHelpDec{Inst.GhHelpSignIn{}, False{}, True{}, True{}} : Inst.GhHelpDecision}
+
+law gh_help_signed_in_clears_actions:
+  for prob: Inst.GhProblemKind
+  {Inst.gh_help_decision(prob, True{}) == Inst.GhHelpDec{Inst.GhHelpSignedIn{}, False{}, False{}, False{}} : Inst.GhHelpDecision}
+
+law gh_help_missing_never_shows_signin_or_terminal:
+  for signed_in: Bool
+  {Inst.gh_help_shows_signin_or_terminal(Inst.gh_help_decision(Inst.GhProbMissing{}, signed_in)) == False{} : Bool}
+
+law gh_help_settings_and_terminal_exclusive:
+  for prob: Inst.GhProblemKind
+  for signed_in: Bool
+  {Inst.gh_help_settings_and_terminal_both(Inst.gh_help_decision(prob, signed_in)) == False{} : Bool}

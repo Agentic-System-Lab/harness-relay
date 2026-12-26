@@ -3858,6 +3858,7 @@ export const zhTW = {
     creating: '正在建立連結…',
     created: '連結已建立。',
     failed: '現在無法建立連結。',
+    installFirst: '要先安裝 GitHub CLI，才能建立連結。',
     signInFirst: '要先登入 GitHub，才能建立連結。',
     copyLink: '複製',
     open: '開啟',
@@ -3917,12 +3918,10 @@ export const zhTW = {
     /** What to do when the GitHub CLI cannot be used (GhHelp). */
     gh: {
       missingTitle: '找不到 GitHub CLI（gh）',
-      missingIntro: '建立和移除連結都要用執行 Harness Relay 那台電腦上的 GitHub CLI。請在那台電腦上：',
-      install: (min: string) => `安裝 GitHub CLI（${min} 以上）：`,
-      installSite: '下載頁 cli.github.com',
-      installOr: '，或用指令安裝：',
-      linuxGuide: '安裝說明',
-      login: '在終端機執行這個指令登入 GitHub（選 GitHub.com，再依指示用瀏覽器登入）：',
+      missingIntro: '這個功能需要執行 Harness Relay 那台電腦上的 GitHub CLI。請直接到「設定 → 工具 → 常用 App → GitHub」安裝並登入：',
+      openSettings: '前往設定安裝 GitHub CLI',
+      installInSettings: (min: string) =>
+        `在「設定 → 工具 → 常用 App → GitHub」按「安裝 GitHub CLI」（需 ${min} 以上），裝好後直接在同一個位置登入 GitHub。`,
       signInHere: '在這裡登入：GitHub 會給你一組代碼，到它的頁面輸入即可，不必開終端機。',
       signInScope:
         '這會登入那台電腦上的 GitHub CLI，權限是 gh 一般的範圍（repository、組織、gist），那裡每個使用 gh 的程式都能用，包括成員。',
@@ -3932,7 +3931,6 @@ export const zhTW = {
       loginHelp: '指令說明',
       noAccount: '還沒有 GitHub 帳號？',
       signup: '免費註冊一個',
-      restart: '裝好之後還是說找不到的話，重新啟動 Harness Relay，讓它讀到新的 PATH。',
       signedOutTitle: 'GitHub CLI（gh）還沒登入',
       signedOutIntro: '執行 Harness Relay 的這台電腦已經裝了 gh，但還沒登入 GitHub 帳號：',
       retryLink: '完成後回到這裡，再按一次「建立分享連結」。',
