@@ -9482,6 +9482,70 @@ def Laws.tts_backend_auto_keeps_installed_cpu(apple, cuda, py):
     case True{} True{}:
       {==}
 
+def Laws.tts_cuda_wheel_unsupported_platform_none(ver):
+  match ver:
+    case VoiceOut.CudaBelow12_1{}:
+      {==}
+    case VoiceOut.Cuda12_1{}:
+      {==}
+    case VoiceOut.Cuda12_4{}:
+      {==}
+    case VoiceOut.Cuda12_6{}:
+      {==}
+    case VoiceOut.Cuda12_8{}:
+      {==}
+    case VoiceOut.Cuda13Plus{}:
+      {==}
+
+def Laws.tts_cuda_wheel_below_12_1_none(plat):
+  match plat:
+    case VoiceOut.PlatDarwinArm64{}:
+      {==}
+    case VoiceOut.PlatDarwinX64{}:
+      {==}
+    case VoiceOut.PlatLinuxX64{}:
+      {==}
+    case VoiceOut.PlatLinuxArm64{}:
+      {==}
+    case VoiceOut.PlatWinX64{}:
+      {==}
+    case VoiceOut.PlatWinArm64{}:
+      {==}
+
+def Laws.tts_cuda_arm64_no_legacy_wheels():
+  {==}
+
+def Laws.tts_cuda_13_uses_cu130():
+  {==}
+
+def Laws.tts_cuda_memory_discrete_takes_precedence(plat, unified_na):
+  match plat:
+    case VoiceOut.PlatDarwinArm64{}:
+      {==}
+    case VoiceOut.PlatDarwinX64{}:
+      {==}
+    case VoiceOut.PlatLinuxX64{}:
+      {==}
+    case VoiceOut.PlatLinuxArm64{}:
+      {==}
+    case VoiceOut.PlatWinX64{}:
+      {==}
+    case VoiceOut.PlatWinArm64{}:
+      {==}
+
+def Laws.tts_cuda_memory_x64_never_unified(has_vram, unified_na):
+  match has_vram:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.tts_cuda_memory_arm64_unified_fallback():
+  {==}
+
+def Laws.tts_cuda_memory_arm64_without_na_unknown():
+  {==}
+
 def Laws.workspace_ask_refuses_while_streaming(lead_paused, closing):
   {==}
 

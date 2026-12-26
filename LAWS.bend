@@ -7094,6 +7094,54 @@ law tts_backend_auto_keeps_installed_cpu:
   for py: Bool
   {VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, apple, cuda, False{}, False{}, True{}, py) == VoiceOut.BackendCpu{} : VoiceOut.LocalBackendId}
 
+law tts_cuda_wheel_unsupported_platform_none:
+  for ver: VoiceOut.CudaVerBand
+  {Bool.and(
+    Bool.and(
+      VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatDarwinArm64{}, ver)),
+      VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatDarwinX64{}, ver))
+    ),
+    VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatWinArm64{}, ver))
+  ) == True{} : Bool}
+
+law tts_cuda_wheel_below_12_1_none:
+  for plat: VoiceOut.TtsPlatform
+  {VoiceOut.tts_cuda_wheel_tag(plat, VoiceOut.CudaBelow12_1{}) == VoiceOut.WheelNone{} : VoiceOut.CudaWheelTag}
+
+law tts_cuda_arm64_no_legacy_wheels:
+  {Bool.and(
+    VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatLinuxArm64{}, VoiceOut.Cuda12_1{})),
+    VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatLinuxArm64{}, VoiceOut.Cuda12_4{}))
+  ) == True{} : Bool}
+
+law tts_cuda_13_uses_cu130:
+  {Bool.and(
+    Bool.and(
+      VoiceOut.is_wheel_cu130(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatLinuxX64{}, VoiceOut.Cuda13Plus{})),
+      VoiceOut.is_wheel_cu130(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatLinuxArm64{}, VoiceOut.Cuda13Plus{}))
+    ),
+    VoiceOut.is_wheel_cu130(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatWinX64{}, VoiceOut.Cuda13Plus{}))
+  ) == True{} : Bool}
+
+law tts_cuda_memory_discrete_takes_precedence:
+  for plat: VoiceOut.TtsPlatform
+  for unified_na: Bool
+  {VoiceOut.tts_cuda_memory_source(plat, True{}, unified_na) == VoiceOut.MemDiscreteVram{} : VoiceOut.CudaMemSource}
+
+law tts_cuda_memory_x64_never_unified:
+  for has_vram: Bool
+  for unified_na: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.is_mem_unified_ram(VoiceOut.tts_cuda_memory_source(VoiceOut.PlatLinuxX64{}, has_vram, unified_na))),
+    Bool.not(VoiceOut.is_mem_unified_ram(VoiceOut.tts_cuda_memory_source(VoiceOut.PlatWinX64{}, has_vram, unified_na)))
+  ) == True{} : Bool}
+
+law tts_cuda_memory_arm64_unified_fallback:
+  {VoiceOut.tts_cuda_memory_source(VoiceOut.PlatLinuxArm64{}, False{}, True{}) == VoiceOut.MemUnifiedRam{} : VoiceOut.CudaMemSource}
+
+law tts_cuda_memory_arm64_without_na_unknown:
+  {VoiceOut.tts_cuda_memory_source(VoiceOut.PlatLinuxArm64{}, False{}, False{}) == VoiceOut.MemUnknown{} : VoiceOut.CudaMemSource}
+
 # --- Ask the lead member (background panel & streaming) ---------------------
 
 law workspace_ask_refuses_while_streaming:

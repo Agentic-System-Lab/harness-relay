@@ -16,6 +16,7 @@ import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
 import {
   BUILTIN_TW_REF_VOICE_TEXT,
+  isNvidiaUnifiedMemoryOutput,
   parseNvidiaPrimaryGpuMemory,
   parseNvidiaSmiCudaVersion,
   resolveCudaWheelTag,
@@ -29,6 +30,7 @@ import {
 import {
   CUDA_QWEN_MODEL_ID,
   CUDA_QWEN_MODEL_REVISION,
+  CUDA_TTS_WORKER_SCRIPT,
   MLX_QWEN_MODEL_ID,
   MLX_QWEN_MODEL_REVISION,
   QWEN_TTS_BASE_MODEL_ID,
@@ -1335,19 +1337,205 @@ describe('TtsService & /api/tts routes', () => {
     expect(fbSpawns).toContain(cpuBin);
     cudaFbTts.shutdown();
 
-    // 5. Cross-platform nvidia-smi CUDA version parsing & PyTorch wheel selection (Linux/WSL2 + Windows x64).
+    // 5. Cross-platform nvidia-smi CUDA version parsing & PyTorch wheel selection (Linux x64/arm64 + Windows x64).
     expect(parseNvidiaSmiCudaVersion('| NVIDIA-SMI 570.12  Driver Version: 570.12  CUDA Version: 12.8 |')).toEqual({
       major: 12,
       minor: 8,
     });
-    expect(parseNvidiaSmiCudaVersion('| NVIDIA-SMI 580.00  CUDA Version: 13.0 |')).toEqual({ major: 13, minor: 0 });
+    expect(parseNvidiaSmiCudaVersion('| NVIDIA-SMI 580.178.04  Driver Version: 580.178.04  CUDA Version: 13.0 |')).toEqual({
+      major: 13,
+      minor: 0,
+    });
     expect(parseNvidiaSmiCudaVersion('| NVIDIA-SMI 470.00  CUDA Version: 11.4 |')).toBeUndefined();
-    expect(resolveCudaWheelTag(13, 0)).toBe('cu128');
+    expect(resolveCudaWheelTag(13, 0)).toBe('cu130');
     expect(resolveCudaWheelTag(12, 8)).toBe('cu128');
     expect(resolveCudaWheelTag(12, 6)).toBe('cu126');
     expect(resolveCudaWheelTag(12, 4)).toBe('cu124');
     expect(resolveCudaWheelTag(12, 1)).toBe('cu121');
+    expect(resolveCudaWheelTag(12, 0)).toBeUndefined();
     expect(resolveCudaWheelTag(11, 8)).toBeUndefined();
+    // Linux arm64 (e.g. NVIDIA GB10 / DGX Spark, Grace, Jetson): PyTorch publishes official aarch64 CUDA wheels from cu126+.
+    expect(resolveCudaWheelTag(13, 0, 'arm64', 'linux')).toBe('cu130');
+    expect(resolveCudaWheelTag(12, 8, 'arm64', 'linux')).toBe('cu128');
+    expect(resolveCudaWheelTag(12, 6, 'arm64', 'linux')).toBe('cu126');
+    expect(resolveCudaWheelTag(12, 4, 'arm64', 'linux')).toBeUndefined();
+    expect(resolveCudaWheelTag(12, 1, 'arm64', 'linux')).toBeUndefined();
+    // Windows arm64 & macOS never resolve a CUDA wheel tag.
+    expect(resolveCudaWheelTag(13, 0, 'arm64', 'win32')).toBeUndefined();
+    expect(resolveCudaWheelTag(13, 0, 'arm64', 'darwin')).toBeUndefined();
+
+    // Unified-memory nvidia-smi output detection (NVIDIA GB10 / DGX Spark reports `[N/A], [N/A]`) and primary GPU (`cuda:0`) bounds.
+    expect(isNvidiaUnifiedMemoryOutput('[N/A], [N/A]\n')).toBe(true);
+    expect(isNvidiaUnifiedMemoryOutput('N/A, N/A\n')).toBe(true);
+    expect(isNvidiaUnifiedMemoryOutput('[Not Supported], [Not Supported]\n')).toBe(true);
+    expect(isNvidiaUnifiedMemoryOutput('Not Supported, Not Supported\n')).toBe(true);
+    // Multi-GPU where cuda:0 is unified `[N/A]` and cuda:1 is discrete must inspect cuda:0 only.
+    expect(parseNvidiaPrimaryGpuMemory('[N/A], [N/A]\n16384, 12288\n')).toBeUndefined();
+    expect(isNvidiaUnifiedMemoryOutput('[N/A], [N/A]\n16384, 12288\n')).toBe(true);
+    // Empty second column must not coerce to 0 MiB free.
+    expect(parseNvidiaPrimaryGpuMemory('16384, \n')).toBeUndefined();
+    expect(isNvidiaUnifiedMemoryOutput('16384, 12288\n')).toBe(false);
+    expect(isNvidiaUnifiedMemoryOutput('[N/A, N/A]\n')).toBe(false);
+    expect(isNvidiaUnifiedMemoryOutput('')).toBe(false);
+    expect(isNvidiaUnifiedMemoryOutput('error message\n')).toBe(false);
+
+    // Linux arm64 NVIDIA GB10 / DGX Spark (CUDA 13.0, unified memory): selects qwen-cuda, installs cu130 wheels
+    // (including fallback when cudaWheelTag is omitted), resolves snapshot locally in offline probe/worker,
+    // computes unified memory fit, and refuses install if unified memory is insufficient.
+    const armCudaRoot = join(root, 'tts-linux-arm64-cuda');
+    const armCudaPython = join(armCudaRoot, 'cuda', 'venv', 'bin', 'python');
+    let armTorchIndexArg: string | undefined;
+    let armProbeScript: string | undefined;
+    const armCudaTts = new TtsService(settings, {
+      dir: armCudaRoot,
+      platform: 'linux',
+      arch: 'arm64',
+      pythonBin: '/usr/bin/python3',
+      uvBin: '/home/user/.local/bin/uv',
+      hardware: {
+        platform: 'linux-arm64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (13.x)',
+        cudaMajor: 13,
+        recommendedBackend: 'qwen-cuda',
+      },
+      probeMemory: () => ({
+        totalRamBytes: 121 * 1024 ** 3,
+        availableRamBytes: 109 * 1024 ** 3,
+        unifiedMemory: true,
+      }),
+      run: async (opts) => {
+        if (opts.bin === '/home/user/.local/bin/uv' && opts.args[0] === 'venv') {
+          mkdirSync(join(armCudaRoot, 'cuda', 'venv', 'bin'), { recursive: true });
+          writeFileSync(armCudaPython, '#!/bin/sh\n', { mode: 0o755 });
+        }
+        if (opts.bin === '/home/user/.local/bin/uv' && opts.args[0] === 'pip') {
+          const idx = opts.args.indexOf('--index-url');
+          if (idx >= 0) armTorchIndexArg = opts.args[idx + 1];
+        }
+        if (opts.bin === armCudaPython && !opts.keepStdinOpen && opts.args.includes('-c')) {
+          const script = opts.args[opts.args.indexOf('-c') + 1] ?? '';
+          if (script.includes('Qwen3TTSModel')) armProbeScript = script;
+        }
+        return {
+          code: 0,
+          signal: null,
+          stdout: 'ok\n',
+          stdoutBytes: Buffer.from('ok\n'),
+          stdoutTruncated: false,
+          stdoutSize: 3,
+          stderr: '',
+          aborted: false,
+          timedOut: false,
+        };
+      },
+    });
+    armCudaTts.update({ mode: 'local', localBackend: 'auto' });
+    const armSt = armCudaTts.status();
+    expect(armSt.local.activeBackend).toBe('qwen-cuda');
+    expect(armSt.local.hardware.unifiedMemory).toBe(true);
+    expect(armSt.local.hardware.gpuMemoryTotalBytes).toBe(121 * 1024 ** 3);
+    expect(armSt.local.hardware.gpuMemoryAvailableBytes).toBeGreaterThan(80 * 1024 ** 3);
+    const armBackend = armSt.local.backends.find((b) => b.id === 'qwen-cuda');
+    expect(armBackend?.supported).toBe(true);
+    expect(armBackend?.recommended).toBe(true);
+    expect(armBackend?.fit).toBe('fits');
+    armCudaTts.install('kokoro-v1.1', 'qwen-cuda');
+    await vi.waitFor(() => expect(armCudaTts.status().local.job?.state).toBe('success'));
+    expect(armTorchIndexArg).toBe('https://download.pytorch.org/whl/cu130');
+    // Both offline CUDA probe and resident worker must resolve the pinned snapshot locally via
+    // snapshot_download(..., local_files_only=True) before Qwen3TTSModel.from_pretrained()
+    // (qwen-tts==0.1.1 drops `revision` when loading speech_tokenizer/config.json).
+    expect(armProbeScript).toContain('snapshot_download(sys.argv[1], revision=(sys.argv[2] or None), local_files_only=True)');
+    expect(armProbeScript).toContain('Qwen3TTSModel.from_pretrained(snap,');
+    expect(CUDA_TTS_WORKER_SCRIPT).toContain('snapshot_download(model_id, revision=rev, local_files_only=True)');
+    expect(CUDA_TTS_WORKER_SCRIPT).toContain('Qwen3TTSModel.from_pretrained(model_path, **kwargs)');
+    armCudaTts.shutdown();
+
+    // Linux arm64 unified memory insufficient (< 3.5 GiB available): downgrades recommendation to CPU and refuses install.
+    const armLowMemTts = new TtsService(settings, {
+      dir: join(root, 'tts-linux-arm64-low-mem'),
+      platform: 'linux',
+      arch: 'arm64',
+      pythonBin: '/usr/bin/python3',
+      hardware: {
+        platform: 'linux-arm64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (13.x)',
+        cudaMajor: 13,
+        cudaWheelTag: 'cu130',
+        recommendedBackend: 'qwen-cuda',
+      },
+      probeMemory: () => ({
+        totalRamBytes: 8 * 1024 ** 3,
+        availableRamBytes: 2 * 1024 ** 3,
+        unifiedMemory: true,
+      }),
+    });
+    const armLowSt = armLowMemTts.status();
+    const armLowInfo = armLowSt.local.backends.find((b) => b.id === 'qwen-cuda');
+    expect(armLowSt.local.hardware.unifiedMemory).toBe(true);
+    expect(armLowInfo?.fit).toBe('insufficient');
+    expect(armLowInfo?.recommended).toBe(false);
+    expect(armLowSt.local.hardware.recommendedBackend).toBe('sherpa-cpu');
+    expect(() => armLowMemTts.install('kokoro-v1.1', 'qwen-cuda')).toThrow(/memory|記憶體/i);
+    armLowMemTts.shutdown();
+
+    // Linux arm64 with discrete GPU VRAM reported uses discrete VRAM (not unified RAM, even if base hardware hinted unifiedMemory).
+    const armDiscreteTts = new TtsService(settings, {
+      dir: join(root, 'tts-linux-arm64-discrete'),
+      platform: 'linux',
+      arch: 'arm64',
+      pythonBin: '/usr/bin/python3',
+      hardware: {
+        platform: 'linux-arm64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        cudaWheelTag: 'cu128',
+        unifiedMemory: true,
+        recommendedBackend: 'qwen-cuda',
+      },
+      probeMemory: () => ({
+        totalRamBytes: 128 * 1024 ** 3,
+        availableRamBytes: 100 * 1024 ** 3,
+        unifiedMemory: false,
+        gpuVramTotalBytes: 24 * 1024 ** 3,
+        gpuVramFreeBytes: 20 * 1024 ** 3,
+      }),
+    });
+    const armDiscreteSt = armDiscreteTts.status();
+    expect(armDiscreteSt.local.hardware.unifiedMemory).toBeUndefined();
+    expect(armDiscreteSt.local.hardware.gpuMemoryTotalBytes).toBe(24 * 1024 ** 3);
+    expect(armDiscreteSt.local.hardware.gpuMemoryAvailableBytes).toBe(20 * 1024 ** 3);
+    armDiscreteTts.shutdown();
+
+    // Linux x64 with unavailable VRAM never falls back to host RAM or leaks unifiedMemory: true (stays unknown).
+    const x64UnknownVramTts = new TtsService(settings, {
+      dir: join(root, 'tts-linux-x64-unknown-vram'),
+      platform: 'linux',
+      arch: 'x64',
+      pythonBin: '/usr/bin/python3',
+      hardware: {
+        platform: 'linux-x64',
+        gpu: 'cuda',
+        gpuLabel: 'NVIDIA CUDA (12.x)',
+        cudaMajor: 12,
+        cudaWheelTag: 'cu128',
+        unifiedMemory: true,
+        recommendedBackend: 'qwen-cuda',
+      },
+      probeMemory: () => ({
+        totalRamBytes: 64 * 1024 ** 3,
+        availableRamBytes: 50 * 1024 ** 3,
+        unifiedMemory: true,
+      }),
+    });
+    const x64UnknownSt = x64UnknownVramTts.status();
+    expect(x64UnknownSt.local.hardware.unifiedMemory).toBeUndefined();
+    expect(x64UnknownSt.local.hardware.gpuMemoryAvailableBytes).toBeUndefined();
+    expect(x64UnknownSt.local.backends.find((b) => b.id === 'qwen-cuda')?.fit).toBe('unknown');
+    x64UnknownVramTts.shutdown();
 
     // Windows x64 NVIDIA CUDA GPU: supported when Python/uv is present, uses Scripts/python.exe, refuses when Python missing.
     const winCudaTts = new TtsService(settings, {

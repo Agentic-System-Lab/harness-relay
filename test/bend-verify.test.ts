@@ -47,6 +47,9 @@ import {
   ttsMayAutoPlay,
   ttsPlaybackOnCapture,
   ttsSegmentSpoken,
+  ttsCudaMemorySource,
+  ttsCudaPlatformSupported,
+  ttsResolveCudaWheelTag,
   ttsSelectLocalBackend,
   ttsWarmupShouldRun,
 } from '../src/shared/speechScript';
@@ -9577,6 +9580,51 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    // 10. CUDA platform support, wheel tag selection & unified-memory source (all states)
+    const ttsPlatforms: Array<[string, string, string]> = [
+      ['darwin', 'arm64', 'PlatDarwinArm64'],
+      ['darwin', 'x64', 'PlatDarwinX64'],
+      ['linux', 'x64', 'PlatLinuxX64'],
+      ['linux', 'arm64', 'PlatLinuxArm64'],
+      ['win32', 'x64', 'PlatWinX64'],
+      ['win32', 'arm64', 'PlatWinArm64'],
+    ];
+    const cudaVerBands: Array<[number, number, string]> = [
+      [11, 8, 'CudaBelow12_1'],
+      [12, 0, 'CudaBelow12_1'],
+      [12, 1, 'Cuda12_1'],
+      [12, 4, 'Cuda12_4'],
+      [12, 6, 'Cuda12_6'],
+      [12, 8, 'Cuda12_8'],
+      [13, 0, 'Cuda13Plus'],
+    ];
+    const wheelTagMap: Record<string, ReturnType<typeof ttsResolveCudaWheelTag>> = {
+      WheelNone: undefined,
+      WheelCu121: 'cu121',
+      WheelCu124: 'cu124',
+      WheelCu126: 'cu126',
+      WheelCu128: 'cu128',
+      WheelCu130: 'cu130',
+    };
+    const memSourceMap: Record<string, ReturnType<typeof ttsCudaMemorySource>> = {
+      MemDiscreteVram: 'discrete-vram',
+      MemUnifiedRam: 'unified-ram',
+      MemUnknown: 'unknown',
+    };
+    for (const [plat, arch, pTag] of ttsPlatforms) {
+      expect(ttsCudaPlatformSupported(plat, arch)).toBe(vo.tts_cuda_platform_supported!({ $: pTag }));
+      for (const [major, minor, vTag] of cudaVerBands) {
+        const bendWheel = vo.tts_cuda_wheel_tag!({ $: pTag }, { $: vTag }) as { $: string };
+        expect(ttsResolveCudaWheelTag(plat, arch, major, minor)).toBe(wheelTagMap[bendWheel.$]);
+      }
+      for (const hasDiscreteVram of bools) {
+        for (const unifiedNa of bools) {
+          const bendMem = vo.tts_cuda_memory_source!({ $: pTag }, hasDiscreteVram, unifiedNa) as { $: string };
+          expect(ttsCudaMemorySource(plat, arch, hasDiscreteVram, unifiedNa)).toBe(memSourceMap[bendMem.$]);
+        }
+      }
+    }
+
     // Drive real production code (`extractMessageSpeech` & `TtsService`) to confirm invariants hold end-to-end.
     const spoken = extractMessageSpeech(
       {
@@ -9628,6 +9676,48 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       gpuTts.update({ localBackend: 'sherpa-cpu' });
       expect(gpuTts.status().local.activeBackend).toBe('sherpa-cpu');
       gpuTts.shutdown();
+
+      // Drive live TtsService for Bend CUDA memory-source invariants (arm64 unified vs discrete, x64 never unified).
+      const gib = 1024 ** 3;
+      const armUnified = new TtsService(settings, {
+        dir: join(tmp, 'tts-arm-unified'),
+        platform: 'linux',
+        arch: 'arm64',
+        pythonBin: '/usr/bin/python3',
+        hardware: {
+          platform: 'linux-arm64',
+          gpu: 'cuda',
+          gpuLabel: 'NVIDIA CUDA (13.x)',
+          cudaMajor: 13,
+          cudaWheelTag: 'cu130',
+          recommendedBackend: 'qwen-cuda',
+        },
+        probeMemory: () => ({ totalRamBytes: 121 * gib, availableRamBytes: 100 * gib, unifiedMemory: true }),
+      });
+      armUnified.update({ mode: 'local', localBackend: 'auto' });
+      expect(armUnified.status().local.activeBackend).toBe('qwen-cuda');
+      expect(armUnified.status().local.hardware.unifiedMemory).toBe(true);
+      expect(armUnified.status().local.hardware.gpuMemoryTotalBytes).toBe(121 * gib);
+      armUnified.shutdown();
+
+      const x64NoUnified = new TtsService(settings, {
+        dir: join(tmp, 'tts-x64-nounified'),
+        platform: 'linux',
+        arch: 'x64',
+        pythonBin: '/usr/bin/python3',
+        hardware: {
+          platform: 'linux-x64',
+          gpu: 'cuda',
+          gpuLabel: 'NVIDIA CUDA (12.x)',
+          cudaMajor: 12,
+          cudaWheelTag: 'cu128',
+          recommendedBackend: 'qwen-cuda',
+        },
+        probeMemory: () => ({ totalRamBytes: 64 * gib, availableRamBytes: 50 * gib, unifiedMemory: true }),
+      });
+      expect(x64NoUnified.status().local.hardware.unifiedMemory).toBeUndefined();
+      expect(x64NoUnified.status().local.hardware.gpuMemoryAvailableBytes).toBeUndefined();
+      x64NoUnified.shutdown();
     } finally {
       db.close();
       rmSync(tmp, { recursive: true, force: true });

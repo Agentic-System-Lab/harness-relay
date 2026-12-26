@@ -32,10 +32,13 @@ import {
   scrubSecretsForSpeech,
   ttsBriefingRoute,
   ttsCloudMaySend,
+  ttsCudaMemorySource,
+  ttsCudaPlatformSupported,
   ttsInstallGate,
   ttsInstallMayPublish,
   ttsLocalExecRoute,
   ttsLocalFailureKind,
+  ttsResolveCudaWheelTag,
   ttsSelectLocalBackend,
   ttsWarmupShouldRun,
 } from '../shared/speechScript';
@@ -180,12 +183,13 @@ export function parseNvidiaSmiCudaVersion(stdout: string): { major: number; mino
 }
 
 /** Maps a driver's max supported CUDA version to the newest compatible PyTorch CUDA wheel index tag. */
-export function resolveCudaWheelTag(major: number, minor = 0): TtsCudaWheelTag | undefined {
-  if (major >= 13 || (major === 12 && minor >= 8)) return 'cu128';
-  if (major === 12 && minor >= 6) return 'cu126';
-  if (major === 12 && minor >= 4) return 'cu124';
-  if (major === 12 && minor >= 1) return 'cu121';
-  return undefined;
+export function resolveCudaWheelTag(
+  major: number,
+  minor = 0,
+  arch: string = 'x64',
+  platform: NodeJS.Platform = 'linux',
+): TtsCudaWheelTag | undefined {
+  return ttsResolveCudaWheelTag(platform, arch, major, minor);
 }
 
 /** Parses `nvidia-smi --query-gpu=memory.total,memory.free --format=csv,noheader,nounits` for primary GPU (`cuda:0`, MiB). */
@@ -193,15 +197,35 @@ export function parseNvidiaPrimaryGpuMemory(stdout: string): { totalBytes: numbe
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const parts = line.split(',').map((s) => Number(s.trim()));
-    if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1]) && parts[0]! > 0 && parts[1]! >= 0) {
+    const rawParts = line.split(',').map((s) => s.trim());
+    if (rawParts.length < 2 || !rawParts[0] || !rawParts[1]) return undefined;
+    const totalMib = Number(rawParts[0]);
+    const freeMib = Number(rawParts[1]);
+    if (Number.isFinite(totalMib) && Number.isFinite(freeMib) && totalMib > 0 && freeMib >= 0) {
       return {
-        totalBytes: Math.round(parts[0]! * 1024 * 1024),
-        freeBytes: Math.round(parts[1]! * 1024 * 1024),
+        totalBytes: Math.round(totalMib * 1024 * 1024),
+        freeBytes: Math.round(freeMib * 1024 * 1024),
       };
     }
+    return undefined;
   }
   return undefined;
+}
+
+/**
+ * True when `nvidia-smi --query-gpu=memory.total,memory.free --format=csv,noheader,nounits`
+ * explicitly reports `[N/A]` / `Not Supported` for the primary GPU (`cuda:0`, unified-memory NVIDIA
+ * SoCs such as NVIDIA GB10 / DGX Spark or Jetson, where GPU and CPU share system RAM).
+ */
+export function isNvidiaUnifiedMemoryOutput(stdout: string): boolean {
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(',').map((s) => s.trim());
+    if (parts.length < 2) return false;
+    return parts.slice(0, 2).every((p) => /^(?:\[(?:n\/a|not supported)\]|(?:n\/a|not supported))$/i.test(p));
+  }
+  return false;
 }
 
 const GIB = 1024 ** 3;
@@ -270,7 +294,7 @@ const HF_PREFETCH_SCRIPT =
 const MLX_OFFLINE_PROBE_SCRIPT =
   'import sys, wave, mlx_audio; from mlx_audio.tts.utils import load_model; load_model(sys.argv[1], revision=sys.argv[2]); print("ok")';
 const CUDA_OFFLINE_PROBE_SCRIPT =
-  'import sys, wave, torch; from qwen_tts import Qwen3TTSModel; assert torch.cuda.is_available(), "CUDA GPU unavailable"; Qwen3TTSModel.from_pretrained(sys.argv[1], revision=sys.argv[2], device_map="cuda:0", dtype=(torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16), attn_implementation="sdpa", local_files_only=True); print("ok")';
+  'import sys, wave, torch; from huggingface_hub import snapshot_download; from qwen_tts import Qwen3TTSModel; assert torch.cuda.is_available(), "CUDA GPU unavailable"; snap = snapshot_download(sys.argv[1], revision=(sys.argv[2] or None), local_files_only=True); Qwen3TTSModel.from_pretrained(snap, device_map="cuda:0", dtype=(torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16), attn_implementation="sdpa", local_files_only=True); print("ok")';
 
 export interface TtsLocalModelSpec {
   asset: string;
@@ -579,10 +603,10 @@ export class TtsService {
     const now = Date.now();
     if (this.cachedMemory && now - this.cachedMemory.at < 10_000) return this.cachedMemory.probe;
     const { platform, arch, env } = this.host;
-    const sameHost = platform === process.platform;
+    const sameHost = platform === process.platform && arch === process.arch;
     const totalRamBytes = totalmem();
     let availableRamBytes = freemem();
-    const unifiedMemory = platform === 'darwin' && arch === 'arm64';
+    let unifiedMemory = platform === 'darwin' && arch === 'arm64';
     if (sameHost && platform === 'darwin') {
       try {
         const r = runSync('/usr/bin/vm_stat', [], { timeoutMs: 2000, env });
@@ -603,7 +627,7 @@ export class TtsService {
     }
     let gpuVramTotalBytes: number | undefined;
     let gpuVramFreeBytes: number | undefined;
-    if (sameHost && (platform === 'linux' || platform === 'win32')) {
+    if (sameHost && ttsCudaPlatformSupported(platform, arch)) {
       const smi = findOnPath('nvidia-smi', env, platform, platform === 'linux' ? ['/usr/lib/wsl/lib'] : undefined);
       if (smi) {
         try {
@@ -613,6 +637,8 @@ export class TtsService {
             if (parsed) {
               gpuVramTotalBytes = parsed.totalBytes;
               gpuVramFreeBytes = parsed.freeBytes;
+            } else if (platform === 'linux' && arch === 'arm64' && isNvidiaUnifiedMemoryOutput(r.stdout)) {
+              unifiedMemory = true;
             }
           }
         } catch {
@@ -634,12 +660,14 @@ export class TtsService {
     gpuTotalBytes?: number;
     gpuAvailableBytes?: number;
     ramAvailableBytes: number;
+    unifiedMemory?: boolean;
   } {
     if (this.host.hardware && !this.host.probeMemory && (hw.gpuMemoryAvailableBytes !== undefined || hw.ramAvailableBytes !== undefined)) {
       return {
         gpuTotalBytes: hw.gpuMemoryTotalBytes,
         gpuAvailableBytes: hw.gpuMemoryAvailableBytes,
         ramAvailableBytes: hw.ramAvailableBytes ?? computeEffectiveMemoryBudget({ ...this.probeHostMemory(), unifiedMemory: false }),
+        ...(hw.unifiedMemory ? { unifiedMemory: true } : {}),
       };
     }
     const mem = this.probeHostMemory();
@@ -662,14 +690,39 @@ export class TtsService {
         unifiedMemory: true,
         evictableOllamaBytes: mlxHeld,
       });
-      return { gpuTotalBytes: mem.totalRamBytes, gpuAvailableBytes, ramAvailableBytes };
+      return { gpuTotalBytes: mem.totalRamBytes, gpuAvailableBytes, ramAvailableBytes, unifiedMemory: true };
     }
-    if (hw.gpu === 'cuda' && mem.gpuVramTotalBytes && mem.gpuVramTotalBytes > 0) {
-      // PyTorch CUDA loads Qwen3-TTS strictly onto cuda:0 VRAM (no CPU RAM layer offload).
-      const free = mem.gpuVramFreeBytes !== undefined && mem.gpuVramFreeBytes >= 0 ? mem.gpuVramFreeBytes : mem.gpuVramTotalBytes;
+    if (hw.gpu === 'cuda') {
+      const hasDiscreteVram = Boolean(mem.gpuVramTotalBytes && mem.gpuVramTotalBytes > 0);
+      const memSource = ttsCudaMemorySource(
+        this.host.platform,
+        this.host.arch,
+        hasDiscreteVram,
+        mem.unifiedMemory || Boolean(hw.unifiedMemory),
+      );
+      if (memSource === 'discrete-vram') {
+        // PyTorch CUDA loads Qwen3-TTS strictly onto cuda:0 VRAM (no CPU RAM layer offload).
+        const total = mem.gpuVramTotalBytes!;
+        const free = mem.gpuVramFreeBytes !== undefined && mem.gpuVramFreeBytes >= 0 ? mem.gpuVramFreeBytes : total;
+        return {
+          gpuTotalBytes: total,
+          gpuAvailableBytes: Math.min(total, free + cudaHeld),
+          ramAvailableBytes,
+        };
+      }
+      if (memSource === 'unified-ram') {
+        // Unified-memory Linux ARM64 NVIDIA SoCs (e.g. GB10 / DGX Spark, Jetson) share host RAM with CUDA.
+        const gpuAvailableBytes = computeEffectiveMemoryBudget({
+          totalRamBytes: mem.totalRamBytes,
+          availableRamBytes: mem.availableRamBytes,
+          unifiedMemory: true,
+          evictableOllamaBytes: cudaHeld,
+        });
+        return { gpuTotalBytes: mem.totalRamBytes, gpuAvailableBytes, ramAvailableBytes, unifiedMemory: true };
+      }
       return {
-        gpuTotalBytes: mem.gpuVramTotalBytes,
-        gpuAvailableBytes: Math.min(mem.gpuVramTotalBytes, free + cudaHeld),
+        gpuTotalBytes: undefined,
+        gpuAvailableBytes: undefined,
         ramAvailableBytes,
       };
     }
@@ -677,6 +730,7 @@ export class TtsService {
       gpuTotalBytes: hw.gpuMemoryTotalBytes,
       gpuAvailableBytes: hw.gpuMemoryAvailableBytes,
       ramAvailableBytes,
+      ...(hw.unifiedMemory ? { unifiedMemory: true } : {}),
     };
   }
 
@@ -696,9 +750,10 @@ export class TtsService {
           platform: key,
           gpu: 'metal',
           gpuLabel: 'Apple Silicon (Metal / MLX)',
+          unifiedMemory: true,
           recommendedBackend: hasGpuPython ? 'mlx-metal' : 'sherpa-cpu',
         };
-      } else if ((platform === 'linux' || platform === 'win32') && platform === process.platform && arch === 'x64') {
+      } else if (ttsCudaPlatformSupported(platform, arch) && platform === process.platform && arch === process.arch) {
         // Include /usr/lib/wsl/lib on Linux so NVIDIA CUDA on WSL2 is detected even in non-login shells.
         const smi = findOnPath('nvidia-smi', env, platform, platform === 'linux' ? ['/usr/lib/wsl/lib'] : undefined);
         let cudaVer: { major: number; minor: number } | undefined;
@@ -710,7 +765,7 @@ export class TtsService {
             /* nvidia-smi probe unavailable */
           }
         }
-        const wheelTag = cudaVer ? resolveCudaWheelTag(cudaVer.major, cudaVer.minor) : undefined;
+        const wheelTag = cudaVer ? resolveCudaWheelTag(cudaVer.major, cudaVer.minor, arch, platform) : undefined;
         if (cudaVer && wheelTag) {
           const major: 12 | 13 = cudaVer.major >= 13 ? 13 : 12;
           base = {
@@ -743,9 +798,11 @@ export class TtsService {
         recommendedBackend = 'sherpa-cpu';
       }
     }
+    const { unifiedMemory: _ignoredUnified, ...baseRest } = base;
     return {
-      ...base,
+      ...baseRest,
       recommendedBackend,
+      ...(budgets.unifiedMemory ? { unifiedMemory: true } : {}),
       ...(budgets.gpuTotalBytes !== undefined ? { gpuMemoryTotalBytes: budgets.gpuTotalBytes } : {}),
       ...(budgets.gpuAvailableBytes !== undefined ? { gpuMemoryAvailableBytes: budgets.gpuAvailableBytes } : {}),
       ramAvailableBytes: budgets.ramAvailableBytes,
@@ -973,7 +1030,7 @@ export class TtsService {
 
   private hasCudaHardware(): boolean {
     const hw = this.hardwareInfo();
-    return (this.host.platform === 'linux' || this.host.platform === 'win32') && this.host.arch === 'x64' && hw.gpu === 'cuda';
+    return ttsCudaPlatformSupported(this.host.platform, this.host.arch) && hw.gpu === 'cuda';
   }
 
   private localWorkerInit(
@@ -2342,7 +2399,7 @@ export class TtsService {
       throw new TtsError(() => t().ttsEngineBroken(t().ttsCudaPythonRequired));
     }
     const hw = this.hardwareInfo();
-    const wheelTag = hw.cudaWheelTag ?? (hw.cudaMajor === 13 ? 'cu128' : 'cu126');
+    const wheelTag = hw.cudaWheelTag ?? (hw.cudaMajor === 13 ? 'cu130' : 'cu126');
     const torchIndex = `https://download.pytorch.org/whl/${wheelTag}`;
     rmSync(venvDir, { recursive: true, force: true });
     rmSync(this.cudaVenvReadyFile, { force: true });
