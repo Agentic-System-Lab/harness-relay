@@ -882,14 +882,14 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
       if (e.type === 'status') statuses.push(e.running);
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const wake = vi.spyOn(o2, 'wakeThread');
+    const wake = vi.spyOn(o2, 'requestTaskWake');
     const carrying = o2.resumeInterrupted();
     await vi.waitFor(() => expect(s2.durable.listRuns(other!.id)[0]).toMatchObject({ status: 'completed', resumes: 1 }));
     // Let go at once, with nothing to answer: no longer busy, and the chat is told so; a project's chat would take up
     // the messages sent to it meanwhile, as at a run's end.
     expect(o2.isRunning(quiet!.id)).toBe(false);
     expect(statuses.at(-1)).toBe(false);
-    expect(wake).toHaveBeenCalledWith(quiet!.id);
+    expect(wake).toHaveBeenCalledWith(quiet!.id, { kind: 'busy-end' });
     // Sent while the other still waits for its carry-on: queued, then answered once that one let go of it.
     await withLang('en', () => o2.send(failing!.id, 'are you there?'));
     expect(s2.get(failing!.id)!.queue).toHaveLength(1);

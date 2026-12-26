@@ -1832,3 +1832,60 @@ def discovery_bar_mode(
               BarWithTasks{}
             case False{}:
               BarInitial{}
+
+# --- RFC-002 (B5, B6) cross-thread wake coalescing, rate-limiting & reply-timeout models ---
+
+type WakeDecisionKind is Data:
+  WakeNow{}
+  WakeDelay{}
+
+# Mirrors `decideTaskWake()` in `src/shared/taskWake.ts`:
+# - User board messages (`by_user`) always bypass batching & rate limit (`WakeNow`).
+# - Otherwise rate-limit exhaustion (`under_window_cap == False`) defers (`WakeDelay`).
+# - Within cap: non-zero batch window defers normal task-messages to coalesce, while immediate/reminder/retry runs now.
+def decide_task_wake_kind(
+  by_user: Bool,
+  approved: Bool,
+  under_window_cap: Bool,
+  batch_zero: Bool
+) -> WakeDecisionKind:
+  match by_user approved:
+    case True{} _:
+      WakeNow{}
+    case False{} True{}:
+      WakeNow{}
+    case False{} False{}:
+      match under_window_cap batch_zero:
+        case False{} _:
+          WakeDelay{}
+        case True{} True{}:
+          WakeNow{}
+        case True{} False{}:
+          WakeDelay{}
+
+# Mirrors `replyTimeoutStep()` one-shot hand-back guarantee (RFC-002 B5):
+# A timed-out `expect-reply` hands back the sender AT MOST ONCE and never if already resolved.
+def reply_timeout_hands_back_once(timed_out: Bool, already_handed: Bool, resolved: Bool) -> Bool:
+  Bool.and(timed_out, Bool.and(Bool.not(already_handed), Bool.not(resolved)))
+
+# Single discovery-chat reuse invariant (`discoveryClarifyAction` in `src/shared/projectDiscovery.ts`):
+# A project that already has a discovery chat NEVER creates a second discovery chat when re-clarifying
+# from a proposed PlanCard or re-invoking clarify; it reuses the existing chat (posting a plan follow-up
+# only when pivoting from a plan that carries direction, assumptions, or open questions).
+type DiscoveryClarifyAction is Data:
+  ClarifyCreateNew{}
+  ClarifyReuseOnly{}
+  ClarifyReuseFollowUp{}
+
+def discovery_clarify_action(
+  has_existing: Bool,
+  from_plan: Bool,
+  has_plan_context: Bool
+) -> DiscoveryClarifyAction:
+  match has_existing from_plan has_plan_context:
+    case False{} _ _:
+      ClarifyCreateNew{}
+    case True{} True{} True{}:
+      ClarifyReuseFollowUp{}
+    case True{} _ _:
+      ClarifyReuseOnly{}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEve
 import {
   AGENT_LIMITS,
   LANGS,
+  LEAD_RUN_KINDS,
   MAX_ACCOUNT_LABEL,
   OPEN_PROVIDERS,
   PROVIDERS,
@@ -27,6 +28,7 @@ import {
   type Lang,
   type LeadAgentSettings,
   type LeadNativeConfig,
+  type LeadRunKind,
   type LoginMethod,
   type LoginSessionView,
   type MemorySettings,
@@ -50,6 +52,9 @@ import {
   leadConfigurable,
   leadNativeCounts,
   leadUpdate,
+  routingDraftWith,
+  routingWithModel,
+  routingWithProvider,
   switchLeadNative,
   toggleLeadNative,
   type KeptLeadNative,
@@ -92,6 +97,7 @@ import {
   type SettingsEntry,
 } from '../settingsSearch';
 import { browserStorage, saveFocusReading } from '../focus';
+import { siteDocUrl } from '../siteDocs';
 import { avatarStorage, memberAvatarsPref, saveMemberAvatarsPref } from '../avatars';
 import { MemberAvatar } from './MemberAvatar';
 import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
@@ -594,6 +600,7 @@ export function SettingsPage({
               {settings && leadShown && (
                 <LeadCard
                   lead={settings.lead}
+                  leadByKind={settings.leadByKind}
                   chatTitles={settings.chatTitles}
                   focusReading={settings.focusReading}
                   providers={providers}
@@ -699,7 +706,13 @@ export function SettingsPage({
             </CategoryPanel>
 
             <CategoryPanel category="notifications" shown={shownCategory}>
-              <NotificationsCard />
+              <NotificationsCard
+                quietRuns={settings?.quietRuns}
+                onQuietRuns={async (on) => {
+                  const view = await api.updateSettings({ quietRuns: on });
+                  setSettings(view);
+                }}
+              />
               <HomeScreenGuide phone={browsers.phone} />
             </CategoryPanel>
 
@@ -1191,6 +1204,79 @@ function MembersOverview({
   );
 }
 
+const CUSTOM_ROUTING_MODEL = '__custom__';
+
+/** Compact model dropdown for a single per-task lead routing row, populated from the selected member's catalog. */
+function LeadRoutingModelSelect({
+  label,
+  provider,
+  catalog,
+  model,
+  onChange,
+}: {
+  label: string;
+  provider: Provider | '';
+  catalog?: ProviderModels;
+  model: string;
+  onChange: (model: string) => void;
+}) {
+  const t = useT();
+  const [customMode, setCustomMode] = useState(false);
+
+  if (!provider) {
+    return (
+      <select aria-label={`${label} ${t.models.model}`} disabled value="">
+        <option value="">{t.longTerm.routingModelPlaceholder}</option>
+      </select>
+    );
+  }
+
+  const models = catalog?.models ?? [];
+  const own = models.filter((m) => !m.endpoint);
+  const onEndpoints = models.filter((m) => m.endpoint);
+  const option = (m: (typeof models)[number]) => (
+    <option key={m.id} value={m.id}>
+      {(m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id) + (m.latest ? ` · ${t.models.latest}` : '')}
+    </option>
+  );
+  const known = !model || models.some((m) => m.id === model);
+  const custom = customMode || !known;
+
+  return (
+    <div className="lead-routing-model">
+      <select
+        aria-label={`${label} ${t.models.model}`}
+        value={custom ? CUSTOM_ROUTING_MODEL : model}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === CUSTOM_ROUTING_MODEL) {
+            setCustomMode(true);
+            return;
+          }
+          setCustomMode(false);
+          onChange(v);
+        }}
+      >
+        <option value="">{inheritModelLabel(catalog, provider, t)}</option>
+        {own.map(option)}
+        {onEndpoints.length > 0 && <optgroup label={t.models.endpointModels}>{onEndpoints.map(option)}</optgroup>}
+        <option value={CUSTOM_ROUTING_MODEL}>{t.models.custom}</option>
+      </select>
+      {custom && (
+        <input
+          type="text"
+          aria-label={`${label} ${t.models.custom}`}
+          value={model}
+          placeholder={t.models.modelIdPlaceholder}
+          autoFocus={customMode && !model}
+          onChange={(e) => onChange(e.target.value.trim())}
+          spellCheck={false}
+        />
+      )}
+    </div>
+  );
+}
+
 /**
  * The agent that designs the team in auto-team conversations, and what it does besides, each on unless turned off
  * here, a folded row each: naming new chats (`ChatTitlesSection`), long-term memory (`LongTermMemorySection`),
@@ -1199,6 +1285,7 @@ function MembersOverview({
  */
 function LeadCard({
   lead: saved,
+  leadByKind: savedLeadByKind,
   chatTitles,
   focusReading,
   providers,
@@ -1207,6 +1294,7 @@ function LeadCard({
   onSettings,
 }: {
   lead: LeadAgentSettings;
+  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /** Whether the lead agent names new chats, as saved (its row's draft until the card's Save). */
   chatTitles: boolean;
   /** Whether chats open in focus reading, as saved (its row's draft until the card's Save). */
@@ -1216,8 +1304,11 @@ function LeadCard({
   catalog: ProviderModels[];
   onSettings: (s: SettingsView) => void;
 }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [lead, setLead] = useState<LeadAgentSettings>(saved);
+  const [routingDraft, setRoutingDraft] = useState<Partial<Record<LeadRunKind, LeadAgentSettings | null>>>({});
+  const savedRoutingKey = JSON.stringify(savedLeadByKind ?? null);
+  useEffect(() => setRoutingDraft({}), [savedRoutingKey]);
   // A failed save is shown as an error, so it cannot pass for "saved".
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1250,7 +1341,14 @@ function LeadCard({
     (lead.effort ?? '') === (saved.effort ?? '') &&
     (lead.account ?? '') === (saved.account ?? '') &&
     sameLeadNative(lead.native, saved.native);
-  const unchanged = leadUnchanged && titles === chatTitles && focus === focusReading && !changes(memoryDraft) && !changes(suggestionsDraft);
+  const routingChanged = Object.keys(routingDraft).length > 0;
+  const unchanged =
+    leadUnchanged &&
+    !routingChanged &&
+    titles === chatTitles &&
+    focus === focusReading &&
+    !changes(memoryDraft) &&
+    !changes(suggestionsDraft);
 
   const [savedShown, flashSaved] = useSavedNote();
 
@@ -1259,14 +1357,16 @@ function LeadCard({
     setBusy(true);
     setError('');
     try {
-      if (!leadUnchanged || titles !== chatTitles || focus !== focusReading) {
+      if (!leadUnchanged || routingChanged || titles !== chatTitles || focus !== focusReading) {
         const view = await api.updateSettings({
           ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
+          ...(routingChanged ? { leadByKind: routingDraft } : {}),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
         });
         // The next chat this browser opens opens as it will stay (`focusReading()`).
         saveFocusReading(browserStorage(), view.focusReading);
+        setRoutingDraft({});
         onSettings(view);
       }
       // A draft changed again while it was saved stays, to be saved next.
@@ -1368,6 +1468,57 @@ function LeadCard({
             saved={saved.provider === lead.provider ? saved.native : undefined}
             onChange={(native) => setLead({ ...lead, native })}
           />
+        </LibraryCategory>
+        <LibraryCategory id={LEAD_ROWS.routing} title={t.longTerm.routingTitle} hint={t.longTerm.routingSummary}>
+          <div className="lead-routing-section">
+            <p className="muted small">
+              {t.longTerm.routingHint}{' '}
+              <a href={siteDocUrl(lang, 'leadModelRouting')} target="_blank" rel="noreferrer">
+                {t.longTerm.routingDocsLink}
+              </a>
+            </p>
+            <div className="lead-routing-list">
+              {LEAD_RUN_KINDS.map((kind) => {
+                const eff = kind in routingDraft ? routingDraft[kind] : savedLeadByKind?.[kind];
+                const curProvider = eff?.provider ?? '';
+                const curModel = eff?.model ?? '';
+                const kindLabel = t.longTerm.routingKindLabels[kind] ?? kind;
+                const rowCatalog = curProvider ? catalogFor(catalog, curProvider, eff?.account) : undefined;
+                const available = providers.filter((p) => accountState(p, undefined) === 'ok' || p.provider === curProvider);
+                return (
+                  <div key={kind} className="lead-routing-row">
+                    <span className="small lead-routing-label">{kindLabel}</span>
+                    <select
+                      aria-label={`${kindLabel} ${t.longTerm.routingMemberLabel}`}
+                      value={curProvider}
+                      onChange={(e) => {
+                        const nextP = e.target.value as Provider | '';
+                        setRoutingDraft((d) => routingDraftWith(savedLeadByKind, d, kind, routingWithProvider(eff, nextP)));
+                      }}
+                    >
+                      <option value="">{t.longTerm.routingInherit}</option>
+                      {available.map((p) => (
+                        <option key={p.provider} value={p.provider}>
+                          {providerLabel(p.provider, providers)}
+                        </option>
+                      ))}
+                    </select>
+                    <LeadRoutingModelSelect
+                      key={`${kind}|${curProvider}|${eff?.account ?? ''}`}
+                      label={kindLabel}
+                      provider={curProvider}
+                      catalog={rowCatalog}
+                      model={curModel}
+                      onChange={(model) => {
+                        if (!curProvider) return;
+                        setRoutingDraft((d) => routingDraftWith(savedLeadByKind, d, kind, routingWithModel(eff, model)));
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.chatTitles} title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
           <ChatTitlesSection on={titles} onChange={setTitles} />

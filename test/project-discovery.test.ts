@@ -533,6 +533,78 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
     }
   });
 
+  it('reuses the existing discovery chat instead of creating a duplicate when re-clarifying from PlanCard or calling clarify again', async () => {
+    const originalClaude = runners.claude;
+    runners.claude = {
+      ...originalClaude,
+      run: async (opts) => {
+        opts.onEvent({ type: 'text', text: 'Continuing requirements clarification.' });
+        return { sessionId: 'sess-reuse' };
+      },
+    };
+    try {
+      const group = (await (await send('POST', '/api/groups', { name: 'Reuse Discovery' })).json()) as { id: string };
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Build notes app', start: 'clarify' });
+
+      // 1. Initial clarification creates the single discovery chat.
+      const firstRes = await send('POST', `/api/groups/${group.id}/task/clarify`, {});
+      expect(firstRes.status).toBe(201);
+      const { conversationId: firstId } = (await firstRes.json()) as { conversationId: string };
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(firstId)).toBe(false);
+      });
+      const countAfterFirst = store.get(firstId)!.messages.length;
+
+      // 2. Calling clarify again without fromPlan returns the exact same chat without creating a duplicate or extra message.
+      const secondRes = await send('POST', `/api/groups/${group.id}/task/clarify`, {});
+      expect(secondRes.status).toBe(201);
+      const { conversationId: secondId } = (await secondRes.json()) as { conversationId: string };
+      expect(secondId).toBe(firstId);
+      expect(store.taskThreads(group.id).filter((th) => th.role === 'discovery')).toHaveLength(1);
+      expect(store.get(firstId)!.messages).toHaveLength(countAfterFirst);
+
+      // 3. After a proposed plan exists (and even with a stale brief synthesis present), clicking "Clarify with the
+      // lead member" (`fromPlan: true`) reuses the SAME discovery chat, clears the stale synthesis, seeds the plan's
+      // assumptions/open questions as a follow-up, and drops the stale proposed plan.
+      store.setBriefSynthesis(firstId, {
+        groupId: group.id,
+        conversationId: firstId,
+        version: 'v-stale',
+        state: 'ready',
+        at: Date.now(),
+        draft: { goal: 'Old goal', brief: '# Old brief', summary: 'Old' },
+      });
+      store.setTaskPlan(group.id, {
+        state: 'proposed',
+        mode: 'review',
+        version: 'v-plan-2',
+        direction: 'Split storage and editor.',
+        assumptions: ['Offline-first local SQLite.'],
+        openQuestions: ['Do we need markdown sync?'],
+        threads: [{ title: 'Editor', purpose: 'Build editor', message: 'Build editor' }],
+        at: Date.now(),
+      });
+      const fromPlanRes = await send('POST', `/api/groups/${group.id}/task/clarify`, { fromPlan: true });
+      expect(fromPlanRes.status).toBe(201);
+      const { conversationId: thirdId } = (await fromPlanRes.json()) as { conversationId: string };
+      expect(thirdId).toBe(firstId);
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(firstId)).toBe(false);
+      });
+      expect(store.taskThreads(group.id).filter((th) => th.role === 'discovery')).toHaveLength(1);
+      expect(store.taskPlan(group.id)).toBeUndefined();
+      expect(store.briefSynthesis(firstId)).toBeUndefined();
+      const allTexts = store
+        .get(firstId)!
+        .messages.flatMap((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text))
+        .join('\n');
+      expect(allTexts).toContain('Offline-first local SQLite.');
+      expect(allTexts).toContain('Do we need markdown sync?');
+    } finally {
+      runners.claude = originalClaude;
+    }
+  });
+
   it('rolls back the created discovery chat if sending its opening message fails', async () => {
     const group = (await (await send('POST', '/api/groups', { name: 'Rollback' })).json()) as { id: string };
     await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship safely' });

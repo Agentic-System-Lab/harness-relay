@@ -75,12 +75,10 @@ test.describe('suggestions to explore in a new install', () => {
     await page.goto(`${relay.base}/#/settings/lead`);
     const part = await leadSuggestions(page);
     const enabled = part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' });
-    // On with nothing turned on; it asks before exploring, and outside sessions are opt-in (off by default).
+    // On with nothing turned on; it asks before exploring, and outside sessions are on by default.
     await expect(enabled).toBeChecked();
     await expect(part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" })).not.toBeChecked();
-    await expect(
-      part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ }),
-    ).not.toBeChecked();
+    await expect(part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ })).toBeChecked();
 
     await part.getByRole('button', { name: 'Look now' }).click();
     await expect(part.getByRole('status')).toContainText('1 chat, 1 suggestion', { timeout: TURN_MS });
@@ -197,10 +195,8 @@ test.describe('suggestions to explore', () => {
     await expect(part.getByRole('checkbox')).toHaveCount(1);
     await part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' }).click();
     await part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" }).click();
-    // Outside sessions are off by default (opt-in): tick it to read the user's external Claude Code session.
+    // Outside sessions are on by default; verify it is checked and lists the external folder.
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });
-    await expect(outside).not.toBeChecked();
-    await outside.click();
     await expect(outside).toBeChecked();
     await expect(part).toContainText(`Claude Code: ${join(relay.home, '.claude', 'projects')}`);
     // Nothing applies until the card's Save: no look yet, as the row says.

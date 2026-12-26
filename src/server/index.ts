@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import { previewObserveTool } from './previewObserve';
+import { memorySearchTool } from './memoryTools';
 import { startContainerPreview } from './previewContainer';
 import { cleanupPreviewRuntimes, startPreviewRuntime } from './previewRuntime';
 import { serve } from '@hono/node-server';
@@ -525,6 +526,7 @@ gateway.register([
     settings,
     secretValues: (conv) => orchestrator.secretValuesFor(conv),
   }),
+  memorySearchTool(orchestrator.memory, store),
 ]);
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
 const app = createApp({

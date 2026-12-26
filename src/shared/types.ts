@@ -686,7 +686,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
  * `workspace` (read-only SQLite workspace metadata index, on by default via Settings → Tools → Tool library
  * or `RELAY_WORKSPACE_INDEX=off`).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace' | 'memory';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -1357,6 +1357,10 @@ export interface PlanRecommendedTool {
 export const MEMORY_BASES = ['user', 'checked', 'inferred'] as const;
 export type MemoryBasis = (typeof MEMORY_BASES)[number];
 
+/** Optional semantic kind of a long-term memory note (`kind="..."`, P2 M6). */
+export const MEMORY_KINDS = ['fact', 'preference', 'decision', 'temporary'] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
 /**
  * Where a note stands: `active`, agents get it; `pending`, it waits for the user to keep it (agents
  * do not get it yet); `archived`, set aside (forgotten by an agent, removed by tidying or by the user),
@@ -1368,11 +1372,28 @@ export type MemoryState = (typeof MEMORY_STATES)[number];
 /** Who wrote a note, or last changed it: the user, a conversation's agent, or the lead agent tidying. */
 export type MemoryAuthor = { kind: 'user' } | { kind: 'agent'; name: string; provider: Provider } | { kind: 'lead'; provider: Provider };
 
+/** A change an agent or the lead asked for that waits for the user; the note itself stays as it is until then. */
+export type MemoryProposalOp = 'archive' | 'pin';
+export interface MemoryProposal {
+  op: MemoryProposalOp;
+  by: MemoryAuthor;
+  reason?: string;
+  at: number;
+}
+
 export interface MemoryNote {
   id: string;
   text: string;
   /** The working directory it holds in (a conversation with it among its folders); absent: every conversation. */
   cwd?: string;
+  /** Canonical normalized root path (realpath + git repo/worktree root) kept alongside original `cwd` (P1 M4). */
+  normalizedCwd?: string;
+  /** Project (task group) id when explicitly scoped to a task group (`scope="group"`, P1 M4). */
+  groupId?: string;
+  /** Optional semantic kind of the note (`fact | preference | decision | temporary`, P2 M6). */
+  kind?: MemoryKind;
+  /** Optional epoch ms when an active note expires and is archived by the system (never hard-deleted, P2 M6). */
+  expiresAt?: number;
   basis: MemoryBasis;
   state: MemoryState;
   /**
@@ -1395,6 +1416,19 @@ export interface MemoryNote {
   updatedAt: number;
   /** When an agent was last given it with a conversation's messages (recall). */
   usedAt?: number;
+  /** When the note was set aside (retention clock); absent for non-archived notes. */
+  archivedAt?: number;
+  /** A pending archive or pin change proposed by an agent or lead; the note itself stays active until decided. */
+  proposal?: MemoryProposal;
+}
+
+/** Optional local-only embedding settings for hybrid lexical + vector recall (P1 M1b, OFF by default). */
+export interface MemoryEmbeddingSettings {
+  enabled: boolean;
+  provider: 'ollama' | 'openai-local';
+  /** Must be a loopback URL (`127.0.0.1`, `localhost`, or `[::1]`). Non-loopback URLs are rejected fail-closed. */
+  baseUrl: string;
+  model: string;
 }
 
 export interface MemorySettings {
@@ -1407,6 +1441,12 @@ export interface MemorySettings {
   review: boolean;
   /** The lead agent tidies the notes in the background now and then (`MEMORY_LIMITS.tidyAfterChanges`, `tidyHours`). */
   autoTidy: boolean;
+  /** Days an archived note stays restorable before Harness Relay deletes it (0 = never). Default 30, 0–365. */
+  archiveRetentionDays?: number;
+  /** Use legacy BM25-only ranking (equivalent to `NEUTRAL_WEIGHTS`) instead of multi-signal ranking. Default false. */
+  legacyRanking?: boolean;
+  /** Optional local loopback embedding endpoint for hybrid lexical + vector search (OFF by default, P1 M1b). */
+  embedding?: MemoryEmbeddingSettings;
 }
 
 /** The lead agent's last tidying: when it ended, how many changes it made, what it said, or why it failed. */
@@ -1428,6 +1468,83 @@ export interface MemoryView {
   tidying: boolean;
   /** Notes saved or changed since the last tidying. */
   changedSinceTidy: number;
+  /** Note ids with a proposal waiting for the user, oldest first (also in `notes`). */
+  proposals?: string[];
+  /** Archived notes deleted by the retention policy since the last view. */
+  purgedSinceView?: number;
+  /** Lexical index backend currently active for recall (`fts5` or `scan` fallback). */
+  index?: 'fts5' | 'scan';
+  /** Recent tidy audit records from `memory_tidy_runs` (P1 M3). */
+  tidyRuns?: MemoryTidyRunRecord[];
+}
+
+export interface MemoryTidyRunRecord {
+  id: string;
+  startedAt: number;
+  endedAt: number;
+  auto: boolean;
+  dryRun: boolean;
+  scanned: number;
+  ruleDeduped: number;
+  nearDeduped: number;
+  llmCalled: boolean;
+  applied: number;
+  summary?: string;
+  error?: string;
+}
+
+export interface MemoryTidyPreview {
+  scanned: number;
+  ruleDeduped: number;
+  nearDeduped: number;
+  llmCalled: boolean;
+  changes: {
+    op: 'update' | 'merge' | 'remove' | 'pin' | 'unpin';
+    id?: string;
+    ids?: string[];
+    text?: string;
+    reason?: string;
+    tier: 'rule' | 'near' | 'llm';
+    needsReview?: boolean;
+  }[];
+  summary?: string;
+}
+
+export const LEDGER_CATEGORIES = ['constraint', 'decision', 'open_question', 'correction'] as const;
+export type LedgerCategory = (typeof LEDGER_CATEGORIES)[number];
+export type LedgerState = 'active' | 'pending' | 'archived';
+
+export const LEDGER_LIMITS = {
+  maxEntriesPerProject: 200,
+  maxEntryChars: 500,
+  promptTokens: 900,
+  minConstraintTokens: 220,
+  minOpenQuestionTokens: 220,
+} as const;
+
+export interface ProjectLedgerEntry {
+  id: string;
+  groupId: string;
+  category: LedgerCategory;
+  text: string;
+  state: LedgerState;
+  author: MemoryAuthor;
+  conversationId?: string;
+  messageId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ExpiredApprovalRecord {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  partIdx: number;
+  toolName: string;
+  summary: string;
+  createdAt: number;
+  expiredAt: number;
+  dismissedAt?: number;
 }
 
 export interface MemoryNoteCreate {
@@ -1435,6 +1552,8 @@ export interface MemoryNoteCreate {
   /** Absent: everywhere. */
   cwd?: string;
   pinned?: boolean;
+  kind?: MemoryKind;
+  expiresAt?: number;
 }
 
 export interface MemoryNoteUpdate {
@@ -1444,12 +1563,40 @@ export interface MemoryNoteUpdate {
   pinned?: boolean;
   /** `active` keeps a waiting note or restores a set-aside one; `archived` sets it aside. */
   state?: 'active' | 'archived';
+  /** Accept or reject a pending archive/pin proposal on this note. */
+  proposal?: 'accept' | 'reject';
+  kind?: MemoryKind | null;
+  expiresAt?: number | null;
+}
+
+/** Global/project SSE push event (P2 B9). */
+export type GlobalServerEvent =
+  | { type: 'board_changed'; groupId?: string; at: number }
+  | { type: 'attention_changed'; groupId?: string; conversationId?: string; at: number };
+
+/** Persisted detached background job record surviving server restarts (P2 B13). */
+export interface DetachedJobRecord {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  agentId: string;
+  name: string;
+  pid?: number;
+  statusFile: string;
+  outputFile: string;
+  cwd: string;
+  wake: boolean;
+  detached: boolean;
+  startedAt: number;
+  status: string;
+  exitCode?: number;
+  endedAt?: number;
 }
 
 export const MEMORY_LIMITS = {
   /** A note's length. */
   noteChars: 1000,
-  /** Notes kept, whatever their state: past it an agent's new note is not saved. */
+  /** Non-archived (active + pending) notes kept: past it an agent's new note is not saved. */
   maxNotes: 1000,
   /** Blocks taken from one reply. */
   perReply: 8,
@@ -1466,6 +1613,21 @@ export const MEMORY_LIMITS = {
   /** Notes one tidying reads (the newest), and how much of each source conversation. */
   tidyNotes: 300,
   tidySourceChars: 3000,
+  /** Token budgets of the rendered sections (lines + tags); the char limits above still hold as well. */
+  pinnedTokens: 1600,
+  recallTokens: 1200,
+  /** The fewest tokens a clipped note keeps; below that it is skipped. At most one clipped note per section. */
+  minClipTokens: 120,
+  /** Of the recalled notes, how many may come from teammates' words alone. */
+  teammateSlots: 2,
+  /** Teammates' words read for the query: the latest, at most this many chars. */
+  teammateQueryChars: 4000,
+  /** Candidate rows the lexical index returns before ranking. */
+  recallCandidates: 2000,
+  /** Distinct query terms put in one FTS MATCH; more → that turn's recall scans, as today. */
+  ftsQueryTerms: 128,
+  /** Archived notes kept this many days by default (0: kept until the user deletes them). */
+  archiveRetentionDays: 30,
 } as const;
 
 /** One note a reply saved, corrected or forgot (`MessagePart` `memory`), as its card shows it. */
@@ -1474,16 +1636,32 @@ export interface MemoryPartNote {
   id?: string;
   text: string;
   op: 'saved' | 'updated' | 'forgotten';
-  /** Where the note stands now (`deleted`: the user deleted it), or `skipped`: the block was not taken. */
-  status: MemoryState | 'deleted' | 'skipped';
+  /** Where the note stands now (`deleted`: the user deleted it; `proposed`: waits for the user), or `skipped`: the block was not taken. */
+  status: MemoryState | 'deleted' | 'skipped' | 'proposed';
   cwd?: string;
   basis?: MemoryBasis;
   /**
    * Why a block was not taken: `unknown`, no such note; `user-note`, the user's own note, which only
    * the user changes or removes (a correction of one waits for them); `full`, the memory holds
-   * `MEMORY_LIMITS.maxNotes` notes; `empty`, the block had no text.
+   * `MEMORY_LIMITS.maxNotes` non-archived notes; `empty`, the block had no text; `proposed`, an
+   * earlier proposal on this note already waits for the user.
    */
-  skipped?: 'unknown' | 'user-note' | 'full' | 'empty';
+  skipped?: 'unknown' | 'user-note' | 'full' | 'empty' | 'proposed';
+}
+
+/** One long-term memory note injected into an agent turn (`MessagePart` `memory-recalled`), as its collapsible disclosure shows it. */
+export interface RecalledMemoryNote {
+  id: string;
+  text: string;
+  /** `'pinned'` when loaded with a fresh session's briefing, `'recalled'` when matched for this turn. */
+  source: 'pinned' | 'recalled';
+  scope: 'global' | 'project' | 'group';
+  /** Working directory for `project` scope (shown as basename in the UI). */
+  cwd?: string;
+  /** Project group id for `group` scope. */
+  groupId?: string;
+  basis?: MemoryBasis;
+  kind?: MemoryKind;
 }
 
 // --- What each CLI loads by itself (its own skills, MCP servers and memory) -------------------
@@ -2289,6 +2467,8 @@ export const HAND_BACK_REASONS = [
   'task-wakes',
   'task-permission',
   'task-reply-cycle',
+  'task-reply-timeout',
+  'expired-approval',
   'task-review',
   'task-unshared',
   'budget',
@@ -3158,6 +3338,8 @@ export interface TeamPlan {
   usage?: PlanUsage[];
   status: 'planning' | 'ready' | 'failed';
   lead: LeadAgentSettings;
+  /** Optional per-decision-kind lead model overrides (P1 B3; unset kinds inherit `lead`, zero hardcoded defaults). */
+  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /** The configured lead could not run for this design. */
   leadUnavailable?: boolean;
   /**
@@ -3910,6 +4092,8 @@ export type MessagePart =
     }
   /** What the reply saved to long-term memory (its `<remember>` and `<forget>` blocks, taken out of its text). */
   | { type: 'memory'; notes: MemoryPartNote[] }
+  /** Long-term memory notes injected into this turn's prompt (collapsible disclosure in the reply; dropped on shared pages). */
+  | { type: 'memory-recalled'; notes: RecalledMemoryNote[] }
   /**
    * What the reply did in its task group (its `<task-message>`, `<task-card>`, `<task-purpose>` and `<task-share>` blocks,
    * taken out of its text): the group (its id and name then) and each block's outcome. `lang`: the language of the turn
@@ -4471,6 +4655,9 @@ export interface AgentWorktree {
   needsReset: boolean;
 }
 
+/** Why a system-triggered run's last reply was kept quiet (no push/inbox; reply & audit kept). */
+export type SilentReason = 'quiet-pass' | 'repeat-failure';
+
 export interface ChatMessage {
   id: string;
   author: Author;
@@ -4479,6 +4666,8 @@ export interface ChatMessage {
   status: MessageStatus;
   /** The agent replied with [PASS]. */
   passed?: boolean;
+  /** How a system-triggered run's final reply was kept quiet (no done/error alert; reply text & audit intact). */
+  silent?: SilentReason;
   error?: string;
   meta?: MessageMeta;
   /** Snapshot of the agent at the time of the message (agents can be edited later). */
@@ -5031,7 +5220,10 @@ export interface DurableCheckpoint {
     projectWake?: boolean;
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;
+    userRequested?: boolean;
   };
+  /** Whether a real user request initiated this run (persisted across restart carry-on for RFC-003 `quietOutcome()`). */
+  userRequested?: boolean;
   /** Unattended provenance recorded at run end so dependency-released project openings inherit it across restarts. */
   unattendedEnd?: { unattended: string; refuseApprovals?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
@@ -5066,6 +5258,24 @@ export interface DurableCheckpoint {
 /** What a run in phase `planning` designs (`DurableCheckpoint.design`). */
 export type DurableDesign = 'message' | 'automation' | 'skills' | 'team_check';
 
+/** Why Harness Relay started a turn (not the user): plain enum tokens, universal across every CLI and ACP. */
+export const WAKE_REASONS = [
+  'task-message',
+  'reply-reminder',
+  'busy-end',
+  'restart',
+  'approved',
+  'schedule',
+  'manual-schedule',
+  'event',
+  'webhook',
+  'job-ended',
+  'auto-fix',
+  'usage-reset',
+  'resume',
+] as const;
+export type WakeReason = (typeof WAKE_REASONS)[number];
+
 /** One run (`durable_runs`). */
 export interface DurableRunRecord {
   id: string;
@@ -5073,6 +5283,8 @@ export interface DurableRunRecord {
   status: DurableRunStatus;
   phase: DurableRunPhase;
   origin: DurableRunOrigin;
+  /** Structured wake reasons for system-triggered runs (`durable_runs.wake_reasons`); absent for user runs. */
+  wakeReasons?: WakeReason[];
   checkpoint: DurableCheckpoint;
   /** How many times in a row it carried on after Harness Relay stopped: at most `ServerLimits.restartResumes`. */
   resumes: number;
@@ -5087,10 +5299,19 @@ export interface DurableRunRecord {
  * What a durable timer wakes (`durable_timers`): a member's turn that failed on its plan's usage limit, taken again once
  * the limit resets (`ChatMessage.limitRetryAt`), a model or account a
  * turn gave up on that later turns pass over until then, a reminder that an automation waits for the user, a signal
- * whose run failed tried again, and a job's end that waits in a held conversation's queue looked at again. An
- * automation's own times, its tracked retries included, are its `next_run_at`, which the same tick sends.
+ * whose run failed tried again, a job's end that waits in a held conversation's queue looked at again, a coalesced or
+ * rate-deferred cross-thread wake (`task_wake`), and `expect-reply` reminder/timeout clocks (`reply_reminder`, `reply_timeout`).
  */
-export type DurableTimerKind = 'usage_reset' | 'model_cooldown' | 'pause_reminder' | 'signal_retry' | 'queue_retry';
+export type DurableTimerKind =
+  | 'usage_reset'
+  | 'model_cooldown'
+  | 'pause_reminder'
+  | 'signal_retry'
+  | 'queue_retry'
+  | 'task_wake'
+  | 'reply_reminder'
+  | 'reply_timeout'
+  | 'schedule_retry';
 
 /**
  * A timer's life: `pending` until it is due; `claimed` once the scheduler took it to act on, until what it starts holds
@@ -5173,7 +5394,8 @@ export type RunEventKind =
   | 'signal_completed'
   | 'signal_failed'
   | 'budget_exceeded'
-  | 'auth_expired';
+  | 'auth_expired'
+  | 'alert_silenced';
 
 /** One entry of the run log (`run_events`): never a secret, never a message's text. */
 export interface RunEventRecord {
@@ -5403,6 +5625,8 @@ export interface ConversationSummary {
    * run shorter than the time between two looks (the alerts, `src/shared/notify.ts`).
    */
   lastReplyId?: string;
+  /** How the latest agent reply was kept quiet, if it was (RFC-003). */
+  lastSilent?: SilentReason;
   /**
    * The sidebar group it is in; absent = the default group, "Other". A family of branched
    * conversations is in one group: its oldest conversation's (see `src/shared/family.ts`).
@@ -5678,6 +5902,8 @@ export interface TaskMessageHandoff {
   artifactVerified?: true;
   /** Authoritative count of changed files when attached by `shareWork()`. */
   changedFiles?: number;
+  /** Server-extracted latest human user words from the sender conversation (P1 B4; never model-authored). */
+  userWords?: string;
 }
 
 /** One card of a task board. */
@@ -5734,6 +5960,12 @@ export interface TaskMessage {
   expectReply?: true;
   /** True when `expect-reply="yes"` would have closed a wait-for cycle, so the wake hands back to the user (`task-reply-cycle`). */
   replyCycle?: true;
+  /** When this message is a server-generated reminder for an open `expect-reply`, the `seq` of the original message. */
+  reminderOf?: number;
+  /** Timestamp set once when the `expect-reply` absolute deadline passed (`reply_timed_out_at`). */
+  replyTimedOutAt?: number;
+  /** Timestamp set once when the sender was handed back for `task-reply-timeout` (`reply_timeout_handed_at`). */
+  replyTimeoutHandedAt?: number;
   createdAt: number;
   /**
    * Sent by a task of a project whose tasks the user reviews (`TaskReview` `manual`): it goes out to the other tasks once
@@ -6844,6 +7076,18 @@ export interface ServerLimits {
   projectMaxDependsOn: number;
   /** Maximum cards a project board may hold (`RELAY_PROJECT_MAX_CARDS`). */
   projectMaxCards: number;
+  /** Hours after an open `expect-reply` message until its receiver is reminded once (`RELAY_EXPECT_REPLY_REMINDER_HOURS`; 0: off). */
+  expectReplyReminderHours: number;
+  /** Hours after an open `expect-reply` message until the sender is handed back (`RELAY_EXPECT_REPLY_TIMEOUT_HOURS`; 0: off). */
+  expectReplyTimeoutHours: number;
+  /** Seconds a thread's system wake waits to coalesce multiple messages (`RELAY_TASK_WAKE_BATCH_SECONDS`; 0: immediate). */
+  taskWakeBatchSeconds: number;
+  /** Rolling window (minutes) for a thread's system wake rate limit (`RELAY_TASK_WAKE_WINDOW_MINUTES`). */
+  taskWakeWindowMinutes: number;
+  /** Max system wakes a thread may start per rolling window before deferring (`RELAY_TASK_WAKES_PER_WINDOW`). */
+  taskWakesPerWindow: number;
+  /** Global max concurrent active runs across all conversations (`RELAY_MAX_CONCURRENT_RUNS`; 0 = unlimited, P2 B12). */
+  globalMaxConcurrentRuns: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -6874,6 +7118,12 @@ export const DEFAULT_LIMITS: ServerLimits = {
   projectTaskWakes: TASK_LIMITS.wakes,
   projectMaxDependsOn: TASK_LIMITS.dependsOn,
   projectMaxCards: TASK_LIMITS.cards,
+  expectReplyReminderHours: 4,
+  expectReplyTimeoutHours: 24,
+  taskWakeBatchSeconds: 3,
+  taskWakeWindowMinutes: 10,
+  taskWakesPerWindow: 3,
+  globalMaxConcurrentRuns: 0,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -6911,6 +7161,12 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'pauseReminderHours',
   'autonomousBudgetUsd',
   'autonomousBudgetTokens',
+  'expectReplyReminderHours',
+  'expectReplyTimeoutHours',
+  'taskWakeBatchSeconds',
+  'taskWakeWindowMinutes',
+  'taskWakesPerWindow',
+  'globalMaxConcurrentRuns',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -7082,6 +7338,48 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: BUDGET_LIMITS.minTokens,
     max: BUDGET_LIMITS.maxTokens,
     defaultValue: DEFAULT_LIMITS.autonomousBudgetTokens,
+  },
+  expectReplyReminderHours: {
+    key: 'expectReplyReminderHours',
+    env: 'RELAY_EXPECT_REPLY_REMINDER_HOURS',
+    min: 0,
+    max: 168,
+    defaultValue: DEFAULT_LIMITS.expectReplyReminderHours,
+  },
+  expectReplyTimeoutHours: {
+    key: 'expectReplyTimeoutHours',
+    env: 'RELAY_EXPECT_REPLY_TIMEOUT_HOURS',
+    min: 0,
+    max: 720,
+    defaultValue: DEFAULT_LIMITS.expectReplyTimeoutHours,
+  },
+  taskWakeBatchSeconds: {
+    key: 'taskWakeBatchSeconds',
+    env: 'RELAY_TASK_WAKE_BATCH_SECONDS',
+    min: 0,
+    max: 60,
+    defaultValue: DEFAULT_LIMITS.taskWakeBatchSeconds,
+  },
+  taskWakeWindowMinutes: {
+    key: 'taskWakeWindowMinutes',
+    env: 'RELAY_TASK_WAKE_WINDOW_MINUTES',
+    min: 1,
+    max: 120,
+    defaultValue: DEFAULT_LIMITS.taskWakeWindowMinutes,
+  },
+  taskWakesPerWindow: {
+    key: 'taskWakesPerWindow',
+    env: 'RELAY_TASK_WAKES_PER_WINDOW',
+    min: 1,
+    max: 20,
+    defaultValue: DEFAULT_LIMITS.taskWakesPerWindow,
+  },
+  globalMaxConcurrentRuns: {
+    key: 'globalMaxConcurrentRuns',
+    env: 'RELAY_MAX_CONCURRENT_RUNS',
+    min: 0,
+    max: 64,
+    defaultValue: DEFAULT_LIMITS.globalMaxConcurrentRuns,
   },
 };
 
@@ -7399,6 +7697,8 @@ export interface SettingsView {
   defaultEditRefused?: true;
   /** Designs the team in auto-team conversations. */
   lead: LeadAgentSettings;
+  /** Optional per-decision-kind lead model overrides (P1 B3; unset kinds inherit `lead`, zero hardcoded defaults). */
+  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /**
    * The folder the CLIs keep their own sign-in, settings and sessions in when Harness Relay runs
    * them (a subfolder per CLI: `claude`, `codex`, `grok`); empty = each CLI's usual home.
@@ -7420,6 +7720,8 @@ export interface SettingsView {
    * after it (on unless turned off; `src/web/focus.ts`).
    */
   focusReading: boolean;
+  /** Whether deterministic quiet-run & repeat-failure silence is enabled (`RELAY_QUIET_RUNS`, default on). */
+  quietRuns: boolean;
   /**
    * Show illustrated cartoon character avatars dressed to match each member's current role, with a clickable
    * profile dialog on avatars and role names (on unless turned off in Settings → Members → Available members;
@@ -7583,10 +7885,14 @@ export interface SettingsUpdate {
    * lead stays on the same CLI (a config is one CLI's), so a client that does not know of it never erases it.
    */
   lead?: Omit<LeadAgentSettings, 'native'> & { native?: LeadNativeConfig | null };
+  /** Optional per-decision-kind lead overrides (`null` clears a kind back to inheriting `lead`, P1 B3). */
+  leadByKind?: Partial<Record<LeadRunKind, (Omit<LeadAgentSettings, 'native'> & { native?: LeadNativeConfig | null }) | null>>;
   /** Whether the lead agent names new conversations (`SettingsView.chatTitles`). */
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */
   focusReading?: boolean;
+  /** Whether deterministic quiet-run & repeat-failure silence is enabled (`SettingsView.quietRuns`). */
+  quietRuns?: boolean;
   /** Whether member character avatars and clickable role profile modals are enabled (`SettingsView.memberAvatars`). */
   memberAvatars?: boolean;
   /** Empty = the CLIs use their usual homes again. */

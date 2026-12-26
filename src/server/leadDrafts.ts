@@ -237,7 +237,7 @@ export class LeadDrafts {
       outputSchema: TEMPLATE_SCHEMA,
       signal,
     });
-    return this.decide(() => ({ ...decideTemplate(answer.raw, draft, ctx, this.settings.lead), meta: answer.meta }));
+    return this.decide(() => ({ ...decideTemplate(answer.raw, draft, ctx, this.settings.leadFor('draft')), meta: answer.meta }));
   }
 
   /**
@@ -498,11 +498,12 @@ export class LeadDrafts {
     const known = input.knownSecretValues ?? [];
     const ctx = workspaceAskContext(input);
     const hasAttachments = Boolean(attachments?.length || history.some((h) => h.attachments?.length));
+    const askLead = this.settings.leadFor(hasAttachments ? 'draft' : 'data-draft');
     const policy = workspaceAskRunPolicy({
       isWorkspaceAsk: true,
       hasCwds: false,
       hasProject: false,
-      isSubModelCli: isSubModelCli(this.settings.lead.provider),
+      isSubModelCli: isSubModelCli(askLead.provider),
       hasAttachments,
     });
     const uploadsAllowed = workspaceAskUploadsAllowed(true, hasAttachments);
@@ -582,7 +583,8 @@ export class LeadDrafts {
   private async runLead(d: DraftRun, signal: AbortSignal): Promise<DraftAnswer> {
     const stopped = () => new HttpError(409, t().draftStopped);
     if (signal.aborted) throw stopped();
-    const lead = this.settings.lead;
+    const leadKind = d.dataOnly ? ('data-draft' as const) : d.projectGroup ? ('project-draft' as const) : ('draft' as const);
+    const lead = this.settings.leadFor(leadKind);
     if (this.settings.isProviderPaused(lead.provider)) {
       throw new HttpError(409, t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
     }

@@ -53,7 +53,11 @@ src/
   shared/scheduleProposal.ts  agent 在回覆裡提議的排程：取出並讀取 <schedule> 區塊、串流時把它藏起來；在某個時區建立（伺服器與介面共用）
   shared/durable.ts        持久執行的決定（伺服器，在 bend/durable.bend 中證明）：執行的狀態與階段、重新啟動中斷的執行怎麼處理（recoveryStep；是否等使用者，waitsAtRestart）、下一次執行開始時還沒結束的執行變成怎樣（replacedRunStatus）、計時器何時觸發與停止時留下的取走（releasedTimerStatus）、用量上限何時讓成員的一輪延後與何時再輪（makeUpStep）、暫停提醒、看門狗、訊號的重試與執行的結束是否讓它失敗（signalFailsWithRun）、使用者的停止的關卡（看是誰的動作），以及每一種替使用者擋住對話的情況（stopGate、stopHoldAfter、heldForUser）、成員的 session 紀錄保存什麼，嘗試進行中、兩次嘗試之間與一輪結束時都是（attemptSession）、縮短歷史
   shared/tracking.ts       追蹤的目標：回覆的 <progress> 區塊、保留的紀錄、每次重試前的等待（伺服器與介面共用）
-  shared/memory.ts         長期記憶：回覆中的 <remember> 與 <forget> 區塊、串流時把它們藏起來、比對記憶用的詞、釘選與提供的記憶（伺服器與介面）
+  shared/memory.ts         長期記憶：回覆中的 <remember> 與 <forget> 區塊（含選用 kind/expires 與 group 作用域）、串流時隱藏、統一審核規則表（memoryChangeReview）、Token 預算估算與裁切（estimateTokens、fitSection）、多訊號 BM25 排序與 RRF 融合（伺服器與介面）
+  shared/attention.ts      零模型唯讀跨對話注意力摘要：15 種固定優先序、去重與全序排序（伺服器與介面）
+  shared/taskWake.ts       跨任務喚醒合批與滾動視窗限流純函式（decideTaskWake）、喚醒原因標頭格式化與 `<task_delta>` 增量看板差異（伺服器與介面）
+  shared/projectLedger.ts  專案工作狀態帳本（`constraint`、`decision`、`open_question`、`correction`）：`<ledger>` 區塊解析、代理寫入一律待審規則（`projectLedgerNeedsReview`）與保底配額渲染（伺服器與介面）
+  shared/runAdmission.ts   覆蓋所有入口的全域並發准入單一閘門（`admitRun`、`RunAdmissionGate`，不含追問繞過）與等待人類時讓出席位（`shouldYieldSeat`）
   shared/handoffs.ts       密鑰與固定指令：回覆中的 <secret>、<command> 與 <command-run> 區塊、串流時把它們藏起來、名稱主機與資料夾的檢查、遮蔽（伺服器與介面共用）
   shared/steps.ts          要使用者做的步驟：回覆中的 <steps> 區塊、串流時把它藏起來、使用者的回答在訊息中的寫法（伺服器與介面）
   shared/ask.ts            [ASK_USER]：成員問使用者並等回答（伺服器與介面共用）
@@ -122,7 +126,10 @@ src/
     writeGuard.ts          成員回合的團隊檢查受保護路徑，轉成各 CLI 自己拒絕寫入用的 glob
     hooks.ts hookShim.ts   在 CLI 自己的工具呼叫前後執行的團隊檢查 hook（turnHooks；能執行它們的 CLI：src/shared/types.ts 的 HOOK_PROVIDERS）；透過 gateway socket 連回伺服器的 hook 程式
     scheduleDraft.ts       首席 agent 替排程表單填寫的排程：它的 prompt（使用者時區的時間、帳號），decideSchedule
-    memory.ts              長期記憶：回覆的區塊對記憶做了什麼、使用者的修改、一個回合拿到哪些記憶、首席 agent 整理記憶（它的 prompt、套用它的變更）
+    memory.ts              長期記憶：回覆區塊套用、使用者修改、FTS5／掃描回退召回、三層整理與冷筆記游標輪巡、dry-run 預覽與稽核紀錄、保留期清除與到期歸檔
+    memoryScope.ts         記憶作用域路徑正規化（`normalizeMemoryPath`、`normalizeMemoryCwds`）：解析 realpath 與 git repository／worktree 根目錄，同時保留原始 `cwd` 並維持跨 repo 硬隔離
+    memoryEmbeddings.ts    選用本機語意向量召回層（`LocalMemoryEmbeddings`）：嚴格限定本機 loopback 的 Ollama／OpenAI 相容端點，支援換模型重建與離線自動回退字詞檢索
+    memoryTools.ts         唯讀 `memory_search` MCP gateway 工具（`tier: 'read'`、`group: 'memory'`），僅回傳作用中且在作用域內的筆記並以 `dataBody()` 跳脫包裝
     suggestions.ts         主動提議探索（首席成員的，預設開啟）：首席 agent 查看使用者最近說了什麼（何時、讀什麼、它的 prompt、保留哪些提議）、探索、沒興趣、忘掉、收件匣的部分（Suggestions）
     outsideHistory.ts      使用者在 Harness Relay 以外自己用各 CLI 的對話，除非關掉（預設開啟）都會為提議讀取：使用者打的 prompt，不含 Harness Relay 執行的對話（依它的執行回報的 id、CLI 自己的標記與對話的時間），也不含其他程式與 subagent 的，密鑰先遮掉；檔案只讀一部分，不跟著連結走；CLI 的資料庫以唯讀開啟，旁邊不留下任何檔案
     outsideReaders.ts      這些對話每個 CLI 一個讀取器（READERS）：各自放在哪裡、某個時間之後有哪些變動，以及從一段對話取出使用者打的 prompt
@@ -599,6 +606,19 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_PROJECT_TASK_WAKES` | `3` | 沒有使用者訊息介入時，一個專案任務最多連續被其他任務指名訊息自動喚醒幾次才交還給使用者確認（1–20）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_PROJECT_MAX_DEPENDS_ON` | `10` | 專案中單一任務最多可設定依賴幾個前置任務（1–30）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_PROJECT_MAX_CARDS` | `200` | 單一專案看板最多可保留幾張任務卡片（10–1000）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_EXPECT_REPLY_REMINDER_HOURS` | `4` | 標記 `expect-reply="yes"` 的跨任務訊息未獲回覆時，等待幾小時後由系統送出一次零模型提醒（0–168；0 關閉）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_EXPECT_REPLY_TIMEOUT_HOURS` | `24` | 標記 `expect-reply="yes"` 的跨任務訊息未獲回覆時，等待幾小時後將寄件任務交還使用者（`task-reply-timeout`；0–720；0 關閉；兩者皆啟用時須大於提醒小時數）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_TASK_WAKE_BATCH_SECONDS` | `3` | 短時間多則跨任務訊息合批成單一回合的固定等待秒數（0–60；0 為立即喚醒），不遺失任何訊息。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_TASK_WAKE_WINDOW_MINUTES` | `10` | 計算單一專案任務系統自動喚醒頻率上限的滾動時間視窗（分鐘，1–120）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_TASK_WAKES_PER_WINDOW` | `3` | 單一專案任務在滾動視窗內最多允許的系統自動喚醒次數（1–20）；超限延後至下一空檔，不丟棄訊息。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_MAX_CONCURRENT_RUNS` | `0` | 整台伺服器所有入口共用的同時活躍執行上限（0–64；0 為不限制）；等待人類核准或回覆時立即讓出席位。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
+| `RELAY_QUIET_RUNS` | `on` | 是否啟用背景空轉決定性靜默與同錯只報一次（`SettingsStore.quietRuns`，可在 設定 → 通知 切換）；設為 `off` 還原所有系統觸發完成／錯誤提醒 |
+| `RELAY_MEMORY_ARCHIVE_RETENTION_DAYS` | `30` | 已擱置記憶保留天數（0–365；0 為永不自動清除）。可在 設定 → 成員 → 首席成員 → 長期記憶 調整 |
+| `RELAY_MEMORY_LEGACY_RANKING` | `off` | 設為 `on` 退回舊版純 BM25 記憶排序（停用時效、來源信任與隊友訊息權重）。可在 設定 → 成員 → 首席成員 → 長期記憶 切換 |
+| `RELAY_MEMORY_EMBEDDING_ENABLED` | `off` | 設為 `on` 啟用選用本機向量混合召回（與字詞召回 RRF 融合）。可在 設定 → 成員 → 首席成員 → 長期記憶 切換 |
+| `RELAY_MEMORY_EMBEDDING_PROVIDER` | `ollama` | 本機向量端點格式（`ollama` 或 `openai-local`）。可在 設定 → 成員 → 首席成員 → 長期記憶 調整 |
+| `RELAY_MEMORY_EMBEDDING_URL` | `http://127.0.0.1:11434` | 僅限本機 loopback（`127.0.0.1`、`localhost` 或 `[::1]`）的向量端點網址；拒絕非本機位址。可在 設定 → 成員 → 首席成員 → 長期記憶 調整 |
+| `RELAY_MEMORY_EMBEDDING_MODEL` | `nomic-embed-text` | 本機向量召回使用的嵌入模型名稱。可在 設定 → 成員 → 首席成員 → 長期記憶 調整 |
 | `RELAY_VOICE_MODEL_BASE_URL` | Hugging Face，固定在一個 commit | 語音輸入下載模型的 http(s) 資料夾（`<url>/ggml-<model>.bin`），例如鏡像站。每個檔案仍會比對固定的大小與 SHA-256 |
 | `RELAY_VOICE_ENGINE_BASE_URL` | GitHub 上 whisper.cpp 的 release（macOS 預編譯版為 `whisper-<tag>`） | 語音輸入下載預編譯引擎的 http(s) 資料夾（`<url>/<壓縮檔>`，檔名見 `ENGINE_BUILDS`），同樣會檢查大小與 SHA-256 |
 | `RELAY_VOICE_DIR` | `<資料資料夾>/voice` | 語音輸入存放模型與引擎的地方：絕對路徑，或以 `~/` 開頭的路徑。不能在暫存資料夾裡（伺服器會拒絕啟動）；工作目錄包含它或在它裡面時，可編輯模式會被拒絕，因為那裡的引擎在沙箱外執行（預設的資料夾也一樣）。引擎提供靜態檔案的空資料夾仍放在資料資料夾裡（`voice-public`）。在這裡移除語音輸入時，會依檔名刪掉 Harness Relay 下載的檔案（模型、這個版本的引擎），以及它建立、已經變空的資料夾；其他的都不會動 |

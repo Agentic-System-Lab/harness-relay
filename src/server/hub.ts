@@ -1,11 +1,13 @@
-import type { ServerEvent } from '../shared/types';
+import type { GlobalServerEvent, ServerEvent } from '../shared/types';
 
 type Listener = (e: ServerEvent) => void;
+type GlobalListener = (e: GlobalServerEvent) => void;
 
 /** Fan-out of conversation events to connected SSE clients (and to listeners of every conversation). */
 export class Hub {
   private listeners = new Map<string, Set<Listener>>();
   private everywhere = new Set<(conversationId: string, e: ServerEvent) => void>();
+  private globalListeners = new Set<GlobalListener>();
 
   subscribe(conversationId: string, fn: Listener): () => void {
     let set = this.listeners.get(conversationId);
@@ -26,6 +28,22 @@ export class Hub {
   subscribeAll(fn: (conversationId: string, e: ServerEvent) => void): () => void {
     this.everywhere.add(fn);
     return () => void this.everywhere.delete(fn);
+  }
+
+  /** Global/project SSE push events (`board_changed`, `attention_changed`, P2 B9). */
+  subscribeGlobal(fn: GlobalListener): () => void {
+    this.globalListeners.add(fn);
+    return () => void this.globalListeners.delete(fn);
+  }
+
+  emitGlobal(e: GlobalServerEvent): void {
+    for (const fn of this.globalListeners) {
+      try {
+        fn(e);
+      } catch (err) {
+        console.error('[hub] global listener failed:', err);
+      }
+    }
   }
 
   /** Whether at least one SSE client is currently subscribed to `conversationId`. */

@@ -1349,10 +1349,29 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     const tmpDb = join(project, 'v95-migrate.db');
     const migrated = openDatabase(tmpDb);
     try {
-      // Simulate a v95 database before migrations 96 and 97 added attachments_json columns.
+      // Simulate a v95 database before migrations 96..103 ran.
       migrated.exec(`
         INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
+        DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs;
+        DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;
+        DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals;
+        DROP INDEX IF EXISTS project_ledger_group_state; DROP TABLE IF EXISTS project_ledger;
+        DROP INDEX IF EXISTS memory_tidy_runs_started; DROP TABLE IF EXISTS memory_tidy_runs;
+        DROP TABLE IF EXISTS memory_embeddings; DROP INDEX IF EXISTS memories_group; DROP INDEX IF EXISTS memories_norm_cwd;
+        ALTER TABLE memories DROP COLUMN group_id; ALTER TABLE memories DROP COLUMN normalized_cwd;
+        DROP TABLE IF EXISTS alert_dedupe; ALTER TABLE messages DROP COLUMN silent;
+        DROP TABLE IF EXISTS agent_task_views; DROP INDEX IF EXISTS durable_runs_wakes;
+        ALTER TABLE durable_runs DROP COLUMN wake_reasons;
+        ALTER TABLE task_messages DROP COLUMN reminder_of;
+        ALTER TABLE task_messages DROP COLUMN reply_timeout_handed_at;
+        ALTER TABLE task_messages DROP COLUMN reply_timed_out_at;
+        DROP TABLE IF EXISTS memories_fts; DROP INDEX IF EXISTS memories_proposed; DROP INDEX IF EXISTS memories_archived;
+        DROP INDEX IF EXISTS memories_live; DROP INDEX IF EXISTS memories_seq;
+        ALTER TABLE memories DROP COLUMN proposed_at; ALTER TABLE memories DROP COLUMN proposed_reason;
+        ALTER TABLE memories DROP COLUMN proposed_by; ALTER TABLE memories DROP COLUMN proposed_op;
+        ALTER TABLE memories DROP COLUMN archived_at; ALTER TABLE memories DROP COLUMN terms_len;
+        ALTER TABLE memories DROP COLUMN seq;
         ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;
         ALTER TABLE project_ask_messages DROP COLUMN attachments_json;
         PRAGMA user_version = 95;

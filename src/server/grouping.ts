@@ -208,7 +208,7 @@ export class AutoGrouper {
     titled: string | undefined,
     signal: AbortSignal,
   ): Promise<void> {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('name');
     const name = titled !== undefined;
     const fast = await decideGroup(
       this.settings.decisionModel(),

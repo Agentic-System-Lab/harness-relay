@@ -662,6 +662,10 @@ const zhTW = {
   memoryReplyRemoved: '記下它的回覆已重試或因編輯而移除',
   memoryOff: '長期記憶已關閉。',
   memoryNothingToTidy: '還沒有記憶可以整理。',
+  memoryNoProposal: '這則記憶沒有待確認的變更提案。',
+  memoryPinnedFull: (max: number) => `釘選記憶已達上限 ${max} 則，請先解除一些釘選再接受。`,
+  memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
+    `預覽掃描 ${scanned} 則使用中記憶：${rule} 則完全重複、${near} 則近重複候選。`,
 
   // Suggestions to explore (Settings → Members → Lead member)
   suggestions: {
@@ -1140,6 +1144,11 @@ const zhTW = {
     `權限較低的任務（${zhTW.permission[sender]}）傳來了專案訊息，因此不會自動啟動這個「${zhTW.permission[receiver]}」任務，已交還給你確認。確認訊息無誤後，可按「立即處理待讀訊息」或直接回覆讓團隊處理。`,
   taskWakeReplyCycle:
     '其他任務傳來了要求回覆的訊息，但會與目前等待中的回覆形成循環等待，已先暫停自動喚醒並交還給你。確認內容後可按「立即處理待讀訊息」或直接回覆打破僵局。',
+  taskReplyReminder: (fromTitle: string, hours: number, seq: number) =>
+    `Harness Relay 提醒：「${fromTitle}」仍在等你回覆它 ${hours} 小時前的訊息（#${seq}）。`,
+  taskReplyTimeout: (toTitle: string, hours: number) => `等待「${toTitle}」回覆已超過 ${hours} 小時仍未收到回覆，已先交還給你決定下一步。`,
+  expiredApprovalHandBack: (items: readonly { toolName: string; summary: string }[]) =>
+    `伺服器重啟前有 ${items.length} 個待核准的操作已過期（未自動執行）：${items.map((x) => `${x.toolName}（${x.summary}）`).join('；')}。請檢視後決定是否重新執行這個回合。`,
   taskReplyAsked: (agent: string, titles: readonly string[]) =>
     `有其他任務（${titles.map((title) => `「${title}」`).join('、')}）正在等待回覆，但這則回覆沒有送出 <task-message>；Harness Relay 已請 @${agent} 補回。`,
   // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
@@ -1212,6 +1221,8 @@ const zhTW = {
     `每個對話同時執行的背景工作數（${perChat}）不能大於整台伺服器的上限（${running}）：請調高伺服器上限或調低對話上限。`,
   limitAutoTeamExceedsTeam: (autoMax: number, teamMax: number) =>
     `首席成員自動組隊的人數上限（${autoMax}）不能大於團隊成員總數上限（${teamMax}）：請調高團隊人數上限或調低自動組隊上限。`,
+  limitReplyTimeoutNotAfterReminder: (timeout: number, reminder: number) =>
+    `等待回覆逾時交還（${timeout} 小時）必須大於等待回覆提醒（${reminder} 小時）。`,
   decisionApprovedReason: '決策模型判定此操作安全且符合你的需求。',
   checksCommandNoFolder: (cwd: string) => (cwd ? `找不到要執行指令的資料夾「${cwd}」，或它不在對話的資料夾裡。` : '找不到對話的資料夾。'),
   checksCommandsAtEnd: '團隊做完這一輪後才會執行指令檢查。',
@@ -2798,6 +2809,10 @@ const en: ServerMessages = {
   memoryReplyRemoved: 'The reply that saved it was retried or edited away',
   memoryOff: 'Long-term memory is off.',
   memoryNothingToTidy: 'There are no notes to tidy yet.',
+  memoryNoProposal: 'This memory note has no pending proposal.',
+  memoryPinnedFull: (max: number) => `Pinned notes are at their limit (${max}): unpin one before accepting.`,
+  memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
+    `Preview scanned ${scanned} active notes: ${rule} exact duplicate(s), ${near} near-duplicate candidate(s).`,
 
   suggestions: {
     notFound: 'Suggestion not found',
@@ -3291,6 +3306,12 @@ const en: ServerMessages = {
     `A lower-permission task (${en.permission[sender]}) sent project messages to this "${en.permission[receiver]}" task, so Relay did not wake it automatically. Review the messages, then press "Process pending messages now" or reply to continue.`,
   taskWakeReplyCycle:
     'Another task sent a message expecting a reply that would close a circular wait-for loop, so Relay paused auto-wake and handed this chat back to you. Review the messages, then press "Process pending messages now" or reply to break the cycle.',
+  taskReplyReminder: (fromTitle, hours, seq) =>
+    `Harness Relay reminder: "${fromTitle}" is still waiting for your reply to its message from ${hours} hour(s) ago (#${seq}).`,
+  taskReplyTimeout: (toTitle, hours) =>
+    `Waiting for a reply from "${toTitle}" exceeded ${hours} hour(s) with no response; handed back to you to decide the next step.`,
+  expiredApprovalHandBack: (items) =>
+    `${items.length} pending approval request(s) expired across a server restart and were not auto-executed: ${items.map((x) => `${x.toolName} (${x.summary})`).join('; ')}. Review and rerun the turn if you still want to proceed.`,
   taskReplyAsked: (agent, titles) =>
     titles.length === 1
       ? `Task "${titles[0]}" is waiting for a reply, and this reply did not send a <task-message> back, so Harness Relay asked @${agent} to reply.`
@@ -3376,6 +3397,8 @@ const en: ServerMessages = {
     `Background jobs per chat (${perChat}) cannot exceed the server-wide limit (${running}): raise the server limit or lower the per-chat limit.`,
   limitAutoTeamExceedsTeam: (autoMax, teamMax) =>
     `Auto-team member limit (${autoMax}) cannot exceed the team member limit (${teamMax}): raise the team limit or lower the auto-team limit.`,
+  limitReplyTimeoutNotAfterReminder: (timeout, reminder) =>
+    `Reply timeout (${timeout}h) must be greater than reply reminder (${reminder}h).`,
   decisionApprovedReason: 'Approved by the decision model as safe and aligned with your request.',
   checksCommandNoFolder: (cwd) =>
     cwd ? `The folder "${cwd}" to run it in is not there, or not in the chat's folders.` : "The chat's folder is not there.",

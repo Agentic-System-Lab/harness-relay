@@ -1963,7 +1963,7 @@ describe('sharing a chat’s team worktree with its project', () => {
     let bTurns = 0;
     let aWoken = false;
     fake.reply = (_name, prompt) => {
-      if (prompt.includes('ask backend')) {
+      if (!prompt.includes('<user_words>') && prompt.includes('ask backend')) {
         return 'Asking backend.\n\n<task-message to="Backend" expect-reply="yes">What is the order API path?</task-message>';
       }
       if (prompt.includes('What is the order API path?')) {
@@ -2010,7 +2010,8 @@ describe('sharing a chat’s team worktree with its project', () => {
     // Beta delegates to Gamma with expect-reply="yes" (not prematurely repaired); Gamma hits replyCycle back to Alpha (also not spuriously repaired).
     let gammaCalls = 0;
     fake.reply = (_name, prompt) => {
-      if (prompt.includes('start cycle')) return 'Asking Beta.\n\n<task-message to="Beta" expect-reply="yes">Need Beta</task-message>';
+      if (!prompt.includes('<user_words>') && prompt.includes('start cycle'))
+        return 'Asking Beta.\n\n<task-message to="Beta" expect-reply="yes">Need Beta</task-message>';
       if (prompt.includes('Need Beta')) return 'Asking Gamma.\n\n<task-message to="Gamma" expect-reply="yes">Need Gamma</task-message>';
       if (prompt.includes('Need Gamma')) {
         gammaCalls++;
@@ -2101,7 +2102,8 @@ describe('sharing a chat’s team worktree with its project', () => {
     let repairedAfterAuth = false;
     let clientGotFinal = false;
     fake.reply = (name, prompt) => {
-      if (prompt.includes('ask gateway')) return '<task-message to="Gateway" expect-reply="yes">Need token</task-message>';
+      if (!prompt.includes('<user_words>') && prompt.includes('ask gateway'))
+        return '<task-message to="Gateway" expect-reply="yes">Need token</task-message>';
       if (name === 'Alice' && prompt.includes('Need token')) return '@Bob please check with Auth.';
       if (name === 'Bob' && prompt.includes('please check with Auth')) {
         return '<task-message to="Auth" expect-reply="yes">Issue token</task-message>';

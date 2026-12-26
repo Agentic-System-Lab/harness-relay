@@ -70,6 +70,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [推薦情境工具包](#推薦情境工具包) | [`recommendations.spec.ts`](specs/recommendations.spec.ts) | 8 | [使用者說明 → 推薦情境工具包](../docs/user-guide.zh-TW.md#推薦情境工具包)、[架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
 | [密鑰與固定指令](#密鑰與固定指令) | [`handoffs.spec.ts`](specs/handoffs.spec.ts) | 16 | [使用者說明 → 密鑰與固定指令](../docs/user-guide.zh-TW.md#密鑰與固定指令)、[架構 → 密鑰與固定指令](../docs/architecture.zh-TW.md#密鑰與固定指令) |
 | [長期記憶](#長期記憶) | [`memory.spec.ts`](specs/memory.spec.ts) | 5 | [使用指南 → 長期記憶](../docs/user-guide.zh-TW.md#長期記憶)、[架構 → 長期記憶](../docs/architecture.zh-TW.md#長期記憶) |
+| 設定調校、注意力摘要與專案狀態帳本 | [`harness-improvements.spec.ts`](specs/harness-improvements.spec.ts) | 2 | [架構 → 長期記憶](../docs/architecture.zh-TW.md#長期記憶)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [主動提議探索](#主動提議探索) | [`suggestions.spec.ts`](specs/suggestions.spec.ts) | 4 | [使用指南 → 主動提議探索](../docs/user-guide.zh-TW.md#主動提議探索)、[架構 → 主動提議探索](../docs/architecture.zh-TW.md#主動提議探索) |
 | [草稿中可用的 App](#草稿中可用的-app) | [`draft-apps.spec.ts`](specs/draft-apps.spec.ts) | 8 | [使用者說明 → 常用 App](../docs/user-guide.zh-TW.md#常用-app) |
 | [App 設定與確認](#app-設定與確認) | [`app-confirmation.spec.ts`](specs/app-confirmation.spec.ts) | 12 | [使用者說明 → 常用 App](../docs/user-guide.zh-TW.md#常用-app) |

@@ -8,6 +8,7 @@ import {
   nativeOnFor,
   type LeadAgentSettings,
   type LeadNativeConfig,
+  type LeadRunKind,
   type Provider,
   type ProviderAccountView,
   type SettingsUpdate,
@@ -23,7 +24,16 @@ import { nativeOffTotal } from './native';
 /** A part's draft after the user changed `patch`: a change back to the saved value leaves the draft. */
 export function draftWith<T extends object>(saved: T, draft: Partial<T>, patch: Partial<T>): Partial<T> {
   const next: Partial<T> = { ...draft, ...patch };
-  for (const key of Object.keys(patch) as (keyof T)[]) if (next[key] === saved[key]) delete next[key];
+  for (const key of Object.keys(patch) as (keyof T)[]) {
+    const a = next[key];
+    const b = saved[key];
+    if (
+      a === b ||
+      (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && JSON.stringify(a) === JSON.stringify(b))
+    ) {
+      delete next[key];
+    }
+  }
   return next;
 }
 
@@ -117,4 +127,48 @@ export function switchLeadNative(
 ): { kept: KeptLeadNative; native: LeadNativeConfig | undefined } {
   const next: KeptLeadNative = { ...kept, [from]: current };
   return { kept: next, native: next[to] };
+}
+
+/** Next per-task routing entry when the user selects a member (or clears it to inherit the default lead). */
+export function routingWithProvider(current: LeadAgentSettings | null | undefined, provider: Provider | ''): LeadAgentSettings | null {
+  if (!provider) return null;
+  if (current?.provider === provider) return current;
+  return { provider };
+}
+
+/** Next per-task routing entry when the user picks or enters a model for the selected member. */
+export function routingWithModel(current: LeadAgentSettings | null | undefined, model: string): LeadAgentSettings | null {
+  if (!current?.provider) return null;
+  const trimmed = model.trim();
+  return {
+    provider: current.provider,
+    ...(current.account ? { account: current.account } : {}),
+    ...(trimmed ? { model: trimmed } : {}),
+    ...(current.effort ? { effort: current.effort } : {}),
+  };
+}
+
+function sameRoutingEntry(a: LeadAgentSettings | null | undefined, b: LeadAgentSettings | null | undefined): boolean {
+  const pa = a?.provider ?? '';
+  const pb = b?.provider ?? '';
+  if (!pa && !pb) return true;
+  return (
+    pa === pb &&
+    (a?.model ?? '') === (b?.model ?? '') &&
+    (a?.account ?? '') === (b?.account ?? '') &&
+    (a?.effort ?? '') === (b?.effort ?? '')
+  );
+}
+
+/** Updates `draft[kind]` to `next`, removing the draft entry when it matches what is already saved. */
+export function routingDraftWith(
+  saved: Partial<Record<LeadRunKind, LeadAgentSettings>> | undefined,
+  draft: Partial<Record<LeadRunKind, LeadAgentSettings | null>>,
+  kind: LeadRunKind,
+  next: LeadAgentSettings | null,
+): Partial<Record<LeadRunKind, LeadAgentSettings | null>> {
+  const out = { ...draft };
+  if (sameRoutingEntry(next, saved?.[kind])) delete out[kind];
+  else out[kind] = next;
+  return out;
 }

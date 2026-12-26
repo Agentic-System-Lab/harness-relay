@@ -17,7 +17,7 @@ export const limitGroupAnchor = (group: LimitGroupId) => `settings-limits-${grou
 export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLimitKey[] }[] = [
   {
     id: 'team',
-    keys: ['maxTeamAgents', 'maxAutoTeamAgents', 'turnTimeoutMinutes', 'checkAutoFixes', 'maxAccounts'],
+    keys: ['maxTeamAgents', 'maxAutoTeamAgents', 'turnTimeoutMinutes', 'checkAutoFixes', 'maxAccounts', 'globalMaxConcurrentRuns'],
   },
   {
     id: 'projects',
@@ -29,7 +29,18 @@ export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLim
   },
   {
     id: 'automations',
-    keys: ['eventRetries', 'eventRetryMinutes', 'pauseReminderHours', 'autonomousBudgetUsd', 'autonomousBudgetTokens'],
+    keys: [
+      'eventRetries',
+      'eventRetryMinutes',
+      'pauseReminderHours',
+      'autonomousBudgetUsd',
+      'autonomousBudgetTokens',
+      'expectReplyReminderHours',
+      'expectReplyTimeoutHours',
+      'taskWakeBatchSeconds',
+      'taskWakeWindowMinutes',
+      'taskWakesPerWindow',
+    ],
   },
   {
     id: 'jobs',

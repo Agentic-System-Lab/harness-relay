@@ -10700,3 +10700,176 @@ def Laws.discovery_bar_mode_with_tasks_when_no_plan():
 
 def Laws.discovery_bar_mode_initial_when_clean():
   {==}
+
+# --- Harness Improvements v2 proofs ---
+
+def Laws.memory_archive_everywhere_needs_review(rev, pb):
+  match rev:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.memory_lead_pin_everywhere_needs_review(rev, pb):
+  match rev:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.memory_agent_cannot_archive_user_note(sc, rev, pb):
+  match sc rev:
+    case Feat.ScopeEverywhere{} False{}:
+      {==}
+    case Feat.ScopeEverywhere{} True{}:
+      {==}
+    case Feat.ScopeProject{} False{}:
+      {==}
+    case Feat.ScopeProject{} True{}:
+      {==}
+
+def Laws.memory_lead_cannot_unpin_user_pin(sc, rev, uo):
+  match uo:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.memory_archived_never_counts_toward_limit():
+  {==}
+
+def Laws.memory_active_counts_toward_limit():
+  {==}
+
+def Laws.memory_retention_zero_never_expires(a, ts, pc):
+  match a ts:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.user_board_message_always_wakes_now(ap, cap, bz):
+  {==}
+
+def Laws.task_wake_over_window_cap_defers(bz):
+  {==}
+
+def Laws.reply_timeout_already_handed_never_repeats(to, res):
+  match to:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.reply_timeout_resolved_never_hands_back(to, ah):
+  match to ah:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.user_requested_run_never_silent(qe, qo, ap, nc, nn, nt):
+  match qe qo:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.run_with_needs_never_silent(qe, qo, ur, ap, nc, nt):
+  match qe qo ur ap nc:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} _ _:
+      {==}
+    case True{} True{} False{} False{} _:
+      {==}
+    case True{} True{} False{} True{} False{}:
+      {==}
+    case True{} True{} False{} True{} True{}:
+      {==}
+
+def Laws.alert_need_never_silenced_by_last_silent(r, nr, re, ls):
+  {==}
+
+def Laws.repeat_failure_first_always_notifies(qe):
+  match qe:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.repeat_failure_same_silenced_when_quiet_on():
+  {==}
+
+def Laws.agent_project_ledger_always_pending():
+  {==}
+
+def Laws.lead_project_ledger_always_pending():
+  {==}
+
+def Laws.user_project_ledger_immediately_active():
+  {==}
+
+def Laws.admission_followup_never_bypasses_limit():
+  {==}
+
+def Laws.admission_all_entries_blocked_at_limit(ep):
+  {==}
+
+def Laws.admission_unlimited_always_admits(hs, ul, ep):
+  {==}
+
+def Laws.human_approval_always_yields_seat(wu):
+  {==}
+
+def Laws.human_waiting_user_always_yields_seat(wa):
+  match wa:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.discovery_clarify_creates_only_when_missing(fp, hpc):
+  {==}
+
+def Laws.discovery_clarify_reuses_with_plan_followup():
+  {==}
+
+def Laws.discovery_clarify_reuses_without_followup_when_not_from_plan(hpc):
+  {==}
+
+def Laws.discovery_clarify_reuses_without_followup_when_plan_empty(fp):
+  match fp:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.turn_recalled_disabled_never_leaks(is_fresh, has_pinned, has_recalled):
+  {==}
+
+def Laws.turn_recalled_resumed_never_repeats_pinned_when_no_recall(has_pinned):
+  {==}
+
+def Laws.turn_recalled_resumed_only_discloses_recalled(has_pinned):
+  {==}
+
+def Laws.turn_recalled_fresh_includes_both():
+  {==}
+
+def Laws.turn_recalled_fresh_pinned_only():
+  {==}
+
+def Laws.turn_recalled_fresh_recalled_only():
+  {==}
+
+def Laws.turn_recalled_fresh_empty():
+  {==}

@@ -645,7 +645,9 @@ beforeEach(() => {
   });
   // A failed turn fails as it is (most tests fail one on purpose, "rate limited" say): the tests of Harness Relay's
   // own retries and model switches turn them on (test/orchestrator-recovery.test.ts), and wait for no retry.
-  settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+  // Cross-thread wake coalescing (`taskWakeBatchSeconds`, RFC-002) is 0 here so harness tests see immediate wakes;
+  // `test/task-wake-rfc002.test.ts` tests batching & rate limiting explicitly.
+  settings.setLimits({ turnRetries: 0, modelSwitches: 0, taskWakeBatchSeconds: 0 });
   orchestrator.retryWaitMs = () => 0;
   Object.assign(fake, fresh());
   project = join(root, `project-${++n}`);

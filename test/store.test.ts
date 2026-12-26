@@ -49,8 +49,21 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 97 takes away: its column, which cannot be added twice. */
-const UNDO_SCHEMA_97 = 'ALTER TABLE project_ask_messages DROP COLUMN attachments_json;';
+/** What a rewind to before schema 103 takes away: P2 Wave 5 memory kind/expires_at & background_jobs table. */
+const UNDO_SCHEMA_103 =
+  'DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs; DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;';
+/** What a rewind to before schema 102 takes away: P1 Wave 4 tables (`memory_tidy_runs`, `project_ledger`, `expired_approvals`). */
+const UNDO_SCHEMA_102 = `${UNDO_SCHEMA_103} DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals; DROP INDEX IF EXISTS project_ledger_group_state; DROP TABLE IF EXISTS project_ledger; DROP INDEX IF EXISTS memory_tidy_runs_started; DROP TABLE IF EXISTS memory_tidy_runs;`;
+/** What a rewind to before schema 101 takes away: P1 Wave 3 memory scope columns & memory_embeddings table. */
+const UNDO_SCHEMA_101 = `${UNDO_SCHEMA_102} DROP TABLE IF EXISTS memory_embeddings; DROP INDEX IF EXISTS memories_group; DROP INDEX IF EXISTS memories_norm_cwd; ALTER TABLE memories DROP COLUMN group_id; ALTER TABLE memories DROP COLUMN normalized_cwd;`;
+/** What a rewind to before schema 100 takes away: RFC-003 messages.silent and alert_dedupe table. */
+const UNDO_SCHEMA_100 = `${UNDO_SCHEMA_101} DROP TABLE IF EXISTS alert_dedupe; ALTER TABLE messages DROP COLUMN silent;`;
+/** What a rewind to before schema 99 takes away: RFC-002 reply clock columns, wake_reasons, and agent_task_views. */
+const UNDO_SCHEMA_99 = `${UNDO_SCHEMA_100} DROP TABLE IF EXISTS agent_task_views; DROP INDEX IF EXISTS durable_runs_wakes; ALTER TABLE durable_runs DROP COLUMN wake_reasons; ALTER TABLE task_messages DROP COLUMN reminder_of; ALTER TABLE task_messages DROP COLUMN reply_timeout_handed_at; ALTER TABLE task_messages DROP COLUMN reply_timed_out_at;`;
+/** What a rewind to before schema 98 takes away: RFC-001 memory columns, indexes, and derived FTS table. */
+const UNDO_SCHEMA_98 = `${UNDO_SCHEMA_99} DROP TABLE IF EXISTS memories_fts; DROP INDEX IF EXISTS memories_proposed; DROP INDEX IF EXISTS memories_archived; DROP INDEX IF EXISTS memories_live; DROP INDEX IF EXISTS memories_seq; ALTER TABLE memories DROP COLUMN proposed_at; ALTER TABLE memories DROP COLUMN proposed_reason; ALTER TABLE memories DROP COLUMN proposed_by; ALTER TABLE memories DROP COLUMN proposed_op; ALTER TABLE memories DROP COLUMN archived_at; ALTER TABLE memories DROP COLUMN terms_len; ALTER TABLE memories DROP COLUMN seq;`;
+/** What a rewind to before schema 97 takes away: its column, and what came after (98..103), which cannot be added twice. */
+const UNDO_SCHEMA_97 = `${UNDO_SCHEMA_98} ALTER TABLE project_ask_messages DROP COLUMN attachments_json;`;
 /** What a rewind to before schema 96 takes away: its column, and what came after (97), which cannot be added twice. */
 const UNDO_SCHEMA_96 = `${UNDO_SCHEMA_97} ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;`;
 /** What a rewind to before schema 94 takes away: its column, and what came after (96), which cannot be added twice. */
@@ -1584,7 +1597,8 @@ describe('Store (SQLite)', () => {
         .prepare(
           `SELECT t.name AS table_name, c.name AS column_name, c.pk
                   FROM sqlite_schema AS t JOIN pragma_table_info(t.name) AS c
-                  WHERE t.type = 'table' ORDER BY t.name, c.name`,
+                  WHERE t.type = 'table' AND t.name != 'memories_fts' AND t.name NOT LIKE 'memories_fts_%'
+                  ORDER BY t.name, c.name`,
         )
         .all();
     const latestVersion = schemaVersion();
@@ -5085,5 +5099,74 @@ describe('Store schedules', () => {
     upgraded.saveMessage('c93', nextMsg, true);
     const reloaded = new Store(reopen()).get('c93')!;
     expect(reloaded.messages[1]!.meta?.compaction).toEqual(compaction);
+  });
+
+  it('repairs pre-merge harness-improvements-v2 databases at schema 102 and intermediate schema 97 without duplicate column errors', () => {
+    // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing).
+    db.exec('ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;');
+    const repaired102 = reopen();
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(103);
+    const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
+    expect(askCols).toContain('attachments_json');
+    const memCols = (repaired102.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
+    expect(memCols).toContain('kind');
+
+    // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..103 missing).
+    repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
+    const repaired97 = reopen();
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(103);
+    const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
+    expect(askCols2).toContain('attachments_json');
+    const memCols2 = (repaired97.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
+    expect(memCols2).toContain('kind');
+  });
+
+  it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {
+    const store = new Store(db);
+    const conv = { ...sampleConversation(), id: 'c_mem_rec' };
+    store.create(conv);
+    const validMsg: ChatMessage = {
+      id: 'm_rec_1',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Claude',
+      provider: 'claude',
+      createdAt: 100,
+      status: 'done',
+      parts: [
+        {
+          type: 'memory-recalled',
+          notes: [
+            { id: 'm_1', text: 'Always test first.', source: 'pinned', scope: 'global', basis: 'user', kind: 'preference' },
+            { id: 'm_2', text: 'Use pnpm here.', source: 'recalled', scope: 'project', cwd: '/repo/app', basis: 'checked', kind: 'fact' },
+          ],
+        },
+        { type: 'text', text: 'Done.' },
+      ],
+    };
+    conv.messages.push(validMsg);
+    store.saveMessage(conv.id, validMsg, true);
+
+    const reloaded = new Store(reopen()).get(conv.id)!;
+    expect(reloaded.messages[0]!.parts[0]).toEqual(validMsg.parts[0]);
+
+    // Corrupt r.data directly with null, missing fields, and unknown enum values — must sanitize cleanly without throwing.
+    db.prepare("UPDATE message_parts SET data = ? WHERE message_id = ? AND type = 'memory-recalled'").run(
+      JSON.stringify({
+        notes: [
+          null,
+          'bad',
+          { id: '', text: 'empty id', source: 'pinned', scope: 'global' },
+          { id: 'm_bad_src', text: 'bad source', source: 'unknown', scope: 'global' },
+          { id: 'm_bad_scope', text: 'bad scope', source: 'pinned', scope: 'mars' },
+          { id: 'm_ok', text: 'Valid with bad enums', source: 'recalled', scope: 'group', groupId: 'g1', basis: 'bogus', kind: 'bogus' },
+        ],
+      }),
+      validMsg.id,
+    );
+    const sanitized = new Store(reopen()).get(conv.id)!.messages[0]!.parts[0];
+    expect(sanitized).toEqual({
+      type: 'memory-recalled',
+      notes: [{ id: 'm_ok', text: 'Valid with bad enums', source: 'recalled', scope: 'group', groupId: 'g1' }],
+    });
   });
 });

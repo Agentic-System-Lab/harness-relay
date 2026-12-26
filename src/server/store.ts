@@ -2,8 +2,13 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
-import { redactSecrets } from './redact';
+import { redactKeyFormats, redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
+import { ftsToken, memoryTerms } from '../shared/memory';
+import { normalizeMemoryPath } from './memoryScope';
+import type { TaskBoardView } from '../shared/taskWake';
+import type { AlertDedupe } from '../shared/notify';
+import type { SilentReason } from '../shared/types';
 import { projectAskHasContent } from '../shared/projectAsk';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
@@ -27,9 +32,16 @@ import type {
   ConversationSummary,
   AlertKind,
   ActiveBriefSynthesis,
+  DetachedJobRecord,
+  ExpiredApprovalRecord,
   InboxItem,
   InboxProjectAdjustment,
   InboxProjectBrief,
+  LedgerCategory,
+  LedgerState,
+  MemoryKind,
+  MemoryTidyRunRecord,
+  ProjectLedgerEntry,
   InboxReadRequest,
   InboxSummary,
   Lang,
@@ -73,6 +85,7 @@ import type {
   MemoryAuthor,
   MemoryNote,
   MemoryPartNote,
+  RecalledMemoryNote,
   SecretAsk,
   SkillInvocation,
   SkillUse,
@@ -127,6 +140,7 @@ import {
   JOB_STATUSES,
   LANGS,
   MEMORY_BASES,
+  MEMORY_KINDS,
   MEMORY_STATES,
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
@@ -293,6 +307,7 @@ interface MessageRow {
   created_at: number;
   status: MessageStatus;
   passed: number;
+  silent?: string | null;
   error: string | null;
   round: number | null;
   duration_ms: number | null;
@@ -526,7 +541,8 @@ function parseMessageHandoff(json: string | null): TaskMessageHandoff | undefine
   const artifactVerified = raw.artifactVerified === true ? (true as const) : undefined;
   const changedFiles =
     typeof raw.changedFiles === 'number' && Number.isInteger(raw.changedFiles) && raw.changedFiles >= 0 ? raw.changedFiles : undefined;
-  if (!owner && !criteria && !scope && !risks && !artifact && changedFiles === undefined) return undefined;
+  const userWords = str('userWords');
+  if (!owner && !criteria && !scope && !risks && !artifact && changedFiles === undefined && !userWords) return undefined;
   return {
     ...(owner ? { owner } : {}),
     ...(criteria ? { criteria } : {}),
@@ -535,6 +551,7 @@ function parseMessageHandoff(json: string | null): TaskMessageHandoff | undefine
     ...(artifact ? { artifact } : {}),
     ...(artifact && artifactVerified ? { artifactVerified } : {}),
     ...(changedFiles !== undefined ? { changedFiles } : {}),
+    ...(userWords ? { userWords } : {}),
   };
 }
 
@@ -602,6 +619,9 @@ interface TaskMessageRow {
   expect_reply: number;
   reply_cycle: number;
   reply_resolved_at: number | null;
+  reminder_of?: number | null;
+  reply_timed_out_at?: number | null;
+  reply_timeout_handed_at?: number | null;
   created_at: number;
 }
 
@@ -624,6 +644,9 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(handoff ? { handoff } : {}),
     ...(r.expect_reply ? { expectReply: true as const } : {}),
     ...(r.reply_cycle ? { replyCycle: true as const } : {}),
+    ...(r.reminder_of != null ? { reminderOf: r.reminder_of } : {}),
+    ...(r.reply_timed_out_at != null ? { replyTimedOutAt: r.reply_timed_out_at } : {}),
+    ...(r.reply_timeout_handed_at != null ? { replyTimeoutHandedAt: r.reply_timeout_handed_at } : {}),
     createdAt: r.created_at,
     // Waiting for the user's review; one waiting for its reply to be done is shown as any (it goes out in moments).
     ...(r.held === HELD_REVIEW ? { held: true as const } : {}),
@@ -827,6 +850,32 @@ function toPart(r: PartRow): MessagePart {
       const notes = parseJson<{ notes?: unknown }>(r.data, {}).notes;
       return { type: 'memory', notes: Array.isArray(notes) ? (notes as MemoryPartNote[]) : [] };
     }
+    case 'memory-recalled': {
+      const raw = parseJson<{ notes?: unknown }>(r.data, {}).notes;
+      const notes: RecalledMemoryNote[] = [];
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (!item || typeof item !== 'object') continue;
+          const n = item as Record<string, unknown>;
+          if (typeof n.id !== 'string' || !n.id || typeof n.text !== 'string' || !n.text) continue;
+          if (n.source !== 'pinned' && n.source !== 'recalled') continue;
+          if (n.scope !== 'global' && n.scope !== 'project' && n.scope !== 'group') continue;
+          notes.push({
+            id: n.id,
+            text: n.text,
+            source: n.source,
+            scope: n.scope,
+            ...(typeof n.cwd === 'string' && n.cwd ? { cwd: n.cwd } : {}),
+            ...(typeof n.groupId === 'string' && n.groupId ? { groupId: n.groupId } : {}),
+            ...(typeof n.basis === 'string' && (MEMORY_BASES as readonly string[]).includes(n.basis)
+              ? { basis: n.basis as MemoryNote['basis'] }
+              : {}),
+            ...(typeof n.kind === 'string' && (MEMORY_KINDS as readonly string[]).includes(n.kind) ? { kind: n.kind as MemoryKind } : {}),
+          });
+        }
+      }
+      return { type: 'memory-recalled', notes };
+    }
     case 'task': {
       const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown; lang?: unknown; againFrom?: unknown }>(r.data, {});
       return {
@@ -978,6 +1027,7 @@ function partColumns(p: MessagePart): (string | null)[] {
     case 'approval':
     case 'attachment':
     case 'memory':
+    case 'memory-recalled':
     case 'task':
     case 'schedule':
     case 'outbox':
@@ -1091,6 +1141,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     parts,
     status: r.status,
     passed: r.passed ? true : undefined,
+    ...(r.silent === 'quiet-pass' || r.silent === 'repeat-failure' ? { silent: r.silent as SilentReason } : {}),
     error: opt(r.error),
     meta: hasMeta ? meta : r.author_kind === 'agent' ? {} : undefined,
     agentName: opt(r.agent_name),
@@ -1261,14 +1312,20 @@ function scheduleSummary(
 /** The latest agent reply's id and status, from memory when the conversation is open (it may be streaming). */
 function statusOf(
   live: Conversation | undefined,
-  stored: { id: string; status: MessageStatus; blocked?: boolean } | undefined,
-): Pick<ConversationSummary, 'lastStatus' | 'lastReplyId' | 'blocked'> {
+  stored: { id: string; status: MessageStatus; blocked?: boolean; silent?: SilentReason } | undefined,
+): Pick<ConversationSummary, 'lastStatus' | 'lastReplyId' | 'blocked' | 'lastSilent'> {
   const reply = live ? [...live.messages].reverse().find((m) => m.author.kind === 'agent') : undefined;
   const last = reply ?? (live ? undefined : stored);
   if (!last) return {};
   // A finished reply whose tracked goal it says is held up needs the user (`blocked`).
   const blocked = reply ? replyBlocksGoal(reply) : stored?.blocked && last.status !== 'streaming';
-  return { lastStatus: last.status, lastReplyId: last.id, ...(blocked ? { blocked: true } : {}) };
+  const lastSilent = reply ? reply.silent : stored?.silent;
+  return {
+    lastStatus: last.status,
+    lastReplyId: last.id,
+    ...(blocked ? { blocked: true } : {}),
+    ...(lastSilent ? { lastSilent } : {}),
+  };
 }
 
 /**
@@ -1462,8 +1519,8 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
                        asked, scheduled, schedule_id, autonomous, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, card_answer, decisions,
-                       interrupted, compaction)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       interrupted, compaction, silent)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1475,7 +1532,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    autonomous = excluded.autonomous, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
-   ui_reply = excluded.ui_reply, card_answer = excluded.card_answer, decisions = excluded.decisions, interrupted = excluded.interrupted, compaction = excluded.compaction`;
+   ui_reply = excluded.ui_reply, card_answer = excluded.card_answer, decisions = excluded.decisions, interrupted = excluded.interrupted, compaction = excluded.compaction, silent = excluded.silent`;
 
 const UPSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -1550,6 +1607,10 @@ interface MemoryRow {
   id: string;
   text: string;
   cwd: string | null;
+  normalized_cwd?: string | null;
+  group_id?: string | null;
+  kind?: string | null;
+  expires_at?: number | null;
   basis: string;
   state: string;
   pinned: string | null;
@@ -1561,6 +1622,13 @@ interface MemoryRow {
   created_at: number;
   updated_at: number;
   used_at: number | null;
+  seq?: number | null;
+  terms_len?: number | null;
+  archived_at?: number | null;
+  proposed_op?: string | null;
+  proposed_by?: string | null;
+  proposed_reason?: string | null;
+  proposed_at?: number | null;
 }
 
 /** Who wrote a note, as kept (JSON); one this server cannot read is the user's. */
@@ -1573,10 +1641,24 @@ function memoryAuthorOf(json: string): MemoryAuthor {
 }
 
 function toMemoryNote(r: MemoryRow): MemoryNote {
+  const proposalOp = r.proposed_op === 'archive' ? ('archive' as const) : r.proposed_op === 'pin' ? ('pin' as const) : undefined;
+  const proposal =
+    proposalOp && r.proposed_by && r.proposed_at != null
+      ? {
+          op: proposalOp,
+          by: memoryAuthorOf(r.proposed_by),
+          ...(r.proposed_reason ? { reason: r.proposed_reason } : {}),
+          at: r.proposed_at,
+        }
+      : undefined;
   return {
     id: r.id,
     text: r.text,
     ...(r.cwd ? { cwd: r.cwd } : {}),
+    ...(r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
+    ...(r.group_id ? { groupId: r.group_id } : {}),
+    ...(r.kind && (MEMORY_KINDS as readonly string[]).includes(r.kind) ? { kind: r.kind as MemoryKind } : {}),
+    ...(r.expires_at != null ? { expiresAt: r.expires_at } : {}),
     basis: (MEMORY_BASES as readonly string[]).includes(r.basis) ? (r.basis as MemoryNote['basis']) : 'inferred',
     state: (MEMORY_STATES as readonly string[]).includes(r.state) ? (r.state as MemoryNote['state']) : 'archived',
     ...(r.pinned === 'user' || r.pinned === 'lead' ? { pinned: r.pinned } : {}),
@@ -1588,8 +1670,13 @@ function toMemoryNote(r: MemoryRow): MemoryNote {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     ...(r.used_at ? { usedAt: r.used_at } : {}),
+    ...(r.archived_at != null && r.state === 'archived' ? { archivedAt: r.archived_at } : {}),
+    ...(proposal ? { proposal } : {}),
   };
 }
+
+/** Bump when `memoryTerms()` tokenization changes so derived FTS5 index rebuilds on startup. */
+export const MEMORY_TERMS_VERSION = 1;
 
 /**
  * The automation an automation's fixed command's finding is held for (`Store.holdScheduleEvent()`), and read back for
@@ -1621,6 +1708,7 @@ export class Store {
    * In memory: a server that stops ends every reply.
    */
   private sending = new Map<string, number>();
+  private _memoryIndexMode: 'fts5' | 'scan' = 'scan';
 
   private stmt(sql: string): Statement {
     return prepareCached(this.db, sql);
@@ -1680,14 +1768,27 @@ export class Store {
     transaction(db, () => {
       const waiting = db
         .prepare(
-          `SELECT p.message_id, p.idx, p.type, p.data FROM message_parts p JOIN messages m ON m.id = p.message_id
+          `SELECT m.conversation_id, m.created_at, p.message_id, p.idx, p.type, p.data
+           FROM message_parts p JOIN messages m ON m.id = p.message_id
            WHERE m.status = 'streaming' AND p.type IN ('approval', 'handover')`,
         )
-        .all() as { message_id: string; idx: number; type: string; data: string | null }[];
+        .all() as { conversation_id: string; created_at: number; message_id: string; idx: number; type: string; data: string | null }[];
       const expire = db.prepare('UPDATE message_parts SET data = ? WHERE message_id = ? AND idx = ?');
+      const recordExpired = db.prepare(
+        `INSERT OR IGNORE INTO expired_approvals (id, conversation_id, message_id, part_idx, tool_name, summary, created_at, expired_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const now = Date.now();
       for (const r of waiting) {
         const data = parseJson<Record<string, unknown>>(r.data, {});
         if (data.status === 'pending' || (r.type === 'handover' && data.status === 'active')) {
+          if (r.type === 'approval' && data.status === 'pending') {
+            const toolName = String(data.tool ?? data.title ?? 'approval').slice(0, 120);
+            const rawSummary = String(data.detail ?? data.description ?? data.title ?? toolName);
+            const summary = redactKeyFormats(rawSummary).text.replace(/\s+/g, ' ').trim().slice(0, 300);
+            const approvalId = `exp_${r.message_id}_${r.idx}`;
+            recordExpired.run(approvalId, r.conversation_id, r.message_id, r.idx, toolName, summary, r.created_at, now);
+          }
           const { deadline: _deadline, ...rest } = data;
           expire.run(
             JSON.stringify({ ...rest, status: 'expired', ...(r.type === 'handover' ? { ended: 'turn' } : {}) }),
@@ -1767,6 +1868,8 @@ export class Store {
     this.durable.releaseClaims();
     // The run records, timers, signals and log kept no longer than `DURABLE_LIMITS` says.
     this.durable.prune();
+    // Derived FTS5 lexical index for long-term memory recall; fails gracefully to full-table scan.
+    this.ensureMemoryIndex();
   }
 
   // Conversations ------------------------------------------------------------
@@ -1959,15 +2062,23 @@ export class Store {
       (
         this.db
           .prepare(
-            `SELECT m.conversation_id, m.id, m.status,
+            `SELECT m.conversation_id, m.id, m.status, m.silent,
                     EXISTS (SELECT 1 FROM message_parts p WHERE p.message_id = m.id AND p.type = 'progress'
                             AND p.data LIKE '%"status":"blocked"%') AS blocked
              FROM messages m
              JOIN (SELECT conversation_id, MAX(seq) AS seq FROM messages WHERE author_kind = 'agent' GROUP BY conversation_id) l
                ON l.conversation_id = m.conversation_id AND l.seq = m.seq`,
           )
-          .all() as { conversation_id: string; id: string; status: MessageStatus; blocked: number }[]
-      ).map((r) => [r.conversation_id, { id: r.id, status: r.status, ...(r.blocked ? { blocked: true } : {}) }]),
+          .all() as { conversation_id: string; id: string; status: MessageStatus; silent: string | null; blocked: number }[]
+      ).map((r) => [
+        r.conversation_id,
+        {
+          id: r.id,
+          status: r.status,
+          ...(r.blocked ? { blocked: true } : {}),
+          ...(r.silent === 'quiet-pass' || r.silent === 'repeat-failure' ? { silent: r.silent as SilentReason } : {}),
+        },
+      ]),
     );
     // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
     // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
@@ -3116,6 +3227,7 @@ export class Store {
         m.decisions?.length ? JSON.stringify(m.decisions) : null,
         m.interrupted ? 1 : null,
         meta.compaction ? JSON.stringify(meta.compaction) : null,
+        nul(m.silent),
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));
@@ -5050,9 +5162,9 @@ export class Store {
     return [...named];
   }
 
-  /** Marks open `expect-reply` requests sent from `fromConvId` to `toConvId` as answered/resolved. */
+  /** Marks open `expect-reply` requests sent from `fromConvId` to `toConvId` as answered/resolved and cancels their timers. */
   private markExpectRepliesResolved(groupId: string, fromConvId: string, toConvId: string, now = Date.now()): void {
-    this.db
+    const resolved = this.db
       .prepare(
         `UPDATE task_messages
          SET reply_resolved_at = ?
@@ -5061,9 +5173,14 @@ export class Store {
            AND to_conversation_id = ?
            AND expect_reply = 1
            AND reply_resolved_at IS NULL
-           AND held IS NULL`,
+           AND held IS NULL
+         RETURNING seq`,
       )
-      .run(now, groupId, fromConvId, toConvId);
+      .all(now, groupId, fromConvId, toConvId) as { seq: number }[];
+    for (const r of resolved) {
+      this.durable.cancelTimerByKey(`reply-remind:${groupId}:${r.seq}`);
+      this.durable.cancelTimerByKey(`reply-timeout:${groupId}:${r.seq}`);
+    }
   }
 
   /** Explicitly resolves open `expect-reply` requests from `fromConvId` to `toConvId` (e.g. `[PASS]` on repair). */
@@ -5073,7 +5190,7 @@ export class Store {
 
   /** Resolves all open, already-released outgoing `expect-reply` requests from `convId` in `groupId` (when the user steps in). */
   resolveExpectRepliesFrom(groupId: string, convId: string, now = Date.now()): void {
-    this.db
+    const resolved = this.db
       .prepare(
         `UPDATE task_messages
          SET reply_resolved_at = ?
@@ -5081,9 +5198,288 @@ export class Store {
            AND from_conversation_id = ?
            AND expect_reply = 1
            AND reply_resolved_at IS NULL
-           AND held IS NULL`,
+           AND held IS NULL
+         RETURNING seq`,
       )
-      .run(now, groupId, convId);
+      .all(now, groupId, convId) as { seq: number }[];
+    for (const r of resolved) {
+      this.durable.cancelTimerByKey(`reply-remind:${groupId}:${r.seq}`);
+      this.durable.cancelTimerByKey(`reply-timeout:${groupId}:${r.seq}`);
+    }
+  }
+
+  /** Open `expect-reply` rows eligible for reminder/timeout clocks (sent, unresolved, non-cycle, not yet timed out). */
+  openReplyExpectations(groupId?: string): {
+    groupId: string;
+    seq: number;
+    from: string;
+    fromTitle: string;
+    to: string;
+    toTitle: string;
+    createdAt: number;
+  }[] {
+    const rows = (
+      groupId
+        ? this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, from_title, to_conversation_id, to_title, created_at
+               FROM task_messages
+               WHERE group_id = ? AND expect_reply = 1 AND reply_cycle = 0 AND held IS NULL
+                 AND reply_resolved_at IS NULL AND reply_timed_out_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY seq ASC`,
+            )
+            .all(groupId)
+        : this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, from_title, to_conversation_id, to_title, created_at
+               FROM task_messages
+               WHERE expect_reply = 1 AND reply_cycle = 0 AND held IS NULL
+                 AND reply_resolved_at IS NULL AND reply_timed_out_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY seq ASC`,
+            )
+            .all()
+    ) as {
+      group_id: string;
+      seq: number;
+      from_conversation_id: string;
+      from_title: string | null;
+      to_conversation_id: string;
+      to_title: string | null;
+      created_at: number;
+    }[];
+    return rows.map((r) => ({
+      groupId: r.group_id,
+      seq: r.seq,
+      from: r.from_conversation_id,
+      fromTitle: r.from_title ?? '',
+      to: r.to_conversation_id,
+      toTitle: r.to_title ?? '',
+      createdAt: r.created_at,
+    }));
+  }
+
+  /** Timed-out `expect-reply` rows whose sender has not yet been handed back (`reply_timeout_handed_at IS NULL`). */
+  pendingReplyTimeouts(senderConvId?: string): {
+    groupId: string;
+    seq: number;
+    from: string;
+    to: string;
+    toTitle: string;
+    sentAt: number;
+    timedOutAt: number;
+  }[] {
+    const rows = (
+      senderConvId
+        ? this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, to_conversation_id, to_title, created_at, reply_timed_out_at
+               FROM task_messages
+               WHERE from_conversation_id = ? AND reply_timed_out_at IS NOT NULL
+                 AND reply_timeout_handed_at IS NULL AND reply_resolved_at IS NULL
+               ORDER BY reply_timed_out_at ASC, seq ASC`,
+            )
+            .all(senderConvId)
+        : this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, to_conversation_id, to_title, created_at, reply_timed_out_at
+               FROM task_messages
+               WHERE reply_timed_out_at IS NOT NULL AND reply_timeout_handed_at IS NULL AND reply_resolved_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY reply_timed_out_at ASC, seq ASC`,
+            )
+            .all()
+    ) as {
+      group_id: string;
+      seq: number;
+      from_conversation_id: string;
+      to_conversation_id: string;
+      to_title: string | null;
+      created_at: number;
+      reply_timed_out_at: number;
+    }[];
+    return rows.map((r) => ({
+      groupId: r.group_id,
+      seq: r.seq,
+      from: r.from_conversation_id,
+      to: r.to_conversation_id,
+      toTitle: r.to_title ?? '',
+      sentAt: r.created_at,
+      timedOutAt: r.reply_timed_out_at,
+    }));
+  }
+
+  /** Timed-out open `expect-reply` rows for a group (or all groups), for RFC-003's attention digest. */
+  timedOutReplyEvents(groupId?: string): {
+    groupId: string;
+    seq: number;
+    from: string;
+    to: string;
+    toTitle: string;
+    sentAt: number;
+    timedOutAt: number;
+  }[] {
+    const rows = (
+      groupId
+        ? this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, to_conversation_id, to_title, created_at, reply_timed_out_at
+               FROM task_messages
+               WHERE group_id = ? AND reply_timed_out_at IS NOT NULL AND reply_resolved_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY reply_timed_out_at ASC, seq ASC`,
+            )
+            .all(groupId)
+        : this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, to_conversation_id, to_title, created_at, reply_timed_out_at
+               FROM task_messages
+               WHERE reply_timed_out_at IS NOT NULL AND reply_resolved_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY reply_timed_out_at ASC, seq ASC`,
+            )
+            .all()
+    ) as {
+      group_id: string;
+      seq: number;
+      from_conversation_id: string;
+      to_conversation_id: string;
+      to_title: string | null;
+      created_at: number;
+      reply_timed_out_at: number;
+    }[];
+    return rows.map((r) => ({
+      groupId: r.group_id,
+      seq: r.seq,
+      from: r.from_conversation_id,
+      to: r.to_conversation_id,
+      toTitle: r.to_title ?? '',
+      sentAt: r.created_at,
+      timedOutAt: r.reply_timed_out_at,
+    }));
+  }
+
+  /** Fetch one raw `task_messages` row by `(groupId, seq)` to re-verify open reply expectation before acting on a timer. */
+  taskMessageRow(groupId: string, seq: number): TaskMessageRow | undefined {
+    return this.db.prepare('SELECT * FROM task_messages WHERE group_id = ? AND seq = ?').get(groupId, seq) as unknown as
+      TaskMessageRow | undefined;
+  }
+
+  /**
+   * Insert a zero-model server reminder message for an open `expect-reply` (RFC-002 §3.3.3):
+   * - Copies ONLY the three permission/provenance columns (`from_permission`, `from_unattended`, `from_refuse_approvals`),
+   *   keeping NULL as NULL (fail-closed in `pendingTaskWake()`).
+   * - Sets `expect_reply = 0`, `reply_cycle = 0`, `held = NULL`, `reminder_of = origSeq`.
+   * - NEVER calls `markExpectRepliesResolved()` (a reminder is not a reply and cannot close a reverse expectation).
+   */
+  postReplyReminder(groupId: string, origSeq: number, text: string, now = Date.now()): { seq: number; to: string } | undefined {
+    const orig = this.taskMessageRow(groupId, origSeq);
+    if (
+      !orig ||
+      orig.expect_reply !== 1 ||
+      orig.reply_resolved_at !== null ||
+      orig.held !== null ||
+      orig.reply_timed_out_at != null ||
+      !orig.from_conversation_id ||
+      !orig.to_conversation_id
+    ) {
+      return undefined;
+    }
+    const id = `tm_${randomBytes(6).toString('hex')}`;
+    return transaction(this.db, () => {
+      const historyOrder = this.nextTaskHistoryOrder(groupId);
+      const res = this.db
+        .prepare(
+          `INSERT INTO task_messages (
+             id, group_id, from_conversation_id, from_title, from_name,
+             from_permission, from_unattended, from_refuse_approvals,
+             to_conversation_id, to_title, to_user, text, handoff,
+             expect_reply, reply_cycle, reply_resolved_at, reminder_of,
+             created_at, history_order, held
+           )
+           VALUES (?, ?, ?, ?, 'Harness Relay', ?, ?, ?, ?, ?, 0, ?, NULL, 0, 0, NULL, ?, ?, ?, NULL)`,
+        )
+        .run(
+          id,
+          groupId,
+          orig.from_conversation_id,
+          orig.from_title,
+          orig.from_permission,
+          orig.from_unattended,
+          orig.from_refuse_approvals ?? 0,
+          orig.to_conversation_id,
+          orig.to_title,
+          text,
+          origSeq,
+          now,
+          historyOrder,
+        );
+      this.trimTaskHistory(groupId);
+      return { seq: Number(res.lastInsertRowid), to: orig.to_conversation_id! };
+    });
+  }
+
+  /** Idempotently mark an open `expect-reply` as timed out (`reply_timed_out_at`). Returns true on first transition. */
+  markReplyTimedOut(groupId: string, seq: number, now = Date.now()): boolean {
+    return (
+      Number(
+        this.db
+          .prepare(
+            `UPDATE task_messages
+             SET reply_timed_out_at = ?
+             WHERE group_id = ? AND seq = ? AND expect_reply = 1 AND reply_resolved_at IS NULL AND held IS NULL AND reply_timed_out_at IS NULL`,
+          )
+          .run(now, groupId, seq).changes,
+      ) > 0
+    );
+  }
+
+  /** Idempotently record that the sender was handed back for this timed-out `expect-reply`. */
+  markReplyTimeoutHanded(groupId: string, seq: number, now = Date.now()): boolean {
+    return (
+      Number(
+        this.db
+          .prepare(
+            `UPDATE task_messages
+             SET reply_timeout_handed_at = ?
+             WHERE group_id = ? AND seq = ? AND reply_timed_out_at IS NOT NULL AND reply_timeout_handed_at IS NULL`,
+          )
+          .run(now, groupId, seq).changes,
+      ) > 0
+    );
+  }
+
+  /** Persisted baseline timestamp when reply clocks were first enabled on this database (avoids instant mass timeouts on upgrade). */
+  replyClockUpgradeAt(now = Date.now()): number {
+    const row = this.db.prepare("SELECT value FROM app_settings WHERE key = 'reply_clock_upgrade_at'").get() as
+      { value: string } | undefined;
+    const parsed = row ? Number(row.value) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    this.db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('reply_clock_upgrade_at', ?)").run(String(now));
+    return now;
+  }
+
+  /** Last task board view shown to `(convId, agentId)` for `<task_delta>` diffs. */
+  agentTaskView(convId: string, agentId: string): { groupId: string; digest: string; view: TaskBoardView } | undefined {
+    const row = this.db
+      .prepare('SELECT group_id, digest, view FROM agent_task_views WHERE conversation_id = ? AND agent_id = ?')
+      .get(convId, agentId) as { group_id: string; digest: string; view: string } | undefined;
+    if (!row) return undefined;
+    const parsed = parseJson<TaskBoardView | undefined>(row.view, undefined);
+    return parsed ? { groupId: row.group_id, digest: row.digest, view: parsed } : undefined;
+  }
+
+  /** Save the task board view shown to `(convId, agentId)` (committed alongside `agent_seen` on turn success). */
+  saveAgentTaskView(convId: string, agentId: string, groupId: string, digest: string, view: TaskBoardView, now = Date.now()): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_task_views (conversation_id, agent_id, group_id, digest, view, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id, agent_id) DO UPDATE SET
+           group_id = excluded.group_id, digest = excluded.digest, view = excluded.view, updated_at = excluded.updated_at`,
+      )
+      .run(convId, agentId, groupId, digest, JSON.stringify(view), now);
   }
 
   /** Whether a reply from `fromConvId` to `toConvId` is currently buffered in `HELD_SENDING` (e.g. parallel teammate). */
@@ -7097,7 +7493,187 @@ export class Store {
     this.db.prepare('DELETE FROM notifications').run();
   }
 
+  // RFC-003: alert_dedupe & read-only attention digest sources --------------------------------
+
+  alertDedupe(conversationId: string, channel: 'run' | 'command'): AlertDedupe | undefined {
+    const row = this.db
+      .prepare('SELECT key, first_at, last_at, count FROM alert_dedupe WHERE conversation_id = ? AND channel = ?')
+      .get(conversationId, channel) as { key: string; first_at: number; last_at: number; count: number } | undefined;
+    return row ? { key: row.key, firstAt: row.first_at, lastAt: row.last_at, count: row.count } : undefined;
+  }
+
+  saveAlertDedupe(conversationId: string, channel: 'run' | 'command', rec: AlertDedupe | undefined): void {
+    if (!rec) {
+      this.db.prepare('DELETE FROM alert_dedupe WHERE conversation_id = ? AND channel = ?').run(conversationId, channel);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO alert_dedupe (conversation_id, channel, key, first_at, last_at, count)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id, channel) DO UPDATE SET
+           key = excluded.key, first_at = excluded.first_at, last_at = excluded.last_at, count = excluded.count`,
+      )
+      .run(conversationId, channel, rec.key, rec.firstAt, rec.lastAt, rec.count);
+  }
+
+  /** Pending outbox items (read-only), optionally scoped to a set of conversation ids, for the attention digest. */
+  pendingOutboxForAttention(convIds?: readonly string[]): {
+    id: string;
+    conversationId: string;
+    title: string;
+    summary: string;
+    createdAt: number;
+  }[] {
+    if (convIds && !convIds.length) return [];
+    const rows = (
+      convIds
+        ? this.db
+            .prepare(
+              `SELECT o.id, o.conversation_id, COALESCE(c.title, o.title) AS conv_title, o.title AS summary, o.created_at
+               FROM outbox o LEFT JOIN conversations c ON c.id = o.conversation_id
+               WHERE o.status = 'pending' AND o.conversation_id IN (SELECT value FROM json_each(?))
+               ORDER BY o.created_at ASC`,
+            )
+            .all(JSON.stringify(convIds))
+        : this.db
+            .prepare(
+              `SELECT o.id, o.conversation_id, COALESCE(c.title, o.title) AS conv_title, o.title AS summary, o.created_at
+               FROM outbox o LEFT JOIN conversations c ON c.id = o.conversation_id
+               WHERE o.status = 'pending'
+               ORDER BY o.created_at ASC`,
+            )
+            .all()
+    ) as { id: string; conversation_id: string; conv_title: string; summary: string; created_at: number }[];
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      title: r.conv_title,
+      summary: r.summary,
+      createdAt: r.created_at,
+    }));
+  }
+
+  /** Unread brief/briefError notifications (read-only), optionally scoped to a project group or its conversations. */
+  unreadBriefsForAttention(scope?: { groupId: string; convIds: readonly string[] }): {
+    id: string;
+    conversationId?: string;
+    groupId?: string;
+    title: string;
+    detail?: string;
+    createdAt: number;
+  }[] {
+    const rows = (
+      scope
+        ? this.db
+            .prepare(
+              `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name, '') AS title, n.text, n.created_at
+               FROM notifications n
+               LEFT JOIN conversations c ON c.id = n.conversation_id
+               LEFT JOIN conversation_groups g ON g.id = n.group_id
+               WHERE n.read_at IS NULL AND n.kind IN ('brief', 'briefError')
+                 AND (n.group_id = ? OR n.conversation_id IN (SELECT value FROM json_each(?)))
+               ORDER BY n.created_at ASC`,
+            )
+            .all(scope.groupId, JSON.stringify(scope.convIds))
+        : this.db
+            .prepare(
+              `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name, '') AS title, n.text, n.created_at
+               FROM notifications n
+               LEFT JOIN conversations c ON c.id = n.conversation_id
+               LEFT JOIN conversation_groups g ON g.id = n.group_id
+               WHERE n.read_at IS NULL AND n.kind IN ('brief', 'briefError')
+               ORDER BY n.created_at ASC`,
+            )
+            .all()
+    ) as {
+      id: string;
+      conversation_id: string | null;
+      group_id: string | null;
+      title: string;
+      text: string | null;
+      created_at: number;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
+      ...(r.group_id ? { groupId: r.group_id } : {}),
+      title: r.title,
+      ...(r.text ? { detail: r.text } : {}),
+      createdAt: r.created_at,
+    }));
+  }
+
   // Long-term memory ------------------------------------------------------------------------
+
+  /** Active lexical index mode for long-term memory recall (`fts5` or `scan` fallback). */
+  memoryIndexMode(): 'fts5' | 'scan' {
+    return this._memoryIndexMode;
+  }
+
+  /**
+   * Probe SQLite FTS5 capability and ensure the derived `memories_fts` index is up to date.
+   * Never throws: any error falls back to `'scan'` (full-table BM25) without blocking startup.
+   */
+  ensureMemoryIndex(opts?: { probe?: () => boolean; termsVersion?: number }): 'fts5' | 'scan' {
+    const version = opts?.termsVersion ?? MEMORY_TERMS_VERSION;
+    try {
+      const enabled = opts?.probe
+        ? opts.probe()
+        : Boolean((this.db.prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5') AS ok").get() as { ok: number } | undefined)?.ok);
+      if (!enabled) {
+        this._memoryIndexMode = 'scan';
+        return 'scan';
+      }
+      this.db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(terms, tokenize = 'ascii')");
+      const activeCount = Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n);
+      const indexedCount = Number((this.db.prepare('SELECT COUNT(*) AS n FROM memories_fts').get() as { n: number }).n);
+      const missingTermsLen = Boolean(this.db.prepare("SELECT 1 FROM memories WHERE state = 'active' AND terms_len IS NULL LIMIT 1").get());
+      const metaRaw = (this.db.prepare("SELECT value FROM app_settings WHERE key = 'memory_index'").get() as { value: string } | undefined)
+        ?.value;
+      const meta = parseJson<{ v?: number; rows?: number }>(metaRaw ?? null, {});
+      if (meta.v !== version || meta.rows !== activeCount || indexedCount !== activeCount || missingTermsLen) {
+        transaction(this.db, () => {
+          this.db.prepare('DELETE FROM memories_fts').run();
+          // Ensure every row has a stable `seq` key before populating FTS.
+          const withoutSeq = this.db.prepare('SELECT id FROM memories WHERE seq IS NULL ORDER BY rowid').all() as { id: string }[];
+          if (withoutSeq.length) {
+            let nextSeq = Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM memories').get() as { m: number }).m);
+            const setSeq = this.db.prepare('UPDATE memories SET seq = ? WHERE id = ?');
+            for (const r of withoutSeq) setSeq.run(++nextSeq, r.id);
+          }
+          const rows = this.db.prepare('SELECT id, seq, text, state FROM memories').all() as {
+            id: string;
+            seq: number;
+            text: string;
+            state: string;
+          }[];
+          const setLen = this.db.prepare('UPDATE memories SET terms_len = ? WHERE id = ?');
+          const ins = this.db.prepare('INSERT INTO memories_fts (rowid, terms) VALUES (?, ?)');
+          let active = 0;
+          for (const r of rows) {
+            const terms = memoryTerms(r.text);
+            setLen.run(Math.max(1, terms.length), r.id);
+            if (r.state === 'active') {
+              ins.run(r.seq, terms.map(ftsToken).join(' '));
+              active++;
+            }
+          }
+          this.db
+            .prepare(
+              "INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )
+            .run(JSON.stringify({ v: version, rows: active }));
+        });
+      }
+      this._memoryIndexMode = 'fts5';
+      return 'fts5';
+    } catch (err) {
+      console.error('[memory] lexical index unavailable, recall scans:', err);
+      this._memoryIndexMode = 'scan';
+      return 'scan';
+    }
+  }
 
   /** Every note, whatever its state, the most recently changed first. */
   memoryNotes(): MemoryNote[] {
@@ -7111,26 +7687,183 @@ export class Store {
     return row ? toMemoryNote(row) : undefined;
   }
 
-  /** How many notes there are, whatever their state. */
+  /** How many non-archived (`active` + `pending`) notes there are (counts toward `MEMORY_LIMITS.maxNotes`). */
   memoryCount(): number {
-    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM memories').get() as { n: number }).n);
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state != 'archived'").get() as { n: number }).n);
   }
 
-  /** Saves a note, new or changed (the whole row). */
-  saveMemoryNote(n: MemoryNote): void {
+  /** Active pinned notes holding in `cwds` / `groupId` (everywhere, one of `cwds`/`normalized_cwd`, or matching `group_id`), newest first. */
+  pinnedNotes(cwds: readonly string[], groupId?: string): MemoryNote[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM memories
+           WHERE state = 'active' AND pinned IS NOT NULL
+             AND (
+               ((cwd IS NULL OR cwd = '') AND (group_id IS NULL OR group_id = ''))
+               OR cwd IN (SELECT value FROM json_each(?))
+               OR normalized_cwd IN (SELECT value FROM json_each(?))
+               OR (? IS NOT NULL AND group_id = ?)
+             )
+           ORDER BY updated_at DESC, rowid DESC`,
+        )
+        .all(JSON.stringify(cwds), JSON.stringify(cwds), nul(groupId), nul(groupId)) as unknown as MemoryRow[]
+    ).map(toMemoryNote);
+  }
+
+  /** Lexical FTS5 candidates matching `match` (hex-encoded quoted OR query), matching `recallFor()` filters. */
+  recallCandidates(
+    match: string,
+    cwds: readonly string[],
+    convId: string | undefined,
+    seenIds: readonly string[],
+    limit: number,
+    groupId?: string,
+  ): MemoryNote[] {
+    if (!match || this._memoryIndexMode !== 'fts5') return [];
+    return (
+      this.db
+        .prepare(
+          `SELECT m.* FROM memories_fts f JOIN memories m ON m.seq = f.rowid
+           WHERE memories_fts MATCH ?
+             AND m.state = 'active' AND m.pinned IS NULL
+             AND (
+               ((m.cwd IS NULL OR m.cwd = '') AND (m.group_id IS NULL OR m.group_id = ''))
+               OR m.cwd IN (SELECT value FROM json_each(?))
+               OR m.normalized_cwd IN (SELECT value FROM json_each(?))
+               OR (? IS NOT NULL AND m.group_id = ?)
+             )
+             AND (? IS NULL OR m.conversation_id IS NULL OR m.conversation_id != ?)
+             AND m.id NOT IN (SELECT value FROM json_each(?))
+           ORDER BY m.updated_at DESC, m.rowid DESC
+           LIMIT ?`,
+        )
+        .all(
+          match,
+          JSON.stringify(cwds),
+          JSON.stringify(cwds),
+          nul(groupId),
+          nul(groupId),
+          nul(convId),
+          nul(convId),
+          JSON.stringify(seenIds),
+          limit,
+        ) as unknown as MemoryRow[]
+    ).map(toMemoryNote);
+  }
+
+  /** Full-corpus `n` and `avgdl` over the exact filter set of `recallCandidates()` (without MATCH). */
+  corpusStats(
+    cwds: readonly string[],
+    convId: string | undefined,
+    seenIds: readonly string[],
+    groupId?: string,
+  ): { n: number; avgdl: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(terms_len, 1)), 0) AS total FROM memories m
+         WHERE m.state = 'active' AND m.pinned IS NULL
+           AND (
+             ((m.cwd IS NULL OR m.cwd = '') AND (m.group_id IS NULL OR m.group_id = ''))
+             OR m.cwd IN (SELECT value FROM json_each(?))
+             OR m.normalized_cwd IN (SELECT value FROM json_each(?))
+             OR (? IS NOT NULL AND m.group_id = ?)
+           )
+           AND (? IS NULL OR m.conversation_id IS NULL OR m.conversation_id != ?)
+           AND m.id NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .get(JSON.stringify(cwds), JSON.stringify(cwds), nul(groupId), nul(groupId), nul(convId), nul(convId), JSON.stringify(seenIds)) as {
+      n: number;
+      total: number;
+    };
+    const n = Number(row.n);
+    const total = Number(row.total);
+    return { n, avgdl: n > 0 ? total / n : 1 };
+  }
+
+  /** Cached local embeddings for `noteIds` (P1 M1b). */
+  memoryEmbeddingsByIds(noteIds: readonly string[]): Map<string, { model: string; dim: number; vector: number[]; textHash: string }> {
+    const out = new Map<string, { model: string; dim: number; vector: number[]; textHash: string }>();
+    if (!noteIds.length) return out;
+    const rows = this.db
+      .prepare('SELECT note_id, model, dim, vector, text_hash FROM memory_embeddings WHERE note_id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(noteIds)) as { note_id: string; model: string; dim: number; vector: string; text_hash: string }[];
+    for (const r of rows) {
+      const vec = parseJson<number[]>(r.vector, []);
+      if (Array.isArray(vec) && vec.length === r.dim) {
+        out.set(r.note_id, { model: r.model, dim: r.dim, vector: vec, textHash: r.text_hash });
+      }
+    }
+    return out;
+  }
+
+  saveMemoryEmbedding(noteId: string, model: string, vector: readonly number[], textHash: string, at = Date.now()): void {
     this.db
       .prepare(
-        `INSERT INTO memories (id, text, cwd, basis, state, pinned, author, replaces, conversation_id, message_id, reason, created_at, updated_at, used_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO memory_embeddings (note_id, model, dim, vector, text_hash, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(note_id) DO UPDATE SET
+           model = excluded.model, dim = excluded.dim, vector = excluded.vector,
+           text_hash = excluded.text_hash, updated_at = excluded.updated_at`,
+      )
+      .run(noteId, model, vector.length, JSON.stringify(vector), textHash, at);
+  }
+
+  pruneMismatchedEmbeddings(model: string, dim: number): number {
+    return Number(this.db.prepare('DELETE FROM memory_embeddings WHERE model != ? OR dim != ?').run(model, dim).changes);
+  }
+
+  /** Pending memory notes plus active notes with a pending archive/pin proposal, for the attention digest. */
+  pendingMemoryReviewSummary(): { count: number; oldestAt: number | undefined } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n,
+                MIN(CASE WHEN state = 'pending' THEN updated_at ELSE proposed_at END) AS oldest
+         FROM memories
+         WHERE state = 'pending' OR (state = 'active' AND proposed_op IS NOT NULL)`,
+      )
+      .get() as { n: number; oldest: number | null };
+    return { count: Number(row.n), oldestAt: row.oldest !== null ? Number(row.oldest) : undefined };
+  }
+
+  /** Saves a note, new or changed (the whole row), keeping `seq`, `terms_len`, `archived_at`, proposals, and FTS in sync. */
+  saveMemoryNote(n: MemoryNote): void {
+    const existing = this.db.prepare('SELECT seq, state, archived_at FROM memories WHERE id = ?').get(n.id) as
+      { seq: number | null; state: string; archived_at: number | null } | undefined;
+    const seq = existing?.seq ?? Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM memories').get() as { m: number }).m) + 1;
+    const terms = memoryTerms(n.text);
+    const termsLen = Math.max(1, terms.length);
+    const archivedAt =
+      n.state === 'archived'
+        ? (n.archivedAt ?? (existing?.state === 'archived' && existing.archived_at != null ? existing.archived_at : n.updatedAt))
+        : null;
+    const normalizedCwd = n.cwd ? (n.normalizedCwd ?? normalizeMemoryPath(n.cwd)) : undefined;
+    this.db
+      .prepare(
+        `INSERT INTO memories (
+           id, text, cwd, normalized_cwd, group_id, kind, expires_at, basis, state, pinned, author, replaces, conversation_id, message_id, reason,
+           created_at, updated_at, used_at, seq, terms_len, archived_at,
+           proposed_op, proposed_by, proposed_reason, proposed_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           text = excluded.text, cwd = excluded.cwd, basis = excluded.basis, state = excluded.state, pinned = excluded.pinned,
+           text = excluded.text, cwd = excluded.cwd, normalized_cwd = excluded.normalized_cwd, group_id = excluded.group_id,
+           kind = excluded.kind, expires_at = excluded.expires_at,
+           basis = excluded.basis, state = excluded.state, pinned = excluded.pinned,
            author = excluded.author, replaces = excluded.replaces, conversation_id = excluded.conversation_id,
-           message_id = excluded.message_id, reason = excluded.reason, updated_at = excluded.updated_at, used_at = excluded.used_at`,
+           message_id = excluded.message_id, reason = excluded.reason, updated_at = excluded.updated_at, used_at = excluded.used_at,
+           seq = COALESCE(memories.seq, excluded.seq), terms_len = excluded.terms_len, archived_at = excluded.archived_at,
+           proposed_op = excluded.proposed_op, proposed_by = excluded.proposed_by,
+           proposed_reason = excluded.proposed_reason, proposed_at = excluded.proposed_at`,
       )
       .run(
         n.id,
         n.text,
         nul(n.cwd),
+        nul(normalizedCwd),
+        nul(n.groupId),
+        nul(n.kind),
+        nul(n.expiresAt),
         n.basis,
         n.state,
         nul(n.pinned),
@@ -7143,7 +7876,29 @@ export class Store {
         n.createdAt,
         n.updatedAt,
         nul(n.usedAt),
+        seq,
+        termsLen,
+        archivedAt,
+        nul(n.proposal?.op),
+        n.proposal ? JSON.stringify(n.proposal.by) : null,
+        nul(n.proposal?.reason),
+        nul(n.proposal?.at),
       );
+    if (this._memoryIndexMode === 'fts5') {
+      try {
+        this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(seq);
+        if (n.state === 'active') {
+          this.db.prepare('INSERT INTO memories_fts (rowid, terms) VALUES (?, ?)').run(seq, terms.map(ftsToken).join(' '));
+        }
+        const activeCount = Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n);
+        this.db
+          .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+          .run(JSON.stringify({ v: MEMORY_TERMS_VERSION, rows: activeCount }));
+      } catch (err) {
+        console.error('[memory] lexical index update failed, falling back to scan:', err);
+        this._memoryIndexMode = 'scan';
+      }
+    }
   }
 
   /** Several memory writes as one: all of them, or none when one fails. `fn` may not start a transaction itself. */
@@ -7152,7 +7907,87 @@ export class Store {
   }
 
   deleteMemoryNote(id: string): boolean {
-    return Number(this.db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes) > 0;
+    const existing = this.db.prepare('SELECT seq FROM memories WHERE id = ?').get(id) as { seq: number | null } | undefined;
+    const deleted = Number(this.db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes) > 0;
+    if (deleted && this._memoryIndexMode === 'fts5' && existing?.seq != null) {
+      try {
+        this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(existing.seq);
+        const activeCount = Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n);
+        this.db
+          .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+          .run(JSON.stringify({ v: MEMORY_TERMS_VERSION, rows: activeCount }));
+      } catch (err) {
+        console.error('[memory] lexical index delete failed, falling back to scan:', err);
+        this._memoryIndexMode = 'scan';
+      }
+    }
+    return deleted;
+  }
+
+  /**
+   * System-only expiry archival (P2 M6): archives active notes whose `expires_at <= now` so they flow
+   * into M2's retention window (restorable by user, NEVER hard-deleted).
+   */
+  archiveExpiredMemoryNotes(now = Date.now()): number {
+    return transaction(this.db, () => {
+      const expired = this.db
+        .prepare("SELECT id, seq FROM memories WHERE state = 'active' AND expires_at IS NOT NULL AND expires_at <= ?")
+        .all(now) as { id: string; seq: number | null }[];
+      if (!expired.length) return 0;
+      const upd = this.db.prepare(
+        "UPDATE memories SET state = 'archived', archived_at = ?, updated_at = ?, pinned = NULL, reason = COALESCE(reason, 'Expired') WHERE id = ? AND state = 'active'",
+      );
+      const delFts = this._memoryIndexMode === 'fts5' ? this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?') : undefined;
+      let count = 0;
+      for (const r of expired) {
+        if (Number(upd.run(now, now, r.id).changes) > 0) {
+          count++;
+          if (delFts && r.seq != null) {
+            try {
+              delFts.run(r.seq);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+      }
+      if (count > 0 && this._memoryIndexMode === 'fts5') {
+        const activeCount = Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n);
+        this.db
+          .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+          .run(JSON.stringify({ v: MEMORY_TERMS_VERSION, rows: activeCount }));
+      }
+      return count;
+    });
+  }
+
+  /**
+   * System-only retention purge: removes archived notes whose `archived_at <= cutoffMs` in one transaction,
+   * syncing `memories_fts`. Never called by any agent or lead path.
+   */
+  purgeExpiredArchives(cutoffMs: number): number {
+    return transaction(this.db, () => {
+      const doomed = this.db
+        .prepare("SELECT id, seq FROM memories WHERE state = 'archived' AND archived_at IS NOT NULL AND archived_at <= ?")
+        .all(cutoffMs) as { id: string; seq: number | null }[];
+      if (!doomed.length) return 0;
+      const delRow = this.db.prepare("DELETE FROM memories WHERE id = ? AND state = 'archived'");
+      const delFts = this._memoryIndexMode === 'fts5' ? this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?') : undefined;
+      let removed = 0;
+      for (const r of doomed) {
+        if (Number(delRow.run(r.id).changes) > 0) {
+          removed++;
+          if (delFts && r.seq != null) {
+            try {
+              delFts.run(r.seq);
+            } catch {
+              /* archived rows are absent from FTS; ignore */
+            }
+          }
+        }
+      }
+      return removed;
+    });
   }
 
   /** Notes given to an agent with a conversation's messages: when they last were. */
@@ -7185,6 +8020,320 @@ export class Store {
     this.db
       .prepare("INSERT INTO app_settings (key, value) VALUES ('memory', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(json);
+  }
+
+  // --- Memory tidy audit log (P1 M3) ------------------------------------------------------------
+
+  recordMemoryTidyRun(r: MemoryTidyRunRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_tidy_runs (
+           id, started_at, ended_at, auto, dry_run, scanned, rule_deduped, near_deduped, llm_called, applied, summary, error
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        r.id,
+        r.startedAt,
+        r.endedAt,
+        r.auto ? 1 : 0,
+        r.dryRun ? 1 : 0,
+        r.scanned,
+        r.ruleDeduped,
+        r.nearDeduped,
+        r.llmCalled ? 1 : 0,
+        r.applied,
+        nul(r.summary),
+        nul(r.error),
+      );
+    // Keep audit table bounded to latest 200 runs.
+    this.db
+      .prepare(`DELETE FROM memory_tidy_runs WHERE id NOT IN (SELECT id FROM memory_tidy_runs ORDER BY started_at DESC LIMIT 200)`)
+      .run();
+  }
+
+  memoryTidyRuns(limit = 20): MemoryTidyRunRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM memory_tidy_runs ORDER BY started_at DESC LIMIT ?')
+      .all(Math.max(1, Math.min(200, limit))) as {
+      id: string;
+      started_at: number;
+      ended_at: number;
+      auto: number;
+      dry_run: number;
+      scanned: number;
+      rule_deduped: number;
+      near_deduped: number;
+      llm_called: number;
+      applied: number;
+      summary: string | null;
+      error: string | null;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      startedAt: r.started_at,
+      endedAt: r.ended_at,
+      auto: Boolean(r.auto),
+      dryRun: Boolean(r.dry_run),
+      scanned: r.scanned,
+      ruleDeduped: r.rule_deduped,
+      nearDeduped: r.near_deduped,
+      llmCalled: Boolean(r.llm_called),
+      applied: r.applied,
+      ...(r.summary ? { summary: r.summary } : {}),
+      ...(r.error ? { error: r.error } : {}),
+    }));
+  }
+
+  // --- Project working state ledger (P1 B1) -----------------------------------------------------
+
+  projectLedger(groupId: string, includeArchived = false): ProjectLedgerEntry[] {
+    const sql = includeArchived
+      ? 'SELECT * FROM project_ledger WHERE group_id = ? ORDER BY updated_at DESC, rowid DESC'
+      : "SELECT * FROM project_ledger WHERE group_id = ? AND state != 'archived' ORDER BY updated_at DESC, rowid DESC";
+    const rows = this.db.prepare(sql).all(groupId) as {
+      id: string;
+      group_id: string;
+      category: LedgerCategory;
+      text: string;
+      state: LedgerState;
+      author: string;
+      conversation_id: string | null;
+      message_id: string | null;
+      created_at: number;
+      updated_at: number;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      groupId: r.group_id,
+      category: r.category,
+      text: r.text,
+      state: r.state,
+      author: memoryAuthorOf(r.author),
+      ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
+      ...(r.message_id ? { messageId: r.message_id } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  projectLedgerEntry(id: string): ProjectLedgerEntry | undefined {
+    const r = this.db.prepare('SELECT * FROM project_ledger WHERE id = ?').get(id) as
+      | {
+          id: string;
+          group_id: string;
+          category: LedgerCategory;
+          text: string;
+          state: LedgerState;
+          author: string;
+          conversation_id: string | null;
+          message_id: string | null;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    if (!r) return undefined;
+    return {
+      id: r.id,
+      groupId: r.group_id,
+      category: r.category,
+      text: r.text,
+      state: r.state,
+      author: memoryAuthorOf(r.author),
+      ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
+      ...(r.message_id ? { messageId: r.message_id } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  saveProjectLedgerEntry(entry: ProjectLedgerEntry): void {
+    this.db
+      .prepare(
+        `INSERT INTO project_ledger (id, group_id, category, text, state, author, conversation_id, message_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           category = excluded.category, text = excluded.text, state = excluded.state,
+           author = excluded.author, updated_at = excluded.updated_at`,
+      )
+      .run(
+        entry.id,
+        entry.groupId,
+        entry.category,
+        entry.text,
+        entry.state,
+        JSON.stringify(entry.author),
+        entry.conversationId && !this.deleted.has(entry.conversationId) ? entry.conversationId : null,
+        entry.conversationId && !this.deleted.has(entry.conversationId) ? nul(entry.messageId) : null,
+        entry.createdAt,
+        entry.updatedAt,
+      );
+  }
+
+  deleteProjectLedgerEntry(id: string): boolean {
+    return Number(this.db.prepare('DELETE FROM project_ledger WHERE id = ?').run(id).changes) > 0;
+  }
+
+  // --- Restart-surviving expired approvals (P1 B11) ---------------------------------------------
+
+  expiredApprovals(convIds?: readonly string[]): ExpiredApprovalRecord[] {
+    const rows = convIds
+      ? (this.db
+          .prepare(
+            `SELECT * FROM expired_approvals
+             WHERE dismissed_at IS NULL AND conversation_id IN (SELECT value FROM json_each(?))
+             ORDER BY expired_at DESC`,
+          )
+          .all(JSON.stringify(convIds)) as {
+          id: string;
+          conversation_id: string;
+          message_id: string;
+          part_idx: number;
+          tool_name: string;
+          summary: string;
+          created_at: number;
+          expired_at: number;
+          dismissed_at: number | null;
+        }[])
+      : (this.db.prepare('SELECT * FROM expired_approvals WHERE dismissed_at IS NULL ORDER BY expired_at DESC').all() as {
+          id: string;
+          conversation_id: string;
+          message_id: string;
+          part_idx: number;
+          tool_name: string;
+          summary: string;
+          created_at: number;
+          expired_at: number;
+          dismissed_at: number | null;
+        }[]);
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      messageId: r.message_id,
+      partIdx: r.part_idx,
+      toolName: r.tool_name,
+      summary: r.summary,
+      createdAt: r.created_at,
+      expiredAt: r.expired_at,
+      ...(r.dismissed_at !== null ? { dismissedAt: r.dismissed_at } : {}),
+    }));
+  }
+
+  expiredApproval(id: string): ExpiredApprovalRecord | undefined {
+    const r = this.db.prepare('SELECT * FROM expired_approvals WHERE id = ?').get(id) as
+      | {
+          id: string;
+          conversation_id: string;
+          message_id: string;
+          part_idx: number;
+          tool_name: string;
+          summary: string;
+          created_at: number;
+          expired_at: number;
+          dismissed_at: number | null;
+        }
+      | undefined;
+    if (!r) return undefined;
+    return {
+      id: r.id,
+      conversationId: r.conversation_id,
+      messageId: r.message_id,
+      partIdx: r.part_idx,
+      toolName: r.tool_name,
+      summary: r.summary,
+      createdAt: r.created_at,
+      expiredAt: r.expired_at,
+      ...(r.dismissed_at !== null ? { dismissedAt: r.dismissed_at } : {}),
+    };
+  }
+
+  dismissExpiredApproval(id: string, at = Date.now()): boolean {
+    return (
+      Number(this.db.prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE id = ? AND dismissed_at IS NULL').run(at, id).changes) > 0
+    );
+  }
+
+  dismissExpiredApprovalsForConversation(convId: string, at = Date.now()): number {
+    return Number(
+      this.db.prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE conversation_id = ? AND dismissed_at IS NULL').run(at, convId)
+        .changes,
+    );
+  }
+
+  // --- Detached background jobs surviving server restart (P2 B13) --------------------------------
+
+  saveBackgroundJob(rec: DetachedJobRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO background_jobs (
+           id, conversation_id, message_id, agent_id, name, pid, status_file, output_file, cwd,
+           wake, detached, started_at, status, exit_code, ended_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           pid = excluded.pid, status = excluded.status, exit_code = excluded.exit_code, ended_at = excluded.ended_at`,
+      )
+      .run(
+        rec.id,
+        rec.conversationId,
+        rec.messageId,
+        rec.agentId,
+        rec.name,
+        nul(rec.pid),
+        rec.statusFile,
+        rec.outputFile,
+        rec.cwd,
+        rec.wake ? 1 : 0,
+        rec.detached ? 1 : 0,
+        rec.startedAt,
+        rec.status,
+        nul(rec.exitCode),
+        nul(rec.endedAt),
+      );
+  }
+
+  runningBackgroundJobs(detachedOnly = false): DetachedJobRecord[] {
+    const sql = detachedOnly
+      ? "SELECT * FROM background_jobs WHERE status = 'running' AND detached = 1 ORDER BY started_at ASC"
+      : "SELECT * FROM background_jobs WHERE status = 'running' ORDER BY started_at ASC";
+    const rows = this.db.prepare(sql).all() as {
+      id: string;
+      conversation_id: string;
+      message_id: string;
+      agent_id: string;
+      name: string;
+      pid: number | null;
+      status_file: string;
+      output_file: string;
+      cwd: string;
+      wake: number;
+      detached: number;
+      started_at: number;
+      status: string;
+      exit_code: number | null;
+      ended_at: number | null;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      messageId: r.message_id,
+      agentId: r.agent_id,
+      name: r.name,
+      ...(r.pid !== null ? { pid: r.pid } : {}),
+      statusFile: r.status_file,
+      outputFile: r.output_file,
+      cwd: r.cwd,
+      wake: Boolean(r.wake),
+      detached: Boolean(r.detached),
+      startedAt: r.started_at,
+      status: r.status,
+      ...(r.exit_code !== null ? { exitCode: r.exit_code } : {}),
+      ...(r.ended_at !== null ? { endedAt: r.ended_at } : {}),
+    }));
+  }
+
+  updateBackgroundJobStatus(id: string, status: string, exitCode?: number, endedAt = Date.now()): void {
+    this.db
+      .prepare('UPDATE background_jobs SET status = ?, exit_code = ?, ended_at = ? WHERE id = ?')
+      .run(status, nul(exitCode), endedAt, id);
   }
 
   // Suggestions to explore (Labs; src/server/suggestions.ts) ----------------------------------

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import type { AttentionDigest, AttentionItem } from '../../shared/attention';
 import type { InboxItem, InboxSummary, Suggestion } from '../../shared/types';
 import { api } from '../api';
 import { OPEN_ADJUSTMENTS, OPEN_BRIEF, OPEN_LEAD_ASK } from '../alerts';
@@ -36,6 +37,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const m = t.inbox;
   const dialog = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<InboxItem[]>();
+  const [attention, setAttention] = useState<AttentionDigest>();
   const [suggestions, setSuggestions] = useState<{ list: Suggestion[]; chats: Record<string, string> }>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -54,6 +56,10 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
         setError(undefined);
       })
       .catch((e: unknown) => live && setError(m.failed((e as Error).message)));
+    api
+      .attention()
+      .then((d) => live && setAttention(d))
+      .catch(() => undefined);
     loadSuggestions(() => live);
     return () => {
       live = false;
@@ -181,6 +187,81 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
           </p>
         )}
         <div className="inbox-body">
+          {attention && attention.items.length > 0 && (
+            <section className="inbox-attention" aria-labelledby="inbox-attention-title">
+              <h3 id="inbox-attention-title">
+                {t.longTerm.attentionTitle} ({attention.items.length})
+              </h3>
+              <ul className="attention-list">
+                {attention.items.slice(0, 12).map((ai: AttentionItem) => (
+                  <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
+                    <div className="attention-main">
+                      <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
+                      <a
+                        className="attention-title"
+                        href={
+                          ai.ref.conversationId
+                            ? hashFor({ page: 'chat', id: ai.ref.conversationId })
+                            : ai.ref.groupId
+                              ? hashFor({ page: 'task', id: ai.ref.groupId })
+                              : '#/settings/lead'
+                        }
+                        onClick={() => {
+                          onClose();
+                          onOpened();
+                        }}
+                      >
+                        {ai.title}
+                      </a>
+                      {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
+                    </div>
+                    {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
+                      <div className="button-row">
+                        <button
+                          type="button"
+                          className="primary small-button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                              setAttention(await api.attention());
+                              onChanged();
+                            } catch (e) {
+                              setError((e as Error).message);
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          {t.longTerm.attentionRerun}
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost small-button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                              setAttention(await api.attention());
+                              onChanged();
+                            } catch (e) {
+                              setError((e as Error).message);
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          {t.longTerm.attentionDismiss}
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {suggestions && suggestions.list.length > 0 && (
             <section className="inbox-suggestions" aria-labelledby="inbox-suggestions-title">
               <h3 id="inbox-suggestions-title">{t.suggestions.inboxTitle}</h3>

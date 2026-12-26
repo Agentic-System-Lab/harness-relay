@@ -1326,6 +1326,9 @@ export const en: Messages = {
       'task-wakes': 'Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.',
       'task-permission': 'Back to you: a lower-permission task messaged this task; paused for your confirmation.',
       'task-reply-cycle': 'Back to you: a message expecting a reply would form a circular wait; paused for you to break the loop.',
+      'task-reply-timeout': 'Back to you: waiting for another task to reply timed out.',
+      'expired-approval':
+        'Back to you: a pending approval expired during a server restart (not auto-executed); review and rerun if desired.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
@@ -2119,10 +2122,87 @@ export const en: Messages = {
     autoTidyHint: (changes: number, hours: number) =>
       `Once ${changes} notes were saved or changed, the lead member checks them against the conversations they came from, corrects, merges and sets aside, and pins the few every conversation needs; at most once in ${hours} hours, on the lead member's account. Notes you wrote stay as they are.`,
     tidyNow: 'Tidy up now',
+    previewTidy: 'Preview tidy (dry run)',
     tidying: 'The lead member is tidying the memory…',
     lastTidy: (when: string, changes: number) => `Last tidied ${when}: ${changes} ${changes === 1 ? 'change' : 'changes'}`,
     lastTidyFailed: (when: string, error: string) => `The last tidying failed (${when}): ${error}`,
     changedSince: (n: number) => `${n} ${n === 1 ? 'note' : 'notes'} changed since the last tidying`,
+    archiveRetention: 'Archived note retention (days)',
+    archiveRetentionHint:
+      'Archived notes older than this are purged automatically by the system (0 = keep forever; default env: RELAY_MEMORY_ARCHIVE_RETENTION_DAYS).',
+    legacyRanking: 'Use legacy keyword-only ranking (disable multi-signal scoring)',
+    legacyRankingHint:
+      'Reverts recall to legacy BM25-only scoring without recency, basis trust, or teammate query boosts (RELAY_MEMORY_LEGACY_RANKING).',
+    embeddingTitle: 'Local semantic vector recall (optional, loopback only)',
+    embeddingEnabled: 'Enable local vector hybrid recall (off by default)',
+    embeddingHint:
+      'Connects strictly to a loopback (127.0.0.1 / localhost / [::1]) Ollama or OpenAI-compatible server; falls back cleanly to lexical search when offline (RELAY_MEMORY_EMBEDDING_*).',
+    embeddingProvider: 'Local provider format',
+    embeddingUrl: 'Loopback endpoint URL',
+    embeddingModel: 'Embedding model name',
+    indexBadge: (mode: 'fts5' | 'scan') => (mode === 'fts5' ? 'Index: FTS5' : 'Index: scan fallback'),
+    purgedNotice: (n: number) => `System purged ${n} expired archived ${n === 1 ? 'note' : 'notes'} per retention policy.`,
+    proposalBanner: (op: 'archive' | 'pin') => (op === 'archive' ? 'Proposal: set this note aside' : 'Proposal: pin this note'),
+    proposalAccept: 'Accept proposal',
+    proposalReject: 'Reject proposal',
+    kindLabel: 'Kind',
+    kindNone: 'Unspecified',
+    kinds: { fact: 'Fact', preference: 'Preference', decision: 'Decision', temporary: 'Temporary' },
+    expiresOn: (day: string) => `Expires ${day}`,
+    groupScope: (id: string) => `Project group: ${id}`,
+    tidyPreviewTitle: 'Tidy preview (zero DB writes)',
+    tidyRunsTitle: (n: number) => `Tidy audit history (last ${n})`,
+    tidyRunLine: (when: string, scanned: number, rule: number, near: number, applied: number, dryRun: boolean) =>
+      `${when} · ${dryRun ? 'Dry run' : 'Applied'} · scanned ${scanned} · exact ${rule} · near ${near} · applied ${applied}`,
+    routingTitle: 'Per-task model routing (optional)',
+    routingSummary: 'Override member or model for memory tidy, review, approval checks, and other lead tasks',
+    routingHint: 'Leave empty to inherit the default lead member above; zero hardcoded defaults, only ready members can be selected.',
+    routingDocsLink: 'What each task kind does ↗',
+    advancedTitle: 'Advanced retrieval & tidy options',
+    advancedBadge: (days: number, index: 'fts5' | 'scan' | undefined, vectorOn: boolean) =>
+      `${days === 0 ? 'Keep archived forever' : `${days}d retention`}${index ? ` · ${index === 'fts5' ? 'FTS5' : 'Scan'}` : ''}${vectorOn ? ' · Vector on' : ''}`,
+    routingInherit: 'Inherit default lead',
+    routingKindLabels: {
+      tidy: 'Memory tidying',
+      review: 'Team result review',
+      approve: 'Approve for me review',
+      design: 'Auto-team design',
+      name: 'Chat naming & grouping',
+      suggest: 'Suggestions to explore',
+      draft: 'Drafting replies & plans',
+      'project-draft': 'Project task planning',
+      'data-draft': 'Data exploration planning',
+      doctor: 'System diagnostics',
+    } as Record<string, string>,
+    routingModelPlaceholder: 'Model (member default)',
+    routingMemberLabel: 'member',
+    attentionTitle: 'Needs your attention',
+    attentionKindLabels: {
+      'expired-approval': 'Expired approval',
+      'memory-proposal': 'Memory review',
+      'failed-automation': 'Failed automation',
+      'reply-timeout': 'Reply timeout',
+      'waiting-user': 'Waiting for you',
+      'pending-ledger': 'Pending ledger',
+      'stale-task': 'Stale task',
+    } as Record<string, string>,
+    attentionEmpty: 'Nothing needs your attention right now.',
+    attentionRerun: 'Rerun turn',
+    attentionDismiss: 'Dismiss',
+    ledgerTitle: 'Project working state ledger',
+    ledgerHint:
+      'Shared constraints, open questions, corrections, and decisions across project threads. Agent proposals always wait for approval before zero-model injection.',
+    ledgerAddPlaceholder: 'Add a shared constraint, decision, or open question…',
+    ledgerAdd: 'Add entry',
+    ledgerApprove: 'Approve',
+    ledgerPending: 'Pending',
+    ledgerEmpty: 'No project working state ledger entries yet.',
+    ledgerCategories: {
+      constraint: 'Constraint',
+      open_question: 'Open question',
+      correction: 'Correction',
+      decision: 'Decision',
+    },
     filters: {
       active: (n: number) => `In use ${n}`,
       pending: (n: number) => `Waiting ${n}`,
@@ -2164,14 +2244,27 @@ export const en: Messages = {
     card: {
       title: 'Long-term memory',
       op: { saved: 'Saved', updated: 'Corrected', forgotten: 'Set aside' },
-      status: { active: 'In use', pending: 'Waiting for you', archived: 'Set aside', deleted: 'Deleted', skipped: 'Not saved' },
+      status: {
+        active: 'In use',
+        pending: 'Waiting for you',
+        proposed: 'Proposal waiting',
+        archived: 'Set aside',
+        deleted: 'Deleted',
+        skipped: 'Not saved',
+      },
       skipped: {
         unknown: 'No such note',
         'user-note': 'This note is yours: only you change it',
         full: 'Long-term memory is full',
         empty: 'It was empty',
+        proposed: 'A proposal is already waiting on this note',
       },
       manage: 'Manage in Settings',
+    },
+    recalled: {
+      title: (n: number) => `Recalled ${n} ${n === 1 ? 'memory' : 'memories'}`,
+      source: { pinned: 'Pinned', recalled: 'Recalled this turn' },
+      groupScope: 'Project group',
     },
   },
   suggestions: {
@@ -3659,6 +3752,9 @@ export const en: Messages = {
     when: 'Tell me when',
     done: 'A reply is done (or ended with an error)',
     needs: 'I am needed: an approval, a team to confirm, a question, a team back to me at a limit, suggested project adjustments',
+    quietRuns: 'Keep quiet on empty background runs and alert once per repeated failure',
+    quietRunsHint:
+      'System-triggered unattended runs where every member passes with no file changes or action items stay silent; repeated identical failures alert once (RELAY_QUIET_RUNS). User-started runs and items needing you are never silenced.',
     test: 'Send a test notification',
     testSent:
       "Test notification sent: it may take a moment to arrive. If it never does, check that the browser and the system allow this site's notifications.",
@@ -6202,6 +6298,7 @@ export const en: Messages = {
         memberAvatars: 'avatar, avatars, character, cartoon, mascot, outfit, costume, profile, role icon',
         lead: 'lead agent, auto team, team design, templates, planner',
         chatTitles: 'titles, rename, chat names, auto name',
+        routing: 'routing, model routing, per task, leadByKind, tidy model',
         longTerm: 'memory, remember, forget, notes',
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
         focus: 'key points, conclusion, summary, digest, fold, collapse, full reply, reading, TL;DR',
@@ -7017,6 +7114,42 @@ export const en: Messages = {
           'Cumulative input + output token soft limit across all members applied automatically to autonomous or scheduled runs when no explicit conversation, project, or schedule budget is set (tracked per schedule across its runs, or per conversation for other autonomous wakes). Never unbounded.',
         unit: 'tokens',
       },
+      expectReplyReminderHours: {
+        label: 'Reminder while waiting for a task reply',
+        description:
+          'Hours after an open expect-reply project message before Harness Relay posts a zero-model reminder to the receiving task. 0 turns reminders off.',
+        unit: 'hours',
+      },
+      expectReplyTimeoutHours: {
+        label: 'Hand-back timeout while waiting for a task reply',
+        description:
+          'Absolute hours after an open expect-reply project message before the sending task is handed back to you. 0 turns timeout hand-backs off.',
+        unit: 'hours',
+      },
+      taskWakeBatchSeconds: {
+        label: 'Cross-task wake coalescing window',
+        description:
+          'Seconds a system wake waits to batch multiple incoming project messages for the same task into a single run. 0 wakes immediately.',
+        unit: 'sec',
+      },
+      taskWakeWindowMinutes: {
+        label: 'Cross-task wake rate-limit window',
+        description:
+          'Rolling window length (minutes) used to throttle repeated system wakes on the same task; excess wakes defer without dropping messages.',
+        unit: 'min',
+      },
+      taskWakesPerWindow: {
+        label: 'Max cross-task wakes per window',
+        description:
+          'Maximum system-triggered wakes a single task may start inside the rolling window before subsequent wakes defer to the next open slot.',
+        unit: 'wakes',
+      },
+      globalMaxConcurrentRuns: {
+        label: 'Global max concurrent runs',
+        description:
+          'Maximum active runs across all conversations at once (0 = unlimited). Runs waiting for human approval or answers yield their seat immediately.',
+        unit: 'runs',
+      },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,
     rangeWithEnv: (min, max, envVal, def) => `Range ${min}–${max} · startup env ${envVal} (default ${def})`,
@@ -7113,7 +7246,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add members in Settings (keys, Ollama, or custom ACP). Pause any member without signing out or removing it; toggle avatars above, set lead agent config, or use Search settings.',
+        body: 'Add members in Settings (keys, Ollama, or custom ACP). Pause without signing out; toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
         action: 'Open Settings',
       },
       {
@@ -7133,7 +7266,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Listen to any reply or round briefing, or follow up privately on a reply or selection in a side panel; past follow-ups stay clickable. / picks skills; replies can hold cards.',
+        body: 'Listen to any reply or round briefing, inspect recalled memories, or follow up privately in a side panel; past follow-ups stay clickable. / picks skills; replies hold cards.',
         action: 'Open Voice output',
       },
       {
@@ -7142,12 +7275,12 @@ export const en: Messages = {
       },
       {
         title: 'Automations',
-        body: 'Give the team a task on a schedule, or when something happens: a new mail, a pull request and more. Add a soft budget limit in More settings to cap unattended spend.',
+        body: 'Run tasks on a schedule, webhook, mail, or native file watch. Quiet background runs suppress empty alerts by default; Attention Digest surfaces issues. Add a soft budget in More settings.',
         action: 'New automation',
       },
       {
         title: 'Projects',
-        body: 'New project or Make it a project. Clarify in a read-only chat for a full brief, check plan assumptions, track verified cards and budgets, or ask the lead member (read-only) in a side panel.',
+        body: 'Clarify requirements in one reusable chat for a full brief, track verified cards and the shared working ledger, and ask the lead or message tasks by text or voice in Project messages.',
       },
       {
         title: 'Connect other devices',
@@ -7161,7 +7294,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'Manage team templates in Settings → Teams, tool library (MCP, skills, memory, token cost optimization—tracked in Question usage—hooks, checks) in Tools, and runtime limits in Advanced.',
+        body: 'Manage templates in Settings → Teams, tools (MCP, skills, memory, token cost optimization—in Question usage—hooks, checks) in Tools, quiet runs in Notifications, and 30 limits in Advanced.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
       {

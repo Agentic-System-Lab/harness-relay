@@ -15,6 +15,7 @@ import {
   SUB_MODEL_CLIS,
   type CostProxyLevel,
   type MailServer,
+  type MemoryEmbeddingSettings,
   type ServerLimits,
 } from '../shared/types';
 import { parseDirectComputer, type DirectComputer } from './computer/direct';
@@ -91,6 +92,11 @@ export interface ServerConfig extends ServerLimits {
    */
   focusReading: boolean;
   /**
+   * Whether deterministic quiet runs and once-per-failure alert deduplication are enabled (`SettingsStore.quietRuns`):
+   * on unless `RELAY_QUIET_RUNS=off`.
+   */
+  quietRuns: boolean;
+  /**
    * Whether member cartoon character avatars with role-matched outfits and clickable profile dialogs are on
    * (`SettingsStore.memberAvatars`), until it is changed in Settings → Members → Available members: on unless
    * `RELAY_MEMBER_AVATARS=off`.
@@ -101,6 +107,12 @@ export interface ServerConfig extends ServerLimits {
    * member: on unless `RELAY_LONG_TERM_MEMORY=off`.
    */
   longTermMemory: boolean;
+  /** Default days archived memory notes stay restorable (`RELAY_MEMORY_ARCHIVE_RETENTION_DAYS`, 0–365, default 30). */
+  memoryArchiveRetentionDays: number;
+  /** Whether to use legacy BM25-only memory ranking (`RELAY_MEMORY_LEGACY_RANKING=on`, default off). */
+  memoryLegacyRanking: boolean;
+  /** Optional local-only embedding server defaults for long-term memory (`RELAY_MEMORY_EMBEDDING_*`, off by default). */
+  memoryEmbedding: MemoryEmbeddingSettings;
   /**
    * Whether the lead agent suggests topics to explore from the user's chats (`Suggestions.config`), until it is
    * changed in Settings → Members → Lead member: on unless `RELAY_SUGGESTIONS=off`.
@@ -225,6 +237,12 @@ const RANGES = {
   RELAY_PROJECT_TASK_WAKES: [SERVER_LIMIT_SPECS.projectTaskWakes.min, SERVER_LIMIT_SPECS.projectTaskWakes.max],
   RELAY_PROJECT_MAX_DEPENDS_ON: [SERVER_LIMIT_SPECS.projectMaxDependsOn.min, SERVER_LIMIT_SPECS.projectMaxDependsOn.max],
   RELAY_PROJECT_MAX_CARDS: [SERVER_LIMIT_SPECS.projectMaxCards.min, SERVER_LIMIT_SPECS.projectMaxCards.max],
+  RELAY_EXPECT_REPLY_REMINDER_HOURS: [SERVER_LIMIT_SPECS.expectReplyReminderHours.min, SERVER_LIMIT_SPECS.expectReplyReminderHours.max],
+  RELAY_EXPECT_REPLY_TIMEOUT_HOURS: [SERVER_LIMIT_SPECS.expectReplyTimeoutHours.min, SERVER_LIMIT_SPECS.expectReplyTimeoutHours.max],
+  RELAY_TASK_WAKE_BATCH_SECONDS: [SERVER_LIMIT_SPECS.taskWakeBatchSeconds.min, SERVER_LIMIT_SPECS.taskWakeBatchSeconds.max],
+  RELAY_TASK_WAKE_WINDOW_MINUTES: [SERVER_LIMIT_SPECS.taskWakeWindowMinutes.min, SERVER_LIMIT_SPECS.taskWakeWindowMinutes.max],
+  RELAY_TASK_WAKES_PER_WINDOW: [SERVER_LIMIT_SPECS.taskWakesPerWindow.min, SERVER_LIMIT_SPECS.taskWakesPerWindow.max],
+  RELAY_MAX_CONCURRENT_RUNS: [SERVER_LIMIT_SPECS.globalMaxConcurrentRuns.min, SERVER_LIMIT_SPECS.globalMaxConcurrentRuns.max],
 } as const;
 
 /** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
@@ -363,8 +381,36 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const onUnlessOff = (name: string): boolean => (env[name]?.trim() ? onOff(name) : true);
   const chatTitles = onUnlessOff('RELAY_CHAT_TITLES');
   const focusReading = onUnlessOff('RELAY_FOCUS_READING');
+  const quietRuns = onUnlessOff('RELAY_QUIET_RUNS');
   const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
+  const memoryArchiveRetentionDays = (() => {
+    const raw = env.RELAY_MEMORY_ARCHIVE_RETENTION_DAYS?.trim();
+    if (!raw) return 30;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 365) {
+      problems.push(`RELAY_MEMORY_ARCHIVE_RETENTION_DAYS=${raw} must be a whole number from 0 to 365.`);
+      return 30;
+    }
+    return n;
+  })();
+  const memoryLegacyRanking = onOff('RELAY_MEMORY_LEGACY_RANKING');
+  const memoryEmbeddingEnabled = onOff('RELAY_MEMORY_EMBEDDING_ENABLED');
+  const memoryEmbeddingProvider = (() => {
+    const raw = env.RELAY_MEMORY_EMBEDDING_PROVIDER?.trim().toLowerCase();
+    if (!raw || raw === 'ollama') return 'ollama' as const;
+    if (raw === 'openai-local' || raw === 'openai-compat') return 'openai-local' as const;
+    problems.push(`RELAY_MEMORY_EMBEDDING_PROVIDER=${env.RELAY_MEMORY_EMBEDDING_PROVIDER} must be ollama or openai-local.`);
+    return 'ollama' as const;
+  })();
+  const memoryEmbeddingUrl = local('RELAY_MEMORY_EMBEDDING_URL') ?? 'http://127.0.0.1:11434';
+  const memoryEmbeddingModel = env.RELAY_MEMORY_EMBEDDING_MODEL?.trim() || 'nomic-embed-text';
+  const memoryEmbedding: MemoryEmbeddingSettings = {
+    enabled: memoryEmbeddingEnabled,
+    provider: memoryEmbeddingProvider,
+    baseUrl: memoryEmbeddingUrl,
+    model: memoryEmbeddingModel,
+  };
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
   const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
@@ -441,6 +487,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   )
     problems.push('RELAY_PREVIEW_DOMAIN must be a DNS domain for the dedicated HTTPS preview hosts.');
 
+  const expectReplyReminderHours = whole('RELAY_EXPECT_REPLY_REMINDER_HOURS', DEFAULT_LIMITS.expectReplyReminderHours);
+  const expectReplyTimeoutHours = whole('RELAY_EXPECT_REPLY_TIMEOUT_HOURS', DEFAULT_LIMITS.expectReplyTimeoutHours);
+  if (expectReplyReminderHours > 0 && expectReplyTimeoutHours > 0 && expectReplyTimeoutHours <= expectReplyReminderHours) {
+    problems.push(
+      `RELAY_EXPECT_REPLY_TIMEOUT_HOURS=${expectReplyTimeoutHours} must be greater than RELAY_EXPECT_REPLY_REMINDER_HOURS=${expectReplyReminderHours} when both are enabled.`,
+    );
+  }
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
@@ -468,6 +521,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     projectTaskWakes: whole('RELAY_PROJECT_TASK_WAKES', DEFAULT_LIMITS.projectTaskWakes),
     projectMaxDependsOn: whole('RELAY_PROJECT_MAX_DEPENDS_ON', DEFAULT_LIMITS.projectMaxDependsOn),
     projectMaxCards: whole('RELAY_PROJECT_MAX_CARDS', DEFAULT_LIMITS.projectMaxCards),
+    expectReplyReminderHours,
+    expectReplyTimeoutHours,
+    taskWakeBatchSeconds: whole('RELAY_TASK_WAKE_BATCH_SECONDS', DEFAULT_LIMITS.taskWakeBatchSeconds),
+    taskWakeWindowMinutes: whole('RELAY_TASK_WAKE_WINDOW_MINUTES', DEFAULT_LIMITS.taskWakeWindowMinutes),
+    taskWakesPerWindow: whole('RELAY_TASK_WAKES_PER_WINDOW', DEFAULT_LIMITS.taskWakesPerWindow),
+    globalMaxConcurrentRuns: whole('RELAY_MAX_CONCURRENT_RUNS', DEFAULT_LIMITS.globalMaxConcurrentRuns),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir,
@@ -481,8 +540,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
     focusReading,
+    quietRuns,
     memberAvatars,
     longTermMemory,
+    memoryArchiveRetentionDays,
+    memoryLegacyRanking,
+    memoryEmbedding,
     suggestions,
     backgroundJobs,
     generativeUi,
@@ -531,6 +594,12 @@ export function limitsOf(c: ServerLimits): ServerLimits {
     projectTaskWakes: c.projectTaskWakes,
     projectMaxDependsOn: c.projectMaxDependsOn,
     projectMaxCards: c.projectMaxCards,
+    expectReplyReminderHours: c.expectReplyReminderHours,
+    expectReplyTimeoutHours: c.expectReplyTimeoutHours,
+    taskWakeBatchSeconds: c.taskWakeBatchSeconds,
+    taskWakeWindowMinutes: c.taskWakeWindowMinutes,
+    taskWakesPerWindow: c.taskWakesPerWindow,
+    globalMaxConcurrentRuns: c.globalMaxConcurrentRuns,
   };
 }
 

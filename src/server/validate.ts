@@ -5,9 +5,11 @@ import { randomUUID } from 'node:crypto';
 import { validateCustomAcpInput } from '../shared/customAcp';
 import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
+import { isLoopbackEmbeddingUrl } from './memoryEmbeddings';
 import { roundUsd } from '../shared/budget';
 import { commitPatternError, hasRules, tidyFolder, tidyPattern } from '../shared/checks';
 import {
+  LEAD_RUN_KINDS,
   LEAD_SKILL_AGENT_ID,
   ACCOUNT_ID_RE,
   AGENT_LIMITS,
@@ -28,6 +30,7 @@ import {
   MCP_NAME_RE,
   MAX_NATIVE_ITEM_ID,
   MAX_NATIVE_ITEMS,
+  MEMORY_KINDS,
   MEMORY_LIMITS,
   SUGGESTION_LIMITS,
   MEMORY_SCOPES,
@@ -91,10 +94,12 @@ import {
   type LabSettings,
   type LeadAgentSettings,
   type LeadNativeConfig,
+  type LeadRunKind,
   type McpServerUpdate,
   type NativeItemsOff,
   type NativeOnPart,
   type NativePart,
+  type MemoryKind,
   type MemoryNoteCreate,
   type MemoryNoteUpdate,
   type MemoryScope,
@@ -879,10 +884,45 @@ export function validateMemorySettings(input: unknown): Partial<MemorySettings> 
   const b = (input ?? {}) as Record<string, unknown>;
   if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('settings'));
   const out: Partial<MemorySettings> = {};
-  for (const key of ['enabled', 'review', 'autoTidy'] as const) {
+  for (const key of ['enabled', 'review', 'autoTidy', 'legacyRanking'] as const) {
     if (b[key] === undefined) continue;
     if (typeof b[key] !== 'boolean') bad(t().invalidField(key));
     out[key] = b[key];
+  }
+  if (b.archiveRetentionDays !== undefined) {
+    if (
+      typeof b.archiveRetentionDays !== 'number' ||
+      !Number.isInteger(b.archiveRetentionDays) ||
+      b.archiveRetentionDays < 0 ||
+      b.archiveRetentionDays > 365
+    ) {
+      bad(t().invalidField('archiveRetentionDays'));
+    }
+    out.archiveRetentionDays = b.archiveRetentionDays;
+  }
+  if (b.embedding !== undefined) {
+    if (!b.embedding || typeof b.embedding !== 'object' || Array.isArray(b.embedding)) {
+      bad(t().invalidField('embedding'));
+    }
+    const e = b.embedding as Record<string, unknown>;
+    if (typeof e.enabled !== 'boolean') bad(t().invalidField('embedding.enabled'));
+    const provider = e.provider === 'ollama' || e.provider === 'openai-local' ? e.provider : bad(t().invalidField('embedding.provider'));
+    const baseUrl = typeof e.baseUrl === 'string' ? e.baseUrl.trim() : '';
+    if (!isLoopbackEmbeddingUrl(baseUrl)) bad(t().invalidField('embedding.baseUrl'));
+    const model = typeof e.model === 'string' ? e.model.trim() : '';
+    if (!model || model.length > 160) bad(t().invalidField('embedding.model'));
+    out.embedding = { enabled: e.enabled, provider, baseUrl, model };
+  }
+  return out;
+}
+
+/** Optional per-LeadRunKind model/provider overrides (`SettingsUpdate.leadByKind`); null clears an override. */
+export function validateLeadByKind(input: unknown): Partial<Record<LeadRunKind, LeadAgentSettings | null>> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) bad(t().invalidField('leadByKind'));
+  const out: Partial<Record<LeadRunKind, LeadAgentSettings | null>> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    if (!(LEAD_RUN_KINDS as readonly string[]).includes(k)) bad(t().invalidField('leadByKind'));
+    out[k as LeadRunKind] = v === null ? null : validateLead(v);
   }
   return out;
 }
@@ -942,6 +982,14 @@ export function validateMemoryNoteCreate(input: unknown): MemoryNoteCreate {
     if (typeof b.pinned !== 'boolean') bad(t().invalidField('pinned'));
     out.pinned = b.pinned;
   }
+  if (b.kind !== undefined && b.kind !== null) {
+    if (typeof b.kind !== 'string' || !(MEMORY_KINDS as readonly string[]).includes(b.kind)) bad(t().invalidField('kind'));
+    out.kind = b.kind as MemoryKind;
+  }
+  if (b.expiresAt !== undefined && b.expiresAt !== null) {
+    if (typeof b.expiresAt !== 'number' || !Number.isFinite(b.expiresAt) || b.expiresAt <= 0) bad(t().invalidField('expiresAt'));
+    out.expiresAt = Math.floor(b.expiresAt);
+  }
   return out;
 }
 
@@ -957,6 +1005,20 @@ export function validateMemoryNoteUpdate(input: unknown): MemoryNoteUpdate {
   if (b.state !== undefined) {
     if (b.state !== 'active' && b.state !== 'archived') bad(t().invalidField('state'));
     out.state = b.state;
+  }
+  if (b.proposal !== undefined) {
+    if (b.proposal !== 'accept' && b.proposal !== 'reject') bad(t().invalidField('proposal'));
+    out.proposal = b.proposal;
+  }
+  if (b.kind !== undefined) {
+    if (b.kind === null) out.kind = null;
+    else if (typeof b.kind === 'string' && (MEMORY_KINDS as readonly string[]).includes(b.kind)) out.kind = b.kind as MemoryKind;
+    else bad(t().invalidField('kind'));
+  }
+  if (b.expiresAt !== undefined) {
+    if (b.expiresAt === null) out.expiresAt = null;
+    else if (typeof b.expiresAt === 'number' && Number.isFinite(b.expiresAt) && b.expiresAt > 0) out.expiresAt = Math.floor(b.expiresAt);
+    else bad(t().invalidField('expiresAt'));
   }
   return out;
 }

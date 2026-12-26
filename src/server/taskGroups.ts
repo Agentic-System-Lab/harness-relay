@@ -20,9 +20,11 @@ import {
 } from '../shared/types';
 import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp } from '../shared/task';
 import { closesLoop } from '../shared/taskDepends';
+import { taskDelta, type TaskBoardView } from '../shared/taskWake';
+import { renderProjectLedgerBlock } from '../shared/projectLedger';
 import { HttpError } from './errors';
 import { isApprovedTaskNote, t } from './i18n';
-import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
+import { TASK_LEFT, taskContext, taskDeltaSection, taskMessagesSection } from './prompt';
 import { redactKeyFormats, redactValues } from './redact';
 import { notesKept, type Store } from './store';
 
@@ -447,6 +449,31 @@ function blankNamed(a: TaskPartAction, blank: (text: string) => { text: string; 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /**
+ * Server-only extraction of the latest real human user words from `messages` for cross-thread handoffs (P1 B4).
+ * Strictly ignores agent replies and system-generated user turns (`autoFix`, `scheduled`, `suggested`, `job`, agent `taskWake`),
+ * masks secrets via `redactKeyFormats` + `redactValues`, and bounds length to `TASK_LIMITS.handoffFieldChars`.
+ * Agents can NEVER forge or supply this field (rejects N16).
+ */
+export function extractLatestUserWords(messages: readonly ChatMessage[], known: readonly string[] = []): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind !== 'user') continue;
+    if (m.autoFix || m.scheduled || m.suggested || m.eventSource === 'job') continue;
+    if (m.taskWake && !('byUser' in m.taskWake)) continue;
+    const raw = m.parts
+      .map((p) => (p.type === 'text' ? p.text : ''))
+      .join('\n')
+      .trim();
+    if (!raw) continue;
+    const masked = redactValues(redactKeyFormats(raw).text, known).text;
+    const cleaned = masked.replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
+    return cleaned.length > TASK_LIMITS.handoffFieldChars ? `${cleaned.slice(0, TASK_LIMITS.handoffFieldChars - 1).trimEnd()}…` : cleaned;
+  }
+  return undefined;
+}
+
+/**
  * Applies a reply's task blocks for the thread `conv` of its task group: messages sent, cards made or changed, the
  * thread's purpose said. Returns what each block did, for the reply's card: every block has its line, done or not and
  * why; undefined when the conversation is not a thread of a task group (the blocks then stay in the text). A block is
@@ -482,6 +509,7 @@ export function applyTaskOps(
   const hiddenOf = (n: number) => (n ? { hidden: n } : {});
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
+  const serverUserWords = extractLatestUserWords(conv.messages, known);
   // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
   // Discovery chats never enter task-review, so their messages are never held indefinitely.
   const held = holdsTaskMessage(group.task.review, false, conv.taskRole === 'discovery') ? { held: true as const } : {};
@@ -508,7 +536,7 @@ export function applyTaskOps(
         const risks = cleanField(op.handoff.risks);
         const artifact = cleanField(op.handoff.artifact);
         if (owner || criteria || scope || risks || artifact) {
-          // Agents can never set `artifactVerified` or `changedFiles`: those come only from `shareWork()`.
+          // Agents can never set `artifactVerified`, `changedFiles`, or `userWords`: those come only from the server.
           handoff = {
             ...(owner ? { owner } : {}),
             ...(criteria ? { criteria } : {}),
@@ -561,6 +589,7 @@ export function applyTaskOps(
         : 'ignored';
       const expectReply = replyMode === 'open' ? { expectReply: true as const } : {};
       const replyCycle = replyMode === 'cycle' ? { replyCycle: true as const } : {};
+      const storedHandoff = target === 'thread' && to && serverUserWords ? { ...(handoff ?? {}), userWords: serverUserWords } : handoff;
       store.addTaskMessage(
         group.id,
         {
@@ -571,7 +600,7 @@ export function applyTaskOps(
           ...(to ? { to: { threadId: to.id, title: to.title } } : {}),
           ...(target === 'user' ? { toUser: true as const } : {}),
           text,
-          ...(handoff ? { handoff } : {}),
+          ...(storedHandoff ? { handoff: storedHandoff } : {}),
           ...expectReply,
           ...replyCycle,
           ...hold,
@@ -786,25 +815,29 @@ export const TASK_READ_SEEN = 'task-read:';
 export interface TaskNow {
   task?: string;
   taskMessages?: string;
+  /** Number of project messages delivered in this turn (for `<wake messages="N"/>`). */
+  messageCount?: number;
   /** The member's `seen` without its older task keys, and with these. */
   keys: string[];
   /** The newest message given: the thread's agents took the task's messages up to it, once the turn ends well. */
   readSeq?: number;
+  /** Snapshot to commit into `agent_task_views` once the turn succeeds (never on failure). */
+  viewCommit?: { groupId: string; digest: string; view: TaskBoardView };
   /** Active sender threads whose delivered messages in this turn requested a reply (`expect-reply="yes"`) and remain unanswered. */
   expectingReplies?: { threadId: string; title: string }[];
 }
 
 /**
  * What a member of `conv` is told of its task group in this turn, given what its session last heard
- * (`seen`): the task as it is now when it changed since (or that the chat left its task), and the task's
- * messages for this thread that came since it last took them (at most `TASK_LIMITS.messagesPerTurn`, the
- * newest). Undefined when there is nothing to tell.
+ * (`seen`): the task as it is now when it changed since (or an incremental `<task_delta>` when the
+ * session already saw an earlier digest and <= 10 board rows changed), and the task's messages for this
+ * thread that came since it last took them (at most `TASK_LIMITS.messagesPerTurn`, the newest).
  */
 export function taskNow(
   store: Store,
   conv: Conversation,
   seen: ReadonlySet<string>,
-  member?: Pick<AgentConfig, 'permission'>,
+  member?: Pick<AgentConfig, 'permission'> & { id?: string },
   maxWakes?: number,
 ): TaskNow | undefined {
   const group = store.taskGroupOf(conv.id);
@@ -814,23 +847,50 @@ export function taskNow(
     return ours.some((k) => k.startsWith(TASK_SEEN)) ? { task: TASK_LEFT, keys: [] } : undefined;
   }
   const threads = store.taskThreads(group.id);
+  const cards = store.taskCards(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   const root = group.task.root;
   const inIt = projectFolderOf(store, conv) !== undefined;
   const folders = root
     ? { root, ...(inIt ? { inIt: true } : {}), ...(inIt && !sharesWithProject(store, conv, member) ? { readOnly: true } : {}) }
     : undefined;
+  const ledgerBlock = renderProjectLedgerBlock(store.projectLedger(group.id));
   const context = taskContext({
     name: group.name,
     goal: group.task.goal,
     self,
     threads,
-    cards: store.taskCards(group.id),
+    cards,
     ...(folders ? { folders } : {}),
     review: group.task.review,
+    ...(ledgerBlock ? { ledgerBlock } : {}),
     ...(maxWakes !== undefined ? { maxWakes } : {}),
   });
-  const key = `${TASK_SEEN}${group.id}:${createHash('sha256').update(context).digest('hex').slice(0, 16)}`;
+  const digest = createHash('sha256').update(context).digest('hex').slice(0, 16);
+  const key = `${TASK_SEEN}${group.id}:${digest}`;
+  const goalDigest = createHash('sha256')
+    .update(JSON.stringify({ name: group.name, goal: group.task.goal, folders, review: group.task.review, ledgerBlock }))
+    .digest('hex')
+    .slice(0, 16);
+  const nextView: TaskBoardView = {
+    goalDigest,
+    cards: Object.fromEntries(
+      cards.map((c) => [c.id, { status: c.status, title: c.title, ...(c.threadId ? { thread: c.threadId } : {}), v: c.updatedAt }]),
+    ),
+    threads: Object.fromEntries(
+      threads.map((th) => [
+        th.id,
+        {
+          title: th.title,
+          ...(th.stalled ? { stalled: th.stalled } : {}),
+          ...(th.finished ? { finished: true } : {}),
+          ...(th.dependsOn?.length ? { dependsOn: [...th.dependsOn] } : {}),
+        },
+      ]),
+    ),
+    pendingForUser: store.hasPendingUserMessages(group.id) ? 1 : 0,
+  };
+
   const readPrefix = `${TASK_READ_SEEN}${group.id}:`;
   const readKey = ours.find((k) => k.startsWith(readPrefix));
   const cursor = store.taskCursor(conv.id);
@@ -839,6 +899,21 @@ export function taskNow(
   const { messages, total } = store.taskMessagesFor(group.id, conv.id, after, TASK_LIMITS.messagesPerTurn);
   const fresh = !seen.has(key);
   if (!fresh && !messages.length) return undefined;
+
+  let taskBlock: string | undefined;
+  if (fresh) {
+    taskBlock = context;
+    if (member?.id) {
+      const prev = store.agentTaskView(conv.id, member.id);
+      if (prev && prev.groupId === group.id && seen.has(`${TASK_SEEN}${group.id}:${prev.digest}`)) {
+        const diff = taskDelta(prev.view, nextView, conv.id, 10);
+        if (diff !== 'full' && diff.length > 0) {
+          taskBlock = taskDeltaSection(diff);
+        }
+      }
+    }
+  }
+
   const readSeq = messages.length ? messages[messages.length - 1]!.seq : after;
   const openSenders = store.openReplyExpectationsFor(group.id).get(conv.id) ?? [];
   const expectingSeen = new Set<string>();
@@ -864,9 +939,12 @@ export function taskNow(
     }
   }
   return {
-    ...(fresh ? { task: context } : {}),
-    ...(messages.length ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq } : {}),
+    ...(taskBlock ? { task: taskBlock } : {}),
+    ...(messages.length
+      ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq, messageCount: messages.length }
+      : {}),
     ...(expectingReplies.length ? { expectingReplies } : {}),
+    ...(fresh ? { viewCommit: { groupId: group.id, digest, view: nextView } } : {}),
     keys: [key, `${readPrefix}${readSeq}`],
   };
 }

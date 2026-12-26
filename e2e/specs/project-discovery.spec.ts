@@ -170,6 +170,14 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Discovery app')!;
   const board = await relay.api<TaskBoard>(`/api/groups/${group.id}/task`);
   expect(board.goalAttachments?.some((a) => a.name === 'project-brief.md')).toBe(true);
+  const originalDiscoveryId = board.threads.find((th) => th.role === 'discovery')?.id;
+  expect(originalDiscoveryId).toBeTruthy();
+
+  // Clicking "Clarify with the lead member" on PlanCard reuses the original discovery chat instead of creating a duplicate.
+  await plan.getByRole('button', { name: en.taskGroup.plan.clarify }).click();
+  await expect(page).toHaveURL(new RegExp(`#/c/${originalDiscoveryId}$`), { timeout: TURN_MS });
+  const boardAfterReclarify = await relay.api<TaskBoard>(`/api/groups/${group.id}/task`);
+  expect(boardAfterReclarify.threads.filter((th) => th.role === 'discovery')).toHaveLength(1);
 });
 
 test('PlanCard displays key assumptions and open questions and lets the user pivot into a seeded clarification chat', async ({

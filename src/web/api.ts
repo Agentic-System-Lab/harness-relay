@@ -1,6 +1,12 @@
+import type { AttentionDigest } from '../shared/attention';
 import type {
   AppPreviewRequest,
   AppPreviewSession,
+  ExpiredApprovalRecord,
+  LedgerCategory,
+  MemoryTidyPreview,
+  MemoryTidyRunRecord,
+  ProjectLedgerEntry,
   PublishedApp,
   PublishPlan,
   PublishRequest,
@@ -531,6 +537,15 @@ export const api = {
   eventsUrl: (id: string) => {
     const key = readKey();
     return `/api/conversations/${id}/events${key ? `?key=${encodeURIComponent(key)}` : ''}`;
+  },
+  /** Global board/attention live updates (EventSource carries the session key in the query). */
+  globalEventsUrl: (groupId?: string) => {
+    const params = new URLSearchParams();
+    if (groupId) params.set('groupId', groupId);
+    const key = readKey();
+    if (key) params.set('key', key);
+    const qs = params.toString();
+    return `/api/events${qs ? `?${qs}` : ''}`;
   },
 
   // conversations
@@ -1230,6 +1245,39 @@ export const api = {
     request<MemoryView>('PATCH', `/api/memory/notes/${encodeURIComponent(id)}`, patch),
   deleteMemoryNote: (id: string) => request<MemoryView>('DELETE', `/api/memory/notes/${encodeURIComponent(id)}`),
   tidyMemory: () => request<MemoryView>('POST', '/api/memory/tidy'),
+  previewTidyMemory: () => request<{ preview: MemoryTidyPreview; view: MemoryView }>('POST', '/api/memory/tidy', { dryRun: true }),
+  memoryTidyRuns: (limit = 20) => request<{ runs: MemoryTidyRunRecord[] }>('GET', `/api/memory/tidy-runs?limit=${limit}`),
+  attention: (groupId?: string) =>
+    request<AttentionDigest>('GET', groupId ? `/api/groups/${encodeURIComponent(groupId)}/task/attention` : '/api/attention'),
+  dismissExpiredApproval: (convId: string, approvalId: string) =>
+    request<{ expiredApprovals: ExpiredApprovalRecord[] }>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(convId)}/expired-approvals/${encodeURIComponent(approvalId)}/dismiss`,
+    ),
+  rerunExpiredApproval: (convId: string, approvalId: string) =>
+    request<{ ok: true; expiredApprovals: ExpiredApprovalRecord[] }>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(convId)}/expired-approvals/${encodeURIComponent(approvalId)}/rerun`,
+    ),
+  projectLedger: (groupId: string) =>
+    request<{ entries: ProjectLedgerEntry[] }>('GET', `/api/groups/${encodeURIComponent(groupId)}/task/ledger`),
+  addProjectLedger: (groupId: string, b: { category: LedgerCategory; text: string }) =>
+    request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/ledger`,
+      b,
+    ),
+  updateProjectLedger: (groupId: string, entryId: string, b: { category?: LedgerCategory; text?: string; state?: 'active' | 'archived' }) =>
+    request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
+      'PATCH',
+      `/api/groups/${encodeURIComponent(groupId)}/task/ledger/${encodeURIComponent(entryId)}`,
+      b,
+    ),
+  deleteProjectLedger: (groupId: string, entryId: string) =>
+    request<{ entries: ProjectLedgerEntry[] }>(
+      'DELETE',
+      `/api/groups/${encodeURIComponent(groupId)}/task/ledger/${encodeURIComponent(entryId)}`,
+    ),
   // Suggestions to explore (Settings → Members → Lead member): each change answers with the whole view.
   suggestions: () => request<SuggestionsView>('GET', '/api/suggestions'),
   inboxSuggestions: () => request<SuggestionsView>('GET', '/api/suggestions/inbox'),

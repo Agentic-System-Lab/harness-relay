@@ -1454,3 +1454,182 @@ def workspace_ask_button_status(
 
 
 
+
+# --- RFC-001 (M2), RFC-003 (B7), and P1 B1 (Project Ledger) formal models ---
+
+type MemoryOpKind is Data:
+  MemOpWrite{}
+  MemOpCorrect{}
+  MemOpArchive{}
+  MemOpPin{}
+  MemOpUnpin{}
+
+type MemoryVerdict is Data:
+  MemApply{}
+  MemReview{}
+  MemRefuse{}
+
+type PinnedBy is Data:
+  PinNone{}
+  PinLead{}
+  PinUser{}
+
+# Mirrors `memoryChangeReview()` in `src/shared/memory.ts`:
+# Single governance rule table for write, correct, archive, pin, and unpin.
+def memory_change_review(
+  actor: MemoryActor,
+  op: MemoryOpKind,
+  scope: MemoryScopeKind,
+  review_on: Bool,
+  users_own: Bool,
+  pinned_by: PinnedBy
+) -> MemoryVerdict:
+  match actor:
+    case MemActorUser{}:
+      MemApply{}
+    case MemActorAgent{}:
+      match op:
+        case MemOpUnpin{}:
+          MemRefuse{}
+        case MemOpCorrect{}:
+          match scope review_on users_own:
+            case _ _ True{}:
+              MemReview{}
+            case ScopeEverywhere{} _ False{}:
+              MemReview{}
+            case ScopeProject{} True{} False{}:
+              MemReview{}
+            case ScopeProject{} False{} False{}:
+              MemApply{}
+        case _:
+          match scope review_on users_own:
+            case _ _ True{}:
+              MemRefuse{}
+            case ScopeEverywhere{} _ False{}:
+              MemReview{}
+            case ScopeProject{} True{} False{}:
+              MemReview{}
+            case ScopeProject{} False{} False{}:
+              MemApply{}
+    case MemActorLead{}:
+      match op:
+        case MemOpUnpin{}:
+          match users_own pinned_by:
+            case False{} PinLead{}:
+              MemApply{}
+            case _ _:
+              MemRefuse{}
+        case MemOpCorrect{}:
+          match scope review_on users_own:
+            case _ _ True{}:
+              MemReview{}
+            case ScopeEverywhere{} _ False{}:
+              MemReview{}
+            case ScopeProject{} True{} False{}:
+              MemReview{}
+            case ScopeProject{} False{} False{}:
+              MemApply{}
+        case _:
+          match scope review_on users_own:
+            case _ _ True{}:
+              MemRefuse{}
+            case ScopeEverywhere{} _ False{}:
+              MemReview{}
+            case ScopeProject{} True{} False{}:
+              MemReview{}
+            case ScopeProject{} False{} False{}:
+              MemApply{}
+
+# Mirrors `countsTowardLimit()` in `src/shared/memory.ts`: archived notes never occupy capacity.
+def memory_counts_toward_limit(is_archived: Bool) -> Bool:
+  Bool.not(is_archived)
+
+# Mirrors `archiveExpired()` in `src/shared/memory.ts`: system retention purge condition.
+def memory_archive_expired(is_archived: Bool, has_ts: Bool, days_positive: Bool, past_cutoff: Bool) -> Bool:
+  Bool.and(is_archived, Bool.and(has_ts, Bool.and(days_positive, past_cutoff)))
+
+# Mirrors `quietOutcome()` in `src/shared/notify.ts` (RFC-003 B7):
+# User-requested runs and any run with NEEDS_KINDS, file changes, or to="user" are NEVER silenced.
+def quiet_outcome(
+  quiet_enabled: Bool,
+  quiet_origin: Bool,
+  user_requested: Bool,
+  all_pass: Bool,
+  no_changes: Bool,
+  no_needs: Bool,
+  no_to_user: Bool
+) -> Bool:
+  Bool.and(
+    quiet_enabled,
+    Bool.and(
+      quiet_origin,
+      Bool.and(
+        Bool.not(user_requested),
+        Bool.and(all_pass, Bool.and(no_changes, Bool.and(no_needs, no_to_user)))
+      )
+    )
+  )
+
+# Mirrors `alertFor()` with `lastSilent` (RFC-003 B7):
+# `new_need == True{}` is checked BEFORE `last_silent` so human-action alerts are NEVER silenced.
+def alert_transition_silent(
+  running: Bool,
+  new_need: Bool,
+  new_reply: Bool,
+  run_end: RunEndKind,
+  last_silent: Bool
+) -> AlertKind:
+  match new_need:
+    case True{}:
+      AlertNeed{}
+    case False{}:
+      match last_silent:
+        case True{}:
+          AlertNone{}
+        case False{}:
+          alert_transition(running, False{}, new_reply, run_end)
+
+# Mirrors `projectLedgerNeedsReview()` in `src/shared/projectLedger.ts` (P1 B1 A6):
+# Agent and lead writes to the shared project working state ledger ALWAYS enter `pending`,
+# regardless of `memory.review`; only direct user writes are immediately `active`.
+def project_ledger_needs_review(actor: MemoryActor) -> Bool:
+  match actor:
+    case MemActorUser{}:
+      False{}
+    case _:
+      True{}
+
+# Mirrors `turnRecalledSources()` in `src/shared/memory.ts`:
+# Which long-term memory sources are disclosed on a member reply.
+type TurnMemorySources is Data:
+  TurnMemNone{}
+  TurnMemPinnedOnly{}
+  TurnMemRecalledOnly{}
+  TurnMemBoth{}
+
+def turn_recalled_sources(enabled: Bool, is_fresh: Bool, has_pinned: Bool, has_recalled: Bool) -> TurnMemorySources:
+  match enabled:
+    case False{}:
+      TurnMemNone{}
+    case True{}:
+      match is_fresh:
+        case True{}:
+          match has_pinned:
+            case True{}:
+              match has_recalled:
+                case True{}:
+                  TurnMemBoth{}
+                case False{}:
+                  TurnMemPinnedOnly{}
+            case False{}:
+              match has_recalled:
+                case True{}:
+                  TurnMemRecalledOnly{}
+                case False{}:
+                  TurnMemNone{}
+        case False{}:
+          match has_recalled:
+            case True{}:
+              TurnMemRecalledOnly{}
+            case False{}:
+              TurnMemNone{}

@@ -6,6 +6,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import { projectLedgerNeedsReview, splitLedgerBlocks } from '../shared/projectLedger';
+import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
 import { projectAskCanEdit, projectAskCanSend, projectAskCommitAllowed, projectAskHasContent } from '../shared/projectAsk';
 import { workspaceAskCanSend, workspaceAskCommitAllowed, workspaceAskHasContent } from '../shared/workspaceAsk';
@@ -151,8 +153,32 @@ import type {
   SideFollowUpKind,
   SideFollowUpMessage,
   SideFollowUpThread,
+  WakeReason,
 } from '../shared/types';
-import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
+import { failureKey, needsOf, QUIET_ORIGINS, QUIET_PARTS, quietOutcome, repeatFailureStep } from '../shared/notify';
+import { buildAttention, type AttentionDigest } from '../shared/attention';
+import type { AlertKind, ConversationSummary } from '../shared/types';
+import {
+  decideTaskWake,
+  formatWakeHeader,
+  mergeWakePayload,
+  reasonsForCauses,
+  TASK_WAKE_RETRY_DELAYS,
+  wakeReasonsOf,
+  type TaskWakeTimerPayload,
+  type WakeCause,
+} from '../shared/taskWake';
+import {
+  JobManager,
+  JobRefused,
+  defaultJobDeps,
+  jobEventText,
+  jobLine,
+  jobWakesInARow,
+  reconcileDetachedJobs,
+  type Job,
+  type JobPlace,
+} from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -183,6 +209,7 @@ import {
   GIT_MISSING,
   HOOK_PROVIDERS,
   LEAD_SKILL_AGENT_ID,
+  LEDGER_LIMITS,
   leadRecord,
   MEMORY_LIMITS,
   TASK_LIMITS,
@@ -256,11 +283,17 @@ import {
   briefSynthesisCommitAllowed,
   briefSynthesisStartAction,
   buildDiscoveryOpeningMessage,
+  buildDiscoveryPlanFollowUpMessage,
   clarificationTranscript,
   latestCompletedMessageId,
   syncedDiscoveryLeadAgent,
 } from './projectDiscovery';
-import { discoveryCanStartSynthesis, hasUserAnsweredDiscoveryLead, projectClarificationBlocksPlan } from '../shared/projectDiscovery';
+import {
+  discoveryCanStartSynthesis,
+  discoveryClarifyAction,
+  hasUserAnsweredDiscoveryLead,
+  projectClarificationBlocksPlan,
+} from '../shared/projectDiscovery';
 import { snippet } from '../shared/notify';
 import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -270,7 +303,7 @@ import { assignSkills, leadOnlySkills, skillOf, skillRequestOf, skillsOf, skillT
 import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
-import { splitMemory, type MemoryOp } from '../shared/memory';
+import { collectTurnRecalledNotes, mergeRecalledMemoryNotes, splitMemory, type MemoryOp } from '../shared/memory';
 import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
 import { findThread, splitTask, type TaskOp } from '../shared/task';
 import {
@@ -386,6 +419,7 @@ import {
 } from './generatedMedia';
 import { mediaRoots, sideFollowUpMediaRoots } from './media';
 import {
+  budgetedPinnedNotes,
   buildBriefing,
   buildSideFollowUpBriefing,
   buildSideFollowUpPrompt,
@@ -1004,6 +1038,19 @@ interface Run {
   meetingPromptedSeq?: number;
   /** The run's record (`durable_runs`, `DurableRunStore`): what a restart carries on, and its log. */
   durableRunId: string;
+  /** Durable run origin (`DurableRunOrigin`), used by RFC-002 `<wake>` headers and RFC-003 `quietOutcome()`. */
+  origin: DurableRunOrigin;
+  /** Structured wake reasons for system-triggered runs (`<wake reasons="..."/>`). */
+  wakeReasons?: WakeReason[];
+  /**
+   * Whether a real user request initiated this run (persisted in `DurableCheckpoint.userRequested`;
+   * undefined on pre-RFC-003 checkpoints fails closed to `true` so it is never silenced).
+   */
+  userRequested?: boolean;
+  /** Conversation need at run start (`needsOf(summary)`), used by `quietOutcome()` to detect new needs. */
+  needAtStart?: AlertKind;
+  /** Index in `conv.messages` where this run's agent replies begin (`conv.messages.slice(replyStart)`). */
+  replyStart: number;
   /** The signal that started it (`durable_signals`): settled, or tried again, once the run ends. */
   signalId?: string;
   /**
@@ -1045,7 +1092,7 @@ interface StartOptions {
    * Carry on a run Harness Relay stopping cut off: its record (carried on already: `DurableRunStore.carryOn()`), where
    * its turns stood, and who speaks now (`resumeInterrupted()`).
    */
-  restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[] };
+  restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[]; userRequested?: boolean };
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
@@ -1125,6 +1172,12 @@ interface StartOptions {
   signalId?: string;
   /** What started it, when the options alone do not say (`DurableRunOrigin`). */
   origin?: DurableRunOrigin;
+  /** Structured wake reasons from `requestTaskWake()` (RFC-002). */
+  wakeReasons?: readonly WakeReason[];
+  /** Current retry attempt when re-trying a transient `startInBackground()` failure for `project_wake`. */
+  wakeRetryAttempt?: number;
+  /** Explicitly carried `userRequested` provenance (e.g. via `answerNext`). */
+  userRequested?: boolean;
   /**
    * A member's turn taken again once its plan's usage limit reset (`makeUpTurn()`, `Run.madeUp`), with the message its
    * failed reply answered (`question`, none when it answered none): the run posts nothing of its own, so it answers that
@@ -1768,9 +1821,9 @@ function questionOf(m: ChatMessage): string {
   return textOf(m) + (files.length ? `\n\n(Attached files: ${files.join(', ')})` : '');
 }
 
-/** Whether the agent said or did anything in its reply yet: Harness Relay's own notes (`notice`) are not its words. */
+/** Whether the agent said or did anything in its reply yet: Harness Relay's own notes (`notice`) and input context (`memory-recalled`) are not its words. */
 function agentSaid(msg: ChatMessage): boolean {
-  return msg.parts.some((p) => p.type !== 'notice');
+  return msg.parts.some((p) => p.type !== 'notice' && p.type !== 'memory-recalled');
 }
 
 /**
@@ -1999,6 +2052,8 @@ const SHARED_FILES_LISTED = 50;
  */
 export class Orchestrator {
   private runs = new Map<string, Run>();
+  /** Global run concurrency admission gate with human-wait seat yielding (P2 B12). */
+  readonly admission = new RunAdmissionGate();
   /** Conversations in the post-run cleanup window (`afterRunEnd` + `trace`) after `runs.delete`, kept pinned in `Store.cache`. */
   private finishing = new Set<string>();
   /**
@@ -2016,6 +2071,40 @@ export class Orchestrator {
    */
   private reserved = new Map<string, Promise<void>>();
   /** Runs started without waiting for them (`startInBackground()`), until each is set up or fails. */
+  private wakeTimers = new Map<string, NodeJS.Timeout>();
+  /** In-process fast-wake timer for `task_wake` coalescing/deferral; `durable_timers` remains the source of truth. */
+  private armSoon(dedupeKey: string, wakeAt: number): void {
+    const prev = this.wakeTimers.get(dedupeKey);
+    if (prev) clearTimeout(prev);
+    if (this.closing) return;
+    const now = this.clock();
+    const delay = Math.max(1, Math.min(2_147_000_000, wakeAt - now));
+    const handle = setTimeout(() => {
+      this.wakeTimers.delete(dedupeKey);
+      if (this.closing) return;
+      const tNow = this.clock();
+      const pending = this.store.durable.timerByKey(dedupeKey);
+      if (!pending || pending.status !== 'pending') return;
+      if (pending.wakeAt > tNow) {
+        this.armSoon(dedupeKey, pending.wakeAt);
+        return;
+      }
+      const claimed = this.store.durable.claimTimer(pending.id, tNow);
+      if (claimed) void this.handleDurableTimer(claimed);
+    }, delay);
+    handle.unref?.();
+    this.wakeTimers.set(dedupeKey, handle);
+  }
+
+  private clearWakeTimers(): void {
+    for (const handle of this.wakeTimers.values()) clearTimeout(handle);
+    this.wakeTimers.clear();
+    if (this.detachedJobPoll) {
+      clearInterval(this.detachedJobPoll);
+      this.detachedJobPoll = undefined;
+    }
+  }
+
   private starting = new Map<string, Promise<void>>();
   /**
    * Conversations whose run is being set up, by what holds each meanwhile (a message sent then waits in the queue):
@@ -2358,6 +2447,8 @@ export class Orchestrator {
       effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     });
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
+    this.jobs.onPersist = (rec) => this.store.saveBackgroundJob(rec);
+    this.jobs.onStatusChange = (id, status, exitCode, endedAt) => this.store.updateBackgroundJobStatus(id, status, exitCode, endedAt);
     store.recoverTaskPlans();
     for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
     this.syncDiscoveryLeads();
@@ -3477,7 +3568,10 @@ export class Orchestrator {
         job.automation || job.unattended
           ? { unattended: job.automation ?? conv.id, ...(job.unattended ? { refuseApprovals: true } : {}) }
           : undefined;
-      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) this.taskRunEnded(conv, jobUnattended);
+      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) {
+        // RFC-002 F3(a): silent job end checks pending cross-thread wakes (still respects Stop gate in wakeThread).
+        if (!this.requestTaskWake(conv.id, { kind: 'busy-end' })) this.taskRunEnded(conv, jobUnattended);
+      }
       return;
     }
     const limit = this.jobs.limits.jobWakesInARow;
@@ -4126,7 +4220,45 @@ export class Orchestrator {
     provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<{ shares: string[]; undone: TaskUndone[] }> {
     const none = { shares: [], undone: [] };
-    if (!this.store.taskGroupOf(conv.id)) return none;
+    const taskGroup = this.store.taskGroupOf(conv.id);
+    if (!taskGroup) return none;
+    // P1 B1: extract `<ledger category="...">` blocks from finished agent replies; ALWAYS enters `pending` (A6).
+    if (finished) {
+      const ledgerNow = Date.now();
+      let remainingLedgerRoom = Math.max(0, LEDGER_LIMITS.maxEntriesPerProject - this.store.projectLedger(taskGroup.id).length);
+      let insertedLedger = 0;
+      for (let i = from; i < msg.parts.length; i++) {
+        const part = msg.parts[i]!;
+        if (part.type !== 'text') continue;
+        const lSplit = splitLedgerBlocks(part.text);
+        if (!lSplit.ops.length) continue;
+        for (const lop of lSplit.ops) {
+          if (remainingLedgerRoom <= 0) break;
+          this.store.saveProjectLedgerEntry({
+            id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+            groupId: taskGroup.id,
+            category: lop.category,
+            text: lop.text,
+            state: projectLedgerNeedsReview('agent') ? 'pending' : 'active',
+            author: { kind: 'agent', name: agent.name, provider: agent.provider },
+            conversationId: conv.id,
+            messageId: msg.id,
+            createdAt: ledgerNow,
+            updatedAt: ledgerNow,
+          });
+          remainingLedgerRoom--;
+          insertedLedger++;
+        }
+        if (lSplit.text) part.text = lSplit.text;
+        else {
+          msg.parts.splice(i, 1);
+          i--;
+        }
+      }
+      if (insertedLedger > 0) {
+        this.hub.emitGlobal({ type: 'board_changed', groupId: taskGroup.id, at: ledgerNow });
+      }
+    }
     const ops: TaskOp[] = [];
     const splits: { part: Extract<MessagePart, { type: 'text' }>; text: string }[] = [];
     for (let i = from; i < msg.parts.length; i++) {
@@ -4653,7 +4785,7 @@ export class Orchestrator {
     } catch {
       return { failed: timeout.aborted && !signal.aborted ? t().approvalReviewTimeout : t().approvalReviewFailed('stopped') };
     }
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('approve');
     if (this.isPaused(lead.provider)) {
       release();
       return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
@@ -4727,7 +4859,7 @@ export class Orchestrator {
     } catch {
       return { failed: timeout.aborted && !signal.aborted ? t().approvalExplainTimeout : t().approvalExplainFailed('stopped') };
     }
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('approve');
     if (this.isPaused(lead.provider)) {
       release();
       return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
@@ -5504,7 +5636,7 @@ export class Orchestrator {
     const plan = conv.messages.findLast((m) => m.plan?.forSchedule && m.plan.status === 'ready' && m.plan.confirmedAt)?.plan;
     const reqs = requested.map((r): SkillRequest => {
       if (r.agentId || !r.provider) return r;
-      if (r.source === 'builtin' && r.provider === this.settings.lead.provider) {
+      if (r.source === 'builtin' && r.provider === this.settings.leadFor('doctor').provider) {
         return { name: r.name, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID };
       }
       const [use] = assignSkills([{ name: r.name, source: r.source, provider: r.provider }], conv.agents, plan?.skills);
@@ -5706,10 +5838,13 @@ export class Orchestrator {
     if (run.stopped) return { result: 'skipped', reason: t().handoffs.commandStopped(cmd.name) };
     switch (run.status) {
       case 'passed':
+        // Reset repeat-failure dedupe on command recovery.
+        this.store.saveAlertDedupe(now.id, 'command', undefined);
         // It ended with 0, but the sandbox refused it hosts: what it was to do may not have been done.
         if (refusedHostsToTell(run).length) this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
         return { result: 'ran' };
       case 'news':
+        this.store.saveAlertDedupe(now.id, 'command', undefined);
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
         this.onCommandOnly?.({
           convId: now.id,
@@ -5733,13 +5868,22 @@ export class Orchestrator {
       default: {
         const line = t().handoffs.runLine(run);
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
-        this.onCommandOnly?.({
-          convId: now.id,
-          convTitle: now.title,
-          status: 'failed',
-          commandName: cmd.name,
-          detail: line,
-        });
+        let shouldAlert = true;
+        if (this.settings.quietRuns) {
+          const key = failureKey({ channel: 'command', source: cmd.name, text: line });
+          const step = repeatFailureStep(this.store.alertDedupe(now.id, 'command'), key, this.clock());
+          this.store.saveAlertDedupe(now.id, 'command', step.next);
+          shouldAlert = step.alert;
+        }
+        if (shouldAlert) {
+          this.onCommandOnly?.({
+            convId: now.id,
+            convTitle: now.title,
+            status: 'failed',
+            commandName: cmd.name,
+            detail: line,
+          });
+        }
         return { result: 'failed', reason: line, noted: true };
       }
     }
@@ -6631,8 +6775,11 @@ export class Orchestrator {
   }
 
   /**
-   * Starts a read-only 1-on-1 requirements-clarification chat with the configured lead member inside a project
-   * (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * Starts (or continues an existing) read-only 1-on-1 requirements-clarification chat with the configured lead
+   * member inside a project (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * A project never spawns a duplicate discovery chat when one already exists: re-clarifying from a proposed plan
+   * returns the existing discovery chat and, when the plan carries direction/assumptions/open questions, posts a
+   * seeded follow-up message there to continue the same conversation.
    */
   async startProjectClarification(groupId: string, options: { fromPlan?: boolean } = {}): Promise<Conversation> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
@@ -6640,6 +6787,41 @@ export class Orchestrator {
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
     const existing = this.store.taskThreads(groupId);
+    const existingDiscovery = [...existing]
+      .reverse()
+      .map((th) => (th.role === 'discovery' ? this.store.get(th.id) : undefined))
+      .find((conv): conv is Conversation => Boolean(conv && !this.deleting.has(conv.id)));
+    const plan = options.fromPlan ? this.store.taskPlan(groupId) : undefined;
+    const hasPlanContext = Boolean(plan && (plan.direction || plan.assumptions?.length || plan.openQuestions?.length));
+    const action = discoveryClarifyAction({
+      hasExistingDiscovery: Boolean(existingDiscovery),
+      fromPlan: Boolean(options.fromPlan),
+      hasPlanContext,
+    });
+    if (action !== 'create-new' && existingDiscovery) {
+      this.syncDiscoveryLead(existingDiscovery);
+      if (action === 'reuse-follow-up' && plan) {
+        const targetProvider = existingDiscovery.agents[0]?.provider ?? this.settings.lead.provider;
+        if (this.isPaused(targetProvider)) {
+          throw new HttpError(409, t().leadPaused(this.pausedLabel(targetProvider)));
+        }
+        this.cancelBriefSynthesisForConversation(existingDiscovery.id);
+        const followUp = buildDiscoveryPlanFollowUpMessage({ plan, lang: currentLang() });
+        await this.send(existingDiscovery.id, followUp, undefined, false, undefined, {
+          followUp: 'team',
+          openingSource: 'project',
+        });
+      } else if (options.fromPlan) {
+        this.cancelBriefSynthesisForConversation(existingDiscovery.id);
+      }
+      if (options.fromPlan) {
+        const hasExecTasks = this.store.taskThreads(groupId).some((th) => th.role !== 'discovery');
+        if (!hasExecTasks && !this.startingPlans.has(groupId) && !this.store.storedTaskPlan(groupId)?.launch) {
+          this.dropProjectPlan(groupId);
+        }
+      }
+      return this.store.get(existingDiscovery.id) ?? existingDiscovery;
+    }
     const used = new Set(existing.map((th) => projectTitleKey(th.title)));
     const baseTitle = t().projectDiscoveryTitle;
     let title = baseTitle;
@@ -7572,7 +7754,14 @@ export class Orchestrator {
     conv: Conversation,
     refuseApprovals: boolean,
     act: Act | undefined,
-    carry?: { unattended?: string; autonomous?: boolean; projectWake?: boolean; watchedJobWake?: boolean; forcedReadOnly?: boolean },
+    carry?: {
+      unattended?: string;
+      autonomous?: boolean;
+      projectWake?: boolean;
+      watchedJobWake?: boolean;
+      forcedReadOnly?: boolean;
+      userRequested?: boolean;
+    },
   ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
@@ -7594,6 +7783,7 @@ export class Orchestrator {
       ...(carry?.projectWake ? { projectWake: true } : {}),
       ...(carry?.watchedJobWake ? { watchedJobWake: true } : {}),
       ...(carry?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+      ...(carry?.userRequested !== undefined ? { userRequested: carry.userRequested } : {}),
     });
     return true;
   }
@@ -7645,7 +7835,14 @@ export class Orchestrator {
         if (this.closing) return;
         // Not found (deleted meanwhile), held back by the user's Stop, or already handed back at a soft budget cap: no failure to tell.
         const quiet = err instanceof HttpError && (err.status === 404 || err.code === STOP_HELD || err.code === BUDGET_EXCEEDED);
-        if (!quiet) this.systemNote(conv, t().runFailed((err as Error).message));
+        // RFC-002 F3(b): transient start failures on a system project wake schedule up to 3 durable retries (30s, 2m, 10m).
+        const isTransient = !quiet && !(err instanceof HttpError && err.status >= 400 && err.status < 500);
+        const attempt = (opts.wakeRetryAttempt ?? 0) + 1;
+        if (opts.taskWake && !('byUser' in opts.taskWake) && isTransient && attempt <= TASK_WAKE_RETRY_DELAYS.length) {
+          this.requestTaskWake(conv.id, { kind: 'retry', attempt });
+        } else if (!quiet) {
+          this.systemNote(conv, t().runFailed((err as Error).message));
+        }
         if (!this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
         this.emitStatus(conv.id);
       })
@@ -8062,7 +8259,7 @@ export class Orchestrator {
    * always uses the lead's CLI, account, model and effort, even in a chat whose team has no member on it.
    */
   private leadSkillMember(): AgentConfig {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('doctor');
     return {
       id: LEAD_SKILL_AGENT_ID,
       name: t().leadSkillName,
@@ -8188,11 +8385,12 @@ export class Orchestrator {
 
   /** Whether the configured lead member's CLI is currently available to run built-in skills at `permission`. */
   private async leadSkillAvailable(permission: Permission = 'read-only'): Promise<boolean> {
-    if (this.isPaused(this.settings.lead.provider)) return false;
+    const doctorLead = this.settings.leadFor('doctor');
+    if (this.isPaused(doctorLead.provider)) return false;
     if (!this.hasPlanner) return true;
     try {
       const ctx = await this.planner.context(undefined, undefined, false, permission);
-      return ctx.available.includes(this.settings.lead.provider);
+      return ctx.available.includes(doctorLead.provider);
     } catch {
       return false;
     }
@@ -8237,7 +8435,7 @@ export class Orchestrator {
   private async teamlessMenu(settings: SkillSettings): Promise<SkillMenu> {
     // Which CLIs and accounts the lead agent could choose: no CLI asked what it loads here (that is `known()`'s).
     const ctx = await this.planner.context(undefined, undefined, false, settings.permission);
-    const lead = this.settings.lead.provider;
+    const lead = this.settings.leadFor('doctor').provider;
     const order = [...ctx.available].filter((p) => !this.isPaused(p)).sort((a, b) => Number(b === lead) - Number(a === lead));
     const groups = await Promise.all(
       order.map(async (p) => {
@@ -8265,7 +8463,7 @@ export class Orchestrator {
       if (req.agentId) {
         if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
       } else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
-        if (req.provider !== this.settings.lead.provider) return undefined;
+        if (req.provider !== this.settings.leadFor('doctor').provider) return undefined;
       } else {
         return undefined;
       }
@@ -8323,7 +8521,7 @@ export class Orchestrator {
           if (req.agentId) {
             if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
           } else if (req.provider && conv.settings.autoTeam) {
-            if (req.provider !== this.settings.lead.provider) return undefined;
+            if (req.provider !== this.settings.leadFor('doctor').provider) return undefined;
           } else {
             return undefined;
           }
@@ -8481,8 +8679,8 @@ export class Orchestrator {
       pair.members.push(a);
       pairs.set(key, pair);
     }
-    // Always include the configured lead's own (provider, account) pair even if team members use another account.
-    const lead = this.settings.lead;
+    // Always include the configured doctor lead's own (provider, account) pair even if team members use another account.
+    const lead = this.settings.leadFor('doctor');
     const leadAccount = this.settings.resolveAccount(lead.provider, lead.account);
     const leadKey = `${lead.provider}\0${leadAccount}`;
     if (!pairs.has(leadKey) && (!ctx || ctx.available.includes(lead.provider))) {
@@ -8996,10 +9194,36 @@ export class Orchestrator {
             }
           : {}),
         durableRunId: opts.restart?.runId ?? '',
+        origin: origin!,
+        ...(opts.wakeReasons?.length ? { wakeReasons: [...opts.wakeReasons] } : {}),
+        userRequested: opts.restart
+          ? opts.restart.userRequested
+          : Boolean(
+              opts.userRequested ||
+              opts.request ||
+              (opts.taskWake && 'byUser' in opts.taskWake) ||
+              opts.wakeReasons?.includes('approved') ||
+              !QUIET_ORIGINS.includes(origin!),
+            ),
+        needAtStart: needsOf({
+          running: false,
+          waiting: this.isWaiting(conv.id),
+          confirmTeam: Boolean(pendingPlan(conv.messages)),
+          asking: Boolean(conv.pause),
+          blocked: false,
+          handedBack: handedBack(conv.messages),
+        }),
+        replyStart: conv.messages.length,
         ...(signalId ? { signalId } : {}),
         ...(origin === 'usage_reset' ? { madeUp: true } : {}),
         done: Promise.resolve(),
       };
+      const runWakeReasons = wakeReasonsOf({
+        origin: origin!,
+        causes: opts.wakeReasons,
+        cutOff: Boolean(opts.restart),
+      });
+      if (runWakeReasons.length) builtRun.wakeReasons = runWakeReasons;
       // Precompute the starting turn schedule and initial `resume` checkpoint synchronously so `createRun()`
       // writes the run record, starting checkpoint, unattended provenance, and Stop release in ONE SQLite
       // transaction — closing the SIGKILL window between `createRun()` and `execute()`'s starting checkpoint.
@@ -9017,6 +9241,7 @@ export class Orchestrator {
         this.store.durable.createRun({
           conversationId: convId,
           origin: origin!,
+          ...(runWakeReasons.length ? { wakeReasons: runWakeReasons } : {}),
           phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
           // What it designs, for a restart that cuts it off to say what to press (`cutOffKind()`).
           checkpoint: {
@@ -9026,6 +9251,7 @@ export class Orchestrator {
             ...(initialResume ? { resume: initialResume } : {}),
             ...(initialUnattendedEnd ? { unattendedEnd: initialUnattendedEnd } : {}),
             ...(inFlightTracking ? { tracking: inFlightTracking } : {}),
+            userRequested: builtRun.userRequested !== false,
             ...(planning
               ? {
                   design: designOf({
@@ -9094,13 +9320,42 @@ export class Orchestrator {
       this.claims.unclaim(convId, claim);
       release();
       // No run after all: a hand-back that came meanwhile is written now (the run's end would have).
-      if (!this.runs.has(convId)) this.takeHandBack(conv, false);
+      if (!this.runs.has(convId)) {
+        this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
+      }
     }
     this.emitStatus(conv.id);
 
     const activeRun = run!;
+    const entryPoint: RunEntryPoint =
+      activeRun.followUp !== undefined
+        ? 'follow-up'
+        : activeRun.origin === 'schedule'
+          ? 'schedule'
+          : activeRun.origin === 'event'
+            ? 'event'
+            : activeRun.origin === 'webhook'
+              ? 'webhook'
+              : activeRun.origin === 'project_wake'
+                ? 'task-wake'
+                : activeRun.origin === 'job'
+                  ? 'job-wake'
+                  : opts.restart
+                    ? 'resume'
+                    : 'user';
     let runThrew: string | undefined;
-    activeRun.done = this.execute(conv, posted, activeRun, only, resume)
+    activeRun.done = (async () => {
+      if (activeRun.abort.signal.aborted) return;
+      try {
+        await this.admission.acquire(convId, entryPoint, this.settings.limits().globalMaxConcurrentRuns, activeRun.abort.signal);
+      } catch (err) {
+        if (activeRun.abort.signal.aborted) return;
+        throw err;
+      }
+      if (activeRun.abort.signal.aborted) return;
+      return this.execute(conv, posted, activeRun, only, resume);
+    })()
       .catch((err) => {
         runThrew = (err as Error).message;
         console.error('[orchestrator] run failed:', err);
@@ -9113,6 +9368,10 @@ export class Orchestrator {
           if (activeRun.abort.signal.aborted && !activeRun.reviewing && !activeRun.reviewOnly) this.systemNote(conv, t().stoppedNote);
           // A hand-back that came while the team worked: now, before anything that waits may start.
           this.takeHandBack(conv, activeRun.abort.signal.aborted);
+          // RFC-002: absolute expect-reply timeout hand-back runs BEFORE store.flush() and endRunRecord().
+          this.replyTimeoutStep(conv);
+          // RFC-003: deterministic quiet-pass & once-per-failure silence settlement BEFORE store.flush() and runs.delete().
+          this.settleRunOutcome(conv, activeRun, runThrew);
           if (activeRun.meetingPromptedSeq !== undefined && activeRun.meetingPromptedSeq >= 0) {
             this.meetings?.markPrompted(conv.id, activeRun.meetingPromptedSeq);
           }
@@ -9135,8 +9394,10 @@ export class Orchestrator {
           if (activeRun.lockRoots) this.unlockDirs(activeRun.lockRoots, conv.id);
           this.finishing.add(convId);
           this.runs.delete(convId);
+          this.admission.release(convId, this.settings.limits().globalMaxConcurrentRuns);
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
+          this.hub.emitGlobal({ type: 'attention_changed', conversationId: convId, at: Date.now() });
           try {
             if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
             // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
@@ -9163,6 +9424,7 @@ export class Orchestrator {
                             ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
                             ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
                             ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                            ...(run.userRequested !== undefined ? { userRequested: run.userRequested } : {}),
                           },
                         }
                       : {}),
@@ -9200,6 +9462,7 @@ export class Orchestrator {
         projectWake?: boolean;
         watchedJobWake?: boolean;
         forcedReadOnly?: boolean;
+        userRequested?: boolean;
       };
       autoFixNext?: NonNullable<Run['autoFixNext']>;
     },
@@ -9212,6 +9475,7 @@ export class Orchestrator {
           ...(next.answerNext.projectWake ? { projectWake: true } : {}),
           ...(next.answerNext.watchedJobWake ? { watchedJobWake: true } : {}),
           ...(next.answerNext.forcedReadOnly ? { forcedReadOnly: true } : {}),
+          ...(next.answerNext.userRequested !== undefined ? { userRequested: next.answerNext.userRequested } : {}),
         })
       : next.autoFixNext
         ? this.startAutoFix(conv, next.autoFixNext)
@@ -9228,7 +9492,7 @@ export class Orchestrator {
    * then a project's messages. Whether something started; a run it starts takes over `claims`.
    */
   private startNext(conv: Conversation, act: Act | undefined, claims?: readonly TimerClaimToken[]): boolean {
-    return this.startQueued(conv, act, claims) || this.takeMadeUpTurn(conv) || this.wakeThread(conv.id);
+    return this.startQueued(conv, act, claims) || this.takeMadeUpTurn(conv) || this.requestTaskWake(conv.id, { kind: 'busy-end' });
   }
 
   /**
@@ -9291,6 +9555,7 @@ export class Orchestrator {
                 ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
                 ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
                 ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                ...(run.userRequested !== undefined ? { userRequested: run.userRequested } : {}),
               },
             }
           : {}),
@@ -9695,6 +9960,7 @@ export class Orchestrator {
     this.projectAsks.clear();
     this.workspaceAskRun?.abort.abort();
     this.workspaceAskRun = undefined;
+    this.clearWakeTimers();
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
@@ -10534,7 +10800,7 @@ export class Orchestrator {
    */
   private async designTeam(conv: Conversation, run: Run): Promise<void> {
     const stages: PlanUsage[] = [];
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('design');
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'system' },
@@ -10763,7 +11029,7 @@ export class Orchestrator {
     // Reviewed again: what came before its card, which reads as it did when the card was made.
     const material = reviewMaterial(again ? conv.messages.slice(0, conv.messages.indexOf(again)) : conv.messages);
     if (!material.replies.length) return;
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('review');
     const replyIds = material.replies.map((m) => m.id);
     // In parallel mode with write access, what each member changed is in its own worktrees until it is
     // applied: the lead is told where, and may read them, as it may the other working directories.
@@ -11735,6 +12001,82 @@ export class Orchestrator {
       if (this.projectClarificationPending(groupId)) board.clarificationPending = true;
     }
     return board;
+  }
+
+  /**
+   * Zero-model, read-only cross-conversation attention digest (RFC-003 B10):
+   * `GET /api/groups/:id/task/attention` and `GET /api/attention`.
+   * Performs zero LLM calls and zero database writes.
+   */
+  attentionDigest(scope: AttentionDigest['scope']): AttentionDigest {
+    const allConvs = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.grouper.isSorting(id),
+    );
+    const boards: { groupId: string; groupName: string; board: TaskBoard }[] = [];
+    let conversations: ConversationSummary[];
+    let convIds: string[] | undefined;
+
+    if (scope.kind === 'project') {
+      const group = this.store.getGroup(scope.groupId);
+      const board = this.taskBoard(scope.groupId);
+      if (group && board) boards.push({ groupId: group.id, groupName: group.name, board });
+      const threadIds = new Set(board?.threads.map((th) => th.id) ?? []);
+      conversations = allConvs.filter((c) => c.groupId === scope.groupId || threadIds.has(c.id));
+      convIds = conversations.map((c) => c.id);
+    } else {
+      conversations = allConvs;
+      for (const g of this.store.listGroups()) {
+        if (!g.task) continue;
+        const board = this.taskBoard(g.id);
+        if (board) boards.push({ groupId: g.id, groupName: g.name, board });
+      }
+    }
+
+    const replyTimeouts = this.store.timedOutReplyEvents(scope.kind === 'project' ? scope.groupId : undefined);
+    const outbox = this.store.pendingOutboxForAttention(convIds);
+    const briefs = this.store.unreadBriefsForAttention(
+      scope.kind === 'project' ? { groupId: scope.groupId, convIds: convIds ?? [] } : undefined,
+    );
+    const memoryReview = scope.kind === 'all' ? this.store.pendingMemoryReviewSummary() : undefined;
+    const titleById = new Map(allConvs.map((c) => [c.id, c.title]));
+    const expiredApprovals = this.store.expiredApprovals(convIds).map((e) => ({
+      id: e.id,
+      conversationId: e.conversationId,
+      title: titleById.get(e.conversationId) ?? e.conversationId,
+      toolName: e.toolName,
+      summary: e.summary,
+      expiredAt: e.expiredAt,
+    }));
+
+    return buildAttention(
+      {
+        conversations,
+        boards,
+        replyTimeouts,
+        outbox,
+        briefs,
+        expiredApprovals,
+        ...(memoryReview ? { memoryReview } : {}),
+      },
+      scope,
+      this.clock(),
+    );
+  }
+
+  /**
+   * User-clicked one-click rerun for a restart-expired approval (P1 B11).
+   * Dismisses the expired approval record and re-runs the interrupted agent turn cleanly via `retry()`.
+   * NEVER auto-executes tools directly and NEVER mutates `allowRules`.
+   */
+  async rerunExpiredApproval(convId: string, approvalId: string): Promise<void> {
+    const rec = this.store.expiredApproval(approvalId);
+    if (!rec || rec.conversationId !== convId || rec.dismissedAt !== undefined) {
+      throw new HttpError(404, t().messageNotFound);
+    }
+    this.store.dismissExpiredApproval(approvalId, this.clock());
+    await this.retry(convId, rec.messageId);
   }
 
   /**
@@ -12743,6 +13085,7 @@ export class Orchestrator {
    */
   private goOn(groupId: string, approved: readonly string[], from?: string): void {
     const released = this.store.releaseTaskMessages(groupId, from) > 0;
+    if (released) this.armReplyClocksForGroup(groupId);
     for (const thread of this.store.taskThreads(groupId)) {
       if (released && (!from || thread.id === from)) this.clearHeldTags(thread.id);
     }
@@ -12750,7 +13093,8 @@ export class Orchestrator {
     // they would not count as finished (`waitsForDepends()` decides at once, `sendOpening()` sends later).
     this.releaseOpenings(groupId);
     for (const thread of this.store.taskThreads(groupId)) {
-      if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);
+      if (approved.includes(thread.id)) this.requestTaskWake(thread.id, { kind: 'approved' });
+      else if (released && thread.id !== from) this.requestTaskWake(thread.id, { kind: 'task-message' });
     }
   }
 
@@ -12906,7 +13250,218 @@ export class Orchestrator {
    * goes on when they say so. Messages to every chat never start one: they wait for each chat's next turn.
    * Whether it started.
    */
-  wakeThread(convId: string): boolean {
+  /** Single system entry point for waking a project thread (RFC-002): decides when (`decideTaskWake`), then `wakeThread()` checks gates. */
+  requestTaskWake(convId: string, cause: WakeCause): boolean {
+    if (this.closing || this.deleting.has(convId)) return false;
+    const pending = this.store.pendingTaskWake(convId);
+    if (!pending) return false;
+    const byUser = Boolean(pending.request);
+    const conv = this.store.get(convId);
+    // If consecutive autonomous wakes are already exhausted, pass directly to `wakeThread()` so it immediately
+    // hands back (`task-wakes`) rather than deferring behind a rolling rate-limit window.
+    if (!byUser && conv && wakesInARow(conv.messages) >= TASK_LIMITS.wakes) {
+      return this.wakeThread(convId, { reasons: reasonsForCauses([cause]) });
+    }
+    const now = this.clock();
+    const limits = this.settings.limits();
+    const batchMs = limits.taskWakeBatchSeconds * 1000;
+    const windowMs = limits.taskWakeWindowMinutes * 60_000;
+    const perWindow = limits.taskWakesPerWindow;
+    const key = `task-wake:${convId}`;
+    const existingTimer = this.store.durable.timerByKey(key);
+    const d = decideTaskWake({
+      now,
+      cause,
+      byUser,
+      batchMs,
+      windowMs,
+      perWindow,
+      recentStarts: this.store.durable.recentWakeStarts(convId, now - windowMs),
+      pendingAt: existingTimer?.status === 'pending' ? existingTimer.wakeAt : undefined,
+    });
+    if (d.do === 'now') {
+      return this.wakeThread(convId, {
+        reasons: reasonsForCauses([cause]),
+        ...(cause.kind === 'retry' ? { retryAttempt: cause.attempt } : {}),
+      });
+    }
+    this.store.durable.coalesceTimer({
+      kind: 'task_wake',
+      conversationId: convId,
+      dedupeKey: key,
+      wakeAt: d.wakeAt,
+      merge: (prev) => mergeWakePayload(prev, cause, now) as unknown as Record<string, unknown>,
+    });
+    this.armSoon(key, d.wakeAt);
+    return false;
+  }
+
+  /** Arm `reply_reminder` and `reply_timeout` durable timers for open `expect-reply` messages in `groupId` (or all groups). */
+  armReplyClocksForGroup(groupId?: string, now = this.clock()): void {
+    if (this.closing) return;
+    const limits = this.settings.limits();
+    const remindH = limits.expectReplyReminderHours;
+    const timeoutH = limits.expectReplyTimeoutHours;
+    if (remindH <= 0 && timeoutH <= 0) return;
+    const upgradeAt = this.store.replyClockUpgradeAt(now);
+    const open = this.store.openReplyExpectations(groupId);
+    for (const exp of open) {
+      const originAt = Math.max(exp.createdAt, upgradeAt);
+      const timeoutAt = timeoutH > 0 ? originAt + timeoutH * 3_600_000 : undefined;
+      const remindAt = remindH > 0 && (!timeoutAt || remindH < timeoutH) ? originAt + remindH * 3_600_000 : undefined;
+      if (remindAt !== undefined) {
+        const rk = `reply-remind:${exp.groupId}:${exp.seq}`;
+        if (!this.store.durable.timerByKey(rk)) {
+          this.store.durable.scheduleTimer({
+            kind: 'reply_reminder',
+            conversationId: exp.from,
+            dedupeKey: rk,
+            wakeAt: remindAt,
+            payload: { groupId: exp.groupId, seq: exp.seq, hours: remindH },
+          });
+        }
+      }
+      if (timeoutAt !== undefined) {
+        const tk = `reply-timeout:${exp.groupId}:${exp.seq}`;
+        if (!this.store.durable.timerByKey(tk)) {
+          this.store.durable.scheduleTimer({
+            kind: 'reply_timeout',
+            conversationId: exp.from,
+            dedupeKey: tk,
+            wakeAt: timeoutAt,
+            payload: { groupId: exp.groupId, seq: exp.seq, hours: timeoutH },
+          });
+        }
+      }
+    }
+  }
+
+  /** Startup reconciliation: schedule clocks for pre-existing open expectations (never for already timed-out rows). */
+  reconcileReplyTimers(now = this.clock()): void {
+    this.armReplyClocksForGroup(undefined, now);
+  }
+
+  /** Startup reconciliation: hand back senders whose `expect-reply` timed out before a crash (`reply_timeout_handed_at IS NULL`). */
+  reconcileReplyTimeouts(now = this.clock()): void {
+    if (this.closing) return;
+    const seen = new Set<string>();
+    for (const item of this.store.pendingReplyTimeouts()) {
+      if (seen.has(item.from)) continue;
+      seen.add(item.from);
+      const conv = this.store.get(item.from);
+      if (!conv || this.deleting.has(conv.id)) continue;
+      // If a durable run is still `running` for this sender, its recovery or run-end hook handles the hand-back.
+      if (this.store.durable.activeRun(conv.id)?.status === 'running' || this.runs.has(conv.id)) continue;
+      this.replyTimeoutStep(conv, now);
+    }
+  }
+
+  /**
+   * Idempotent absolute-deadline timeout hand-back for `conv` (RFC-002 §3.3.4):
+   * called right after `takeHandBack()` (before `store.flush()` and `endRunRecord()`), and immediately when idle.
+   */
+  /**
+   * Deterministic quiet-pass & once-per-failure settlement (RFC-003 B7):
+   * Runs inside the outer `finally` BEFORE `store.flush()` and `runs.delete()`, wrapped in `try/catch`
+   * so any unexpected error fails open to notifying normally.
+   */
+  private settleRunOutcome(conv: Conversation, run: Run, runThrew?: string): void {
+    try {
+      const slice = conv.messages.slice(run.replyStart);
+      const replies = slice.filter((m) => m.author.kind === 'agent');
+      if (!replies.length) return;
+      const byUser = run.userRequested !== false || Boolean(run.wakeReasons?.includes('approved'));
+      const last = replies[replies.length - 1]!;
+      const summary = this.store
+        .list(
+          (id) => id !== conv.id && this.isRunning(id),
+          (id) => this.isWaiting(id),
+        )
+        .find((c) => c.id === conv.id);
+      const needNow = summary ? needsOf({ ...summary, running: false }) : undefined;
+      const checksFailed = slice.some((m) => m.checks?.status === 'failed');
+      const leadReviewWritten = slice.some((m) => m.review?.status === 'ready');
+      let refusedApprovals = 0;
+      for (const r of replies) {
+        for (const p of r.parts) if (p.type === 'approval' && p.status === 'denied') refusedApprovals++;
+      }
+      const isQuietPass = quietOutcome({
+        origin: run.origin,
+        byUser,
+        stoppedByUser: run.abort.signal.aborted,
+        replies: replies.map((r) => {
+          const txt = textOf(r).trim();
+          return {
+            status: r.status,
+            textPassed: !txt || isPass(txt),
+            quietParts: r.parts.every((p) => QUIET_PARTS.includes(p.type)),
+            changedFiles: (r.changes ?? []).reduce((n, ch) => n + ch.files.length, 0),
+          };
+        }),
+        needNow,
+        needAtStart: run.needAtStart,
+        checksFailed,
+        leadReviewWritten,
+        refusedApprovals,
+        quietRunsOff: !this.settings.quietRuns,
+      });
+
+      const dedupeConvId = run.unattended && this.store.get(run.unattended) ? run.unattended : conv.id;
+      if (isQuietPass) {
+        last.silent = 'quiet-pass';
+        this.store.saveMessage(conv.id, last);
+        this.store.saveAlertDedupe(dedupeConvId, 'run', undefined);
+        if (run.durableRunId) {
+          this.store.durable.logEvent(conv.id, run.durableRunId, 'alert_silenced', { reason: 'quiet-pass' });
+        }
+        return;
+      }
+
+      if (this.settings.quietRuns && QUIET_ORIGINS.includes(run.origin) && !byUser) {
+        if (last.status === 'error') {
+          const key = failureKey({
+            channel: 'run',
+            source: run.unattended ?? run.origin,
+            kind: runThrew ? 'run' : 'reply',
+            text: last.error ?? runThrew ?? 'error',
+          });
+          const step = repeatFailureStep(this.store.alertDedupe(dedupeConvId, 'run'), key, this.clock());
+          this.store.saveAlertDedupe(dedupeConvId, 'run', step.next);
+          if (!step.alert) {
+            last.silent = 'repeat-failure';
+            this.store.saveMessage(conv.id, last);
+            if (run.durableRunId) {
+              this.store.durable.logEvent(conv.id, run.durableRunId, 'alert_silenced', { reason: 'repeat-failure' });
+            }
+          }
+        } else if (last.status === 'done') {
+          this.store.saveAlertDedupe(dedupeConvId, 'run', undefined);
+        }
+      }
+    } catch (err) {
+      console.error('[orchestrator] settleRunOutcome failed (falling back to notify):', err);
+    }
+  }
+
+  replyTimeoutStep(conv: Conversation, now = this.clock()): void {
+    if (this.deleting.has(conv.id)) return;
+    const due = this.store.pendingReplyTimeouts(conv.id);
+    if (!due.length) return;
+    const limits = this.settings.limits();
+    for (const item of due) {
+      if (!handedBack(conv.messages)) {
+        const hours = Math.max(1, Math.round((item.timedOutAt - item.sentAt) / 3_600_000) || limits.expectReplyTimeoutHours || 1);
+        this.handBack(conv, 'task-reply-timeout', t().taskReplyTimeout(item.toTitle || item.to, hours));
+        this.emitStatus(conv.id);
+      }
+      this.store.markReplyTimeoutHanded(item.groupId, item.seq, now);
+    }
+  }
+
+  wakeThread(
+    convId: string,
+    opts?: { claims?: readonly TimerClaimToken[]; reasons?: readonly WakeReason[]; retryAttempt?: number },
+  ): boolean {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId) || this.isRunning(convId)) return false;
     const group = this.store.taskGroupOf(convId);
@@ -12965,6 +13520,9 @@ export class Orchestrator {
         taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: wakeCap },
         ...(wakeUnattended ? { unattended: wakeUnattended } : {}),
         ...(wakeRefuseApprovals ? { refuseApprovals: true } : {}),
+        ...(opts?.claims ? { claims: opts.claims } : {}),
+        ...(opts?.reasons?.length ? { wakeReasons: opts.reasons } : {}),
+        ...(opts?.retryAttempt ? { wakeRetryAttempt: opts.retryAttempt } : {}),
       },
       t().taskWakeMessage(group.name),
     );
@@ -12979,15 +13537,19 @@ export class Orchestrator {
    */
   private doneSending(conv: Conversation, msg: ChatMessage, sending: SendingHold, wake: boolean): void {
     const named = this.store.releaseSending(sending);
+    const group = this.store.taskGroupOf(conv.id);
+    if (group) this.armReplyClocksForGroup(group.id);
     if (wake) this.wakeRecipients(conv, msg);
-    for (const id of named) if (id !== conv.id) this.wakeThread(id);
+    for (const id of named) if (id !== conv.id) this.requestTaskWake(id, { kind: 'task-message' });
   }
 
-  /** The chats a finished reply sent project messages to by name take them up now (`wakeThread()`). */
+  /** The chats a finished reply sent project messages to by name take them up now (`requestTaskWake()`). */
   private wakeRecipients(conv: Conversation, msg: ChatMessage): void {
     const part = msg.parts.find((p) => p.type === 'task');
     if (part?.type !== 'task' || !part.actions.some((a) => a.kind === 'message' && a.status === 'sent' && a.to)) return;
-    for (const thread of this.store.taskThreads(part.groupId)) if (thread.id !== conv.id) this.wakeThread(thread.id);
+    for (const thread of this.store.taskThreads(part.groupId)) {
+      if (thread.id !== conv.id) this.requestTaskWake(thread.id, { kind: 'task-message' });
+    }
   }
 
   /**
@@ -13713,7 +14275,7 @@ export class Orchestrator {
     place: Pick<Conversation['settings'], 'permission' | 'cwd' | 'extraCwds'>,
     signal: AbortSignal,
   ): Promise<TeamRevision> {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('design');
     if (this.isPaused(lead.provider)) {
       throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
     }
@@ -14488,12 +15050,57 @@ export class Orchestrator {
     );
     // A first message that waited, whose tasks finished before the stop (or whose send failed), goes now.
     this.releaseAllOpenings();
+    // Reconcile open expect-reply clocks and any timed-out waits whose hand-back was interrupted by a crash.
+    this.reconcileReplyTimers();
+    this.reconcileReplyTimeouts();
+    // Reconcile detached background jobs that completed across server restart (P2 B13).
+    this.reconcileDetachedBackgroundJobs();
     // And a chat sent project messages by name that Harness Relay stopping kept from waking takes them up.
     this.wakePending();
   }
 
+  private detachedJobPoll?: NodeJS.Timeout;
+
+  private reconcileDetachedBackgroundJobs(): void {
+    const running = this.store.runningBackgroundJobs(true);
+    if (!running.length) {
+      if (this.detachedJobPoll) {
+        clearInterval(this.detachedJobPoll);
+        this.detachedJobPoll = undefined;
+      }
+      return;
+    }
+    const { stillRunning } = reconcileDetachedJobs(running, (rec, outcome) => {
+      this.store.updateBackgroundJobStatus(rec.id, outcome.status, outcome.exitCode, outcome.endedAt);
+      const conv = this.store.get(rec.conversationId);
+      if (conv) {
+        const part = conv.messages
+          .flatMap((m) => m.parts)
+          .find((p): p is Extract<MessagePart, { type: 'job' }> => p.type === 'job' && p.id === rec.id);
+        if (part && part.status === 'running') {
+          part.status = outcome.status;
+          part.endedAt = outcome.endedAt;
+          if (outcome.exitCode !== undefined) part.exitCode = outcome.exitCode;
+          this.store.flush(conv.id);
+          this.emitConversation(conv);
+        }
+      }
+      this.hub.emitGlobal({ type: 'attention_changed', conversationId: rec.conversationId, at: outcome.endedAt });
+    });
+    if (stillRunning.length && !this.detachedJobPoll && !this.closing) {
+      this.detachedJobPoll = setInterval(() => {
+        if (this.closing) return;
+        this.reconcileDetachedBackgroundJobs();
+      }, 10_000);
+      this.detachedJobPoll.unref();
+    } else if (!stillRunning.length && this.detachedJobPoll) {
+      clearInterval(this.detachedJobPoll);
+      this.detachedJobPoll = undefined;
+    }
+  }
+
   /**
-   * At startup: the project chats a project message sent by name waits for take it up (`wakeThread()`, with all it
+   * At startup: the project chats a project message sent by name waits for take it up (`requestTaskWake()`, with all it
    * refuses: a run, a question or the user's messages waiting, a hand-back, the wakes in a row). Harness Relay stopping
    * keeps a wake from starting, after the reply that sent the messages is done (a reply whose turn asked again).
    */
@@ -14504,8 +15111,8 @@ export class Orchestrator {
       const written = from ? this.store.get(from)?.messages.findLast((m) => m.parts.some((p) => p.type === 'task')) : undefined;
       const card = written?.parts.find((p) => p.type === 'task');
       const lang = card?.type === 'task' ? card.lang : undefined;
-      if (lang) withLang(lang, () => this.wakeThread(id));
-      else this.wakeThread(id);
+      if (lang) withLang(lang, () => this.requestTaskWake(id, { kind: 'restart' }));
+      else this.requestTaskWake(id, { kind: 'restart' });
     }
   }
 
@@ -14523,6 +15130,14 @@ export class Orchestrator {
     const conv = this.store.get(rec.conversationId);
     if (!conv || this.deleting.has(conv.id)) {
       durable.transition(runId, 'aborted', { detail: { reason: 'gone' } });
+      return undefined;
+    }
+    // P1 B11: if this run was waiting on a human approval that expired across restart, NEVER auto-retry the turn.
+    // Surface a readable hand-back card listing tool name + masked summary so the user decides whether to rerun.
+    const expired = this.store.expiredApprovals([conv.id]);
+    if (expired.length > 0) {
+      durable.transition(runId, 'aborted', { detail: { reason: 'expired-approval' } });
+      this.handBack(conv, 'expired-approval', t().expiredApprovalHandBack(expired));
       return undefined;
     }
     const cp = rec.checkpoint;
@@ -14567,6 +15182,7 @@ export class Orchestrator {
     const end = (reason: string) => {
       durable.transition(runId, handedOver ?? 'aborted', { detail: { reason, step } });
       this.takeHandBack(conv, false);
+      this.replyTimeoutStep(conv);
     };
     const recoveredUnattended =
       cp.unattendedEnd ??
@@ -14593,6 +15209,7 @@ export class Orchestrator {
       case 'wait_user':
         durable.transition(runId, 'waiting_user', { patch: { resume: null }, detail: { step } });
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'stopped':
@@ -14602,6 +15219,7 @@ export class Orchestrator {
         // else (the user went on, a message of theirs waiting) now (`startNext()`, `stopGate()`).
         durable.transition(runId, 'aborted', { detail: { reason: 'stopped', step } });
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         if (!this.startNext(conv, undefined)) this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'retry_tracked': {
@@ -14622,6 +15240,7 @@ export class Orchestrator {
         const note = restart || !next ? t().notResumedAfterRestart(shown) : t().stepNotTakenAfterRestart(next, shown);
         this.systemNote(conv, note, [], project);
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         return undefined;
       }
       // The step its end was about to take, as the run's end takes it (`afterRunEnd()`), handed over as there: the record
@@ -14631,6 +15250,7 @@ export class Orchestrator {
       case 'auto_fix':
       case 'drain_queue': {
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         // Counted as a restart the run carried on, in the write that hands it over: a start that never gets past it
         // (a crash each time) ends at the restart limit, handed back (`recoveryStep()`).
         durable.takeRecoveryStep(runId, step);
@@ -14714,7 +15334,7 @@ export class Orchestrator {
       await this.start(conv, '', {
         // Not a new start: a run the user stopped never gets here (`recoveryStep()`'s `stopped`).
         act: undefined,
-        restart: { runId, record: cp.resume!, ...restart },
+        restart: { runId, record: cp.resume!, ...restart, ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}) },
         ...(cp.signalId ? { signalId: cp.signalId } : {}),
         // A tracking schedule's message that joined the run (`deliverBefore()`): its goal is still reported on at the
         // end. (One its schedule counts on is never carried on: it is tried again, `retry_tracked`.)
@@ -14807,6 +15427,77 @@ export class Orchestrator {
           }
           return false;
         case 'model_cooldown':
+          return false;
+        case 'task_wake': {
+          const pending = this.store.pendingTaskWake(conv.id);
+          if (!pending) return false;
+          const now = this.clock();
+          const limits = this.settings.limits();
+          const windowMs = limits.taskWakeWindowMinutes * 60_000;
+          const payload = timer.payload as Partial<TaskWakeTimerPayload>;
+          const again = decideTaskWake({
+            now,
+            cause: { kind: 'task-message' },
+            byUser: Boolean(pending.request),
+            batchMs: 0,
+            windowMs,
+            perWindow: limits.taskWakesPerWindow,
+            recentStarts: this.store.durable.recentWakeStarts(conv.id, now - windowMs),
+          });
+          if (again.do !== 'now') {
+            // Re-arm BEFORE returning false so this row moves from `claimed` -> `pending` with `generation + 1`
+            // and `fireClaims()` never marks the deferred wake as fired.
+            const key = timer.dedupeKey ?? `task-wake:${conv.id}`;
+            this.store.durable.coalesceTimer({
+              kind: 'task_wake',
+              conversationId: conv.id,
+              dedupeKey: key,
+              wakeAt: again.wakeAt,
+              merge: (p) => p ?? timer.payload,
+            });
+            this.armSoon(key, again.wakeAt);
+            return false;
+          }
+          const reasons = Array.isArray(payload.reasons) ? (payload.reasons as WakeReason[]) : undefined;
+          const retryAttempt = typeof payload.attempt === 'number' ? payload.attempt : undefined;
+          return this.wakeThread(conv.id, { claims, reasons, retryAttempt });
+        }
+        case 'reply_reminder': {
+          const groupId = typeof timer.payload.groupId === 'string' ? timer.payload.groupId : undefined;
+          const seq = typeof timer.payload.seq === 'number' ? timer.payload.seq : undefined;
+          if (!groupId || seq === undefined) return false;
+          const orig = this.store.taskMessageRow(groupId, seq);
+          if (
+            !orig ||
+            orig.expect_reply !== 1 ||
+            orig.reply_resolved_at !== null ||
+            orig.held !== null ||
+            orig.reply_timed_out_at != null
+          ) {
+            return false;
+          }
+          const now = this.clock();
+          const hours = Math.max(
+            1,
+            typeof timer.payload.hours === 'number' ? timer.payload.hours : Math.round((now - orig.created_at) / 3_600_000) || 1,
+          );
+          const posted = this.store.postReplyReminder(groupId, seq, t().taskReplyReminder(orig.from_title ?? '', hours, seq), now);
+          if (posted) this.requestTaskWake(posted.to, { kind: 'reply-reminder', seq });
+          return false;
+        }
+        case 'reply_timeout': {
+          const groupId = typeof timer.payload.groupId === 'string' ? timer.payload.groupId : undefined;
+          const seq = typeof timer.payload.seq === 'number' ? timer.payload.seq : undefined;
+          if (!groupId || seq === undefined) return false;
+          const now = this.clock();
+          if (!this.store.markReplyTimedOut(groupId, seq, now)) return false;
+          // One-shot timer: never reschedules. If sender is idle, hand back now; if running, `replyTimeoutStep()` handles it at run end.
+          if (!this.runs.has(conv.id) && !this.claims.has(conv.id)) {
+            this.replyTimeoutStep(conv, now);
+          }
+          return false;
+        }
+        case 'schedule_retry':
           return false;
       }
     });
@@ -15261,6 +15952,9 @@ export class Orchestrator {
       });
     }
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -15610,7 +16304,8 @@ export class Orchestrator {
     /** The session a fresh retry set aside while the member said nothing in the one replacing it, and its account. */
     let kept: (Pick<AgentSessionState, 'sessionId' | 'seen'> & { account: string }) | undefined;
     /** The member said or did something in the running attempt: a part of the reply that was not there as it began. */
-    const saidInAttempt = () => Boolean(running && msg.parts.some((p) => p.type !== 'notice' && !running!.partsBefore.has(p)));
+    const saidInAttempt = () =>
+      Boolean(running && msg.parts.some((p) => p.type !== 'notice' && p.type !== 'memory-recalled' && !running!.partsBefore.has(p)));
     /**
      * What the member's session record holds now (`attemptSession()`, the one decision of it). With `aside`, what the
      * turn would leave of it if it ended now, a crash included: the session a fresh retry set aside (in the account the
@@ -15873,6 +16568,7 @@ export class Orchestrator {
             type Answer = ApprovalAnswer & { expired?: boolean; withdrawn?: boolean };
             let explainStop: AbortController | undefined;
             let grantedFolder: string | undefined;
+            let yieldedApprovalSeat = false;
             let answer: Answer;
             try {
               answer = await new Promise<Answer>((resolve) => {
@@ -15946,21 +16642,31 @@ export class Orchestrator {
                 else if (withdrawn?.aborted) onWithdrawn();
                 // Approved before it was shown (the same request earlier in the run): it goes through at once.
                 else if (part.review?.status === 'approved') pending.resolve({ allow: true });
-                else if (reviewing)
-                  void review!.verdict.then((v) => {
-                    // Answered meanwhile (by the user, or the run ended): the review is moot.
-                    if (pending.done || this.approvals.get(part.id) !== pending) return;
-                    part.review = v;
-                    if (v.status === 'approved') return pending.resolve({ allow: true });
-                    // Now it waits for the user.
-                    pending.reviewing = false;
-                    this.hub.emit(conv.id, { type: 'message', message: msg });
-                    saveReply(true);
-                    this.emitStatus(conv.id);
-                  });
+                else {
+                  // P2 B12: waiting on human approval yields the global execution seat immediately.
+                  yieldedApprovalSeat = this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+                  this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
+                  if (reviewing)
+                    void review!.verdict.then((v) => {
+                      // Answered meanwhile (by the user, or the run ended): the review is moot.
+                      if (pending.done || this.approvals.get(part.id) !== pending) return;
+                      part.review = v;
+                      if (v.status === 'approved') return pending.resolve({ allow: true });
+                      // Now it waits for the user.
+                      pending.reviewing = false;
+                      this.hub.emit(conv.id, { type: 'message', message: msg });
+                      saveReply(true);
+                      this.emitStatus(conv.id);
+                    });
+                }
               });
             } finally {
               endWait?.();
+            }
+            if (yieldedApprovalSeat && !run.abort.signal.aborted && !turnOver) {
+              await this.admission
+                .reacquire(conv.id, 'resume', this.settings.limits().globalMaxConcurrentRuns, run.abort.signal)
+                .catch(() => undefined);
             }
             review?.stop();
             explainStop?.abort();
@@ -16072,6 +16778,7 @@ export class Orchestrator {
     const subModel: SubModelTokens = { inputTokens: 0, outputTokens: 0 };
     /** The newest of the task's messages this turn's prompt gave (`taskNow()`): taken once the turn ends well. */
     let taskReadSeq: number | undefined;
+    let taskViewCommit: { groupId: string; digest: string; view: import('../shared/taskWake').TaskBoardView } | undefined;
     /** Active project threads whose `expect-reply="yes"` messages were delivered in this turn. */
     let taskExpectingReplies: { threadId: string; title: string }[] = [];
     let spent: ReportedUsage = {};
@@ -16109,6 +16816,8 @@ export class Orchestrator {
       let fitPromptForProvider: ((suffix: string) => string) | undefined;
       /** Deferred `history_compacted` detail so one attempt logs at most one event reflecting what is actually sent. */
       let compactedEvent: { agent: string; omitted: number; kept: number; reason?: string } | undefined;
+      const isFreshAttempt = !state.sessionId;
+      let recalled: ReturnType<LongTermMemory['recall']> = [];
       if (repair !== undefined) prompt = repair;
       else {
         const seen = new Set(state.seen);
@@ -16121,7 +16830,7 @@ export class Orchestrator {
           (m) => m.id !== msg.id && isForwardable(m) && (!m.checks || m.id === latest) && (!seen.has(m.id) || m.id === run.fixChecks),
         );
         // Long-term memory's notes that match what was said, once per session (kept in `seen` with the messages).
-        const recalled = this.memory.recall(conv, delta, seen);
+        recalled = await this.memory.recallAsync(conv, delta, seen);
         // What Harness Relay noted about its last reply (cards left out of it), told once.
         const noted = notesForAgent(conv, agent.id, msg.id, seen);
         // How what it put in the outbox ended (sent, failed, discarded), and the runs the user tried from the
@@ -16137,6 +16846,7 @@ export class Orchestrator {
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
         const tasked = taskNow(this.store, conv, seen, agent, this.settings.limits().projectTaskWakes);
         taskReadSeq = tasked?.readSeq;
+        taskViewCommit = tasked?.viewCommit;
         taskExpectingReplies = tasked?.expectingReplies ?? [];
         // Its background jobs still running, told each turn: their ends come as messages of their own.
         const jobsRunning = this.jobs.running(conv.id);
@@ -16166,9 +16876,14 @@ export class Orchestrator {
         if (fresh.omitted) {
           compactedEvent = { agent: agent.name, omitted: fresh.omitted, kept: fresh.kept.length };
         }
+        const wakeHeader = formatWakeHeader(
+          wakeReasonsOf({ origin: run.origin, causes: run.wakeReasons, cutOff: Boolean(info.cutOff) }),
+          tasked?.messageCount ?? 0,
+        );
         const turnBase: TurnInfo = {
           ...info,
           ...recovery,
+          ...(wakeHeader ? { wakeHeader } : {}),
           notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
           ...(handoffs ? { handoffs: handoffs.text } : {}),
           ...(scheduled ? { schedule: scheduled.text } : {}),
@@ -16399,6 +17114,7 @@ export class Orchestrator {
         ...(hasMeeting ? (['meeting'] as const) : []),
         ...(hasPreview ? (['preview'] as const) : []),
         ...(hasWorkspaceIndex ? (['workspace'] as const) : []),
+        ...(this.memory.config.enabled ? (['memory'] as const) : []),
       ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
@@ -16635,6 +17351,36 @@ export class Orchestrator {
           }
         }
         activeMediaContext = { cwd, addDirs, env: attemptEnv };
+        const longTermBriefing = this.memory.forBriefing(conv);
+        if (repair === undefined) {
+          const injectedMemory = collectTurnRecalledNotes(
+            this.memory.config.enabled,
+            isFreshAttempt,
+            longTermBriefing ? budgetedPinnedNotes(longTermBriefing.pinned) : [],
+            recalled,
+          );
+          const existingIdx = msg.parts.findIndex((p) => p.type === 'memory-recalled');
+          const existingPart = existingIdx >= 0 ? (msg.parts[existingIdx] as Extract<MessagePart, { type: 'memory-recalled' }>) : undefined;
+          let memoryChanged = false;
+          if (agentSaid(msg)) {
+            if (injectedMemory.length) {
+              if (existingPart) existingPart.notes = mergeRecalledMemoryNotes(existingPart.notes, injectedMemory);
+              else msg.parts.push({ type: 'memory-recalled', notes: injectedMemory });
+              memoryChanged = true;
+            }
+          } else if (injectedMemory.length) {
+            if (existingPart) existingPart.notes = injectedMemory;
+            else msg.parts.push({ type: 'memory-recalled', notes: injectedMemory });
+            memoryChanged = true;
+          } else if (existingIdx >= 0) {
+            msg.parts.splice(existingIdx, 1);
+            memoryChanged = true;
+          }
+          if (memoryChanged) {
+            this.hub.emit(conv.id, { type: 'message', message: msg });
+            saveReply(true);
+          }
+        }
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
@@ -16660,7 +17406,7 @@ export class Orchestrator {
                   ...(hasMeeting ? { meeting: true } : {}),
                   ...(relay && hasPreview ? { preview: true } : {}),
                   ...(relay && hasWorkspaceIndex ? { workspaceIndex: true } : {}),
-                  longTerm: this.memory.forBriefing(conv),
+                  longTerm: longTermBriefing,
                   generativeUi: this.settings.generativeUiOn(),
                 },
                 nativeOff,
@@ -17219,6 +17965,9 @@ export class Orchestrator {
       if (!state.seen.includes(msg.id)) state.seen.push(msg.id);
       // The task's messages this turn was given were taken: they no longer wait for this thread.
       if (taskReadSeq) this.store.markTaskRead(conv.id, taskReadSeq);
+      if (taskViewCommit) {
+        this.store.saveAgentTaskView(conv.id, agent.id, taskViewCommit.groupId, taskViewCommit.digest, taskViewCommit.view);
+      }
     } catch (err) {
       outcome = 'failed';
       const aborted = err instanceof AgentRunError && err.aborted;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  LEDGER_CATEGORIES,
   PROJECT_ASK_LIMITS,
   PROJECT_ASK_TARGET,
   PROJECT_BRIEF_FILENAME,
@@ -9,7 +10,9 @@ import {
   isFolderAttachment,
   type Conversation,
   type ConversationSummary,
+  type LedgerCategory,
   type PlannedThread,
+  type ProjectLedgerEntry,
   type ProjectPlan,
   type TaskAutomation,
   type TaskPartAction,
@@ -57,6 +60,7 @@ import {
 import { describeRepeat, scheduleTrouble } from '../schedule';
 import { hasUnshared, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime, statusLabel } from '../util';
+import { insertTranscript } from '../voice';
 import '../taskBoard.css';
 import {
   ArrowUpRightIcon,
@@ -84,6 +88,7 @@ import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { MenuButton, type MenuItem } from './MenuButton';
+import { VoiceButton } from './VoiceInput';
 import { TaskMap } from './TaskMap';
 import { DependsEditor } from './TaskDepends';
 import { PlanThreadEditor } from './PlanThreadEditor';
@@ -425,16 +430,52 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     }
   }, [id]);
 
+  const [ledger, setLedger] = useState<ProjectLedgerEntry[]>([]);
+  const [ledgerCat, setLedgerCat] = useState<LedgerCategory>('constraint');
+  const [ledgerText, setLedgerText] = useState('');
+  const [ledgerBusy, setLedgerBusy] = useState(false);
+
+  const loadLedger = useCallback(async () => {
+    try {
+      const res = await api.projectLedger(id);
+      setLedger(res.entries);
+    } catch {
+      /* ignore when not a task group */
+    }
+  }, [id]);
+
   const hasStreamingAsk = Boolean(board?.messages.some((m) => m.ask?.status === 'streaming'));
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
     void load();
+    void loadLedger();
+    // P2 B9: subscribe to global SSE push events for immediate TaskBoard & Ledger refresh (with polling fallback).
+    let es: EventSource | undefined;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource(api.globalEventsUrl(id));
+        es.onmessage = () => {
+          if (document.visibilityState === 'visible') {
+            void load();
+            void loadLedger();
+          }
+        };
+      } catch {
+        /* fallback to polling */
+      }
+    }
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void load();
+      if (document.visibilityState === 'visible') {
+        void load();
+        void loadLedger();
+      }
     }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [load]);
+    return () => {
+      clearInterval(timer);
+      es?.close();
+    };
+  }, [id, load, loadLedger]);
 
   // Poll slightly faster while any Ask-the-Project run is answering in the background so status updates promptly.
   useEffect(() => {
@@ -960,6 +1001,100 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               <ul className="task-threads">{threads.map((c) => row(c))}</ul>
             ) : (
               <p className="task-empty">{k.noThreads}</p>
+            )}
+          </section>
+
+          <section className="task-section project-ledger-section" aria-labelledby={`${id}-ledger`}>
+            <div className="task-section-head">
+              <h2 id={`${id}-ledger`} tabIndex={-1}>
+                {t.longTerm.ledgerTitle}
+              </h2>
+            </div>
+            <p className="muted small">{t.longTerm.ledgerHint}</p>
+            <div className="project-ledger-add">
+              <select
+                aria-label={t.longTerm.ledgerTitle}
+                value={ledgerCat}
+                onChange={(e) => setLedgerCat(e.target.value as LedgerCategory)}
+              >
+                {LEDGER_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {t.longTerm.ledgerCategories[cat]}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={ledgerText}
+                placeholder={t.longTerm.ledgerAddPlaceholder}
+                onChange={(e) => setLedgerText(e.target.value)}
+              />
+              <button
+                type="button"
+                className="primary small-button"
+                disabled={ledgerBusy || !ledgerText.trim()}
+                onClick={async () => {
+                  setLedgerBusy(true);
+                  try {
+                    const res = await api.addProjectLedger(id, { category: ledgerCat, text: ledgerText.trim() });
+                    setLedger(res.entries);
+                    setLedgerText('');
+                  } finally {
+                    setLedgerBusy(false);
+                  }
+                }}
+              >
+                {t.longTerm.ledgerAdd}
+              </button>
+            </div>
+            {ledger.length === 0 ? (
+              <p className="muted small">{t.longTerm.ledgerEmpty}</p>
+            ) : (
+              <ul className="project-ledger-list">
+                {ledger.map((entry) => (
+                  <li key={entry.id} className={`project-ledger-item project-ledger-${entry.state}`}>
+                    <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>{t.longTerm.ledgerCategories[entry.category]}</span>
+                    {entry.state === 'pending' && <span className="ledger-pending-badge">{t.longTerm.ledgerPending}</span>}
+                    <span className="project-ledger-text">{entry.text}</span>
+                    <div className="button-row">
+                      {entry.state === 'pending' && (
+                        <button
+                          type="button"
+                          className="primary small-button"
+                          disabled={ledgerBusy}
+                          onClick={async () => {
+                            setLedgerBusy(true);
+                            try {
+                              const res = await api.updateProjectLedger(id, entry.id, { state: 'active' });
+                              setLedger(res.entries);
+                            } finally {
+                              setLedgerBusy(false);
+                            }
+                          }}
+                        >
+                          {t.longTerm.ledgerApprove}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={ledgerBusy}
+                        onClick={async () => {
+                          setLedgerBusy(true);
+                          try {
+                            const res = await api.deleteProjectLedger(id, entry.id);
+                            setLedger(res.entries);
+                          } finally {
+                            setLedgerBusy(false);
+                          }
+                        }}
+                      >
+                        {t.longTerm.delete}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
 
@@ -2225,32 +2360,60 @@ function MessageComposer({
   const k = t.taskGroup;
   const [text, setText] = useState('');
   const [files, setFiles] = useState<PendingFile[]>([]);
-  const [fileError, setFileError] = useState('');
+  const [notice, setNotice] = useState('');
   const [pickedTo, setPickedTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useId();
-  const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setFileError);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setNotice);
 
   useEffect(() => {
     setPickedTo(null);
     setText('');
     setFiles([]);
-    setFileError('');
+    setNotice('');
   }, [projectId]);
 
   const defaultTo = defaultProjectMessageTarget(threads.length > 0, anyTaskActive) === 'ask-lead' ? PROJECT_ASK_TARGET : '';
   const to = pickedTo ?? defaultTo;
   const targetKind = messageTargetKind(to);
   const askMode = targetKind === 'ask-lead';
+  const maxChars = askMode ? PROJECT_ASK_LIMITS.questionChars : TASK_LIMITS.messageChars;
+  const toRef = useRef(to);
+  toRef.current = to;
+  const pickedToRef = useRef(pickedTo);
+  pickedToRef.current = pickedTo;
+  const maxCharsRef = useRef(maxChars);
+  maxCharsRef.current = maxChars;
   useEffect(() => {
     if (pickedTo === null && askMode && files.length > 0) setPickedTo(PROJECT_ASK_TARGET);
   }, [pickedTo, askMode, files.length]);
   useEffect(() => {
     if (!askMode) {
       setFiles([]);
-      setFileError('');
+      setNotice('');
     }
   }, [askMode]);
+  const insertVoice = (spoken: string) => {
+    if (busyRef.current) return;
+    const el = inputRef.current;
+    const from = el?.selectionStart ?? textRef.current.length;
+    const end = el?.selectionEnd ?? from;
+    const next = insertTranscript(textRef.current, from, end, spoken);
+    const bounded = next.text.slice(0, maxCharsRef.current);
+    if (pickedToRef.current === null && bounded.trim()) setPickedTo(toRef.current);
+    setText(bounded);
+    setNotice('');
+    requestAnimationFrame(() => {
+      el?.focus({ preventScroll: true });
+      const pos = Math.min(next.caret, bounded.length);
+      el?.setSelectionRange(pos, pos);
+    });
+  };
   const recipientGone = Boolean(
     (targetKind === 'named-task' && !threads.some((thread) => thread.id === to)) || (targetKind === 'all-tasks' && !threads.length),
   );
@@ -2267,7 +2430,7 @@ function MessageComposer({
         const value = text.trim();
         if (!canSubmit) return;
         setBusy(true);
-        setFileError('');
+        setNotice('');
         void (async () => {
           try {
             let sent: boolean;
@@ -2280,10 +2443,10 @@ function MessageComposer({
             if (sent) {
               setText('');
               setFiles([]);
-              setFileError('');
+              setNotice('');
             }
           } catch (err) {
-            setFileError((err as Error).message);
+            setNotice((err as Error).message);
           } finally {
             setBusy(false);
           }
@@ -2301,9 +2464,9 @@ function MessageComposer({
           onChange={(e) => {
             const next = e.target.value;
             setPickedTo(next);
+            setNotice('');
             if (messageTargetKind(next) !== 'ask-lead') {
               setFiles([]);
-              setFileError('');
             }
           }}
         >
@@ -2332,13 +2495,13 @@ function MessageComposer({
           {selectedThread.purpose ? k.askProject.namedTaskHintWithPurpose(selectedThread.purpose) : k.askProject.namedTaskHint}
         </p>
       )}
-      {askMode && fileError && (
+      {notice && (
         <div className="error-line" role="alert">
-          <span>{fileError}</span>
+          <span>{notice}</span>
           <button
             type="button"
             className="icon-button side-follow-up-alert-close"
-            onClick={() => setFileError('')}
+            onClick={() => setNotice('')}
             aria-label={t.common.close}
           >
             <svg
@@ -2358,10 +2521,11 @@ function MessageComposer({
       )}
       {askMode && <AttachmentTray files={files} removeFile={removeFile} />}
       <textarea
+        ref={inputRef}
         rows={2}
         value={text}
         disabled={busy}
-        maxLength={askMode ? PROJECT_ASK_LIMITS.questionChars : TASK_LIMITS.messageChars}
+        maxLength={maxChars}
         placeholder={askMode ? k.askProject.placeholder : k.messagePlaceholder}
         aria-label={askMode ? k.askProject.placeholder : k.messagePlaceholder}
         onPaste={askMode ? onPaste : undefined}
@@ -2369,14 +2533,17 @@ function MessageComposer({
           const next = e.target.value;
           if (pickedTo === null && next.trim()) setPickedTo(to);
           setText(next);
-          if (fileError) setFileError('');
+          if (notice) setNotice('');
         }}
       />
       <div className={`task-form-actions${askMode ? ' task-composer-actions-ask' : ''}`}>
-        {askMode && <AttachmentPicker addFiles={addFiles} onNotice={setFileError} />}
-        <button type="submit" className="primary" disabled={!canSubmit}>
-          {askMode ? k.askProject.ask : k.send}
-        </button>
+        {askMode && <AttachmentPicker addFiles={addFiles} onNotice={setNotice} />}
+        <div className="task-composer-right">
+          <VoiceButton onText={insertVoice} onError={setNotice} />
+          <button type="submit" className="primary" disabled={!canSubmit}>
+            {askMode ? k.askProject.ask : k.send}
+          </button>
+        </div>
       </div>
     </form>
   );

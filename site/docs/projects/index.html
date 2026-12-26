@@ -210,6 +210,10 @@
             <li><a href="../automations/">Automations</a></li>
             <li><a href="../tools/">Tools</a></li>
           </ul>
+          <p class="doc-nav-title">Settings</p>
+          <ul>
+            <li><a href="../settings/">All settings</a></li>
+          </ul>
           <p class="doc-nav-title">More</p>
           <ul>
             <li><a href="../phone/">Use it from your phone</a></li>
@@ -290,7 +294,7 @@
               and the project’s page shows its plan: how it would go about the goal, any key assumptions or open questions it spotted, and each task’s title, what it handles and its
               first message. Untick the tasks you don’t want. To change one yourself, click the pencil at its top right, edit its
               title, what it handles, its first message and what it depends on, and click <b>Save</b> (renamed, the tasks that depend
-              on it follow, and so can the messages that name it, never inside another task’s title); write what should change and click <b>Plan again</b>; or click <b>Clarify with the lead member</b> to open a read-only chat seeded with the goal and open questions before planning again. When it
+              on it follow, and so can the messages that name it, never inside another task’s title); write what should change and click <b>Plan again</b>; or click <b>Clarify with the lead member</b> to open (or return to and continue in) the project’s single read-only clarification chat seeded with the plan’s direction, assumptions, and open questions before planning again. When it
               looks right, click <b>Start</b>.
             </li>
             <li>
@@ -442,6 +446,13 @@
               (backed by passing team checks or a verified project share ref), or <b>Approved</b> (confirmed by you via task review
               or the <b>Approve</b> button on the card). Agents see these labels too so self-reported claims stay separate from verified evidence and user approval.
             </li>
+            <li>
+              Below the cards, the <b>Working state ledger</b> keeps project-wide decisions, hard constraints, open questions, and
+              corrections visible to every task within a fixed prompt budget (preserving constraints and open questions). You can
+              add entries directly; anything proposed by an agent waits for your approval before entering prompts. Cross-thread wake
+              batching, rolling rate limits, reply reminder/timeout clocks, and global concurrent run limits can be adjusted under
+              <b>Settings → Advanced → Runtime limits</b>.
+            </li>
           </ul>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-card-edit-en.webp" width="952" height="479" loading="lazy" alt="In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save." />
@@ -454,7 +465,7 @@
           <ul>
             <li>
               In <b>Project messages</b>, search by text, sender or recipient, or open a match in context.
-              <b>Project messages</b> can be sorted by time (<b>Newest first</b> by default, or <b>Oldest first</b>, across both the dated feed and search results) and support text search plus sender/recipient filters. Choose <b>Me</b> in the recipient filter to find requests from members, or <b>Lead member</b> to find your read-only questions. The composer defaults to <b>Ask the project (Lead member)</b>: you can also attach files, folders, or clipboard-pasted images/files (strictly isolated to that Ask-the-Project thread so they never upload to or affect other chats, tasks, or projects), and your question appears directly at the top of Project messages while the lead member answers read-only in the background without waking tasks. You can leave the page anytime and click the message link to open the answer in a right-hand side panel (reusing the side follow-up interface) to watch the reply stream live, ask follow-ups (with file/folder/paste uploads), edit an earlier question to re-ask while keeping its attachments, stop (keeping any text streamed so far), click <b>Send to “…”</b> on a suggested task, or click <b>Ask lead to suggest adjustments</b> to launch a Project Adjustment review when tasks or goals need changes. You can also send a message to one task (starting it when idle) or broadcast to all tasks (read on their next turn, with an inline reminder whenever no tasks are currently running).
+              <b>Project messages</b> can be sorted by time (<b>Newest first</b> by default, or <b>Oldest first</b>, across both the dated feed and search results) and support text search plus sender/recipient filters. Choose <b>Me</b> in the recipient filter to find requests from members, or <b>Lead member</b> to find your read-only questions. The composer supports voice input across every recipient (asking the project, messaging one task, or broadcasting to all tasks) and defaults to <b>Ask the project (Lead member)</b>: you can also attach files, folders, or clipboard-pasted images/files (strictly isolated to that Ask-the-Project thread so they never upload to or affect other chats, tasks, or projects), and your question appears directly at the top of Project messages while the lead member answers read-only in the background without waking tasks. You can leave the page anytime and click the message link to open the answer in a right-hand side panel (reusing the side follow-up interface) to watch the reply stream live, ask follow-ups (with file/folder/paste uploads), edit an earlier question to re-ask while keeping its attachments, stop (keeping any text streamed so far), click <b>Send to “…”</b> on a suggested task, or click <b>Ask lead to suggest adjustments</b> to launch a Project Adjustment review when tasks or goals need changes. You can also send a message to one task (starting it when idle) or broadcast to all tasks (read on their next turn, with an inline reminder whenever no tasks are currently running).
             </li>
             <li>
               A project message holds up to 4,000 characters, a card or a task’s purpose its own limit, and none is sent or applied cut.

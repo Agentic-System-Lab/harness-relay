@@ -115,6 +115,10 @@ import {
   type ScheduleUpdate,
   type Lang,
   type PickedFolders,
+  LEDGER_CATEGORIES,
+  LEDGER_LIMITS,
+  type LedgerCategory,
+  type ProjectLedgerEntry,
   type Provider,
   type ServerEvent,
   type ReportScreenshots,
@@ -249,6 +253,7 @@ import {
   validateCustomAcpProbe,
   validateCustomAcpUpdate,
   validateLead,
+  validateLeadByKind,
   validateNativeItems,
   validateNativeOff,
   validDecisionModel,
@@ -745,7 +750,9 @@ export function createApp({
    */
   function requestKey(c: Context): string | null | undefined {
     if (['GET', 'HEAD'].includes(c.req.method) && BROWSER_LOADS.test(c.req.path)) return null;
-    if (c.req.method === 'GET' && /^\/api\/conversations\/[^/]+\/events$/.test(c.req.path)) return c.req.query('key');
+    if (c.req.method === 'GET' && (c.req.path === '/api/events' || /^\/api\/conversations\/[^/]+\/events$/.test(c.req.path))) {
+      return c.req.query('key');
+    }
     return c.req.header(AUTH_KEY_HEADER);
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
@@ -949,16 +956,19 @@ export function createApp({
       defaultExtraCwds?: unknown;
       createCwd?: unknown;
       lead?: unknown;
+      leadByKind?: unknown;
       agentHome?: unknown;
       agentsViewUrl?: unknown;
       agentsViewLink?: unknown;
       chatTitles?: unknown;
       focusReading?: unknown;
+      quietRuns?: unknown;
       memberAvatars?: unknown;
       checksDefault?: unknown;
     }>(c);
     if (b.chatTitles !== undefined && typeof b.chatTitles !== 'boolean') throw new HttpError(400, t().invalidField('chatTitles'));
     if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
+    if (b.quietRuns !== undefined && typeof b.quietRuns !== 'boolean') throw new HttpError(400, t().invalidField('quietRuns'));
     if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
@@ -966,6 +976,18 @@ export function createApp({
       assertKnownProviders([lead.provider]);
       if (lead.provider !== settings.lead.provider && settings.isProviderPaused(lead.provider)) {
         throw new HttpError(409, t().memberPausedAssign(providerLabel(lead.provider, settings.customAcp.list())));
+      }
+    }
+    const leadByKind = b.leadByKind !== undefined ? validateLeadByKind(b.leadByKind) : undefined;
+    if (leadByKind) {
+      const providersToCheck = Object.values(leadByKind)
+        .filter((v): v is NonNullable<typeof v> => Boolean(v))
+        .map((v) => v.provider);
+      if (providersToCheck.length) assertKnownProviders(providersToCheck);
+      for (const v of Object.values(leadByKind)) {
+        if (v && settings.isProviderPaused(v.provider)) {
+          throw new HttpError(409, t().memberPausedAssign(providerLabel(v.provider, settings.customAcp.list())));
+        }
       }
     }
     // The team checks new chats start with: `null`, or a list without rules, for none.
@@ -993,11 +1015,13 @@ export function createApp({
       const leftOut = (b.lead as { native?: unknown }).native === undefined;
       settings.setLead(leftOut && saved.provider === lead.provider && saved.native ? { ...lead, native: saved.native } : lead);
     }
+    if (leadByKind !== undefined) settings.setLeadByKind(leadByKind);
     if (viewUrl !== undefined) settings.setAgentsViewUrl(viewUrl);
     if (viewLink !== undefined) settings.setAgentsViewLink(viewLink);
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);
     if (typeof b.chatTitles === 'boolean') settings.setChatTitles(b.chatTitles);
     if (typeof b.focusReading === 'boolean') settings.setFocusReading(b.focusReading);
+    if (typeof b.quietRuns === 'boolean') settings.setQuietRuns(b.quietRuns);
     if (typeof b.memberAvatars === 'boolean') settings.setMemberAvatars(b.memberAvatars);
     if (home !== undefined && home !== settings.agentHome) {
       settings.setAgentHome(home);
@@ -1722,9 +1746,19 @@ export function createApp({
     memory.remove(c.req.param('id'));
     return c.json(memory.view());
   });
-  app.post('/api/memory/tidy', (c) => {
+  app.post('/api/memory/tidy', async (c) => {
+    const b = await body<{ dryRun?: unknown }>(c).catch(() => ({ dryRun: undefined }));
+    if (b && b.dryRun === true) {
+      const preview = memory.dryRunTidy();
+      return c.json({ preview, view: memory.view() });
+    }
     memory.tidyNow();
     return c.json(memory.view());
+  });
+  app.get('/api/memory/tidy-runs', (c) => {
+    const raw = Number(c.req.query('limit') ?? 20);
+    const limit = Number.isInteger(raw) && raw > 0 ? Math.min(200, raw) : 20;
+    return c.json({ runs: memory.tidyRuns(limit) });
   });
 
   // Suggestions to explore (src/server/suggestions.ts): each change answers with the whole view, as the lead member's card in Settings shows it.
@@ -1976,6 +2010,9 @@ export function createApp({
     if ('error' in res) throw new HttpError(400, res.error);
     if ('autonomousBudgetUsd' in b || 'autonomousBudgetTokens' in b) {
       orchestrator.clearAutonomousBudgetHandBacks();
+    }
+    if ('globalMaxConcurrentRuns' in b) {
+      orchestrator.admission.updateLimit(res.effective.globalMaxConcurrentRuns);
     }
     return c.json(res);
   });
@@ -2769,6 +2806,158 @@ export function createApp({
   });
 
   app.get('/api/groups/:id/task', (c) => c.json(orchestrator.taskBoard(getTaskGroup(c.req.param('id')).id)));
+  app.get('/api/groups/:id/task/attention', (c) =>
+    c.json(orchestrator.attentionDigest({ kind: 'project', groupId: getTaskGroup(c.req.param('id')).id })),
+  );
+  app.get('/api/attention', (c) => c.json(orchestrator.attentionDigest({ kind: 'all' })));
+
+  // P2 B9: Global/project SSE push stream for TaskBoard & Attention updates (reduces polling).
+  app.get('/api/events', (c) => {
+    const groupFilter = c.req.query('groupId');
+    const res = streamSSE(c, async (stream) => {
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const queue: string[] = [];
+      const push = (payload: string) => {
+        if (closed || stream.aborted) return;
+        if (queue.length < 200) queue.push(payload);
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const unsub = hub.subscribeGlobal((e) => {
+        if (groupFilter && e.groupId && e.groupId !== groupFilter) return;
+        push(JSON.stringify(e));
+      });
+      const heartbeat = setInterval(() => {
+        if (!closed && !stream.aborted) void stream.writeSSE({ event: 'ping', data: '' }).catch(() => undefined);
+      }, 25_000);
+      heartbeat.unref();
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+        stream.abort();
+        wake?.();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+        unsubRevoke();
+        wake?.();
+      });
+      try {
+        await stream.writeSSE({ event: 'ready', data: JSON.stringify({ at: Date.now() }) });
+        while (!closed && !stream.aborted) {
+          if (queue.length === 0) {
+            await new Promise<void>((r) => {
+              wake = r;
+            });
+            continue;
+          }
+          const next = queue.shift()!;
+          await stream.writeSSE({ data: next });
+        }
+      } finally {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+        unsubRevoke();
+      }
+    });
+    res.headers.set('cache-control', 'no-store');
+    return res;
+  });
+
+  // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes enter pending).
+  app.get('/api/groups/:id/task/ledger', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const includeArchived = c.req.query('archived') === '1';
+    return c.json({ entries: store.projectLedger(group.id, includeArchived) });
+  });
+  app.post('/api/groups/:id/task/ledger', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ category?: unknown; text?: unknown }>(c);
+    if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
+      throw new HttpError(400, t().invalidField('category'));
+    }
+    const text = typeof b.text === 'string' ? b.text.trim() : '';
+    if (!text || text.length > LEDGER_LIMITS.maxEntryChars) throw new HttpError(400, t().invalidField('text'));
+    const existing = store.projectLedger(group.id);
+    if (existing.length >= LEDGER_LIMITS.maxEntriesPerProject) {
+      throw new HttpError(409, t().invalidField('ledger'));
+    }
+    const now = Date.now();
+    const entry: ProjectLedgerEntry = {
+      id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      groupId: group.id,
+      category: b.category as LedgerCategory,
+      text,
+      state: 'active',
+      author: { kind: 'user' },
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.saveProjectLedgerEntry(entry);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: now });
+    return c.json({ entry, entries: store.projectLedger(group.id) }, 201);
+  });
+  app.patch('/api/groups/:id/task/ledger/:entryId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const existing = store.projectLedgerEntry(c.req.param('entryId'));
+    if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
+    const b = await body<{ category?: unknown; text?: unknown; state?: unknown }>(c);
+    const next: ProjectLedgerEntry = { ...existing, updatedAt: Date.now() };
+    if (b.category !== undefined) {
+      if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
+        throw new HttpError(400, t().invalidField('category'));
+      }
+      next.category = b.category as LedgerCategory;
+    }
+    if (b.text !== undefined) {
+      const text = typeof b.text === 'string' ? b.text.trim() : '';
+      if (!text || text.length > LEDGER_LIMITS.maxEntryChars) throw new HttpError(400, t().invalidField('text'));
+      next.text = text;
+      next.author = { kind: 'user' };
+    }
+    if (b.state !== undefined) {
+      if (b.state !== 'active' && b.state !== 'archived') throw new HttpError(400, t().invalidField('state'));
+      next.state = b.state;
+    }
+    store.saveProjectLedgerEntry(next);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: next.updatedAt });
+    return c.json({ entry: next, entries: store.projectLedger(group.id) });
+  });
+  app.delete('/api/groups/:id/task/ledger/:entryId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const existing = store.projectLedgerEntry(c.req.param('entryId'));
+    if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
+    store.deleteProjectLedgerEntry(existing.id);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: Date.now() });
+    return c.json({ entries: store.projectLedger(group.id) });
+  });
+
+  // P1 B11: Restart-surviving readable expired approvals (inspect, dismiss, or user-clicked turn rerun).
+  app.get('/api/conversations/:id/expired-approvals', (c) => {
+    const id = c.req.param('id');
+    if (!store.get(id)) throw new HttpError(404, t().conversationNotFound);
+    return c.json({ expiredApprovals: store.expiredApprovals([id]) });
+  });
+  app.post('/api/conversations/:id/expired-approvals/:approvalId/dismiss', (c) => {
+    const id = c.req.param('id');
+    const approvalId = c.req.param('approvalId');
+    const rec = store.expiredApproval(approvalId);
+    if (!rec || rec.conversationId !== id) throw new HttpError(404, t().messageNotFound);
+    store.dismissExpiredApproval(approvalId);
+    return c.json({ expiredApprovals: store.expiredApprovals([id]) });
+  });
+  app.post('/api/conversations/:id/expired-approvals/:approvalId/rerun', async (c) => {
+    const id = c.req.param('id');
+    const approvalId = c.req.param('approvalId');
+    await orchestrator.rerunExpiredApproval(id, approvalId);
+    return c.json({ ok: true, expiredApprovals: store.expiredApprovals([id]) });
+  });
 
   // Only the signed-in browser can download an original from the project it belongs to.
   app.get('/api/groups/:id/task/attachments/:attachmentId', (c) => {
