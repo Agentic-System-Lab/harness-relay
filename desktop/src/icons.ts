@@ -10,10 +10,9 @@
  * - the menu-bar icon of macOS (a template image: black with transparency, which macOS tints for
  *   light and dark menu bars) and the tray icon of Windows and Linux (the mark in its colours).
  */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { MARK } from '../../scripts/app-icons';
+export { trayIconPath, windowIconPath } from './lifecycle';
 
 export type IconStyle = 'app' | 'template' | 'tray';
 
@@ -222,38 +221,6 @@ export function encodeIco(frames: readonly { size: number; rgba: Buffer }[]): Bu
 /** Draws the Harness Relay Windows `.ico` directly from the vector mark at every standard size. */
 export function buildWindowsIco(sizes: readonly number[] = WINDOWS_ICO_SIZES): Buffer {
   return encodeIco(sizes.map((size) => ({ size, rgba: rasterizeIcon({ size, style: 'app' }) })));
-}
-
-// --- Runtime icon resolution ----------------------------------------------------------------
-
-/**
- * The icon path passed to Electron's `BrowserWindow` on each platform:
- * - macOS: undefined (the `.app` bundle's `icon.icns` is used; per-window icon is not set);
- * - Windows: the native multi-resolution `icon.ico` on disk outside `app.asar` (Win32 `LoadImageW`
- *   cannot read inside an `.asar` archive), falling back to `app.png` if missing;
- * - Linux: `app.png` inside the app folder.
- */
-export function windowIconPath(o: {
-  platform: NodeJS.Platform;
-  packaged: boolean;
-  appPath: string;
-  resourcesPath: string;
-  exists?: (path: string) => boolean;
-}): string | undefined {
-  if (o.platform === 'darwin') return undefined;
-  const png = join(o.appPath, 'icons', 'app.png');
-  if (o.platform === 'win32') {
-    const check = o.exists ?? existsSync;
-    const ico = o.packaged ? join(o.resourcesPath, 'icon.ico') : join(o.appPath, '..', 'resources', 'icon.ico');
-    return check(ico) ? ico : png;
-  }
-  return png;
-}
-
-/** The tray icon path and whether macOS should treat it as a template image. */
-export function trayIconPath(o: { platform: NodeJS.Platform; appPath: string }): { path: string; template: boolean } {
-  const mac = o.platform === 'darwin';
-  return { path: join(o.appPath, 'icons', mac ? 'trayTemplate.png' : 'tray.png'), template: mac };
 }
 
 // --- Binary inspection (tests & check-package.ts) -------------------------------------------

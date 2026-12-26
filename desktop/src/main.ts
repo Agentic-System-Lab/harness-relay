@@ -47,7 +47,6 @@ import { capture, spawnDetached } from '../../src/server/process';
 import { RELAY_FOLDER } from '../../src/shared/auth';
 import type { DesktopWslStatus, WslSetupPhase } from '../../src/shared/types';
 import { appLang, messages } from './i18n';
-import { trayIconPath, windowIconPath } from './icons';
 import {
   chatAddress,
   crashNotice,
@@ -62,6 +61,8 @@ import {
   reopenAction,
   startedAtLogin,
   tailnetName,
+  trayIconPath,
+  windowIconPath,
 } from './lifecycle';
 import { ServerLog } from './log';
 import { loadPrefs, savePrefs, withLang, type DesktopPrefs } from './prefs';

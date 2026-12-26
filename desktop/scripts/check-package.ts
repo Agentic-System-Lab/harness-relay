@@ -288,6 +288,10 @@ async function main(): Promise<number> {
     );
     const main = fromArchive(archive, 'main.cjs')?.toString('latin1');
     check(main !== undefined && !token.test(main), "the app's main process holds no GitHub token as text (only encoded)");
+    check(
+      main !== undefined && !/fileURLToPath\((?:void 0|undefined)\)/.test(main),
+      "the app's main process has no undefined import.meta.url call at startup",
+    );
     // What it was built to download its updates with, as this environment names it.
     const source = updateSourceFrom(process.env);
     if (source.ok) {
