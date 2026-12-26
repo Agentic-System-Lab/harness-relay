@@ -1269,6 +1269,20 @@ const MIGRATIONS: string[] = [
   CREATE INDEX notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;`,
   // 96: user-uploaded files and folders on global Ask-the-Lead messages (`WorkspaceAskMessage.attachments`, JSON).
   `ALTER TABLE workspace_ask_messages ADD COLUMN attachments_json TEXT;`,
+  // 97: memory lifecycle, retention clock, review proposals, and lexical index keys (RFC-001).
+  `ALTER TABLE memories ADD COLUMN seq INTEGER;
+  UPDATE memories SET seq = rowid WHERE seq IS NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS memories_seq ON memories(seq);
+  ALTER TABLE memories ADD COLUMN terms_len INTEGER;
+  ALTER TABLE memories ADD COLUMN archived_at INTEGER;
+  UPDATE memories SET archived_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE state = 'archived' AND archived_at IS NULL;
+  ALTER TABLE memories ADD COLUMN proposed_op TEXT;
+  ALTER TABLE memories ADD COLUMN proposed_by TEXT;
+  ALTER TABLE memories ADD COLUMN proposed_reason TEXT;
+  ALTER TABLE memories ADD COLUMN proposed_at INTEGER;
+  CREATE INDEX IF NOT EXISTS memories_live ON memories(state, pinned, cwd);
+  CREATE INDEX IF NOT EXISTS memories_archived ON memories(archived_at) WHERE state = 'archived';
+  CREATE INDEX IF NOT EXISTS memories_proposed ON memories(proposed_at) WHERE proposed_op IS NOT NULL;`,
 ];
 
 /**

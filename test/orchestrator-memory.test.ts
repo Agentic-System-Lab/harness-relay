@@ -150,7 +150,7 @@ describe('long-term memory in team runs', () => {
       // Only what the user changes is theirs.
       orchestrator.memory.updateSettings({ review: true });
       expect(JSON.parse(store.memoryMeta()!).settings).toEqual({ review: true });
-      expect(orchestrator.memory.config).toEqual({ enabled: false, review: true, autoTidy: true });
+      expect(orchestrator.memory.config).toMatchObject({ enabled: false, review: true, autoTidy: true });
     } finally {
       CONFIG.longTermMemory = was;
     }

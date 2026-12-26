@@ -879,10 +879,16 @@ export function validateMemorySettings(input: unknown): Partial<MemorySettings> 
   const b = (input ?? {}) as Record<string, unknown>;
   if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('settings'));
   const out: Partial<MemorySettings> = {};
-  for (const key of ['enabled', 'review', 'autoTidy'] as const) {
+  for (const key of ['enabled', 'review', 'autoTidy', 'legacyRanking'] as const) {
     if (b[key] === undefined) continue;
     if (typeof b[key] !== 'boolean') bad(t().invalidField(key));
     out[key] = b[key];
+  }
+  if (b.archiveRetentionDays !== undefined) {
+    if (typeof b.archiveRetentionDays !== 'number' || !Number.isInteger(b.archiveRetentionDays) || b.archiveRetentionDays < 0 || b.archiveRetentionDays > 365) {
+      bad(t().invalidField('archiveRetentionDays'));
+    }
+    out.archiveRetentionDays = b.archiveRetentionDays;
   }
   return out;
 }
@@ -957,6 +963,10 @@ export function validateMemoryNoteUpdate(input: unknown): MemoryNoteUpdate {
   if (b.state !== undefined) {
     if (b.state !== 'active' && b.state !== 'archived') bad(t().invalidField('state'));
     out.state = b.state;
+  }
+  if (b.proposal !== undefined) {
+    if (b.proposal !== 'accept' && b.proposal !== 'reject') bad(t().invalidField('proposal'));
+    out.proposal = b.proposal;
   }
   return out;
 }

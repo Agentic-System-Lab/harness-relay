@@ -4,6 +4,7 @@ import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
+import { ftsToken, memoryTerms } from '../shared/memory';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
@@ -1560,6 +1561,13 @@ interface MemoryRow {
   created_at: number;
   updated_at: number;
   used_at: number | null;
+  seq?: number | null;
+  terms_len?: number | null;
+  archived_at?: number | null;
+  proposed_op?: string | null;
+  proposed_by?: string | null;
+  proposed_reason?: string | null;
+  proposed_at?: number | null;
 }
 
 /** Who wrote a note, as kept (JSON); one this server cannot read is the user's. */
@@ -1572,6 +1580,16 @@ function memoryAuthorOf(json: string): MemoryAuthor {
 }
 
 function toMemoryNote(r: MemoryRow): MemoryNote {
+  const proposalOp = r.proposed_op === 'archive' ? ('archive' as const) : r.proposed_op === 'pin' ? ('pin' as const) : undefined;
+  const proposal =
+    proposalOp && r.proposed_by && r.proposed_at != null
+      ? {
+          op: proposalOp,
+          by: memoryAuthorOf(r.proposed_by),
+          ...(r.proposed_reason ? { reason: r.proposed_reason } : {}),
+          at: r.proposed_at,
+        }
+      : undefined;
   return {
     id: r.id,
     text: r.text,
@@ -1587,8 +1605,13 @@ function toMemoryNote(r: MemoryRow): MemoryNote {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     ...(r.used_at ? { usedAt: r.used_at } : {}),
+    ...(r.archived_at != null && r.state === 'archived' ? { archivedAt: r.archived_at } : {}),
+    ...(proposal ? { proposal } : {}),
   };
 }
+
+/** Bump when `memoryTerms()` tokenization changes so derived FTS5 index rebuilds on startup. */
+export const MEMORY_TERMS_VERSION = 1;
 
 /**
  * The automation an automation's fixed command's finding is held for (`Store.holdScheduleEvent()`), and read back for
@@ -1620,6 +1643,7 @@ export class Store {
    * In memory: a server that stops ends every reply.
    */
   private sending = new Map<string, number>();
+  private _memoryIndexMode: 'fts5' | 'scan' = 'scan';
 
   private stmt(sql: string): Statement {
     return prepareCached(this.db, sql);
@@ -1766,6 +1790,8 @@ export class Store {
     this.durable.releaseClaims();
     // The run records, timers, signals and log kept no longer than `DURABLE_LIMITS` says.
     this.durable.prune();
+    // Derived FTS5 lexical index for long-term memory recall; fails gracefully to full-table scan.
+    this.ensureMemoryIndex();
   }
 
   // Conversations ------------------------------------------------------------
@@ -6920,6 +6946,80 @@ export class Store {
 
   // Long-term memory ------------------------------------------------------------------------
 
+  /** Active lexical index mode for long-term memory recall (`fts5` or `scan` fallback). */
+  memoryIndexMode(): 'fts5' | 'scan' {
+    return this._memoryIndexMode;
+  }
+
+  /**
+   * Probe SQLite FTS5 capability and ensure the derived `memories_fts` index is up to date.
+   * Never throws: any error falls back to `'scan'` (full-table BM25) without blocking startup.
+   */
+  ensureMemoryIndex(opts?: { probe?: () => boolean; termsVersion?: number }): 'fts5' | 'scan' {
+    const version = opts?.termsVersion ?? MEMORY_TERMS_VERSION;
+    try {
+      const enabled = opts?.probe
+        ? opts.probe()
+        : Boolean(
+            (this.db.prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5') AS ok").get() as { ok: number } | undefined)?.ok,
+          );
+      if (!enabled) {
+        this._memoryIndexMode = 'scan';
+        return 'scan';
+      }
+      this.db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(terms, tokenize = 'ascii')");
+      const activeCount = Number(
+        (this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n,
+      );
+      const indexedCount = Number((this.db.prepare('SELECT COUNT(*) AS n FROM memories_fts').get() as { n: number }).n);
+      const missingTermsLen = Boolean(
+        this.db.prepare("SELECT 1 FROM memories WHERE state = 'active' AND terms_len IS NULL LIMIT 1").get(),
+      );
+      const metaRaw = (
+        this.db.prepare("SELECT value FROM app_settings WHERE key = 'memory_index'").get() as { value: string } | undefined
+      )?.value;
+      const meta = parseJson<{ v?: number; rows?: number }>(metaRaw ?? null, {});
+      if (meta.v !== version || meta.rows !== activeCount || indexedCount !== activeCount || missingTermsLen) {
+        transaction(this.db, () => {
+          this.db.prepare('DELETE FROM memories_fts').run();
+          // Ensure every row has a stable `seq` key before populating FTS.
+          const withoutSeq = this.db.prepare('SELECT id FROM memories WHERE seq IS NULL ORDER BY rowid').all() as { id: string }[];
+          if (withoutSeq.length) {
+            let nextSeq = Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM memories').get() as { m: number }).m);
+            const setSeq = this.db.prepare('UPDATE memories SET seq = ? WHERE id = ?');
+            for (const r of withoutSeq) setSeq.run(++nextSeq, r.id);
+          }
+          const rows = this.db.prepare('SELECT id, seq, text, state FROM memories').all() as {
+            id: string;
+            seq: number;
+            text: string;
+            state: string;
+          }[];
+          const setLen = this.db.prepare('UPDATE memories SET terms_len = ? WHERE id = ?');
+          const ins = this.db.prepare('INSERT INTO memories_fts (rowid, terms) VALUES (?, ?)');
+          let active = 0;
+          for (const r of rows) {
+            const terms = memoryTerms(r.text);
+            setLen.run(Math.max(1, terms.length), r.id);
+            if (r.state === 'active') {
+              ins.run(r.seq, terms.map(ftsToken).join(' '));
+              active++;
+            }
+          }
+          this.db
+            .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .run(JSON.stringify({ v: version, rows: active }));
+        });
+      }
+      this._memoryIndexMode = 'fts5';
+      return 'fts5';
+    } catch (err) {
+      console.error('[memory] lexical index unavailable, recall scans:', err);
+      this._memoryIndexMode = 'scan';
+      return 'scan';
+    }
+  }
+
   /** Every note, whatever its state, the most recently changed first. */
   memoryNotes(): MemoryNote[] {
     return (this.db.prepare('SELECT * FROM memories ORDER BY updated_at DESC, rowid DESC').all() as unknown as MemoryRow[]).map(
@@ -6932,21 +7032,107 @@ export class Store {
     return row ? toMemoryNote(row) : undefined;
   }
 
-  /** How many notes there are, whatever their state. */
+  /** How many non-archived (`active` + `pending`) notes there are (counts toward `MEMORY_LIMITS.maxNotes`). */
   memoryCount(): number {
-    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM memories').get() as { n: number }).n);
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state != 'archived'").get() as { n: number }).n);
   }
 
-  /** Saves a note, new or changed (the whole row). */
+  /** Active pinned notes holding in `cwds` (everywhere or one of `cwds`), newest first. */
+  pinnedNotes(cwds: readonly string[]): MemoryNote[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM memories
+           WHERE state = 'active' AND pinned IS NOT NULL
+             AND (cwd IS NULL OR cwd = '' OR cwd IN (SELECT value FROM json_each(?)))
+           ORDER BY updated_at DESC, rowid DESC`,
+        )
+        .all(JSON.stringify(cwds)) as unknown as MemoryRow[]
+    ).map(toMemoryNote);
+  }
+
+  /** Lexical FTS5 candidates matching `match` (hex-encoded quoted OR query), matching `recallFor()` filters. */
+  recallCandidates(
+    match: string,
+    cwds: readonly string[],
+    convId: string | undefined,
+    seenIds: readonly string[],
+    limit: number,
+  ): MemoryNote[] {
+    if (!match || this._memoryIndexMode !== 'fts5') return [];
+    return (
+      this.db
+        .prepare(
+          `SELECT m.* FROM memories_fts f JOIN memories m ON m.seq = f.rowid
+           WHERE memories_fts MATCH ?
+             AND m.state = 'active' AND m.pinned IS NULL
+             AND (m.cwd IS NULL OR m.cwd = '' OR m.cwd IN (SELECT value FROM json_each(?)))
+             AND (? IS NULL OR m.conversation_id IS NULL OR m.conversation_id != ?)
+             AND m.id NOT IN (SELECT value FROM json_each(?))
+           ORDER BY m.updated_at DESC, m.rowid DESC
+           LIMIT ?`,
+        )
+        .all(match, JSON.stringify(cwds), nul(convId), nul(convId), JSON.stringify(seenIds), limit) as unknown as MemoryRow[]
+    ).map(toMemoryNote);
+  }
+
+  /** Full-corpus `n` and `avgdl` over the exact filter set of `recallCandidates()` (without MATCH). */
+  corpusStats(cwds: readonly string[], convId: string | undefined, seenIds: readonly string[]): { n: number; avgdl: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(terms_len, 1)), 0) AS total FROM memories m
+         WHERE m.state = 'active' AND m.pinned IS NULL
+           AND (m.cwd IS NULL OR m.cwd = '' OR m.cwd IN (SELECT value FROM json_each(?)))
+           AND (? IS NULL OR m.conversation_id IS NULL OR m.conversation_id != ?)
+           AND m.id NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .get(JSON.stringify(cwds), nul(convId), nul(convId), JSON.stringify(seenIds)) as { n: number; total: number };
+    const n = Number(row.n);
+    const total = Number(row.total);
+    return { n, avgdl: n > 0 ? total / n : 1 };
+  }
+
+  /** Pending memory notes plus active notes with a pending archive/pin proposal, for the attention digest. */
+  pendingMemoryReviewSummary(): { count: number; oldestAt: number | undefined } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n,
+                MIN(CASE WHEN state = 'pending' THEN updated_at ELSE proposed_at END) AS oldest
+         FROM memories
+         WHERE state = 'pending' OR (state = 'active' AND proposed_op IS NOT NULL)`,
+      )
+      .get() as { n: number; oldest: number | null };
+    return { count: Number(row.n), oldestAt: row.oldest !== null ? Number(row.oldest) : undefined };
+  }
+
+  /** Saves a note, new or changed (the whole row), keeping `seq`, `terms_len`, `archived_at`, proposals, and FTS in sync. */
   saveMemoryNote(n: MemoryNote): void {
+    const existing = this.db.prepare('SELECT seq, state, archived_at FROM memories WHERE id = ?').get(n.id) as
+      | { seq: number | null; state: string; archived_at: number | null }
+      | undefined;
+    const seq =
+      existing?.seq ?? Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM memories').get() as { m: number }).m) + 1;
+    const terms = memoryTerms(n.text);
+    const termsLen = Math.max(1, terms.length);
+    const archivedAt =
+      n.state === 'archived'
+        ? (n.archivedAt ?? (existing?.state === 'archived' && existing.archived_at != null ? existing.archived_at : n.updatedAt))
+        : null;
     this.db
       .prepare(
-        `INSERT INTO memories (id, text, cwd, basis, state, pinned, author, replaces, conversation_id, message_id, reason, created_at, updated_at, used_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO memories (
+           id, text, cwd, basis, state, pinned, author, replaces, conversation_id, message_id, reason,
+           created_at, updated_at, used_at, seq, terms_len, archived_at,
+           proposed_op, proposed_by, proposed_reason, proposed_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            text = excluded.text, cwd = excluded.cwd, basis = excluded.basis, state = excluded.state, pinned = excluded.pinned,
            author = excluded.author, replaces = excluded.replaces, conversation_id = excluded.conversation_id,
-           message_id = excluded.message_id, reason = excluded.reason, updated_at = excluded.updated_at, used_at = excluded.used_at`,
+           message_id = excluded.message_id, reason = excluded.reason, updated_at = excluded.updated_at, used_at = excluded.used_at,
+           seq = COALESCE(memories.seq, excluded.seq), terms_len = excluded.terms_len, archived_at = excluded.archived_at,
+           proposed_op = excluded.proposed_op, proposed_by = excluded.proposed_by,
+           proposed_reason = excluded.proposed_reason, proposed_at = excluded.proposed_at`,
       )
       .run(
         n.id,
@@ -6964,7 +7150,31 @@ export class Store {
         n.createdAt,
         n.updatedAt,
         nul(n.usedAt),
+        seq,
+        termsLen,
+        archivedAt,
+        nul(n.proposal?.op),
+        n.proposal ? JSON.stringify(n.proposal.by) : null,
+        nul(n.proposal?.reason),
+        nul(n.proposal?.at),
       );
+    if (this._memoryIndexMode === 'fts5') {
+      try {
+        this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(seq);
+        if (n.state === 'active') {
+          this.db.prepare('INSERT INTO memories_fts (rowid, terms) VALUES (?, ?)').run(seq, terms.map(ftsToken).join(' '));
+        }
+        const activeCount = Number(
+          (this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n,
+        );
+        this.db
+          .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+          .run(JSON.stringify({ v: MEMORY_TERMS_VERSION, rows: activeCount }));
+      } catch (err) {
+        console.error('[memory] lexical index update failed, falling back to scan:', err);
+        this._memoryIndexMode = 'scan';
+      }
+    }
   }
 
   /** Several memory writes as one: all of them, or none when one fails. `fn` may not start a transaction itself. */
@@ -6973,7 +7183,52 @@ export class Store {
   }
 
   deleteMemoryNote(id: string): boolean {
-    return Number(this.db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes) > 0;
+    const existing = this.db.prepare('SELECT seq FROM memories WHERE id = ?').get(id) as { seq: number | null } | undefined;
+    const deleted = Number(this.db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes) > 0;
+    if (deleted && this._memoryIndexMode === 'fts5' && existing?.seq != null) {
+      try {
+        this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?').run(existing.seq);
+        const activeCount = Number(
+          (this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE state = 'active'").get() as { n: number }).n,
+        );
+        this.db
+          .prepare("INSERT INTO app_settings (key, value) VALUES ('memory_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+          .run(JSON.stringify({ v: MEMORY_TERMS_VERSION, rows: activeCount }));
+      } catch (err) {
+        console.error('[memory] lexical index delete failed, falling back to scan:', err);
+        this._memoryIndexMode = 'scan';
+      }
+    }
+    return deleted;
+  }
+
+  /**
+   * System-only retention purge: removes archived notes whose `archived_at <= cutoffMs` in one transaction,
+   * syncing `memories_fts`. Never called by any agent or lead path.
+   */
+  purgeExpiredArchives(cutoffMs: number): number {
+    return transaction(this.db, () => {
+      const doomed = this.db
+        .prepare("SELECT id, seq FROM memories WHERE state = 'archived' AND archived_at IS NOT NULL AND archived_at <= ?")
+        .all(cutoffMs) as { id: string; seq: number | null }[];
+      if (!doomed.length) return 0;
+      const delRow = this.db.prepare("DELETE FROM memories WHERE id = ? AND state = 'archived'");
+      const delFts = this._memoryIndexMode === 'fts5' ? this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?') : undefined;
+      let removed = 0;
+      for (const r of doomed) {
+        if (Number(delRow.run(r.id).changes) > 0) {
+          removed++;
+          if (delFts && r.seq != null) {
+            try {
+              delFts.run(r.seq);
+            } catch {
+              /* archived rows are absent from FTS; ignore */
+            }
+          }
+        }
+      }
+      return removed;
+    });
   }
 
   /** Notes given to an agent with a conversation's messages: when they last were. */

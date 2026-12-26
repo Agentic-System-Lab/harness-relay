@@ -1368,6 +1368,15 @@ export type MemoryState = (typeof MEMORY_STATES)[number];
 /** Who wrote a note, or last changed it: the user, a conversation's agent, or the lead agent tidying. */
 export type MemoryAuthor = { kind: 'user' } | { kind: 'agent'; name: string; provider: Provider } | { kind: 'lead'; provider: Provider };
 
+/** A change an agent or the lead asked for that waits for the user; the note itself stays as it is until then. */
+export type MemoryProposalOp = 'archive' | 'pin';
+export interface MemoryProposal {
+  op: MemoryProposalOp;
+  by: MemoryAuthor;
+  reason?: string;
+  at: number;
+}
+
 export interface MemoryNote {
   id: string;
   text: string;
@@ -1395,6 +1404,10 @@ export interface MemoryNote {
   updatedAt: number;
   /** When an agent was last given it with a conversation's messages (recall). */
   usedAt?: number;
+  /** When the note was set aside (retention clock); absent for non-archived notes. */
+  archivedAt?: number;
+  /** A pending archive or pin change proposed by an agent or lead; the note itself stays active until decided. */
+  proposal?: MemoryProposal;
 }
 
 export interface MemorySettings {
@@ -1407,6 +1420,10 @@ export interface MemorySettings {
   review: boolean;
   /** The lead agent tidies the notes in the background now and then (`MEMORY_LIMITS.tidyAfterChanges`, `tidyHours`). */
   autoTidy: boolean;
+  /** Days an archived note stays restorable before Harness Relay deletes it (0 = never). Default 30, 0–365. */
+  archiveRetentionDays?: number;
+  /** Use legacy BM25-only ranking (equivalent to `NEUTRAL_WEIGHTS`) instead of multi-signal ranking. Default false. */
+  legacyRanking?: boolean;
 }
 
 /** The lead agent's last tidying: when it ended, how many changes it made, what it said, or why it failed. */
@@ -1428,6 +1445,12 @@ export interface MemoryView {
   tidying: boolean;
   /** Notes saved or changed since the last tidying. */
   changedSinceTidy: number;
+  /** Note ids with a proposal waiting for the user, oldest first (also in `notes`). */
+  proposals?: string[];
+  /** Archived notes deleted by the retention policy since the last view. */
+  purgedSinceView?: number;
+  /** Lexical index backend currently active for recall (`fts5` or `scan` fallback). */
+  index?: 'fts5' | 'scan';
 }
 
 export interface MemoryNoteCreate {
@@ -1444,12 +1467,14 @@ export interface MemoryNoteUpdate {
   pinned?: boolean;
   /** `active` keeps a waiting note or restores a set-aside one; `archived` sets it aside. */
   state?: 'active' | 'archived';
+  /** Accept or reject a pending archive/pin proposal on this note. */
+  proposal?: 'accept' | 'reject';
 }
 
 export const MEMORY_LIMITS = {
   /** A note's length. */
   noteChars: 1000,
-  /** Notes kept, whatever their state: past it an agent's new note is not saved. */
+  /** Non-archived (active + pending) notes kept: past it an agent's new note is not saved. */
   maxNotes: 1000,
   /** Blocks taken from one reply. */
   perReply: 8,
@@ -1466,6 +1491,21 @@ export const MEMORY_LIMITS = {
   /** Notes one tidying reads (the newest), and how much of each source conversation. */
   tidyNotes: 300,
   tidySourceChars: 3000,
+  /** Token budgets of the rendered sections (lines + tags); the char limits above still hold as well. */
+  pinnedTokens: 1600,
+  recallTokens: 1200,
+  /** The fewest tokens a clipped note keeps; below that it is skipped. At most one clipped note per section. */
+  minClipTokens: 120,
+  /** Of the recalled notes, how many may come from teammates' words alone. */
+  teammateSlots: 2,
+  /** Teammates' words read for the query: the latest, at most this many chars. */
+  teammateQueryChars: 4000,
+  /** Candidate rows the lexical index returns before ranking. */
+  recallCandidates: 2000,
+  /** Distinct query terms put in one FTS MATCH; more → that turn's recall scans, as today. */
+  ftsQueryTerms: 128,
+  /** Archived notes kept this many days by default (0: kept until the user deletes them). */
+  archiveRetentionDays: 30,
 } as const;
 
 /** One note a reply saved, corrected or forgot (`MessagePart` `memory`), as its card shows it. */
@@ -1474,16 +1514,17 @@ export interface MemoryPartNote {
   id?: string;
   text: string;
   op: 'saved' | 'updated' | 'forgotten';
-  /** Where the note stands now (`deleted`: the user deleted it), or `skipped`: the block was not taken. */
-  status: MemoryState | 'deleted' | 'skipped';
+  /** Where the note stands now (`deleted`: the user deleted it; `proposed`: waits for the user), or `skipped`: the block was not taken. */
+  status: MemoryState | 'deleted' | 'skipped' | 'proposed';
   cwd?: string;
   basis?: MemoryBasis;
   /**
    * Why a block was not taken: `unknown`, no such note; `user-note`, the user's own note, which only
    * the user changes or removes (a correction of one waits for them); `full`, the memory holds
-   * `MEMORY_LIMITS.maxNotes` notes; `empty`, the block had no text.
+   * `MEMORY_LIMITS.maxNotes` non-archived notes; `empty`, the block had no text; `proposed`, an
+   * earlier proposal on this note already waits for the user.
    */
-  skipped?: 'unknown' | 'user-note' | 'full' | 'empty';
+  skipped?: 'unknown' | 'user-note' | 'full' | 'empty' | 'proposed';
 }
 
 // --- What each CLI loads by itself (its own skills, MCP servers and memory) -------------------

@@ -662,6 +662,8 @@ const zhTW = {
   memoryReplyRemoved: '記下它的回覆已重試或因編輯而移除',
   memoryOff: '長期記憶已關閉。',
   memoryNothingToTidy: '還沒有記憶可以整理。',
+  memoryNoProposal: '這則記憶沒有待確認的變更提案。',
+  memoryPinnedFull: (max: number) => `釘選記憶已達上限 ${max} 則，請先解除一些釘選再接受。`,
 
   // Suggestions to explore (Settings → Members → Lead member)
   suggestions: {
@@ -2796,6 +2798,8 @@ const en: ServerMessages = {
   memoryReplyRemoved: 'The reply that saved it was retried or edited away',
   memoryOff: 'Long-term memory is off.',
   memoryNothingToTidy: 'There are no notes to tidy yet.',
+  memoryNoProposal: 'This memory note has no pending proposal.',
+  memoryPinnedFull: (max: number) => `Pinned notes are at their limit (${max}): unpin one before accepting.`,
 
   suggestions: {
     notFound: 'Suggestion not found',

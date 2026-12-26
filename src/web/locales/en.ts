@@ -2148,12 +2148,20 @@ export const en: Messages = {
     card: {
       title: 'Long-term memory',
       op: { saved: 'Saved', updated: 'Corrected', forgotten: 'Set aside' },
-      status: { active: 'In use', pending: 'Waiting for you', archived: 'Set aside', deleted: 'Deleted', skipped: 'Not saved' },
+      status: {
+        active: 'In use',
+        pending: 'Waiting for you',
+        proposed: 'Proposal waiting',
+        archived: 'Set aside',
+        deleted: 'Deleted',
+        skipped: 'Not saved',
+      },
       skipped: {
         unknown: 'No such note',
         'user-note': 'This note is yours: only you change it',
         full: 'Long-term memory is full',
         empty: 'It was empty',
+        proposed: 'A proposal is already waiting on this note',
       },
       manage: 'Manage in Settings',
     },

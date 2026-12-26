@@ -22,14 +22,40 @@ export type MemoryOp =
   | { kind: 'remember'; text: string; id?: string; scope?: 'everywhere' | 'project'; basis?: MemoryBasis }
   | { kind: 'forget'; id: string; reason?: string };
 
+/** What kind of change is attempted on a memory note. */
+export type MemoryChangeOp = 'write' | 'correct' | 'archive' | 'pin' | 'unpin';
+/** What the unified governance table decides (`memory_change_review` in `bend/features.bend`). */
+export type MemoryChangeVerdict = 'apply' | 'review' | 'refuse';
+
+/**
+ * Single rule table governing memory writes, corrections, archives, pins, and unpins
+ * (`memory_change_review` in `bend/features.bend`):
+ * - User actions always apply immediately.
+ * - On the user's own note (user-authored or user-pinned), agents/lead can only propose a `correct`
+ *   (waits for review); archive, pin, and unpin are refused.
+ * - `unpin` is lead-only and exempt from review when demoting a lead pin (`pinnedBy === 'lead'`);
+ *   agents are always refused.
+ * - `everywhere` (`!cwd`) writes, corrections, archives, and pins ALWAYS wait for user review.
+ * - Folder-scoped (`cwd` set) changes follow the `review` switch.
+ */
+export function memoryChangeReview(o: {
+  actor: 'user' | 'agent' | 'lead';
+  op: MemoryChangeOp;
+  cwd?: string;
+  review: boolean;
+  usersOwn?: boolean;
+  pinnedBy?: 'user' | 'lead';
+}): MemoryChangeVerdict {
+  if (o.actor === 'user') return 'apply';
+  if (o.usersOwn) return o.op === 'correct' ? 'review' : 'refuse';
+  if (o.op === 'unpin') return o.actor === 'lead' && o.pinnedBy === 'lead' ? 'apply' : 'refuse';
+  if (!o.cwd) return 'review';
+  return o.review ? 'review' : 'apply';
+}
+
 /**
  * Whether a memory write must enter `pending` status for user approval before taking effect
- * (`memory_needs_review` in `bend/features.bend`):
- * - User writes in Settings take effect immediately (`actor === 'user'`).
- * - Any agent or lead-tidy write whose target scope is `everywhere` (`!cwd`) ALWAYS enters `pending`,
- *   even when the user's `review` switch is off.
- * - Any correction of a user-authored or user-pinned note ALWAYS enters `pending`.
- * - Folder-scoped (`cwd` set) agent and lead-tidy writes follow `review`.
+ * (`memory_needs_review` in `bend/features.bend`): compatibility wrapper over `memoryChangeReview()`.
  */
 export function memoryNeedsReview(o: {
   actor: 'user' | 'agent' | 'lead';
@@ -37,9 +63,23 @@ export function memoryNeedsReview(o: {
   review: boolean;
   replacesUserNote?: boolean;
 }): boolean {
-  if (o.actor === 'user') return false;
-  if (!o.cwd) return true;
-  return o.review || Boolean(o.replacesUserNote);
+  return (
+    memoryChangeReview({
+      actor: o.actor,
+      op: o.replacesUserNote ? 'correct' : 'write',
+      cwd: o.cwd,
+      review: o.review,
+      usersOwn: o.replacesUserNote,
+    }) === 'review'
+  );
+}
+
+/** Whether a note counts toward `MEMORY_LIMITS.maxNotes`: archived notes never occupy capacity. */
+export const countsTowardLimit = (n: Pick<MemoryNote, 'state'>): boolean => n.state !== 'archived';
+
+/** Whether an archived note has passed its retention window and may be purged by the system. */
+export function archiveExpired(n: Pick<MemoryNote, 'state' | 'archivedAt'>, now: number, days: number): boolean {
+  return days > 0 && n.state === 'archived' && n.archivedAt !== undefined && n.archivedAt + days * 86_400_000 <= now;
 }
 
 /** A fence's opening or closing line: three or more backticks or tildes, indented at most three spaces. */
@@ -287,17 +327,82 @@ export function memoryTerms(text: string): string[] {
   return out;
 }
 
+/** One `memoryTerms()` term encoded as a lowercase UTF-8 hex ASCII token for FTS5 `ascii` tokenizer. */
+export function ftsToken(term: string): string {
+  let hex = '';
+  const bytes = new TextEncoder().encode(term);
+  for (let i = 0; i < bytes.length; i++) hex += bytes[i]!.toString(16).padStart(2, '0');
+  return hex;
+}
+
+/** Build a safe FTS5 MATCH query from unique terms: hex-encoded, double-quoted, OR-joined. */
+export function quoteFts(terms: readonly string[]): string {
+  const uniq: string[] = [];
+  const seen = new Set<string>();
+  for (const t of terms) {
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    uniq.push(`"${ftsToken(t)}"`);
+  }
+  return uniq.join(' OR ');
+}
+
+/** Strip fenced code blocks from teammate text before building a recall query. */
+export function stripFencedCode(text: string): string {
+  if (!text.includes('```') && !text.includes('~~~')) return text;
+  const src = text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
+  let out = '';
+  let pos = 0;
+  while (pos < src.length) {
+    const end = lineEnd(src, pos);
+    const next = end < src.length ? end + 1 : src.length;
+    const line = src.slice(pos, end);
+    const fence = FENCE.exec(line);
+    if (fence) {
+      pos = fenceEnd(src, end, fence[1]!);
+      continue;
+    }
+    out += src.slice(pos, next);
+    pos = next;
+  }
+  return out;
+}
+
+/** Take the latest texts up to `maxChars` total characters (preserving order of the kept suffix). */
+export function latestChars(texts: readonly string[], maxChars: number): string {
+  if (maxChars <= 0 || !texts.length) return '';
+  const kept: string[] = [];
+  let used = 0;
+  for (let i = texts.length - 1; i >= 0; i--) {
+    const t = texts[i]!.trim();
+    if (!t) continue;
+    const sep = kept.length ? 1 : 0;
+    if (used + sep + t.length <= maxChars) {
+      kept.unshift(t);
+      used += sep + t.length;
+    } else {
+      const room = maxChars - used - sep;
+      if (room > 0) kept.unshift(t.slice(t.length - room));
+      break;
+    }
+  }
+  return kept.join('\n').trim();
+}
+
 /** The lowest score a recalled note needs: a term the notes rarely have, or a few common ones. */
 export const RECALL_MIN_SCORE = 1.5;
 
 /**
  * How well each note matches `query` (BM25 over the notes, as if there were at least ten), the best
- * first; notes below `min` are left out.
+ * first; notes below `min` are left out. When `stats` is given (from the full in-scope corpus), `n`
+ * and `avgdl` come from `stats` so ranking a lexical candidate subset matches ranking the full corpus
+ * bit-for-bit.
  */
 export function rankNotes<T extends { text: string }>(
   notes: readonly T[],
   query: string,
   min = RECALL_MIN_SCORE,
+  stats?: { n: number; avgdl: number },
 ): { note: T; score: number }[] {
   const q = new Set(memoryTerms(query));
   if (!q.size || !notes.length) return [];
@@ -309,8 +414,8 @@ export function rankNotes<T extends { text: string }>(
   });
   const df = new Map<string, number>();
   for (const d of docs) for (const t of d.tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
-  const n = Math.max(docs.length, 10);
-  const avg = docs.reduce((s, d) => s + d.len, 0) / docs.length;
+  const n = Math.max(stats ? stats.n : docs.length, 10);
+  const avg = stats ? (stats.avgdl > 0 ? stats.avgdl : 1) : docs.reduce((s, d) => s + d.len, 0) / docs.length;
   const k1 = 1.2;
   const b = 0.75;
   return docs
@@ -326,13 +431,234 @@ export function rankNotes<T extends { text: string }>(
     .sort((x, y) => y.score - x.score);
 }
 
+/** Multi-signal ranking inputs for one candidate note. */
+export interface NoteSignals {
+  bm25User: number;
+  bm25Mate: number;
+  inCwd: boolean;
+  basis: MemoryBasis;
+  updatedAt: number;
+  usedAt?: number;
+}
+
+export interface RankWeights {
+  mate: number;
+  cwd: number;
+  basis: Record<MemoryBasis, number>;
+  recencyFloor: number;
+  recencyHalfLifeDays: number;
+  useBoost: number;
+  useHalfLifeDays: number;
+}
+
+/** Neutral weights: mathematically identical to legacy `recallFor()` ranking. */
+export const NEUTRAL_WEIGHTS: RankWeights = {
+  mate: 0,
+  cwd: 1.25,
+  basis: { user: 1, checked: 1, inferred: 1 },
+  recencyFloor: 1,
+  recencyHalfLifeDays: 90,
+  useBoost: 0,
+  useHalfLifeDays: 30,
+};
+
+/** Default multi-signal weights favoring verified/user notes, recent updates, and recent usage. */
+export const RANK_WEIGHTS: RankWeights = {
+  mate: 0.35,
+  cwd: 1.25,
+  basis: { user: 1.15, checked: 1.05, inferred: 0.9 },
+  recencyFloor: 0.85,
+  recencyHalfLifeDays: 90,
+  useBoost: 0.1,
+  useHalfLifeDays: 30,
+};
+
+/** Combine BM25 relevance with scope, basis, recency, and usage signals. Threshold checks `relevance` only. */
+export function scoreNote(s: NoteSignals, w: RankWeights, now: number): { relevance: number; score: number } {
+  const relevance = s.bm25User + w.mate * s.bm25Mate;
+  const ageMs = Math.max(0, now - s.updatedAt);
+  const recency =
+    w.recencyFloor === 1 ? 1 : w.recencyFloor + (1 - w.recencyFloor) * 2 ** (-ageMs / (w.recencyHalfLifeDays * 86_400_000));
+  const useAgeMs = s.usedAt !== undefined ? Math.max(0, now - s.usedAt) : 0;
+  const use =
+    w.useBoost === 0 || s.usedAt === undefined ? 1 : 1 + w.useBoost * 2 ** (-useAgeMs / (w.useHalfLifeDays * 86_400_000));
+  return { relevance, score: relevance * (s.inCwd ? w.cwd : 1) * w.basis[s.basis] * recency * use };
+}
+
+/** One ranked candidate list from a retrieval source (lexical or optional local vector). */
+export interface RankedList {
+  source: 'lexical' | 'vector';
+  items: { id: string; score: number }[];
+}
+
+/**
+ * Fuse ranked lists deterministically.
+ * - With a single non-empty list: identity (preserves exact scores and order).
+ * - With multiple non-empty lists (P1 M1b hybrid lexical + vector): weighted Reciprocal Rank Fusion.
+ */
+export function fuseRanked(
+  lists: readonly RankedList[],
+  o?: { k?: number; weights?: Partial<Record<RankedList['source'], number>> },
+): { id: string; score: number }[] {
+  const active = lists.filter((l) => l.items.length > 0);
+  if (active.length === 0) return [];
+  if (active.length === 1) return active[0]!.items.map((x) => ({ id: x.id, score: x.score }));
+  const k = o?.k ?? 60;
+  const totals = new Map<string, number>();
+  const firstSeen = new Map<string, number>();
+  let order = 0;
+  for (const list of active) {
+    const weight = o?.weights?.[list.source] ?? 1;
+    for (let rank = 0; rank < list.items.length; rank++) {
+      const id = list.items[rank]!.id;
+      if (!firstSeen.has(id)) firstSeen.set(id, order++);
+      totals.set(id, (totals.get(id) ?? 0) + weight / (k + rank + 1));
+    }
+  }
+  return [...totals.entries()]
+    .map(([id, score]) => ({ id, score }))
+    .sort((a, b) => b.score - a.score || firstSeen.get(a.id)! - firstSeen.get(b.id)!);
+}
+
+/** Upper-leaning token weights per character class: deterministic, no runtime tokenizer dependency. */
+export const TOKEN_WEIGHTS = {
+  cjk: 1.0,
+  asciiWord: 0.3,
+  space: 0.1,
+  punct: 0.5,
+  otherLetter: 0.5,
+  other: 2.0,
+  perLine: 2,
+} as const;
+
+const OTHER_LETTER = /\p{L}/u;
+
+/** Deterministic upper-leaning local token count estimator (CJK-aware, zero external dependencies). */
+export function estimateTokens(s: string): number {
+  if (!s) return 0;
+  let sum = 0;
+  let newlines = 0;
+  for (const ch of s) {
+    if (ch === '\n') {
+      newlines++;
+      continue;
+    }
+    const cp = ch.codePointAt(0)!;
+    if (cp <= 0x7f) {
+      if ((cp >= 0x30 && cp <= 0x39) || (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)) {
+        sum += TOKEN_WEIGHTS.asciiWord;
+      } else if (cp === 0x20 || cp === 0x09 || cp === 0x0d) {
+        sum += TOKEN_WEIGHTS.space;
+      } else {
+        sum += TOKEN_WEIGHTS.punct;
+      }
+    } else if (CJK.test(ch)) {
+      sum += TOKEN_WEIGHTS.cjk;
+    } else if (OTHER_LETTER.test(ch)) {
+      sum += TOKEN_WEIGHTS.otherLetter;
+    } else {
+      sum += TOKEN_WEIGHTS.other;
+    }
+  }
+  return Math.ceil(sum) + newlines * TOKEN_WEIGHTS.perLine;
+}
+
+const GRAPHEME_SEGMENTER =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
+
+/** Split a string into grapheme clusters so clipping never breaks surrogate pairs or combining marks. */
+export function splitGraphemes(s: string): string[] {
+  if (!GRAPHEME_SEGMENTER) return [...s];
+  const out: string[] = [];
+  for (const seg of GRAPHEME_SEGMENTER.segment(s)) out.push(seg.segment);
+  return out;
+}
+
+export interface FitOptions {
+  maxTokens: number;
+  maxChars: number;
+  maxNotes?: number;
+  overheadTokens: number;
+  render: (n: MemoryNote, clipText?: string) => string;
+  clippable: (n: MemoryNote, rank: number) => boolean;
+  minClipTokens?: number;
+}
+
+export interface FitResult {
+  notes: { note: MemoryNote; clipped: boolean; clipText?: string }[];
+  tokens: number;
+  chars: number;
+}
+
+export const CLIP_SUFFIX = ' …[clipped]';
+
+/**
+ * Pack ordered notes into a rendered memory section respecting both the token budget (on the full
+ * rendered lines + wrapper overhead) and the legacy character cap (on `n.text.length`).
+ * At most one eligible high-priority note that exceeds remaining budget is binary-search clipped on
+ * grapheme boundaries if at least `minClipTokens` remain.
+ */
+export function fitSection(ordered: readonly MemoryNote[], o: FitOptions): FitResult {
+  const maxNotes = o.maxNotes ?? Infinity;
+  const minClipTokens = o.minClipTokens ?? MEMORY_LIMITS.minClipTokens;
+  const out: { note: MemoryNote; clipped: boolean; clipText?: string }[] = [];
+  let usedTokens = o.overheadTokens;
+  let usedChars = 0;
+  let clippedAny = false;
+
+  for (let rank = 0; rank < ordered.length; rank++) {
+    if (out.length >= maxNotes) break;
+    const n = ordered[rank]!;
+    const line = o.render(n);
+    const lineTokens = estimateTokens(line) + (out.length > 0 ? TOKEN_WEIGHTS.perLine : 0);
+    const fitsTokens = usedTokens + lineTokens <= o.maxTokens;
+    const fitsChars = usedChars + n.text.length <= o.maxChars;
+    if (fitsTokens && fitsChars) {
+      out.push({ note: n, clipped: false });
+      usedTokens += lineTokens;
+      usedChars += n.text.length;
+      continue;
+    }
+    const remainingTokens = o.maxTokens - usedTokens - (out.length > 0 ? TOKEN_WEIGHTS.perLine : 0);
+    const remainingChars = o.maxChars - usedChars;
+    if (!clippedAny && o.clippable(n, rank) && remainingTokens >= minClipTokens && remainingChars > CLIP_SUFFIX.length + 1) {
+      const graphemes = splitGraphemes(n.text);
+      let lo = 1;
+      let hi = graphemes.length - 1;
+      let best: { text: string; tokens: number; chars: number } | undefined;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const candidateText = graphemes.slice(0, mid).join('').trimEnd() + CLIP_SUFFIX;
+        if (candidateText.length > remainingChars) {
+          hi = mid - 1;
+          continue;
+        }
+        const candidateTokens = estimateTokens(o.render(n, candidateText));
+        if (candidateTokens <= remainingTokens) {
+          best = { text: candidateText, tokens: candidateTokens, chars: candidateText.length };
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (best && best.tokens >= Math.min(minClipTokens, remainingTokens)) {
+        out.push({ note: n, clipped: true, clipText: best.text });
+        usedTokens += best.tokens + (out.length > 1 ? TOKEN_WEIGHTS.perLine : 0);
+        usedChars += best.chars;
+        clippedAny = true;
+      }
+    }
+  }
+  return { notes: out, tokens: usedTokens, chars: usedChars };
+}
+
 /** Whether a note holds in a conversation with these working directories. */
 export function inScope(note: Pick<MemoryNote, 'cwd'>, cwds: readonly string[]): boolean {
   return !note.cwd || cwds.includes(note.cwd);
 }
 
 /** Notes in order until their text reaches `chars` (one too long for what is left is passed over), at most `limit`. */
-function within<T extends { text: string }>(notes: readonly T[], chars: number, limit = Infinity): T[] {
+export function within<T extends { text: string }>(notes: readonly T[], chars: number, limit = Infinity): T[] {
   const out: T[] = [];
   let used = 0;
   for (const n of notes) {

@@ -2189,12 +2189,13 @@ export const zhTW = {
     card: {
       title: '長期記憶',
       op: { saved: '記下', updated: '修正', forgotten: '擱置' },
-      status: { active: '使用中', pending: '待你保留', archived: '已擱置', deleted: '已刪除', skipped: '未記下' },
+      status: { active: '使用中', pending: '待你保留', proposed: '待你確認提案', archived: '已擱置', deleted: '已刪除', skipped: '未記下' },
       skipped: {
         unknown: '找不到這則記憶',
         'user-note': '這是你寫的記憶，只有你能修改',
         full: '長期記憶已滿',
         empty: '內容是空的',
+        proposed: '已有待確認的變更提案',
       },
       manage: '在設定中管理',
     },

@@ -101,6 +101,10 @@ export interface ServerConfig extends ServerLimits {
    * member: on unless `RELAY_LONG_TERM_MEMORY=off`.
    */
   longTermMemory: boolean;
+  /** Default days archived memory notes stay restorable (`RELAY_MEMORY_ARCHIVE_RETENTION_DAYS`, 0–365, default 30). */
+  memoryArchiveRetentionDays: number;
+  /** Whether to use legacy BM25-only memory ranking (`RELAY_MEMORY_LEGACY_RANKING=on`, default off). */
+  memoryLegacyRanking: boolean;
   /**
    * Whether the lead agent suggests topics to explore from the user's chats (`Suggestions.config`), until it is
    * changed in Settings → Members → Lead member: on unless `RELAY_SUGGESTIONS=off`.
@@ -360,6 +364,17 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const focusReading = onUnlessOff('RELAY_FOCUS_READING');
   const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
+  const memoryArchiveRetentionDays = (() => {
+    const raw = env.RELAY_MEMORY_ARCHIVE_RETENTION_DAYS?.trim();
+    if (!raw) return 30;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 365) {
+      problems.push(`RELAY_MEMORY_ARCHIVE_RETENTION_DAYS=${raw} must be a whole number from 0 to 365.`);
+      return 30;
+    }
+    return n;
+  })();
+  const memoryLegacyRanking = onOff('RELAY_MEMORY_LEGACY_RANKING');
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
   const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
@@ -473,6 +488,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     focusReading,
     memberAvatars,
     longTermMemory,
+    memoryArchiveRetentionDays,
+    memoryLegacyRanking,
     suggestions,
     backgroundJobs,
     generativeUi,

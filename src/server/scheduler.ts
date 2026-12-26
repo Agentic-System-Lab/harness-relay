@@ -186,6 +186,11 @@ export class Scheduler {
       } catch (err) {
         console.warn('[scheduler] could not prune the durable tables:', (err as Error).message);
       }
+      try {
+        this.orchestrator.memory?.purgeExpiredArchives(now);
+      } catch (err) {
+        console.warn('[scheduler] could not purge expired archived memory notes:', (err as Error).message);
+      }
     }
     for (const due of this.store.durable.dueTimers(now)) {
       if (this.stopped) return;

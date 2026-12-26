@@ -49,8 +49,11 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 97 takes away: RFC-001 memory columns, indexes, and derived FTS table. */
+const UNDO_SCHEMA_97 =
+  'DROP TABLE IF EXISTS memories_fts; DROP INDEX IF EXISTS memories_proposed; DROP INDEX IF EXISTS memories_archived; DROP INDEX IF EXISTS memories_live; DROP INDEX IF EXISTS memories_seq; ALTER TABLE memories DROP COLUMN proposed_at; ALTER TABLE memories DROP COLUMN proposed_reason; ALTER TABLE memories DROP COLUMN proposed_by; ALTER TABLE memories DROP COLUMN proposed_op; ALTER TABLE memories DROP COLUMN archived_at; ALTER TABLE memories DROP COLUMN terms_len; ALTER TABLE memories DROP COLUMN seq;';
 /** What a rewind to before schema 96 takes away: its column, which cannot be added twice. */
-const UNDO_SCHEMA_96 = 'ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;';
+const UNDO_SCHEMA_96 = `${UNDO_SCHEMA_97} ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;`;
 /** What a rewind to before schema 94 takes away: its column, and what came after (96), which cannot be added twice. */
 const UNDO_SCHEMA_94 = `${UNDO_SCHEMA_96} ALTER TABLE messages DROP COLUMN compaction;`;
 /** What a rewind to before schema 93 takes away: its columns, indexes, and tables, and what came after (94), which cannot be added twice. */
@@ -1582,7 +1585,8 @@ describe('Store (SQLite)', () => {
         .prepare(
           `SELECT t.name AS table_name, c.name AS column_name, c.pk
                   FROM sqlite_schema AS t JOIN pragma_table_info(t.name) AS c
-                  WHERE t.type = 'table' ORDER BY t.name, c.name`,
+                  WHERE t.type = 'table' AND t.name != 'memories_fts' AND t.name NOT LIKE 'memories_fts_%'
+                  ORDER BY t.name, c.name`,
         )
         .all();
     const latestVersion = schemaVersion();
