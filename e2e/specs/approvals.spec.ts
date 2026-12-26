@@ -382,6 +382,7 @@ test.describe('approvals', () => {
     page,
     relay,
   }) => {
+    test.skip(process.platform === 'win32', 'Claude Code has no OS sandbox on native Windows');
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' });
     await send(page, 'Install helper e2e:approve=outside');
     const card = page.getByRole('region', { name: '@Claude wants to run a command' });
@@ -421,6 +422,7 @@ test.describe('approvals', () => {
     page,
     relay,
   }) => {
+    test.skip(process.platform === 'win32', 'Claude Code has no OS sandbox on native Windows');
     const other = relay.addProject('other');
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' });
 

@@ -646,6 +646,20 @@ export function resolveBlockedFolderCandidate(
 ): string | undefined {
   const raw = blockedPath?.trim();
   if (!raw || !isAbsolute(raw)) return undefined;
+  // Reject raw paths targeting sensitive dot-directories or OS/home trees before any parent fallback,
+  // so a non-existent sensitive path (e.g. ~/.local on Windows or a missing .ssh folder) never degrades
+  // into granting its parent directory (such as homedir() or a sibling project).
+  const rawResolved = resolve(raw);
+  const rawFolded = foldCase(rawResolved);
+  const rawSegments = rawResolved.split(/[\\/]+/).filter(Boolean);
+  if (rawSegments.some((seg) => BLOCKED_FOLDER_DENY_NAMES.has(seg.toLowerCase()))) return undefined;
+  const sysTrees = [...BLOCKED_FOLDER_SYSTEM_TREES, ...windowsBlockedTrees()];
+  const homeSensitives = [join(homedir(), 'Library'), join(homedir(), '.local')];
+  for (const tree of [...sysTrees, ...homeSensitives]) {
+    for (const base of [tree, realPath(tree)]) {
+      if (!isOutsideRel(relative(foldCase(base), rawFolded))) return undefined;
+    }
+  }
   let target: string | undefined;
   try {
     if (statSync(raw).isDirectory()) target = raw;
@@ -664,17 +678,18 @@ export function resolveBlockedFolderCandidate(
   if (!target) return undefined;
   const canonical = realPath(target);
   const canFolded = foldCase(canonical);
-  // Never grant a filesystem root (e.g. `/` or `C:\`).
+  // Never grant a filesystem root (e.g. `/` or `C:\`) or the user's home directory itself.
   if (dirname(canonical) === canonical) return undefined;
+  if (sameFolder(canonical, realPath(homedir()))) return undefined;
   // Never grant a shared temp root, top-level OS directory, ~/Library, ~/.local, or Windows OS/AppData trees.
   if (tempFolders().some((tf) => sameFolder(canonical, tf))) return undefined;
   for (const exactRoot of BLOCKED_FOLDER_EXACT_ROOTS) {
     if (sameFolder(canonical, exactRoot)) return undefined;
   }
-  for (const sysTree of [...BLOCKED_FOLDER_SYSTEM_TREES, ...windowsBlockedTrees()]) {
+  for (const sysTree of sysTrees) {
     if (!isOutsideRel(relative(foldCase(realPath(sysTree)), canFolded))) return undefined;
   }
-  for (const homeSensitive of [join(homedir(), 'Library'), join(homedir(), '.local')]) {
+  for (const homeSensitive of homeSensitives) {
     if (!isOutsideRel(relative(foldCase(realPath(homeSensitive)), canFolded))) return undefined;
   }
   // Never grant a path inside sensitive dot-directories (.git, .ssh, .aws, agent configs, etc.).

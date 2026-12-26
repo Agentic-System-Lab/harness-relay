@@ -643,6 +643,11 @@ describe('Approve for me', () => {
       expect(resolveBlockedFolderCandidate('/', [conv.settings.cwd], [], () => undefined)).toBeUndefined();
       const localBin = join(homedir(), '.local');
       expect(resolveBlockedFolderCandidate(localBin, [conv.settings.cwd], [], () => undefined)).toBeUndefined();
+      // homedir() itself and non-existent sensitive paths must never degrade into granting their parent.
+      expect(resolveBlockedFolderCandidate(homedir(), [conv.settings.cwd], [], () => undefined)).toBeUndefined();
+      const homeNote = join(homedir(), 'nonexistent-note.txt');
+      expect(resolveBlockedFolderCandidate(homeNote, [conv.settings.cwd], [], () => undefined)).toBeUndefined();
+      expect(resolveBlockedFolderCandidate(join(sibling, '.aws'), [conv.settings.cwd], [], () => undefined)).toBeUndefined();
     } finally {
       rmSync(sibling, { recursive: true, force: true });
     }
