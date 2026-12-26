@@ -6,6 +6,8 @@ import { redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { ftsToken, memoryTerms } from '../shared/memory';
 import type { TaskBoardView } from '../shared/taskWake';
+import type { AlertDedupe } from '../shared/notify';
+import type { SilentReason } from '../shared/types';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
@@ -294,6 +296,7 @@ interface MessageRow {
   created_at: number;
   status: MessageStatus;
   passed: number;
+  silent?: string | null;
   error: string | null;
   round: number | null;
   duration_ms: number | null;
@@ -1098,6 +1101,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     parts,
     status: r.status,
     passed: r.passed ? true : undefined,
+    ...(r.silent === 'quiet-pass' || r.silent === 'repeat-failure' ? { silent: r.silent as SilentReason } : {}),
     error: opt(r.error),
     meta: hasMeta ? meta : r.author_kind === 'agent' ? {} : undefined,
     agentName: opt(r.agent_name),
@@ -1268,14 +1272,20 @@ function scheduleSummary(
 /** The latest agent reply's id and status, from memory when the conversation is open (it may be streaming). */
 function statusOf(
   live: Conversation | undefined,
-  stored: { id: string; status: MessageStatus; blocked?: boolean } | undefined,
-): Pick<ConversationSummary, 'lastStatus' | 'lastReplyId' | 'blocked'> {
+  stored: { id: string; status: MessageStatus; blocked?: boolean; silent?: SilentReason } | undefined,
+): Pick<ConversationSummary, 'lastStatus' | 'lastReplyId' | 'blocked' | 'lastSilent'> {
   const reply = live ? [...live.messages].reverse().find((m) => m.author.kind === 'agent') : undefined;
   const last = reply ?? (live ? undefined : stored);
   if (!last) return {};
   // A finished reply whose tracked goal it says is held up needs the user (`blocked`).
   const blocked = reply ? replyBlocksGoal(reply) : stored?.blocked && last.status !== 'streaming';
-  return { lastStatus: last.status, lastReplyId: last.id, ...(blocked ? { blocked: true } : {}) };
+  const lastSilent = reply ? reply.silent : stored?.silent;
+  return {
+    lastStatus: last.status,
+    lastReplyId: last.id,
+    ...(blocked ? { blocked: true } : {}),
+    ...(lastSilent ? { lastSilent } : {}),
+  };
 }
 
 /**
@@ -1469,8 +1479,8 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
                        asked, scheduled, schedule_id, autonomous, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, card_answer, decisions,
-                       interrupted, compaction)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       interrupted, compaction, silent)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1482,7 +1492,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    autonomous = excluded.autonomous, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
-   ui_reply = excluded.ui_reply, card_answer = excluded.card_answer, decisions = excluded.decisions, interrupted = excluded.interrupted, compaction = excluded.compaction`;
+   ui_reply = excluded.ui_reply, card_answer = excluded.card_answer, decisions = excluded.decisions, interrupted = excluded.interrupted, compaction = excluded.compaction, silent = excluded.silent`;
 
 const UPSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -1991,15 +2001,23 @@ export class Store {
       (
         this.db
           .prepare(
-            `SELECT m.conversation_id, m.id, m.status,
+            `SELECT m.conversation_id, m.id, m.status, m.silent,
                     EXISTS (SELECT 1 FROM message_parts p WHERE p.message_id = m.id AND p.type = 'progress'
                             AND p.data LIKE '%"status":"blocked"%') AS blocked
              FROM messages m
              JOIN (SELECT conversation_id, MAX(seq) AS seq FROM messages WHERE author_kind = 'agent' GROUP BY conversation_id) l
                ON l.conversation_id = m.conversation_id AND l.seq = m.seq`,
           )
-          .all() as { conversation_id: string; id: string; status: MessageStatus; blocked: number }[]
-      ).map((r) => [r.conversation_id, { id: r.id, status: r.status, ...(r.blocked ? { blocked: true } : {}) }]),
+          .all() as { conversation_id: string; id: string; status: MessageStatus; silent: string | null; blocked: number }[]
+      ).map((r) => [
+        r.conversation_id,
+        {
+          id: r.id,
+          status: r.status,
+          ...(r.blocked ? { blocked: true } : {}),
+          ...(r.silent === 'quiet-pass' || r.silent === 'repeat-failure' ? { silent: r.silent as SilentReason } : {}),
+        },
+      ]),
     );
     // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
     // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
@@ -3148,6 +3166,7 @@ export class Store {
         m.decisions?.length ? JSON.stringify(m.decisions) : null,
         m.interrupted ? 1 : null,
         meta.compaction ? JSON.stringify(meta.compaction) : null,
+        nul(m.silent),
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));
@@ -7237,6 +7256,117 @@ export class Store {
   /** Removes every notification. */
   clearNotifications(): void {
     this.db.prepare('DELETE FROM notifications').run();
+  }
+
+  // RFC-003: alert_dedupe & read-only attention digest sources --------------------------------
+
+  alertDedupe(conversationId: string, channel: 'run' | 'command'): AlertDedupe | undefined {
+    const row = this.db
+      .prepare('SELECT key, first_at, last_at, count FROM alert_dedupe WHERE conversation_id = ? AND channel = ?')
+      .get(conversationId, channel) as { key: string; first_at: number; last_at: number; count: number } | undefined;
+    return row ? { key: row.key, firstAt: row.first_at, lastAt: row.last_at, count: row.count } : undefined;
+  }
+
+  saveAlertDedupe(conversationId: string, channel: 'run' | 'command', rec: AlertDedupe | undefined): void {
+    if (!rec) {
+      this.db.prepare('DELETE FROM alert_dedupe WHERE conversation_id = ? AND channel = ?').run(conversationId, channel);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO alert_dedupe (conversation_id, channel, key, first_at, last_at, count)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id, channel) DO UPDATE SET
+           key = excluded.key, first_at = excluded.first_at, last_at = excluded.last_at, count = excluded.count`,
+      )
+      .run(conversationId, channel, rec.key, rec.firstAt, rec.lastAt, rec.count);
+  }
+
+  /** Pending outbox items (read-only), optionally scoped to a set of conversation ids, for the attention digest. */
+  pendingOutboxForAttention(convIds?: readonly string[]): {
+    id: string;
+    conversationId: string;
+    title: string;
+    summary: string;
+    createdAt: number;
+  }[] {
+    if (convIds && !convIds.length) return [];
+    const rows = (
+      convIds
+        ? this.db
+            .prepare(
+              `SELECT o.id, o.conversation_id, COALESCE(c.title, o.title) AS conv_title, o.title AS summary, o.created_at
+               FROM outbox o LEFT JOIN conversations c ON c.id = o.conversation_id
+               WHERE o.status = 'pending' AND o.conversation_id IN (SELECT value FROM json_each(?))
+               ORDER BY o.created_at ASC`,
+            )
+            .all(JSON.stringify(convIds))
+        : this.db
+            .prepare(
+              `SELECT o.id, o.conversation_id, COALESCE(c.title, o.title) AS conv_title, o.title AS summary, o.created_at
+               FROM outbox o LEFT JOIN conversations c ON c.id = o.conversation_id
+               WHERE o.status = 'pending'
+               ORDER BY o.created_at ASC`,
+            )
+            .all()
+    ) as { id: string; conversation_id: string; conv_title: string; summary: string; created_at: number }[];
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      title: r.conv_title,
+      summary: r.summary,
+      createdAt: r.created_at,
+    }));
+  }
+
+  /** Unread brief/briefError notifications (read-only), optionally scoped to a project group or its conversations. */
+  unreadBriefsForAttention(scope?: { groupId: string; convIds: readonly string[] }): {
+    id: string;
+    conversationId?: string;
+    groupId?: string;
+    title: string;
+    detail?: string;
+    createdAt: number;
+  }[] {
+    const rows = (
+      scope
+        ? this.db
+            .prepare(
+              `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name, '') AS title, n.text, n.created_at
+               FROM notifications n
+               LEFT JOIN conversations c ON c.id = n.conversation_id
+               LEFT JOIN conversation_groups g ON g.id = n.group_id
+               WHERE n.read_at IS NULL AND n.kind IN ('brief', 'briefError')
+                 AND (n.group_id = ? OR n.conversation_id IN (SELECT value FROM json_each(?)))
+               ORDER BY n.created_at ASC`,
+            )
+            .all(scope.groupId, JSON.stringify(scope.convIds))
+        : this.db
+            .prepare(
+              `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name, '') AS title, n.text, n.created_at
+               FROM notifications n
+               LEFT JOIN conversations c ON c.id = n.conversation_id
+               LEFT JOIN conversation_groups g ON g.id = n.group_id
+               WHERE n.read_at IS NULL AND n.kind IN ('brief', 'briefError')
+               ORDER BY n.created_at ASC`,
+            )
+            .all()
+    ) as {
+      id: string;
+      conversation_id: string | null;
+      group_id: string | null;
+      title: string;
+      text: string | null;
+      created_at: number;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
+      ...(r.group_id ? { groupId: r.group_id } : {}),
+      title: r.title,
+      ...(r.text ? { detail: r.text } : {}),
+      createdAt: r.created_at,
+    }));
   }
 
   // Long-term memory ------------------------------------------------------------------------

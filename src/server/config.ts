@@ -91,6 +91,11 @@ export interface ServerConfig extends ServerLimits {
    */
   focusReading: boolean;
   /**
+   * Whether deterministic quiet runs and once-per-failure alert deduplication are enabled (`SettingsStore.quietRuns`):
+   * on unless `RELAY_QUIET_RUNS=off`.
+   */
+  quietRuns: boolean;
+  /**
    * Whether member cartoon character avatars with role-matched outfits and clickable profile dialogs are on
    * (`SettingsStore.memberAvatars`), until it is changed in Settings → Members → Available members: on unless
    * `RELAY_MEMBER_AVATARS=off`.
@@ -367,6 +372,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const onUnlessOff = (name: string): boolean => (env[name]?.trim() ? onOff(name) : true);
   const chatTitles = onUnlessOff('RELAY_CHAT_TITLES');
   const focusReading = onUnlessOff('RELAY_FOCUS_READING');
+  const quietRuns = onUnlessOff('RELAY_QUIET_RUNS');
   const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
   const memoryArchiveRetentionDays = (() => {
@@ -503,6 +509,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
     focusReading,
+    quietRuns,
     memberAvatars,
     longTermMemory,
     memoryArchiveRetentionDays,

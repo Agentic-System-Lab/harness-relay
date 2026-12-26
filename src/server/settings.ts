@@ -1281,6 +1281,19 @@ export class SettingsStore {
   }
 
   /**
+   * Deterministic quiet runs and once-per-failure alert deduplication (`RELAY_QUIET_RUNS`, default on).
+   * Turning off restores every `done` / `error` alert for system-triggered runs.
+   */
+  get quietRuns(): boolean {
+    const v = this.appSetting('quiet_runs');
+    return v === undefined ? CONFIG.quietRuns : v !== 'off';
+  }
+
+  setQuietRuns(on: boolean): void {
+    this.saveAppSetting('quiet_runs', on ? 'on' : 'off');
+  }
+
+  /**
    * Show cartoon character avatars dressed for each member's role with a clickable role profile modal
    * (`src/shared/avatar.ts`, `src/web/avatars.ts`). As Settings says, else as the environment does
    * (`CONFIG.memberAvatars`, on unless `RELAY_MEMBER_AVATARS=off`). Purely visual: nothing an agent
@@ -1972,6 +1985,7 @@ export class SettingsStore {
       agentsViewLink: this.agentsViewLinkValue,
       chatTitles: this.chatTitles,
       focusReading: this.focusReading,
+      quietRuns: this.quietRuns,
       memberAvatars: this.memberAvatars,
       ...(this.checksDefault ? { checksDefault: this.checksDefault } : {}),
       customAcp: this.customAcp.list(),

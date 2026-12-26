@@ -4513,6 +4513,9 @@ export interface AgentWorktree {
   needsReset: boolean;
 }
 
+/** Why a system-triggered run's last reply was kept quiet (no push/inbox; reply & audit kept). */
+export type SilentReason = 'quiet-pass' | 'repeat-failure';
+
 export interface ChatMessage {
   id: string;
   author: Author;
@@ -4521,6 +4524,8 @@ export interface ChatMessage {
   status: MessageStatus;
   /** The agent replied with [PASS]. */
   passed?: boolean;
+  /** How a system-triggered run's final reply was kept quiet (no done/error alert; reply text & audit intact). */
+  silent?: SilentReason;
   error?: string;
   meta?: MessageMeta;
   /** Snapshot of the agent at the time of the message (agents can be edited later). */
@@ -5073,7 +5078,10 @@ export interface DurableCheckpoint {
     projectWake?: boolean;
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;
+    userRequested?: boolean;
   };
+  /** Whether a real user request initiated this run (persisted across restart carry-on for RFC-003 `quietOutcome()`). */
+  userRequested?: boolean;
   /** Unattended provenance recorded at run end so dependency-released project openings inherit it across restarts. */
   unattendedEnd?: { unattended: string; refuseApprovals?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
@@ -5243,7 +5251,8 @@ export type RunEventKind =
   | 'signal_completed'
   | 'signal_failed'
   | 'budget_exceeded'
-  | 'auth_expired';
+  | 'auth_expired'
+  | 'alert_silenced';
 
 /** One entry of the run log (`run_events`): never a secret, never a message's text. */
 export interface RunEventRecord {
@@ -5473,6 +5482,8 @@ export interface ConversationSummary {
    * run shorter than the time between two looks (the alerts, `src/shared/notify.ts`).
    */
   lastReplyId?: string;
+  /** How the latest agent reply was kept quiet, if it was (RFC-003). */
+  lastSilent?: SilentReason;
   /**
    * The sidebar group it is in; absent = the default group, "Other". A family of branched
    * conversations is in one group: its oldest conversation's (see `src/shared/family.ts`).
@@ -7490,6 +7501,8 @@ export interface SettingsView {
    * after it (on unless turned off; `src/web/focus.ts`).
    */
   focusReading: boolean;
+  /** Whether deterministic quiet-run & repeat-failure silence is enabled (`RELAY_QUIET_RUNS`, default on). */
+  quietRuns: boolean;
   /**
    * Show illustrated cartoon character avatars dressed to match each member's current role, with a clickable
    * profile dialog on avatars and role names (on unless turned off in Settings → Members → Available members;
@@ -7657,6 +7670,8 @@ export interface SettingsUpdate {
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */
   focusReading?: boolean;
+  /** Whether deterministic quiet-run & repeat-failure silence is enabled (`SettingsView.quietRuns`). */
+  quietRuns?: boolean;
   /** Whether member character avatars and clickable role profile modals are enabled (`SettingsView.memberAvatars`). */
   memberAvatars?: boolean;
   /** Empty = the CLIs use their usual homes again. */

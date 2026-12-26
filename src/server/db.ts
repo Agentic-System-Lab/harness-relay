@@ -1298,6 +1298,17 @@ const MIGRATIONS: string[] = [
     updated_at      INTEGER NOT NULL,
     PRIMARY KEY (conversation_id, agent_id)
   );`,
+  // 99: deterministic quiet runs and once-per-failure alert deduplication (RFC-003).
+  `ALTER TABLE messages ADD COLUMN silent TEXT;
+  CREATE TABLE IF NOT EXISTS alert_dedupe (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    channel         TEXT NOT NULL,
+    key             TEXT NOT NULL,
+    first_at        INTEGER NOT NULL,
+    last_at         INTEGER NOT NULL,
+    count           INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (conversation_id, channel)
+  );`,
 ];
 
 /**

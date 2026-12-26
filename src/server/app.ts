@@ -952,11 +952,13 @@ export function createApp({
       agentsViewLink?: unknown;
       chatTitles?: unknown;
       focusReading?: unknown;
+      quietRuns?: unknown;
       memberAvatars?: unknown;
       checksDefault?: unknown;
     }>(c);
     if (b.chatTitles !== undefined && typeof b.chatTitles !== 'boolean') throw new HttpError(400, t().invalidField('chatTitles'));
     if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
+    if (b.quietRuns !== undefined && typeof b.quietRuns !== 'boolean') throw new HttpError(400, t().invalidField('quietRuns'));
     if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
@@ -996,6 +998,7 @@ export function createApp({
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);
     if (typeof b.chatTitles === 'boolean') settings.setChatTitles(b.chatTitles);
     if (typeof b.focusReading === 'boolean') settings.setFocusReading(b.focusReading);
+    if (typeof b.quietRuns === 'boolean') settings.setQuietRuns(b.quietRuns);
     if (typeof b.memberAvatars === 'boolean') settings.setMemberAvatars(b.memberAvatars);
     if (home !== undefined && home !== settings.agentHome) {
       settings.setAgentHome(home);
@@ -2765,6 +2768,10 @@ export function createApp({
   });
 
   app.get('/api/groups/:id/task', (c) => c.json(orchestrator.taskBoard(getTaskGroup(c.req.param('id')).id)));
+  app.get('/api/groups/:id/task/attention', (c) =>
+    c.json(orchestrator.attentionDigest({ kind: 'project', groupId: getTaskGroup(c.req.param('id')).id })),
+  );
+  app.get('/api/attention', (c) => c.json(orchestrator.attentionDigest({ kind: 'all' })));
 
   // Only the signed-in browser can download an original from the project it belongs to.
   app.get('/api/groups/:id/task/attachments/:attachmentId', (c) => {

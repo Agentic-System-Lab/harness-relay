@@ -154,6 +154,16 @@ import type {
   WakeReason,
 } from '../shared/types';
 import {
+  failureKey,
+  needsOf,
+  QUIET_ORIGINS,
+  QUIET_PARTS,
+  quietOutcome,
+  repeatFailureStep,
+} from '../shared/notify';
+import { buildAttention, type AttentionDigest } from '../shared/attention';
+import type { AlertKind, ConversationSummary } from '../shared/types';
+import {
   decideTaskWake,
   formatWakeHeader,
   mergeWakePayload,
@@ -1017,6 +1027,15 @@ interface Run {
   origin: DurableRunOrigin;
   /** Structured wake reasons for system-triggered runs (`<wake reasons="..."/>`). */
   wakeReasons?: WakeReason[];
+  /**
+   * Whether a real user request initiated this run (persisted in `DurableCheckpoint.userRequested`;
+   * undefined on pre-RFC-003 checkpoints fails closed to `true` so it is never silenced).
+   */
+  userRequested?: boolean;
+  /** Conversation need at run start (`needsOf(summary)`), used by `quietOutcome()` to detect new needs. */
+  needAtStart?: AlertKind;
+  /** Index in `conv.messages` where this run's agent replies begin (`conv.messages.slice(replyStart)`). */
+  replyStart: number;
   /** The signal that started it (`durable_signals`): settled, or tried again, once the run ends. */
   signalId?: string;
   /**
@@ -1058,7 +1077,7 @@ interface StartOptions {
    * Carry on a run Harness Relay stopping cut off: its record (carried on already: `DurableRunStore.carryOn()`), where
    * its turns stood, and who speaks now (`resumeInterrupted()`).
    */
-  restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[] };
+  restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[]; userRequested?: boolean };
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
@@ -1142,6 +1161,8 @@ interface StartOptions {
   wakeReasons?: readonly WakeReason[];
   /** Current retry attempt when re-trying a transient `startInBackground()` failure for `project_wake`. */
   wakeRetryAttempt?: number;
+  /** Explicitly carried `userRequested` provenance (e.g. via `answerNext`). */
+  userRequested?: boolean;
   /**
    * A member's turn taken again once its plan's usage limit reset (`makeUpTurn()`, `Run.madeUp`), with the message its
    * failed reply answered (`question`, none when it answered none): the run posts nothing of its own, so it answers that
@@ -5735,10 +5756,13 @@ export class Orchestrator {
     if (run.stopped) return { result: 'skipped', reason: t().handoffs.commandStopped(cmd.name) };
     switch (run.status) {
       case 'passed':
+        // Reset repeat-failure dedupe on command recovery.
+        this.store.saveAlertDedupe(now.id, 'command', undefined);
         // It ended with 0, but the sandbox refused it hosts: what it was to do may not have been done.
         if (refusedHostsToTell(run).length) this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
         return { result: 'ran' };
       case 'news':
+        this.store.saveAlertDedupe(now.id, 'command', undefined);
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
         this.onCommandOnly?.({
           convId: now.id,
@@ -5762,13 +5786,22 @@ export class Orchestrator {
       default: {
         const line = t().handoffs.runLine(run);
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
-        this.onCommandOnly?.({
-          convId: now.id,
-          convTitle: now.title,
-          status: 'failed',
-          commandName: cmd.name,
-          detail: line,
-        });
+        let shouldAlert = true;
+        if (this.settings.quietRuns) {
+          const key = failureKey({ channel: 'command', source: cmd.name, text: line });
+          const step = repeatFailureStep(this.store.alertDedupe(now.id, 'command'), key, this.clock());
+          this.store.saveAlertDedupe(now.id, 'command', step.next);
+          shouldAlert = step.alert;
+        }
+        if (shouldAlert) {
+          this.onCommandOnly?.({
+            convId: now.id,
+            convTitle: now.title,
+            status: 'failed',
+            commandName: cmd.name,
+            detail: line,
+          });
+        }
         return { result: 'failed', reason: line, noted: true };
       }
     }
@@ -7597,7 +7630,14 @@ export class Orchestrator {
     conv: Conversation,
     refuseApprovals: boolean,
     act: Act | undefined,
-    carry?: { unattended?: string; autonomous?: boolean; projectWake?: boolean; watchedJobWake?: boolean; forcedReadOnly?: boolean },
+    carry?: {
+      unattended?: string;
+      autonomous?: boolean;
+      projectWake?: boolean;
+      watchedJobWake?: boolean;
+      forcedReadOnly?: boolean;
+      userRequested?: boolean;
+    },
   ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
@@ -7619,6 +7659,7 @@ export class Orchestrator {
       ...(carry?.projectWake ? { projectWake: true } : {}),
       ...(carry?.watchedJobWake ? { watchedJobWake: true } : {}),
       ...(carry?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+      ...(carry?.userRequested !== undefined ? { userRequested: carry.userRequested } : {}),
     });
     return true;
   }
@@ -9030,6 +9071,24 @@ export class Orchestrator {
         durableRunId: opts.restart?.runId ?? '',
         origin: origin!,
         ...(opts.wakeReasons?.length ? { wakeReasons: [...opts.wakeReasons] } : {}),
+        userRequested: opts.restart
+          ? opts.restart.userRequested
+          : Boolean(
+              opts.userRequested ||
+                opts.request ||
+                (opts.taskWake && 'byUser' in opts.taskWake) ||
+                opts.wakeReasons?.includes('approved') ||
+                !QUIET_ORIGINS.includes(origin!),
+            ),
+        needAtStart: needsOf({
+          running: false,
+          waiting: this.isWaiting(conv.id),
+          confirmTeam: Boolean(pendingPlan(conv.messages)),
+          asking: Boolean(conv.pause),
+          blocked: false,
+          handedBack: handedBack(conv.messages),
+        }),
+        replyStart: conv.messages.length,
         ...(signalId ? { signalId } : {}),
         ...(origin === 'usage_reset' ? { madeUp: true } : {}),
         done: Promise.resolve(),
@@ -9067,6 +9126,7 @@ export class Orchestrator {
             ...(initialResume ? { resume: initialResume } : {}),
             ...(initialUnattendedEnd ? { unattendedEnd: initialUnattendedEnd } : {}),
             ...(inFlightTracking ? { tracking: inFlightTracking } : {}),
+            userRequested: builtRun.userRequested !== false,
             ...(planning
               ? {
                   design: designOf({
@@ -9159,6 +9219,8 @@ export class Orchestrator {
           this.takeHandBack(conv, activeRun.abort.signal.aborted);
           // RFC-002: absolute expect-reply timeout hand-back runs BEFORE store.flush() and endRunRecord().
           this.replyTimeoutStep(conv);
+          // RFC-003: deterministic quiet-pass & once-per-failure silence settlement BEFORE store.flush() and runs.delete().
+          this.settleRunOutcome(conv, activeRun, runThrew);
           if (activeRun.meetingPromptedSeq !== undefined && activeRun.meetingPromptedSeq >= 0) {
             this.meetings?.markPrompted(conv.id, activeRun.meetingPromptedSeq);
           }
@@ -9209,6 +9271,7 @@ export class Orchestrator {
                             ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
                             ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
                             ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                            ...(run.userRequested !== undefined ? { userRequested: run.userRequested } : {}),
                           },
                         }
                       : {}),
@@ -9246,6 +9309,7 @@ export class Orchestrator {
         projectWake?: boolean;
         watchedJobWake?: boolean;
         forcedReadOnly?: boolean;
+        userRequested?: boolean;
       };
       autoFixNext?: NonNullable<Run['autoFixNext']>;
     },
@@ -9258,6 +9322,7 @@ export class Orchestrator {
           ...(next.answerNext.projectWake ? { projectWake: true } : {}),
           ...(next.answerNext.watchedJobWake ? { watchedJobWake: true } : {}),
           ...(next.answerNext.forcedReadOnly ? { forcedReadOnly: true } : {}),
+          ...(next.answerNext.userRequested !== undefined ? { userRequested: next.answerNext.userRequested } : {}),
         })
       : next.autoFixNext
         ? this.startAutoFix(conv, next.autoFixNext)
@@ -9337,6 +9402,7 @@ export class Orchestrator {
                 ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
                 ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
                 ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                ...(run.userRequested !== undefined ? { userRequested: run.userRequested } : {}),
               },
             }
           : {}),
@@ -11783,6 +11849,58 @@ export class Orchestrator {
   }
 
   /**
+   * Zero-model, read-only cross-conversation attention digest (RFC-003 B10):
+   * `GET /api/groups/:id/task/attention` and `GET /api/attention`.
+   * Performs zero LLM calls and zero database writes.
+   */
+  attentionDigest(scope: AttentionDigest['scope']): AttentionDigest {
+    const allConvs = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.grouper.isSorting(id),
+    );
+    const boards: { groupId: string; groupName: string; board: TaskBoard }[] = [];
+    let conversations: ConversationSummary[];
+    let convIds: string[] | undefined;
+
+    if (scope.kind === 'project') {
+      const group = this.store.getGroup(scope.groupId);
+      const board = this.taskBoard(scope.groupId);
+      if (group && board) boards.push({ groupId: group.id, groupName: group.name, board });
+      const threadIds = new Set(board?.threads.map((th) => th.id) ?? []);
+      conversations = allConvs.filter((c) => c.groupId === scope.groupId || threadIds.has(c.id));
+      convIds = conversations.map((c) => c.id);
+    } else {
+      conversations = allConvs;
+      for (const g of this.store.listGroups()) {
+        if (!g.task) continue;
+        const board = this.taskBoard(g.id);
+        if (board) boards.push({ groupId: g.id, groupName: g.name, board });
+      }
+    }
+
+    const replyTimeouts = this.store.timedOutReplyEvents(scope.kind === 'project' ? scope.groupId : undefined);
+    const outbox = this.store.pendingOutboxForAttention(convIds);
+    const briefs = this.store.unreadBriefsForAttention(
+      scope.kind === 'project' ? { groupId: scope.groupId, convIds: convIds ?? [] } : undefined,
+    );
+    const memoryReview = scope.kind === 'all' ? this.store.pendingMemoryReviewSummary() : undefined;
+
+    return buildAttention(
+      {
+        conversations,
+        boards,
+        replyTimeouts,
+        outbox,
+        briefs,
+        ...(memoryReview ? { memoryReview } : {}),
+      },
+      scope,
+      this.clock(),
+    );
+  }
+
+  /**
    * Starts a persisted, read-only background Ask-the-Project Q&A run via the lead member
    * (`POST /api/groups/:id/task/ask`):
    * - For a fresh question (`threadId` omitted), atomically records a `You → Lead member` row in
@@ -12952,6 +13070,89 @@ export class Orchestrator {
    * Idempotent absolute-deadline timeout hand-back for `conv` (RFC-002 §3.3.4):
    * called right after `takeHandBack()` (before `store.flush()` and `endRunRecord()`), and immediately when idle.
    */
+  /**
+   * Deterministic quiet-pass & once-per-failure settlement (RFC-003 B7):
+   * Runs inside the outer `finally` BEFORE `store.flush()` and `runs.delete()`, wrapped in `try/catch`
+   * so any unexpected error fails open to notifying normally.
+   */
+  private settleRunOutcome(conv: Conversation, run: Run, runThrew?: string): void {
+    try {
+      const slice = conv.messages.slice(run.replyStart);
+      const replies = slice.filter((m) => m.author.kind === 'agent');
+      if (!replies.length) return;
+      const byUser = run.userRequested !== false || Boolean(run.wakeReasons?.includes('approved'));
+      const last = replies[replies.length - 1]!;
+      const summary = this.store
+        .list(
+          (id) => id !== conv.id && this.isRunning(id),
+          (id) => this.isWaiting(id),
+        )
+        .find((c) => c.id === conv.id);
+      const needNow = summary ? needsOf({ ...summary, running: false }) : undefined;
+      const checksFailed = slice.some((m) => m.checks?.status === 'failed');
+      const leadReviewWritten = slice.some((m) => m.review?.status === 'ready');
+      let refusedApprovals = 0;
+      for (const r of replies) {
+        for (const p of r.parts) if (p.type === 'approval' && p.status === 'denied') refusedApprovals++;
+      }
+      const isQuietPass = quietOutcome({
+        origin: run.origin,
+        byUser,
+        stoppedByUser: run.abort.signal.aborted,
+        replies: replies.map((r) => {
+          const txt = textOf(r).trim();
+          return {
+            status: r.status,
+            textPassed: !txt || isPass(txt),
+            quietParts: r.parts.every((p) => QUIET_PARTS.includes(p.type)),
+            changedFiles: (r.changes ?? []).reduce((n, ch) => n + ch.files.length, 0),
+          };
+        }),
+        needNow,
+        needAtStart: run.needAtStart,
+        checksFailed,
+        leadReviewWritten,
+        refusedApprovals,
+        quietRunsOff: !this.settings.quietRuns,
+      });
+
+      const dedupeConvId = run.unattended && this.store.get(run.unattended) ? run.unattended : conv.id;
+      if (isQuietPass) {
+        last.silent = 'quiet-pass';
+        this.store.saveMessage(conv.id, last);
+        this.store.saveAlertDedupe(dedupeConvId, 'run', undefined);
+        if (run.durableRunId) {
+          this.store.durable.logEvent(conv.id, run.durableRunId, 'alert_silenced', { reason: 'quiet-pass' });
+        }
+        return;
+      }
+
+      if (this.settings.quietRuns && QUIET_ORIGINS.includes(run.origin) && !byUser) {
+        if (last.status === 'error') {
+          const key = failureKey({
+            channel: 'run',
+            source: run.unattended ?? run.origin,
+            kind: runThrew ? 'run' : 'reply',
+            text: last.error ?? runThrew ?? 'error',
+          });
+          const step = repeatFailureStep(this.store.alertDedupe(dedupeConvId, 'run'), key, this.clock());
+          this.store.saveAlertDedupe(dedupeConvId, 'run', step.next);
+          if (!step.alert) {
+            last.silent = 'repeat-failure';
+            this.store.saveMessage(conv.id, last);
+            if (run.durableRunId) {
+              this.store.durable.logEvent(conv.id, run.durableRunId, 'alert_silenced', { reason: 'repeat-failure' });
+            }
+          }
+        } else if (last.status === 'done') {
+          this.store.saveAlertDedupe(dedupeConvId, 'run', undefined);
+        }
+      }
+    } catch (err) {
+      console.error('[orchestrator] settleRunOutcome failed (falling back to notify):', err);
+    }
+  }
+
   replyTimeoutStep(conv: Conversation, now = this.clock()): void {
     if (this.deleting.has(conv.id)) return;
     const due = this.store.pendingReplyTimeouts(conv.id);
@@ -14792,7 +14993,7 @@ export class Orchestrator {
       await this.start(conv, '', {
         // Not a new start: a run the user stopped never gets here (`recoveryStep()`'s `stopped`).
         act: undefined,
-        restart: { runId, record: cp.resume!, ...restart },
+        restart: { runId, record: cp.resume!, ...restart, ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}) },
         ...(cp.signalId ? { signalId: cp.signalId } : {}),
         // A tracking schedule's message that joined the run (`deliverBefore()`): its goal is still reported on at the
         // end. (One its schedule counts on is never carried on: it is tried again, `retry_tracked`.)

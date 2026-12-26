@@ -582,6 +582,11 @@ export class DurableRunStore {
 
   // Timers ----------------------------------------------------------------------------------------
 
+  /** Append one event to `run_events` (e.g. `alert_silenced`). */
+  logEvent(conversationId: string, runId: string | undefined, kind: RunEventKind, detail?: Record<string, unknown>): void {
+    this.log(conversationId, runId, kind, detail, this.now());
+  }
+
   /** Sets a timer; with `dedupeKey`, the one timer of that key, set again (pending, with this time and payload). */
   scheduleTimer(opts: TimerOptions): DurableTimerRecord {
     return transaction(this.db, () => this.setTimer(opts, this.now()));
