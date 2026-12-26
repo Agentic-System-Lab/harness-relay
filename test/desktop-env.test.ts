@@ -152,9 +152,12 @@ describe("the server's environment", () => {
     const chats = '/home/me/harnessrelay/chats';
     expect(serverEnv({ ...o, base, defaultCwd: chats }).RELAY_DEFAULT_CWD).toBe(chats);
     expect(serverEnv({ ...o, base: { ...base, RELAY_DEFAULT_CWD: '/override' }, defaultCwd: chats }).RELAY_DEFAULT_CWD).toBe('/override');
-    expect(serverEnv({ ...o, base: { ...base, relay_default_cwd: '/lower-override' }, defaultCwd: chats }).RELAY_DEFAULT_CWD).toBe(
-      '/lower-override',
-    );
+    const lowerEnv = serverEnv({ ...o, base: { ...base, relay_default_cwd: '/lower-override' }, defaultCwd: chats });
+    expect(lowerEnv.RELAY_DEFAULT_CWD).toBe('/lower-override');
+    expect(Object.keys(lowerEnv).filter((k) => k.toLowerCase() === 'relay_default_cwd')).toEqual(['RELAY_DEFAULT_CWD']);
+    const blankLowerEnv = serverEnv({ ...o, base: { ...base, relay_default_cwd: '   ' }, defaultCwd: chats });
+    expect(blankLowerEnv.RELAY_DEFAULT_CWD).toBe(chats);
+    expect(Object.keys(blankLowerEnv).filter((k) => k.toLowerCase() === 'relay_default_cwd')).toEqual(['RELAY_DEFAULT_CWD']);
     expect(serverEnv({ ...o, base, defaultCwd: '   ' }).RELAY_DEFAULT_CWD).toBe('/home/me');
   });
 

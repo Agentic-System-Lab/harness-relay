@@ -967,25 +967,38 @@ describe('the account folders Harness Relay keeps (signInFolders)', () => {
       const opts = { home: fakeHome, env: {} };
       expect(relayFolderRefusal({ permission: 'edit', cwd: fakeHome }, opts)).toBeDefined();
       expect(relayFolderRefusal({ permission: 'edit', cwd: chats }, opts)).toBeUndefined();
-      // Even with WSL2 Windows protected dirs (AppData, userData, Documents\PowerShell), ~/harnessrelay/chats stays editable.
-      const wslHome = join(fakeHome, 'win-user');
-      const wslChats = join(wslHome, 'harnessrelay', 'chats');
-      const wslProtected = [
-        join(wslHome, 'AppData'),
-        join(wslHome, 'AppData', 'Roaming', 'Harness Relay'),
-        join(wslHome, 'Documents', 'PowerShell'),
-      ];
-      mkdirSync(wslChats, { recursive: true });
-      for (const p of wslProtected) mkdirSync(p, { recursive: true });
-      const wslOpts = {
-        home: join(fakeHome, 'relay-linux-home'),
-        env: { RELAY_WINDOWS_PROTECTED: JSON.stringify(wslProtected) },
-      };
-      expect(relayFolderRefusal({ permission: 'edit', cwd: wslHome }, wslOpts)).toBeDefined();
-      expect(relayFolderRefusal({ permission: 'edit', cwd: join(wslHome, 'AppData', 'Roaming', 'Harness Relay') }, wslOpts)).toBeDefined();
-      expect(relayFolderRefusal({ permission: 'edit', cwd: wslChats }, wslOpts)).toBeUndefined();
     } finally {
       rmSync(fakeHome, { recursive: true, force: true });
     }
   });
+
+  // On real folders, given as this system names them: WSL's RELAY_WINDOWS_PROTECTED entries are POSIX paths.
+  it.skipIf(process.platform === 'win32')(
+    'allows edit mode in ~/harnessrelay/chats under WSL2 Windows protected dirs while still refusing the Windows home and AppData',
+    () => {
+      const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'relay-chats-wsl-protect-')));
+      try {
+        const wslHome = join(fakeHome, 'win-user');
+        const wslChats = join(wslHome, 'harnessrelay', 'chats');
+        const wslProtected = [
+          join(wslHome, 'AppData'),
+          join(wslHome, 'AppData', 'Roaming', 'Harness Relay'),
+          join(wslHome, 'Documents', 'PowerShell'),
+        ];
+        mkdirSync(wslChats, { recursive: true });
+        for (const p of wslProtected) mkdirSync(p, { recursive: true });
+        const wslOpts = {
+          home: join(fakeHome, 'relay-linux-home'),
+          env: { RELAY_WINDOWS_PROTECTED: JSON.stringify(wslProtected) },
+        };
+        expect(relayFolderRefusal({ permission: 'edit', cwd: wslHome }, wslOpts)).toBeDefined();
+        expect(
+          relayFolderRefusal({ permission: 'edit', cwd: join(wslHome, 'AppData', 'Roaming', 'Harness Relay') }, wslOpts),
+        ).toBeDefined();
+        expect(relayFolderRefusal({ permission: 'edit', cwd: wslChats }, wslOpts)).toBeUndefined();
+      } finally {
+        rmSync(fakeHome, { recursive: true, force: true });
+      }
+    },
+  );
 });

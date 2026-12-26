@@ -367,6 +367,7 @@ export function serverEnv(o: ServerEnvOptions): NodeJS.ProcessEnv {
   if (ownData && !o.base.RELAY_KEYRING_SERVICE?.trim()) env.RELAY_KEYRING_SERVICE = DESKTOP_KEYRING_SERVICE;
   if (ownData) delete env.RELAY_SECRETS_KEY_FILE;
   const envDefaultCwd = envVar(o.base, 'RELAY_DEFAULT_CWD')?.trim();
+  for (const k of Object.keys(env)) if (k.toLowerCase() === 'relay_default_cwd') delete env[k];
   env.RELAY_DEFAULT_CWD = envDefaultCwd || o.defaultCwd?.trim() || o.home;
   env.RELAY_WEB_DIR = o.webDir;
   env.RELAY_APP_BROWSER_DIR = o.browserDir;
