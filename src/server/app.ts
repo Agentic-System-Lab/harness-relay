@@ -2802,6 +2802,54 @@ export function createApp({
   );
   app.get('/api/attention', (c) => c.json(orchestrator.attentionDigest({ kind: 'all' })));
 
+  // P2 B9: Global/project SSE push stream for TaskBoard & Attention updates (reduces polling).
+  app.get('/api/events', (c) => {
+    const groupFilter = c.req.query('groupId');
+    return streamSSE(c, async (stream) => {
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const queue: string[] = [];
+      const push = (payload: string) => {
+        if (closed || stream.aborted) return;
+        if (queue.length < 200) queue.push(payload);
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const unsub = hub.subscribeGlobal((e) => {
+        if (groupFilter && e.groupId && e.groupId !== groupFilter) return;
+        push(JSON.stringify(e));
+      });
+      const heartbeat = setInterval(() => {
+        if (!closed && !stream.aborted) void stream.writeSSE({ event: 'ping', data: '' }).catch(() => undefined);
+      }, 25_000);
+      heartbeat.unref();
+      stream.onAbort(() => {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+        wake?.();
+      });
+      try {
+        await stream.writeSSE({ event: 'ready', data: JSON.stringify({ at: Date.now() }) });
+        while (!closed && !stream.aborted) {
+          if (queue.length === 0) {
+            await new Promise<void>((r) => {
+              wake = r;
+            });
+            continue;
+          }
+          const next = queue.shift()!;
+          await stream.writeSSE({ data: next });
+        }
+      } finally {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+      }
+    });
+  });
+
   // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes enter pending).
   app.get('/api/groups/:id/task/ledger', (c) => {
     const group = getTaskGroup(c.req.param('id'));
@@ -2832,6 +2880,7 @@ export function createApp({
       updatedAt: now,
     };
     store.saveProjectLedgerEntry(entry);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: now });
     return c.json({ entry, entries: store.projectLedger(group.id) }, 201);
   });
   app.patch('/api/groups/:id/task/ledger/:entryId', async (c) => {
@@ -2857,6 +2906,7 @@ export function createApp({
       next.state = b.state;
     }
     store.saveProjectLedgerEntry(next);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: next.updatedAt });
     return c.json({ entry: next, entries: store.projectLedger(group.id) });
   });
   app.delete('/api/groups/:id/task/ledger/:entryId', (c) => {
@@ -2864,6 +2914,7 @@ export function createApp({
     const existing = store.projectLedgerEntry(c.req.param('entryId'));
     if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
     store.deleteProjectLedgerEntry(existing.id);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: Date.now() });
     return c.json({ entries: store.projectLedger(group.id) });
   });
 

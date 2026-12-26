@@ -34,6 +34,7 @@ describe('server configuration from the environment', () => {
       taskWakeBatchSeconds: 3,
       taskWakeWindowMinutes: 10,
       taskWakesPerWindow: 3,
+      globalMaxConcurrentRuns: 0,
       voiceModelBaseUrl: undefined,
       voiceEngineBaseUrl: undefined,
       voiceDir: undefined,

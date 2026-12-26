@@ -1,4 +1,11 @@
-import { MEMORY_BASES, MEMORY_LIMITS, type MemoryBasis, type MemoryNote } from './types';
+import {
+  MEMORY_BASES,
+  MEMORY_KINDS,
+  MEMORY_LIMITS,
+  type MemoryBasis,
+  type MemoryKind,
+  type MemoryNote,
+} from './types';
 
 /*
  * Long-term memory: notes that last across conversations (docs/architecture.md, "Long-term memory").
@@ -19,7 +26,15 @@ import { MEMORY_BASES, MEMORY_LIMITS, type MemoryBasis, type MemoryNote } from '
 
 /** What one block asks. */
 export type MemoryOp =
-  | { kind: 'remember'; text: string; id?: string; scope?: 'everywhere' | 'project' | 'group'; basis?: MemoryBasis }
+  | {
+      kind: 'remember';
+      text: string;
+      id?: string;
+      scope?: 'everywhere' | 'project' | 'group';
+      basis?: MemoryBasis;
+      noteKind?: MemoryKind;
+      expiresAt?: number;
+    }
   | { kind: 'forget'; id: string; reason?: string };
 
 /** What kind of change is attempted on a memory note. */
@@ -91,11 +106,41 @@ const OPEN = /<(remember|forget)\b([^>\n]*)>/iy;
 /** The longest a note's block may be: past it, the block is not one an agent wrote for a note. */
 const MAX_BLOCK = 2 * MEMORY_LIMITS.noteChars;
 
+/** Whether an active note has reached its optional `expiresAt` timestamp (system archives it, never hard-deletes, P2 M6). */
+export function memoryNoteExpired(n: Pick<MemoryNote, 'state' | 'expiresAt'>, now: number): boolean {
+  return n.state === 'active' && n.expiresAt !== undefined && n.expiresAt <= now;
+}
+
+/** Parse optional `expires="..."` attribute (ISO date/timestamp or relative `24h`, `7d`, `2w`, `1m`), bounded to [1m, 365d]. */
+export function parseMemoryExpiry(raw: string | undefined, now = Date.now()): number | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const s = raw.trim();
+  const rel = /^(\d+)\s*([hdwm])$/i.exec(s);
+  let ts: number | undefined;
+  if (rel) {
+    const n = Number(rel[1]);
+    const unit = rel[2]!.toLowerCase();
+    const mult = unit === 'h' ? 3_600_000 : unit === 'd' ? 86_400_000 : unit === 'w' ? 7 * 86_400_000 : 30 * 86_400_000;
+    if (n > 0) ts = now + n * mult;
+  } else {
+    const parsed = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T23:59:59.000Z` : s);
+    if (Number.isFinite(parsed)) ts = parsed;
+  }
+  if (ts === undefined || !Number.isFinite(ts)) return undefined;
+  const maxMs = now + 365 * 86_400_000;
+  return Math.min(maxMs, Math.max(now + 60_000, Math.floor(ts)));
+}
+
 /** A value of the attributes of an opening tag, quoted or not. */
-function attr(attrs: string, name: 'id' | 'scope' | 'basis'): string | undefined {
+function attr(attrs: string, name: 'id' | 'scope' | 'basis' | 'kind' | 'expires'): string | undefined {
   const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`/]+))`, 'i').exec(attrs);
   const value = m ? (m[1] ?? m[2] ?? m[3] ?? '').trim() : '';
   return value || undefined;
+}
+
+function noteKindOf(value: string | undefined): MemoryKind | undefined {
+  const v = value?.toLowerCase();
+  return (MEMORY_KINDS as readonly string[]).includes(v ?? '') ? (v as MemoryKind) : undefined;
 }
 
 function scopeOf(value: string | undefined): 'everywhere' | 'project' | 'group' | undefined {
@@ -141,8 +186,18 @@ function blockAt(text: string, pos: number): { op: MemoryOp; end: number } | und
     const id = attr(attrs, 'id');
     const scope = scopeOf(attr(attrs, 'scope'));
     const basis = basisOf(attr(attrs, 'basis'));
+    const noteKind = noteKindOf(attr(attrs, 'kind'));
+    const expiresAt = parseMemoryExpiry(attr(attrs, 'expires'));
     return {
-      op: { kind: 'remember', text: body.trim(), ...(id ? { id } : {}), ...(scope ? { scope } : {}), ...(basis ? { basis } : {}) },
+      op: {
+        kind: 'remember',
+        text: body.trim(),
+        ...(id ? { id } : {}),
+        ...(scope ? { scope } : {}),
+        ...(basis ? { basis } : {}),
+        ...(noteKind ? { noteKind } : {}),
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
+      },
       end: close.lastIndex,
     };
   }

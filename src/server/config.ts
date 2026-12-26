@@ -237,6 +237,7 @@ const RANGES = {
   RELAY_TASK_WAKE_BATCH_SECONDS: [SERVER_LIMIT_SPECS.taskWakeBatchSeconds.min, SERVER_LIMIT_SPECS.taskWakeBatchSeconds.max],
   RELAY_TASK_WAKE_WINDOW_MINUTES: [SERVER_LIMIT_SPECS.taskWakeWindowMinutes.min, SERVER_LIMIT_SPECS.taskWakeWindowMinutes.max],
   RELAY_TASK_WAKES_PER_WINDOW: [SERVER_LIMIT_SPECS.taskWakesPerWindow.min, SERVER_LIMIT_SPECS.taskWakesPerWindow.max],
+  RELAY_MAX_CONCURRENT_RUNS: [SERVER_LIMIT_SPECS.globalMaxConcurrentRuns.min, SERVER_LIMIT_SPECS.globalMaxConcurrentRuns.max],
 } as const;
 
 /** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
@@ -515,6 +516,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     taskWakeBatchSeconds: whole('RELAY_TASK_WAKE_BATCH_SECONDS', DEFAULT_LIMITS.taskWakeBatchSeconds),
     taskWakeWindowMinutes: whole('RELAY_TASK_WAKE_WINDOW_MINUTES', DEFAULT_LIMITS.taskWakeWindowMinutes),
     taskWakesPerWindow: whole('RELAY_TASK_WAKES_PER_WINDOW', DEFAULT_LIMITS.taskWakesPerWindow),
+    globalMaxConcurrentRuns: whole('RELAY_MAX_CONCURRENT_RUNS', DEFAULT_LIMITS.globalMaxConcurrentRuns),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir,
@@ -582,6 +584,7 @@ export function limitsOf(c: ServerLimits): ServerLimits {
     taskWakeBatchSeconds: c.taskWakeBatchSeconds,
     taskWakeWindowMinutes: c.taskWakeWindowMinutes,
     taskWakesPerWindow: c.taskWakesPerWindow,
+    globalMaxConcurrentRuns: c.globalMaxConcurrentRuns,
   };
 }
 

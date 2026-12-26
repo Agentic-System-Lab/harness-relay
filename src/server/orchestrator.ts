@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import { projectLedgerNeedsReview, splitLedgerBlocks } from '../shared/projectLedger';
+import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
 import { projectAskCanSend, projectAskCommitAllowed } from '../shared/projectAsk';
 import { workspaceAskCanSend, workspaceAskCommitAllowed, workspaceAskHasContent } from '../shared/workspaceAsk';
@@ -174,7 +175,7 @@ import {
   type TaskWakeTimerPayload,
   type WakeCause,
 } from '../shared/taskWake';
-import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
+import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, reconcileDetachedJobs, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -2038,6 +2039,8 @@ const SHARED_FILES_LISTED = 50;
  */
 export class Orchestrator {
   private runs = new Map<string, Run>();
+  /** Global run concurrency admission gate with human-wait seat yielding (P2 B12). */
+  readonly admission = new RunAdmissionGate();
   /** Conversations in the post-run cleanup window (`afterRunEnd` + `trace`) after `runs.delete`, kept pinned in `Store.cache`. */
   private finishing = new Set<string>();
   /**
@@ -5294,6 +5297,9 @@ export class Orchestrator {
     conv.schedule = rest;
     this.store.saveSchedule(conv);
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -8684,6 +8690,9 @@ export class Orchestrator {
     conv.updatedAt = Date.now();
     this.store.saveMeta(conv);
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -8712,6 +8721,9 @@ export class Orchestrator {
     conv.title = title;
     if (isDefaultMeetingTitle(meeting.title)) this.meetings?.update(conv.id, { title });
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /** Start a run that posts `text` (if any) as the user's message; see `StartOptions`. */
@@ -9234,8 +9246,27 @@ export class Orchestrator {
     this.emitStatus(conv.id);
 
     const activeRun = run!;
+    const entryPoint: RunEntryPoint =
+      activeRun.followUp !== undefined
+        ? 'follow-up'
+        : activeRun.origin === 'schedule'
+          ? 'schedule'
+          : activeRun.origin === 'event'
+            ? 'event'
+            : activeRun.origin === 'webhook'
+              ? 'webhook'
+              : activeRun.origin === 'project_wake'
+                ? 'task-wake'
+                : activeRun.origin === 'job'
+                  ? 'job-wake'
+                  : opts.restart
+                    ? 'resume'
+                    : 'user';
     let runThrew: string | undefined;
-    activeRun.done = this.execute(conv, posted, activeRun, only, resume)
+    activeRun.done = (async () => {
+      await this.admission.acquire(convId, entryPoint, this.settings.limits().globalMaxConcurrentRuns, activeRun.abort.signal);
+      return this.execute(conv, posted, activeRun, only, resume);
+    })()
       .catch((err) => {
         runThrew = (err as Error).message;
         console.error('[orchestrator] run failed:', err);
@@ -9274,8 +9305,10 @@ export class Orchestrator {
           if (activeRun.lockRoots) this.unlockDirs(activeRun.lockRoots, conv.id);
           this.finishing.add(convId);
           this.runs.delete(convId);
+          this.admission.release(convId, this.settings.limits().globalMaxConcurrentRuns);
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
+          this.hub.emitGlobal({ type: 'attention_changed', conversationId: convId, at: Date.now() });
           try {
             if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
             // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
@@ -10109,6 +10142,9 @@ export class Orchestrator {
       }));
     }
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -10120,6 +10156,9 @@ export class Orchestrator {
   private async prepareTeamWorktrees(conv: Conversation, roots: string[]): Promise<void> {
     await this.ownWorktrees(conv, TEAM_WORKTREE, roots, new Map(), (hash, root) => this.teamPlace(conv, hash, root));
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /** Where the team's own worktree of a repository goes (by its root's short hash), named as the repository is, and its branch. */
@@ -10201,6 +10240,9 @@ export class Orchestrator {
     }
     delete conv.worktrees[TEAM_WORKTREE];
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -13698,6 +13740,9 @@ export class Orchestrator {
       }
     }
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   private async checkConfirmedTeam(conv: Conversation, run: Run, msg: ChatMessage): Promise<void> {
@@ -14817,6 +14862,11 @@ export class Orchestrator {
     // Reconcile open expect-reply clocks and any timed-out waits whose hand-back was interrupted by a crash.
     this.reconcileReplyTimers();
     this.reconcileReplyTimeouts();
+    // Reconcile detached background jobs that completed across server restart (P2 B13).
+    reconcileDetachedJobs(this.store.runningBackgroundJobs(true), (rec, outcome) => {
+      this.store.updateBackgroundJobStatus(rec.id, outcome.status, outcome.exitCode, outcome.endedAt);
+      this.hub.emitGlobal({ type: 'attention_changed', conversationId: rec.conversationId, at: outcome.endedAt });
+    });
     // And a chat sent project messages by name that Harness Relay stopping kept from waking takes them up.
     this.wakePending();
   }
@@ -15674,6 +15724,9 @@ export class Orchestrator {
       });
     }
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -16355,6 +16408,9 @@ export class Orchestrator {
                 };
                 this.approvals.set(part.id, pending);
                 this.emitStatus(conv.id);
+                // P2 B12: waiting on human approval yields the global execution seat immediately.
+                this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+                this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
                 if (run.abort.signal.aborted) onAbort();
                 else if (withdrawn?.aborted) onWithdrawn();
                 // Approved before it was shown (the same request earlier in the run): it goes through at once.
@@ -16374,6 +16430,11 @@ export class Orchestrator {
               });
             } finally {
               endWait?.();
+            }
+            if (!run.abort.signal.aborted && !turnOver) {
+              await this.admission
+                .reacquire(conv.id, 'resume', this.settings.limits().globalMaxConcurrentRuns, run.abort.signal)
+                .catch(() => undefined);
             }
             review?.stop();
             explainStop?.abort();
@@ -17967,6 +18028,9 @@ export class Orchestrator {
       this.emitStatus(conv.id);
     }
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**

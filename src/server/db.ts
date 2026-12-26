@@ -1363,6 +1363,28 @@ const MIGRATIONS: string[] = [
     dismissed_at    INTEGER
   );
   CREATE INDEX IF NOT EXISTS expired_approvals_active ON expired_approvals(conversation_id, dismissed_at) WHERE dismissed_at IS NULL;`,
+  // 102: P2 Wave 5 — M6 memory kind & expires_at, B13 detached background_jobs tracking.
+  `ALTER TABLE memories ADD COLUMN kind TEXT;
+  ALTER TABLE memories ADD COLUMN expires_at INTEGER;
+  CREATE INDEX IF NOT EXISTS memories_expires ON memories(expires_at) WHERE state = 'active' AND expires_at IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS background_jobs (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id      TEXT NOT NULL,
+    agent_id        TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    pid             INTEGER,
+    status_file     TEXT NOT NULL,
+    output_file     TEXT NOT NULL,
+    cwd             TEXT NOT NULL,
+    wake            INTEGER NOT NULL DEFAULT 1,
+    detached        INTEGER NOT NULL DEFAULT 0,
+    started_at      INTEGER NOT NULL,
+    status          TEXT NOT NULL,
+    exit_code       INTEGER,
+    ended_at        INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS background_jobs_status ON background_jobs(status, started_at DESC);`,
 ];
 
 /**

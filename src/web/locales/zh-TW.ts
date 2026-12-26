@@ -6855,6 +6855,11 @@ export const zhTW = {
         description: '單一任務在限流視窗內最多可由系統自動喚醒的次數；超過時會自動排到視窗解除後執行。',
         unit: '次',
       },
+      globalMaxConcurrentRuns: {
+        label: '全域同時執行對話上限',
+        description: '整台伺服器同時最多可執行的活躍回合數（0 代表不限制）；等待人類核准或回覆時會立即讓出席位。',
+        unit: '個',
+      },
     },
     rangeDefault: (min: number, max: number, def: number) => `範圍 ${min}–${max} · 預設 ${def}`,
     rangeWithEnv: (min: number, max: number, envVal: number, def: number) => `範圍 ${min}–${max} · 啟動環境變數 ${envVal}（預設 ${def}）`,

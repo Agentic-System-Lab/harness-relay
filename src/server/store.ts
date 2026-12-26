@@ -31,12 +31,14 @@ import type {
   ConversationSummary,
   AlertKind,
   ActiveBriefSynthesis,
+  DetachedJobRecord,
   ExpiredApprovalRecord,
   InboxItem,
   InboxProjectAdjustment,
   InboxProjectBrief,
   LedgerCategory,
   LedgerState,
+  MemoryKind,
   MemoryTidyRunRecord,
   ProjectLedgerEntry,
   InboxReadRequest,
@@ -136,6 +138,7 @@ import {
   JOB_STATUSES,
   LANGS,
   MEMORY_BASES,
+  MEMORY_KINDS,
   MEMORY_STATES,
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
@@ -1577,6 +1580,8 @@ interface MemoryRow {
   cwd: string | null;
   normalized_cwd?: string | null;
   group_id?: string | null;
+  kind?: string | null;
+  expires_at?: number | null;
   basis: string;
   state: string;
   pinned: string | null;
@@ -1623,6 +1628,8 @@ function toMemoryNote(r: MemoryRow): MemoryNote {
     ...(r.cwd ? { cwd: r.cwd } : {}),
     ...(r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
     ...(r.group_id ? { groupId: r.group_id } : {}),
+    ...(r.kind && (MEMORY_KINDS as readonly string[]).includes(r.kind) ? { kind: r.kind as MemoryKind } : {}),
+    ...(r.expires_at != null ? { expiresAt: r.expires_at } : {}),
     basis: (MEMORY_BASES as readonly string[]).includes(r.basis) ? (r.basis as MemoryNote['basis']) : 'inferred',
     state: (MEMORY_STATES as readonly string[]).includes(r.state) ? (r.state as MemoryNote['state']) : 'archived',
     ...(r.pinned === 'user' || r.pinned === 'lead' ? { pinned: r.pinned } : {}),
@@ -7643,13 +7650,14 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO memories (
-           id, text, cwd, normalized_cwd, group_id, basis, state, pinned, author, replaces, conversation_id, message_id, reason,
+           id, text, cwd, normalized_cwd, group_id, kind, expires_at, basis, state, pinned, author, replaces, conversation_id, message_id, reason,
            created_at, updated_at, used_at, seq, terms_len, archived_at,
            proposed_op, proposed_by, proposed_reason, proposed_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            text = excluded.text, cwd = excluded.cwd, normalized_cwd = excluded.normalized_cwd, group_id = excluded.group_id,
+           kind = excluded.kind, expires_at = excluded.expires_at,
            basis = excluded.basis, state = excluded.state, pinned = excluded.pinned,
            author = excluded.author, replaces = excluded.replaces, conversation_id = excluded.conversation_id,
            message_id = excluded.message_id, reason = excluded.reason, updated_at = excluded.updated_at, used_at = excluded.used_at,
@@ -7663,6 +7671,8 @@ export class Store {
         nul(n.cwd),
         nul(normalizedCwd),
         nul(n.groupId),
+        nul(n.kind),
+        nul(n.expiresAt),
         n.basis,
         n.state,
         nul(n.pinned),
@@ -7725,6 +7735,37 @@ export class Store {
       }
     }
     return deleted;
+  }
+
+  /**
+   * System-only expiry archival (P2 M6): archives active notes whose `expires_at <= now` so they flow
+   * into M2's retention window (restorable by user, NEVER hard-deleted).
+   */
+  archiveExpiredMemoryNotes(now = Date.now()): number {
+    return transaction(this.db, () => {
+      const expired = this.db
+        .prepare("SELECT id, seq FROM memories WHERE state = 'active' AND expires_at IS NOT NULL AND expires_at <= ?")
+        .all(now) as { id: string; seq: number | null }[];
+      if (!expired.length) return 0;
+      const upd = this.db.prepare(
+        "UPDATE memories SET state = 'archived', archived_at = ?, updated_at = ?, pinned = NULL, reason = COALESCE(reason, 'Expired') WHERE id = ? AND state = 'active'",
+      );
+      const delFts = this._memoryIndexMode === 'fts5' ? this.db.prepare('DELETE FROM memories_fts WHERE rowid = ?') : undefined;
+      let count = 0;
+      for (const r of expired) {
+        if (Number(upd.run(now, now, r.id).changes) > 0) {
+          count++;
+          if (delFts && r.seq != null) {
+            try {
+              delFts.run(r.seq);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+      }
+      return count;
+    });
   }
 
   /**
@@ -8026,6 +8067,83 @@ export class Store {
         .prepare('UPDATE expired_approvals SET dismissed_at = ? WHERE conversation_id = ? AND dismissed_at IS NULL')
         .run(at, convId).changes,
     );
+  }
+
+  // --- Detached background jobs surviving server restart (P2 B13) --------------------------------
+
+  saveBackgroundJob(rec: DetachedJobRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO background_jobs (
+           id, conversation_id, message_id, agent_id, name, pid, status_file, output_file, cwd,
+           wake, detached, started_at, status, exit_code, ended_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           pid = excluded.pid, status = excluded.status, exit_code = excluded.exit_code, ended_at = excluded.ended_at`,
+      )
+      .run(
+        rec.id,
+        rec.conversationId,
+        rec.messageId,
+        rec.agentId,
+        rec.name,
+        nul(rec.pid),
+        rec.statusFile,
+        rec.outputFile,
+        rec.cwd,
+        rec.wake ? 1 : 0,
+        rec.detached ? 1 : 0,
+        rec.startedAt,
+        rec.status,
+        nul(rec.exitCode),
+        nul(rec.endedAt),
+      );
+  }
+
+  runningBackgroundJobs(detachedOnly = false): DetachedJobRecord[] {
+    const sql = detachedOnly
+      ? "SELECT * FROM background_jobs WHERE status = 'running' AND detached = 1 ORDER BY started_at ASC"
+      : "SELECT * FROM background_jobs WHERE status = 'running' ORDER BY started_at ASC";
+    const rows = this.db.prepare(sql).all() as {
+      id: string;
+      conversation_id: string;
+      message_id: string;
+      agent_id: string;
+      name: string;
+      pid: number | null;
+      status_file: string;
+      output_file: string;
+      cwd: string;
+      wake: number;
+      detached: number;
+      started_at: number;
+      status: string;
+      exit_code: number | null;
+      ended_at: number | null;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      messageId: r.message_id,
+      agentId: r.agent_id,
+      name: r.name,
+      ...(r.pid !== null ? { pid: r.pid } : {}),
+      statusFile: r.status_file,
+      outputFile: r.output_file,
+      cwd: r.cwd,
+      wake: Boolean(r.wake),
+      detached: Boolean(r.detached),
+      startedAt: r.started_at,
+      status: r.status,
+      ...(r.exit_code !== null ? { exitCode: r.exit_code } : {}),
+      ...(r.ended_at !== null ? { endedAt: r.ended_at } : {}),
+    }));
+  }
+
+  updateBackgroundJobStatus(id: string, status: string, exitCode?: number, endedAt = Date.now()): void {
+    this.db
+      .prepare('UPDATE background_jobs SET status = ?, exit_code = ?, ended_at = ? WHERE id = ?')
+      .run(status, nul(exitCode), endedAt, id);
   }
 
   // Suggestions to explore (Labs; src/server/suggestions.ts) ----------------------------------

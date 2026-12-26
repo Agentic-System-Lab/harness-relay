@@ -7011,6 +7011,12 @@ export const en: Messages = {
           'Maximum system-triggered wakes a single task may start inside the rolling window before subsequent wakes defer to the next open slot.',
         unit: 'wakes',
       },
+      globalMaxConcurrentRuns: {
+        label: 'Global max concurrent runs',
+        description:
+          'Maximum active runs across all conversations at once (0 = unlimited). Runs waiting for human approval or answers yield their seat immediately.',
+        unit: 'runs',
+      },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,
     rangeWithEnv: (min, max, envVal, def) => `Range ${min}–${max} · startup env ${envVal} (default ${def})`,

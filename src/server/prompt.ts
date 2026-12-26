@@ -954,9 +954,11 @@ const MEMORY_TAGS = ['memory_notes', 'recalled_memory', 'memory_saved', 'remembe
 /** One note as agents read it: its id, where it holds, how it is known, who wrote it, when, and its text, on one line. */
 export function memoryLine(n: MemoryNote, clipText?: string): string {
   const scope = n.cwd ? `project ${n.cwd}` : n.groupId ? `group ${n.groupId}` : 'everywhere';
+  const kind = n.kind ? ` · ${n.kind}` : '';
+  const exp = n.expiresAt ? ` · expires ${new Date(n.expiresAt).toISOString().slice(0, 10)}` : '';
   const by = n.author.kind === 'agent' ? `@${n.author.name}` : n.author.kind === 'lead' ? 'lead agent' : 'the user';
   const day = new Date(n.updatedAt).toISOString().slice(0, 10);
-  return dataBody(dataLine(`- [${n.id}] ${scope} · ${n.basis} · ${by} · ${day}: ${clipText ?? n.text}`), MEMORY_TAGS);
+  return dataBody(dataLine(`- [${n.id}] ${scope}${kind}${exp} · ${n.basis} · ${by} · ${day}: ${clipText ?? n.text}`), MEMORY_TAGS);
 }
 
 /** Format a list of ordered memory notes into lines under both token and char budgets, with safe fallback to `within()`. */

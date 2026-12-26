@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, realpathSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { JOB_LIMITS, type ChatMessage, type JobMetric, type JobPart, type JobStatus, type Lang, type ServerLimits } from '../shared/types';
+import { JOB_LIMITS, type ChatMessage, type DetachedJobRecord, type JobMetric, type JobPart, type JobStatus, type Lang, type ServerLimits } from '../shared/types';
 import { AgentRunError } from './agents/types';
 import { checkEnv, keptOutput, sandboxDenial } from './checkCommands';
 import { CONFIG } from './config';
@@ -59,6 +59,7 @@ export interface JobRequest {
   command: string;
   timeoutMin: number;
   wake: boolean;
+  detached?: boolean;
 }
 
 /** Background jobs' limits the server's environment sets (`config.ts`, `RELAY_JOBS_PER_CHAT` and the others). */
@@ -89,7 +90,8 @@ export function readJobRequest(args: Record<string, unknown>, maxHours: number =
     timeoutMin = n;
   }
   if (args.wake !== undefined && typeof args.wake !== 'boolean') return 'wake must be true or false.';
-  return { name, command, timeoutMin, wake: args.wake !== false };
+  if (args.detached !== undefined && typeof args.detached !== 'boolean') return 'detached must be true or false.';
+  return { name, command, timeoutMin, wake: args.wake !== false, ...(args.detached === true ? { detached: true } : {}) };
 }
 
 /**
@@ -880,4 +882,78 @@ export function jobTools(maxHours: number | (() => number) = () => CONFIG.jobMax
       run: (args, ctx) => withJobs(ctx, async (jobs) => jobs.stop(ownJob(jobs, args.id).id)),
     },
   ];
+}
+
+/**
+ * Safely reads a detached job's `status.json` using `O_NOFOLLOW` + regular-file + single-hardlink check (P2 B13).
+ * Preserves all sandbox/symlink/hardlink safety invariants of `jobs.ts`.
+ */
+export function readDetachedJobStatus(statusFile: string): { exitCode: number; endedAt: number } | undefined {
+  let fd: number | undefined;
+  try {
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+    fd = openSync(statusFile, flags);
+    const st = lstatSync(statusFile);
+    if (!st.isFile() || st.isSymbolicLink() || st.nlink > 1 || st.size > 4096) return undefined;
+    const raw = readFileSync(fd, 'utf8');
+    const parsed = JSON.parse(raw) as { exitCode?: unknown; endedAt?: unknown };
+    if (typeof parsed.exitCode !== 'number' || !Number.isInteger(parsed.exitCode)) return undefined;
+    const endedAt = typeof parsed.endedAt === 'number' && Number.isFinite(parsed.endedAt) ? parsed.endedAt : Date.now();
+    return { exitCode: parsed.exitCode, endedAt };
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+/** Checks whether a POSIX PID is still alive (`kill(pid, 0)`). */
+export function isPidAlive(pid: number | undefined): boolean {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Startup reconciliation for detached background jobs (P2 B13):
+ * Inspects `running` detached rows in `background_jobs`:
+ * - If `statusFile` exists (verified via `O_NOFOLLOW` + single-hardlink) or PID exited, reconciles status
+ *   and invokes `onReconciled` (feeding into `durable_signals` / `jobEnded`).
+ * - If PID is still alive, returns it in `stillRunning` so the caller can monitor it without losing continuity.
+ */
+export function reconcileDetachedJobs(
+  records: readonly DetachedJobRecord[],
+  onReconciled: (rec: DetachedJobRecord, outcome: { status: JobStatus; exitCode?: number; endedAt: number }) => void,
+  opts?: { isAlive?: (pid: number | undefined) => boolean; now?: () => number },
+): { reconciled: DetachedJobRecord[]; stillRunning: DetachedJobRecord[] } {
+  const alive = opts?.isAlive ?? isPidAlive;
+  const now = opts?.now ?? Date.now;
+  const reconciled: DetachedJobRecord[] = [];
+  const stillRunning: DetachedJobRecord[] = [];
+
+  for (const rec of records) {
+    if (!rec.detached || rec.status !== 'running') continue;
+    const done = readDetachedJobStatus(rec.statusFile);
+    if (done) {
+      const status: JobStatus = done.exitCode === 0 ? 'succeeded' : 'failed';
+      onReconciled(rec, { status, exitCode: done.exitCode, endedAt: done.endedAt });
+      reconciled.push(rec);
+    } else if (!alive(rec.pid)) {
+      onReconciled(rec, { status: 'stopped', endedAt: now() });
+      reconciled.push(rec);
+    } else {
+      stillRunning.push(rec);
+    }
+  }
+  return { reconciled, stillRunning };
 }

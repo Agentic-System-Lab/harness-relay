@@ -30,6 +30,7 @@ import {
   MCP_NAME_RE,
   MAX_NATIVE_ITEM_ID,
   MAX_NATIVE_ITEMS,
+  MEMORY_KINDS,
   MEMORY_LIMITS,
   SUGGESTION_LIMITS,
   MEMORY_SCOPES,
@@ -98,6 +99,7 @@ import {
   type NativeItemsOff,
   type NativeOnPart,
   type NativePart,
+  type MemoryKind,
   type MemoryNoteCreate,
   type MemoryNoteUpdate,
   type MemoryScope,
@@ -975,6 +977,14 @@ export function validateMemoryNoteCreate(input: unknown): MemoryNoteCreate {
     if (typeof b.pinned !== 'boolean') bad(t().invalidField('pinned'));
     out.pinned = b.pinned;
   }
+  if (b.kind !== undefined && b.kind !== null) {
+    if (typeof b.kind !== 'string' || !(MEMORY_KINDS as readonly string[]).includes(b.kind)) bad(t().invalidField('kind'));
+    out.kind = b.kind as MemoryKind;
+  }
+  if (b.expiresAt !== undefined && b.expiresAt !== null) {
+    if (typeof b.expiresAt !== 'number' || !Number.isFinite(b.expiresAt) || b.expiresAt <= 0) bad(t().invalidField('expiresAt'));
+    out.expiresAt = Math.floor(b.expiresAt);
+  }
   return out;
 }
 
@@ -994,6 +1004,16 @@ export function validateMemoryNoteUpdate(input: unknown): MemoryNoteUpdate {
   if (b.proposal !== undefined) {
     if (b.proposal !== 'accept' && b.proposal !== 'reject') bad(t().invalidField('proposal'));
     out.proposal = b.proposal;
+  }
+  if (b.kind !== undefined) {
+    if (b.kind === null) out.kind = null;
+    else if (typeof b.kind === 'string' && (MEMORY_KINDS as readonly string[]).includes(b.kind)) out.kind = b.kind as MemoryKind;
+    else bad(t().invalidField('kind'));
+  }
+  if (b.expiresAt !== undefined) {
+    if (b.expiresAt === null) out.expiresAt = null;
+    else if (typeof b.expiresAt === 'number' && Number.isFinite(b.expiresAt) && b.expiresAt > 0) out.expiresAt = Math.floor(b.expiresAt);
+    else bad(t().invalidField('expiresAt'));
   }
   return out;
 }

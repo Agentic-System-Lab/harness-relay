@@ -1357,6 +1357,10 @@ export interface PlanRecommendedTool {
 export const MEMORY_BASES = ['user', 'checked', 'inferred'] as const;
 export type MemoryBasis = (typeof MEMORY_BASES)[number];
 
+/** Optional semantic kind of a long-term memory note (`kind="..."`, P2 M6). */
+export const MEMORY_KINDS = ['fact', 'preference', 'decision', 'temporary'] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
 /**
  * Where a note stands: `active`, agents get it; `pending`, it waits for the user to keep it (agents
  * do not get it yet); `archived`, set aside (forgotten by an agent, removed by tidying or by the user),
@@ -1386,6 +1390,10 @@ export interface MemoryNote {
   normalizedCwd?: string;
   /** Project (task group) id when explicitly scoped to a task group (`scope="group"`, P1 M4). */
   groupId?: string;
+  /** Optional semantic kind of the note (`fact | preference | decision | temporary`, P2 M6). */
+  kind?: MemoryKind;
+  /** Optional epoch ms when an active note expires and is archived by the system (never hard-deleted, P2 M6). */
+  expiresAt?: number;
   basis: MemoryBasis;
   state: MemoryState;
   /**
@@ -1544,6 +1552,8 @@ export interface MemoryNoteCreate {
   /** Absent: everywhere. */
   cwd?: string;
   pinned?: boolean;
+  kind?: MemoryKind;
+  expiresAt?: number;
 }
 
 export interface MemoryNoteUpdate {
@@ -1555,6 +1565,32 @@ export interface MemoryNoteUpdate {
   state?: 'active' | 'archived';
   /** Accept or reject a pending archive/pin proposal on this note. */
   proposal?: 'accept' | 'reject';
+  kind?: MemoryKind | null;
+  expiresAt?: number | null;
+}
+
+/** Global/project SSE push event (P2 B9). */
+export type GlobalServerEvent =
+  | { type: 'board_changed'; groupId?: string; at: number }
+  | { type: 'attention_changed'; groupId?: string; conversationId?: string; at: number };
+
+/** Persisted detached background job record surviving server restarts (P2 B13). */
+export interface DetachedJobRecord {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  agentId: string;
+  name: string;
+  pid?: number;
+  statusFile: string;
+  outputFile: string;
+  cwd: string;
+  wake: boolean;
+  detached: boolean;
+  startedAt: number;
+  status: string;
+  exitCode?: number;
+  endedAt?: number;
 }
 
 export const MEMORY_LIMITS = {
@@ -7019,6 +7055,8 @@ export interface ServerLimits {
   taskWakeWindowMinutes: number;
   /** Max system wakes a thread may start per rolling window before deferring (`RELAY_TASK_WAKES_PER_WINDOW`). */
   taskWakesPerWindow: number;
+  /** Global max concurrent active runs across all conversations (`RELAY_MAX_CONCURRENT_RUNS`; 0 = unlimited, P2 B12). */
+  globalMaxConcurrentRuns: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -7049,6 +7087,7 @@ export const DEFAULT_LIMITS: ServerLimits = {
   taskWakeBatchSeconds: 3,
   taskWakeWindowMinutes: 10,
   taskWakesPerWindow: 3,
+  globalMaxConcurrentRuns: 0,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -7086,6 +7125,7 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'taskWakeBatchSeconds',
   'taskWakeWindowMinutes',
   'taskWakesPerWindow',
+  'globalMaxConcurrentRuns',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -7257,6 +7297,13 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: 1,
     max: 20,
     defaultValue: DEFAULT_LIMITS.taskWakesPerWindow,
+  },
+  globalMaxConcurrentRuns: {
+    key: 'globalMaxConcurrentRuns',
+    env: 'RELAY_MAX_CONCURRENT_RUNS',
+    min: 0,
+    max: 64,
+    defaultValue: DEFAULT_LIMITS.globalMaxConcurrentRuns,
   },
 };
 

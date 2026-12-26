@@ -17,7 +17,7 @@ export const limitGroupAnchor = (group: LimitGroupId) => `settings-limits-${grou
 export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLimitKey[] }[] = [
   {
     id: 'team',
-    keys: ['maxTeamAgents', 'maxAutoTeamAgents', 'turnTimeoutMinutes', 'checkAutoFixes', 'maxAccounts'],
+    keys: ['maxTeamAgents', 'maxAutoTeamAgents', 'turnTimeoutMinutes', 'checkAutoFixes', 'maxAccounts', 'globalMaxConcurrentRuns'],
   },
   {
     id: 'recovery',

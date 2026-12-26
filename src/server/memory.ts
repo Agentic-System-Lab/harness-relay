@@ -263,6 +263,14 @@ export class LongTermMemory {
   }
 
   /**
+   * System-only expiry archival (P2 M6): moves active notes past `expiresAt` to `archived`
+   * (restorable within M2 retention window, never hard-deleted).
+   */
+  archiveExpiredNotes(now = Date.now()): number {
+    return this.store.archiveExpiredMemoryNotes(now);
+  }
+
+  /**
    * System-only retention purge called on the scheduler's hourly cadence: deletes archived notes older
    * than `archiveRetentionDays` (0 disables automatic purge). Never invoked by agent or lead paths.
    */
@@ -602,6 +610,8 @@ export class LongTermMemory {
         }
         if (groupId) changed.groupId = groupId;
         else delete changed.groupId;
+        if (op.noteKind) changed.kind = op.noteKind;
+        if (op.expiresAt !== undefined) changed.expiresAt = op.expiresAt;
         save(changed);
         out.push({ id: changed.id, text, op: 'updated', status: changed.state, ...(cwd ? { cwd } : {}), basis });
         continue;
@@ -639,6 +649,8 @@ export class LongTermMemory {
         text,
         ...(cwd ? { cwd, ...(normCwd ? { normalizedCwd: normCwd } : {}) } : {}),
         ...(groupId ? { groupId } : {}),
+        ...(op.noteKind ? { kind: op.noteKind } : {}),
+        ...(op.expiresAt !== undefined ? { expiresAt: op.expiresAt } : {}),
         basis,
         state: waits ? 'pending' : 'active',
         author,
@@ -669,6 +681,8 @@ export class LongTermMemory {
       id: newId(),
       text,
       ...(input.cwd ? { cwd: input.cwd } : {}),
+      ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
       basis: 'user',
       state: memoryNeedsReview({ actor: 'user', cwd: input.cwd, review: this.config.review }) ? 'pending' : 'active',
       ...(input.pinned ? { pinned: 'user' as const } : {}),
@@ -737,6 +751,14 @@ export class LongTermMemory {
     if (patch.pinned !== undefined) {
       if (patch.pinned) note.pinned = 'user';
       else delete note.pinned;
+    }
+    if (patch.kind !== undefined) {
+      if (patch.kind === null) delete note.kind;
+      else note.kind = patch.kind;
+    }
+    if (patch.expiresAt !== undefined) {
+      if (patch.expiresAt === null) delete note.expiresAt;
+      else note.expiresAt = patch.expiresAt;
     }
     if (patch.state && patch.state !== note.state) {
       if (was === 'archived' && patch.state === 'active') {
