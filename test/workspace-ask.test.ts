@@ -1387,7 +1387,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       clean,
     );
     expect(prompt).toContain('doc.pdf');
-    expect(prompt).toContain(workspaceAskAttachmentPath(part));
+    expect(prompt).toContain(JSON.stringify(workspaceAskAttachmentPath(part)));
   });
 
   it('enforces auth and BROWSER_LOADS cookie-only access for GET /api/workspace/ask/attachments/:attachmentId', async () => {
