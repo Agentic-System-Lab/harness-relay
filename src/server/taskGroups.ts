@@ -65,13 +65,14 @@ export function threadOf(store: Store, groupId: string, value: unknown, field: s
 /**
  * How many turns in a row the chat started by itself for its project messages (`ChatMessage.taskWake`): its
  * latest user messages that Relay sent so, back to one of the user's own (or one they sent from the board).
- * Other Relay-generated turns (`autoFix`, background job wakes) are passed over so they can never reset the cap.
+ * Other Relay-generated turns (`autoFix`, background job wakes, schedules/webhooks, lead-written openings)
+ * are passed over so they can never reset the cap without a real human message.
  */
 export function wakesInARow(messages: readonly ChatMessage[]): number {
   let n = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.author.kind !== 'user' || m.autoFix || m.eventSource === 'job') continue;
+    if (m.author.kind !== 'user' || m.autoFix || m.eventSource === 'job' || m.scheduled || m.suggested) continue;
     if (!m.taskWake || 'byUser' in m.taskWake) break;
     n++;
   }

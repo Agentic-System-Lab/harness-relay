@@ -194,7 +194,7 @@ test.describe('projects', () => {
     await page.reload();
     await expect(pending).toContainText('Nothing to handle');
     const composer = page.locator('.task-composer');
-    await expect(composer.getByRole('combobox').locator('option')).toHaveText(['All tasks', 'Planning']);
+    await expect(composer.getByRole('combobox').locator('option')).toHaveText(['Ask the project (Lead member)', 'All tasks', 'Planning']);
     await composer.getByRole('combobox').selectOption({ label: 'All tasks' });
     await composer.getByRole('textbox').fill('Confirm launch time');
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
@@ -493,11 +493,29 @@ test.describe('projects', () => {
     }
     await page.goto(`${relay.base}/#/task/${project.id}`);
     await expect(page.locator('.task-message')).toHaveCount(100);
+    // Project messages default to newest first, and allow switching to oldest first and back.
+    const sortSelect = page.getByRole('combobox', { name: 'Sort', exact: true });
+    await expect(sortSelect).toHaveValue('newest');
+    await expect(page.locator('.task-message').first()).toContainText('Follow-up 99');
+    await expect(page.locator('.task-message').last()).toContainText('Follow-up 0');
+    await sortSelect.selectOption('oldest');
+    await expect(page.locator('.task-message').first()).toContainText('Follow-up 0');
+    await expect(page.locator('.task-message').last()).toContainText('Follow-up 99');
+    await sortSelect.selectOption('newest');
+    await expect(page.locator('.task-message').first()).toContainText('Follow-up 99');
     const search = page.getByRole('searchbox', { name: 'Search messages' });
     await expect(search).toBeVisible();
     await expect(page.getByRole('button', { name: /^(Search messages|Close search)$/ })).toHaveCount(0);
-    await search.fill('訂單');
+    // Search results also respect the active Sort control (newest first by default, switchable to oldest first).
+    await search.fill('Follow-up');
     const match = page.locator('.task-message-result');
+    await expect(match).toHaveCount(100);
+    await expect(match.first()).toContainText('Follow-up 99');
+    await sortSelect.selectOption('oldest');
+    await expect(match.first()).toContainText('Follow-up 0');
+    await sortSelect.selectOption('newest');
+    await expect(match.first()).toContainText('Follow-up 99');
+    await search.fill('訂單');
     await expect(match).toHaveCount(1);
     await expect(match.locator('mark')).toHaveText('訂單');
     await page.getByRole('combobox', { name: 'Sender', exact: true }).selectOption({ label: 'You' });
@@ -911,8 +929,8 @@ test.describe('projects', () => {
     // the messages.
     await expect(page.locator('.task-board h2')).toHaveText(['Project progress', 'For me to handle', 'Tasks', 'Board', 'Project messages']);
     await expect(page.getByRole('region', { name: 'Tasks', exact: true })).toContainText('No tasks yet. Choose New task');
-    await expect(page.locator('.task-composer')).toHaveCount(0);
-    await expect(page.getByText('Create a task to send project messages.')).toBeVisible();
+    await expect(page.locator('.task-composer')).toHaveCount(1);
+    await expect(page.locator('.task-composer').getByRole('combobox').locator('option')).toHaveText(['Ask the project (Lead member)']);
     // No button to make it a plain group on the board: the project's ⋯ has it.
     await expect(page.getByRole('button', { name: 'Make it a plain group' })).toHaveCount(0);
     await page.getByRole('link', { name: 'New task in the project “Launch”' }).click();

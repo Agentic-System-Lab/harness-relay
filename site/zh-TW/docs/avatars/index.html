@@ -1,0 +1,992 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>角色與服裝 · Harness Relay 文件</title>
+    <meta name="description" content="Harness Relay 文件：瀏覽全部 12 位成員卡通角色與 9 款職務服裝，並了解對話中角色名稱與說明如何自動對應著裝。" />
+    <link rel="canonical" href="https://harnessrelay.app/zh-TW/docs/avatars/" />
+    <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/avatars/" />
+    <link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/avatars/" />
+    <link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/avatars/" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Harness Relay" />
+    <meta property="og:title" content="角色與服裝 · Harness Relay 文件" />
+    <meta property="og:description" content="一覽 Harness Relay 全部 12 位成員吉祥物角色與 9 款職務服裝（共 108 組造型），支援矩陣總覽、依成員與服裝篩選，並說明自動換裝規則。" />
+    <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/avatars/" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="zh_TW" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../../../favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="../../../assets/site.css" />
+    <script>
+      document.documentElement.classList.add('js');
+      // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
+      // so that it does not flash. Until they pick one, the page follows the system's light or dark mode.
+      try {
+        var theme = localStorage.getItem('harness-relay.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+      // The visitor picked English last time: show the English page.
+      try {
+        if (localStorage.getItem('harness-relay.lang') === 'en') location.replace('../../../docs/avatars/' + location.hash);
+      } catch (e) {}
+    </script>
+    <script src="../../../assets/site.js" defer></script>
+    <script type="module" src="../../../assets/theme.js"></script>
+    <script type="module" src="../../../assets/docs.js"></script>
+    <script type="module" src="../../../assets/avatars.js"></script>
+    <!-- What search and answer engines read about the page (test/site-docs.test.ts keeps it in step with the page). -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "@id": "https://harnessrelay.app/zh-TW/docs/avatars/#webpage",
+        "url": "https://harnessrelay.app/zh-TW/docs/avatars/",
+        "name": "角色與服裝 · Harness Relay 文件",
+        "description": "Harness Relay 文件：瀏覽全部 12 位成員卡通角色與 9 款職務服裝，並了解對話中角色名稱與說明如何自動對應著裝。",
+        "inLanguage": "zh-TW",
+        "isPartOf": {
+          "@id": "https://harnessrelay.app/#website"
+        },
+        "about": {
+          "@id": "https://harnessrelay.app/#app"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 16 16">
+          <path
+            fill="currentColor"
+            d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3.86 14.22 9.8l6.34.28-4.97 3.95 1.7 6.11L12 16.64l-5.29 3.5 1.7-6.11-4.97-3.95 6.34-.28Z" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 13.6A8 8 0 1 1 10.4 4a6.25 6.25 0 0 0 9.6 9.6Z" />
+        </symbol>
+        <symbol id="i-mark" viewBox="0 0 32 32">
+          <circle cx="9" cy="16" r="6" fill="#d97757" />
+          <circle cx="23" cy="10" r="5" fill="#10a37f" />
+          <circle cx="23" cy="23" r="5" fill="#7c5cff" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.75" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12 2.5c.8 5.9 3.6 8.7 9.5 9.5-5.9.8-8.7 3.6-9.5 9.5-.8-5.9-3.6-8.7-9.5-9.5 5.9-.8 8.7-3.6 9.5-9.5Z" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6.2Z" />
+          <path d="m9 12 2.2 2.2L15.2 10" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </symbol>
+        <symbol id="i-os-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+        </symbol>
+        <symbol id="i-os-win" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15M3.5 12h17" />
+        </symbol>
+        <symbol id="i-os-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3c-2.3 0-3.6 1.9-3.6 4.4 0 1.5.4 2.4-.7 3.8C6.4 12.9 5.4 14.8 5.4 17c0 2.6 2.9 4 6.6 4s6.6-1.4 6.6-4c0-2.2-1-4.1-2.3-5.8-1.1-1.4-.7-2.3-.7-3.8C15.6 4.9 14.3 3 12 3Z" />
+          <path d="M9.6 14.6c0-1.6 1-2.7 2.4-2.7s2.4 1.1 2.4 2.7v1.6c0 1.5-1 2.6-2.4 2.6s-2.4-1.1-2.4-2.6Z" />
+          <path d="M10.6 9.2 12 10.3l1.4-1.1" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="6.25" />
+          <path d="m16 16 4.25 4.25" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+          <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">跳到主要內容</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <div class="header-tools">
+          <details class="explore">
+            <summary>探索</summary>
+            <nav aria-label="探索">
+              <a href="../../use-cases/">使用情境</a>
+              <a href="../../#agents">成員</a>
+              <a href="../../#teams">團隊</a>
+              <a href="../../#more">功能</a>
+              <a href="../../#safety">安全</a>
+              <a href="../../#faq">常見問題</a>
+              <a href="../../#start">快速開始</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
+            </nav>
+          </details>
+          <nav class="lang" aria-label="語言">
+            <a href="../../../docs/avatars/" hreflang="en" lang="en" data-lang="en">EN</a>
+            <a href="./" hreflang="zh-TW" lang="zh-Hant-TW" aria-current="page" data-lang="zh-TW">中文</a>
+          </nav>
+          <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            <span class="gh-label">GitHub</span>
+            <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> 顆星</span></span>
+          </a>
+          <button class="btn btn-ghost theme-toggle" type="button" data-theme-toggle data-to-dark="切換成深色主題" data-to-light="切換成淺色主題" aria-label="切換成深色主題">
+            <svg class="i-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="i-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap doc-layout">
+      <nav class="doc-nav" aria-label="文件" data-doc-nav>
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
+          <div class="doc-search-field">
+            <svg aria-hidden="true"><use href="#i-search" /></svg>
+            <label class="visually-hidden" for="doc-q">搜尋文件</label>
+            <input id="doc-q" type="search" placeholder="搜尋文件" autocomplete="off" spellcheck="false" enterkeyhint="search" data-doc-search-input aria-autocomplete="list" aria-controls="doc-search-results" aria-expanded="false" />
+          </div>
+          <p class="visually-hidden" role="status" data-doc-search-status></p>
+          <div class="doc-search-panel" id="doc-search-results" hidden data-doc-search-panel></div>
+        </form>
+        <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
+          <span>文件</span>
+          <b>角色與服裝</b>
+          <svg aria-hidden="true"><use href="#i-chevron" /></svg>
+        </button>
+        <div class="doc-nav-list" id="doc-pages">
+          <p class="doc-nav-title">開始使用</p>
+          <ul>
+            <li><a href="../">總覽</a></li>
+            <li><a href="../install/">安裝</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
+          </ul>
+          <p class="doc-nav-title">和團隊一起工作</p>
+          <ul>
+            <li><a href="../teams/">團隊與對話模式</a></li>
+            <li><a href="../permissions/">權限與核准</a></li>
+            <li><a href="../conversations/">對話</a></li>
+            <li><a href="../meetings/">會議筆記</a></li>
+            <li><a href="../projects/">專案</a></li>
+            <li><a href="../automations/">自動任務</a></li>
+            <li><a href="../tools/">工具</a></li>
+          </ul>
+          <p class="doc-nav-title">更多</p>
+          <ul>
+            <li><a href="../phone/">在手機上使用</a></li>
+            <li><a href="../avatars/" aria-current="page">角色與服裝</a></li>
+            <li><a href="../troubleshooting/">疑難排解</a></li>
+          </ul>
+          <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#%E6%96%87%E4%BB%B6">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            GitHub 上的技術文件
+          </a>
+        </div>
+      </nav>
+
+      <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="頁面路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>更多</li>
+            <li aria-current="page">角色與服裝</li>
+          </ol>
+        </nav>
+        <div class="doc-title-row">
+          <h1>角色與服裝</h1>
+          <div class="doc-actions">
+            <button class="doc-copy" type="button" data-doc-copy data-copied="已複製" data-failed="無法複製">
+              <svg aria-hidden="true"><use href="#i-copy" /></svg>
+              <span>複製本頁</span>
+            </button>
+          </div>
+        </div>
+        <p class="lead">讀完你就能瀏覽全部 12 位成員角色與 9 款職務服裝，並了解對話中系統如何自動替每位成員換裝。</p>
+      </header>
+
+      <nav class="doc-toc" aria-label="本頁內容">
+        <p class="doc-toc-title">本頁內容</p>
+        <ol>
+          <li><a href="#browse">瀏覽所有角色與服裝</a></li>
+          <li><a href="#members">十二位成員角色</a></li>
+          <li><a href="#outfits">九款職務服裝</a></li>
+          <li><a href="#how-it-works">系統如何自動配裝</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
+          <li>
+            <details>
+              <summary>進階</summary>
+              <ol>
+                <li><a href="#technical-details">圖片位置與配裝細節</a></li>
+              </ol>
+            </details>
+          </li>
+        </ol>
+      </nav>
+
+      <div class="doc-body">
+        <section id="browse" aria-labelledby="browse-title">
+          <h2 id="browse-title">瀏覽所有角色與服裝</h2>
+          <p>每位成員都有專屬的原畫風卡通角色與 9 款合身服裝（1 款預設原畫與 8 款職務裝），合計 108 組造型。切換上方檢視方式可用 12 × 9 矩陣一次對照，或依成員、服裝與關鍵字篩選；點任一張角色圖即可放大檢視說明。</p>
+          <div class="avatar-gallery" data-avatar-gallery>
+            <div class="avatar-toolbar">
+              <div class="avatar-tabs" role="tablist" aria-label="檢視方式">
+                <button class="avatar-tab" type="button" role="tab" id="avatar-tab-matrix" aria-selected="true" aria-controls="avatar-panel-matrix" data-avatar-tab="matrix">12 × 9 矩陣總覽</button>
+                <button class="avatar-tab" type="button" role="tab" id="avatar-tab-cards" aria-selected="false" aria-controls="avatar-panel-cards" tabindex="-1" data-avatar-tab="cards">篩選卡片瀏覽</button>
+              </div>
+              <p class="avatar-hint">點任一張角色圖看詳細說明</p>
+            </div>
+
+            <div id="avatar-panel-matrix" role="tabpanel" aria-labelledby="avatar-tab-matrix" data-avatar-panel="matrix">
+              <div class="avatar-matrix-wrap">
+                <table class="avatar-matrix">
+                  <thead>
+                    <tr>
+                      <th scope="col" class="avatar-row-head">成員 / 角色</th>
+                      <th scope="col">預設原畫造型 <span>default</span></th>
+                      <th scope="col">架構規劃裝 <span>architect</span></th>
+                      <th scope="col">工程實作裝 <span>builder</span></th>
+                      <th scope="col">品質審查裝 <span>reviewer</span></th>
+                      <th scope="col">安全守護裝 <span>security</span></th>
+                      <th scope="col">創意設計裝 <span>designer</span></th>
+                      <th scope="col">研究分析裝 <span>researcher</span></th>
+                      <th scope="col">文案溝通裝 <span>writer</span></th>
+                      <th scope="col">首席領航裝 <span>lead</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  <tr class="t-claude">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Claude Code</span>
+                      <span class="avatar-row-mascot">暖焰靈狐</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:default" aria-label="Claude Code 暖焰靈狐穿著預設原畫造型"><img src="../../../assets/avatars/claude/default.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:architect" aria-label="Claude Code 暖焰靈狐穿著架構規劃裝"><img src="../../../assets/avatars/claude/architect.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:builder" aria-label="Claude Code 暖焰靈狐穿著工程實作裝"><img src="../../../assets/avatars/claude/builder.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:reviewer" aria-label="Claude Code 暖焰靈狐穿著品質審查裝"><img src="../../../assets/avatars/claude/reviewer.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:security" aria-label="Claude Code 暖焰靈狐穿著安全守護裝"><img src="../../../assets/avatars/claude/security.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:designer" aria-label="Claude Code 暖焰靈狐穿著創意設計裝"><img src="../../../assets/avatars/claude/designer.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:researcher" aria-label="Claude Code 暖焰靈狐穿著研究分析裝"><img src="../../../assets/avatars/claude/researcher.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:writer" aria-label="Claude Code 暖焰靈狐穿著文案溝通裝"><img src="../../../assets/avatars/claude/writer.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="claude:lead" aria-label="Claude Code 暖焰靈狐穿著首席領航裝"><img src="../../../assets/avatars/claude/lead.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-codex">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Codex</span>
+                      <span class="avatar-row-mascot">翠羽角鴞</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:default" aria-label="Codex 翠羽角鴞穿著預設原畫造型"><img src="../../../assets/avatars/codex/default.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:architect" aria-label="Codex 翠羽角鴞穿著架構規劃裝"><img src="../../../assets/avatars/codex/architect.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:builder" aria-label="Codex 翠羽角鴞穿著工程實作裝"><img src="../../../assets/avatars/codex/builder.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:reviewer" aria-label="Codex 翠羽角鴞穿著品質審查裝"><img src="../../../assets/avatars/codex/reviewer.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:security" aria-label="Codex 翠羽角鴞穿著安全守護裝"><img src="../../../assets/avatars/codex/security.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:designer" aria-label="Codex 翠羽角鴞穿著創意設計裝"><img src="../../../assets/avatars/codex/designer.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:researcher" aria-label="Codex 翠羽角鴞穿著研究分析裝"><img src="../../../assets/avatars/codex/researcher.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:writer" aria-label="Codex 翠羽角鴞穿著文案溝通裝"><img src="../../../assets/avatars/codex/writer.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="codex:lead" aria-label="Codex 翠羽角鴞穿著首席領航裝"><img src="../../../assets/avatars/codex/lead.webp" width="256" height="256" alt="Codex 翠羽角鴞穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-grok">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Grok</span>
+                      <span class="avatar-row-mascot">星夜獰貓</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:default" aria-label="Grok 星夜獰貓穿著預設原畫造型"><img src="../../../assets/avatars/grok/default.webp" width="256" height="256" alt="Grok 星夜獰貓穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:architect" aria-label="Grok 星夜獰貓穿著架構規劃裝"><img src="../../../assets/avatars/grok/architect.webp" width="256" height="256" alt="Grok 星夜獰貓穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:builder" aria-label="Grok 星夜獰貓穿著工程實作裝"><img src="../../../assets/avatars/grok/builder.webp" width="256" height="256" alt="Grok 星夜獰貓穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:reviewer" aria-label="Grok 星夜獰貓穿著品質審查裝"><img src="../../../assets/avatars/grok/reviewer.webp" width="256" height="256" alt="Grok 星夜獰貓穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:security" aria-label="Grok 星夜獰貓穿著安全守護裝"><img src="../../../assets/avatars/grok/security.webp" width="256" height="256" alt="Grok 星夜獰貓穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:designer" aria-label="Grok 星夜獰貓穿著創意設計裝"><img src="../../../assets/avatars/grok/designer.webp" width="256" height="256" alt="Grok 星夜獰貓穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:researcher" aria-label="Grok 星夜獰貓穿著研究分析裝"><img src="../../../assets/avatars/grok/researcher.webp" width="256" height="256" alt="Grok 星夜獰貓穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:writer" aria-label="Grok 星夜獰貓穿著文案溝通裝"><img src="../../../assets/avatars/grok/writer.webp" width="256" height="256" alt="Grok 星夜獰貓穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="grok:lead" aria-label="Grok 星夜獰貓穿著首席領航裝"><img src="../../../assets/avatars/grok/lead.webp" width="256" height="256" alt="Grok 星夜獰貓穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-antigravity">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Antigravity</span>
+                      <span class="avatar-row-mascot">萊姆浮葉靈</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:default" aria-label="Antigravity 萊姆浮葉靈穿著預設原畫造型"><img src="../../../assets/avatars/antigravity/default.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:architect" aria-label="Antigravity 萊姆浮葉靈穿著架構規劃裝"><img src="../../../assets/avatars/antigravity/architect.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:builder" aria-label="Antigravity 萊姆浮葉靈穿著工程實作裝"><img src="../../../assets/avatars/antigravity/builder.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:reviewer" aria-label="Antigravity 萊姆浮葉靈穿著品質審查裝"><img src="../../../assets/avatars/antigravity/reviewer.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:security" aria-label="Antigravity 萊姆浮葉靈穿著安全守護裝"><img src="../../../assets/avatars/antigravity/security.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:designer" aria-label="Antigravity 萊姆浮葉靈穿著創意設計裝"><img src="../../../assets/avatars/antigravity/designer.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:researcher" aria-label="Antigravity 萊姆浮葉靈穿著研究分析裝"><img src="../../../assets/avatars/antigravity/researcher.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:writer" aria-label="Antigravity 萊姆浮葉靈穿著文案溝通裝"><img src="../../../assets/avatars/antigravity/writer.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="antigravity:lead" aria-label="Antigravity 萊姆浮葉靈穿著首席領航裝"><img src="../../../assets/avatars/antigravity/lead.webp" width="256" height="256" alt="Antigravity 萊姆浮葉靈穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-copilot">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Copilot</span>
+                      <span class="avatar-row-mascot">蒼翼跳岩企鵝</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:default" aria-label="Copilot 蒼翼跳岩企鵝穿著預設原畫造型"><img src="../../../assets/avatars/copilot/default.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:architect" aria-label="Copilot 蒼翼跳岩企鵝穿著架構規劃裝"><img src="../../../assets/avatars/copilot/architect.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:builder" aria-label="Copilot 蒼翼跳岩企鵝穿著工程實作裝"><img src="../../../assets/avatars/copilot/builder.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:reviewer" aria-label="Copilot 蒼翼跳岩企鵝穿著品質審查裝"><img src="../../../assets/avatars/copilot/reviewer.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:security" aria-label="Copilot 蒼翼跳岩企鵝穿著安全守護裝"><img src="../../../assets/avatars/copilot/security.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:designer" aria-label="Copilot 蒼翼跳岩企鵝穿著創意設計裝"><img src="../../../assets/avatars/copilot/designer.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:researcher" aria-label="Copilot 蒼翼跳岩企鵝穿著研究分析裝"><img src="../../../assets/avatars/copilot/researcher.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:writer" aria-label="Copilot 蒼翼跳岩企鵝穿著文案溝通裝"><img src="../../../assets/avatars/copilot/writer.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="copilot:lead" aria-label="Copilot 蒼翼跳岩企鵝穿著首席領航裝"><img src="../../../assets/avatars/copilot/lead.webp" width="256" height="256" alt="Copilot 蒼翼跳岩企鵝穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-muse">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Muse Code</span>
+                      <span class="avatar-row-mascot">緋尾小熊貓</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:default" aria-label="Muse Code 緋尾小熊貓穿著預設原畫造型"><img src="../../../assets/avatars/muse/default.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:architect" aria-label="Muse Code 緋尾小熊貓穿著架構規劃裝"><img src="../../../assets/avatars/muse/architect.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:builder" aria-label="Muse Code 緋尾小熊貓穿著工程實作裝"><img src="../../../assets/avatars/muse/builder.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:reviewer" aria-label="Muse Code 緋尾小熊貓穿著品質審查裝"><img src="../../../assets/avatars/muse/reviewer.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:security" aria-label="Muse Code 緋尾小熊貓穿著安全守護裝"><img src="../../../assets/avatars/muse/security.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:designer" aria-label="Muse Code 緋尾小熊貓穿著創意設計裝"><img src="../../../assets/avatars/muse/designer.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:researcher" aria-label="Muse Code 緋尾小熊貓穿著研究分析裝"><img src="../../../assets/avatars/muse/researcher.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:writer" aria-label="Muse Code 緋尾小熊貓穿著文案溝通裝"><img src="../../../assets/avatars/muse/writer.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="muse:lead" aria-label="Muse Code 緋尾小熊貓穿著首席領航裝"><img src="../../../assets/avatars/muse/lead.webp" width="256" height="256" alt="Muse Code 緋尾小熊貓穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-opencode">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>OpenCode</span>
+                      <span class="avatar-row-mascot">鈷藍疾狼</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:default" aria-label="OpenCode 鈷藍疾狼穿著預設原畫造型"><img src="../../../assets/avatars/opencode/default.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:architect" aria-label="OpenCode 鈷藍疾狼穿著架構規劃裝"><img src="../../../assets/avatars/opencode/architect.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:builder" aria-label="OpenCode 鈷藍疾狼穿著工程實作裝"><img src="../../../assets/avatars/opencode/builder.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:reviewer" aria-label="OpenCode 鈷藍疾狼穿著品質審查裝"><img src="../../../assets/avatars/opencode/reviewer.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:security" aria-label="OpenCode 鈷藍疾狼穿著安全守護裝"><img src="../../../assets/avatars/opencode/security.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:designer" aria-label="OpenCode 鈷藍疾狼穿著創意設計裝"><img src="../../../assets/avatars/opencode/designer.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:researcher" aria-label="OpenCode 鈷藍疾狼穿著研究分析裝"><img src="../../../assets/avatars/opencode/researcher.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:writer" aria-label="OpenCode 鈷藍疾狼穿著文案溝通裝"><img src="../../../assets/avatars/opencode/writer.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="opencode:lead" aria-label="OpenCode 鈷藍疾狼穿著首席領航裝"><img src="../../../assets/avatars/opencode/lead.webp" width="256" height="256" alt="OpenCode 鈷藍疾狼穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-goose">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Goose</span>
+                      <span class="avatar-row-mascot">琥珀羽鵝</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:default" aria-label="Goose 琥珀羽鵝穿著預設原畫造型"><img src="../../../assets/avatars/goose/default.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:architect" aria-label="Goose 琥珀羽鵝穿著架構規劃裝"><img src="../../../assets/avatars/goose/architect.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:builder" aria-label="Goose 琥珀羽鵝穿著工程實作裝"><img src="../../../assets/avatars/goose/builder.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:reviewer" aria-label="Goose 琥珀羽鵝穿著品質審查裝"><img src="../../../assets/avatars/goose/reviewer.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:security" aria-label="Goose 琥珀羽鵝穿著安全守護裝"><img src="../../../assets/avatars/goose/security.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:designer" aria-label="Goose 琥珀羽鵝穿著創意設計裝"><img src="../../../assets/avatars/goose/designer.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:researcher" aria-label="Goose 琥珀羽鵝穿著研究分析裝"><img src="../../../assets/avatars/goose/researcher.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:writer" aria-label="Goose 琥珀羽鵝穿著文案溝通裝"><img src="../../../assets/avatars/goose/writer.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="goose:lead" aria-label="Goose 琥珀羽鵝穿著首席領航裝"><img src="../../../assets/avatars/goose/lead.webp" width="256" height="256" alt="Goose 琥珀羽鵝穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-cline">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Cline</span>
+                      <span class="avatar-row-mascot">翠葉忍蛙</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:default" aria-label="Cline 翠葉忍蛙穿著預設原畫造型"><img src="../../../assets/avatars/cline/default.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:architect" aria-label="Cline 翠葉忍蛙穿著架構規劃裝"><img src="../../../assets/avatars/cline/architect.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:builder" aria-label="Cline 翠葉忍蛙穿著工程實作裝"><img src="../../../assets/avatars/cline/builder.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:reviewer" aria-label="Cline 翠葉忍蛙穿著品質審查裝"><img src="../../../assets/avatars/cline/reviewer.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:security" aria-label="Cline 翠葉忍蛙穿著安全守護裝"><img src="../../../assets/avatars/cline/security.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:designer" aria-label="Cline 翠葉忍蛙穿著創意設計裝"><img src="../../../assets/avatars/cline/designer.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:researcher" aria-label="Cline 翠葉忍蛙穿著研究分析裝"><img src="../../../assets/avatars/cline/researcher.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:writer" aria-label="Cline 翠葉忍蛙穿著文案溝通裝"><img src="../../../assets/avatars/cline/writer.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="cline:lead" aria-label="Cline 翠葉忍蛙穿著首席領航裝"><img src="../../../assets/avatars/cline/lead.webp" width="256" height="256" alt="Cline 翠葉忍蛙穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-openhands">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>OpenHands</span>
+                      <span class="avatar-row-mascot">蔚浪河獺</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:default" aria-label="OpenHands 蔚浪河獺穿著預設原畫造型"><img src="../../../assets/avatars/openhands/default.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:architect" aria-label="OpenHands 蔚浪河獺穿著架構規劃裝"><img src="../../../assets/avatars/openhands/architect.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:builder" aria-label="OpenHands 蔚浪河獺穿著工程實作裝"><img src="../../../assets/avatars/openhands/builder.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:reviewer" aria-label="OpenHands 蔚浪河獺穿著品質審查裝"><img src="../../../assets/avatars/openhands/reviewer.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:security" aria-label="OpenHands 蔚浪河獺穿著安全守護裝"><img src="../../../assets/avatars/openhands/security.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:designer" aria-label="OpenHands 蔚浪河獺穿著創意設計裝"><img src="../../../assets/avatars/openhands/designer.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:researcher" aria-label="OpenHands 蔚浪河獺穿著研究分析裝"><img src="../../../assets/avatars/openhands/researcher.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:writer" aria-label="OpenHands 蔚浪河獺穿著文案溝通裝"><img src="../../../assets/avatars/openhands/writer.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="openhands:lead" aria-label="OpenHands 蔚浪河獺穿著首席領航裝"><img src="../../../assets/avatars/openhands/lead.webp" width="256" height="256" alt="OpenHands 蔚浪河獺穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-pi">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>Pi</span>
+                      <span class="avatar-row-mascot">岩影狡浣熊</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:default" aria-label="Pi 岩影狡浣熊穿著預設原畫造型"><img src="../../../assets/avatars/pi/default.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:architect" aria-label="Pi 岩影狡浣熊穿著架構規劃裝"><img src="../../../assets/avatars/pi/architect.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:builder" aria-label="Pi 岩影狡浣熊穿著工程實作裝"><img src="../../../assets/avatars/pi/builder.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:reviewer" aria-label="Pi 岩影狡浣熊穿著品質審查裝"><img src="../../../assets/avatars/pi/reviewer.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:security" aria-label="Pi 岩影狡浣熊穿著安全守護裝"><img src="../../../assets/avatars/pi/security.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:designer" aria-label="Pi 岩影狡浣熊穿著創意設計裝"><img src="../../../assets/avatars/pi/designer.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:researcher" aria-label="Pi 岩影狡浣熊穿著研究分析裝"><img src="../../../assets/avatars/pi/researcher.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:writer" aria-label="Pi 岩影狡浣熊穿著文案溝通裝"><img src="../../../assets/avatars/pi/writer.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="pi:lead" aria-label="Pi 岩影狡浣熊穿著首席領航裝"><img src="../../../assets/avatars/pi/lead.webp" width="256" height="256" alt="Pi 岩影狡浣熊穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  <tr class="t-acp">
+                    <th scope="row" class="avatar-row-head">
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span>自訂 ACP</span>
+                      <span class="avatar-row-mascot">天翼機巧兔</span>
+                    </th>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:default" aria-label="自訂 ACP 天翼機巧兔穿著預設原畫造型"><img src="../../../assets/avatars/acp/default.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著預設原畫造型" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:architect" aria-label="自訂 ACP 天翼機巧兔穿著架構規劃裝"><img src="../../../assets/avatars/acp/architect.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著架構規劃裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:builder" aria-label="自訂 ACP 天翼機巧兔穿著工程實作裝"><img src="../../../assets/avatars/acp/builder.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著工程實作裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:reviewer" aria-label="自訂 ACP 天翼機巧兔穿著品質審查裝"><img src="../../../assets/avatars/acp/reviewer.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著品質審查裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:security" aria-label="自訂 ACP 天翼機巧兔穿著安全守護裝"><img src="../../../assets/avatars/acp/security.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著安全守護裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:designer" aria-label="自訂 ACP 天翼機巧兔穿著創意設計裝"><img src="../../../assets/avatars/acp/designer.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著創意設計裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:researcher" aria-label="自訂 ACP 天翼機巧兔穿著研究分析裝"><img src="../../../assets/avatars/acp/researcher.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著研究分析裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:writer" aria-label="自訂 ACP 天翼機巧兔穿著文案溝通裝"><img src="../../../assets/avatars/acp/writer.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著文案溝通裝" loading="lazy" /></button></td>
+                      <td><button class="avatar-cell-btn" type="button" data-avatar-open="acp:lead" aria-label="自訂 ACP 天翼機巧兔穿著首席領航裝"><img src="../../../assets/avatars/acp/lead.webp" width="256" height="256" alt="自訂 ACP 天翼機巧兔穿著首席領航裝" loading="lazy" /></button></td>
+                  </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div id="avatar-panel-cards" role="tabpanel" aria-labelledby="avatar-tab-cards" data-avatar-panel="cards" hidden>
+              <form class="avatar-controls" role="search" aria-label="篩選角色與服裝">
+                <label class="visually-hidden" for="avatar-filter-member">選擇成員</label>
+                <span class="avatar-select"><select id="avatar-filter-member" data-avatar-member>
+                  <option value="">全部成員（12）</option>
+                  <option value="claude">Claude Code — 暖焰靈狐（Ember Fox）</option>
+                  <option value="codex">Codex — 翠羽角鴞（Horned Owl）</option>
+                  <option value="grok">Grok — 星夜獰貓（Starry Caracal）</option>
+                  <option value="antigravity">Antigravity — 萊姆浮葉靈（Aero Sprout）</option>
+                  <option value="copilot">Copilot — 蒼翼跳岩企鵝（Crested Penguin）</option>
+                  <option value="muse">Muse Code — 緋尾小熊貓（Crimson Panda）</option>
+                  <option value="opencode">OpenCode — 鈷藍疾狼（Cobalt Pup）</option>
+                  <option value="goose">Goose — 琥珀羽鵝（Amber Goose）</option>
+                  <option value="cline">Cline — 翠葉忍蛙（Leaf Frog）</option>
+                  <option value="openhands">OpenHands — 蔚浪河獺（River Otter）</option>
+                  <option value="pi">Pi — 岩影狡浣熊（Slate Raccoon）</option>
+                  <option value="acp">自訂 ACP — 天翼機巧兔（Aero Hare-Bot）</option>
+                </select><svg aria-hidden="true"><use href="#i-chevron" /></svg></span>
+                <label class="visually-hidden" for="avatar-filter-outfit">選擇服裝</label>
+                <span class="avatar-select"><select id="avatar-filter-outfit" data-avatar-outfit>
+                  <option value="">全部服裝（9）</option>
+                  <option value="default">預設原畫造型（default）</option>
+                  <option value="architect">架構規劃裝（architect）</option>
+                  <option value="builder">工程實作裝（builder）</option>
+                  <option value="reviewer">品質審查裝（reviewer）</option>
+                  <option value="security">安全守護裝（security）</option>
+                  <option value="designer">創意設計裝（designer）</option>
+                  <option value="researcher">研究分析裝（researcher）</option>
+                  <option value="writer">文案溝通裝（writer）</option>
+                  <option value="lead">首席領航裝（lead）</option>
+                </select><svg aria-hidden="true"><use href="#i-chevron" /></svg></span>
+                <label class="visually-hidden" for="avatar-filter-search">搜尋角色、服裝或關鍵字</label>
+                <input id="avatar-filter-search" type="search" placeholder="搜尋角色、服裝或關鍵字…" autocomplete="off" data-avatar-search />
+                <button class="avatar-reset" type="button" data-avatar-reset hidden>清除篩選</button>
+                <span class="avatar-count" role="status" data-avatar-count>顯示 108 / 108 張</span>
+              </form>
+              <div class="avatar-cards" data-avatar-cards></div>
+              <p class="avatar-empty" data-avatar-empty hidden>沒有符合條件的角色或服裝，請換個關鍵字或清除篩選。</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="members" aria-labelledby="members-title">
+          <h2 id="members-title">十二位成員角色</h2>
+          <p>每位內建成員皆有獨立吉祥物，主色沿用各自的成員品牌色；你自行加入的自訂 ACP 成員則共用「天翼機巧兔」。想了解如何安裝或登入這些成員，請看<a href="../agents/">加入成員</a>。</p>
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th scope="col">成員</th>
+                <th scope="col">吉祥物角色</th>
+                <th scope="col">類型</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="t-claude">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/claude/default.webp" width="256" height="256" alt="Claude Code 預設角色 暖焰靈狐（Ember Fox）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Claude Code</span></span>
+                      <span class="avatar-row-mascot"><code>claude</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>暖焰靈狐</b><br />Ember Fox</td>
+                <td>內建官方成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="claude">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-codex">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/codex/default.webp" width="256" height="256" alt="Codex 預設角色 翠羽角鴞（Horned Owl）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Codex</span></span>
+                      <span class="avatar-row-mascot"><code>codex</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>翠羽角鴞</b><br />Horned Owl</td>
+                <td>內建官方成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="codex">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-grok">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/grok/default.webp" width="256" height="256" alt="Grok 預設角色 星夜獰貓（Starry Caracal）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Grok</span></span>
+                      <span class="avatar-row-mascot"><code>grok</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>星夜獰貓</b><br />Starry Caracal</td>
+                <td>內建官方成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="grok">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-antigravity">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/antigravity/default.webp" width="256" height="256" alt="Antigravity 預設角色 萊姆浮葉靈（Aero Sprout）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Antigravity</span></span>
+                      <span class="avatar-row-mascot"><code>antigravity</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>萊姆浮葉靈</b><br />Aero Sprout</td>
+                <td>內建官方成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="antigravity">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-copilot">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/copilot/default.webp" width="256" height="256" alt="Copilot 預設角色 蒼翼跳岩企鵝（Crested Penguin）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Copilot</span></span>
+                      <span class="avatar-row-mascot"><code>copilot</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>蒼翼跳岩企鵝</b><br />Crested Penguin</td>
+                <td>內建官方成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="copilot">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-muse">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/muse/default.webp" width="256" height="256" alt="Muse Code 預設角色 緋尾小熊貓（Crimson Panda）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Muse Code</span></span>
+                      <span class="avatar-row-mascot"><code>muse</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>緋尾小熊貓</b><br />Crimson Panda</td>
+                <td>內建官方成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="muse">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-opencode">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/opencode/default.webp" width="256" height="256" alt="OpenCode 預設角色 鈷藍疾狼（Cobalt Pup）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">OpenCode</span></span>
+                      <span class="avatar-row-mascot"><code>opencode</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>鈷藍疾狼</b><br />Cobalt Pup</td>
+                <td>開源成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="opencode">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-goose">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/goose/default.webp" width="256" height="256" alt="Goose 預設角色 琥珀羽鵝（Amber Goose）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Goose</span></span>
+                      <span class="avatar-row-mascot"><code>goose</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>琥珀羽鵝</b><br />Amber Goose</td>
+                <td>開源成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="goose">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-cline">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/cline/default.webp" width="256" height="256" alt="Cline 預設角色 翠葉忍蛙（Leaf Frog）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Cline</span></span>
+                      <span class="avatar-row-mascot"><code>cline</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>翠葉忍蛙</b><br />Leaf Frog</td>
+                <td>開源成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="cline">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-openhands">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/openhands/default.webp" width="256" height="256" alt="OpenHands 預設角色 蔚浪河獺（River Otter）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">OpenHands</span></span>
+                      <span class="avatar-row-mascot"><code>openhands</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>蔚浪河獺</b><br />River Otter</td>
+                <td>開源成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="openhands">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-pi">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/pi/default.webp" width="256" height="256" alt="Pi 預設角色 岩影狡浣熊（Slate Raccoon）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">Pi</span></span>
+                      <span class="avatar-row-mascot"><code>pi</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>岩影狡浣熊</b><br />Slate Raccoon</td>
+                <td>開源成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="pi">查看全部 9 款服裝</button></td>
+              </tr>
+              <tr class="t-acp">
+                <th scope="row">
+                  <div class="avatar-member-cell">
+                    <img class="avatar-member-thumb" src="../../../assets/avatars/acp/default.webp" width="256" height="256" alt="自訂 ACP 預設角色 天翼機巧兔（Aero Hare-Bot）" loading="lazy" />
+                    <div>
+                      <span class="avatar-row-cli"><span class="avatar-dot" aria-hidden="true"></span><span class="keep">自訂 ACP</span></span>
+                      <span class="avatar-row-mascot"><code>acp</code></span>
+                    </div>
+                  </div>
+                </th>
+                <td><b>天翼機巧兔</b><br />Aero Hare-Bot</td>
+                <td>自訂 ACP 成員<br /><button class="avatar-jump" type="button" data-avatar-jump-member="acp">查看全部 9 款服裝</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="outfits" aria-labelledby="outfits-title">
+          <h2 id="outfits-title">九款職務服裝</h2>
+          <p>每位成員都備妥相同的 9 款合身造型，包含專屬頭飾、衣著、道具與姿勢，讓你在多成員討論中一眼分辨誰負責架構、實作、審查、資安或統籌。</p>
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th scope="col">服裝</th>
+                <th scope="col">對應職務</th>
+                <th scope="col">代表關鍵字</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><span class="keep">預設原畫造型</span><br /><code>default</code></th>
+                <td>未指派特定職務的品牌成員、一般單獨提問，以及「獨立提出完整解法」平行解題比較時穿著的原畫造型。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="default">篩選這款服裝</button></td>
+                <td>預設 / 未指派特定職務 / 平行解題比較</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">架構規劃裝</span><br /><code>architect</code></th>
+                <td>負責系統架構、方案規劃、藍圖拆解、策略與路線圖的角色服裝。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="architect">篩選這款服裝</button></td>
+                <td>架構、規劃、領航、藍圖、拆解、系統設計、提案、策略、路線圖 / architect, planner, blueprint, strategist, roadmap</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">工程實作裝</span><br /><code>builder</code></th>
+                <td>負責程式開發、前後端、全端、行動裝置或嵌入式硬體實作與建置交付的工程師服裝。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="builder">篩選這款服裝</button></td>
+                <td>實作、工程師、開發、寫碼、程式、建置、前端、後端、全端、硬體、嵌入式 / builder, engineer, developer, coder, backend, frontend, fullstack</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">品質審查裝</span><br /><code>reviewer</code></th>
+                <td>負責程式碼審閱、QA 測試、查核驗證、品質把關與反方質疑（魔鬼代言人）的服裝。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="reviewer">篩選這款服裝</button></td>
+                <td>審查、審閱、測試、驗證、查核、質疑、把關、品質、魔鬼代言人、檢核 / reviewer, qa, tester, critic, skeptic, audit, verify, inspector</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">安全守護裝</span><br /><code>security</code></th>
+                <td>負責資安防護、權限邊界、法務合規、隱私稽核與維運基礎設施的守護服裝。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="security">篩選這款服裝</button></td>
+                <td>安全、資安、防護、守護、合規、法務、法律、律師、維運、基礎設施、權限、隱私、稽核 / security, secops, devops, sre, infra, compliance, privacy, legal, guard</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">創意設計裝</span><br /><code>designer</code></th>
+                <td>負責 UI/UX 介面、視覺美術、品牌風格、原型設計與影音遊戲動畫的創意服裝。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="designer">篩選這款服裝</button></td>
+                <td>設計、視覺、介面、創意、美術、原型、影音、動畫、品牌、遊戲、風格、排版 / designer, ui, ux, visual, creative, artist, brand, prototype, motion</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">研究分析裝</span><br /><code>researcher</code></th>
+                <td>負責資料研究、數據分析、建模、財務會計、對帳、投資市場調研與學術評估的學者服裝。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="researcher">篩選這款服裝</button></td>
+                <td>研究、分析、資料、數據、建模、財務、會計、對帳、投資、市場、調研、學者、評估、統計 / researcher, analyst, data, scientist, ml, finance, quant, market, scholar</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">文案溝通裝</span><br /><code>writer</code></th>
+                <td>負責文案編輯、技術文件、摘要整合、行銷溝通、翻譯教學、客服人資與企劃營運的服裝。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="writer">篩選這款服裝</button></td>
+                <td>文案、寫手、編輯、文件、整合、摘要、行銷、溝通、客服、營運、人資、教學、翻譯、週報、企劃 / writer, copywriter, editor, docs, summary, marketing, support, ops, tutor, translator</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">首席領航裝</span><br /><code>lead</code></th>
+                <td>首席成員（Lead）一律穿著，亦對應隊長、統籌、總監、經理、指揮與專案／產品經理等領航角色。<br /><button class="avatar-jump" type="button" data-avatar-jump-outfit="lead">篩選這款服裝</button></td>
+                <td>首席成員（最優先判定）、首席、隊長、統籌、總監、經理、指揮、主持、專案經理、產品經理 / lead, chief, captain, coordinator, director, manager, orchestrator, pm</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="how-it-works" aria-labelledby="how-it-works-title">
+          <h2 id="how-it-works-title">系統如何自動配裝</h2>
+          <p>在對話中替成員換裝完全在本機以固定規則完成，不需要額外詢問模型，因此反應即時且不消耗額外額度：</p>
+          <ol class="doc-steps">
+            <li><b>首席成員最優先</b>：擔任對話首席成員（Lead）時，一律換上<b>首席領航裝</b>。</li>
+            <li><b>比對角色名稱與身份說明</b>：同時支援中英文詞彙，角色名稱命中計 3 分、角色說明命中計 1 分，由最高分對應的職務服裝勝出。</li>
+            <li><b>無關鍵字時的預設與去重</b>：維持原本品牌名稱且未指定職務（或使用平行解題比較）時保留<b>預設原畫造型</b>；若有自訂角色名稱或客製說明但未命中關鍵字，會穩定分配至 7 款職務服裝之一，避免隊友全部撞衫。</li>
+          </ol>
+          <p>在對話或分享頁面中點擊任何成員的頭像或角色名稱，就能開啟角色資訊視窗，查看微動畫立繪與完整角色定位說明。若偏好原本的彩色字母圓圈，可在<b>設定 → 成員 → 可用的成員</b>最上方取消勾選「顯示成員卡通角色與動態著裝」（詳見<a href="../agents/#character-avatars">加入成員</a>）。</p>
+        </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>如果畫面上只顯示彩色字母圓圈而看不到卡通角色，請打開<b>設定 → 成員 → 可用的成員</b>，確認已勾選「顯示成員卡通角色與動態著裝」。</p>
+        </section>
+
+        <p class="doc-next"><a href="../troubleshooting/">下一步 → 疑難排解</a></p>
+
+        <details class="doc-advanced">
+          <summary>進階</summary>
+          <section id="technical-details" aria-labelledby="technical-details-title">
+            <h2 id="technical-details-title">圖片位置與配裝細節</h2>
+            <p>App 使用的 108 張 256×256 透明 WebP 立繪放在 <code>src/web/public/avatars/{species}/{outfit}.webp</code>，決定服裝與動畫的純函式位於 <code>src/shared/avatar.ts</code>，並由 <code>bend/avatars.bend</code> 進行形式驗證。</p>
+            <ul>
+              <li><b>環境變數覆寫</b>：在伺服器環境設 <code>RELAY_MEMBER_AVATARS=off</code> 可預設關閉卡通頭像（介面中的開關仍會同步反映此狀態）。</li>
+              <li><b>角色資訊視窗微動畫</b>：<code>lead</code> 使用 <code>sparkle</code>、<code>designer</code> 使用 <code>float</code>、<code>builder</code> 使用 <code>work</code>、<code>reviewer</code> 使用 <code>inspect</code>、<code>security</code> 使用 <code>guard</code>，其餘使用 <code>bob</code>；當系統開啟「減少動態效果」時會自動停用動畫。</li>
+              <li><b>識別名稱正規化</b>：比對英文關鍵字前會自動拆分 <code>camelCase</code>、<code>snake_case</code> 與 <code>kebab-case</code>，避免像 <code>device</code> 誤中 <code>dev</code>。</li>
+            </ul>
+          </section>
+        </details>
+
+        <nav class="doc-pager" aria-label="頁面">
+          <a href="../phone/" rel="prev"><span>上一頁</span><b>在手機上使用</b></a>
+          <a href="../troubleshooting/" rel="next"><span>下一頁</span><b>疑難排解</b></a>
+        </nav>
+      </div>
+    </main>
+
+    <dialog class="avatar-dialog" data-avatar-dialog aria-labelledby="avatar-dialog-title">
+      <div class="avatar-dialog-body">
+        <div class="avatar-dialog-head">
+          <div>
+            <h2 id="avatar-dialog-title" data-avatar-dialog-title>Claude Code · 暖焰靈狐（Ember Fox）</h2>
+            <p class="avatar-dialog-sub" data-avatar-dialog-sub>預設原畫造型（Classic look）</p>
+          </div>
+          <button class="avatar-dialog-close" type="button" data-avatar-dialog-close aria-label="關閉"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+        </div>
+        <div class="avatar-dialog-stage t-claude" data-avatar-dialog-stage>
+          <img src="../../../assets/avatars/claude/default.webp" width="256" height="256" alt="Claude Code 暖焰靈狐穿著預設原畫造型" data-avatar-dialog-img />
+        </div>
+        <div class="avatar-dialog-chips" data-avatar-dialog-chips></div>
+        <p class="avatar-dialog-desc" data-avatar-dialog-desc></p>
+        <p class="avatar-dialog-keywords" data-avatar-dialog-keywords></p>
+      </div>
+    </dialog>
+
+    <script type="application/json" data-avatar-data>
+{
+  "basePath": "../../../assets/avatars",
+  "labels": {
+    "count": "顯示 {shown} / {total} 張",
+    "speciesCode": "角色代號",
+    "outfitCode": "服裝代號",
+    "animation": "角色視窗動畫",
+    "keywords": "對應關鍵字",
+    "parenOpen": "（",
+    "parenClose": "）"
+  },
+  "members": [
+    {
+      "id": "claude",
+      "cli": "Claude Code",
+      "name": "暖焰靈狐",
+      "otherName": "Ember Fox",
+      "category": "內建官方成員"
+    },
+    {
+      "id": "codex",
+      "cli": "Codex",
+      "name": "翠羽角鴞",
+      "otherName": "Horned Owl",
+      "category": "內建官方成員"
+    },
+    {
+      "id": "grok",
+      "cli": "Grok",
+      "name": "星夜獰貓",
+      "otherName": "Starry Caracal",
+      "category": "內建官方成員"
+    },
+    {
+      "id": "antigravity",
+      "cli": "Antigravity",
+      "name": "萊姆浮葉靈",
+      "otherName": "Aero Sprout",
+      "category": "內建官方成員"
+    },
+    {
+      "id": "copilot",
+      "cli": "Copilot",
+      "name": "蒼翼跳岩企鵝",
+      "otherName": "Crested Penguin",
+      "category": "內建官方成員"
+    },
+    {
+      "id": "muse",
+      "cli": "Muse Code",
+      "name": "緋尾小熊貓",
+      "otherName": "Crimson Panda",
+      "category": "內建官方成員"
+    },
+    {
+      "id": "opencode",
+      "cli": "OpenCode",
+      "name": "鈷藍疾狼",
+      "otherName": "Cobalt Pup",
+      "category": "開源成員"
+    },
+    {
+      "id": "goose",
+      "cli": "Goose",
+      "name": "琥珀羽鵝",
+      "otherName": "Amber Goose",
+      "category": "開源成員"
+    },
+    {
+      "id": "cline",
+      "cli": "Cline",
+      "name": "翠葉忍蛙",
+      "otherName": "Leaf Frog",
+      "category": "開源成員"
+    },
+    {
+      "id": "openhands",
+      "cli": "OpenHands",
+      "name": "蔚浪河獺",
+      "otherName": "River Otter",
+      "category": "開源成員"
+    },
+    {
+      "id": "pi",
+      "cli": "Pi",
+      "name": "岩影狡浣熊",
+      "otherName": "Slate Raccoon",
+      "category": "開源成員"
+    },
+    {
+      "id": "acp",
+      "cli": "自訂 ACP",
+      "name": "天翼機巧兔",
+      "otherName": "Aero Hare-Bot",
+      "category": "自訂 ACP 成員"
+    }
+  ],
+  "outfits": [
+    {
+      "id": "default",
+      "name": "預設原畫造型",
+      "otherName": "Classic look",
+      "desc": "未指派特定職務的品牌成員、一般單獨提問，以及「獨立提出完整解法」平行解題比較時穿著的原畫造型。",
+      "keywords": "預設 / 未指派特定職務 / 平行解題比較",
+      "animation": "bob（輕微上下浮動）"
+    },
+    {
+      "id": "architect",
+      "name": "架構規劃裝",
+      "otherName": "Architect gear",
+      "desc": "負責系統架構、方案規劃、藍圖拆解、策略與路線圖的角色服裝。",
+      "keywords": "架構、規劃、領航、藍圖、拆解、系統設計、提案、策略、路線圖 / architect, planner, blueprint, strategist, roadmap",
+      "animation": "bob（輕微上下浮動）"
+    },
+    {
+      "id": "builder",
+      "name": "工程實作裝",
+      "otherName": "Builder gear",
+      "desc": "負責程式開發、前後端、全端、行動裝置或嵌入式硬體實作與建置交付的工程師服裝。",
+      "keywords": "實作、工程師、開發、寫碼、程式、建置、前端、後端、全端、硬體、嵌入式 / builder, engineer, developer, coder, backend, frontend, fullstack",
+      "animation": "work（動手施工律動）"
+    },
+    {
+      "id": "reviewer",
+      "name": "品質審查裝",
+      "otherName": "Inspector gear",
+      "desc": "負責程式碼審閱、QA 測試、查核驗證、品質把關與反方質疑（魔鬼代言人）的服裝。",
+      "keywords": "審查、審閱、測試、驗證、查核、質疑、把關、品質、魔鬼代言人、檢核 / reviewer, qa, tester, critic, skeptic, audit, verify, inspector",
+      "animation": "inspect（仔細檢視律動）"
+    },
+    {
+      "id": "security",
+      "name": "安全守護裝",
+      "otherName": "Guardian gear",
+      "desc": "負責資安防護、權限邊界、法務合規、隱私稽核與維運基礎設施的守護服裝。",
+      "keywords": "安全、資安、防護、守護、合規、法務、法律、律師、維運、基礎設施、權限、隱私、稽核 / security, secops, devops, sre, infra, compliance, privacy, legal, guard",
+      "animation": "guard（警戒守衛姿態）"
+    },
+    {
+      "id": "designer",
+      "name": "創意設計裝",
+      "otherName": "Creative gear",
+      "desc": "負責 UI/UX 介面、視覺美術、品牌風格、原型設計與影音遊戲動畫的創意服裝。",
+      "keywords": "設計、視覺、介面、創意、美術、原型、影音、動畫、品牌、遊戲、風格、排版 / designer, ui, ux, visual, creative, artist, brand, prototype, motion",
+      "animation": "float（輕盈漂浮感）"
+    },
+    {
+      "id": "researcher",
+      "name": "研究分析裝",
+      "otherName": "Scholar gear",
+      "desc": "負責資料研究、數據分析、建模、財務會計、對帳、投資市場調研與學術評估的學者服裝。",
+      "keywords": "研究、分析、資料、數據、建模、財務、會計、對帳、投資、市場、調研、學者、評估、統計 / researcher, analyst, data, scientist, ml, finance, quant, market, scholar",
+      "animation": "bob（輕微上下浮動）"
+    },
+    {
+      "id": "writer",
+      "name": "文案溝通裝",
+      "otherName": "Editorial gear",
+      "desc": "負責文案編輯、技術文件、摘要整合、行銷溝通、翻譯教學、客服人資與企劃營運的服裝。",
+      "keywords": "文案、寫手、編輯、文件、整合、摘要、行銷、溝通、客服、營運、人資、教學、翻譯、週報、企劃 / writer, copywriter, editor, docs, summary, marketing, support, ops, tutor, translator",
+      "animation": "bob（輕微上下浮動）"
+    },
+    {
+      "id": "lead",
+      "name": "首席領航裝",
+      "otherName": "Lead regalia",
+      "desc": "首席成員（Lead）一律穿著，亦對應隊長、統籌、總監、經理、指揮與專案／產品經理等領航角色。",
+      "keywords": "首席成員（最優先判定）、首席、隊長、統籌、總監、經理、指揮、主持、專案經理、產品經理 / lead, chief, captain, coordinator, director, manager, orchestrator, pm",
+      "animation": "sparkle（領航閃耀光彩）"
+    }
+  ]
+}
+    </script>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="頁尾">
+          <a href="../">文件</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License 授權</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

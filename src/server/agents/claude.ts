@@ -1,6 +1,17 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
@@ -40,7 +51,7 @@ import {
   type SteerTurn,
 } from './types';
 import { t } from '../i18n';
-import { overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { isOutsideRel, overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { CLAUDE_PROVIDER_SWITCHES, claudeProviderSwitch } from '../agentEnv';
 import { HOOK_WAIT, type HookCall, type TurnHooks } from '../hooks';
 import { guardGlobs, guardedNow, type WriteGuard } from '../writeGuard';
@@ -141,8 +152,9 @@ export function claudeSandboxSettings(
       enabled: true,
       failIfUnavailable: true,
       autoAllowBashIfSandboxed: false,
-      // `disabled: false` here wins over a user's setting that turns file isolation off.
+      // `disabled: false` and `allowLocalBinding: false` win over a user's settings that weaken isolation.
       filesystem: { disabled: false, ...(denyRead.length ? { denyRead: [...denyRead], denyWrite: [...denyRead] } : {}) },
+      network: { allowLocalBinding: false },
     },
     permissions: {
       ask: [CLAUDE_UNSANDBOXED_RULE],
@@ -680,7 +692,7 @@ export async function claudeProjectSetup(
   const inside = (path: string) =>
     dirs.some((d) => {
       const rel = relative(d, path);
-      return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+      return rel !== '' && !isOutsideRel(rel);
     });
   const own = new Set([resolve(o.configDir ?? join(homedir(), '.claude')), resolve(homedir(), '.claude')]);
   const found: ClaudeProjectSetup['found'] = [];
@@ -887,7 +899,7 @@ export async function claudeProjectGate(o: RunOptions): Promise<ClaudeProjectCho
   if (!setup.found.length) return { setup };
   const show = (f: string) => {
     const rel = relative(o.cwd, f);
-    return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : f;
+    return rel && !isOutsideRel(rel) ? rel : f;
   };
   const files = setup.found.map((f) => show(f.file));
   // A path no rule could keep from being written: left out without asking, as allowing it would.
@@ -1355,7 +1367,10 @@ export function claudeBuiltinAgents(bin: string, env: NodeJS.ProcessEnv, version
 }
 
 async function askBuiltinAgents(bin: string, env: NodeJS.ProcessEnv): Promise<ClaudeBuiltinAgents> {
-  const dir = mkdtempSync(join(tmpdir(), 'harness-relay-'));
+  const tmp = relayTmpDir();
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  const dir = mkdtempSync(join(tmp, RUN_TMP_PREFIXES.claudeAgents));
+  chmodSync(dir, 0o700);
   try {
     let agents: ClaudeAgent[] | undefined;
     let error: string | undefined;
@@ -1710,7 +1725,7 @@ export function claudeOutsideSandbox(request: Record<string, any>, writes: reado
   if (typeof path !== 'string' || !path) return false;
   return !writes.some((dir) => {
     const rel = relative(dir, path);
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+    return rel === '' || !isOutsideRel(rel);
   });
 }
 
@@ -1900,9 +1915,14 @@ export interface ClaudeControlRequest {
 }
 
 /** Parses `claude -p --output-format stream-json --verbose --include-partial-messages`. */
-export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (req: ClaudeControlRequest) => void) {
+export function createClaudeParser(
+  emit: (e: AgentEvent) => void,
+  onControl?: (req: ClaudeControlRequest) => void,
+  opts?: { streamStructuredOutput?: boolean },
+) {
   const openTextBlocks = new Set<number>();
   const thinkingBlocks = new Set<number>();
+  const structuredBlocks = new Set<number>();
   const streamedMessages = new Set<string>();
   /** Tool calls shown as something else (the to-do list), so their results are not tool rows. */
   const hiddenTools = new Set<string>();
@@ -2012,17 +2032,36 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
         break;
       case 'stream_event': {
         const e = ev.event ?? {};
-        if (e.type === 'message_start' && e.message?.id) streamedMessages.add(e.message.id);
-        if (e.type === 'content_block_start' && e.content_block?.type === 'text') openTextBlocks.add(e.index);
-        if (e.type === 'content_block_start' && e.content_block?.type === 'thinking') thinkingBlocks.add(e.index);
+        if (e.type === 'message_start') {
+          if (e.message?.id) streamedMessages.add(e.message.id);
+          structuredBlocks.clear();
+        }
+        if (e.type === 'content_block_start') {
+          if (e.content_block?.type === 'text') openTextBlocks.add(e.index);
+          if (e.content_block?.type === 'thinking') thinkingBlocks.add(e.index);
+          if (opts?.streamStructuredOutput && e.content_block?.type === 'tool_use' && e.content_block.name === 'StructuredOutput') {
+            structuredBlocks.add(e.index);
+          } else {
+            structuredBlocks.delete(e.index);
+          }
+        }
         if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta' && e.delta.text) {
           emit({ type: 'text', text: e.delta.text });
+        }
+        if (
+          e.type === 'content_block_delta' &&
+          e.delta?.type === 'input_json_delta' &&
+          e.delta.partial_json &&
+          structuredBlocks.has(e.index)
+        ) {
+          emit({ type: 'text', text: e.delta.partial_json });
         }
         if (e.type === 'content_block_delta' && e.delta?.type === 'thinking_delta' && e.delta.thinking) {
           emit({ type: 'thinking', text: e.delta.thinking });
         }
         if (e.type === 'content_block_stop') {
           if (openTextBlocks.delete(e.index)) emit({ type: 'text_end' });
+          if (structuredBlocks.delete(e.index)) emit({ type: 'text_end' });
           thinkingBlocks.delete(e.index);
         }
         break;
@@ -2439,7 +2478,7 @@ async function runClaudeTurn(
     );
   };
 
-  const parser = createClaudeParser(o.onEvent, onControl);
+  const parser = createClaudeParser(o.onEvent, onControl, { streamStructuredOutput: Boolean(run.jsonSchema) });
   const initId = `init-${randomUUID()}`;
   // Never once the user stopped the run (the gate below may answer after that).
   let prompted = false;

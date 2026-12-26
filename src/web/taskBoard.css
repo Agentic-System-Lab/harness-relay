@@ -552,12 +552,38 @@ a.group-board {
   }
 }
 
+.task-goal-box {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .task-goal-text {
   margin: 0;
   min-width: 0;
   line-height: 1.75;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.task-goal-text.task-goal-folded {
+  max-height: var(--goal-cut, calc(5 * 1.75em));
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+
+.task-goal-box > .task-goal-toggle {
+  align-self: flex-start;
+  margin: 4px 0 0;
+}
+
+@media (pointer: coarse) {
+  .task-goal-box > .task-goal-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+  }
 }
 
 .task-goal-label {
@@ -1361,17 +1387,47 @@ a.task-new-chat:hover {
   .project-messages .small-button,
   .task-message-search input,
   .task-message-search select,
-  .task-message-result {
+  .task-message-result,
+  .task-message-ask-link,
+  .project-ask-route-head .task-inline-link,
+  .project-ask-route-actions .small-button,
+  .task-composer .task-form-actions button {
     min-height: 44px;
   }
 }
 
-.task-composer-empty {
-  margin: 0;
+.task-message-ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 2px;
+}
+
+.task-message-ask-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-message-ask-link {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.task-message-ask-link.active {
+  font-weight: 600;
+}
+
+.task-message-ask-turns {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 .task-composer-to {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1382,9 +1438,97 @@ a.task-new-chat:hover {
 }
 
 .task-composer-to select {
-  flex: 1 1 auto;
+  flex: 1 1 14rem;
   min-width: 0;
-  max-width: 24rem;
+  max-width: 100%;
+}
+
+@media (min-width: 600px) {
+  .task-composer-to select {
+    max-width: 24rem;
+  }
+}
+
+.task-composer-hint {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.task-composer-hint.warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--border));
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.project-ask-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-ask-routes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.project-ask-routes-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.project-ask-route-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-ask-route-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.project-ask-route-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.project-ask-route-reason {
+  overflow-wrap: anywhere;
+}
+
+.project-ask-followup {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.project-ask-route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 /* A reply's task card: what its blocks did, under its text. */
@@ -1701,8 +1845,8 @@ a.task-badge span {
   padding: 12px 4px 8px;
 }
 
-/* Stay clear of the floating sidebar expand + bell buttons when collapsed on mid-width desktops. */
-@media (min-width: 821px) and (max-width: 1140px) {
+/* Stay clear of the floating sidebar expand + bell + ask-lead buttons when collapsed on mid-width desktops. */
+@media (min-width: 821px) and (max-width: 1220px) {
   .sidebar-collapsed .task-plan-sticky {
     top: 52px;
   }
@@ -2195,7 +2339,8 @@ a.task-badge span {
   }
 
   .task-new-card input,
-  .task-message-search > input {
+  .task-message-search > input,
+  .task-message-sort {
     grid-column: 1 / -1;
   }
 

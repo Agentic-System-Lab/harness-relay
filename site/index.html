@@ -247,20 +247,40 @@
           <p class="lead hero-story">
             Harness Relay is a local workspace built for AI-native users: say what you want done, let your agents work as a team, and approve before anything goes out.
           </p>
-          <form class="ask" data-ask>
-            <div class="ask-box">
-              <label class="visually-hidden" for="ask-q">What would you like the team to do?</label>
-              <textarea class="ask-input" id="ask-q" rows="2" placeholder="What would you like the team to do?" data-ask-input></textarea>
-              <div class="ask-tools">
-                <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>Send question</button>
+          <div class="hero-ask-stage">
+            <div class="hero-peek" aria-hidden="true">
+              <div class="hero-peek-group hero-peek-left">
+                <span class="hero-peek-item hero-peek-claude">
+                  <img class="hero-peek-img" src="assets/avatars/claude/lead.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+                <span class="hero-peek-item hero-peek-grok">
+                  <img class="hero-peek-img" src="assets/avatars/grok/researcher.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+              </div>
+              <div class="hero-peek-group hero-peek-right">
+                <span class="hero-peek-item hero-peek-codex">
+                  <img class="hero-peek-img" src="assets/avatars/codex/builder.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+                <span class="hero-peek-item hero-peek-antigravity">
+                  <img class="hero-peek-img" src="assets/avatars/antigravity/designer.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
               </div>
             </div>
-            <ul class="ask-examples" aria-label="Examples">
-                <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="Turn this week's meeting notes into a one-page summary and send it to the team">Summarize meeting notes</button></li>
-                <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="Compare these three quotes and show on one page where they differ">Compare three quotes</button></li>
-                <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="Turn what I finished this week into a one-page weekly report">Write my weekly report</button></li>
-            </ul>
-          </form>
+            <form class="ask" data-ask>
+              <div class="ask-box">
+                <label class="visually-hidden" for="ask-q">What would you like the team to do?</label>
+                <textarea class="ask-input" id="ask-q" rows="2" placeholder="What would you like the team to do?" data-ask-input></textarea>
+                <div class="ask-tools">
+                  <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>Send question</button>
+                </div>
+              </div>
+              <ul class="ask-examples" aria-label="Examples">
+                  <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="Turn this week's meeting notes into a one-page summary and send it to the team">Summarize meeting notes</button></li>
+                  <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="Compare these three quotes and show on one page where they differ">Compare three quotes</button></li>
+                  <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="Turn what I finished this week into a one-page weekly report">Write my weekly report</button></li>
+              </ul>
+            </form>
+          </div>
           <div class="hero-preview" role="region" aria-label="Preview of how the team hands over its work" tabindex="-1" data-ask-preview data-working="Working…" data-done="Done">
             <p class="hero-preview-note">This is a preview: nothing is sent. Below is what the app looks like; in the app, the team works on your own files and accounts.</p>
             <div class="app-mock" data-mock-root data-route-default="@Claude answers next">
@@ -2721,7 +2741,10 @@
                 </p>
               </div>
             </div>
-            <p class="agents-foot"><a class="text-link" href="docs/agents/">Add members &amp; model connections</a></p>
+            <p class="agents-foot">
+              Need a member to sit out for a while? Pause it in <b>Settings → Members</b> without signing out or deleting it—it skips discussions and new teams until you resume it.
+              <a class="text-link" href="docs/agents/">Add &amp; manage members</a>
+            </p>
           </div>
           <article class="excerpt">
             <div class="ui ui-backends">
@@ -3158,20 +3181,22 @@
                 <details class="more-group">
                   <summary>
                     <span class="more-group-title">Chat &amp; replies</span>
-                    <span class="more-group-count">12 features</span>
+                    <span class="more-group-count">14 features</span>
                   </summary>
                   <ul class="more">
                     <li><b><a href="docs/tools/#interactive-replies">Interactive replies &amp; views</a></b>Members across all eleven programs can reply with native charts, comparison matrices, sortable tables, live zero-script calculators, decision cards, and zero-network visual canvases, SVGs, and Mermaid diagrams in a side panel with version history, live editing, Point &amp; ask member tagging, and auto-sync. On by default in the tool library.</li>
+                    <li><b><a href="docs/tools/#token-cost-optimization">Token cost optimization</a></b>A loopback tool-output compaction proxy across custom endpoints, open agents &amp; backend-mode custom ACP on API keys, Claude Code, Codex API-key, and Grok turns (cross-tool pointers across repeated or edited file reads, passing test-log trimming, grep grouping) plus an incremental read-only SQLite workspace_index tool (default 10+ files)—cutting repeated input tokens without breaking prompt caches, with per-turn savings reported in Question usage. On by default in the tool library.</li>
                     <li><b><a href="docs/first-chat/#follow-up">Follow up with one member</a></b>Click the follow-up icon under a reply, or select any passage of text inside it, to ask that member privately in a side panel without adding messages to the main chat—other teammates never see it. Past follow-ups stay clickable as a badged button or colored highlight (and appear on shared pages too). Or type directly in the main box to continue with whoever answered alone.</li>
                     <li><b><a href="docs/first-chat/#pick-skill">Pick skills with /</a></b>Type / to list your members’ skills and send one straight to its member, with no team designed, or several, each to the member the lead member’s team gives it; New chat, New automation and New project have the list too. The built-in harness-relay-doctor walks you through leaving out what each program loads needlessly, for fewer tokens a turn.</li>
                     <li><b>Copy, edit and retry</b>Copy a message or the whole conversation as Markdown. Edit your message or retry a reply, and the team answers again from there.</li>
-                    <li><b><a href="docs/first-chat/#question-usage">Question usage</a></b>Expand it below your question to compare the tokens and cost reported for planning, model checks, member replies and lead review.</li>
+                    <li><b><a href="docs/first-chat/#question-usage">Question usage</a></b>Expand it below your question to compare the tokens and cost reported for planning, model checks, member replies and lead review, plus per-turn token compaction savings when the local proxy compacts tool outputs.</li>
                     <li><b>Attach files</b>Paste screenshots or drop files. Every member gets their paths, and the members that take images see them directly.</li>
                     <li><b>See what they think and do</b>Reasoning, plans and what each tool returns show as they happen. Mermaid blocks are drawn as diagrams, and LaTeX math is typeset.</li>
                     <li><b>Images, video and audio in the conversation</b>Images, videos and audio a member saves in the folder—and images, audio and video generated natively by Codex, Antigravity or any other member—show up and play right in the conversation, even in read-only mode; a link to a video or an audio file plays under the link.</li>
                     <li><b><a href="docs/meetings/">Meeting notes beside the chat</a></b>Start a meeting chat from New chat’s menu to capture meeting or video audio and your mic, jot scratch notes, snap screen frames for the team, and summarize with clickable timestamp quotes.</li>
                     <li><b><a href="docs/meetings/#learn-from-video">Learn from a video as you watch</a></b>Keep a live transcript of a YouTube video or an online course, snap a slide or a chart you do not follow and ask the team about it, then get study notes with timestamps. No video file is kept.</li>
                     <li><b><a href="docs/tools/#voice-setup">Voice input, local or cloud</a></b>Transcribe speech locally with whisper.cpp (nothing installed until you ask), or switch to a cloud model from Model connections (OpenAI, Groq, Gemini AI Studio, OpenRouter, or self-hosted Whisper).</li>
+                    <li><b><a href="docs/conversations/#voice-output">Voice output &amp; spoken briefings</a></b>Listen to member replies, Focus reading round digests, 30–60 second spoken briefings, and <b>Ask lead</b> answers—with Markdown/code rewritten into natural speech, distinct per-member voices, and system, cloud, or optional offline Kokoro v1.1 voices.</li>
                     <li><b><a href="docs/conversations/#interrupted">Picks up where it stopped</a></b>If Harness Relay restarts mid-run, for an update or after a crash, the team carries on once it is back. A member whose plan ran out answers again when its limit resets, one whose program froze is stopped and tried again, and an expired sign-in with no backup account sends one alert instead of blind retries.</li>
                   </ul>
                 </details>
@@ -3184,8 +3209,8 @@
                   <ul class="more">
                     <li><b>Branch a conversation</b>From the sidebar or a reply, reuse chat history in a separate topic or keep a child branch in the same tree.</li>
                     <li><b>Pin what you come back to</b>A pinned conversation stays at the top of the sidebar, above your groups, in every browser and on your phone.</li>
-                    <li><b><a href="docs/projects/">Projects</a></b>Split a complex task into several subtasks (chats) in a project: clarify open-ended requirements with the lead member first to save a lossless brief, review plan assumptions and open questions, and share a goal, board and cross-task messages. Moving a chat in or out tells you first what it shares.</li>
-                    <li><b>Status at a glance &amp; quick switch</b>The sidebar marks conversations that need your decision, are working or have a new reply, and Search opens a dialog listing threads that are in progress, need your reply or have new replies so you can jump straight to them. Conversations keep running when you switch away.</li>
+                    <li><b><a href="docs/projects/">Projects</a></b>Split a complex task into several subtasks (chats) in a project: clarify open-ended requirements with the lead member first to save a lossless brief, review plan assumptions and open questions, share a goal, board and cross-task messages, and ask the lead member (read-only, in the background) from Project messages and open the answer in a side panel anytime without waking tasks. Moving a chat in or out tells you first what it shares.</li>
+                    <li><b>Status at a glance, quick switch &amp; Ask lead</b>The sidebar marks conversations that need your decision, are working or have a new reply. Search lists active, waiting and new-reply threads, while <b>Ask lead</b> lets you ask the lead member (by text or voice, read-only) how any feature works or where your chats, automations and projects stand—and jump straight to the right place in one click. Conversations keep running when you switch away.</li>
                     <li><b>Share a conversation as a link</b>Share it whole, or up to one reply, as a page that looks like the conversation, without tool calls and thinking: a secret gist made with your GitHub CLI. Settings lists every link, to remove any.</li>
                     <li><b>Notifications and sound</b>A notification and a short sound when a reply is done or a member needs you, and push notifications even with the phone locked, once Harness Relay is on its home screen. The bell in the sidebar keeps every one.</li>
                   </ul>
@@ -3374,7 +3399,7 @@
                       <span class="dl-yours">Your system</span>
                       <svg class="dl-get" aria-hidden="true"><use href="#i-download" /></svg>
                     </a>
-                    <p data-open-on="win">Run the .exe to install for your Windows account. If SmartScreen appears for the unsigned installer, choose <b>More info → Run anyway</b>.</p>
+                    <p data-open-on="win">Run the .exe to install for your Windows account. Final releases are signed with Certum Code Signing; if SmartScreen appears while reputation builds (or on an unsigned release candidate), choose <b>More info → Run anyway</b>.</p>
                     <a class="dl" href="https://github.com/Agentic-System-Lab/harness-relay/releases" data-download="linux">
                       <svg class="dl-os" aria-hidden="true"><use href="#i-os-linux" /></svg>
                       <span class="dl-text"><span class="dl-name">Linux</span><span class="dl-detail">x64 · .AppImage</span></span>

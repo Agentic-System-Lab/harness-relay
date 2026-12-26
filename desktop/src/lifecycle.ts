@@ -3,6 +3,8 @@
  * tested: what opening the app again does, when a stopped server is worth a notification, which
  * address the browser opens, and how the app is started at login.
  */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { VoiceShortcut } from '../../src/shared/types';
 import type { ServerState } from './supervisor';
 
@@ -15,6 +17,17 @@ export function electronVoiceAccelerator(shortcut: VoiceShortcut | undefined): s
 
 /** Passed when the app is started at login (Windows, Linux): it then does not open the browser. */
 export const HIDDEN_ARG = '--hidden';
+
+const FORBIDDEN_DEBUG_ARG = /^--(?:remote-debugging-(?:port|pipe)|remote-allow-origins|inspect(?:-brk|-port)?|js-flags)(?:=|$)/i;
+
+/**
+ * Whether process arguments include a Chromium/Node remote-debugging or JS-inspection flag.
+ * Electron fuses block Node's `--inspect*` but do NOT block Chromium's `--remote-debugging-port`/`pipe`,
+ * which would expose CDP on the signed-in Harness Relay window to any local process.
+ */
+export function hasForbiddenDebugArg(argv: readonly string[]): boolean {
+  return argv.some((arg) => FORBIDDEN_DEBUG_ARG.test(arg));
+}
 
 /** Whether this start is one at login (macOS says so itself; elsewhere the login item passes HIDDEN_ARG). */
 export function startedAtLogin(argv: readonly string[], platform: NodeJS.Platform, wasOpenedAtLogin: boolean): boolean {
@@ -183,4 +196,34 @@ export function tailnetName(reported: string | undefined, remembered: string | u
 /** Whether the running server must restart to answer to `dnsName` (RELAY_ALLOWED_HOSTS is read at start). */
 export function needsRestartFor(dnsName: string, allowedHosts: readonly string[] | undefined): boolean {
   return allowedHosts !== undefined && !allowedHosts.includes(dnsName.toLowerCase());
+}
+
+/**
+ * The icon path passed to Electron's `BrowserWindow` on each platform:
+ * - macOS: undefined (the `.app` bundle's `icon.icns` is used; per-window icon is not set);
+ * - Windows: the native multi-resolution `icon.ico` on disk outside `app.asar` (Win32 `LoadImageW`
+ *   cannot read inside an `.asar` archive), falling back to `app.png` if missing;
+ * - Linux: `app.png` inside the app folder.
+ */
+export function windowIconPath(o: {
+  platform: NodeJS.Platform;
+  packaged: boolean;
+  appPath: string;
+  resourcesPath: string;
+  exists?: (path: string) => boolean;
+}): string | undefined {
+  if (o.platform === 'darwin') return undefined;
+  const png = join(o.appPath, 'icons', 'app.png');
+  if (o.platform === 'win32') {
+    const check = o.exists ?? existsSync;
+    const ico = o.packaged ? join(o.resourcesPath, 'icon.ico') : join(o.appPath, '..', 'resources', 'icon.ico');
+    return check(ico) ? ico : png;
+  }
+  return png;
+}
+
+/** The tray icon path and whether macOS should treat it as a template image. */
+export function trayIconPath(o: { platform: NodeJS.Platform; appPath: string }): { path: string; template: boolean } {
+  const mac = o.platform === 'darwin';
+  return { path: join(o.appPath, 'icons', mac ? 'trayTemplate.png' : 'tray.png'), template: mac };
 }

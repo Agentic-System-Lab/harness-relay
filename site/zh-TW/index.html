@@ -246,20 +246,40 @@
             <span class="phrase">AI-native user 打造的本機工作區：</span><span class="phrase">說出想完成的事，</span><span class="phrase">讓手上的</span>
             <span class="phrase">agent 組隊動手，</span><span class="phrase">重要的事等你點頭再送出。</span>
           </p>
-          <form class="ask" data-ask>
-            <div class="ask-box">
-              <label class="visually-hidden" for="ask-q">想請團隊幫你做什麼？</label>
-              <textarea class="ask-input" id="ask-q" rows="2" placeholder="想請團隊幫你做什麼？" data-ask-input></textarea>
-              <div class="ask-tools">
-                <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>送出問題</button>
+          <div class="hero-ask-stage">
+            <div class="hero-peek" aria-hidden="true">
+              <div class="hero-peek-group hero-peek-left">
+                <span class="hero-peek-item hero-peek-claude">
+                  <img class="hero-peek-img" src="../assets/avatars/claude/lead.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+                <span class="hero-peek-item hero-peek-grok">
+                  <img class="hero-peek-img" src="../assets/avatars/grok/researcher.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+              </div>
+              <div class="hero-peek-group hero-peek-right">
+                <span class="hero-peek-item hero-peek-codex">
+                  <img class="hero-peek-img" src="../assets/avatars/codex/builder.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+                <span class="hero-peek-item hero-peek-antigravity">
+                  <img class="hero-peek-img" src="../assets/avatars/antigravity/designer.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
               </div>
             </div>
-            <ul class="ask-examples" aria-label="範例">
-                <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="幫我把這週的會議筆記整理成一頁摘要，寄給團隊">整理會議筆記</button></li>
-                <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="幫我比較這三份報價，用一頁說出差在哪裡">比較三家報價</button></li>
-                <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="幫我把這週做完的事寫成一頁週報">幫我寫週報</button></li>
-            </ul>
-          </form>
+            <form class="ask" data-ask>
+              <div class="ask-box">
+                <label class="visually-hidden" for="ask-q">想請團隊幫你做什麼？</label>
+                <textarea class="ask-input" id="ask-q" rows="2" placeholder="想請團隊幫你做什麼？" data-ask-input></textarea>
+                <div class="ask-tools">
+                  <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>送出問題</button>
+                </div>
+              </div>
+              <ul class="ask-examples" aria-label="範例">
+                  <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="幫我把這週的會議筆記整理成一頁摘要，寄給團隊">整理會議筆記</button></li>
+                  <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="幫我比較這三份報價，用一頁說出差在哪裡">比較三家報價</button></li>
+                  <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="幫我把這週做完的事寫成一頁週報">幫我寫週報</button></li>
+              </ul>
+            </form>
+          </div>
           <div class="hero-preview" role="region" aria-label="團隊交出成果的預覽" tabindex="-1" data-ask-preview data-working="正在工作…" data-done="已完成">
             <p class="hero-preview-note">這是預覽，不會真的送出。下面是 App 的樣子；在 App 裡，團隊用的是你自己的檔案和帳號。</p>
             <div class="app-mock" data-mock-root data-route-default="接下來由 @Claude 回答">
@@ -2720,7 +2740,10 @@
                 </p>
               </div>
             </div>
-            <p class="agents-foot"><a class="text-link" href="docs/agents/">加入成員與設定模型連線</a></p>
+            <p class="agents-foot">
+              想暫時讓某位成員休息？在<b>設定 → 成員</b>一鍵暫停，不必登出也不用刪除，恢復前它不會參與討論也不會被派進新隊伍。
+              <a class="text-link" href="docs/agents/">加入與管理成員</a>
+            </p>
           </div>
           <article class="excerpt">
             <div class="ui ui-backends">
@@ -3147,20 +3170,22 @@
                 <details class="more-group">
                   <summary>
                     <span class="more-group-title">對話與互動</span>
-                    <span class="more-group-count">12 項</span>
+                    <span class="more-group-count">14 項</span>
                   </summary>
                   <ul class="more">
                     <li><b><a href="docs/tools/#interactive-replies">互動式回覆與互動畫面</a></b>所有十一種程式的成員都能回傳原生圖表、方案比較矩陣、可排序表格、零腳本即時試算器、決策卡，以及可在對話旁側邊面板檢視的零連網視覺畫布、SVG 與 Mermaid 圖表，支援版本歷史、即時編輯、圈選提問標記成員與自動同步；在工具庫中預設開啟。</li>
+                    <li><b><a href="docs/tools/#token-cost-optimization">省 Token 優化</a></b>透過本機工具輸出壓縮代理（涵蓋自訂端點、使用 API 金鑰的開源 agent 與客製化 ACP、Claude Code、Codex API 金鑰與 Grok，支援跨工具重複讀檔指標、精簡通過測試紀錄、grep 路徑分組）搭配工作區唯讀 SQLite workspace_index 查詢（預設 10 檔以上），在不破壞 Prompt Cache 的前提下自動削減重複輸入 token，並於問題用量明細直接呈現每回合節省量；在工具庫中預設開啟。</li>
                     <li><b><a href="docs/first-chat/#follow-up">追問一位成員</a></b>點回覆下方的追問圖示，或選取回覆中的一段文字，就能在右側面板私下追問該成員，不會進入主對話也不會讓其他成員看到；問過的按鈕會顯示次數，選取過的文字會有底色標記，點開就能看歷史（分享頁也看得到）。也可以在主輸入框直接追問上一題提到的線索。</li>
                     <li><b><a href="docs/first-chat/#pick-skill">用 / 挑技能</a></b>打 / 列出成員的技能，選一個就直接交給該成員、不經首席成員組隊，選多個則由首席成員組隊、分配給成員；新對話、新自動任務與新專案也有這份清單。內建的 harness-relay-doctor 會帶你拿掉各程式不必要載入的設定，讓每回合用更少 token。</li>
                     <li><b>複製、編輯與重試</b>把一則訊息或整段對話複製成 Markdown；編輯自己的訊息或重試某則回覆，團隊就從那裡重新回答。</li>
-                    <li><b><a href="docs/first-chat/#question-usage">問題用量明細</a></b>在問題下方展開明細，就能比較組隊規劃、模型檢查、成員回覆與首席審閱各自回報的 token 數和費用。</li>
+                    <li><b><a href="docs/first-chat/#question-usage">問題用量明細</a></b>在問題下方展開明細，就能比較組隊規劃、模型檢查、成員回覆與首席審閱各自回報的 token 數和費用，並查看本機代理壓縮工具輸出所節省的估算輸入 token。</li>
                     <li><b>附加檔案</b>貼上截圖或拖曳檔案，每位成員都拿得到路徑；能看圖的成員直接看到圖。</li>
                     <li><b>看見思考與動作</b>推理過程、計畫與每個工具傳回的內容即時顯示；Mermaid 程式碼區塊會畫成圖表，LaTeX 數學式會排版顯示。</li>
                     <li><b>對話裡的圖片、影片與音檔</b>成員存在資料夾裡的圖片、影片與音檔，以及 Codex、Antigravity 與其他成員原生生成的圖片、音訊與影片，即使在唯讀模式也會直接顯示或播放於對話中；連到影片或音檔的連結，在連結下方就能播放。</li>
                     <li><b><a href="docs/meetings/">對話旁的會議筆記</a></b>從「新對話」選單建立會議筆記開啟右側面板，擷取會議或影片聲音與麥克風、即時記速記與擷取畫面給團隊討論，會後一鍵產出附可點擊時間戳引用的摘要與待辦。</li>
                     <li><b><a href="docs/meetings/#learn-from-video">邊看影片邊學習</a></b>看 YouTube 或線上課程時留下即時逐字稿，看到不懂的投影片或圖表就截圖問團隊，看完整理成附時間戳的學習筆記；不保存影片檔。</li>
                     <li><b><a href="docs/tools/#voice-setup">語音輸入，本機或雲端皆可</a></b>預設在本機用 whisper.cpp 轉寫（需要時才安裝），也可一鍵切換成模型連線裡的雲端語音模型（OpenAI、Groq、Google AI Studio / Gemini、OpenRouter 或自架 Whisper）。</li>
+                    <li><b><a href="docs/conversations/#voice-output">語音輸出與口語簡報</a></b>直接用聽的掌握成員回覆、本輪重點、30–60 秒口語簡報與<b>問首席成員</b>的回答——自動把程式碼與表格轉成自然口語、依成員區分聲線，並支援系統語音、雲端模型或選配離線 Kokoro v1.1。</li>
                     <li><b><a href="docs/conversations/#interrupted">從停下的地方接著做</a></b>Harness Relay 在執行中因更新或當掉而重新啟動，回來後團隊會自己接著做；方案額度用完的成員，會在額度重置時自己再回覆一次；程式卡住的成員會被停下並重試；登入中途失效且沒有備援帳號時，會發送單一提醒而不再盲目重試。</li>
                   </ul>
                 </details>
@@ -3173,8 +3198,8 @@
                   <ul class="more">
                     <li><b>分支對話</b>從側欄或指定回覆帶入對話紀錄，開一個可單獨分組的新議題，或在同一串對話下建立子分支。</li>
                     <li><b>常用的對話釘在最上面</b>釘選的對話固定在側邊欄最上面、群組上方；每個瀏覽器和手機上都一樣。</li>
-                    <li><b><a href="docs/projects/">專案</a></b>用專案把一個複雜任務拆成數個子任務（對話）一起做：需求還模糊時可先和首席成員對話釐清並整理無損規格、檢視規劃假設與疑問，再共用目標、看板與跨任務訊息。對話移進移出前，會先告訴你會分享什麼。</li>
-                    <li><b>狀態一目了然、快速切換</b>側邊欄標示需要你決定、正在工作或有新回覆的對話；點「搜尋」跳出對話框，先分區列出正在進行中、需要你回覆與新回覆的對話，方便直接切換。切換到別的對話時，原本的對話會繼續執行。</li>
+                    <li><b><a href="docs/projects/">專案</a></b>用專案把一個複雜任務拆成數個子任務（對話）一起做：需求還模糊時可先和首席成員對話釐清並整理無損規格、檢視規劃假設與疑問，再共用目標、看板與跨任務訊息；專案訊息預設由首席成員於背景唯讀回答（可先離開畫面，隨時點連結在右側展開回答與追問），不喚醒任何任務。對話移進移出前，會先告訴你會分享什麼。</li>
+                    <li><b>狀態一目了然、快速切換與快速問首席成員</b>側邊欄標示需要你決定、正在工作或有新回覆的對話；點「搜尋」可分區快速切換進行中、需要回覆與新回覆的對話，點「問首席成員」（支援文字與語音、嚴格唯讀）則能一次問用法與所有對話、自動任務、專案的進度，並一鍵導向對應頁面。切換到別的對話時，原本的對話會繼續執行。</li>
                     <li><b>把對話分享成連結</b>把整段對話，或到某則回覆為止的內容，分享成和對話畫面一樣的頁面（不含工具呼叫和思考過程），用你的 GitHub CLI 上傳成 secret gist；設定頁列出所有連結，可以隨時移除。</li>
                     <li><b>通知與提示音</b>回覆完或成員需要你時，跳出通知並播放提示音；把 Harness Relay 加到手機主畫面後，手機鎖定了也收得到推播。側邊欄的鈴鐺會收著每一則。</li>
                   </ul>
@@ -3349,7 +3374,7 @@
                       <span class="dl-yours">你的系統</span>
                       <svg class="dl-get" aria-hidden="true"><use href="#i-download" /></svg>
                     </a>
-                    <p data-open-on="win">執行 .exe，為目前的 Windows 帳號安裝。若 SmartScreen 提醒安裝檔尚未簽章，請選<b>其他資訊 → 仍要執行</b>。</p>
+                    <p data-open-on="win">執行 .exe，為目前的 Windows 帳號安裝。正式版已由 Certum 程式碼簽章；若新版本累積信譽期間（或未簽章的候選版本）出現 SmartScreen，請選<b>其他資訊 → 仍要執行</b>。</p>
                     <a class="dl" href="https://github.com/Agentic-System-Lab/harness-relay/releases" data-download="linux">
                       <svg class="dl-os" aria-hidden="true"><use href="#i-os-linux" /></svg>
                       <span class="dl-text"><span class="dl-name">Linux</span><span class="dl-detail">x64 · .AppImage</span></span>

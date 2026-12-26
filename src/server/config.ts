@@ -1,12 +1,19 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
+  DEFAULT_COST_PROXY_MAX_BODY_MB,
   DEFAULT_LIMITS,
+  DEFAULT_WORKSPACE_INDEX_MAX_CHARS,
+  DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB,
+  DEFAULT_WORKSPACE_INDEX_MAX_FILES,
+  DEFAULT_WORKSPACE_INDEX_MAX_ROWS,
+  DEFAULT_WORKSPACE_INDEX_MIN_FILES,
   SERVER_LIMIT_KEYS,
   SERVER_LIMIT_SPECS,
   parseBackendModel,
   parseCliSubModel,
   SUB_MODEL_CLIS,
+  type CostProxyLevel,
   type MailServer,
   type ServerLimits,
 } from '../shared/types';
@@ -137,6 +144,48 @@ export interface ServerConfig extends ServerLimits {
    * coding agents and third-party libraries/tools unless explicitly opted in (`src/server/telemetry.ts`).
    */
   telemetry: boolean;
+  /**
+   * Phase 1 cost optimization (`RELAY_WORKSPACE_INDEX=off` turns it off until changed in Settings →
+   * Tools → Tool library): expose the read-only SQLite `workspace_index` gateway tool when the
+   * workspace meets `workspaceIndexMinFiles`. On by default.
+   */
+  workspaceIndex: boolean;
+  /**
+   * Minimum indexable file count (`RELAY_WORKSPACE_INDEX_MIN_FILES`, default 10, 0 = always) required
+   * before `workspace_index` is attached to a turn, avoiding MCP schema overhead on tiny folders.
+   */
+  workspaceIndexMinFiles: number;
+  /**
+   * Maximum single file size in KB (`RELAY_WORKSPACE_INDEX_MAX_FILE_KB`, default 2048 = 2 MB) indexed
+   * by `workspace_index`. Larger files are skipped so generated bundles or blobs never slow indexing.
+   */
+  workspaceIndexMaxFileKb: number;
+  /**
+   * Maximum number of files indexed in a single `workspace_index` database (`RELAY_WORKSPACE_INDEX_MAX_FILES`,
+   * default 10,000).
+   */
+  workspaceIndexMaxFiles: number;
+  /**
+   * Default row cap (`RELAY_WORKSPACE_INDEX_MAX_ROWS`, default 100) for a `workspace_index` SQL query when
+   * the agent omits `max_rows`.
+   */
+  workspaceIndexMaxRows: number;
+  /**
+   * Default serialized character cap (`RELAY_WORKSPACE_INDEX_MAX_CHARS`, default 16,000) for a single
+   * `workspace_index` SQL response.
+   */
+  workspaceIndexMaxChars: number;
+  /**
+   * Phase 2 cost optimization (`RELAY_COST_PROXY=off|light|medium|heavy|on`, until changed in
+   * Settings → Tools → Tool library): route eligible LLM API traffic through Harness Relay's loopback
+   * tool-output compaction proxy (`src/server/llmCostProxy.ts`). On (`'medium'`) by default.
+   */
+  costProxy: CostProxyLevel;
+  /**
+   * Maximum request body size in MB accepted by the loopback LLM compaction proxy
+   * (`RELAY_COST_PROXY_MAX_BODY_MB`, default 32).
+   */
+  costProxyMaxBodyMb: number;
 }
 
 /**
@@ -158,6 +207,12 @@ const RANGES = {
   RELAY_TURN_RETRIES: [SERVER_LIMIT_SPECS.turnRetries.min, SERVER_LIMIT_SPECS.turnRetries.max],
   RELAY_MODEL_SWITCHES: [SERVER_LIMIT_SPECS.modelSwitches.min, SERVER_LIMIT_SPECS.modelSwitches.max],
   RELAY_RESTART_RESUMES: [SERVER_LIMIT_SPECS.restartResumes.min, SERVER_LIMIT_SPECS.restartResumes.max],
+  RELAY_WORKSPACE_INDEX_MIN_FILES: [0, 100_000],
+  RELAY_WORKSPACE_INDEX_MAX_FILE_KB: [64, 20_480],
+  RELAY_WORKSPACE_INDEX_MAX_FILES: [100, 200_000],
+  RELAY_WORKSPACE_INDEX_MAX_ROWS: [10, 500],
+  RELAY_WORKSPACE_INDEX_MAX_CHARS: [1_000, 64_000],
+  RELAY_COST_PROXY_MAX_BODY_MB: [1, 256],
   RELAY_TURN_HEARTBEAT_MIN: [SERVER_LIMIT_SPECS.turnHeartbeatMinutes.min, SERVER_LIMIT_SPECS.turnHeartbeatMinutes.max],
   RELAY_FRESH_HISTORY_MAX_CHARS: [SERVER_LIMIT_SPECS.freshHistoryMaxChars.min, SERVER_LIMIT_SPECS.freshHistoryMaxChars.max],
   RELAY_EVENT_RETRIES: [SERVER_LIMIT_SPECS.eventRetries.min, SERVER_LIMIT_SPECS.eventRetries.max],
@@ -337,6 +392,23 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   };
   const directComputer = computer();
 
+  const costProxy = (): CostProxyLevel => {
+    const raw = env.RELAY_COST_PROXY?.trim().toLowerCase();
+    if (!raw || raw === 'on') return 'medium';
+    if (raw === 'off') return 'off';
+    if (raw === 'light' || raw === 'medium' || raw === 'heavy') return raw;
+    problems.push(`RELAY_COST_PROXY=${env.RELAY_COST_PROXY} must be off, on, light, medium, or heavy.`);
+    return 'medium';
+  };
+  const costProxyLevel = costProxy();
+  const workspaceIndex = onUnlessOff('RELAY_WORKSPACE_INDEX');
+  const workspaceIndexMinFiles = whole('RELAY_WORKSPACE_INDEX_MIN_FILES', DEFAULT_WORKSPACE_INDEX_MIN_FILES);
+  const workspaceIndexMaxFileKb = whole('RELAY_WORKSPACE_INDEX_MAX_FILE_KB', DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB);
+  const workspaceIndexMaxFiles = whole('RELAY_WORKSPACE_INDEX_MAX_FILES', DEFAULT_WORKSPACE_INDEX_MAX_FILES);
+  const workspaceIndexMaxRows = whole('RELAY_WORKSPACE_INDEX_MAX_ROWS', DEFAULT_WORKSPACE_INDEX_MAX_ROWS);
+  const workspaceIndexMaxChars = whole('RELAY_WORKSPACE_INDEX_MAX_CHARS', DEFAULT_WORKSPACE_INDEX_MAX_CHARS);
+  const costProxyMaxBodyMb = whole('RELAY_COST_PROXY_MAX_BODY_MB', DEFAULT_COST_PROXY_MAX_BODY_MB);
+
   const maxTeamAgents = whole('RELAY_MAX_TEAM_AGENTS', DEFAULT_LIMITS.maxTeamAgents);
   const autoProblemsBefore = problems.length;
   const maxAutoTeamAgents = whole('RELAY_MAX_AUTO_TEAM_AGENTS', DEFAULT_LIMITS.maxAutoTeamAgents);
@@ -410,6 +482,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     publishGitDir: folder('RELAY_PUBLISH_GIT_DIR'),
     headlessWindows: onOff('RELAY_HEADLESS_WINDOWS'),
     telemetry: onOff('RELAY_TELEMETRY'),
+    workspaceIndex,
+    workspaceIndexMinFiles,
+    workspaceIndexMaxFileKb,
+    workspaceIndexMaxFiles,
+    workspaceIndexMaxRows,
+    workspaceIndexMaxChars,
+    costProxy: costProxyLevel,
+    costProxyMaxBodyMb,
   };
   return { config, problems };
 }

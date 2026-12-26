@@ -1,10 +1,13 @@
 name: CI
 
-# Every pull request and every push to main (including merges) must typecheck, pass the tests
-# and build, on Linux and on Windows; the desktop app is also packaged for Linux and Windows and
-# checked as a release is, a question to its agents (fake CLIs) included. The Windows tests and the
-# packaged app run for a pull request only when it touches a file they depend on
-# (scripts/ci-scope.ts); the Linux checks always run. A push to main and a run by hand run everything.
+# Every pull request and every push to main (including merges) must typecheck, pass the tests,
+# pass the dedicated security and performance regression suite (unit/integration regressions, Bend 2
+# proofs, real Linux OS sandbox check, and browser security/performance E2E specs), and build, on
+# Linux and on Windows; the desktop app is also packaged for Linux and Windows and checked as a
+# release is, a question to its agents (fake CLIs) included. The Windows tests and the packaged app
+# run for a pull request only when it touches a file they depend on (scripts/ci-scope.ts); the Linux
+# checks and the security/performance regression job always run. A push to main and a run by hand
+# run everything.
 on:
   pull_request:
   push:
@@ -124,6 +127,102 @@ jobs:
 
       - name: Run the bundled server as the desktop app does
         run: npx tsx desktop/scripts/smoke.ts
+
+  # Dedicated security, concurrency, formal-verification, and performance regression gate: always runs
+  # on every pull request (never skipped by ci-scope.ts or MAINTAINERS) and every push to main, in
+  # parallel with `check`. Exercises the Vitest security/performance regression suites (with Bend 2
+  # proofs required), Harness Relay's real Linux OS sandbox (`scripts/sandbox-check.ts`), and the
+  # browser security/performance E2E regression specs.
+  regression:
+    name: Regression tests (security & performance)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # Same pinned Bend 2 release as `check` so formal proofs and cross-checks are never skipped.
+      - name: Install Bend 2
+        env:
+          BEND_VERSION: 2.0.40
+          BEND_SHA256: c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b
+        run: |
+          archive="$RUNNER_TEMP/bend.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$archive" "https://github.com/bendlang/bend/releases/download/v$BEND_VERSION/bend-$BEND_VERSION-linux-x64.tar.gz"
+          echo "$BEND_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          mkdir -p "$HOME/.bend/bin"
+          mv "$RUNNER_TEMP/bend/bend2" "$RUNNER_TEMP/bend/guide" "$HOME/.bend/"
+          mv "$RUNNER_TEMP/bend/bin/bend" "$HOME/.bend/bin/bend"
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+
+      - name: Security, concurrency, and formal verification regressions
+        env:
+          BEND_REQUIRED: '1'
+          BEND_NO_TELEMETRY: '1'
+        run: npm run test:regression:security
+
+      - name: Performance, RAM, and linear-time regressions
+        run: npm run test:regression:perf
+
+      # Harness Relay's own Linux OS sandbox (bubblewrap, socat, ripgrep + AppArmor profile on Ubuntu 23.10+).
+      - name: Set up Harness Relay's sandbox (Linux)
+        run: |
+          missing=$(for p in bubblewrap socat ripgrep; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
+          if [ -n "$missing" ]; then sudo apt-get update -q && sudo apt-get install -y -q $missing; fi
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+            include if exists <local/bwrap>
+          }
+          EOF
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+          bwrap --ro-bind / / true && echo "bubblewrap works"
+
+      - name: Real OS sandbox security regressions
+        run: npx tsx scripts/sandbox-check.ts
+
+      - name: Install Chromium for browser regression tests
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Build the UI
+        run: npm run build
+
+      - name: Build the UI for development
+        run: npx vite build --outDir ../../dist/web-dev --emptyOutDir --logLevel error
+        env:
+          NODE_ENV: development
+
+      - name: Browser security and performance regressions
+        run: npm run test:regression:e2e
+        env:
+          E2E_BUILD: never
+          E2E_BROWSERS: chromium
+          E2E_REQUIRE_RELAY_SANDBOX: '1'
+          E2E_SYSTEM_CLIS: '1'
+
+      - name: Upload browser regression report on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: regression-e2e-report-attempt${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: ignore
 
   # The desktop app ships for Windows, so the tests run there too: Git for Windows' defaults (CRLF
   # line endings), Windows paths and processes. Tests of what only macOS or Linux have are skipped.
@@ -245,7 +344,7 @@ jobs:
   # one check under its name unexpanded, never one per entry, so main cannot require those by name.)
   passed:
     name: CI passed
-    needs: [changes, check, windows, desktop-package]
+    needs: [changes, check, regression, windows, desktop-package]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

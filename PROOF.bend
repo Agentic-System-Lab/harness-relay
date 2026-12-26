@@ -15,6 +15,10 @@ import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
+import ./bend/member_pause.bend as MemberPause
+import ./bend/cost_optimization.bend as CostOpt
+import ./bend/voice_output.bend as VoiceOut
+import ./bend/desktop_icons.bend as DeskIcons
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -111,6 +115,10 @@ def Laws.message_words_follow_origin(o):
     case Perm.OriginUserTaskWake{}:
       {==}
     case Perm.OriginSuggested{}:
+      {==}
+    case Perm.OriginCardAnswer{}:
+      {==}
+    case Perm.OriginUiReply{}:
       {==}
 
 def Laws.project_goal_reads_as_user():
@@ -2369,6 +2377,10 @@ def Laws.nothing_waits_without_a_hand_back(o):
     case Perm.OriginUserTaskWake{}:
       {==}
     case Perm.OriginSuggested{}:
+      {==}
+    case Perm.OriginCardAnswer{}:
+      {==}
+    case Perm.OriginUiReply{}:
       {==}
 
 def Laws.auto_fix_never_starts_after_hand_back(on, s, att, lim, p, uw, st, un):
@@ -7258,6 +7270,21 @@ def Laws.custom_acp_never_selects_allow_always():
 def Laws.custom_acp_never_selects_reject_always():
   {==}
 
+def Laws.custom_acp_readonly_never_bypasses_perm_config():
+  {==}
+
+def Laws.custom_acp_readonly_never_auto_perm_config():
+  {==}
+
+def Laws.custom_acp_edit_never_bypasses_perm_config():
+  {==}
+
+def Laws.custom_acp_edit_never_auto_perm_config():
+  {==}
+
+def Laws.custom_acp_full_allows_bypass_perm_config():
+  {==}
+
 def Laws.delimited_editing_always_wins(d, tx, em, p, s):
   {==}
 
@@ -8198,4 +8225,1811 @@ def Laws.custom_unmatched_role_uses_fallback_outfit():
   {==}
 
 def Laws.custom_acp_uses_acp_species():
+  {==}
+
+def Laws.disabled_avatars_never_link_shared_profile(has_profile, inside_link):
+  match has_profile inside_link:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.missing_profile_never_links_shared_profile(enabled, inside_link):
+  match enabled inside_link:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.nested_link_never_wraps_shared_profile(enabled, has_profile):
+  match enabled has_profile:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.enabled_resolved_shared_profile_links():
+  {==}
+
+def Laws.profile_role_body_scrolls_y():
+  {==}
+
+def Laws.profile_header_never_scrolls_y():
+  {==}
+
+def Laws.profile_stage_never_scrolls_y():
+  {==}
+
+def Laws.profile_meta_never_scrolls_y():
+  {==}
+
+def Laws.profile_role_heading_never_scrolls_y():
+  {==}
+
+# --- Pausing an added member (bend/member_pause.bend) -----------------------
+
+def Laws.paused_member_never_joins_new_team(installed, too_old, usable):
+  match installed too_old usable:
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.uninstalled_member_never_joins_new_team(too_old, usable, paused):
+  {==}
+
+def Laws.too_old_member_never_joins_new_team(installed, usable, paused):
+  match installed:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.unusable_member_never_joins_new_team(installed, too_old, paused):
+  match installed too_old:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.active_ready_member_can_join_new_team():
+  {==}
+
+def Laws.paused_member_never_speaks():
+  {==}
+
+def Laws.resumed_member_can_speak():
+  {==}
+
+def Laws.paused_lead_never_runs(available):
+  match available:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.active_available_lead_can_run():
+  {==}
+
+def Laws.paused_member_never_newly_assigned():
+  {==}
+
+def Laws.existing_paused_member_can_remain_in_team_metadata():
+  {==}
+
+def Laws.active_member_always_assignable(same):
+  {==}
+
+def Laws.paused_member_stays_visible_in_overview(ready):
+  match ready:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.paused_member_overview_is_paused(installed, too_old, usable):
+  {==}
+
+def Laws.active_ready_member_overview_is_ready():
+  {==}
+
+def Laws.folder_preview_rejects_non_file(e, sym, safe):
+  match e:
+    case Sec.EntryCompose{}:
+      {==}
+    case Sec.EntryDockerfile{}:
+      {==}
+    case Sec.EntryPackageJson{}:
+      {==}
+    case Sec.EntryIndexHtml{}:
+      {==}
+    case Sec.EntryOtherHtml{}:
+      {==}
+    case Sec.EntryOther{}:
+      {==}
+
+def Laws.folder_preview_rejects_symlink(e, is_f, safe):
+  match e is_f:
+    case Sec.EntryCompose{} True{}:
+      {==}
+    case Sec.EntryCompose{} False{}:
+      {==}
+    case Sec.EntryDockerfile{} True{}:
+      {==}
+    case Sec.EntryDockerfile{} False{}:
+      {==}
+    case Sec.EntryPackageJson{} True{}:
+      {==}
+    case Sec.EntryPackageJson{} False{}:
+      {==}
+    case Sec.EntryIndexHtml{} True{}:
+      {==}
+    case Sec.EntryIndexHtml{} False{}:
+      {==}
+    case Sec.EntryOtherHtml{} _:
+      {==}
+    case Sec.EntryOther{} _:
+      {==}
+
+def Laws.folder_preview_rejects_unsafe_path(e, is_f, sym):
+  match e is_f sym:
+    case Sec.EntryCompose{} True{} False{}:
+      {==}
+    case Sec.EntryCompose{} True{} True{}:
+      {==}
+    case Sec.EntryCompose{} False{} _:
+      {==}
+    case Sec.EntryDockerfile{} True{} False{}:
+      {==}
+    case Sec.EntryDockerfile{} True{} True{}:
+      {==}
+    case Sec.EntryDockerfile{} False{} _:
+      {==}
+    case Sec.EntryPackageJson{} True{} False{}:
+      {==}
+    case Sec.EntryPackageJson{} True{} True{}:
+      {==}
+    case Sec.EntryPackageJson{} False{} _:
+      {==}
+    case Sec.EntryIndexHtml{} True{} False{}:
+      {==}
+    case Sec.EntryIndexHtml{} True{} True{}:
+      {==}
+    case Sec.EntryIndexHtml{} False{} _:
+      {==}
+    case Sec.EntryOtherHtml{} _ _:
+      {==}
+    case Sec.EntryOther{} _ _:
+      {==}
+
+def Laws.folder_preview_rejects_other_html(is_f, sym, safe):
+  {==}
+
+def Laws.folder_preview_rejects_other_file(is_f, sym, safe):
+  {==}
+
+def Laws.folder_preview_accepts_compose():
+  {==}
+
+def Laws.folder_preview_accepts_dockerfile():
+  {==}
+
+def Laws.folder_preview_accepts_package_json():
+  {==}
+
+def Laws.folder_preview_accepts_index_html():
+  {==}
+
+def Laws.preview_folder_button_hidden_without_preview(p):
+  {==}
+
+def Laws.preview_folder_button_hidden_for_ineligible_folder(h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_folder_button_shown_when_eligible():
+  {==}
+
+def Laws.project_goal_empty_never_folds(ex, op):
+  {==}
+
+def Laws.project_goal_within_lines_never_folds(g, op):
+  match g:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_goal_opened_never_folds(g, ex):
+  match g ex:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_goal_long_starts_folded():
+  {==}
+
+def Laws.project_goal_empty_hides_toggle(ex):
+  {==}
+
+def Laws.project_goal_within_lines_hides_toggle(g):
+  match g:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_goal_long_shows_toggle():
+  {==}
+
+def Laws.project_goal_folded_always_has_toggle(g, ex, op):
+  match g ex op:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.card_answer_never_authorizes():
+  {==}
+
+def Laws.ui_reply_never_authorizes():
+  {==}
+
+def Laws.scheduled_never_resets_wakes_in_a_row(rest):
+  {==}
+
+def Laws.suggested_never_resets_wakes_in_a_row(rest):
+  {==}
+
+def Laws.deleted_sender_held_never_delivers(same_group, still_sending):
+  {==}
+
+def Laws.departed_sender_held_never_delivers(deleted, still_sending):
+  match deleted:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.sending_sender_held_never_delivers(deleted, same_group):
+  match deleted same_group:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.review_release_to_sending_checks_cycle():
+  {==}
+
+def Laws.review_release_to_none_checks_cycle():
+  {==}
+
+def Laws.cancelled_make_up_timer_never_starts(gen_matches):
+  {==}
+
+def Laws.pending_make_up_timer_never_starts(gen_matches):
+  {==}
+
+def Laws.fired_make_up_timer_never_starts(gen_matches):
+  {==}
+
+def Laws.stale_generation_never_fires_claim(status):
+  match status:
+    case Dur.TimerPending{}:
+      {==}
+    case Dur.TimerClaimed{}:
+      {==}
+    case Dur.TimerFired{}:
+      {==}
+    case Dur.TimerCancelled{}:
+      {==}
+
+def Laws.matching_claimed_timer_may_start():
+  {==}
+
+def Laws.edit_empty_execute_never_auto_allows(is_publish):
+  {==}
+
+def Laws.edit_publish_never_auto_allows(has_command):
+  match has_command:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.edit_ordinary_execute_auto_allows():
+  {==}
+
+# --- 19. Cost optimization (workspace_index & loopback LLM cost proxy) -------
+
+def Laws.workspace_index_off_never_granted(meets_min, has_gw):
+  {==}
+
+def Laws.workspace_index_below_threshold_never_granted(enabled, has_gw):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_index_without_gateway_never_granted(enabled, meets_min):
+  match enabled meets_min:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.workspace_index_symlink_never_indexed(sens, skip, size, prot):
+  {==}
+
+def Laws.workspace_index_sensitive_never_indexed(sym, skip, size, prot):
+  match sym:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_index_protected_never_indexed(sym, sens, skip, size):
+  match sym sens skip size:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.workspace_sql_write_keyword_always_rejected(sel, single, within):
+  match sel single:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.workspace_sql_multi_statement_always_rejected(sel, wr, within):
+  match sel:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.compaction_never_modifies_errors(off, patched, min_c):
+  match off:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.compaction_never_remodifies_patched_block(off, err, min_c):
+  match off err:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.compaction_off_never_modifies(err, patched, min_c):
+  {==}
+
+def Laws.proxy_never_admits_non_loopback_host(has_origin, known):
+  {==}
+
+def Laws.proxy_never_admits_browser_origin(loopback, known):
+  match loopback:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.proxy_never_admits_unknown_route(loopback, has_origin):
+  match loopback has_origin:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.proxy_route_never_eligible_when_not_ready(custom, first_party, open_api):
+  {==}
+
+def Laws.workspace_index_skip_dir_never_indexed(sym, sens, size, prot):
+  match sym sens:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.workspace_index_oversized_never_indexed(sym, sens, skip, prot):
+  match sym sens skip:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.workspace_sql_non_select_always_rejected(single, wr, within):
+  {==}
+
+def Laws.workspace_sql_overlong_always_rejected(sel, single, wr):
+  match sel single wr:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.proxy_route_neither_target_never_eligible(ready):
+  match ready:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.proxy_route_open_api_backend_eligible_when_ready(custom, first_party):
+  match custom first_party:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.proxy_route_supported_first_party_eligible_when_ready(custom, open_api):
+  match custom open_api:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.proxy_passthrough_never_counts_savings(ok, saved):
+  {==}
+
+def Laws.proxy_failed_status_never_counts_savings(pass, saved):
+  match pass:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.proxy_zero_saved_never_counts_savings(pass, ok):
+  match pass ok:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.proxy_ok_call_with_savings_counts():
+  {==}
+
+def Laws.missing_compaction_never_shows_row(saved):
+  {==}
+
+def Laws.zero_compaction_savings_never_shows_row(has):
+  match has:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.positive_compaction_savings_shows_row():
+  {==}
+
+def Laws.decision_row_never_alters_reported_subtotal(is_compaction):
+  {==}
+
+def Laws.compaction_row_never_alters_reported_subtotal(is_decision):
+  match is_decision:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.billable_row_counts_in_reported_subtotal():
+  {==}
+
+def Laws.cache_drift_never_claims_stable(has_stable):
+  match has_stable:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.zero_stable_turns_never_claims_stable(has_drift):
+  {==}
+
+def Laws.stable_without_drift_claims_stable():
+  {==}
+# --- Ask the Project (read-only lead Q&A & task routing) --------------------
+
+def Laws.project_composer_always_defaults_to_ask_lead(has_tasks, any_active):
+  {==}
+
+def Laws.default_target_never_triggers_idle_broadcast_hint(has_tasks, any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.default_target_never_wakes_task(has_tasks, any_active, recipient_exists):
+  match recipient_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.idle_broadcast_always_shows_warning_hint():
+  {==}
+
+def Laws.active_project_never_shows_idle_broadcast_hint(target):
+  match target:
+    case Proj.TargetAskLead{}:
+      {==}
+    case Proj.TargetAllTasks{}:
+      {==}
+    case Proj.TargetNamedTask{}:
+      {==}
+
+def Laws.ask_lead_never_shows_idle_broadcast_hint(any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.named_task_never_shows_idle_broadcast_hint(any_active):
+  match any_active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_lead_submit_never_wakes_task(recipient_exists):
+  match recipient_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.all_tasks_submit_never_wakes_task(recipient_exists):
+  match recipient_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.named_task_submit_requires_existing_target():
+  {==}
+
+def Laws.named_task_submit_existing_wakes_task():
+  {==}
+
+def Laws.ask_project_route_refuses_missing_task(is_discovery):
+  match is_discovery:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_project_route_refuses_discovery_task(exists):
+  match exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_project_route_allows_existing_execution_task():
+  {==}
+
+def Laws.ask_route_without_user_confirmation_never_wakes_task(exists, is_discovery):
+  {==}
+
+def Laws.ask_route_missing_task_never_wakes_task(user_confirmed, is_discovery):
+  match user_confirmed is_discovery:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.ask_route_discovery_never_wakes_task(user_confirmed, exists):
+  match user_confirmed exists:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.ask_route_confirmed_execution_task_wakes():
+  {==}
+
+def Laws.ask_adjustment_without_confirmation_never_starts(has_suggestion, busy):
+  {==}
+
+def Laws.ask_adjustment_without_suggestion_never_starts(confirmed, busy):
+  match confirmed:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ask_adjustment_while_busy_never_starts(confirmed, has_suggestion):
+  match confirmed has_suggestion:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.ask_adjustment_confirmed_idle_starts():
+  {==}
+
+def Laws.lead_project_message_never_visible_to_tasks(to_user, held, is_self, is_broadcast, targets_thread):
+  match to_user:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.user_project_message_never_visible_to_tasks(to_lead, held, is_self, is_broadcast, targets_thread):
+  {==}
+
+def Laws.held_project_message_never_visible_to_tasks(to_user, to_lead, is_self, is_broadcast, targets_thread):
+  match to_user to_lead:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.self_project_message_never_visible_to_tasks(to_user, to_lead, held, is_broadcast, targets_thread):
+  match to_user to_lead held:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.project_ask_stale_run_never_commits(not_closing, is_project, streaming):
+  {==}
+
+def Laws.project_ask_closing_never_commits(current, is_project, streaming):
+  match current:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_demoted_group_never_commits(current, not_closing, streaming):
+  match current not_closing:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_ask_resolved_msg_never_commits(current, not_closing, is_project):
+  match current not_closing is_project:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_ask_valid_run_commits():
+  {==}
+
+def Laws.project_ask_streaming_blocks_followup(exists, same_project, paused, closing):
+  match exists same_project:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_ask_paused_lead_blocks_followup(exists, same_project, streaming, closing):
+  match exists same_project streaming:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_ask_cross_project_blocks_followup(exists, streaming, paused, closing):
+  match exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_missing_thread_blocks_followup(same_project, streaming, paused, closing):
+  {==}
+
+def Laws.project_ask_closing_blocks_followup(exists, same_project, streaming, paused):
+  match exists same_project streaming paused:
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.project_ask_valid_followup_can_send():
+  {==}
+
+def Laws.project_message_default_sort_is_newest():
+  {==}
+
+def Laws.project_message_newest_higher_ts_first(seq_cmp):
+  {==}
+
+def Laws.project_message_newest_lower_ts_after(seq_cmp):
+  {==}
+
+def Laws.project_message_newest_tie_higher_seq_first():
+  {==}
+
+def Laws.project_message_oldest_lower_ts_first(seq_cmp):
+  {==}
+
+def Laws.project_message_oldest_higher_ts_after(seq_cmp):
+  {==}
+
+def Laws.project_message_oldest_tie_lower_seq_first():
+  {==}
+
+def Laws.project_message_equal_ts_and_seq_is_equal(sort):
+  match sort:
+    case Proj.MsgSortNewest{}:
+      {==}
+    case Proj.MsgSortOldest{}:
+      {==}
+
+def Laws.project_message_newest_and_oldest_are_reverse(ts_cmp, seq_cmp):
+  match ts_cmp:
+    case Proj.CmpLt{}:
+      {==}
+    case Proj.CmpEq{}:
+      {==}
+    case Proj.CmpGt{}:
+      {==}
+
+def Laws.project_ask_delta_applies_to_matching_streaming():
+  {==}
+
+def Laws.project_ask_delta_wrong_id_ignored(status):
+  match status:
+    case Proj.AskStreaming{}:
+      {==}
+    case Proj.AskDone{}:
+      {==}
+    case Proj.AskError{}:
+      {==}
+    case Proj.AskAborted{}:
+      {==}
+
+def Laws.project_ask_delta_never_mutates_done(id_matches):
+  {==}
+
+def Laws.project_ask_delta_never_mutates_error(id_matches):
+  {==}
+
+def Laws.project_ask_delta_never_mutates_aborted(id_matches):
+  {==}
+
+def Laws.project_ask_merge_never_regresses_done(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_never_regresses_error(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_never_regresses_aborted(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_never_shortens_live_stream():
+  {==}
+
+def Laws.project_ask_merge_accepts_done_transition(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_accepts_error_transition(prev_longer):
+  {==}
+
+def Laws.project_ask_merge_accepts_aborted_transition(prev_longer):
+  {==}
+
+def Laws.workspace_ask_chat_route_requires_existing(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_chat_route_allows_existing(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_automation_route_requires_existing_and_schedule(target_exists, is_proj, valid_set, valid_act):
+  match target_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_ask_automation_route_refuses_missing_chat(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_automation_route_allows_scheduled_existing(is_proj, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_project_route_requires_project_group(target_exists, has_sched, valid_set, valid_act):
+  match target_exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_ask_project_route_refuses_missing_group(is_proj, has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_project_route_allows_project_group(has_sched, valid_set, valid_act):
+  {==}
+
+def Laws.workspace_ask_settings_route_requires_allowlisted_target(target_exists, is_proj, has_sched, valid_act):
+  {==}
+
+def Laws.workspace_ask_settings_route_allows_allowlisted_target(target_exists, is_proj, has_sched, valid_act):
+  {==}
+
+def Laws.workspace_ask_action_route_requires_allowlisted_target(target_exists, is_proj, has_sched, valid_set):
+  {==}
+
+def Laws.workspace_ask_action_route_allows_allowlisted_target(target_exists, is_proj, has_sched, valid_set):
+  {==}
+
+def Laws.workspace_ask_scheduled_chat_normalizes_to_automation():
+  {==}
+
+def Laws.workspace_ask_unscheduled_chat_stays_chat():
+  {==}
+
+def Laws.workspace_ask_disallowed_route_is_gone(kind, is_modal):
+  match kind:
+    case Feat.WRouteChat{}:
+      {==}
+    case Feat.WRouteAutomation{}:
+      {==}
+    case Feat.WRouteProject{}:
+      {==}
+    case Feat.WRouteSettings{}:
+      {==}
+    case Feat.WRouteAction{}:
+      {==}
+
+def Laws.workspace_ask_modal_action_opens_modal():
+  {==}
+
+def Laws.workspace_ask_navigation_action_navigates():
+  {==}
+
+def Laws.workspace_ask_no_route_effect_wakes(kind, allowed, is_modal):
+  match kind allowed is_modal:
+    case Feat.WRouteChat{} False{} _:
+      {==}
+    case Feat.WRouteChat{} True{} _:
+      {==}
+    case Feat.WRouteAutomation{} False{} _:
+      {==}
+    case Feat.WRouteAutomation{} True{} _:
+      {==}
+    case Feat.WRouteProject{} False{} _:
+      {==}
+    case Feat.WRouteProject{} True{} _:
+      {==}
+    case Feat.WRouteSettings{} False{} _:
+      {==}
+    case Feat.WRouteSettings{} True{} _:
+      {==}
+    case Feat.WRouteAction{} False{} _:
+      {==}
+    case Feat.WRouteAction{} True{} True{}:
+      {==}
+    case Feat.WRouteAction{} True{} False{}:
+      {==}
+
+def Laws.workspace_ask_run_never_attaches_host_files(has_cwds, has_proj, is_sub):
+  {==}
+
+def Laws.workspace_ask_run_always_read_only(has_cwds, has_proj, is_sub):
+  {==}
+
+def Laws.workspace_ask_run_always_fresh_and_data_only(has_cwds, has_proj, is_sub):
+  {==}
+
+def Laws.workspace_ask_run_toolless_on_sub_model_cli(has_cwds, has_proj):
+  {==}
+
+def Laws.non_workspace_draft_may_attach_project_files(has_cwds, is_sub):
+  match has_cwds:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# --- Voice output (TTS, spoken layering, secret scrubbing & oral briefings) -
+
+def Laws.tts_secret_card_never_spoken(depth):
+  {==}
+
+def Laws.tts_thinking_never_spoken(depth):
+  {==}
+
+def Laws.tts_non_secret_act_always_spoken(depth):
+  {==}
+
+def Laws.tts_know_always_spoken(depth):
+  {==}
+
+def Laws.tts_detail_hidden_in_focus():
+  {==}
+
+def Laws.tts_detail_spoken_in_full():
+  {==}
+
+def Laws.tts_cloud_never_sends_secrets(mode, ready, has_text, within_limit, from_card):
+  match mode ready has_text within_limit:
+    case VoiceOut.TtsBrowser{} _ _ _:
+      {==}
+    case VoiceOut.TtsLocal{} _ _ _:
+      {==}
+    case VoiceOut.TtsCloud{} False{} _ _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} False{} _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} False{}:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_cloud_never_sends_secret_card(mode, ready, has_text, within_limit, has_secret):
+  match mode ready has_text within_limit has_secret:
+    case VoiceOut.TtsBrowser{} _ _ _ _:
+      {==}
+    case VoiceOut.TtsLocal{} _ _ _ _:
+      {==}
+    case VoiceOut.TtsCloud{} False{} _ _ _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} False{} _ _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} True{} False{}:
+      {==}
+    case VoiceOut.TtsCloud{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_cloud_never_sends_outside_cloud_mode(ready, has_text, within_limit, has_secret, from_card):
+  {==}
+
+def Laws.tts_cloud_refuses_unready_or_over_limit(has_text, has_secret, from_card):
+  match has_text:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tts_install_refuses_provided(busy, supported):
+  {==}
+
+def Laws.tts_install_refuses_busy(supported):
+  {==}
+
+def Laws.tts_install_publish_requires_sha256(dl, ex, pr, nc):
+  match dl:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tts_install_publish_requires_not_cancelled(dl, sha, ex, pr):
+  match dl sha ex pr:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_autoplay_never_runs_when_off(fa, fin, np, ht, cap):
+  {==}
+
+def Laws.tts_autoplay_never_runs_during_capture(ar, fa, fin, np, ht):
+  match ar fa fin np ht:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_autoplay_never_reads_user_or_pass(ar, fin, ht, cap):
+  match ar fin:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.tts_capture_pauses_active_playback():
+  {==}
+
+def Laws.tts_briefing_empty_when_no_content(ready, scrubbed):
+  {==}
+
+def Laws.tts_briefing_never_calls_llm_unscrubbed(ready):
+  match ready:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tts_briefing_falls_back_without_model(scrubbed):
+  {==}
+
+def Laws.tts_warmup_only_in_local_when_ready(inst, warming, fresh, force):
+  match inst warming fresh force:
+    case False{} _ _ True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} True{} _ False{}:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.tts_warmup_skips_when_fresh_or_busy(warming, fresh):
+  match warming fresh:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.tts_worker_requires_relay_engine(has_lib, has_python, healthy):
+  {==}
+
+def Laws.tts_worker_falls_back_when_unhealthy_or_missing(a, b):
+  match a b:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.tts_timeout_never_generic_failure(exit_ok, has_output):
+  {==}
+
+def Laws.tts_ok_requires_exit_and_output(x):
+  match x:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tts_backend_cpu_pref_always_cpu(apple, cuda, mlx_i, cuda_i, cpu_i, py):
+  {==}
+
+def Laws.tts_backend_mlx_only_apple_silicon(pref, cuda, mlx_i, cuda_i, cpu_i, py):
+  match pref cuda mlx_i cuda_i cpu_i py:
+    case VoiceOut.BackendCpuPref{} _ _ _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} _ _ _ _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} False{} _ _ _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} True{} _ _ _ _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} True{} _:
+      {==}
+
+def Laws.tts_backend_cuda_only_linux_cuda(pref, apple, mlx_i, cuda_i, cpu_i, py):
+  match pref apple mlx_i cuda_i cpu_i py:
+    case VoiceOut.BackendCpuPref{} _ _ _ _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} _ _ _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} False{} _ _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} True{} False{} _ _ False{}:
+      {==}
+    case VoiceOut.BackendMlxPref{} True{} False{} _ _ True{}:
+      {==}
+    case VoiceOut.BackendMlxPref{} True{} True{} _ _ _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} True{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} False{} _:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} True{} _:
+      {==}
+
+def Laws.tts_backend_auto_prefers_installed_gpu(cpu_i, py):
+  match cpu_i py:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.tts_backend_mlx_requires_install_or_python(pref, apple, cuda, cuda_i, cpu_i):
+  match pref apple cuda cuda_i cpu_i:
+    case VoiceOut.BackendCpuPref{} _ _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} False{} _ _ _:
+      {==}
+    case VoiceOut.BackendMlxPref{} True{} _ _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} _ False{} _ _:
+      {==}
+    case VoiceOut.BackendCudaPref{} _ True{} _ _:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} False{} True{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} False{} True{} True{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} False{} True{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} False{} True{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} False{}:
+      {==}
+    case VoiceOut.BackendAuto{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.tts_backend_auto_keeps_installed_cpu(apple, cuda, py):
+  match apple cuda:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.tts_cuda_wheel_unsupported_platform_none(ver):
+  match ver:
+    case VoiceOut.CudaBelow12_1{}:
+      {==}
+    case VoiceOut.Cuda12_1{}:
+      {==}
+    case VoiceOut.Cuda12_4{}:
+      {==}
+    case VoiceOut.Cuda12_6{}:
+      {==}
+    case VoiceOut.Cuda12_8{}:
+      {==}
+    case VoiceOut.Cuda13Plus{}:
+      {==}
+
+def Laws.tts_cuda_wheel_below_12_1_none(plat):
+  match plat:
+    case VoiceOut.PlatDarwinArm64{}:
+      {==}
+    case VoiceOut.PlatDarwinX64{}:
+      {==}
+    case VoiceOut.PlatLinuxX64{}:
+      {==}
+    case VoiceOut.PlatLinuxArm64{}:
+      {==}
+    case VoiceOut.PlatWinX64{}:
+      {==}
+    case VoiceOut.PlatWinArm64{}:
+      {==}
+
+def Laws.tts_cuda_arm64_no_legacy_wheels():
+  {==}
+
+def Laws.tts_cuda_13_uses_cu130():
+  {==}
+
+def Laws.tts_cuda_memory_discrete_takes_precedence(plat, unified_na):
+  match plat:
+    case VoiceOut.PlatDarwinArm64{}:
+      {==}
+    case VoiceOut.PlatDarwinX64{}:
+      {==}
+    case VoiceOut.PlatLinuxX64{}:
+      {==}
+    case VoiceOut.PlatLinuxArm64{}:
+      {==}
+    case VoiceOut.PlatWinX64{}:
+      {==}
+    case VoiceOut.PlatWinArm64{}:
+      {==}
+
+def Laws.tts_cuda_memory_x64_never_unified(has_vram, unified_na):
+  match has_vram:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.tts_cuda_memory_arm64_unified_fallback():
+  {==}
+
+def Laws.tts_cuda_memory_arm64_without_na_unknown():
+  {==}
+
+def Laws.workspace_ask_refuses_while_streaming(lead_paused, closing):
+  {==}
+
+def Laws.workspace_ask_refuses_when_lead_paused(is_streaming, closing):
+  match is_streaming:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_ask_refuses_when_closing(is_streaming, lead_paused):
+  match is_streaming lead_paused:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.workspace_ask_allows_when_ready():
+  {==}
+
+def Laws.workspace_ask_stale_run_never_commits(not_closing, msg_streaming):
+  {==}
+
+def Laws.workspace_ask_stopped_message_never_commits(is_current, not_closing):
+  match is_current not_closing:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.workspace_ask_closing_never_commits(is_current, msg_streaming):
+  match is_current:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.workspace_ask_active_streaming_commits():
+  {==}
+
+def Laws.workspace_ask_button_running_dominates(latest):
+  {==}
+
+def Laws.workspace_ask_button_unread_when_idle_with_reply():
+  {==}
+
+def Laws.workspace_ask_button_error_when_idle_with_error():
+  {==}
+
+def Laws.workspace_ask_button_idle_when_clean():
+  {==}
+
+def Laws.phone_origin_requires_https(ts, path, port, allow):
+  {==}
+
+def Laws.phone_origin_requires_ts_net(https, path, port, allow):
+  match https:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.phone_origin_rejects_path_or_creds(https, ts, port, allow):
+  match https ts:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.phone_origin_requires_valid_port(https, ts, path, allow):
+  match https ts path:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.phone_origin_requires_allowlist(https, ts, path, port):
+  match https ts path port:
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.phone_origin_allows_valid_entry():
+  {==}
+
+def Laws.tailscale_serve_rejects_funnel(http_tcp, other, target):
+  {==}
+
+def Laws.tailscale_serve_rejects_http_or_tcp_forward(funnel, other, target):
+  match funnel:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.tailscale_serve_rejects_other_handlers(funnel, http_tcp, target):
+  match funnel http_tcp:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.tailscale_serve_requires_target_port(funnel, http_tcp, other):
+  match funnel http_tcp other:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.tailscale_serve_allows_private_root_proxy():
+  {==}
+
+def Laws.phone_address_route_none_without_ts_net_host(has_parent):
+  {==}
+
+def Laws.phone_address_route_uses_desktop_parent_when_present():
+  {==}
+
+def Laws.phone_address_route_uses_local_tailscale_without_parent():
+  {==}
+
+# --- Windows Certum SimplySign Automated Code Signing -----------------------
+
+def Laws.win_signing_empty_config_disables(alias_valid, secrets_valid, card_valid):
+  match alias_valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.win_signing_partial_config_without_alias_errors(alias_valid, secrets_valid, card_valid):
+  match alias_valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.win_signing_invalid_alias_errors(has_other, secrets_valid, card_valid):
+  {==}
+
+def Laws.win_signing_invalid_secrets_errors(has_other, alias_valid, card_valid):
+  match has_other alias_valid:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.win_signing_invalid_card_errors(has_other, alias_valid, secrets_valid):
+  match has_other alias_valid secrets_valid:
+    case False{} False{} _:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.win_signing_valid_config_configures(has_other):
+  match has_other:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.win_signing_never_runs_on_prerelease(cfg):
+  match cfg:
+    case Sec.WinSignDisabled{}:
+      {==}
+    case Sec.WinSignConfigured{}:
+      {==}
+    case Sec.WinSignConfigError{}:
+      {==}
+
+def Laws.win_signing_never_runs_when_disabled(pre):
+  {==}
+
+def Laws.win_signing_never_runs_on_config_error(pre):
+  {==}
+
+def Laws.win_signing_runs_on_configured_final_release():
+  {==}
+
+def Laws.release_blocks_when_win_signing_enabled_and_not_succeeded(skipped):
+  {==}
+
+def Laws.release_allows_when_win_signing_enabled_and_succeeded(skipped):
+  {==}
+
+def Laws.release_blocks_when_win_signing_disabled_and_failed():
+  {==}
+
+def Laws.release_allows_when_win_signing_disabled_and_skipped():
+  {==}
+
+def Laws.certum_secrets_never_in_npm_jobs():
+  {==}
+
+def Laws.certum_secrets_never_in_other_jobs():
+  {==}
+
+def Laws.signed_win_app_rejects_unsigned_update(signer_matches):
+  {==}
+
+def Laws.signed_win_app_rejects_mismatched_signer(installer_valid):
+  match installer_valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tampered_win_app_fails_closed(installer_valid, signer_matches):
+  {==}
+
+def Laws.signed_win_app_accepts_matching_valid_update():
+  {==}
+
+def Laws.unsigned_win_app_upgrades_seamlessly(installer_valid, signer_matches):
+  {==}
+
+# --- Desktop icons & Windows WSL transient install retry --------------------
+
+def Laws.desktop_ico_small_frames_are_always_dib():
+  {==}
+
+def Laws.desktop_ico_256_frame_is_png():
+  {==}
+
+def Laws.desktop_darwin_never_sets_window_icon(ico_on_disk):
+  match ico_on_disk:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_windows_prefers_ico_outside_asar():
+  {==}
+
+def Laws.desktop_windows_falls_back_to_png_without_ico():
+  {==}
+
+def Laws.desktop_linux_always_uses_png_window_icon(ico_on_disk):
+  match ico_on_disk:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_darwin_uses_template_tray_icon():
+  {==}
+
+def Laws.desktop_windows_uses_color_tray_icon():
+  {==}
+
+def Laws.desktop_linux_uses_color_tray_icon():
+  {==}
+
+def Laws.desktop_packaged_icons_valid_when_complete():
+  {==}
+
+def Laws.desktop_packaged_icons_require_runtime_pngs(plat, has_plat, has_dn):
+  match plat has_plat has_dn:
+    case DeskIcons.PlatDarwin{} _ _:
+      {==}
+    case DeskIcons.PlatWin32{} _ _:
+      {==}
+    case DeskIcons.PlatLinux{} _ _:
+      {==}
+
+def Laws.desktop_packaged_icons_require_platform_icon(plat, has_rt, has_dn):
+  match plat has_rt has_dn:
+    case DeskIcons.PlatDarwin{} False{} _:
+      {==}
+    case DeskIcons.PlatDarwin{} True{} _:
+      {==}
+    case DeskIcons.PlatWin32{} False{} _:
+      {==}
+    case DeskIcons.PlatWin32{} True{} _:
+      {==}
+    case DeskIcons.PlatLinux{} False{} _:
+      {==}
+    case DeskIcons.PlatLinux{} True{} _:
+      {==}
+
+def Laws.desktop_linux_packaged_icons_require_desktop_name(has_rt, has_plat):
+  match has_rt has_plat:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.wsl_install_never_exceeds_max_attempts(prob, trans):
+  match prob trans:
+    case _ _:
+      {==}
+
+def Laws.wsl_install_never_retries_non_transient(below, prob):
+  match below prob:
+    case False{} _:
+      {==}
+    case True{} Wsl.ProbFailed{}:
+      {==}
+    case True{} Wsl.ProbNone{}:
+      {==}
+    case True{} Wsl.ProbNotInstalled{}:
+      {==}
+    case True{} Wsl.ProbNotEnabled{}:
+      {==}
+    case True{} Wsl.ProbOld{}:
+      {==}
+    case True{} Wsl.ProbWsl1{}:
+      {==}
+    case True{} Wsl.ProbVirtualization{}:
+      {==}
+
+def Laws.wsl_install_never_retries_virtualization(below, trans):
+  match below trans:
+    case False{} _:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.wsl_install_never_retries_not_enabled(below, trans):
+  match below trans:
+    case False{} _:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.wsl_install_never_retries_not_installed(below, trans):
+  match below trans:
+    case False{} _:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.wsl_install_retries_transient_failed_within_budget():
+  {==}
+
+# --- Desktop default working directory (`desktop/src/env.ts`) ---------------
+
+def Laws.default_folder_env_override_always_wins(saved, existing):
+  {==}
+
+def Laws.default_folder_fresh_install_uses_and_creates_chats():
+  {==}
+
+def Laws.default_folder_existing_install_never_switches_to_chats():
+  {==}
+
+def Laws.default_folder_saved_chats_persists_across_restarts(existing):
+  {==}
+
+def Laws.default_folder_saved_home_stays_home(existing):
+  {==}
+
+def Laws.default_folder_existing_data_never_creates_chats(has_env, saved):
+  match has_env saved:
+    case True{} _:
+      {==}
+    case False{} Inst.SavedNone{}:
+      {==}
+    case False{} Inst.SavedChats{}:
+      {==}
+    case False{} Inst.SavedHome{}:
+      {==}
+
+def Laws.default_folder_create_failure_falls_back_to_home():
+  {==}
+
+def Laws.default_folder_create_success_keeps_chats():
   {==}

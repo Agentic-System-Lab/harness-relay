@@ -22,6 +22,7 @@ import { ShareTooLargeError, linkedFiles, sharePage } from '../sharePage';
 import { CopyButton } from './CopyButton';
 import { DialogShell } from './DialogShell';
 import { GhHelp } from './GhHelp';
+import { useLookupMemberProfile, useMemberAvatars, useMemberProviders } from './MemberAvatar';
 import { CopyIcon, ShareIcon } from './icons';
 
 interface Props {
@@ -66,6 +67,9 @@ const NO_FILES: LinkedFiles = { refs: [], list: [], chosen: [] };
 export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
   const { t, lang } = useI18n();
   const s = t.share;
+  const avatarsEnabled = useMemberAvatars();
+  const lookupProfile = useLookupMemberProfile();
+  const providers = useMemberProviders();
   const scopeName = useId();
   const [phase, setPhase] = useState<Phase>('idle');
   const [link, setLink] = useState<SharedPage>();
@@ -147,6 +151,10 @@ export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
       const page = await sharePage({
         chat: el,
         messages: conv.messages,
+        agents: conv.agents,
+        providers,
+        avatarsEnabled,
+        lookupProfile,
         sideFollowUps: conv.sideFollowUps,
         title: conv.title,
         upTo,
@@ -236,12 +244,12 @@ export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
           <p className="dialog-result-title">{s.created}</p>
           <div className="share-link-row">
             <input readOnly value={link.url} aria-label={s.linkHeading} onFocus={(e) => e.currentTarget.select()} />
-            <a className="ghost small-button share-action" href={link.url} target="_blank" rel="noreferrer">
+            <a className="ghost small-button share-action" href={link.url} target="_blank" rel="noopener noreferrer">
               {s.open}
             </a>
           </div>
           <p className="muted small">
-            <a href={link.gistUrl} target="_blank" rel="noreferrer">
+            <a href={link.gistUrl} target="_blank" rel="noopener noreferrer">
               {s.viewGist}
             </a>
           </p>

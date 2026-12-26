@@ -82,7 +82,11 @@ describe('guided tour', () => {
     expect(TOUR_STEPS.at(-1)!.id).toBe('labs');
     const customizeIdx = TOUR_STEPS.findIndex((s) => s.id === 'customize');
     expect(en.tour.steps[customizeIdx]!.body).toContain('Settings → Teams');
+    expect(en.tour.steps[customizeIdx]!.body).toContain('token cost optimization');
+    expect(en.tour.steps[customizeIdx]!.body).toContain('Question usage');
     expect(zhTW.tour.steps[customizeIdx]!.body).toContain('設定 → 團隊');
+    expect(zhTW.tour.steps[customizeIdx]!.body).toContain('省 Token 優化');
+    expect(zhTW.tour.steps[customizeIdx]!.body).toContain('問題用量明細');
     expect(TOPIC_LINKS.customize).toEqual([
       { href: '#/settings/tools', section: 'tools' },
       { href: '#/settings/limits', section: 'limits' },
@@ -160,12 +164,15 @@ describe('guided tour', () => {
     expect(en.tour.steps[agents]!.body).toContain('Ollama');
     expect(en.tour.steps[agents]!.body).toContain('ACP');
     expect(en.tour.steps[agents]!.body).toContain('avatars');
+    expect(en.tour.steps[agents]!.body).toContain('Pause');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
     expect(zhTW.tour.steps[agents]!.body).toContain('ACP');
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
-    expect(unread(parseGuide('20', guide({ seen: { agents: 73, chat: 64 } })))).toEqual([
+    expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
+    expect(changed(parseGuide('20', guide({ seen: { agents: 73 } })), 'agents')).toBe(true);
+    expect(unread(parseGuide('20', guide({ seen: { agents: 74, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -313,7 +320,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 73, fingerprint: 'd425d7b539e8' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 80, fingerprint: '052d0b6df177' });
   });
 
   it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {

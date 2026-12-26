@@ -114,12 +114,19 @@ describe('needsOf', () => {
     expect(runs('site/assets/share.d.ts')).toEqual([]);
     for (const file of [
       'site/docs/phone/index.html',
+      'site/docs/agents/index.html',
+      'site/zh-TW/docs/agents/index.html',
+      'site/docs/avatars/index.html',
+      'site/zh-TW/docs/avatars/index.html',
+      'site/assets/avatars/claude/default.webp',
+      'site/assets/avatars.js',
       'site/assets/site.css',
       'site/assets/site.js',
       'site/assets/docs.js',
       'site/assets/theme.js',
     ])
       expect(runs(file)).toEqual(['e2e']);
+    expect(runs('site/assets/avatars.d.ts')).toEqual([]);
   });
 
   it('runs the end-to-end tests for the specs, and the packaged app too for the fake CLIs its checks start', () => {
@@ -133,6 +140,8 @@ describe('needsOf', () => {
     expect(runs('e2e/support/server-bundle.ts')).toEqual(['windows', 'e2e']);
     // The live tests never run on CI; the typecheck takes them in.
     expect(runs('e2e/live/ollama.spec.ts', 'playwright.live.config.ts')).toEqual(['windows']);
+    // The security & performance regression runner: tested on Windows too; desktop and e2e never import it.
+    expect(runs('scripts/regression-tests.ts')).toEqual(['windows']);
     // A CLI's new version is checked by hand; its tests run on Windows too.
     expect(runs('scripts/cli-check.ts', 'scripts/cli-check/model.ts')).toEqual(['windows']);
   });

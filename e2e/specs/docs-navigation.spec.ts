@@ -279,6 +279,82 @@ test('scrolling closes only automatic branches and preserves manual choices and 
   await expect(advanced).toHaveJSProperty('open', false);
 });
 
+/** Verify the three stacked sticky bars (.site-header, .doc-nav, .doc-toc) sit flush with zero exposed gap while scrolled. */
+async function checkStickyBarsSeamless(page: Page, label: string) {
+  await page.evaluate(() => window.scrollTo(0, 600));
+  const m = await page.evaluate(() => {
+    const header = document.querySelector('.site-header')!.getBoundingClientRect();
+    const nav = document.querySelector('[data-doc-nav]')!.getBoundingClientRect();
+    const toc = document.querySelector('.doc-toc')!.getBoundingClientRect();
+    const xs = [Math.ceil(nav.left) + 16, Math.floor((nav.left + nav.right) / 2), Math.floor(nav.right) - 16];
+    const leaked: { x: number; y: number; hit: string }[] = [];
+    for (let y = 0; y < Math.floor(toc.bottom); y += 1) {
+      for (const x of xs) {
+        const el = document.elementFromPoint(x, y);
+        if (!el || !el.closest('.site-header, [data-doc-nav], .doc-toc')) {
+          leaked.push({ x, y, hit: el ? `${el.tagName}.${el.className}` : 'null' });
+        }
+      }
+    }
+    return {
+      scrollY: window.scrollY,
+      headerBottom: header.bottom,
+      navLeft: nav.left,
+      navRight: nav.right,
+      navTop: nav.top,
+      navBottom: nav.bottom,
+      tocLeft: toc.left,
+      tocRight: toc.right,
+      tocTop: toc.top,
+      tocBottom: toc.bottom,
+      leaked,
+    };
+  });
+  expect(m.scrollY, `${label}: page must be scrolled so sticky clamping engages`).toBeGreaterThan(8);
+  expect(m.navTop, `${label}: doc-nav top must not leave a gap below site-header`).toBeLessThanOrEqual(m.headerBottom);
+  expect(m.headerBottom - m.navTop, `${label}: doc-nav should tuck only behind the 1px header border`).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(m.tocTop - m.navBottom), `${label}: doc-toc must sit flush below doc-nav`).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(m.tocLeft - m.navLeft), `${label}: doc-toc left aligns with doc-nav`).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.tocRight - m.navRight), `${label}: doc-toc right aligns with doc-nav`).toBeLessThanOrEqual(1);
+  expect(m.leaked, `${label}: scrolled content must not peek between sticky bars`).toEqual([]);
+}
+
+test('sticky docs navbars stay flush with zero gap across all compact viewport widths, languages, themes and search focus', async ({
+  page,
+}) => {
+  const widths = [280, 320, 360, 390, 412, 480, 640, 641, 768, 1024, 1180];
+  for (const path of ['docs/avatars/', 'zh-TW/docs/avatars/']) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(SITE_URL + path);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+        await checkStickyBarsSeamless(page, `${path} ${width}px (${theme})`);
+      }
+    }
+    // Focusing search expands it to 100% width and hides the page picker; sticky alignment must still hold.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const searchInput = page.locator('[data-doc-search-input]');
+    await searchInput.focus();
+    await checkStickyBarsSeamless(page, `${path} 390px (search focused)`);
+    await searchInput.blur();
+    // Returning to desktop (> 1180px, fine pointer) restores the three-column layout.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(page.locator('.doc-toc-toggle')).toBeHidden();
+    expect(await page.locator('.site-header').evaluate((el) => el.getBoundingClientRect().height)).toBeCloseTo(65, 0);
+  }
+});
+
+test.describe('on a high-DPR Android phone viewport (fractional DPR)', () => {
+  test.use({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, hasTouch: true });
+
+  test('sticky docs navbars stay flush with zero gap at fractional DPR', async ({ page }) => {
+    await page.goto(SITE_URL + 'zh-TW/docs/avatars/');
+    await checkStickyBarsSeamless(page, 'zh-TW/docs/avatars/ 412px@2.625x');
+  });
+});
+
 test.describe('on a large landscape touch tablet', () => {
   test.use({ hasTouch: true, viewport: { width: 1366, height: 1024 } });
 
@@ -293,6 +369,8 @@ test.describe('on a large landscape touch tablet', () => {
     await toggle.tap();
     await expect(toc.locator('a[aria-current="true"]')).toHaveAttribute('href', '#android');
     expect(await page.locator('#android').evaluate((el) => el.getBoundingClientRect().top)).toBeCloseTo(position, 0);
+    await toggle.tap();
+    await checkStickyBarsSeamless(page, 'docs/phone/ 1366px touch');
   });
 });
 
@@ -422,4 +500,328 @@ test('opens Projects from Work with your team and follows an old project bookmar
     await page.locator('#task-groups + p a').click();
     await expect(page).toHaveURL(SITE_URL + path + 'projects/');
   }
+});
+
+test('characters and outfits docs page supports matrix, filtering, dialog preview, jump links and zero overflow across viewports', async ({
+  page,
+}) => {
+  for (const [langPath, heading, cardsTab, filterMember, searchTerm, emptyQuery] of [
+    ['docs/', 'Characters and outfits', 'Filter cards', 'claude', 'regalia', 'zzzz-no-match'],
+    ['zh-TW/docs/', '角色與服裝', '篩選卡片瀏覽', 'claude', '首席', 'zzzz-不存在'],
+  ] as const) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(SITE_URL + langPath + 'agents/#character-avatars');
+    await page.locator('#character-avatars a[href="../avatars/"]').click();
+    await expect(page).toHaveURL(SITE_URL + langPath + 'avatars/');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
+
+    // Matrix shows all 12 × 9 = 108 sprites and loads them with natural dimensions.
+    const matrixCells = page.locator('[data-avatar-panel="matrix"] [data-avatar-open]');
+    await expect(matrixCells).toHaveCount(108);
+    const firstImg = matrixCells.first().locator('img');
+    await expect.poll(() => firstImg.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(256);
+
+    // Clicking a matrix cell opens the detail dialog; Escape closes and restores focus.
+    const leadCell = page.locator('[data-avatar-panel="matrix"] [data-avatar-open="claude:lead"]');
+    await leadCell.click();
+    const dialog = page.locator('[data-avatar-dialog]');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-avatar-dialog-title]')).toContainText('Claude Code');
+    await expect(dialog.locator('[data-avatar-dialog-chips] .chip')).toHaveCount(4);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(leadCell).toBeFocused();
+
+    // Keyboard tab navigation switches from Matrix to Filter cards.
+    const matrixTab = page.locator('[data-avatar-tab="matrix"]');
+    await matrixTab.focus();
+    await page.keyboard.press('ArrowRight');
+    const cardsTabBtn = page.getByRole('tab', { name: cardsTab });
+    await expect(cardsTabBtn).toBeFocused();
+    await expect(cardsTabBtn).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(108);
+
+    // Filter by member, outfit, search (including Enter without reload), empty state and reset.
+    await page.locator('[data-avatar-member]').selectOption(filterMember);
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(9);
+    await page.locator('[data-avatar-outfit]').selectOption('security');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(1);
+    await page.locator('[data-avatar-member]').selectOption('');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(12);
+    await page.locator('[data-avatar-outfit]').selectOption('');
+    await page.locator('[data-avatar-member]').selectOption(filterMember);
+    const searchBox = page.locator('[data-avatar-search]');
+    await searchBox.fill(searchTerm);
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(1);
+    // Pressing Enter inside the search form must not reload the page or reset the active cards view.
+    await searchBox.press('Enter');
+    await expect(page).toHaveURL(SITE_URL + langPath + 'avatars/');
+    await expect(cardsTabBtn).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(1);
+
+    // Open detail dialog from a Filter card and close via the close button and backdrop click.
+    const cardTrigger = page.locator('[data-avatar-cards] .avatar-card').first();
+    await cardTrigger.click();
+    await expect(dialog).toBeVisible();
+    await dialog.locator('[data-avatar-dialog-close]').click();
+    await expect(dialog).toBeHidden();
+    await expect(cardTrigger).toBeFocused();
+    await cardTrigger.click();
+    await expect(dialog).toBeVisible();
+    await dialog.evaluate((el) => el.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await expect(dialog).toBeHidden();
+
+    await searchBox.fill(emptyQuery);
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(0);
+    await expect(page.locator('[data-avatar-empty]')).toBeVisible();
+    await page.locator('[data-avatar-reset]').click();
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(108);
+    await expect(page.locator('[data-avatar-empty]')).toBeHidden();
+
+    // Jump buttons from #members and #outfits tables filter cards cleanly.
+    await page.locator('[data-avatar-jump-member="codex"]').click();
+    await expect(page.locator('[data-avatar-member]')).toHaveValue('codex');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(9);
+    await page.locator('[data-avatar-jump-outfit="security"]').click();
+    await expect(page.locator('[data-avatar-member]')).toHaveValue('');
+    await expect(page.locator('[data-avatar-outfit]')).toHaveValue('security');
+    await expect(page.locator('[data-avatar-cards] .avatar-card')).toHaveCount(12);
+
+    // No horizontal page overflow at 280px..1280px, in light and dark themes; detail dialog fits without overflow at 280px & 390px.
+    for (const width of [280, 320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+        const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+        expect(fits, `${langPath}avatars/ at ${width}px (${theme})`).toBe(true);
+      }
+    }
+
+    // On a 390px phone, jumping from #members clears the sticky header, search bar and "On this page" bar.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-avatar-jump-member="claude"]').click();
+    const stickyBottom = await page.locator('.doc-toc-toggle').evaluate((el) => el.getBoundingClientRect().bottom);
+    await expect
+      .poll(() => page.locator('#browse').evaluate((el) => el.getBoundingClientRect().top), {
+        message: `${langPath}avatars/ jump clears sticky bars`,
+      })
+      .toBeGreaterThanOrEqual(stickyBottom - 1);
+
+    // On narrow phones (280px & 390px), the detail dialog (with longest animation chip) has zero horizontal overflow.
+    for (const width of [280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.locator('[data-avatar-cards] [data-avatar-open="claude:reviewer"]').click();
+      await expect(dialog).toBeVisible();
+      const dialogFits = await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+      expect(dialogFits, `${langPath}avatars/ dialog fits at ${width}px`).toBe(true);
+      const closeBox = await dialog.locator('[data-avatar-dialog-close]').boundingBox();
+      expect(closeBox && closeBox.x + closeBox.width <= width, `${langPath}avatars/ close button on screen at ${width}px`).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    }
+  }
+});
+
+test.describe('characters and outfits docs page without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('renders the complete 108-sprite static matrix and hides JS-only controls', async ({ page }) => {
+    await page.goto(SITE_URL + 'zh-TW/docs/avatars/');
+    await expect(page.locator('.avatar-toolbar')).toBeHidden();
+    await expect(page.locator('[data-avatar-panel="matrix"] [data-avatar-open]')).toHaveCount(108);
+    await expect(page.locator('#members table.doc-table tbody tr')).toHaveCount(12);
+    await expect(page.locator('#outfits table.doc-table tbody tr')).toHaveCount(9);
+  });
+});
+
+test('landing hero peeks four distinct outfitted agents (top-left & top-right) cleanly across viewports, themes, languages, and zero CLS', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __heroCls: number }).__heroCls = 0;
+    if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) {
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const shift = entry as PerformanceEntry & { hadRecentInput?: boolean; value?: number };
+          if (!shift.hadRecentInput && typeof shift.value === 'number') {
+            (window as unknown as { __heroCls: number }).__heroCls += shift.value;
+          }
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    }
+  });
+
+  for (const path of ['', 'zh-TW/'] as const) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(SITE_URL + path, { waitUntil: 'load' });
+    await expect(page.locator('.hero-peek')).toHaveAttribute('aria-hidden', 'true');
+    await expect(page.locator('.hero-peek-left .hero-peek-img')).toHaveCount(2);
+    await expect(page.locator('.hero-peek-right .hero-peek-img')).toHaveCount(2);
+
+    // Wait for all 4 WebP sprites to decode cleanly with distinct species & outfits.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.hero-peek-img')].map((img) => ({
+            src: img.getAttribute('src') ?? '',
+            loaded: img.complete && img.naturalWidth > 0,
+            decoding: img.getAttribute('decoding'),
+            fetchpriority: img.getAttribute('fetchpriority'),
+          })),
+        ),
+      )
+      .toEqual([
+        { src: expect.stringMatching(/assets\/avatars\/claude\/lead\.webp$/), loaded: true, decoding: 'async', fetchpriority: 'low' },
+        { src: expect.stringMatching(/assets\/avatars\/grok\/researcher\.webp$/), loaded: true, decoding: 'async', fetchpriority: 'low' },
+        { src: expect.stringMatching(/assets\/avatars\/codex\/builder\.webp$/), loaded: true, decoding: 'async', fetchpriority: 'low' },
+        {
+          src: expect.stringMatching(/assets\/avatars\/antigravity\/designer\.webp$/),
+          loaded: true,
+          decoding: 'async',
+          fetchpriority: 'low',
+        },
+      ]);
+
+    // Zero layout shift during load and entrance animation.
+    const cls = await page.evaluate(() => (window as unknown as { __heroCls: number }).__heroCls);
+    expect(cls, `${path || '/'} CLS`).toBe(0);
+
+    // Compositor animations are attached when motion is allowed.
+    const animNames = await page.evaluate(() => ({
+      img: getComputedStyle(document.querySelector('.hero-peek-claude .hero-peek-img')!).animationName,
+    }));
+    expect(animNames.img, `${path || '/'} img animation`).toBe('hero-peek-play-l');
+
+    // Geometry, non-overlap, tuck behind ask box, and zero horizontal overflow across all device widths and themes.
+    for (const width of [320, 360, 390, 412, 640, 641, 768, 1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+        const layout = await page.evaluate(() => {
+          const ask = document.querySelector('.hero .ask')!.getBoundingClientRect();
+          const left = document.querySelector('.hero-peek-left')!.getBoundingClientRect();
+          const right = document.querySelector('.hero-peek-right')!.getBoundingClientRect();
+          const story = document.querySelector('.hero-story');
+          const above = (
+            story && getComputedStyle(story).display !== 'none' ? story : document.querySelector('#hero-title')!
+          ).getBoundingClientRect();
+          const hitTopAsk = document.elementFromPoint(ask.left + ask.width / 2, ask.top + 8);
+          return {
+            overflowX: document.documentElement.scrollWidth - window.innerWidth,
+            aboveBottom: above.bottom,
+            peekTop: Math.min(left.top, right.top),
+            peekBottom: Math.max(left.bottom, right.bottom),
+            askTop: ask.top,
+            leftInside: left.left >= ask.left - 1 && left.right <= ask.right + 1,
+            rightInside: right.left >= ask.left - 1 && right.right <= ask.right + 1,
+            centerGap: right.left - left.right,
+            hitInsideAsk: Boolean(hitTopAsk?.closest('.ask')),
+            hitPeek: Boolean(hitTopAsk?.closest('.hero-peek')),
+          };
+        });
+        const label = `${path || '/'} @ ${width}px (${theme})`;
+        expect(layout.overflowX, `${label} overflowX`).toBeLessThanOrEqual(0);
+        expect(layout.peekTop, `${label} clears text above`).toBeGreaterThanOrEqual(layout.aboveBottom);
+        expect(layout.peekTop, `${label} peeks above ask top`).toBeLessThan(layout.askTop);
+        expect(layout.peekBottom, `${label} tucks behind ask top`).toBeGreaterThan(layout.askTop);
+        expect(layout.leftInside, `${label} left pair within ask width`).toBe(true);
+        expect(layout.rightInside, `${label} right pair within ask width`).toBe(true);
+        expect(layout.centerGap, `${label} positive center gap`).toBeGreaterThan(10);
+        expect(layout.hitInsideAsk && !layout.hitPeek, `${label} ask box remains interactive on top`).toBe(true);
+      }
+    }
+
+    // Example pill interaction and submission still work seamlessly with the peeking stage wrapper,
+    // and submitting must not snap peeking characters back to opacity: 0 or restart their entrance animation.
+    await page.setViewportSize({ width: 1280, height: 844 });
+    // Wait until the initial ~0.8s entrance has settled so all four images are fully visible before submitting.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.hero-peek-img')].every(
+            (el) => parseFloat(getComputedStyle(el).opacity) >= 0.99,
+          ),
+        ),
+      )
+      .toBe(true);
+    const firstExample = page.locator('.hero .ask-example').first();
+    await firstExample.click();
+    await expect(page.locator('[data-ask-send]')).toBeEnabled();
+    await page.locator('[data-ask-send]').click();
+    await expect(page.locator('[data-ask-preview]')).toHaveClass(/is-open/);
+    const afterSubmit = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLImageElement>('.hero-peek-img')].map((el) => {
+        const s = getComputedStyle(el);
+        const anim = el.getAnimations()[0];
+        return {
+          opacity: parseFloat(s.opacity),
+          currentTime: typeof anim?.currentTime === 'number' ? anim.currentTime : null,
+        };
+      }),
+    );
+    for (const entry of afterSubmit) {
+      expect(entry.opacity, `${path || '/'} stays visible after submit`).toBeGreaterThanOrEqual(0.99);
+      if (entry.currentTime !== null) {
+        expect(entry.currentTime, `${path || '/'} entrance does not restart from 0 after submit`).toBeGreaterThan(800);
+      }
+    }
+  }
+});
+
+test.describe('landing hero peeking characters on touch devices', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('does not leave peeking groups stuck lifted after tapping Send question', async ({ page }) => {
+    await page.goto(SITE_URL + 'zh-TW/', { waitUntil: 'load' });
+    await page.locator('.hero .ask-example').first().tap();
+    await page.locator('[data-ask-send]').tap();
+    await expect(page.locator('[data-ask-preview]')).toHaveClass(/is-open/);
+    // Focus moved to .hero-preview; on hover:none devices :hover must not keep .hero-peek-group translated upward.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const t = getComputedStyle(document.querySelector('.hero-peek-left')!).transform;
+          return t === 'none' || t === 'matrix(1, 0, 0, 1, 0, 0)';
+        }),
+      )
+      .toBe(true);
+  });
+});
+
+test('landing hero peeking characters disable all motion under prefers-reduced-motion: reduce', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto(SITE_URL + 'zh-TW/', { waitUntil: 'load' });
+  const state = await page.evaluate(() => {
+    const item = getComputedStyle(document.querySelector('.hero-peek-claude')!);
+    const img = getComputedStyle(document.querySelector('.hero-peek-claude .hero-peek-img')!);
+    const group = getComputedStyle(document.querySelector('.hero-peek-left')!);
+    return {
+      itemAnim: item.animationName,
+      imgAnim: img.animationName,
+      groupTransitionMs: parseFloat(group.transitionDuration) * 1000,
+      opacity: img.opacity,
+    };
+  });
+  expect(state.itemAnim).toBe('none');
+  expect(state.imgAnim).toBe('none');
+  expect(state.groupTransitionMs).toBeLessThanOrEqual(0.02);
+  expect(state.opacity).toBe('1');
+});
+
+test.describe('landing hero peeking characters without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('renders all four peeking sprites cleanly without JavaScript', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.goto(SITE_URL, { waitUntil: 'load' });
+    await expect(page.locator('.hero-peek-img')).toHaveCount(4);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.hero-peek-img')].every((i) => i.complete && i.naturalWidth > 0),
+        ),
+      )
+      .toBe(true);
+  });
 });

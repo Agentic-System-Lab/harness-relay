@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { extractStreamingJsonAnswer } from '../src/server/workspaceAsk';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -1119,8 +1120,14 @@ describe('claude and the tool library', () => {
 
 describe("Claude Code's sandbox below full access", () => {
   const sandbox = {
-    // `disabled: false` wins over a user's setting that turns file isolation off.
-    sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, filesystem: { disabled: false } },
+    // `disabled: false` and `allowLocalBinding: false` win over a user's settings that weaken isolation.
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: false,
+      filesystem: { disabled: false },
+      network: { allowLocalBinding: false },
+    },
     permissions: { ask: ['Bash(dangerouslyDisableSandbox:true)'] },
   };
 
@@ -2706,6 +2713,82 @@ describe("a working directory's own Claude Code setup", () => {
       });
       expect(asked).toEqual([]);
       expect(plain.start.args).not.toContain('--setting-sources');
+    });
+  });
+
+  describe('createClaudeParser structured output streaming', () => {
+    it('emits text deltas for StructuredOutput input_json_delta only when streamStructuredOutput is enabled and isolates block reuse across messages', () => {
+      const feed = (streamStructuredOutput: boolean) => {
+        const events: unknown[] = [];
+        const parser = createClaudeParser((e) => events.push(e), undefined, { streamStructuredOutput });
+        const lines = [
+          // Regular Read tool input_json_delta must NEVER be emitted as text even when streamStructuredOutput is enabled.
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't1', name: 'Read' } },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"file_path":"a.ts"}' } },
+          },
+          { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+          // Synthetic StructuredOutput tool_use streams JSON deltas when streamStructuredOutput is enabled.
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't2', name: 'StructuredOutput' } },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"answer":"Hello ' } },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: 'world"}' } },
+          },
+          // Intentionally omit content_block_stop on index 1, then start a new message and a regular tool at index 1:
+          // message_start + non-StructuredOutput content_block_start must clear stale structuredBlocks state!
+          { type: 'stream_event', event: { type: 'message_start', message: { id: 'msg-2', role: 'assistant' } } },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't3', name: 'Grep' } },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"pattern":"secret"}' } },
+          },
+          { type: 'stream_event', event: { type: 'content_block_stop', index: 1 } },
+          // A retried StructuredOutput block in the new message streams cleanly and extracts the latest answer.
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 't4', name: 'StructuredOutput' } },
+          },
+          {
+            type: 'stream_event',
+            event: {
+              type: 'content_block_delta',
+              index: 2,
+              delta: { type: 'input_json_delta', partial_json: '{"answer":"Retried with example {\\"answer\\": \\"nested\\"} ok"}' },
+            },
+          },
+          { type: 'stream_event', event: { type: 'content_block_stop', index: 2 } },
+        ];
+        for (const line of lines) parser.handle(JSON.stringify(line));
+        return events;
+      };
+
+      const streamed = feed(true);
+      expect(streamed).toEqual([
+        { type: 'text', text: '{"answer":"Hello ' },
+        { type: 'text', text: 'world"}' },
+        { type: 'text', text: '{"answer":"Retried with example {\\"answer\\": \\"nested\\"} ok"}' },
+        { type: 'text_end' },
+      ]);
+      const rawCombined = streamed
+        .filter((e): e is { type: 'text'; text: string } => (e as { type: string }).type === 'text')
+        .map((e) => e.text)
+        .join('');
+      expect(extractStreamingJsonAnswer(rawCombined)).toBe('Retried with example {"answer": "nested"} ok');
+      expect(feed(false)).toEqual([]);
     });
   });
 });

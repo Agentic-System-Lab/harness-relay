@@ -33,6 +33,7 @@ Harness Relay is a local web app, a task assistant: in one chat, the real `claud
 | `npm run typecheck` | `tsc --noEmit` over `src`, `test`, `scripts`, `e2e` and the config files |
 | `npm run format` | Format with Prettier (`format:check` checks only, as CI does) |
 | `npm test`, `npx vitest test/store.test.ts` | All Vitest tests (offline), or one file |
+| `npm run test:regression`, `test:regression:security`, `test:regression:perf`, `test:regression:e2e` | All security, concurrency, formal-verification, and performance regression suites (also run unconditionally on every PR in CI) |
 | `npm run test:e2e`, `npx playwright test e2e/specs/chat.spec.ts` | End-to-end tests (Playwright, fake CLIs), or one spec; `npm run test:e2e:install` once for their Chromium ([End-to-end tests](docs/developer-guide.md#end-to-end-tests)) |
 | `E2E_LIVE_OLLAMA=<url>/v1 npm run test:e2e:live` | Live tests: the real CLIs on your own model server; never on CI ([Live tests](docs/developer-guide.md#live-tests)) |
 | `npm run bend:check` | Check the Bend 2 proofs and compile the models in `bend/` |
@@ -81,7 +82,7 @@ The developer guide's [Project layout](docs/developer-guide.md#project-layout) l
 | Docker image, dev container | `Dockerfile`, `compose.yaml`, `docker/`, `.devcontainer/` | [docker](docs/docker.md), [codespaces](docs/codespaces.md) |
 | Formal verification | `bend/`, `LAWS.bend`, `PROOF.bend`, `scripts/bend-check.ts` | [Formal verification with Bend](docs/developer-guide.md#formal-verification-with-bend) |
 | Tests | `test/` (Vitest, about one file per module), `e2e/` (Playwright, fake CLIs in `e2e/fake-cli/`) | [Testing](docs/developer-guide.md#testing), [e2e/README.md](e2e/README.md) |
-| CI, releases, maintenance | `.github/`, `scripts/` (`ci-scope.ts`, `cli-check/`, `release.ts`, `security-watch.ts`…) | [Continuous integration](docs/developer-guide.md#continuous-integration), [Releasing](docs/developer-guide.md#releasing) |
+| CI, releases, maintenance | `.github/`, `scripts/` (`ci-scope.ts`, `regression-tests.ts`, `cli-check/`, `release.ts`, `security-watch.ts`…) | [Continuous integration](docs/developer-guide.md#continuous-integration), [Releasing](docs/developer-guide.md#releasing) |
 | Website, download mirror, share links | `site/`, `mirror/`, `share-link/` (Cloudflare Workers, deployed by hand) | [Website](docs/developer-guide.md#website), [Releasing](docs/developer-guide.md#releasing) |
 | Design | `design/` (read by people, built by nothing) | [design-language.md](design/design-language.md) |
 | Runtime data | `data/` (`relay.db`, worktrees): git-ignored, never commit it | [Persistence](docs/architecture.md#persistence) |

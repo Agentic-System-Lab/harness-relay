@@ -210,6 +210,7 @@
           <p class="doc-nav-title">更多</p>
           <ul>
             <li><a href="../phone/">在手機上使用</a></li>
+            <li><a href="../avatars/">角色與服裝</a></li>
             <li><a href="../troubleshooting/">疑難排解</a></li>
           </ul>
           <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#文件">
@@ -358,6 +359,7 @@
                       <li><a href="#memory">記憶</a></li>
                       <li><a href="#background-jobs">背景工作</a></li>
                       <li><a href="#interactive-replies">互動式回覆</a></li>
+                      <li><a href="#token-cost-optimization">省 Token 優化</a></li>
                       <li><a href="#hooks">Hooks</a></li>
                       <li><a href="#default-team-checks">團隊檢查預設</a></li>
                     </ol>
@@ -695,7 +697,7 @@
             <h2 id="library-title">工具庫</h2>
             <p>按上方的<b>前往成員設定</b>，選擇成員即可調整<a href="#own-setup">它自行載入的工具</a>。</p>
             <p>
-              <b>設定 → 工具 → 工具庫</b>有七列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆（兩者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
+              <b>設定 → 工具 → 工具庫</b>有八列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆，<a href="#token-cost-optimization"><b>省 Token 優化</b></a>則會自動削減重複輸入 token（三者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
             </p>
             <p><a href="../../../assets/media/docs/tools-library-desktop-zh-TW.webp">工具庫桌面版畫面</a> · <a href="../../../assets/media/docs/tools-library-phone-zh-TW.webp">工具庫手機版畫面</a></p>
           </section>
@@ -765,6 +767,34 @@
               </li>
               <li>
                 <b>安全與紀錄</b>：互動式回覆絕不會取代密鑰卡、核准卡或待送出匣，也不會向你要密碼。搜尋與複製對話時會包含卡片文字，分支對話時也能重新回答複製過來的決策卡。
+              </li>
+            </ul>
+          </section>
+
+          <section id="token-cost-optimization" aria-labelledby="token-cost-optimization-title">
+            <h2 id="token-cost-optimization-title">省 Token 優化</h2>
+            <p>
+              <b>設定 → 工具 → 工具庫 → 省 Token 優化</b>預設開啟，調整並按<b>儲存</b>後即從下一回合生效（無須重啟伺服器）。內建兩項不需額外模型呼叫、且不破壞 Prompt Cache 的確定性優化：
+            </p>
+            <ul>
+              <li>
+                <b>本機工具輸出壓縮代理</b>（預設<b>中度</b>）：將支援的模型流量導經僅監聽 <code>127.0.0.1</code> 的本機代理（對 WebSocket 升級探測回 <code>426</code>，讓 Codex 等用戶端自動退回標準 HTTP SSE）。每段新工具輸出只在首次出現時壓縮一次並依內容雜湊鎖定——將重複或編輯後行號偏移的重讀檔案（含 Cline <code>read_files</code> 等 JSON 包裝格式）折疊為跨工具指標、精簡冗長的通過測試紀錄（保留失敗與總結）、將重複的 <code>grep</code> 路徑分組，並在<b>重度</b>模式下摘要大型同構 JSON 陣列。錯誤輸出絕不修改。每當成員回合實際省下工具輸出字元，節省估算、跨工具指標次數與快取前綴穩定度都會直接顯示在<a href="../first-chat/#question-usage"><b>問題用量明細</b></a>。
+              </li>
+              <li>
+                <b>唯讀 <code>workspace_index</code> SQLite 工具</b>（預設<b>開啟</b>、最少 10 檔門檻、單檔上限 2048 KB、最多 10,000 檔）：於記憶體增量建立工作區的 <code>files</code>、<code>symbols</code>（TS/JS、Python、Go、Rust）與 <code>headings</code>（Markdown／JSON／中繼資料）索引，讓達檔案門檻的工作區可一次完成跨檔結構查詢與統計，而在極小資料夾自動不掛載以避免白付 MCP schema 成本。<b>所有</b>能使用 Harness Relay gateway 的 CLI（包含 Antigravity、Codex ChatGPT 登入、Copilot、Muse Code 與客製化 ACP）皆適用。強制唯讀 <code>SELECT</code> 查詢並跳過符號連結、<code>.env</code>／金鑰檔與受保護路徑。
+              </li>
+            </ul>
+            <p><b>支援範圍與限制：</b></p>
+            <ul>
+              <li>
+                <b>會經過本機壓縮代理的對象</b>：所有支援自訂端點的 CLI（Claude Code、Codex、Grok、Copilot BYOK、五個開源 agent 與 <code>backend</code> 認證模式的客製化 ACP）連往自訂模型端點（vLLM、Ollama、LM Studio 等）；五個開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）與 <code>backend</code> 模式客製化 ACP 使用 OpenAI／Anthropic／xAI API 金鑰的回合；第一方 <b>Claude Code</b>（Anthropic OAuth 或 API 金鑰，走 Bedrock／Vertex 或自訂 <code>ANTHROPIC_BASE_URL</code> 時略過）；第一方 <b>Codex</b> 使用 OpenAI API 金鑰的回合（透過 <code>openai_base_url</code>，有自訂 <code>config.toml</code> provider／網址時略過）；以及第一方 <b>Grok</b>（<code>grok login</code> 與 <code>XAI_API_KEY</code>，有自訂覆寫時略過）。
+              </li>
+              <li>
+                <b>不經本機代理（維持直連）與原因</b>：
+                <b>Codex 的 ChatGPT OAuth 訂閱登入</b>（走 <code>chatgpt.com/backend-api/</code>，同網域混有帳號、cloud skills、plugins 與 connectors 等非推論控制面 API，避免介入影響認證與控制面）；<b>Antigravity</b>（使用 Google 私有 Cloud Code／Gemini 協議而非 OpenAI／Anthropic JSON，且 Google 消費者登入政策要求未改動二進位直連）；<b>第一方 GitHub Copilot 登入</b>（走 GitHub 託管端點且無第一方 base URL 覆寫，僅 BYOK 自訂端點可走代理）；<b>Muse Code</b>（綁定 Meta 專屬 Model API 與目錄）；以及 <b><code>own</code> 認證模式的客製化 ACP</b>（例如 Qwen Code、MiniMax Code 原生登入，由各自私有設定檔直連）。
+              </li>
+              <li>
+                <b>哪些問題最能省 Token</b>：反覆「修改 → 重讀同批檔案 → 跑測試／grep」的多輪除錯與重構迴圈、跨檔 grep 與符號查詢（10 檔以上），以及在支援路由上進行的多工具呼叫長回合（已壓縮的工具輸出會在後續每次 API 請求持續沿用，實測可減少約 10%–44% 累積工具輸出字元且不破壞 Prompt Cache）；單輪純問答、首次讀取全新檔案或論文 PDF／圖片檢視為主的對話，因重複純文字工具輸出不多，壓縮效果有限（但 <code>workspace_index</code> 與工具庫按需掛載仍照常生效）。
               </li>
             </ul>
           </section>
@@ -889,7 +919,7 @@
 
           <section id="voice-setup" aria-labelledby="voice-setup-title">
             <h2 id="voice-setup-title">語音輸入與語音模型設定</h2>
-            <p><a href="../conversations/#voice-input">對話提問框的語音輸入</a>與<a href="../meetings/">會議筆記</a>共用同一套語音轉寫引擎，位置在 <b>設定 → 進階 → 語音輸入</b>。你可以選擇在本機用 <code>whisper.cpp</code> 轉寫，或切換成雲端模型，直接複用 <b>設定 → 成員 → 模型連線</b> 裡的 API Key 或 OpenAI 相容端點。</p>
+            <p><a href="../conversations/#voice-input">對話提問框的語音輸入</a>與<a href="../meetings/">會議筆記</a>共用同一套語音轉寫引擎，位置在 <b>設定 → 進階 → 語音輸入</b>。你可以選擇在本機用 <code>whisper.cpp</code> 轉寫，或切換成雲端模型，直接複用 <b>設定 → 成員 → 模型連線</b> 裡的 API Key 或 OpenAI 相容端點。若想改用聽的方式理解成員回覆、本輪重點與 <b>問首席成員</b> 回答，請見<a href="../conversations/#voice-output">語音輸出</a>（在 <b>設定 → 進階 → 語音輸出</b> 設定）。</p>
             <h3 id="voice-local">本機轉寫（whisper.cpp）</h3>
             <p>音訊不會離開這台電腦，轉寫完立即刪除。在 Apple Silicon Mac 上，Harness Relay 會自動下載獨立預編譯的 Metal 版引擎（約 2 MB，不需 Homebrew；電腦上已透過 Homebrew 安裝的版本也會自動沿用），並啟用 Metal GPU 加速（使用 <b>Large v3 Turbo（量化）</b> 約佔 0.8–1.2 GB 記憶體）；沒有 GPU 加速的電腦建議改用 <b>Small</b> 以獲得較快反應，另提供僅支援英語的 <b>Distil-Whisper Large v3.5</b>，每個模型旁都附有 Hugging Face 頁面連結供查閱。未按下 <b>下載並安裝</b> 前不會下載任何檔案。Docker 的離線映像檔附帶引擎、三個模型和語者分離：設定頁把它們顯示為已附帶，沒有要下載或移除的東西。</p>
             <figure class="doc-figure">

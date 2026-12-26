@@ -1,7 +1,6 @@
 import { availableDraftApps } from '../support/draft-apps';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { basename } from 'node:path';
 import {
   countPages,
   finishedReply,
@@ -151,8 +150,8 @@ test.describe('the home page', () => {
     await openMoreSettings(page);
     await expect(direct).toBeChecked();
     await expect(options).toContainText('Allow file changes');
-    // The folders by name; their paths in its title.
-    await expect(options).toContainText(basename(extra));
+    // The folders by full path.
+    await expect(options).toContainText(extra);
     await openMoreSettings(page);
     await wait.check();
     await expect(page.locator('.page-head')).toContainText('wait for your confirmation');

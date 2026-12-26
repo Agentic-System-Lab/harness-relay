@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { STATUS_CODES, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { HttpError } from './errors';
@@ -127,7 +127,7 @@ function appendObservedLog(current: string, chunk: string): string {
   const clean = stripAnsi(chunk);
   if (!clean) return current;
   const next = current + clean;
-  return next.length > OBSERVE_LOG_CAP ? next.slice(next.length - OBSERVE_LOG_CAP) : next;
+  return next.length > OBSERVE_LOG_CAP ? Buffer.from(next.slice(next.length - OBSERVE_LOG_CAP), 'utf8').toString('utf8') : next;
 }
 
 function pushConsoleError(list: string[], message: string): boolean {
@@ -265,16 +265,42 @@ function bridge(parent: string): string {
   );
 }
 
+/** Cap on buffered HTML responses for preview bridge injection (prevents OOM from huge upstream HTML). */
+const PREVIEW_HTML_MAX_BYTES = 16 * 1024 * 1024;
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) =>
+    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;',
+  );
+}
+
+function sameSecret(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function hasCookieToken(cookieHeader: string | undefined, expected: string): boolean {
+  if (!cookieHeader) return false;
+  const target = COOKIE + '=' + expected;
+  let matched = false;
+  for (const part of cookieHeader.split(/;\s*/)) {
+    if (sameSecret(part, target)) matched = true;
+  }
+  return matched;
+}
+
 function errorPage(session: Session, status = 403, message = session.cookieMessage): Response {
   const headers = headersFor(session.parent, session.address);
   headers.set('content-type', 'text/html; charset=utf-8');
+  const safeJson = (v: unknown) => JSON.stringify(v).replace(/<\/script/gi, '<\\/script');
   return new Response(
     '<!doctype html><meta charset="utf-8"><p>' +
-      message +
+      escapeHtml(message) +
       '</p><script>if(parent!==window)parent.postMessage({type:"relay-preview-error",message:' +
-      JSON.stringify(message) +
+      safeJson(message) +
       '},' +
-      JSON.stringify(session.parent) +
+      safeJson(session.parent) +
       ')</script>',
     { status, headers },
   );
@@ -466,13 +492,20 @@ export class AppPreviews {
     return false;
   }
 
+  /** Immediately stops all preview sessions (and active WebSocket tunnels) owned by a revoked browser session. */
+  async revokeBrowser(browser: string): Promise<void> {
+    const owned = [...this.sessions].filter(([, s]) => s.browser === browser);
+    await Promise.allSettled(owned.map(([id, s]) => this.stop(s.conversation, id)));
+  }
+
   /**
    * Records a browser-reported console or runtime error for an active preview session,
    * restricted to the browser session that started the preview.
    */
   recordConsoleError(conversation: string, id: string, message: string, browser?: string): boolean {
     const s = this.sessions.get(id);
-    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing) throw new HttpError(404, t().previewTarget);
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || s.live?.() === false)
+      throw new HttpError(404, t().previewTarget);
     if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
     return pushConsoleError(s.consoleErrors, message);
   }
@@ -568,7 +601,7 @@ export class AppPreviews {
    */
   terminal(conversation: string, id: string, browser?: string): PreviewTerminal {
     const s = this.sessions.get(id);
-    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || !s.service?.terminal)
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || s.live?.() === false || !s.service?.terminal)
       throw new HttpError(404, t().previewTarget);
     if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
     s.idle = this.now() + IDLE;
@@ -582,7 +615,7 @@ export class AppPreviews {
    */
   tab(conversation: string, id: string, browser?: string): string {
     const s = this.sessions.get(id);
-    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || !s.service)
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || s.live?.() === false || !s.service)
       throw new HttpError(404, t().previewTarget);
     if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
     const now = this.now();
@@ -600,7 +633,7 @@ export class AppPreviews {
    */
   async publishSource(conversation: string, id: string, browser: string | undefined, signal?: AbortSignal): Promise<PreviewForPublish> {
     const s = this.sessions.get(id);
-    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || !s.service)
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || s.live?.() === false || !s.service)
       throw new HttpError(404, t().previewTarget);
     if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
     if (!s.pageSeen) throw new HttpError(409, t().publish.notReady);
@@ -651,9 +684,7 @@ export class AppPreviews {
       return refuse(400);
     const site = header('sec-fetch-site');
     if (header('origin') !== s.address.origin || (site && site !== 'same-origin')) return refuse(403);
-    const cookie = header('cookie')
-      ?.split(/;\s*/)
-      .includes(COOKIE + '=' + s.cookie);
+    const cookie = hasCookieToken(header('cookie'), s.cookie);
     // WebKit keeps no Secure cookie on plain-http `*.localhost`: there, after the ticket, the origin answers for it.
     const local = loopbackPeer && !s.ticket && s.address.hostname.endsWith('.localhost');
     if (!cookie && !local) return refuse(403);
@@ -744,21 +775,22 @@ export class AppPreviews {
     const url = new URL(request.url);
     if (url.pathname.startsWith(OPEN)) {
       const token = url.pathname.slice(OPEN.length);
-      const frame = Boolean(s.ticket) && token === s.ticket;
-      const tab = (s.tabTickets.get(token) ?? 0) > this.now();
-      if (request.method !== 'GET' || (!frame && !tab)) return new Response(null, { status: 403 });
+      const frame = Boolean(s.ticket) && sameSecret(token, s.ticket);
+      const now = this.now();
+      let matchedTab: string | undefined;
+      for (const [k, until] of s.tabTickets) {
+        if (until > now && sameSecret(token, k)) matchedTab = k;
+      }
+      if (request.method !== 'GET' || (!frame && !matchedTab)) return new Response(null, { status: 403 });
       if (frame) s.ticket = '';
-      else s.tabTickets.delete(token);
+      else s.tabTickets.delete(matchedTab!);
       const headers = headersFor(s.parent, s.address);
       headers.set('set-cookie', COOKIE + '=' + s.cookie + '; Path=/; HttpOnly; Secure; SameSite=None; Partitioned');
       headers.set('content-type', 'text/html; charset=utf-8');
       return new Response('<!doctype html><meta charset="utf-8"><script>location.replace("/")</script>', { headers });
     }
     const site = request.headers.get('sec-fetch-site');
-    const cookie = request.headers
-      .get('cookie')
-      ?.split(/;\s*/)
-      .includes(COOKIE + '=' + s.cookie);
+    const cookie = hasCookieToken(request.headers.get('cookie') ?? undefined, s.cookie);
     // A navigation the user made in this browser, which no other site can make: Firefox reloading the
     // frame, or a reload or the address bar in the page's own tab (see `tab`).
     const userNavigation =
@@ -818,7 +850,7 @@ export class AppPreviews {
       let body: BodyInit | null = res.body;
       if (request.method === 'HEAD' || [204, 205, 304].includes(res.status)) body = null;
       else if (safe.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/html') {
-        const html = await res.text();
+        const html = await readBoundedText(res, PREVIEW_HTML_MAX_BYTES);
         safe.set('content-type', 'text/html; charset=utf-8');
         const doctype = html.match(/^\s*<!doctype\s+html\s*>/i)?.[0] ?? '';
         body = doctype + bridge(s.parent) + html.slice(doctype.length);

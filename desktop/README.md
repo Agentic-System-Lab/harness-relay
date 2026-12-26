@@ -26,7 +26,7 @@ Run them from the repository's root.
 | `npm run desktop:typecheck` | Typecheck the app (`desktop/tsconfig.json`) |
 | `npm --prefix desktop run format` | Format the app's code with Prettier, with the repository's settings (`.prettierrc.json`; `desktop/.prettierignore`: what it leaves alone); `format:check` checks it. The root's `npm run format` formats it too |
 | `npx tsx desktop/scripts/smoke.ts` | Run the bundled server the way the app does, with plain Node standing in for Electron, and check what the app needs of it, a question answered by the e2e fake CLIs included |
-| `npx tsx desktop/scripts/check-package.ts` | Check the packaged app in `desktop/release/` as a release is checked: its fuses, its resources, no `github_pat_` token in the server's files nor as text in the app's, the repository and the token (encoded) that `RELAY_UPDATES_REPO` and `RELAY_UPDATES_TOKEN` name in its own environment (give it the build's), and its own `--smoke-test`, in which the e2e fake CLIs answer a question (on Linux, under `xvfb-run`); on Windows with `RELAY_CHECK_WSL=1`, also `--smoke-test-wsl`, with its server in WSL2 (a distribution of the check's own, Ubuntu and Node.js downloaded, removed after; it also checks that edit mode is refused in Windows' AppData spelled in lower case and by its short name, and that interop is off there and `cmd.exe` does not start). Each passes only with its report written |
+| `npx tsx desktop/scripts/check-package.ts` | Check the packaged app in `desktop/release/` as a release is checked: its fuses, its resources, its platform icons (runtime PNGs in `app.asar`, macOS `icon.icns` + `Info.plist`, Windows `resources/icon.ico` + embedded PE `RT_GROUP_ICON` with DIB `<256` / PNG `256`, Linux hicolor icon set + `desktopName`), no `github_pat_` token in the server's files nor as text in the app's, the repository and the token (encoded) that `RELAY_UPDATES_REPO` and `RELAY_UPDATES_TOKEN` name in its own environment (give it the build's), and its own `--smoke-test`, in which the e2e fake CLIs answer a question (on Linux, under `xvfb-run`); on Windows with `RELAY_CHECK_WSL=1`, also `--smoke-test-wsl`, with its server in WSL2 (a distribution of the check's own, Ubuntu and Node.js downloaded, removed after; it also checks that edit mode is refused in Windows' AppData spelled in lower case and by its short name, and that interop is off there and `cmd.exe` does not start). Each passes only with its report written |
 
 `npm run desktop:dist` refuses to start while a Harness Relay runs from `desktop/release/`: quit it first, or build with `-- --output <folder>`. To try a build apart from your own data, see "To try it apart from your own data" in the [developer guide](../docs/developer-guide.md#the-desktop-app).
 
@@ -37,7 +37,7 @@ src/main.ts          the window, the tray menu, updates, its own check (--smoke-
                      the only file that imports electron
 src/supervisor.ts    starting, watching and stopping the server; sign-in links and how many conversations
                      have agents at work
-src/env.ts           the login shell's environment (Windows': at a restart), and the server's
+src/env.ts           the login shell's environment (Windows': at a restart), the server's environment, and fresh-install ~/harnessrelay/chats creation
 src/wsl.ts           on Windows, the server in WSL2 by default: the app's own distribution (HarnessRelay) set up,
                      guided elevated install/update (`wsl --install --no-distribution`, `wsl --update`) and auto-apply,
                      the server copied in and run there through wsl.exe, its messages over stdio, Windows' paths
@@ -54,22 +54,23 @@ src/displayPicker.ts what a meeting's getDisplayMedia gets: macOS's own picker o
                      own picker of screens and windows; the system's audio (loopback) beside the video
 ../src/server/tailscale.ts  sharing with the tailnet (tailscale serve)
 src/autostart.ts     open at login on Linux
-src/prefs.ts         desktop.json: the port, the window's size, the tailnet name, the language, where the server runs
+src/prefs.ts         desktop.json: the port, the window's size, the tailnet name, the language, where the server runs, and the fallback default folder
 src/profile.ts       the window's browser folder, kept from agents
 src/log.ts           the server's log
 src/manifest.ts      the app folder's package.json
 src/i18n.ts          the menus' and dialogs' words, in both languages, in the one the chat in the window shows
-src/icons.ts         the tray icons
+src/icons.ts         the app, window, and tray icons (multi-resolution Windows ICO with DIB <256 and PNG 256, Linux hicolor set, macOS template/ICNS inspection, PE icon inspection)
 scripts/build.ts     bundles the server and the app into build/ (RELAY_VERSION for a release, else a -dev build;
                      RELAY_UPDATES_REPO and RELAY_UPDATES_TOKEN for where it downloads its updates; it writes
                      build/update-source.txt, their fingerprint, for the Release workflow)
 scripts/dist.ts      npm run desktop:dist (electron-builder)
 scripts/smoke.ts     the bundled server run as the app runs it; parent-port.mjs stands in for Electron's parentPort
 scripts/check-package.ts, scripts/packaged.ts   the packaged app's checks
-electron-builder.yml the installers; entitlements.mac.plist and macos/ (the microphone's reason in each language)
+electron-builder.yml the installers; entitlements.mac.plist and macos/ (the microphone's reason in each language);
+                     nsis/installer.nsh (refreshes existing Windows shortcuts on update and flushes the Shell icon cache)
 ```
 
-The server's side of the app is `src/server/parent.ts` (the messages over Electron's `parentPort`, or in WSL2 over the server's stdin and stdout: listening, sign-in links, busy, shut down, updates, Windows WSL2 status/setup, and in WSL2 Windows' folder dialog), `src/server/updates.ts` (updates in the chat) and `src/server/desktopWsl.ts` (Windows WSL2 guided setup in Settings and New chat).
+The server's side of the app is `src/server/parent.ts` (the messages over Electron's `parentPort`, or in WSL2 over the server's stdin and stdout: listening, sign-in links, busy, shut down, updates, Windows WSL2 status/setup, live Tailscale phone-address lookup, and in WSL2 Windows' folder dialog), `src/server/updates.ts` (updates in the chat) and `src/server/desktopWsl.ts` (Windows WSL2 guided setup in Settings and New chat).
 
 The app preview lives in a separate frame inside the chat window. In `src/lifecycle.ts`, `guardContents()` permits a subframe redirect within its current origin. It blocks cross-origin subframe redirects and keeps them from opening the system browser. Main-frame navigation follows the window’s existing rules. The packaged smoke test starts a static preview through the server, checks the assigned origin and stops it. [Preview architecture](../docs/architecture.md#app-previews)
 

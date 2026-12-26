@@ -34,6 +34,8 @@ on:
       - 'src/shared/toolVersions.ts'
       - 'src/server/computer/release.ts'
       - 'src/server/ollama.ts'
+      - 'src/server/diarization.ts'
+      - 'src/server/tts.ts'
       - '.github/workflows/cli-versions.yml'
 
 # Each job asks for what it needs; none by default.

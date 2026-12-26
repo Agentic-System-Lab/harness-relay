@@ -8,7 +8,6 @@ import {
   catalogFor,
   cwdsOf,
   effectiveMemberPermission,
-  isBuiltinProvider,
   isCustomAcpProvider,
   isOpenProvider,
   inheritedEffort,
@@ -273,7 +272,11 @@ export function TeamEditor({
     });
   };
   const customProviders = useMemo(() => providers.filter((p) => isCustomAcpProvider(p.provider)), [providers]);
-  const addableProviders: Provider[] = useMemo(() => [...PROVIDERS, ...customProviders.map((s) => s.provider)], [customProviders]);
+  const pausedProviders = useMemo(() => new Set(providers.filter((p) => p.paused).map((p) => p.provider)), [providers]);
+  const addableProviders: Provider[] = useMemo(
+    () => [...PROVIDERS, ...customProviders.map((s) => s.provider)].filter((p) => !pausedProviders.has(p)),
+    [customProviders, pausedProviders],
+  );
   const addAgent = (p: Provider) => {
     const customName = customProviders.find((s) => s.provider === p)?.customAcp?.name;
     const agent = newAgent(
@@ -300,6 +303,7 @@ export function TeamEditor({
           value={a.provider}
           label={t.team.codingAgent}
           customProviders={customProviders}
+          providers={providers}
           onPick={(p) => {
             const next = switchProvider(a, p, kept.current.get(a.id) ?? {});
             kept.current.set(a.id, next.kept);
@@ -344,21 +348,23 @@ export function TeamEditor({
 
         {state !== 'ok' && status && (
           <p className="warn-line">
-            {status.tooOld
-              ? t.team.cliTooOld(label, status.tooOld)
-              : !status.installed
-                ? t.team.cliMissing(label)
-                : isOpenProvider(a.provider)
-                  ? t.team.noBackend(label)
-                  : multi && account
-                    ? t.accounts.notLoggedIn(label, accountName(account, t))
-                    : t.team.notLoggedIn(label)}
-            <a href={settingsHref(isBuiltinProvider(a.provider) ? a.provider : 'custom-acp')}>{t.team.goSettings}</a>
+            {status.paused
+              ? t.team.paused(label)
+              : status.tooOld
+                ? t.team.cliTooOld(label, status.tooOld)
+                : !status.installed
+                  ? t.team.cliMissing(label)
+                  : isOpenProvider(a.provider)
+                    ? t.team.noBackend(label)
+                    : multi && account
+                      ? t.accounts.notLoggedIn(label, accountName(account, t))
+                      : t.team.notLoggedIn(label)}{' '}
+            <a href={settingsHref(a.provider)}>{t.team.goSettings}</a>
           </p>
         )}
         {state === 'ok' && customWarnings > 0 && (
           <p className="warn-line">
-            {t.settings.customAcp.teamWarningHint(label, customWarnings)} <a href={settingsHref('custom-acp')}>{t.team.goSettings}</a>
+            {t.settings.customAcp.teamWarningHint(label, customWarnings)} <a href={settingsHref(a.provider)}>{t.team.goSettings}</a>
           </p>
         )}
       </>
@@ -436,8 +442,14 @@ export function TeamEditor({
             {agents.map((a, i) => {
               const open = openRows.has(a.id);
               const role = roleLine(a.role);
+              const isPaused = pausedProviders.has(a.provider);
               return (
-                <li key={a.id} className="member-row" data-member={a.id} style={{ ['--accent' as string]: providerColor(a.provider) }}>
+                <li
+                  key={a.id}
+                  className={`member-row${isPaused ? ' paused' : ''}`}
+                  data-member={a.id}
+                  style={{ ['--accent' as string]: providerColor(a.provider) }}
+                >
                   <div
                     className="member-row-head"
                     onKeyDown={(e) => {
@@ -452,6 +464,7 @@ export function TeamEditor({
                       <span className="member-row-name">
                         <strong>@{a.name}</strong>
                         <span className="muted small">{providerLabel(a.provider, providers)}</span>
+                        {isPaused && <span className="pill paused small">{t.team.pausedBadge}</span>}
                         {(template
                           ? a.permission
                           : effectiveMemberPermission(settings.permission, a.permission) !== settings.permission
@@ -576,8 +589,13 @@ export function TeamEditor({
 
           <div className="agent-grid">
             {agents.map((a, i) => {
+              const isPaused = pausedProviders.has(a.provider);
               return (
-                <div key={a.id} className="agent-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
+                <div
+                  key={a.id}
+                  className={`agent-card${isPaused ? ' paused' : ''}`}
+                  style={{ ['--accent' as string]: providerColor(a.provider) }}
+                >
                   <div className="agent-card-head">
                     <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
                     <label className="handle-input">
@@ -589,6 +607,7 @@ export function TeamEditor({
                         maxLength={32}
                       />
                     </label>
+                    {isPaused && <span className="pill paused small">{t.team.pausedBadge}</span>}
                     <div className="card-actions">
                       <button className="icon-button" aria-label={t.team.moveUp} disabled={i === 0} onClick={() => move(i, -1)}>
                         ↑

@@ -1,15 +1,27 @@
 import { PROVIDERS, accountUsable, type AgentConfig, type ConversationSettings, type Provider, type ProviderStatus } from '../shared/types';
+import { memberCanJoinNewTeam } from '../shared/memberPause';
 import type { Messages } from './i18n';
 import { limitsKey } from './memberLimits';
 import { newAgent, readyAccount } from './util';
 
 /**
- * The CLIs a member can run on here, in Settings' order: installed, with an account ready to use;
+ * The CLIs a member can run on here, in Settings' order: installed, current, not paused, with an account ready to use;
  * undefined while their statuses have not come yet (none listed).
  */
 export function readyProviders(providers: ProviderStatus[]): Provider[] | undefined {
   if (!providers.length) return undefined;
-  return PROVIDERS.filter((p) => providers.some((s) => s.provider === p && s.installed && s.accounts.some(accountUsable)));
+  return PROVIDERS.filter((p) =>
+    providers.some(
+      (s) =>
+        s.provider === p &&
+        memberCanJoinNewTeam({
+          installed: s.installed,
+          tooOld: Boolean(s.tooOld),
+          usable: s.accounts.some(accountUsable),
+          paused: Boolean(s.paused),
+        }),
+    ),
+  );
 }
 
 /**

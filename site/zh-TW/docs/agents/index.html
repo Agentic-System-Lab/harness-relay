@@ -210,6 +210,7 @@
           <p class="doc-nav-title">更多</p>
           <ul>
             <li><a href="../phone/">在手機上使用</a></li>
+            <li><a href="../avatars/">角色與服裝</a></li>
             <li><a href="../troubleshooting/">疑難排解</a></li>
           </ul>
           <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#文件">
@@ -245,6 +246,7 @@
           <li><a href="#settings">設定裡的成員</a></li>
           <li><a href="#character-avatars">成員卡通角色與動態著裝</a></li>
           <li><a href="#sign-in">登入成員</a></li>
+          <li><a href="#pause-member">暫停或恢復成員</a></li>
           <li>
             <details>
               <summary>帳號與方案用量</summary>
@@ -328,6 +330,10 @@
                 <th scope="row"><span class="keep">橘色</span></th>
                 <td>還沒登入，或它的程式需要更新；開源成員則是還沒有模型來源。</td>
               </tr>
+              <tr>
+                <th scope="row"><span class="keep">空心圓圈</span></th>
+                <td>已在設定裡暫停：保留登入與設定，但在恢復前不會參與團隊討論，也不會被派進新隊伍。</td>
+              </tr>
             </tbody>
           </table>
           <p>這台電腦上沒有程式的成員不會列在那裡。點成員會打開它的卡片，按<b>＋ 加入成員</b>則看其他成員。</p>
@@ -339,7 +345,7 @@
             每一種成員都有專屬的原畫風卡通角色（主色沿用各自的品牌色）。在每次對話裡，Harness Relay 會依每位成員當下的角色名稱與身份說明，自動幫它換上對應的合身頭飾、服裝與姿勢（例如架構規劃、工程實作、品質審查、安全守護、創意設計、研究分析、文案溝通與首席領航）；介面為中文時，內建範本與自動組隊的角色名稱也會一併使用繁體中文。
           </p>
           <p>
-            點對話中成員的頭像或角色名稱，會跳出角色資訊視窗，顯示帶有微動畫的角色立繪、角色名稱與完整的身份說明。此功能預設開啟，如需切回原本的彩色字母圓圈，可在<b>設定 → 成員 → 可用的成員</b>最上方取消勾選「顯示成員卡通角色與動態著裝」。
+            點對話中（或分享頁裡）成員的頭像或角色名稱，會跳出角色資訊視窗，顯示帶有微動畫的角色立繪、角色名稱與標籤，並讓下方角色定位內容獨立垂直捲動、上方立繪與資訊維持固定。此功能預設開啟，如需切回原本的彩色字母圓圈，可在<b>設定 → 成員 → 可用的成員</b>最上方取消勾選「顯示成員卡通角色與動態著裝」。完整 12 位角色與 9 款職務服裝對照請見<a href="../avatars/">角色與服裝</a>。
           </p>
         </section>
 
@@ -410,6 +416,26 @@
           </div>
         </section>
 
+        <section id="pause-member" aria-labelledby="pause-member-title">
+          <h2 id="pause-member-title">暫停或恢復成員</h2>
+          <p>
+            想暫時讓某位成員休息，但不想登出帳號、刪除 API key、移除 CLI 程式或刪除自訂 ACP 成員？打開<b>設定 → 成員</b>，在<b>可用的成員</b>清單或該成員卡片標題列中按一下<b>暫停</b>。
+          </p>
+          <ul>
+            <li>
+              <b>設定完整保留：</b>登入狀態、多個帳號、API key、預設模型、自訂 ACP 註冊與歷史對話全部保留，不會登出或刪除。
+            </li>
+            <li>
+              <b>不派進新隊伍：</b>首席成員在自動組隊與新範本裡都會略過已暫停的成員，你也不能把它加進隊伍或將其他成員切換成它。
+            </li>
+            <li>
+              <b>既有團隊不發言：</b>既有對話在圓桌、平行、接力交棒、重試與側邊追問中都會略過已暫停的成員，其他隊友照常討論。若暫停時它正在發言，只會中止它自己的回合，不會影響正在工作的隊友。
+            </li>
+            <li>
+              <b>隨時一鍵恢復：</b>已暫停的成員仍會留在<b>可用的成員</b>清單並標示<b>已暫停</b>（側邊欄顯示空心圓圈）。按一下<b>恢復</b>即可立刻重新參與討論與新隊伍。
+            </li>
+          </ul>
+        </section>
 
         <section id="accounts" aria-labelledby="accounts-title">
           <h2 id="accounts-title">帳號與方案用量</h2>
@@ -617,7 +643,7 @@
               </li>
             </ul>
             <p>
-              在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕執行），且永遠不會取得主機端 <code>fs/*</code>／<code>terminal/*</code> 存取或永久的 <code>allow_always</code> 規則。
+              接上後，每位自訂 ACP 成員在<b>設定 → 成員</b>都會顯示與內建成員一致的獨立成員卡片（含狀態膠囊、暫停／恢復、預設模型與思考程度選單，以及可展開的執行檔與連線設定）。在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕執行），且永遠不會取得主機端 <code>fs/*</code>／<code>terminal/*</code> 存取、自動繞過權限模式或永久的 <code>allow_always</code> 規則。
             </p>
           </section>
         </details>

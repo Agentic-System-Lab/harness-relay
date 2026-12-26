@@ -628,9 +628,11 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 /**
  * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
  * Settings → Tools → Tool library has them on and the member may edit files), `meeting` (local meeting
- * notes transcript tool), and `preview` (read-only observation of this conversation's app preview).
+ * notes transcript tool), `preview` (read-only observation of this conversation's app preview), and
+ * `workspace` (read-only SQLite workspace metadata index, on by default via Settings → Tools → Tool library
+ * or `RELAY_WORKSPACE_INDEX=off`).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -1786,6 +1788,14 @@ export interface AppPreviewSession {
 /** The files a container preview starts from, in the order a folder is looked at: compose first, then a Dockerfile. */
 export const PREVIEW_RECIPES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml', 'Dockerfile'] as const;
 
+/** The files that let a folder be previewed directly with "Preview this folder", in the order `detectPreviewTarget` checks them. */
+export const FOLDER_PREVIEW_ENTRIES = [...PREVIEW_RECIPES, 'package.json', 'index.html'] as const;
+
+/** Whether `name` is one of the files that lets a folder be previewed directly (`FOLDER_PREVIEW_ENTRIES`). */
+export function isFolderPreviewEntry(name: string): boolean {
+  return (FOLDER_PREVIEW_ENTRIES as readonly string[]).includes(name);
+}
+
 /** The error code of a folder with no way to preview it: the panel offers to ask an agent for a Dockerfile. */
 export const PREVIEW_NO_RECIPE = 'preview-no-recipe';
 
@@ -2027,6 +2037,8 @@ export interface FileListing {
   entries: FileEntry[];
   /** The folder has more entries than are listed. */
   truncated: boolean;
+  /** The folder directly holds an eligible preview entry (`FOLDER_PREVIEW_ENTRIES`: `index.html`, `package.json`, `Dockerfile`, or compose file). */
+  previewable?: boolean;
   /** The Files panel may change files in this root (edit, new file, upload): never an agent's worktree. */
   writable?: boolean;
   /** Why it may not, when it is a working directory (one that holds Harness Relay, the home folder…). */
@@ -2251,6 +2263,8 @@ export const ALERT_KINDS = [
   'adjustments',
   'brief',
   'briefError',
+  'workspaceAsk',
+  'workspaceAskError',
   'auth',
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
@@ -2315,6 +2329,17 @@ export interface ActiveBriefSynthesis {
   title: string;
 }
 
+/** An unread global Ask-the-Lead background reply/error notification, for `PageAlerts` and sidebar button indicators. */
+export interface InboxWorkspaceAsk {
+  /** The notification's id. */
+  id: string;
+  kind: 'workspaceAsk' | 'workspaceAskError';
+  /** The lead member label that answered (or failed). */
+  agent?: string;
+  /** Compact snippet of the answer or failure reason. */
+  text?: string;
+}
+
 /** What the bell shows without the list (`GET /api/notifications/summary`). */
 export interface InboxSummary {
   /** How many are unread. */
@@ -2333,6 +2358,10 @@ export interface InboxSummary {
   projectBriefs?: InboxProjectBrief[];
   /** In-progress background project brief syntheses (`state === 'synthesizing'`), newest first; absent: none. */
   briefSynthesizing?: ActiveBriefSynthesis[];
+  /** Unread global Ask-the-Lead completion/error notifications, newest first; absent: none. */
+  workspaceAsks?: InboxWorkspaceAsk[];
+  /** True while a global Ask-the-Lead background run is currently streaming. */
+  workspaceAskRunning?: boolean;
 }
 
 /** The suggestions the inbox has for the user that they have not seen yet. */
@@ -2348,7 +2377,8 @@ export interface InboxSuggestions {
  * Which notifications `POST /api/notifications/read` marks read: these, those of one conversation,
  * those of one project, or all of them (the suggestions the inbox shows too).
  */
-export type InboxReadRequest = { ids: string[] } | { conversationId: string } | { groupId: string } | { all: true };
+export type InboxReadRequest =
+  { ids: string[] } | { conversationId: string } | { groupId: string } | { workspaceAsk: true } | { all: true };
 
 // ---------- Suggestions to explore (Settings → Advanced → Labs) ----------
 
@@ -4267,12 +4297,36 @@ export interface DecisionUsage extends ReportedUsage {
   round?: number;
 }
 
+/**
+ * Per-turn loopback tool-output compaction proxy metrics recorded on a finished turn (`MessageMeta.compaction`).
+ * Computed as the non-negative delta across proxied LLM calls in the turn (retries and repair attempts included).
+ */
+export interface CompactionUsage {
+  /** Active compaction level used on the proxy route(s) during this turn. */
+  level?: Exclude<CostProxyLevel, 'off'>;
+  /** Completed proxied non-passthrough HTTP responses observed in this turn (any status code). */
+  llmCalls: number;
+  /** Newly compacted tool-output blocks in this turn. */
+  compactedBlocks: number;
+  /** Cross-tool pointer hits on newly compacted blocks in this turn. */
+  pointerHits: number;
+  /** Unique characters removed from newly compacted tool-output blocks in this turn. */
+  savedChars: number;
+  /** Total tool-output characters avoided across successful (2xx) proxied LLM calls in this turn (including cached patches reused on later calls). */
+  requestSavedChars: number;
+  /** Consecutive calls whose prior message prefix stayed byte-identical. */
+  prefixStableTurns: number;
+  /** Consecutive calls where the prior message prefix drifted. */
+  prefixDriftTurns: number;
+}
+
 export interface MessageMeta {
   round?: number;
   durationMs?: number;
   costUsd?: number;
   inputTokens?: number;
   outputTokens?: number;
+  compaction?: CompactionUsage;
 }
 
 export interface FileChange {
@@ -4417,6 +4471,8 @@ export interface ChatMessage {
   tracked?: TrackedRun;
   /** Structured values submitted from an agent's interactive `ui` card (`POST .../ui-answer`). */
   uiReply?: UiReplyRef;
+  /** Posted from a handoff/command card (secret, fixed command, interactive command): excluded from "Approve for me" user words. */
+  cardAnswer?: true;
 }
 
 /**
@@ -4958,6 +5014,8 @@ export interface DurableTimerRecord {
   dedupeKey?: string;
   wakeAt: number;
   status: DurableTimerStatus;
+  /** Monotonic claim/reschedule generation for ABA-safe claim firing (`durable_timers.generation`). */
+  generation?: number;
   payload: Record<string, unknown>;
   createdAt: number;
   updatedAt: number;
@@ -5564,6 +5622,12 @@ export interface TaskMessage {
   /** For the user, who can mark it handled from the project board. */
   toUser?: true;
   handledAt?: number;
+  /** Addressed to the lead member (Ask the Project, read-only): never delivered to tasks and never wakes tasks. */
+  toLead?: true;
+  /** Linked read-only Ask-the-Project thread id (`project_ask_threads.id`) when `toLead` is true. */
+  askId?: string;
+  /** Lightweight status summary of the linked Ask-the-Project thread, hydrated when reading project messages. */
+  ask?: ProjectAskSummary;
   /** The specific thread it is for (its title then); without either address it goes to every thread. */
   to?: { threadId: string; title: string };
   text: string;
@@ -5793,6 +5857,190 @@ export interface ProjectBriefDraft {
   meta?: MessageMeta;
 }
 
+/** Special recipient sentinel in the project message composer for read-only Q&A with the lead member. */
+export const PROJECT_ASK_TARGET = '__lead__' as const;
+
+/** Recipient categories in the project message composer (mirrored in `bend/projects.bend`). */
+export type ProjectMessageTargetKind = 'ask-lead' | 'all-tasks' | 'named-task';
+
+/** Bounds for read-only Ask-the-Project Q&A (`POST /api/groups/:id/task/ask`). */
+export const PROJECT_ASK_LIMITS = {
+  questionChars: 4000,
+  answerChars: 8000,
+  reasonChars: 300,
+  followUpChars: 4000,
+  adjustmentRequestChars: 2000,
+  maxSuggestedTasks: 3,
+  maxHistory: 6,
+  historyAnswerChars: 2000,
+} as const;
+
+/** A prior Q&A turn kept in client session state for follow-up questions on the project page. */
+export interface ProjectAskHistoryEntry {
+  question: string;
+  answer: string;
+}
+
+/** An existing execution task the lead member recommends for follow-up action or deeper detail. */
+export interface ProjectAskSuggestedTask {
+  threadId: string;
+  title: string;
+  reason: string;
+  followUp: string;
+}
+
+/**
+ * Optional read-only suggestion to launch a full Project Adjustment review (`POST /api/groups/:id/task/adjustments`)
+ * when the user asks to add/re-scope tasks, reopen cards, or revise the project goal/brief. Never runs automatically.
+ */
+export interface ProjectAskSuggestedAdjustment {
+  reason: string;
+  request: string;
+}
+
+/** Read-only answer from the lead member for a question about the whole project. */
+export interface ProjectAskReply {
+  question: string;
+  answer: string;
+  suggestedTasks: ProjectAskSuggestedTask[];
+  suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  meta?: MessageMeta;
+}
+
+/** Delivery state of an Ask-the-Project message inside a persisted side Q&A thread. */
+export type ProjectAskMessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
+
+/** Lightweight status summary of an Ask-the-Project thread attached to its `TaskMessage` row. */
+export interface ProjectAskSummary {
+  threadId: string;
+  status: ProjectAskMessageStatus;
+  /** Number of user questions asked in this Q&A thread (including follow-ups inside the side panel). */
+  turns: number;
+  leadProvider: Provider;
+  leadName: string;
+}
+
+/** One message (user question or read-only lead answer) inside a persisted `ProjectAskThread`. */
+export interface ProjectAskMessage {
+  id: string;
+  seq: number;
+  role: 'user' | 'agent';
+  text: string;
+  status: ProjectAskMessageStatus;
+  error?: string;
+  suggestedTasks?: ProjectAskSuggestedTask[];
+  suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  createdAt: number;
+  meta?: MessageMeta;
+}
+
+/** Persisted read-only Ask-the-Project Q&A thread opened from a Project Messages row in the right-hand side panel. */
+export interface ProjectAskThread {
+  id: string;
+  groupId: string;
+  /** The initial `task_messages.id` row (`You → Lead member`) that opened this Q&A thread. */
+  messageId: string;
+  leadProvider: Provider;
+  leadName: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: ProjectAskMessage[];
+}
+
+/** Time sort direction for Project Messages (`newest` by default). */
+export type ProjectMessageSort = 'newest' | 'oldest';
+
+/** Response from `POST /api/groups/:id/task/ask` when starting a background Ask-the-Project turn. */
+export interface ProjectAskStartResponse {
+  thread: ProjectAskThread;
+  /** Created `task_messages` row when starting a new Q&A thread from Project Messages; omitted on side-panel follow-ups. */
+  message?: TaskMessage;
+}
+
+/** Live Server-Sent Events emitted by `GET /api/groups/:id/task/asks/:askId/events`. */
+export type ProjectAskStreamEvent = { type: 'thread'; thread: ProjectAskThread } | { type: 'delta'; messageId: string; text: string };
+
+/** Bounds for global Ask-the-Lead workspace Q&A & routing (`POST /api/workspace/ask`). */
+export const WORKSPACE_ASK_LIMITS = {
+  questionChars: 4000,
+  answerChars: 8000,
+  labelChars: 120,
+  reasonChars: 240,
+  maxRoutes: 5,
+  maxHistory: 6,
+  historyAnswerChars: 2000,
+  maxConversations: 60,
+  maxAutomations: 30,
+  maxProjects: 30,
+  maxProjectThreads: 12,
+  maxSearchHits: 15,
+  maxInboxItems: 20,
+  maxExcerptChars: 360,
+} as const;
+
+/** Kind of verified in-app destination returned by Ask the Lead Member (`POST /api/workspace/ask`). */
+export type WorkspaceAskRouteKind = 'chat' | 'automation' | 'project' | 'settings' | 'action';
+
+/** Valid project page sections a workspace Q&A route may jump directly to. */
+export type WorkspaceAskProjectSection = 'pending' | 'threads' | 'board' | 'messages' | 'adjustments';
+
+/** Valid built-in action targets a workspace Q&A route may open. */
+export type WorkspaceAskActionTarget = 'new' | 'schedule' | 'new-project' | 'inbox' | 'tour';
+
+/** A prior Q&A turn kept in client session state for follow-up questions in Ask the Lead Member. */
+export interface WorkspaceAskHistoryEntry {
+  question: string;
+  answer: string;
+}
+
+/** A server-verified in-app destination the lead member recommends for more detail or next steps. */
+export interface WorkspaceAskRoute {
+  kind: WorkspaceAskRouteKind;
+  /** Conversation ID (chat/automation), project group ID (project), settings target (`lead`, `apps/mail`, `tools/jobs`, …), or action target. */
+  target: string;
+  /** Optional section on a project page when `kind === 'project'`. */
+  section?: WorkspaceAskProjectSection;
+  /** Human-readable destination title (server-enforced from live conversation/project title where applicable). */
+  label: string;
+  /** Short explanation of why this destination answers or advances the user's question. */
+  reason: string;
+}
+
+/** Read-only answer from the lead member across the entire Harness Relay workspace. */
+export interface WorkspaceAskReply {
+  question: string;
+  answer: string;
+  routes: WorkspaceAskRoute[];
+  provider?: Provider;
+  meta?: MessageMeta;
+}
+
+/** Status of a single persisted message inside global Ask-the-Lead background Q&A. */
+export type WorkspaceAskMessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
+
+/** One persisted turn (user question or lead member reply) in global Ask-the-Lead. */
+export interface WorkspaceAskMessage {
+  id: string;
+  seq: number;
+  role: 'user' | 'agent';
+  text: string;
+  status: WorkspaceAskMessageStatus;
+  error?: string;
+  routes?: WorkspaceAskRoute[];
+  createdAt: number;
+  meta?: MessageMeta;
+}
+
+/** Persisted global Ask-the-Lead Q&A thread (runs in the background; survives panel close and page reload). */
+export interface WorkspaceAskThread {
+  leadProvider: Provider;
+  leadName: string;
+  updatedAt: number;
+  messages: WorkspaceAskMessage[];
+}
+
+/** Live Server-Sent Events emitted by `GET /api/workspace/ask/events`. */
+export type WorkspaceAskStreamEvent = { type: 'thread'; thread: WorkspaceAskThread } | { type: 'delta'; messageId: string; text: string };
 /** Lifecycle state of a background project brief synthesis run. */
 export type ProjectBriefSynthesisState = 'synthesizing' | 'ready' | 'failed';
 
@@ -6120,6 +6368,8 @@ export interface ProviderStatus {
   checkedAt?: number;
   /** Present when `provider` is a user-connected custom ACP harness (`acp:<slug>`). */
   customAcp?: CustomAcpHarnessView;
+  /** Whether the user paused this member in Settings → Members (credentials kept, cannot speak or join new teams). */
+  paused?: boolean;
 }
 
 /** One account of a CLI and its sign-in. */
@@ -6756,6 +7006,8 @@ export interface ProviderSettingsView {
   sandboxTerminal: boolean;
   /** Which variables of the server's environment this CLI's runs sign in with or are not given; absent for an open agent. */
   environment?: ProviderEnvView;
+  /** Whether this member is paused in Settings → Members (cannot participate in discussions or join new teams). */
+  paused?: boolean;
 }
 
 /**
@@ -7138,6 +7390,8 @@ export interface CustomAcpUpdateRequest {
   defaultEffort?: string;
   probeId?: string;
   acknowledgeWarnings?: boolean;
+  /** Pause or resume this custom ACP member without removing its configuration. */
+  paused?: boolean;
 }
 
 export interface CustomAcpHarnessView {
@@ -7151,6 +7405,8 @@ export interface CustomAcpHarnessView {
   defaultEffort?: string;
   probe: CustomAcpProbeReport;
   warningsAcknowledged: boolean;
+  /** Whether this custom ACP member is paused in Settings → Members. */
+  paused?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -7203,6 +7459,8 @@ export interface ProviderSettingsUpdate {
    * (`ProviderEnvView.pass`), replacing the current one; refused for an open agent.
    */
   passEnv?: string[];
+  /** Pause or resume this member in Settings → Members without signing out or removing it. */
+  paused?: boolean;
 }
 
 // --- Model backends: what the open agents run their models on --------------------------------
@@ -7768,6 +8026,51 @@ export interface GenerativeUiSettingsView {
   source: 'saved' | 'env' | 'default';
 }
 
+/** Tool-output compaction level for the loopback LLM cost-optimization proxy. */
+export type CostProxyLevel = 'off' | 'light' | 'medium' | 'heavy';
+
+/** Default minimum indexable file count before `workspace_index` is attached to a turn. */
+export const DEFAULT_WORKSPACE_INDEX_MIN_FILES = 10;
+/** Default maximum single file size in KB indexed by `workspace_index` (2048 KB = 2 MB). */
+export const DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB = 2048;
+/** Default maximum number of files tracked in a single `workspace_index` database. */
+export const DEFAULT_WORKSPACE_INDEX_MAX_FILES = 10_000;
+/** Default row cap for a `workspace_index` SQL query when the agent omits `max_rows`. */
+export const DEFAULT_WORKSPACE_INDEX_MAX_ROWS = 100;
+/** Default serialized character cap for a single `workspace_index` SQL query response. */
+export const DEFAULT_WORKSPACE_INDEX_MAX_CHARS = 16_000;
+/** Default maximum HTTP request payload size (MB) accepted by the loopback LLM compaction proxy. */
+export const DEFAULT_COST_PROXY_MAX_BODY_MB = 32;
+
+/**
+ * Settings → Tools → Tool library → Token cost optimization (`GET`/`PUT /api/cost-optimization/settings`):
+ * - `costProxy`: loopback HTTP proxy applying zero-cache-invalidation tool-output compaction (cross-tool pointers,
+ *   test log trimming, grep grouping, JSON compaction) across custom endpoints, open agents' API backends, and
+ *   supported first-party CLIs (Claude Code, Codex OpenAI API-key, Grok). On by default (`'medium'`), unless turned
+ *   off there or by `RELAY_COST_PROXY=off`.
+ * - `workspaceIndex`: read-only SQLite `workspace_index` MCP gateway tool attached when the workspace has at least
+ *   `workspaceIndexMinFiles` indexable files (default 10), indexing files up to `workspaceIndexMaxFileKb` KB
+ *   (default 2048) and up to `workspaceIndexMaxFiles` files (default 10,000). On by default unless turned off there
+ *   or by `RELAY_WORKSPACE_INDEX=off`.
+ */
+export interface CostOptimizationSettingsView {
+  costProxy: CostProxyLevel;
+  costProxySource: 'saved' | 'env' | 'default';
+  workspaceIndex: boolean;
+  workspaceIndexSource: 'saved' | 'env' | 'default';
+  workspaceIndexMinFiles: number;
+  workspaceIndexMaxFileKb: number;
+  workspaceIndexMaxFiles: number;
+}
+
+export interface CostOptimizationUpdate {
+  costProxy?: CostProxyLevel;
+  workspaceIndex?: boolean;
+  workspaceIndexMinFiles?: number;
+  workspaceIndexMaxFileKb?: number;
+  workspaceIndexMaxFiles?: number;
+}
+
 /** `<backend>/<model>`. */
 export const backendModelId = (backend: string, model: string): string => `${backend}/${model}`;
 
@@ -8084,6 +8387,254 @@ export interface VoiceSettingsUpdate {
   parserModel?: string;
 }
 
+// --- Voice output (text-to-speech & spoken round briefings) -----------------------------------
+
+export const TTS_MODES = ['browser', 'local', 'cloud'] as const;
+export type TtsEngineMode = (typeof TTS_MODES)[number];
+
+export const TTS_SPEECH_DEPTHS = ['focus', 'full'] as const;
+export type TtsSpeechDepth = (typeof TTS_SPEECH_DEPTHS)[number];
+
+export const TTS_OPENAI_MODELS = ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'] as const;
+
+export const TTS_OPENAI_VOICES = ['nova', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'sage', 'shimmer', 'verse'] as const;
+
+export const TTS_LOCAL_MODELS = ['kokoro-v1.1', 'kokoro-int8-v1.1'] as const;
+export type TtsLocalModelId = (typeof TTS_LOCAL_MODELS)[number];
+
+export const TTS_GPU_MODELS = ['qwen3-base-0.6b'] as const;
+export type TtsGpuModelId = (typeof TTS_GPU_MODELS)[number];
+
+export const TTS_LOCAL_BACKENDS = ['auto', 'sherpa-cpu', 'qwen-cuda', 'mlx-metal'] as const;
+export type TtsLocalBackendPref = (typeof TTS_LOCAL_BACKENDS)[number];
+export type TtsLocalBackendId = Exclude<TtsLocalBackendPref, 'auto'>;
+
+export type TtsGpuKind = 'metal' | 'cuda' | 'rocm' | 'none';
+export type TtsCudaWheelTag = 'cu130' | 'cu128' | 'cu126' | 'cu124' | 'cu121';
+export type TtsCudaMemorySource = 'discrete-vram' | 'unified-ram' | 'unknown';
+export type TtsMemoryFit = OllamaMemoryFit;
+
+export interface TtsHardwareInfo {
+  platform: string;
+  gpu: TtsGpuKind;
+  gpuLabel: string;
+  cudaMajor?: 12 | 13;
+  cudaWheelTag?: TtsCudaWheelTag;
+  /** True when the active GPU shares unified system memory (Apple Silicon Metal or Linux ARM64 NVIDIA unified-memory SoCs like GB10/Jetson). */
+  unifiedMemory?: boolean;
+  /** Total GPU VRAM (CUDA) or unified memory (Apple Silicon / ARM64 unified CUDA) in bytes, when available. */
+  gpuMemoryTotalBytes?: number;
+  /** Effective available GPU VRAM (CUDA) or unified GPU memory budget in bytes. */
+  gpuMemoryAvailableBytes?: number;
+  /** Effective available host RAM budget in bytes (for CPU models). */
+  ramAvailableBytes?: number;
+  recommendedBackend: TtsLocalBackendId;
+}
+
+export interface TtsLocalBackendInfo {
+  id: TtsLocalBackendId;
+  installed: boolean;
+  supported: boolean;
+  recommended: boolean;
+  downloadSize?: number;
+  /** Estimated runtime GPU/RAM memory needed by this backend's model in bytes. */
+  requiredMemoryBytes?: number;
+  /** Effective GPU/RAM memory budget relevant to this backend in bytes. */
+  availableMemoryBytes?: number;
+  /** Memory fit assessment matching Ollama's `fits | tight | insufficient | unknown` scale. */
+  fit?: TtsMemoryFit;
+  problem?: string;
+}
+
+/** Maximum characters accepted per single server-side TTS synthesis request. */
+export const TTS_MAX_CHARS = 2000;
+
+/** Supported playback speed multipliers. */
+export const TTS_RATES = [0.85, 1, 1.25, 1.5, 1.75, 2] as const;
+
+export interface TtsSettings {
+  mode: TtsEngineMode;
+  speechDepth: TtsSpeechDepth;
+  autoRead: boolean;
+  /** Speak member replies sentence by sentence while streaming (works with both `focus` and `full` depths). */
+  streamRead: boolean;
+  rate: number;
+  distinctVoices: boolean;
+  speakerCue: boolean;
+  cloudBackend: string;
+  cloudModel: string;
+  cloudVoice: string;
+  localModel: TtsLocalModelId;
+  localGpuModel: TtsGpuModelId;
+  localBackend: TtsLocalBackendPref;
+  localBin: string;
+  /** Transcript paired with a custom reference WAV clip for Qwen3-TTS Base voice cloning (`''` = built-in TW voice). */
+  localRefVoiceText: string;
+  /** `''` = auto-pick first configured model connection; `'none'` = rule-based digest only; else `<backend>/<model>`. */
+  briefingModel: string;
+}
+
+export interface TtsCloudBackend {
+  id: string;
+  label: string;
+  kind: 'openai' | 'endpoint';
+  configured: boolean;
+  baseUrl?: string;
+  models: string[];
+}
+
+export interface TtsCloudStatus {
+  backend: string;
+  model: string;
+  voice: string;
+  backends: TtsCloudBackend[];
+  ready: boolean;
+  label?: string;
+  problem?: string;
+}
+
+export interface TtsLocalModelInfo {
+  id: TtsLocalModelId;
+  size: number;
+  downloaded: boolean;
+  recommended: boolean;
+  url: string;
+  /** Estimated runtime RAM needed in bytes. */
+  requiredMemoryBytes?: number;
+  /** Memory fit assessment against host RAM budget. */
+  fit?: TtsMemoryFit;
+}
+
+export interface TtsGpuModelInfo {
+  id: TtsGpuModelId;
+  size: number;
+  downloaded: boolean;
+  recommended: boolean;
+  url: string;
+  requiredMemoryBytes: number;
+  fit: TtsMemoryFit;
+  /** True for zero-shot reference-audio voice-cloning models (`qwen3-base-0.6b`). */
+  voiceClone?: true;
+}
+
+export interface TtsRefVoiceInfo {
+  source: 'builtin-tw' | 'custom';
+  text: string;
+  hasCustomAudio: boolean;
+  customBytes?: number;
+}
+
+export interface TtsLocalEngineInfo {
+  installed: boolean;
+  path?: string;
+  source?: VoiceEngineSource;
+  version?: string;
+  supported: boolean;
+  downloadSize?: number;
+  problem?: string;
+}
+
+export type TtsJobStep = 'engine' | 'model' | 'check';
+
+export interface TtsJobView {
+  id: string;
+  model: TtsLocalModelId;
+  gpuModel?: TtsGpuModelId;
+  backend: TtsLocalBackendId;
+  state: LoginState;
+  steps: TtsJobStep[];
+  step: TtsJobStep;
+  received?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  startedAt: number;
+  finishedAt?: number;
+  log: string;
+  error?: string;
+}
+
+export interface TtsBriefingModelOption {
+  id: string;
+  label: string;
+}
+
+export interface TtsBriefingStatus {
+  model: string;
+  resolvedModel?: string;
+  resolvedLabel?: string;
+  available: TtsBriefingModelOption[];
+  ready: boolean;
+}
+
+export type TtsWarmupState = 'idle' | 'warming' | 'ready' | 'failed';
+
+export interface TtsWarmupStatus {
+  state: TtsWarmupState;
+  model?: TtsLocalModelId;
+  gpuModel?: TtsGpuModelId;
+  backend?: TtsLocalBackendId;
+  ms?: number;
+  error?: string;
+}
+
+export interface TtsStatus {
+  ready: boolean;
+  mode: TtsEngineMode;
+  speechDepth: TtsSpeechDepth;
+  autoRead: boolean;
+  streamRead: boolean;
+  rate: number;
+  distinctVoices: boolean;
+  speakerCue: boolean;
+  cloud: TtsCloudStatus;
+  local: {
+    ready: boolean;
+    backend: TtsLocalBackendPref;
+    activeBackend: TtsLocalBackendId;
+    hardware: TtsHardwareInfo;
+    backends: TtsLocalBackendInfo[];
+    engine: TtsLocalEngineInfo;
+    models: TtsLocalModelInfo[];
+    model: TtsLocalModelId;
+    gpuModels: TtsGpuModelInfo[];
+    gpuModel: TtsGpuModelId;
+    refVoice: TtsRefVoiceInfo;
+    bin: string;
+    dir: string;
+    provided?: true;
+    job?: TtsJobView;
+    warmup: TtsWarmupStatus;
+  };
+  briefing: TtsBriefingStatus;
+  platform: string;
+}
+
+export interface TtsSettingsUpdate {
+  mode?: TtsEngineMode;
+  speechDepth?: TtsSpeechDepth;
+  autoRead?: boolean;
+  streamRead?: boolean;
+  rate?: number;
+  distinctVoices?: boolean;
+  speakerCue?: boolean;
+  cloudBackend?: string;
+  cloudModel?: string;
+  cloudVoice?: string;
+  localModel?: TtsLocalModelId;
+  localGpuModel?: TtsGpuModelId;
+  localBackend?: TtsLocalBackendPref;
+  localBin?: string;
+  localRefVoiceText?: string;
+  briefingModel?: string;
+}
+
+export interface TtsBriefingResult {
+  script: string;
+  source: 'llm' | 'digest';
+  model?: string;
+  cached?: boolean;
+}
+
 // --- The desktop app (desktop/) and the server it runs in an Electron utility process ---------
 
 /** An update of the desktop app under way: downloading, being checked and put in place, or waiting for the conversations. */
@@ -8135,7 +8686,9 @@ export type DesktopToServer =
   /** Windows: its WSL2 runtime/setup status, each time that changes and once the server listens. */
   | { type: 'wsl'; wsl: DesktopWslStatus }
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
-  | { type: 'picked-folder'; id: number; folders: string[] };
+  | { type: 'picked-folder'; id: number; folders: string[] }
+  /** The private Tailscale HTTPS address sharing the server's port (`phone-address`, by its id), or undefined when none. */
+  | { type: 'phone-address'; id: number; url?: string };
 
 /** What the server tells the desktop app that started it. */
 export type ServerToDesktop =
@@ -8167,7 +8720,12 @@ export type ServerToDesktop =
    * The server in WSL (desktop/src/wsl.ts) asks the app to open Windows' folder dialog (WSL has none of
    * its own), titled `title`, at `start` (a path the server reads): answered by `picked-folder`, its id.
    */
-  | { type: 'pick-folder'; id: number; title: string; start: string };
+  | { type: 'pick-folder'; id: number; title: string; start: string }
+  /**
+   * The server asks the desktop app for the private Tailscale HTTPS address sharing `port` (in WSL2,
+   * Tailscale runs on Windows where the server cannot reach it): answered by `phone-address`, its id.
+   */
+  | { type: 'phone-address'; id: number; port: number };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

@@ -62,6 +62,7 @@ export function draftAvailability(
     let sandboxReady: Promise<SandboxAvailability> | undefined;
     const sandboxOnce = () => (sandboxReady ??= sandbox());
     const canRun = async (p: Provider) => {
+      if (settings.isProviderPaused(p)) return false;
       const configured = await accountsFor(p);
       if (!configured.length) return false;
       if (permission !== 'full' && isOpenProvider(p)) {

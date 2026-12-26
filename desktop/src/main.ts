@@ -36,10 +36,14 @@ import { chosenWithoutPicker, displayStreams, macSystemPickerAvailable, macSyste
 import {
   allowedHostsOf,
   DESKTOP_KEYRING_SERVICE,
+  ensureDefaultChatsDir,
+  envVar,
+  finalizeDefaultFolder,
   loginShell,
   loginShellEnv,
   mergeShellEnv,
   mergeWindowsEnv,
+  resolveDefaultFolder,
   serverEnv,
   windowsEnv,
   withCommonPaths,
@@ -53,6 +57,7 @@ import {
   crashNotice,
   displayMediaDecision,
   electronVoiceAccelerator,
+  hasForbiddenDebugArg,
   HIDDEN_ARG,
   guardContents,
   launchCommand,
@@ -62,6 +67,8 @@ import {
   reopenAction,
   startedAtLogin,
   tailnetName,
+  trayIconPath,
+  windowIconPath,
 } from './lifecycle';
 import { ServerLog } from './log';
 import { loadPrefs, savePrefs, withLang, withVoiceShortcut, type DesktopPrefs } from './prefs';
@@ -137,6 +144,7 @@ import {
   swapMacApp,
   UpdateError,
   updateSystem,
+  verifyWindowsInstaller,
   whenIdle,
   WINDOWS_INSTALLER_ARGS,
   type Locate,
@@ -175,7 +183,13 @@ const SMOKE_WSL_ARG = '--smoke-test-wsl';
 const SMOKE_DISTRO = `${WSL_DISTRO}Check`;
 const smokeArg = process.argv.find((a) => a === SMOKE_ARG || a.startsWith(`${SMOKE_ARG}=`));
 
-if (smokeArg !== undefined) {
+if (
+  hasForbiddenDebugArg(process.argv) ||
+  app.commandLine.hasSwitch('remote-debugging-port') ||
+  app.commandLine.hasSwitch('remote-debugging-pipe')
+) {
+  app.exit(1);
+} else if (smokeArg !== undefined) {
   const clis = process.argv.find((a) => a.startsWith(SMOKE_CLIS_ARG))?.slice(SMOKE_CLIS_ARG.length);
   smokeTest(
     smokeArg.includes('=') ? smokeArg.slice(SMOKE_ARG.length + 1) : undefined,
@@ -269,11 +283,19 @@ function thisServerKey(): string {
  * in memory, as Chromium sends one session's requests to a host down one HTTP/2 connection, which goes
  * no faster than one would. Nothing of them is cached.
  */
-function updateConnections(): Fetch[] {
-  return Array.from({ length: DOWNLOAD_CONNECTIONS }, (_, i) => {
-    const s = session.fromPartition(`relay-update-${i}`);
-    return (url, init) => s.fetch(url, { ...init, cache: 'no-store' });
-  });
+function updateConnections(): { connections: Fetch[]; dispose: () => Promise<void> } {
+  const sessions = Array.from({ length: DOWNLOAD_CONNECTIONS }, (_, i) => session.fromPartition(`relay-update-${i}`));
+  return {
+    connections: sessions.map((s) => (url, init) => s.fetch(url, { ...init, cache: 'no-store' })),
+    dispose: async () => {
+      await Promise.allSettled(
+        sessions.map(async (s) => {
+          await s.closeAllConnections();
+          await s.clearCache();
+        }),
+      );
+    },
+  };
 }
 
 /**
@@ -386,12 +408,15 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
       const base = withoutOwnSettings(process.env);
       // The fake CLIs are Windows' programs: in WSL2 none answers.
       const fakes = clis && !wsl ? withFakeClis(base, clis, home) : undefined;
+      const chats = ensureDefaultChatsDir(home);
+      check(chats.ok, `creates the default chats folder (${chats.path})`);
       const childEnv = serverEnv({
         base: fakes?.env ?? base,
         dataDir: join(home, 'data'),
         webDir: join(serverDir(), 'web'),
         port: 0,
         home,
+        defaultCwd: chats.path,
         allowedHosts: [],
         browserDir: join(home, 'browser'),
       });
@@ -400,6 +425,13 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
       check(state.kind === 'running', `starts the server ${wsl ? 'in WSL2' : 'in a utility process'} (${state.kind})`);
       const url = (state as Extract<ServerState, { kind: 'running' }>).url;
       const auth = await checkServer(url, () => supervisor.signInLink(), check);
+      {
+        const sr = await fetch(`${url}/api/settings`, { headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url } });
+        const sv = sr.ok ? ((await sr.json()) as { defaultCwd?: unknown; defaultEditRefused?: unknown }) : undefined;
+        const expectedCwd = wsl ? wslPathOf(chats.path, SMOKE_DISTRO) : chats.path;
+        check(sv?.defaultCwd === expectedCwd, `sets the default folder to ${expectedCwd} (${String(sv?.defaultCwd)})`);
+        if (!wsl) check(!sv?.defaultEditRefused, 'allows file changes in the default chats folder');
+      }
       if (wsl) {
         // The setup put in everything Settings looks for: no sandbox lacks anything there.
         const r = await fetch(`${url}/api/sandbox-setup`, { headers: { Cookie: auth.cookie, 'x-relay-key': auth.key, Origin: url } });
@@ -512,7 +544,13 @@ function run(): void {
   app.setPath('sessionData', browser);
   const prefsFile = join(userData, 'desktop.json');
   const logFile = join(app.getPath('logs'), 'server.log');
-  const iconsDir = join(app.getAppPath(), 'icons');
+  const appPath = app.getAppPath();
+  const winIcon = windowIconPath({
+    platform: process.platform,
+    packaged: app.isPackaged,
+    appPath,
+    resourcesPath: process.resourcesPath,
+  });
 
   let prefs: DesktopPrefs = loadPrefs(prefsFile);
   /** The app's words: in the language the chat in its window shows (i18n.ts), the system's until it has told. */
@@ -613,6 +651,8 @@ function run(): void {
   // Three minutes to start: after an update, macOS may ask for the keychain before the server listens.
   const supervisor = new Supervisor({ fork: (childEnv) => forkNow(childEnv), portFree, startTimeoutMs: 180_000 });
   let previous: ServerState = supervisor.state;
+  /** Incremented whenever a server instance starts or stops so stale async IPC replies are dropped. */
+  let serverGen = 0;
   const log = new ServerLog(logFile);
   supervisor.on('output', (chunk) => log.write(chunk));
   // Asked from the chat (Settings' Version card, Sandboxes WSL2 setup, the dialog offering a new
@@ -638,12 +678,16 @@ function run(): void {
       case 'pick-folder':
         void pickFolderForServer(request);
         return;
+      case 'phone-address':
+        void answerPhoneAddress(request);
+        return;
       default:
         // A request added to the supervisor's REQUESTS needs its own case here.
         request satisfies never;
     }
   });
   supervisor.on('state', (state) => {
+    if (state.kind === 'running' || previous.kind === 'running') serverGen++;
     updateTray();
     // A server that just started (or started again) learns what the chat shows of updates.
     if (state.kind === 'running') tellServer();
@@ -758,6 +802,92 @@ function run(): void {
     return { tailscale, dnsName: status.dnsName, running: status.running };
   }
 
+  /**
+   * Answers the server's live Tailscale Serve lookup (`phone-address`): in WSL2, Tailscale runs on
+   * Windows where the server cannot reach it, and on every platform this uses the desktop app's own
+   * environment and keeps the tray's copied address in step.
+   */
+  async function answerPhoneAddress(request: Extract<ServerRequest, { type: 'phone-address' }>): Promise<void> {
+    const gen = serverGen;
+    let url: string | undefined;
+    try {
+      const state = supervisor.state;
+      if (state.kind !== 'running' || request.port !== state.port) {
+        if (state.kind === 'running') supervisor.tell({ type: 'phone-address', id: request.id });
+        return;
+      }
+      const port = state.port;
+      let bin = findTailscale(env);
+      if (!bin) {
+        await loadEnv(true);
+        if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+        bin = findTailscale(env);
+      }
+      if (bin) {
+        const ts = new Tailscale(bin, env);
+        const [status, served] = await Promise.all([ts.status(), ts.servedUrl(port)]);
+        url = status.running ? served : undefined;
+      }
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      if (url !== phoneUrl) {
+        phoneUrl = url;
+        updateTray();
+      }
+    } catch {
+      url = undefined;
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+    }
+    supervisor.tell({ type: 'phone-address', id: request.id, ...(url ? { url } : {}) });
+  }
+
+  /**
+   * Resolves the fallback working directory (`RELAY_DEFAULT_CWD`): fresh installs get `~/harnessrelay/chats`
+   * created automatically and persisted in `desktop.json`; existing installs keep the user's home folder
+   * unless changed in Settings or overridden by `RELAY_DEFAULT_CWD`.
+   */
+  async function resolveDesktopDefaultCwd(): Promise<string> {
+    const home = homedir();
+    const dataDir = nativeDataDir();
+    const envDefaultCwd = envVar(env, 'RELAY_DEFAULT_CWD');
+    let hasExistingData = existsSync(join(dataDir, 'relay.db')) || existsSync(join(userData, 'data', 'relay.db')) || Boolean(prefs.wslRan);
+    if (!hasExistingData && !prefs.defaultFolder && !envDefaultCwd?.trim() && process.platform === 'win32') {
+      // A Windows install whose desktop.json was reset may still have an existing WSL2 database.
+      const probed = await probeWslStatus(wslHost(env)).catch(() => undefined);
+      if (probed?.hasWslData) {
+        wslHasData = true;
+        hasExistingData = true;
+      } else if (probed?.distroPresent && probed.problem) {
+        // Distro exists but DB probe failed transiently: fall back to home without locking desktop.json.
+        log.write(`[app] WSL2 data probe failed (${probed.problem}); keeping ${home} without persisting defaultFolder\n`);
+        return home;
+      }
+    }
+    let decision = resolveDefaultFolder({
+      envDefaultCwd,
+      saved: prefs.defaultFolder,
+      hasExistingData,
+      home,
+    });
+    if (decision.createChatsDir) {
+      const ensured = ensureDefaultChatsDir(home);
+      if (!ensured.ok) {
+        log.write(
+          `[app] could not create default chats folder ${ensured.path} (${ensured.reason ?? 'unknown'}); falling back to ${home}\n`,
+        );
+      }
+      decision = finalizeDefaultFolder(decision, ensured.ok, home);
+    }
+    if (decision.persist && prefs.defaultFolder !== decision.persist) {
+      prefs = { ...prefs, defaultFolder: decision.persist };
+      try {
+        savePrefs(prefsFile, prefs);
+      } catch {
+        /* kept for this run */
+      }
+    }
+    return decision.cwd;
+  }
+
   /** Starts the server (once at a time), then opens the chat's window if asked; explains a failure. */
   async function startServer(o: { openWindow: boolean; freshEnv?: boolean }): Promise<void> {
     if (starting) return starting;
@@ -766,16 +896,18 @@ function run(): void {
       const net = await tailnet();
       rememberTailnet(net.dnsName);
       const name = tailnetName(net.dnsName, prefs.tailnetName);
+      openLog();
+      const defaultCwd = await resolveDesktopDefaultCwd();
       const childEnv = serverEnv({
         base: env,
         dataDir: join(userData, 'data'),
         webDir: join(serverDir(), 'web'),
         port: prefs.port,
         home: homedir(),
+        defaultCwd,
         allowedHosts: name ? [name] : [],
         browserDir: browser,
       });
-      openLog();
       await useRuntime(childEnv);
       const state = await supervisor.start(childEnv, prefs.port);
       if (state.kind !== 'running') return state;
@@ -977,6 +1109,8 @@ function run(): void {
       spawnWslServer(launch, () => {
         terminating = stopDistro(env);
       });
+    cachedOpenAtLogin = undefined;
+    openAtLogin(true);
     updateTray();
   }
 
@@ -1469,7 +1603,7 @@ function run(): void {
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#141415' : '#ffffff',
       // On Windows and Linux the menu bar shows with Alt (its Quit is there when a tray icon is hidden).
       autoHideMenuBar: true,
-      ...(process.platform === 'darwin' ? {} : { icon: join(iconsDir, 'app.png') }),
+      ...(winIcon ? { icon: winIcon } : {}),
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true },
     };
   }
@@ -1866,11 +2000,12 @@ function run(): void {
       setUpdating({ kind: 'downloading', done });
     };
     const fetch: Fetch = (url, init) => net.fetch(url, init);
+    const updatePool = updateConnections();
     // The copy found with the token for a private copies' repository (the installer itself when it cannot be
     // had); from the download mirror first when the app was built with one (MIRROR), counted on GitHub.
     const fromGitHub = {
       fetch,
-      connections: updateConnections(),
+      connections: updatePool.connections,
       locate: locateRedirect,
       source: UPDATE_SOURCE,
       mirror: MIRROR,
@@ -1880,12 +2015,22 @@ function run(): void {
       onProgress,
     };
     let installer: string | undefined;
+    let poolDisposed = false;
+    const disposePool = () => {
+      if (poolDisposed) return;
+      poolDisposed = true;
+      void updatePool.dispose();
+    };
     try {
       if (plan.kind === 'linux') {
         // Downloaded next to the AppImage, so that putting it in place is a rename.
         const target = appImageTarget(plan.appImage, asset.name, __RELAY_VERSION__);
         const downloaded = appImageDownload(plan.appImage, asset.name);
-        await downloadUpdate({ ...fromGitHub, to: downloaded });
+        try {
+          await downloadUpdate({ ...fromGitHub, to: downloaded });
+        } finally {
+          disposePool();
+        }
         setUpdating({ kind: 'installing' });
         if (!(await waitForConversations())) return;
         placeAppImage(downloaded, target, plan.appImage);
@@ -1896,7 +2041,11 @@ function run(): void {
       }
       mkdirSync(updatesDir, { recursive: true });
       installer = join(updatesDir, asset.name);
-      await downloadUpdate({ ...fromGitHub, to: installer });
+      try {
+        await downloadUpdate({ ...fromGitHub, to: installer });
+      } finally {
+        disposePool();
+      }
       setUpdating({ kind: 'installing' });
       if (plan.kind === 'mac') {
         await stageMacApp({ dmg: installer, app: plan.app, bundleId: APP_ID, semver: release.semver, env });
@@ -1907,10 +2056,12 @@ function run(): void {
         swapMacApp(plan.app);
         await finishUpdate(relaunchCommand('darwin', process.pid, plan.app, process.env));
       } else {
+        await verifyWindowsInstaller({ installer, currentExe: process.execPath, env: process.env });
         if (!(await waitForConversations())) return;
         await finishUpdate({ bin: installer, args: WINDOWS_INSTALLER_ARGS, env: process.env });
       }
     } catch (err) {
+      disposePool();
       setUpdating(undefined);
       const failure = err instanceof UpdateError ? err.failure : 'download';
       // On a Mac, the downloaded .dmg still installs by hand (App Management may keep an app from replacing itself).
@@ -1960,17 +2111,20 @@ function run(): void {
     return process.argv.includes('--no-sandbox') ? [...command, '--no-sandbox'] : command;
   }
 
-  function openAtLogin(): boolean {
-    if (process.platform === 'linux') return isAutostartOn(autostartFile(process.env, homedir()));
+  /** Cached OS login-item state so high-frequency `updateTray()` calls (e.g. 1% download ticks) skip synchronous OS/FS queries. */
+  let cachedOpenAtLogin: boolean | undefined;
+  function openAtLogin(refresh = false): boolean {
+    if (!refresh && cachedOpenAtLogin !== undefined) return cachedOpenAtLogin;
+    if (process.platform === 'linux') return (cachedOpenAtLogin = isAutostartOn(autostartFile(process.env, homedir())));
     const [path, ...args] = appCommand();
     const settings =
       process.platform === 'win32' ? app.getLoginItemSettings({ path, args: [...args, HIDDEN_ARG] }) : app.getLoginItemSettings();
-    return settings.openAtLogin;
+    return (cachedOpenAtLogin = settings.openAtLogin);
   }
 
   /** Linux: the autostart entry that starts `command` hidden at login. */
   function writeAutostart(command: string[]): void {
-    const entry = desktopEntry({ name: 'Harness Relay', comment: t.open, exec: [...command, HIDDEN_ARG] });
+    const entry = desktopEntry({ name: 'Harness Relay', comment: t.open, icon: 'harness-relay', exec: [...command, HIDDEN_ARG] });
     setAutostart(autostartFile(process.env, homedir()), true, entry);
   }
 
@@ -2000,6 +2154,8 @@ function run(): void {
         await dialog.showMessageBox({ type: 'info', message: t.loginItemApproval, detail: t.loginItemApprovalDetail, buttons: [t.ok] });
       }
     }
+    cachedOpenAtLogin = undefined;
+    openAtLogin(true);
     updateTray();
   }
 
@@ -2104,16 +2260,27 @@ function run(): void {
       liveMenu.changed(text);
       return;
     }
+    // Skip rebuilding and reassigning the native Menu when nothing in the template actually changed.
+    if (trayMenu && trayShows === text) return;
     const menu = Menu.buildFromTemplate(template);
     if (liveMenu) {
       const live = liveMenu;
       menu.on('menu-will-show', () => {
         if (menu !== trayMenu) return;
-        // Opened again by LiveMenu on Windows: where the user opened it, not where the pointer is now.
+        // Record LiveMenu open state FIRST so any external openAtLogin change patches the open menu in place
+        // instead of replacing `trayMenu` while this menu is opening (which would strand `liveMenu.isOpen`).
         if (live.opened(trayShows) && process.platform === 'win32') menuAnchor = screen.getCursorScreenPoint();
+        const was = cachedOpenAtLogin;
+        if (openAtLogin(true) !== was) updateTray();
       });
       menu.on('menu-will-close', () => {
         if (menu === trayMenu) live.closed();
+      });
+    } else {
+      menu.on('menu-will-show', () => {
+        if (menu !== trayMenu) return;
+        const was = cachedOpenAtLogin;
+        if (openAtLogin(true) !== was) updateTray();
       });
     }
     trayMenu = menu;
@@ -2136,14 +2303,16 @@ function run(): void {
   }
 
   function createTray(): void {
-    const mac = process.platform === 'darwin';
-    const image = nativeImage.createFromPath(join(iconsDir, mac ? 'trayTemplate.png' : 'tray.png'));
-    if (mac) image.setTemplateImage(true);
+    const { path: iconPath, template } = trayIconPath({ platform: process.platform, appPath });
+    const image = nativeImage.createFromPath(iconPath);
+    if (template) image.setTemplateImage(true);
     tray = new Tray(image);
     // On Windows a click opens the chat; the menu is on the right button.
     if (process.platform === 'win32') {
       tray.on('click', () => void (supervisor.state.kind === 'running' && !starting ? openWindow() : tray?.popUpContextMenu()));
     }
+    cachedOpenAtLogin = undefined;
+    openAtLogin(true);
     updateTray();
   }
 
@@ -2274,7 +2443,7 @@ function run(): void {
           sources,
           dark: nativeTheme.shouldUseDarkColors,
           lang: appLang(prefs.lang, app.getPreferredSystemLanguages()),
-          ...(process.platform === 'darwin' ? {} : { icon: join(iconsDir, 'app.png') }),
+          ...(winIcon ? { icon: winIcon } : {}),
           labels: {
             title: t.pickDisplayTitle,
             screens: t.pickDisplayScreens,

@@ -3,13 +3,16 @@
 // #/task/<group id> (a project's page; #/task/<group id>/<section> opens it at a section), #/settings, #/settings/<section>, and #/settings/apps/<item> or
 // #/settings/tools/<item> for one row of Apps and tools.
 
+import { validCustomAcpId } from '../shared/customAcp';
 import {
   OPEN_PROVIDERS,
   PROVIDERS,
+  customAcpSlug,
   isBuiltinProvider,
   isCustomAcpProvider,
   isOpenProvider,
   type BuiltinProvider,
+  type CustomAcpProvider,
   type Provider,
 } from '../shared/types';
 import { prefersReducedMotion, scrollInContainer } from './scroll';
@@ -60,23 +63,41 @@ export const CATEGORY_SECTIONS = {
   apps: ['apps', 'tools'],
   notifications: ['notifications', 'home-screen'],
   appearance: ['appearance', 'language', 'theme'],
-  advanced: ['advanced', 'version', 'cwd', 'voice', 'sandboxes', 'limits', 'handoffs', 'sessions', 'publish', 'shares', 'browsers', 'labs'],
+  advanced: [
+    'advanced',
+    'version',
+    'cwd',
+    'voice',
+    'tts',
+    'sandboxes',
+    'limits',
+    'handoffs',
+    'sessions',
+    'publish',
+    'shares',
+    'browsers',
+    'labs',
+  ],
 } as const;
 
 /** Every card of the settings page and every category's top, category by category. */
 export const SETTINGS_SECTIONS = SETTINGS_CATEGORIES.flatMap((c) => CATEGORY_SECTIONS[c]);
-/** `tour`: the Guided tour button in Settings' header; `agents`: older links to the agents' menu; `env`: older links to Environment variables (now on each member's card). */
-export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | 'tour' | 'agents' | 'env';
+/** `tour`: the Guided tour button in Settings' header; `agents`: older links to the agents' menu; `env`: older links to Environment variables (now on each member's card); `acp:<slug>`: a connected custom ACP member's own card. */
+export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | CustomAcpProvider | 'tour' | 'agents' | 'env';
 export const settingsCard = (section: SettingsSection) => (section === 'agents' || section === 'env' ? 'overview' : section);
 
 const isSection = (name: string): name is SettingsSection =>
-  name === 'tour' || name === 'agents' || name === 'env' || (SETTINGS_SECTIONS as readonly string[]).includes(name);
+  name === 'tour' ||
+  name === 'agents' ||
+  name === 'env' ||
+  (SETTINGS_SECTIONS as readonly string[]).includes(name) ||
+  (isCustomAcpProvider(name) && validCustomAcpId(customAcpSlug(name)));
 export const isCategory = (section: SettingsSection | undefined): section is SettingsCategory =>
   (SETTINGS_CATEGORIES as readonly string[]).includes(section ?? '');
 
 /** The category that holds a card (Members for none: the page opens there). */
 export function categoryOf(section: SettingsSection | undefined): SettingsCategory {
-  if (!section || section === 'agents' || section === 'env') return 'members';
+  if (!section || section === 'agents' || section === 'env' || isCustomAcpProvider(section)) return 'members';
   return SETTINGS_CATEGORIES.find((c) => (CATEGORY_SECTIONS[c] as readonly string[]).includes(section)) ?? 'members';
 }
 
@@ -98,7 +119,7 @@ export const APPS_ITEMS = [
   'browser',
   'computer',
 ] as const;
-export const LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'hooks', 'checks'] as const;
+export const LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'hooks', 'checks'] as const;
 export type AppsItem = (typeof APPS_ITEMS)[number];
 export type LibraryItem = (typeof LIBRARY_ITEMS)[number];
 export type SettingsItem = AppsItem | LibraryItem;
@@ -191,15 +212,14 @@ export function hashFor(r: Route): string {
   return '#/';
 }
 
-/** The link to a card of the settings page (custom ACP providers route to the Custom ACP card). */
-export const settingsHref = (section: SettingsSection | Provider) =>
-  hashFor({ page: 'settings', section: isCustomAcpProvider(section) ? 'custom-acp' : (section as SettingsSection) });
+/** The link to a card of the settings page (including each connected custom ACP member's own card). */
+export const settingsHref = (section: SettingsSection | Provider) => hashFor({ page: 'settings', section: section as SettingsSection });
 
 /** The link to a row of Apps and tools, which opens it. */
 export const itemHref = (item: SettingsItem) => hashFor({ page: 'settings', section: itemTab(item), item });
 
-/** The element id of a settings card. */
-export const sectionId = (section: SettingsSection) => `settings-${settingsCard(section)}`;
+/** The element id of a settings card (`acp:foo` becomes `settings-acp-foo`). */
+export const sectionId = (section: SettingsSection) => `settings-${settingsCard(section).replace(/:/g, '-')}`;
 
 /**
  * Scrolls to a settings card. Links call it too, because following a link to the hash already in

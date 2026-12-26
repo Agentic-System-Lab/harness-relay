@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  PROJECT_ASK_LIMITS,
+  PROJECT_ASK_TARGET,
   PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
@@ -16,6 +18,7 @@ import {
   type TaskCardStatus,
   type TaskThread,
 } from '../../shared/types';
+import { composerShowsIdleBroadcastHint, defaultProjectMessageTarget, messageTargetKind } from '../../shared/projectAsk';
 import { api, projectFilesId } from '../api';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
@@ -30,6 +33,7 @@ import {
   CARD_SORTS,
   COLUMN_CARDS,
   DESKTOP,
+  PROJECT_GOAL_FOLD_LINES,
   awaitsReview,
   heldBy,
   boardCardsHeight,
@@ -38,6 +42,9 @@ import {
   cardsByThread,
   decisionThreads,
   previewCardCount,
+  projectGoalExceedsLines,
+  projectGoalFolds,
+  projectGoalShowsToggle,
   projectProgress,
   offersReadNow,
   taskAutomationState,
@@ -66,6 +73,7 @@ import {
 } from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
+import { ProjectAskPanel } from './ProjectAskPanel';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
@@ -119,6 +127,82 @@ function projectConv(id: string, name: string, root: string): Conversation {
     agentState: {},
     worktrees: {},
   };
+}
+
+/** Project goal in the page header: folds past 5 lines behind "Show full goal", like folded member replies in chat. */
+function ProjectGoal({ groupId, goal }: { groupId: string; goal: string }) {
+  const t = useT();
+  const k = t.taskGroup;
+  const textId = useId();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const [cutPx, setCutPx] = useState<number | undefined>(undefined);
+  const [opened, setOpened] = useState(false);
+
+  useEffect(() => {
+    setOpened(false);
+  }, [groupId]);
+
+  useEffect(() => {
+    if (!overflows) setOpened(false);
+  }, [overflows]);
+
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!goal || !el) {
+      setOverflows(false);
+      setCutPx(undefined);
+      return;
+    }
+    let live = true;
+    const measure = () => {
+      if (!live || !el.isConnected) return;
+      const style = getComputedStyle(el);
+      const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.75;
+      const next = projectGoalExceedsLines(el.scrollHeight, lineHeight, PROJECT_GOAL_FOLD_LINES);
+      const nextCut = next ? Math.ceil(lineHeight * PROJECT_GOAL_FOLD_LINES) : undefined;
+      setOverflows(next);
+      setCutPx((was) => (was === nextCut ? was : nextCut));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    void document.fonts?.ready.then(() => {
+      if (live) measure();
+    });
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [goal, k.goal]);
+
+  const folds = projectGoalFolds(Boolean(goal), overflows, opened);
+  const showToggle = projectGoalShowsToggle(Boolean(goal), overflows);
+
+  const toggle = () => {
+    if (opened) requestAnimationFrame(() => scrollInContainer(boxRef.current, { block: 'nearest' }));
+    setOpened((o) => !o);
+  };
+
+  return (
+    <div ref={boxRef} className={`task-goal-box${folds ? ' folded' : ''}`}>
+      <p
+        ref={textRef}
+        id={textId}
+        className={goal ? `task-goal task-goal-text${folds ? ' task-goal-folded' : ''}` : 'task-goal task-goal-text muted'}
+        style={folds && cutPx !== undefined ? { ['--goal-cut' as string]: `${cutPx}px` } : undefined}
+      >
+        <span className="task-goal-label">{k.goal}</span>
+        {goal || k.noGoal}
+      </p>
+      {showToggle && (
+        <button type="button" className="show-more task-goal-toggle" onClick={toggle} aria-expanded={!folds} aria-controls={textId}>
+          {folds ? k.showFullGoal : k.collapseGoal}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function ProjectProgress({ board, threads }: { board: Board; threads: readonly ConversationSummary[] }) {
@@ -256,6 +340,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   /** The project's Files panel, an app preview opened from it, and the dialog that sets an older project's folder. */
   const [files, setFiles] = useState(false);
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
+  const [openAskId, setOpenAskId] = useState<string | null>(null);
+  const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
   const [previewWidth, setPreviewWidth] = useState<number | undefined>(() => {
     try {
       return storedPreviewWidth(localStorage.getItem(PREVIEW_WIDTH_KEY));
@@ -295,6 +383,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setJumpTarget(null);
     setViewingBriefId(null);
     setAppPreview(null);
+    setOpenAskId(null);
+    setRoutedAskKeys(new Set());
+    setRequestedAdjustmentKeys(new Set());
+    setJumpMessage(null);
     return () => clearTimeout(highlightTimer.current);
   }, [id]);
   useEffect(() => {
@@ -310,19 +402,31 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const [view, setView] = useState<TaskView>('map');
   const adjustButton = useRef<HTMLButtonElement>(null);
   const asked = useRef(0);
+  const lastBoardJson = useRef('');
 
   const load = useCallback(async () => {
     const n = ++asked.current;
     try {
       const next = await api.taskBoard(id);
-      if (n === asked.current) setBoard(next);
+      if (n === asked.current) {
+        const json = JSON.stringify(next);
+        if (json !== lastBoardJson.current) {
+          lastBoardJson.current = json;
+          setBoard(next);
+        }
+      }
     } catch (e) {
       const status = (e as { status?: number }).status;
-      if (n === asked.current && (status === 404 || status === 409)) setBoard(null);
+      if (n === asked.current && (status === 404 || status === 409)) {
+        lastBoardJson.current = '';
+        setBoard(null);
+      }
     }
   }, [id]);
 
+  const hasStreamingAsk = Boolean(board?.messages.some((m) => m.ask?.status === 'streaming'));
   useEffect(() => {
+    lastBoardJson.current = '';
     setBoard(undefined);
     void load();
     const timer = setInterval(() => {
@@ -330,6 +434,15 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [load]);
+
+  // Poll slightly faster while any Ask-the-Project run is answering in the background so status updates promptly.
+  useEffect(() => {
+    if (!hasStreamingAsk) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [hasStreamingAsk, load]);
 
   // Opened from a notification (#/task/<id>/adjustments, or clicking it again while already there): expand and focus.
   const boardLoaded = useRef(false);
@@ -424,19 +537,23 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setError(k.plan.editLost);
   }, [planKey, k]);
 
-  /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
-  const act = async (change: () => Promise<unknown>): Promise<boolean> => {
+  /** Runs a change, shows its error, and loads the board again; resolves with `{ ok, error }`. */
+  const actResult = async (change: () => Promise<unknown>): Promise<{ ok: true } | { ok: false; error?: string }> => {
     setError('');
-    let done = true;
+    let result: { ok: true } | { ok: false; error?: string } = { ok: true };
     try {
       await change();
     } catch (e) {
-      setError(k.failed((e as Error).message));
-      done = false;
+      const msg = (e as Error).message;
+      setError(k.failed(msg));
+      result = { ok: false, error: msg };
     }
-    await Promise.all([load(), done ? onChanged?.() : undefined]);
-    return done;
+    await Promise.all([load(), result.ok ? onChanged?.() : undefined]);
+    return result;
   };
+
+  /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
+  const act = async (change: () => Promise<unknown>): Promise<boolean> => (await actResult(change)).ok;
 
   if (board === undefined) return <Loading page />;
   if (board === null) {
@@ -488,11 +605,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const titleOf = (threadId: string | undefined) =>
     threadId ? (conversations.find((c) => c.id === threadId)?.title ?? purposes.get(threadId)?.title) : undefined;
 
+  const sidePanelOpen = Boolean(openAskId) || Boolean(appPreview && board.root);
   return (
     <>
       <div
         ref={pageRef}
-        className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${appPreview && board.root ? ' previewing' : ''}`}
+        className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${sidePanelOpen ? ' previewing' : ''}`}
         style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
       >
         {/* The same name as the title, for the eye only (the title is the heading). */}
@@ -553,10 +671,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 {board.name}
               </h1>
             </div>
-            <p className={board.goal ? 'task-goal task-goal-text' : 'task-goal task-goal-text muted'}>
-              <span className="task-goal-label">{k.goal}</span>
-              {board.goal || k.noGoal}
-            </p>
+            <ProjectGoal groupId={id} goal={board.goal} />
             <dl className="project-dates">
               <div>
                 <dt>{k.projectCreated}</dt>
@@ -666,6 +781,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 onClose={() => setFiles(false)}
                 onPreview={(target) => {
                   setFiles(false);
+                  setOpenAskId(null);
                   setAppPreview(target);
                 }}
               />
@@ -856,11 +972,64 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             </CardBrowser>
           </section>
 
-          <ProjectMessages key={board.groupId} id={board.groupId} recent={board.messages} pending={board.pendingForUser} titleOf={titleOf}>
-            <MessageComposer threads={board.threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />
+          <ProjectMessages
+            key={board.groupId}
+            id={board.groupId}
+            recent={board.messages}
+            pending={board.pendingForUser}
+            updatedAt={board.updatedAt}
+            titleOf={titleOf}
+            openAskId={openAskId}
+            onOpenAsk={(askId) => {
+              setAppPreview(null);
+              setOpenAskId(askId);
+            }}
+            jumpMessage={jumpMessage}
+          >
+            <MessageComposer
+              projectId={board.groupId}
+              threads={board.threads}
+              anyTaskActive={threads.some((c) => c.running || c.hasQueuedMessages)}
+              onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))}
+              onAsk={(question) => act(() => api.askProject(id, question))}
+            />
           </ProjectMessages>
         </div>
-        {appPreview && board.root && (
+        {openAskId ? (
+          <ProjectAskPanel
+            groupId={id}
+            projectName={board.name}
+            askId={openAskId}
+            threads={board.threads}
+            adjustmentPlan={board.adjustmentPlan}
+            routedKeys={routedAskKeys}
+            onMarkRouted={(key) =>
+              setRoutedAskKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+            onRoute={(task) => actResult(() => api.sendTaskMessage(id, task.followUp, task.threadId))}
+            requestedAdjustmentKeys={requestedAdjustmentKeys}
+            onMarkAdjustmentRequested={(key) =>
+              setRequestedAdjustmentKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+            onRequestAdjustment={async (request) => {
+              const res = await actResult(() => api.reviewProject(id, board.adjustmentPlan?.version ?? null, request));
+              if (res.ok) openAdjustments();
+              return res;
+            }}
+            onJumpMessage={(messageId) => setJumpMessage((was) => ({ id: messageId, seq: (was?.seq ?? 0) + 1 }))}
+            onUpdated={load}
+            onResize={resizePreview}
+            onClose={() => setOpenAskId(null)}
+          />
+        ) : appPreview && board.root ? (
           <Deferred onClose={() => setAppPreview(null)}>
             <AppPreview
               key={JSON.stringify(appPreview.request)}
@@ -870,7 +1039,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               onClose={() => setAppPreview(null)}
             />
           </Deferred>
-        )}
+        ) : null}
       </div>
       <ProjectSectionNav id={id} page={pageRef} start={section} />
       {viewingBriefId && (
@@ -1997,16 +2166,41 @@ function CardItem({
   );
 }
 
-/** Send a message to one task or all the tasks in this project. */
-function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (text: string, to?: string) => Promise<boolean> }) {
+/** Send a message to the lead member (Ask the project, default), all tasks, or one specific task. */
+function MessageComposer({
+  projectId,
+  threads,
+  anyTaskActive,
+  onSend,
+  onAsk,
+}: {
+  projectId: string;
+  threads: TaskThread[];
+  anyTaskActive: boolean;
+  onSend: (text: string, to?: string) => Promise<boolean>;
+  onAsk: (question: string) => Promise<boolean>;
+}) {
   const { t } = useI18n();
   const k = t.taskGroup;
   const [text, setText] = useState('');
-  const [to, setTo] = useState('');
+  const [pickedTo, setPickedTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useId();
-  if (!threads.length) return <p className="muted small task-composer-empty">{k.noRecipients}</p>;
-  const recipientGone = Boolean(to && !threads.some((thread) => thread.id === to));
+
+  useEffect(() => {
+    setPickedTo(null);
+    setText('');
+  }, [projectId]);
+
+  const defaultTo = defaultProjectMessageTarget(threads.length > 0, anyTaskActive) === 'ask-lead' ? PROJECT_ASK_TARGET : '';
+  const to = pickedTo ?? defaultTo;
+  const targetKind = messageTargetKind(to);
+  const recipientGone = Boolean(
+    (targetKind === 'named-task' && !threads.some((thread) => thread.id === to)) || (targetKind === 'all-tasks' && !threads.length),
+  );
+  const selectedThread = targetKind === 'named-task' ? threads.find((thread) => thread.id === to) : undefined;
+  const idleBroadcast = threads.length > 0 && composerShowsIdleBroadcastHint(targetKind, anyTaskActive);
+
   return (
     <form
       className="task-composer"
@@ -2015,7 +2209,8 @@ function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (
         const value = text.trim();
         if (!value || busy || recipientGone) return;
         setBusy(true);
-        void onSend(value, to || undefined).then((sent) => {
+        const run = targetKind === 'ask-lead' ? onAsk(value) : onSend(value, to || undefined);
+        void run.then((sent) => {
           setBusy(false);
           if (sent) setText('');
         });
@@ -2025,13 +2220,14 @@ function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (
         <label htmlFor={`${field}-to`} className="small">
           {k.messageTo}
         </label>
-        <select id={`${field}-to`} disabled={busy} value={to} onChange={(e) => setTo(e.target.value)}>
+        <select id={`${field}-to`} disabled={busy} value={to} onChange={(e) => setPickedTo(e.target.value)}>
           {recipientGone && (
             <option value={to} disabled>
               {k.chooseRecipient}
             </option>
           )}
-          <option value="">{k.toAll}</option>
+          <option value={PROJECT_ASK_TARGET}>{k.askProject.option}</option>
+          {threads.length > 0 && <option value="">{k.toAll}</option>}
           {threads.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
@@ -2039,18 +2235,33 @@ function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (
           ))}
         </select>
       </div>
+      {targetKind === 'ask-lead' && <p className="task-composer-hint muted small">{k.askProject.hint}</p>}
+      {idleBroadcast && (
+        <p className="task-composer-hint warn small" role="status">
+          {k.askProject.idleBroadcastHint}
+        </p>
+      )}
+      {selectedThread && (
+        <p className="task-composer-hint muted small">
+          {selectedThread.purpose ? k.askProject.namedTaskHintWithPurpose(selectedThread.purpose) : k.askProject.namedTaskHint}
+        </p>
+      )}
       <textarea
         rows={2}
         value={text}
         disabled={busy}
-        maxLength={TASK_LIMITS.messageChars}
-        placeholder={k.messagePlaceholder}
-        aria-label={k.messagePlaceholder}
-        onChange={(e) => setText(e.target.value)}
+        maxLength={targetKind === 'ask-lead' ? PROJECT_ASK_LIMITS.questionChars : TASK_LIMITS.messageChars}
+        placeholder={targetKind === 'ask-lead' ? k.askProject.placeholder : k.messagePlaceholder}
+        aria-label={targetKind === 'ask-lead' ? k.askProject.placeholder : k.messagePlaceholder}
+        onChange={(e) => {
+          const next = e.target.value;
+          if (pickedTo === null && next.trim()) setPickedTo(to);
+          setText(next);
+        }}
       />
       <div className="task-form-actions">
         <button type="submit" className="primary" disabled={busy || recipientGone || !text.trim()}>
-          {k.send}
+          {targetKind === 'ask-lead' ? k.askProject.ask : k.send}
         </button>
       </div>
     </form>

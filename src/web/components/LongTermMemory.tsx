@@ -2,17 +2,7 @@ import { useEffect, useState } from 'react';
 import { MEMORY_LIMITS, type MemoryNote, type MemorySettings, type MemoryState, type MemoryView } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import {
-  authorText,
-  firstFilter,
-  folderName,
-  folderOptions,
-  memoryCounts,
-  memoryManaged,
-  replacedBy,
-  shownNotes,
-  tidyStatus,
-} from '../memory';
+import { authorText, firstFilter, folderOptions, memoryCounts, memoryManaged, replacedBy, shownNotes, tidyStatus } from '../memory';
 import { changes, draftWith } from '../leadCard';
 import { PinIcon } from './icons';
 import { Loading } from './Loading';
@@ -152,7 +142,7 @@ export function LongTermMemorySection({
                   <option value="">{m.everywhere}</option>
                   {options.map((f) => (
                     <option key={f} value={f} title={f}>
-                      {m.folder(folderName(f))}
+                      {m.folder(f)}
                     </option>
                   ))}
                 </select>
@@ -257,7 +247,7 @@ function NoteRow({
                 <option value="">{m.everywhere}</option>
                 {folders.map((f) => (
                   <option key={f} value={f} title={f}>
-                    {m.folder(folderName(f))}
+                    {m.folder(f)}
                   </option>
                 ))}
               </select>
@@ -293,7 +283,7 @@ function NoteRow({
         </p>
       )}
       <p className="memory-meta muted small">
-        <span title={n.cwd}>{n.cwd ? m.folder(folderName(n.cwd)) : m.everywhere}</span>
+        <span title={n.cwd}>{n.cwd ? m.folder(n.cwd) : m.everywhere}</span>
         <span>{m.basis[n.basis]}</span>
         <span>{m.by(authorText(t, n))}</span>
         <span>{when(n.updatedAt)}</span>

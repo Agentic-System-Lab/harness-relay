@@ -13,6 +13,10 @@ def is_by_user(origin: P.MessageOrigin) -> Bool:
       True{}
     case P.OriginUserTaskWake{}:
       True{}
+    case P.OriginCardAnswer{}:
+      True{}
+    case P.OriginUiReply{}:
+      True{}
     case P.OriginScheduled{}:
       False{}
     case P.OriginJobWake{}:
@@ -34,6 +38,10 @@ def goes_on_after_hand_back(origin: P.MessageOrigin) -> Bool:
     case P.OriginHuman{}:
       True{}
     case P.OriginUserTaskWake{}:
+      True{}
+    case P.OriginCardAnswer{}:
+      True{}
+    case P.OriginUiReply{}:
       True{}
     case P.OriginScheduled{}:
       False{}

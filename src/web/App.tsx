@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { needsOf } from '../shared/notify';
+import { workspaceAskButtonStatus } from '../shared/workspaceAsk';
 import {
   cwdsOf,
   type ConversationGroup,
@@ -22,11 +23,14 @@ import { lastAutoConfirm } from './autoConfirm';
 import { GlobalMeetingStrip } from './components/GlobalMeetingStrip';
 import { VoiceControlBar } from './components/VoiceControlBar';
 import { GlobalBriefStrip } from './components/GlobalBriefStrip';
+import { TtsPlaybackStrip } from './components/TtsPlaybackStrip';
 import { meetingManager } from './meetingManager';
+import { ttsPlayer } from './ttsPlayer';
+import { replyElementId, revealMessage } from './review';
 import { Home } from './components/Home';
-import { TaskBoard } from './components/TaskBoard';
 import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
+import { LogoSpinner } from './components/Logo';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
 import { NewProject, emptyProjectDraft } from './components/NewProject';
@@ -51,11 +55,12 @@ import {
 import { useBrowserSessions } from './browserSessions';
 import { PhoneLink } from './components/PhoneLink';
 import { providerState, Sidebar } from './components/Sidebar';
-import { MenuIcon, MicIcon, PanelIcon } from './components/icons';
+import { MenuIcon, MicIcon, PanelIcon, SparkleIcon } from './components/icons';
 import { useI18n, useT } from './i18n';
 import {
   OPEN_BRIEF,
   OPEN_INBOX,
+  OPEN_LEAD_ASK,
   PUSH_RESYNC_MS,
   PageAlerts,
   SOUND_UNLOCK_EVENTS,
@@ -63,10 +68,12 @@ import {
   isIos,
   listenForClicks,
   opensInbox,
+  opensLeadAsk,
   syncPush,
   unlockSound,
   useAlertPrefs,
 } from './alerts';
+import { PREVIEW_WIDTH_KEY, storedPreviewWidth } from './appPreview';
 import { EMPTY_INBOX, readOnView, readViewKey, sameSummary } from './inbox';
 import { inboxCount } from './suggestions';
 import { refreshLimits } from './limits';
@@ -93,12 +100,14 @@ import { markKitsSetupDone, pendingTour, readGuide, readKitsSetupDone, shouldOff
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
+const TaskBoard = lazyPart(() => import('./components/TaskBoard').then((m) => m.TaskBoard));
 const Onboarding = lazyPart(() => import('./components/Onboarding').then((m) => m.Onboarding));
 const ReportDialog = lazyPart(() => import('./components/ReportDialog').then((m) => m.ReportDialog));
 const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialog').then((m) => m.SandboxSetupDialog));
 const WithheldEnvDialog = lazyPart(() => import('./components/WithheldEnvDialog').then((m) => m.WithheldEnvDialog));
 const BranchDialog = lazyPart(() => import('./components/BranchDialog').then((m) => m.BranchDialog));
 const InboxDialog = lazyPart(() => import('./components/InboxDialog').then((m) => m.InboxDialog));
+const LeadAskPanel = lazyPart(() => import('./components/LeadAskPanel').then((m) => m.LeadAskPanel));
 
 type SeenMap = Record<string, number>;
 const SEEN_KEY = 'relay:seen';
@@ -231,6 +240,31 @@ function RelayApp() {
   }, []);
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
+  // Global read-only Ask the Lead Member right-hand side panel (runs in the background on the server).
+  const [leadAskOpen, setLeadAskOpen] = useState(false);
+  const leadAskOpenRef = useRef(leadAskOpen);
+  leadAskOpenRef.current = leadAskOpen;
+  const [leadAskWidth, setLeadAskWidth] = useState<number | undefined>(() => {
+    try {
+      return storedPreviewWidth(localStorage.getItem(PREVIEW_WIDTH_KEY));
+    } catch {
+      return undefined;
+    }
+  });
+  const resizeLeadAsk = useCallback((width: number | undefined, final: boolean) => {
+    setLeadAskWidth(width);
+    if (!final) return;
+    try {
+      if (width === undefined) localStorage.removeItem(PREVIEW_WIDTH_KEY);
+      else localStorage.setItem(PREVIEW_WIDTH_KEY, String(width));
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+  const toggleLeadAsk = useCallback(() => {
+    setSidebarOpen(false);
+    setLeadAskOpen((open) => !open);
+  }, []);
   const openTour = () => {
     setTourAsk(false);
     setTourOpen(true);
@@ -374,6 +408,7 @@ function RelayApp() {
         viewing: () => (routeNow.current.page === 'chat' ? routeNow.current.id : undefined),
         viewingProject: () => (routeNow.current.page === 'task' ? routeNow.current.id : undefined),
         viewingBrief: () => viewingBriefRef.current,
+        viewingLeadAsk: () => leadAskOpenRef.current,
         conversation: (id) => api.getConversation(id),
         messages: () => messagesNow.current.notifications,
         suggestionMessages: () => messagesNow.current.suggestions,
@@ -397,6 +432,8 @@ function RelayApp() {
   const shown = useRef(0);
   /** When the list shown was asked for (the alerts start again only from a list asked for after the page came back). */
   const listAskedAt = useRef(0);
+  const lastListJson = useRef('');
+  const lastGroupsJson = useRef('');
   const refreshConversations = useCallback(() => {
     const n = ++asked.current;
     const askedAt = Date.now();
@@ -413,9 +450,18 @@ function RelayApp() {
       }
       shown.current = n;
       listAskedAt.current = askedAt;
-      setConversations(list.value);
-      if (g.status === 'fulfilled') setGroups(g.value);
-      else console.error(g.reason);
+      const listJson = JSON.stringify(list.value);
+      if (listJson !== lastListJson.current) {
+        lastListJson.current = listJson;
+        setConversations(list.value);
+      }
+      if (g.status === 'fulfilled') {
+        const groupsJson = JSON.stringify(g.value);
+        if (groupsJson !== lastGroupsJson.current) {
+          lastGroupsJson.current = groupsJson;
+          setGroups(g.value);
+        }
+      } else console.error(g.reason);
       if (box.status === 'fulfilled') setInbox((was) => (sameSummary(was, box.value) ? was : box.value));
       else console.error(box.reason);
       setLoaded(true);
@@ -433,6 +479,7 @@ function RelayApp() {
       await api.pinConversation(id, pinned);
       // The write is confirmed. Ignore any list requested before it, then refresh for the server's timestamp.
       shown.current = asked.current + 1;
+      lastListJson.current = '';
       setConversations((list) => list.map((c) => (c.id === id ? { ...c, pinnedAt: at } : c)));
     } catch (e) {
       alert(t.sidebar.pinFailed((e as Error).message));
@@ -471,6 +518,15 @@ function RelayApp() {
   useEffect(() => {
     refreshConversations();
     void refreshProviderInfo();
+    void api
+      .tts()
+      .then((s) => {
+        ttsPlayer.syncStatus(s);
+        if (s.mode === 'local' && s.local.ready && s.local.warmup?.state === 'idle' && s.local.job?.state !== 'running') {
+          void api.prepareTts().catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
   }, [refreshConversations, refreshProviderInfo]);
 
   // What you have already seen of each conversation, to mark replies that arrived while you were elsewhere.
@@ -522,6 +578,46 @@ function RelayApp() {
   const newestSuggestion = inbox.suggestions?.newest;
   const adjustmentNoticeKey = inbox.projectAdjustments?.map((a) => a.id).join(',') ?? '';
   const briefNoticeKey = inbox.projectBriefs?.map((b) => b.id).join(',') ?? '';
+  const workspaceAskNoticeKey = inbox.workspaceAsks?.map((w) => w.id).join(',') ?? '';
+  const workspaceAskSyncSignal = `${inbox.workspaceAskRunning ? '1' : '0'}:${workspaceAskNoticeKey}`;
+  const leadAskStatus = workspaceAskButtonStatus(Boolean(inbox.workspaceAskRunning), inbox.workspaceAsks?.[0]?.kind);
+
+  // Mark global Ask-the-Lead notifications read automatically while the side panel is open and focused,
+  // including when returning window focus or tab visibility while the panel is already open.
+  const markingLeadAsk = useRef(false);
+  useEffect(() => {
+    if (!leadAskOpen || !inbox.workspaceAsks?.length) return;
+    const markIfFocused = () => {
+      if (markingLeadAsk.current) return;
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      markingLeadAsk.current = true;
+      api
+        .readNotifications({ workspaceAsk: true })
+        .catch(() => undefined)
+        .finally(() => {
+          markingLeadAsk.current = false;
+          refreshConversations();
+        });
+    };
+    markIfFocused();
+    window.addEventListener('focus', markIfFocused);
+    document.addEventListener('visibilitychange', markIfFocused);
+    return () => {
+      window.removeEventListener('focus', markIfFocused);
+      document.removeEventListener('visibilitychange', markIfFocused);
+    };
+  }, [leadAskOpen, workspaceAskNoticeKey, inbox.workspaceAsks?.length, refreshConversations]);
+
+  // Poll slightly faster while a global Ask-the-Lead run is working in the background so the
+  // sidebar indicator flips to "new reply" and notifications fire promptly.
+  useEffect(() => {
+    if (!inbox.workspaceAskRunning) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshConversations();
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [inbox.workspaceAskRunning, refreshConversations]);
+
   useEffect(() => {
     if (loaded) alerts.heardSuggestions(inboxNow.current.suggestions);
   }, [loaded, newestSuggestion, alerts]);
@@ -532,22 +628,35 @@ function RelayApp() {
     if (loaded) alerts.heardProjectBriefs(inboxNow.current.projectBriefs);
   }, [loaded, briefNoticeKey, alerts]);
   useEffect(() => {
+    if (loaded) alerts.heardWorkspaceAsks(inboxNow.current.workspaceAsks);
+  }, [loaded, workspaceAskNoticeKey, alerts]);
+  useEffect(() => {
     if (loaded) alerts.heard(conversations, listAskedAt.current);
   }, [loaded, conversations, alerts]);
   // A notification of suggestions opens the inbox over the page shown when it is clicked (`OPEN_INBOX`);
-  // the link itself (#/inbox: a new window opened with it, or one followed) opens it over the start page.
+  // a global Ask-the-Lead notification opens the right-hand side panel (`OPEN_LEAD_ASK` / `#/ask-lead`).
   useEffect(() => {
-    const open = () => setInboxOpen(true);
+    const openInbox = () => setInboxOpen(true);
+    const openLeadAsk = () => {
+      setSidebarOpen(false);
+      setLeadAskOpen(true);
+    };
     const onHash = () => {
-      if (!opensInbox(window.location.hash)) return;
-      open();
-      history.replaceState(null, '', hashFor({ page: 'home' }));
+      if (opensInbox(window.location.hash)) {
+        openInbox();
+        history.replaceState(null, '', hashFor({ page: 'home' }));
+      } else if (opensLeadAsk(window.location.hash)) {
+        openLeadAsk();
+        history.replaceState(null, '', hashFor({ page: 'home' }));
+      }
     };
     onHash();
-    window.addEventListener(OPEN_INBOX, open);
+    window.addEventListener(OPEN_INBOX, openInbox);
+    window.addEventListener(OPEN_LEAD_ASK, openLeadAsk);
     window.addEventListener('hashchange', onHash);
     return () => {
-      window.removeEventListener(OPEN_INBOX, open);
+      window.removeEventListener(OPEN_INBOX, openInbox);
+      window.removeEventListener(OPEN_LEAD_ASK, openLeadAsk);
       window.removeEventListener('hashchange', onHash);
     };
   }, []);
@@ -577,6 +686,7 @@ function RelayApp() {
     const onHide = () => api.presence(false, alerts.id);
     const resync = setInterval(() => void syncPush(api, alertPrefsNow()), PUSH_RESYNC_MS);
     // Browsers let a page play a sound only after the user did something on it.
+    // Keep the lightweight check attached so Safari/iOS AudioContext recovers from 'interrupted' after lock/background.
     const unlock = () => alertPrefsNow().sound && unlockSound();
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onHide);
@@ -669,9 +779,20 @@ function RelayApp() {
   // Closed without Later (Escape, ×): not offered again while the page is open.
   const [closedFor, setClosedFor] = useState<string>();
   const offerable = shouldOffer(update, dismissed, isAppWindow(navigator.userAgent), closedFor);
+  // What the sandboxes lack here, asked as New chat opens, once in this browser (src/web/sandboxSetup.ts):
+  // Not now or Install answers it for good, Escape or × for this page only; Settings → Advanced → Sandboxes keeps it.
+  const [sandboxAsked, setSandboxAsked] = useState(readAsked);
+  const [sandboxClosed, setSandboxClosed] = useState(false);
+  const [envSeen, setEnvSeen] = useState(readNoticeSeen);
+  // Only watch global typing bursts while an auto-shown dialog could actually open (avoids re-rendering RelayApp on every composer burst).
+  const watchTyping = offerable || (route.page === 'new' && ((!sandboxAsked && !sandboxClosed) || !envSeen));
   // Typing into a text field holds the dialog back, so it takes no keys meant for it.
   const [typing, setTyping] = useState(false);
   useEffect(() => {
+    if (!watchTyping) {
+      setTyping(false);
+      return;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onKey = (e: KeyboardEvent) => {
       if (!typesText(e.target as HTMLElement | null)) return;
@@ -684,16 +805,12 @@ function RelayApp() {
       document.removeEventListener('keydown', onKey, true);
       clearTimeout(timer);
     };
-  }, []);
+  }, [watchTyping]);
   const [offer, setOffer] = useState(false);
   useEffect(() => {
     setOffer((showing) => offerShows(showing, { offerable, tourOpen, dialogsOpen: dialogs, typing, held }));
   }, [offerable, tourOpen, dialogs, typing, held]);
 
-  // What the sandboxes lack here, asked as New chat opens, once in this browser (src/web/sandboxSetup.ts):
-  // Not now or Install answers it for good, Escape or × for this page only; Settings → Advanced → Sandboxes keeps it.
-  const [sandboxAsked, setSandboxAsked] = useState(readAsked);
-  const [sandboxClosed, setSandboxClosed] = useState(false);
   const sandbox = useSandboxSetup(route.page === 'new' && !sandboxAsked && !sandboxClosed);
   const [sandboxOpen, setSandboxOpen] = useState(false);
   /** What the notice of the keys a CLI is not given lists while it is open (below), taken as it opens. */
@@ -716,7 +833,6 @@ function RelayApp() {
 
   // The keys of the server's environment some CLI is not given, said once in this browser as New chat
   // opens (src/web/agentEnv.ts), after the sandboxes' dialog and never beside it; Settings keeps them.
-  const [envSeen, setEnvSeen] = useState(readNoticeSeen);
   const [envView, setEnvView] = useState<SettingsView>();
   const installedCli = (p: Provider) => providers.some((s) => s.provider === p && s.installed);
   // Asked again each time New chat opens while the notice is still to be seen: Settings may have changed it.
@@ -845,6 +961,9 @@ function RelayApp() {
           onOpenInbox={() => setInboxOpen(true)}
           onHome={() => setSidebarOpen(false)}
           onOpenReport={() => openReport()}
+          onOpenLeadAsk={toggleLeadAsk}
+          leadAskOpen={leadAskOpen}
+          leadAskStatus={leadAskStatus}
           newGroupToken={newGroupToken}
           onNewMeeting={() => void startNewMeeting()}
           voiceControlOpen={voiceControlOpen}
@@ -863,6 +982,7 @@ function RelayApp() {
           onChanged={refreshConversations}
           onDeleted={(id) => {
             void meetingManager.onConversationDeleted(id);
+            ttsPlayer.onConversationDeleted(id);
             refreshConversations();
             if (route.page === 'chat' && route.id === id) navigate({ page: 'home' });
           }}
@@ -899,7 +1019,23 @@ function RelayApp() {
             onFocusAnchor={focusAnchor}
             onActiveChange={setVoiceControlActive}
           />
-          <main className="main">
+          <TtsPlaybackStrip
+            currentChatId={route.page === 'chat' ? route.id : undefined}
+            existingChatIds={existingChatIds}
+            suppressSourcePrefix={leadAskOpen ? 'lead-ask:' : undefined}
+            onGoToMessage={(convId, messageId) => {
+              if (route.page !== 'chat' || route.id !== convId) {
+                navigate({ page: 'chat', id: convId });
+                if (messageId) setTimeout(() => revealMessage(replyElementId(messageId)), 250);
+              } else if (messageId) {
+                revealMessage(replyElementId(messageId));
+              }
+            }}
+          />
+          <main
+            className={`main${leadAskOpen ? ' lead-ask-open' : ''}`}
+            style={leadAskOpen && leadAskWidth !== undefined ? { ['--preview-width' as string]: `${leadAskWidth}px` } : undefined}
+          >
             <SeasonalBackdrop intensity={route.page === 'home' ? 'hero' : 'subtle'} />
             <button
               className="menu-button"
@@ -934,6 +1070,32 @@ function RelayApp() {
                 >
                   <MicIcon size={17} />
                 </button>
+                {(() => {
+                  const statusText =
+                    leadAskStatus === 'running'
+                      ? t.sidebar.askLeadStatusRunning
+                      : leadAskStatus === 'unread'
+                        ? t.sidebar.askLeadStatusUnread
+                        : leadAskStatus === 'error'
+                          ? t.sidebar.askLeadStatusError
+                          : '';
+                  const label = statusText ? `${t.sidebar.askLeadTitle} · ${statusText}` : t.sidebar.askLeadTitle;
+                  return (
+                    <button
+                      type="button"
+                      className={`icon-button lead-ask-tool-btn${leadAskStatus !== 'idle' ? ` is-${leadAskStatus}` : ''}`}
+                      onClick={toggleLeadAsk}
+                      aria-pressed={leadAskOpen}
+                      aria-label={label}
+                      title={label}
+                    >
+                      {leadAskStatus === 'running' ? <LogoSpinner size={15} /> : <SparkleIcon size={17} />}
+                      {(leadAskStatus === 'unread' || leadAskStatus === 'error') && (
+                        <span className={`lead-ask-corner-dot ${leadAskStatus}`} aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             )}
             {route.page === 'home' && (
@@ -1021,15 +1183,17 @@ function RelayApp() {
               />
             )}
             {route.page === 'task' && (
-              <TaskBoard
-                key={route.id}
-                id={route.id}
-                section={route.section}
-                adjustments={route.adjustments}
-                conversations={conversations}
-                seen={seen ?? {}}
-                onChanged={refreshConversations}
-              />
+              <Deferred inPage>
+                <TaskBoard
+                  key={route.id}
+                  id={route.id}
+                  section={route.section}
+                  adjustments={route.adjustments}
+                  conversations={conversations}
+                  seen={seen ?? {}}
+                  onChanged={refreshConversations}
+                />
+              </Deferred>
             )}
             {route.page === 'settings' && (
               <Deferred inPage>
@@ -1048,6 +1212,22 @@ function RelayApp() {
                   update={update}
                   onCheckUpdate={checkUpdate}
                   onInstallUpdate={installUpdate}
+                />
+              </Deferred>
+            )}
+            {leadAskOpen && (
+              <Deferred inPage onClose={() => setLeadAskOpen(false)}>
+                <LeadAskPanel
+                  hasReadyMember={providers.length ? providers.some((p) => providerState(p) === 'ok') : true}
+                  conversations={conversations}
+                  groups={groups}
+                  syncSignal={workspaceAskSyncSignal}
+                  onUpdated={refreshConversations}
+                  onOpenInbox={() => setInboxOpen(true)}
+                  onOpenTour={openTour}
+                  onNavigated={() => setSidebarOpen(false)}
+                  onResize={resizeLeadAsk}
+                  onClose={() => setLeadAskOpen(false)}
                 />
               </Deferred>
             )}

@@ -117,7 +117,10 @@ function userText(m: ChatMessage): string {
 export function userMessages(messages: ChatMessage[]): string[] {
   const L = APPROVAL_REVIEW_LIMITS;
   const texts = messages
-    .filter((m) => m.author.kind === 'user' && !m.suggested && m.eventSource !== 'job' && !m.autoFix && !m.taskWake)
+    .filter(
+      (m) =>
+        m.author.kind === 'user' && !m.suggested && m.eventSource !== 'job' && !m.autoFix && !m.taskWake && !m.cardAnswer && !m.uiReply,
+    )
     .map(userText)
     .filter(Boolean)
     .slice(-L.messages)

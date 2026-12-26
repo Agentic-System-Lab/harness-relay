@@ -43,6 +43,14 @@ describe('server configuration from the environment', () => {
       memberAvatars: true,
       headlessWindows: false,
       telemetry: false,
+      workspaceIndex: true,
+      workspaceIndexMinFiles: 10,
+      workspaceIndexMaxFileKb: 2048,
+      workspaceIndexMaxFiles: 10_000,
+      workspaceIndexMaxRows: 100,
+      workspaceIndexMaxChars: 16_000,
+      costProxy: 'medium',
+      costProxyMaxBodyMb: 32,
     });
     expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
     const blank = readConfig({
@@ -518,5 +526,60 @@ describe('server configuration from the environment', () => {
     expect(ENV_LIMITS).toEqual({});
     expect(CONFIG.runCode).toBe(false);
     expect(CONFIG.rlmModel).toBeUndefined();
+    expect(CONFIG.workspaceIndex).toBe(false);
+    expect(CONFIG.workspaceIndexMinFiles).toBe(10);
+    expect(CONFIG.workspaceIndexMaxFileKb).toBe(2048);
+    expect(CONFIG.workspaceIndexMaxFiles).toBe(10_000);
+    expect(CONFIG.workspaceIndexMaxRows).toBe(100);
+    expect(CONFIG.workspaceIndexMaxChars).toBe(16_000);
+    expect(CONFIG.costProxy).toBe('off');
+    expect(CONFIG.costProxyMaxBodyMb).toBe(32);
+  });
+
+  it('parses RELAY_WORKSPACE_INDEX_* and RELAY_COST_PROXY_* env vars', () => {
+    const off = readConfig({
+      RELAY_WORKSPACE_INDEX: 'off',
+      RELAY_WORKSPACE_INDEX_MIN_FILES: '250',
+      RELAY_WORKSPACE_INDEX_MAX_FILE_KB: '4096',
+      RELAY_WORKSPACE_INDEX_MAX_FILES: '25000',
+      RELAY_WORKSPACE_INDEX_MAX_ROWS: '200',
+      RELAY_WORKSPACE_INDEX_MAX_CHARS: '32000',
+      RELAY_COST_PROXY: 'off',
+      RELAY_COST_PROXY_MAX_BODY_MB: '64',
+    });
+    expect(off.problems).toEqual([]);
+    expect(off.config.workspaceIndex).toBe(false);
+    expect(off.config.workspaceIndexMinFiles).toBe(250);
+    expect(off.config.workspaceIndexMaxFileKb).toBe(4096);
+    expect(off.config.workspaceIndexMaxFiles).toBe(25_000);
+    expect(off.config.workspaceIndexMaxRows).toBe(200);
+    expect(off.config.workspaceIndexMaxChars).toBe(32_000);
+    expect(off.config.costProxy).toBe('off');
+    expect(off.config.costProxyMaxBodyMb).toBe(64);
+
+    const heavy = readConfig({ RELAY_COST_PROXY: 'heavy', RELAY_WORKSPACE_INDEX_MIN_FILES: '0' });
+    expect(heavy.problems).toEqual([]);
+    expect(heavy.config.costProxy).toBe('heavy');
+    expect(heavy.config.workspaceIndexMinFiles).toBe(0);
+
+    const bad = readConfig({
+      RELAY_COST_PROXY: 'turbo',
+      RELAY_WORKSPACE_INDEX: 'maybe',
+      RELAY_WORKSPACE_INDEX_MIN_FILES: '-5',
+      RELAY_WORKSPACE_INDEX_MAX_FILE_KB: '10',
+      RELAY_WORKSPACE_INDEX_MAX_FILES: '5',
+      RELAY_WORKSPACE_INDEX_MAX_ROWS: '1000',
+      RELAY_WORKSPACE_INDEX_MAX_CHARS: '50',
+      RELAY_COST_PROXY_MAX_BODY_MB: '0',
+    });
+    expect(bad.problems).toHaveLength(8);
+    expect(bad.config.costProxy).toBe('medium');
+    expect(bad.config.workspaceIndex).toBe(false);
+    expect(bad.config.workspaceIndexMinFiles).toBe(10);
+    expect(bad.config.workspaceIndexMaxFileKb).toBe(2048);
+    expect(bad.config.workspaceIndexMaxFiles).toBe(10_000);
+    expect(bad.config.workspaceIndexMaxRows).toBe(100);
+    expect(bad.config.workspaceIndexMaxChars).toBe(16_000);
+    expect(bad.config.costProxyMaxBodyMb).toBe(32);
   });
 });

@@ -388,9 +388,10 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 
 ## 自訂 ACP 成員
 
-除了上述五個內建開源 agent，使用者也可以從 **設定 → 成員 → 自訂 ACP 成員** 接入任何相容 ACP stdio 的 CLI（`acp:<slug>`，實作位於 `src/server/customAcpProbe.ts`、`src/server/customAcpStore.ts`、`src/server/agents/customAcp.ts` 與 `src/shared/customAcp.ts`）。
+除了上述五個內建開源 agent，使用者也可以從 **設定 → 成員 → 自訂 ACP 成員** 接入任何相容 ACP stdio 的 CLI（例如 Qwen Code 的 `qwen --acp` 或 MiniMax Code 的 `mcode acp`；`acp:<slug>`，實作位於 `src/server/customAcpProbe.ts`、`src/server/customAcpStore.ts`、`src/server/agents/customAcp.ts` 與 `src/shared/customAcp.ts`）。接上後，每位自訂 ACP 成員在 **設定 → 成員** 都擁有與內建成員一致的獨立成員卡片（`#/settings/acp:<slug>`），包含狀態膠囊、暫停／恢復、預設模型與思考程度選單，以及可展開的執行檔與 ACP 連線設定。
 
-- **自動相容性與安全檢查（`POST /api/custom-acp/probe`）：** 新增前 Harness Relay 會自動執行離線探測（帶 `fs: false, terminal: false` 的 `initialize`、`session/new`、關閉 stdin 退出，以及 macOS/Linux 上的唯讀 OS 沙箱 `initialize` 測試）：
+- **自動相容性與安全檢查（`POST /api/custom-acp/probe`）：** 新增前 Harness Relay 會自動執行離線探測（帶 `fs: false, terminal: false` 的 `initialize`、`session/new`、關閉 stdin 退出，以及 macOS/Linux 上的唯讀 OS 沙箱 `initialize` + `session/new` 測試）。在「使用模型連線（`backend`）」模式下，探測會注入無害的離線本機佔位變數（絕不傳遞真實 API 金鑰），讓需要在 `session/new` 讀到 API 金鑰與模型變數的 CLI（如 Qwen Code）能完成不消耗 token 的握手，並自動過濾佔位模型：
   - **阻擋項目（拒絕新增，HTTP 422）：** `binary-found`、`jsonrpc-stdio`、`acp-initialize`、`acp-session-new`、`acp-no-host-fs-terminal`。每項皆附失敗原因、具體修改建議與一鍵寄信通知按鈕。
   - **設計與安全警告（確認後仍可新增）：** `safety-sandbox`、`safety-permission-modes`、`safety-own-credentials`、`safety-host-callback-attempted`、`design-no-session-resume`、`design-no-model-selection`、`design-no-mcp-http`、`design-no-image-input`、`design-unclean-exit`。
-- **伺服器端強制驗證與 Bend 形式驗證：** `POST /api/custom-acp` 與 `PUT /api/custom-acp/:id` 絕不信任前端傳入的檢查結果，一律核對與 `(bin, args, authMode)` 綁定的伺服器 `probeId` 或即時重跑檢查。非完全存取下自訂 ACP 成員一律跑在 Harness Relay 自己的 OS 沙箱內（fail-closed）、拒絕主機 `fs/*`／`terminal/*` 回呼（`-32601`），且僅回覆 `allow_once`／`reject_once`。所有准入與執行期安全不變量皆已在 `bend/custom_acp.bend` 完成機械證明。
+- **執行期相容性與沙箱隔離：** 非完全存取下自訂 ACP 成員一律跑在 Harness Relay 自己的 OS 沙箱內（fail-closed）、拒絕主機 `fs/*`／`terminal/*` 回呼（`-32601`）、僅回覆 `allow_once`／`reject_once`，並對權限設定選項（如 MiniMax Code 的 `permissionMode`）強制在非完全存取下選用 `default`／詢問模式（絕不選用 `auto` 或 `bypassPermissions`）。`backend` 模式會同時注入 `OPENAI_MODEL`／`ANTHROPIC_MODEL`（與 xAI 的 OpenAI 相容位址）、對應包裹後的 ACP 模型 ID（如 Qwen Code 的 `$runtime|...`），並支援從 `session/update` 的 `_meta.usage` 讀取用量。`own` 模式在非完全存取下會將已知 CLI 憑證資料夾（`.qwen`、`.minimax`／`.minimax-<profile>`）僅複製一般檔案（絕不跟隨符號連結）至該成員獨立可寫的隔離 `state` 家目錄，讓使用者真實的 `$HOME` 保持唯讀。
+- **伺服器端強制驗證與 Bend 形式驗證：** `POST /api/custom-acp` 與 `PUT /api/custom-acp/:id` 絕不信任前端傳入的檢查結果，一律核對與 `(bin, args, authMode)` 綁定的伺服器 `probeId` 或即時重跑檢查。所有准入、沙箱、主機回呼、權限選項與權限設定選項安全不變量皆已在 `bend/custom_acp.bend` 完成機械證明。

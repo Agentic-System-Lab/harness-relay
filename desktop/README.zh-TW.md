@@ -26,7 +26,7 @@ npm install --prefix desktop     # Electron、electron-builder 與 esbuild，一
 | `npm run desktop:typecheck` | 檢查 app 的型別（`desktop/tsconfig.json`） |
 | `npm --prefix desktop run format` | 用 Prettier 排版 app 的程式碼，設定和 repository 相同（`.prettierrc.json`；`desktop/.prettierignore`：它不動的檔案）；`format:check` 只檢查。根目錄的 `npm run format` 也會排版它 |
 | `npx tsx desktop/scripts/smoke.ts` | 用 app 的方式執行打包好的伺服器（以一般的 Node 代替 Electron），檢查 app 需要它做到的事，包括由 e2e 的假 CLI 回答一個問題 |
-| `npx tsx desktop/scripts/check-package.ts` | 照發佈時的方式檢查 `desktop/release/` 裡打包好的 app：它的 fuse、資源、伺服器的檔案裡沒有 `github_pat_` token、app 的檔案裡也沒有 token 的文字、它自己的環境變數 `RELAY_UPDATES_REPO` 與 `RELAY_UPDATES_TOKEN` 指定的 repository 與（編碼後的）token（請給它建置時的值），以及它自己的 `--smoke-test`（其中 e2e 的假 CLI 會回答一個問題；Linux 上要在 `xvfb-run` 下執行）；在 Windows 上設定 `RELAY_CHECK_WSL=1` 時，還會跑 `--smoke-test-wsl`，讓伺服器在 WSL2 中執行（用檢查自己的發行版，下載 Ubuntu 與 Node.js，結束後移除；也檢查以小寫與短檔名拼寫的 Windows AppData 都會拒絕編輯模式，以及那裡關掉了 interop、`cmd.exe` 啟動不了）。兩者都要寫出報告才算通過 |
+| `npx tsx desktop/scripts/check-package.ts` | 照發佈時的方式檢查 `desktop/release/` 裡打包好的 app：它的 fuse、資源、各平台圖示（`app.asar` 裡的執行期 PNG、macOS 的 `icon.icns` 與 `Info.plist`、Windows 的 `resources/icon.ico` 與嵌入的 PE `RT_GROUP_ICON`（小於 256 為 DIB、256 為 PNG）、Linux 的 hicolor 圖示組與 `desktopName`）、伺服器的檔案裡沒有 `github_pat_` token、app 的檔案裡也沒有 token 的文字、它自己的環境變數 `RELAY_UPDATES_REPO` 與 `RELAY_UPDATES_TOKEN` 指定的 repository 與（編碼後的）token（請給它建置時的值），以及它自己的 `--smoke-test`（其中 e2e 的假 CLI 會回答一個問題；Linux 上要在 `xvfb-run` 下執行）；在 Windows 上設定 `RELAY_CHECK_WSL=1` 時，還會跑 `--smoke-test-wsl`，讓伺服器在 WSL2 中執行（用檢查自己的發行版，下載 Ubuntu 與 Node.js，結束後移除；也檢查以小寫與短檔名拼寫的 Windows AppData 都會拒絕編輯模式，以及那裡關掉了 interop、`cmd.exe` 啟動不了）。兩者都要寫出報告才算通過 |
 
 有 Harness Relay 從 `desktop/release/` 執行時，`npm run desktop:dist` 會拒絕開始：請先結束它，或用 `-- --output <資料夾>` 建置。要和自己的資料分開試用建置結果，見[開發者說明](../docs/developer-guide.zh-TW.md#桌面-app)中「和自己的資料分開試用」的說明。
 
@@ -36,7 +36,7 @@ npm install --prefix desktop     # Electron、electron-builder 與 esbuild，一
 src/main.ts          視窗、系統匣選單、更新、它自己的檢查（--smoke-test）與 app 的生命週期；
                      唯一匯入 electron 的檔案
 src/supervisor.ts    啟動、看顧與停止伺服器；登入連結，以及有幾個對話的 agent 正在工作
-src/env.ts           登入 shell 的環境（Windows 則是重新啟動時讀取的環境），以及伺服器的環境
+src/env.ts           登入 shell 的環境（Windows 則是重新啟動時讀取的環境）、伺服器的環境，以及全新安裝 ~/harnessrelay/chats 資料夾建立
 src/wsl.ts           在 Windows 上預設讓伺服器在 WSL2 中執行：設定 app 自己的發行版（HarnessRelay）、
                      透過系統管理員提權引導安裝／更新 WSL（`wsl --install --no-distribution`、`wsl --update`）與自動套用，
                      把伺服器複製進去、透過 wsl.exe 在那裡執行，訊息走 stdio，以及 Windows 路徑的轉換
@@ -52,22 +52,23 @@ src/displayPicker.ts 會議的 getDisplayMedia 拿到什麼：macOS 15 以後是
                      螢幕與視窗選擇畫面；影像旁邊附上系統聲音（loopback）
 ../src/server/tailscale.ts  分享到 tailnet（tailscale serve）
 src/autostart.ts     Linux 上的登入時開啟
-src/prefs.ts         desktop.json：port、視窗大小、tailnet 名稱、語言、伺服器在哪裡執行
+src/prefs.ts         desktop.json：port、視窗大小、tailnet 名稱、語言、伺服器在哪裡執行，以及預設資料夾選擇
 src/profile.ts       視窗的瀏覽器資料夾，不讓 agent 讀取
 src/log.ts           伺服器的紀錄
 src/manifest.ts      app 資料夾的 package.json
 src/i18n.ts          選單與對話框的文字，兩種語言，用視窗裡對話介面的那一種
-src/icons.ts         系統匣圖示
+src/icons.ts         應用程式、視窗與系統匣圖示（Windows 多解析度 ICO，小於 256 為 DIB、256 為 PNG；Linux hicolor 圖示組；macOS 樣板／ICNS 檢查；PE 圖示檢查）
 scripts/build.ts     把伺服器與 app 打包到 build/（發佈時用 RELAY_VERSION，否則是 -dev 建置；
                      下載更新的地方用 RELAY_UPDATES_REPO 與 RELAY_UPDATES_TOKEN；它會寫出
                      build/update-source.txt，也就是它們的指紋，給發佈 workflow 用）
 scripts/dist.ts      npm run desktop:dist（electron-builder）
 scripts/smoke.ts     以 app 的方式執行打包好的伺服器；parent-port.mjs 代替 Electron 的 parentPort
 scripts/check-package.ts、scripts/packaged.ts   打包好的 app 的檢查
-electron-builder.yml 安裝檔；entitlements.mac.plist 與 macos/（各語言的麥克風使用說明）
+electron-builder.yml 安裝檔；entitlements.mac.plist 與 macos/（各語言的麥克風使用說明）；
+                     nsis/installer.nsh（更新時重新整理現有的 Windows 捷徑並清除 Shell 圖示快取）
 ```
 
-伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息，在 WSL2 中則透過伺服器的 stdin 與 stdout：開始監聽、登入連結、忙碌狀態、關閉、更新、Windows WSL2 狀態與設定要求，以及在 WSL2 中 Windows 的選擇資料夾對話框）、`src/server/updates.ts`（聊天中的更新）與 `src/server/desktopWsl.ts`（設定頁與新對話裡的 Windows WSL2 引導設定）。
+伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息，在 WSL2 中則透過伺服器的 stdin 與 stdout：開始監聽、登入連結、忙碌狀態、關閉、更新、Windows WSL2 狀態與設定要求、即時 Tailscale 手機網址查詢，以及在 WSL2 中 Windows 的選擇資料夾對話框）、`src/server/updates.ts`（聊天中的更新）與 `src/server/desktopWsl.ts`（設定頁與新對話裡的 Windows WSL2 引導設定）。
 
 桌面版的應用程式預覽使用聊天視窗中的獨立 frame。於 `src/lifecycle.ts`，`guardContents()` 只允許子 frame 重新導向到自己的 origin；跨 origin 的子 frame 重新導向會被阻擋，且無法開啟系統瀏覽器。主視窗仍由原本的導覽規則處理。打包驗證會透過伺服器開啟靜態預覽、確認其專屬 origin，並停止預覽。詳見[預覽架構](../docs/architecture.zh-TW.md#應用程式預覽)。
 

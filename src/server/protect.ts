@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isBuiltinProvider, PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
@@ -205,6 +205,15 @@ export function relayTmpDir(dataDir = DATA_DIR): string {
   return join(dataDir, 'tmp');
 }
 
+/**
+ * Owner-only parent folder for Copilot's pre-turn sandbox policy check working directories
+ * (`prepareCopilotPolicyHome`): kept outside `os.tmpdir()` (so sandboxed agents cannot race-plant
+ * `.github/hooks`) and outside `relayTmpDir()` (which Copilot's own `deniedPaths` blocks).
+ */
+export function copilotPolicyCwdDir(dataDir = DATA_DIR): string {
+  return join(dataDir, 'copilot-policy-cwd');
+}
+
 /** Kept in every sandbox's deny list before the first agent starts, even before any goal is attached. */
 export function projectInputsRoot(dataDir = DATA_DIR): string {
   return join(dataDir, 'project-inputs');
@@ -253,12 +262,20 @@ export function relayBrowserDir(dataDir = DATA_DIR): string {
  */
 export const RUN_TMP_PREFIXES = {
   claude: 'claude-',
+  claudeAgents: 'claude-agents-',
   cursor: 'cursor-',
   copilot: 'copilot-',
+  copilotAsk: 'relay-copilot-ask-',
   gateway: 'gateway-',
   hook: 'hook-',
   ask: 'ask-',
   interactive: 'interactive-',
+  teams: 'relay-teams-',
+  diarize: 'relay-diarize-',
+  tts: 'relay-tts-',
+  index: 'relay-index-',
+  compose: 'relay-compose-',
+  hosted: 'relay-hosted-',
 } as const;
 
 /**
@@ -286,6 +303,15 @@ export function clearRunTmp(root = relayTmpDir()): void {
     }
   }
   if (left.length) throw new Error(`could not remove ${left.join(', ')}`);
+}
+
+/**
+ * Whether `rel` (the result of `path.relative(root, target)`) escapes `root`: either `..`, starts with
+ * `..<sep>`, or is an absolute path (another Windows drive). A sibling name starting with `..` inside
+ * `root` (such as `..work` or `..env`) is NOT outside.
+ */
+export function isOutsideRel(rel: string): boolean {
+  return rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel);
 }
 
 /**
@@ -535,7 +561,7 @@ function folderKey(path: string, folderId: (path: string) => string | undefined)
  */
 function within(path: string, dir: string, folderId: (path: string) => string | undefined = driveFolderId): boolean {
   const rel = relative(dir, path);
-  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return true;
+  if (rel === '' || !isOutsideRel(rel)) return true;
   const id = onceEach(folderId);
   const target = folderKey(dir, id);
   if (target === undefined) return false;
@@ -557,6 +583,15 @@ export function voiceFolder(dataDir = DATA_DIR): string {
  */
 export function ollamaFolder(dataDir = DATA_DIR): string {
   return join(dataDir, 'ollama');
+}
+
+/**
+ * Where Harness Relay installs its managed System 1 decision-model runtime (`decisionSetup.ts`):
+ * `decision-model` in the data folder. It holds the unsandboxed `ollaya` binary, so it is one of
+ * the folders that agents below full access cannot edit (`agentFolders`).
+ */
+export function decisionModelFolder(dataDir = DATA_DIR): string {
+  return join(dataDir, 'decision-model');
 }
 
 /**
@@ -677,6 +712,7 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     ...(o.accountsDir && o.accountsDir !== o.agentHome ? [o.accountsDir] : []),
     o.clis ?? cliFolder(),
     ollamaFolder(),
+    decisionModelFolder(),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
     // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
     ...windowsProtectedDirs(env),

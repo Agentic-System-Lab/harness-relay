@@ -55,6 +55,12 @@ export interface DesktopPrefs {
    * reboot prompt and surface the real error instead of looping forever.
    */
   wslRebootAt?: number;
+  /**
+   * Which fallback default working directory this desktop install uses when neither `RELAY_DEFAULT_CWD`
+   * nor Settings' saved `default_cwd` is set: `'chats'` (`~/harnessrelay/chats`) for a fresh install,
+   * or `'home'` (the user's home folder) for an existing install upgraded from an earlier version.
+   */
+  defaultFolder?: 'chats' | 'home';
 }
 
 export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: false, port: DEFAULT_PORT };
@@ -83,6 +89,7 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
       ? (raw.voiceShortcut as VoiceShortcut)
       : undefined;
   const runtime = raw.runtime === 'wsl' || raw.runtime === 'native' ? raw.runtime : undefined;
+  const defaultFolder = raw.defaultFolder === 'chats' || raw.defaultFolder === 'home' ? raw.defaultFolder : undefined;
   return {
     keepAwake: typeof raw.keepAwake === 'boolean' ? raw.keepAwake : DEFAULT_PREFS.keepAwake,
     port: typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_PREFS.port,
@@ -100,6 +107,7 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
     ...(raw.wslRebootPending === true && typeof raw.wslRebootAt === 'number' && Number.isFinite(raw.wslRebootAt) && raw.wslRebootAt > 0
       ? { wslRebootAt: Math.floor(raw.wslRebootAt) }
       : {}),
+    ...(defaultFolder ? { defaultFolder } : {}),
   };
 }
 

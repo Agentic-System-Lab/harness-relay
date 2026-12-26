@@ -219,3 +219,19 @@ def wsl_reboot_failure_outcome(
       KeepRebootRequired{}
     case True{} False{} False{} _:
       ClearAndReport{}
+
+# --- 6. Transient WSL distro install retry gate (`shouldRetryWslInstall`) ---
+
+# Retries `wsl --install ... --web-download` ONLY when attempts remain, the failure is a generic
+# `ProbFailed` (never permanent environment errors like missing virtualization or disabled features),
+# and the error is classified as transient (e.g. HTTP 503 Service Unavailable).
+def wsl_should_retry_install(
+  attempt_below_max: Bool,
+  prob: WslProblemKind,
+  is_transient: Bool
+) -> Bool:
+  match attempt_below_max prob is_transient:
+    case True{} ProbFailed{} True{}:
+      True{}
+    case _ _ _:
+      False{}

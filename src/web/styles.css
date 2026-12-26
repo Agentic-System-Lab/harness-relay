@@ -593,7 +593,8 @@ p {
 .sidebar-actions {
   margin-top: -5px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .sidebar-action {
@@ -601,7 +602,7 @@ p {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   border: 1px solid var(--border);
   background: transparent;
@@ -610,12 +611,71 @@ p {
   font-size: 13px;
   color: var(--muted);
   white-space: nowrap;
+  overflow: hidden;
+}
+
+.sidebar-action > svg {
+  flex: none;
+}
+
+.sidebar-action > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sidebar-action:hover,
 .sidebar-action[aria-pressed='true'] {
   background: var(--surface);
   color: var(--text);
+}
+
+.sidebar-action-lead.is-running {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border));
+  background: color-mix(in srgb, var(--info) 7%, transparent);
+}
+
+.sidebar-action-lead.is-unread,
+.sidebar-action-lead.is-error {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.sidebar-action-lead .lead-ask-btn-dot {
+  margin-inline-start: 1px;
+}
+
+.lead-ask-tool-btn {
+  position: relative;
+}
+
+.lead-ask-tool-btn[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.lead-ask-tool-btn.is-running {
+  color: var(--info);
+}
+
+.lead-ask-corner-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+}
+
+.lead-ask-corner-dot.unread {
+  background: var(--ok);
+}
+
+.lead-ask-corner-dot.error {
+  background: var(--danger);
 }
 
 /* Same height as .new-row .new-chat so Search and the list below stay put while naming a group. */
@@ -1103,6 +1163,11 @@ p {
   background: var(--danger);
 }
 
+.health.paused i {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
 .sidebar-bottom .phone-link,
 .sidebar-bottom .settings-link {
   display: flex;
@@ -1251,14 +1316,25 @@ p {
   height: 34px;
 }
 
-/* Clear of the corner's two buttons (expand and the bell: 74px wide, 10px from the edge). */
+/* Clear of the corner's three buttons (expand, bell, and ask lead: 110px wide, 10px from the edge). */
 .sidebar-collapsed .chat-head {
-  padding-left: 96px;
+  padding-left: 132px;
+}
+
+@media (pointer: coarse) {
+  .sidebar-tools .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .sidebar-collapsed .chat-head {
+    padding-left: 160px;
+  }
 }
 
 /* A page's heading starts below the corner's buttons (48px down) while the page reaches under them:
-   up to a window of about 1140px, past which the centred page starts right of them. */
-@media (min-width: 821px) and (max-width: 1140px) {
+   up to a window of about 1220px, past which the centred page starts right of them. */
+@media (min-width: 821px) and (max-width: 1220px) {
   .sidebar-collapsed .page-inner {
     padding-top: 60px;
   }
@@ -2383,6 +2459,11 @@ p {
   scroll-snap-align: start;
 }
 
+.segmented.cli-picker button.paused:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .segmented.wide {
   max-width: 440px;
 }
@@ -2606,7 +2687,7 @@ details.sub .model-picker {
   gap: 2px;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 2px 2px 8px;
+  padding: 3px 2px 3px 8px;
   border-radius: 7px;
   background: var(--surface);
   font-size: 13px;
@@ -2621,12 +2702,11 @@ details.sub .model-picker {
 
 .cwd-chip-path {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .cwd-chip-remove {
+  position: relative;
   flex-shrink: 0;
   width: 22px;
   height: 22px;
@@ -2639,13 +2719,21 @@ details.sub .model-picker {
   line-height: 1;
 }
 
+@media (pointer: coarse) {
+  .cwd-chip-remove::after {
+    content: '';
+    position: absolute;
+    inset: -11px;
+  }
+}
+
 .cwd-chip-remove:hover {
   background: color-mix(in srgb, var(--text) 10%, transparent);
   color: var(--text);
 }
 
 .input-row .cwd-input {
-  min-width: 200px;
+  min-width: min(200px, 100%);
 }
 
 /* While a folder is typed: the Enter key that adds it, at the end of the box */
@@ -3661,14 +3749,25 @@ details.sub .model-picker {
 .question-usage tbody th {
   font-weight: normal;
 }
-.question-usage-decision-pass {
+.question-usage-decision-pass,
+.question-usage-compaction-saved {
   color: var(--ok);
 }
-.question-usage-decision-miss {
+.question-usage-decision-miss,
+.question-usage-compaction-drift {
   color: var(--warn);
+}
+.question-usage-compaction-row th,
+.question-usage-compaction-row td {
+  color: var(--muted);
 }
 .question-usage tfoot {
   color: var(--text);
+}
+.question-usage tfoot tr.question-usage-saved-subtotal th,
+.question-usage tfoot tr.question-usage-saved-subtotal td {
+  color: var(--muted);
+  font-weight: normal;
 }
 .branch-divider {
   display: flex;
@@ -4904,6 +5003,14 @@ video.chat-media {
   color: var(--muted);
 }
 
+.markdown blockquote > :first-child {
+  margin-top: 0;
+}
+
+.markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
 .markdown table {
   border-collapse: collapse;
   display: block;
@@ -5627,9 +5734,7 @@ video.chat-media {
 
 .cwd-line {
   margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   max-width: 840px;
   margin-left: auto;
   margin-right: auto;
@@ -6468,6 +6573,26 @@ video.chat-media {
 .pill.off {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.pill.paused {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+}
+
+.provider-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.paused-member-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
 }
 
 .login-block {
@@ -11527,6 +11652,25 @@ mark.side-follow-up-mark.flash {
   border-bottom: 1px solid var(--border);
 }
 
+.settings-member-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-member-link {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.member-pause-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  white-space: nowrap;
+}
+
 .settings-member-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -11551,6 +11695,7 @@ a.settings-member-row:hover {
 .settings-member-name {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   font-size: 15px;
   font-weight: 600;
 }
@@ -11567,14 +11712,34 @@ a.settings-member-row:hover {
   gap: 4px;
   color: var(--muted);
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .settings-member-state svg {
   color: var(--ok);
 }
 
+.settings-member-state.paused svg {
+  color: var(--muted);
+}
+
 .settings-member-row > svg {
   color: var(--muted);
+}
+
+.settings-member-item.paused .settings-member-name {
+  color: var(--muted);
+}
+
+.settings-member-item.paused .settings-member-row > i,
+.settings-member-item.paused .avatar,
+.provider-card.paused .provider-swatch {
+  opacity: 0.55;
+}
+
+.agent-card.paused,
+.member-row.paused {
+  opacity: 0.9;
 }
 
 .settings-member-list.not-ready .settings-member-name {
@@ -11583,6 +11748,37 @@ a.settings-member-row:hover {
 
 .settings-member-list.not-ready .settings-member-row > i {
   opacity: 0.5;
+}
+
+@media (pointer: coarse) {
+  .member-pause-btn {
+    min-height: 44px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .settings-member-item {
+    gap: 6px;
+  }
+
+  .settings-member-link {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .settings-member-link .settings-member-state {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  .settings-member-link > svg {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
 }
 
 .settings-add-member {
@@ -11602,7 +11798,7 @@ a.settings-member-row:hover {
 }
 
 /* With the sidebar collapsed its buttons sit in the corner: the names start below them. */
-@media (min-width: 821px) and (max-width: 1140px) {
+@media (min-width: 821px) and (max-width: 1220px) {
   .sidebar-collapsed .settings-side {
     top: 60px;
   }
@@ -13611,12 +13807,34 @@ a.share-row-title:focus-visible .inline-link-icon {
    browser (--preview-width, see ChatView / TaskBoard), always leaving the main pane 360 pixels. Percentages are of
    .main's width, for the main pane's margin and the panel (positioned in .main) alike. */
 .chat,
-.task-page {
+.task-page,
+.main.lead-ask-open {
   --preview-w: min(var(--preview-width, min(43%, 760px)), calc(100% - 360px));
 }
 
 :is(.chat, .task-page).previewing {
   margin-inline-end: var(--preview-w);
+}
+
+.main.lead-ask-open {
+  padding-inline-end: var(--preview-w);
+}
+
+/* Avoid reserving --preview-w twice when a chat/project side panel is also open beneath LeadAskPanel. */
+.main.lead-ask-open :is(.chat, .task-page).previewing {
+  margin-inline-end: 0;
+}
+
+.main.lead-ask-open > .home-phone-corner {
+  right: calc(var(--preview-w) + 14px);
+}
+
+.main > .app-preview-resize {
+  z-index: 26;
+}
+
+.lead-ask-panel {
+  z-index: 25;
 }
 
 /* The divider between the chat and the panel: drag it, or focus it and use the arrow keys. */
@@ -13648,6 +13866,12 @@ a.share-row-title:focus-visible .inline-link-icon {
 
 .app-preview-resize:focus-visible {
   outline: none;
+}
+
+/* While any modal dialog is open above the workspace, background panel dividers cannot be hovered or dragged. */
+body:has(.modal-scrim) .app-preview-resize,
+body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
+  pointer-events: none;
 }
 
 /* While it is dragged, the page and the terminal must not take the pointer. */
@@ -13956,6 +14180,12 @@ a.share-row-title:focus-visible .inline-link-icon {
   :is(.chat, .task-page).previewing {
     margin-inline-end: 0;
   }
+  .main.lead-ask-open {
+    padding-inline-end: 0;
+  }
+  .main.lead-ask-open > .home-phone-corner {
+    right: 14px;
+  }
   .app-preview {
     position: fixed;
     inset: 0;
@@ -13963,6 +14193,9 @@ a.share-row-title:focus-visible .inline-link-icon {
     width: 100%;
     border: 0;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .app-preview.lead-ask-panel {
+    z-index: 45;
   }
 }
 
@@ -14370,7 +14603,8 @@ a.share-row-title:focus-visible .inline-link-icon {
 }
 
 .memory-scope select {
-  max-width: 16rem;
+  max-width: min(16rem, 100%);
+  min-width: 0;
 }
 
 .memory-list-head {
@@ -14416,6 +14650,7 @@ a.share-row-title:focus-visible .inline-link-icon {
   flex-wrap: wrap;
   gap: 2px 10px;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .memory-id {
@@ -15715,8 +15950,15 @@ mark.side-follow-up-mark:focus-visible {
 .side-follow-up-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   min-width: 0;
+}
+
+.side-follow-up-title-row .provider-tag,
+.side-follow-up-title-row .task-tag {
+  white-space: nowrap;
+  flex: none;
 }
 
 .side-follow-up-privacy {
@@ -15950,12 +16192,18 @@ mark.side-follow-up-mark:focus-visible {
 .side-follow-up-msg-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
+  min-height: 28px;
   flex-wrap: wrap;
 }
 
 .side-follow-up-msg-foot .msg-action {
   opacity: 1;
+}
+
+.side-follow-up-msg-foot .msg-meta {
+  margin-left: auto;
+  padding-left: 8px;
 }
 
 .side-follow-up-composer {
@@ -16646,56 +16894,6 @@ mark.side-follow-up-mark:focus-visible {
   border-radius: 12px;
   background: var(--surface);
 }
-.custom-acp-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.custom-acp-item {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 14px;
-  background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.custom-acp-item-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.custom-acp-item-main {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 200px;
-}
-.custom-acp-item-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.custom-acp-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--acp);
-  flex: none;
-}
-.custom-acp-cmd {
-  font-family: var(--mono);
-  font-size: 12.5px;
-  color: var(--muted);
-  word-break: break-all;
-}
 .custom-acp-caps {
   display: flex;
   flex-wrap: wrap;
@@ -16712,15 +16910,23 @@ mark.side-follow-up-mark:focus-visible {
   font-size: 12px;
   line-height: 1.4;
 }
-.custom-acp-item-actions {
-  display: flex;
+.custom-acp-saved-warnings {
+  border-top: 0;
+  padding-top: 0;
+}
+.custom-acp-conn-details summary {
+  overflow-wrap: anywhere;
+}
+.custom-acp-conn-details .custom-acp-form {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.custom-acp-remove-btn {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: none;
-}
-.custom-acp-saved-warnings {
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
+  margin-left: auto;
 }
 .custom-acp-form {
   display: flex;
@@ -16890,17 +17096,15 @@ mark.side-follow-up-mark:focus-visible {
   .custom-acp-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .custom-acp-item-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
 }
 @media (max-width: 600px), (pointer: coarse) {
   .custom-acp-card button,
+  .custom-acp-member-card .custom-acp-form button,
   .custom-acp-ack {
     min-height: 44px;
   }
-  .custom-acp-card .icon-button {
+  .custom-acp-card .icon-button,
+  .custom-acp-member-card .icon-button {
     min-width: 44px;
     min-height: 44px;
   }
@@ -16971,6 +17175,10 @@ mark.side-follow-up-mark:focus-visible {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.side-follow-up-avatar-btn {
+  align-self: center;
 }
 
 @media (hover: hover) {
@@ -17114,26 +17322,31 @@ mark.side-follow-up-mark:focus-visible {
   }
 }
 
-/* Character profile modal dialog */
+/* Character profile modal dialog: title, character stage, badges and role heading stay fixed;
+   only the role/identity content below scrolls on the y-axis. */
 .member-profile {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: clamp(8px, 2dvh, 16px);
   padding-top: 4px;
 }
 
 .member-profile-stage {
+  flex: none;
   position: relative;
   display: grid;
   place-items: center;
-  padding: 12px;
+  padding: clamp(4px, 1.5dvh, 12px);
 }
 
 .member-profile-aura {
   position: absolute;
-  width: 166px;
-  height: 166px;
+  width: clamp(68px, 22dvh, 166px);
+  height: clamp(68px, 22dvh, 166px);
   border-radius: 50%;
   background: radial-gradient(
     circle,
@@ -17148,10 +17361,13 @@ mark.side-follow-up-mark:focus-visible {
 .member-profile-stage .avatar.xl {
   position: relative;
   z-index: 1;
+  width: clamp(56px, 19dvh, 148px);
+  height: clamp(56px, 19dvh, 148px);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--accent, #000) 20%, transparent);
 }
 
 .member-profile-meta {
+  flex: none;
   width: 100%;
   display: flex;
   justify-content: center;
@@ -17177,26 +17393,81 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .member-profile-role {
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: clamp(8px, 1.8dvh, 12px) 14px;
 }
 
 .member-profile-role h3 {
+  flex: none;
   margin: 0 0 6px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--muted);
 }
 
+.member-profile-role-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.member-profile-role-body p,
 .member-profile-role p {
   margin: 0;
   font-size: 14px;
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Shared page: zero-JS :target member character profile modal and clickable member triggers. */
+.share-page a.share-member-profile-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.modal-scrim.share-member-profile {
+  display: none;
+}
+
+.modal-scrim.share-member-profile:target {
+  display: grid;
+}
+
+.share-member-profile-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  text-decoration: none;
+}
+
+.share-member-profile > .modal.relay-dialog {
+  position: relative;
+  z-index: 1;
+}
+
+.share-member-profile-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.share-member-profile-close:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
 }
 
 /* Idle character micro-animations in the profile modal */

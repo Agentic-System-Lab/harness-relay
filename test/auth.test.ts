@@ -10,7 +10,7 @@ process.env.RELAY_DATA_DIR = join(root, 'data');
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const { AuthStore, CODE_TTL_MS, SESSION_COOKIE, SESSION_MAX_AGE_S, sessionCookieName } = await import('../src/server/auth');
-const { createApp, hookHash } = await import('../src/server/app');
+const { allowedPhoneOrigin, createApp, hookHash } = await import('../src/server/app');
 const { openDatabase } = await import('../src/server/db');
 const { Hub } = await import('../src/server/hub');
 const { Orchestrator } = await import('../src/server/orchestrator');
@@ -133,8 +133,8 @@ describe('signed-in browsers', () => {
     expect(auth.redeem(code, 'late')).toBeUndefined();
   });
 
-  it("let the desktop app's links work for one minute, once", () => {
-    expect(CODE_TTL_MS.desktop).toBe(60_000);
+  it("let the desktop app's links work for 20 seconds, once", () => {
+    expect(CODE_TTL_MS.desktop).toBe(20_000);
     const used = auth.createCode(CODE_TTL_MS.desktop).code;
     clock += CODE_TTL_MS.desktop - 1;
     expect(auth.redeem(used, 'window')).toBeDefined();
@@ -345,7 +345,7 @@ describe('the API with sign-in', () => {
     expect((await app.request(`/api/conversations/${conv.id}/files?root=`, { headers: { ...HOST, cookie } })).status).toBe(401);
   });
 
-  it('offers the allowed HTTPS pairing origin and preserves its Serve port', async () => {
+  it('offers the allowed HTTPS pairing origin, matches extraHosts case-insensitively, and preserves its Serve port', async () => {
     const { cookie, key } = await signIn();
     const code = async () =>
       (await post('/api/auth/codes', {}, { cookie, [AUTH_KEY_HEADER]: key })).json() as Promise<{ phoneUrl?: string }>;
@@ -354,11 +354,66 @@ describe('the API with sign-in', () => {
       'https://unshared.example.ts.net',
       'http://computer.example.ts.net',
       'https://computer.example.ts.net/somewhere',
+      'https://computer.example.ts.net:0',
+      'https://computer.example.ts.net:65536',
+      'https://computer.example.ts.net:0443',
+      'https://user@computer.example.ts.net',
     ]) {
       expect(await code()).not.toHaveProperty('phoneUrl');
     }
     phoneUrl = 'https://computer.example.ts.net:8443';
     expect(await code()).toMatchObject({ phoneUrl, code: expect.any(String) });
+    // Mixed-case hostnames (common on Windows) match extraHosts case-insensitively and canonicalize to lowercase.
+    expect(allowedPhoneOrigin('https://DESKTOP-WIN.tail1234.ts.net', ['desktop-win.tail1234.ts.net'])).toBe(
+      'https://desktop-win.tail1234.ts.net',
+    );
+    expect(allowedPhoneOrigin('https://desktop-win.tail1234.ts.net:8443', ['DESKTOP-WIN.tail1234.ts.net'])).toBe(
+      'https://desktop-win.tail1234.ts.net:8443',
+    );
+    // HTTP Host check is also case-insensitive against mixed-case extraHosts.
+    const mixedDb = openDatabase(':memory:');
+    const mixedSettings = new SettingsStore(mixedDb);
+    const mixedStore = new Store(mixedDb);
+    const mixedHub = new Hub();
+    const mixed = createApp({
+      auth,
+      store: mixedStore,
+      settings: mixedSettings,
+      hub: mixedHub,
+      orchestrator: new Orchestrator(mixedStore, mixedHub, mixedSettings),
+      providers: new ProviderService(mixedSettings),
+      extraHosts: ['DESKTOP-WIN.tail1234.ts.net'],
+      phoneAddress: () => 'https://desktop-win.tail1234.ts.net',
+    });
+    const hostOk = await mixed.request('/api/auth', { headers: { host: 'desktop-win.tail1234.ts.net' } });
+    expect(hostOk.status).toBe(200);
+    const codeRes = await mixed.request('/api/auth/codes', {
+      method: 'POST',
+      headers: { host: '127.0.0.1:8787', 'content-type': 'application/json', cookie, [AUTH_KEY_HEADER]: key },
+      body: '{}',
+    });
+    expect(await codeRes.json()).toMatchObject({ phoneUrl: 'https://desktop-win.tail1234.ts.net' });
+
+    // A failing phoneAddress lookup never breaks sign-in code generation.
+    const failing = createApp({
+      auth,
+      store: mixedStore,
+      settings: mixedSettings,
+      hub: mixedHub,
+      orchestrator: new Orchestrator(mixedStore, mixedHub, mixedSettings),
+      providers: new ProviderService(mixedSettings),
+      extraHosts: ['desktop-win.tail1234.ts.net'],
+      phoneAddress: () => Promise.reject(new Error('tailscale ipc error')),
+    });
+    const fallbackRes = await failing.request('/api/auth/codes', {
+      method: 'POST',
+      headers: { host: '127.0.0.1:8787', 'content-type': 'application/json', cookie, [AUTH_KEY_HEADER]: key },
+      body: '{}',
+    });
+    expect(fallbackRes.status).toBe(200);
+    const fallbackBody = (await fallbackRes.json()) as { code?: string; phoneUrl?: string };
+    expect(fallbackBody.code).toEqual(expect.any(String));
+    expect(fallbackBody).not.toHaveProperty('phoneUrl');
   });
 
   it('gives a signed-in browser a code for another device, lists the browsers and signs one out', async () => {

@@ -528,15 +528,35 @@ def task_reads(hold: MessageHold) -> Bool:
 def release_wakes(named: Bool, before: MessageHold, after: MessageHold) -> Bool:
   Bool.and(named, Bool.and(Bool.not(task_reads(before)), task_reads(after)))
 
+# Mirrors `Store.sendOut()` (M3 MC-4): a held project message delivers ONLY when its sender
+# has not been deleted, is still a member of the message's project, and is not still sending.
+def send_out_delivers(sender_deleted: Bool, sender_same_group: Bool, still_sending: Bool) -> Bool:
+  match sender_deleted sender_same_group still_sending:
+    case False{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `Store.sendOut()` (M3 MC-2): every open `expect-reply` edge undergoes cycle detection
+# regardless of whether the release lands in `HoldNone` or `HoldSending` (e.g. `HELD_REVIEW -> HELD_SENDING`).
+def send_out_checks_cycle(expect_reply: Bool, resolved: Bool, hold_after: MessageHold) -> Bool:
+  match expect_reply resolved:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
 # Inter-chat wake-up bounds (`Orchestrator.wakeThread()` + `wakesInARow()`).
-# Synthetic non-user messages (JobWake, AutoFix) MUST be skipped when counting
-# consecutive agent task wakes so they can never reset the cap.
+# Synthetic non-user messages (JobWake, AutoFix, Scheduled/Webhook, Suggested) MUST be skipped
+# when counting consecutive agent task wakes so they can never reset the cap.
 type WakeMsg is Data:
   MsgHuman{}
   MsgUserTaskWake{}
   MsgAgentTaskWake{}
   MsgJobWake{}
   MsgAutoFix{}
+  MsgScheduled{}
+  MsgSuggested{}
   MsgAgentOrSystem{}
 
 # Messages ordered newest-first (tail-to-head scan, matching `wakesInARow`).
@@ -549,6 +569,10 @@ def wakes_in_a_row(msgs_rev: List<&2, WakeMsg>) -> Nat:
     case Con{MsgJobWake{}, rest}:
       wakes_in_a_row(rest)
     case Con{MsgAutoFix{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgScheduled{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgSuggested{}, rest}:
       wakes_in_a_row(rest)
     case Con{MsgAgentOrSystem{}, rest}:
       wakes_in_a_row(rest)
@@ -1425,3 +1449,189 @@ def is_progress_phase_active(p: ProjectProgressPhase) -> Bool:
       False{}
     case PhaseNoTasks{}:
       False{}
+
+# Collapsible project goal on the project home page (`projectGoalFolds()` and `projectGoalShowsToggle()` in
+# `src/web/taskGroups.ts`): folds past 5 lines behind "Show full goal", like folded member replies in chat.
+def project_goal_folds(has_goal: Bool, exceeds_lines: Bool, opened: Bool) -> Bool:
+  match has_goal exceeds_lines opened:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+def project_goal_shows_toggle(has_goal: Bool, exceeds_lines: Bool) -> Bool:
+  Bool.and(has_goal, exceeds_lines)
+
+# Ask the Project (read-only lead member Q&A & task routing, `src/shared/projectAsk.ts`):
+# The project message composer ALWAYS defaults to read-only Q&A with the lead member so questions on
+# the project page appear in Project Messages and never silently broadcast or wake execution tasks.
+type MessageRecipientKind is Data:
+  TargetAskLead{}
+  TargetAllTasks{}
+  TargetNamedTask{}
+
+def default_message_target(has_tasks: Bool, any_task_active: Bool) -> MessageRecipientKind:
+  TargetAskLead{}
+
+def composer_broadcast_idle_hint(target: MessageRecipientKind, any_task_active: Bool) -> Bool:
+  match target any_task_active:
+    case TargetAllTasks{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Submitting the composer may wake a task ONLY when targeting a specific existing task:
+# asking the lead member (`TargetAskLead`) and broadcasting to all tasks (`TargetAllTasks`) NEVER wake any task.
+def composer_submit_wakes_task(target: MessageRecipientKind, recipient_exists: Bool) -> Bool:
+  match target recipient_exists:
+    case TargetNamedTask{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Only an existing, non-discovery execution task in the same project may be suggested as a route target.
+def ask_route_target_allowed(exists: Bool, is_discovery: Bool) -> Bool:
+  match exists is_discovery:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# A follow-up route from Ask the Project wakes a task ONLY when the user explicitly confirms
+# AND the target is an existing, non-discovery execution task in the same project.
+def ask_route_wakes_task(user_confirmed: Bool, exists: Bool, is_discovery: Bool) -> Bool:
+  Bool.and(user_confirmed, ask_route_target_allowed(exists, is_discovery))
+
+# A suggested Project Adjustment review from Ask the Project starts ONLY when the user explicitly confirms,
+# the lead reply included a valid adjustment suggestion, and no adjustment review/apply/retry is active.
+def ask_adjustment_starts_review(
+  user_confirmed: Bool,
+  has_suggestion: Bool,
+  adjustment_busy_or_retry: Bool
+) -> Bool:
+  match user_confirmed has_suggestion adjustment_busy_or_retry:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Whether a `task_messages` row is visible to (delivered to or counted as waiting for) a project task thread:
+# user-addressed (`to_user`), lead-addressed (`to_lead`), held, and self-sent messages are NEVER delivered to tasks.
+def task_message_visible_to_thread(
+  to_user: Bool,
+  to_lead: Bool,
+  held: Bool,
+  is_self: Bool,
+  is_broadcast: Bool,
+  targets_thread: Bool
+) -> Bool:
+  match to_user to_lead held is_self:
+    case False{} False{} False{} False{}:
+      Bool.or(is_broadcast, targets_thread)
+    case _ _ _ _:
+      False{}
+
+# A background Ask-the-Project run may commit its answer/error to SQLite ONLY when it is still the active
+# run for its thread, the server/project is not shutting down or deleting, the group is still a project,
+# and the target agent message is still in `streaming` state.
+def project_ask_commit_allowed(
+  is_current_run: Bool,
+  not_closing_or_deleting: Bool,
+  group_is_project: Bool,
+  msg_still_streaming: Bool
+) -> Bool:
+  match is_current_run not_closing_or_deleting group_is_project msg_still_streaming:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# A follow-up turn on an existing Ask-the-Project thread may start ONLY when the thread exists in the
+# same project, no answer is currently streaming in that thread, the lead member is not paused, and
+# neither the server nor the project is shutting down/deleting.
+def project_ask_can_send(
+  thread_exists: Bool,
+  same_project: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing_or_deleting: Bool
+) -> Bool:
+  match thread_exists same_project is_streaming lead_paused closing_or_deleting:
+    case True{} True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Project Messages time sorting (`defaultProjectMessageSort`, `projectMessageTimeOrder` in `src/shared/projectAsk.ts`):
+# defaults to newest first (`MsgSortNewest`), and supports switching to oldest first (`MsgSortOldest`).
+type MsgSort is Data:
+  MsgSortNewest{}
+  MsgSortOldest{}
+
+def default_message_sort() -> MsgSort:
+  MsgSortNewest{}
+
+type MsgCmp is Data:
+  CmpLt{}
+  CmpEq{}
+  CmpGt{}
+
+def flip_cmp(c: MsgCmp) -> MsgCmp:
+  match c:
+    case CmpLt{}:
+      CmpGt{}
+    case CmpEq{}:
+      CmpEq{}
+    case CmpGt{}:
+      CmpLt{}
+
+def project_message_time_order(sort: MsgSort, ts_cmp: MsgCmp, seq_cmp: MsgCmp) -> MsgCmp:
+  match sort ts_cmp:
+    case MsgSortNewest{} CmpEq{}:
+      flip_cmp(seq_cmp)
+    case MsgSortNewest{} other:
+      flip_cmp(other)
+    case MsgSortOldest{} CmpEq{}:
+      seq_cmp
+    case MsgSortOldest{} other:
+      other
+
+# Ask-the-Project live SSE streaming invariants (`projectAskApplyDelta`, `projectAskMergeMessage` in `src/shared/projectAsk.ts`):
+type AskMsgStatus is Data:
+  AskStreaming{}
+  AskDone{}
+  AskError{}
+  AskAborted{}
+
+type AskMergeChoice is Data:
+  MergeKeepPrev{}
+  MergeTakeNext{}
+  MergeTakeNextKeepPrevText{}
+
+# A live SSE text delta may update a message ONLY when it is still `streaming` and its id matches.
+def project_ask_apply_delta(status: AskMsgStatus, id_matches: Bool) -> Bool:
+  match status id_matches:
+    case AskStreaming{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Monotonic snapshot merge for Ask-the-Project messages:
+# - Never regress a terminal message (`done` / `error` / `aborted`) back to `streaming`.
+# - Never shorten live streamed text when both snapshots are `streaming`.
+def project_ask_merge_message(
+  prev: AskMsgStatus,
+  next: AskMsgStatus,
+  prev_longer: Bool
+) -> AskMergeChoice:
+  match prev next prev_longer:
+    case AskDone{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskError{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskAborted{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskStreaming{} AskStreaming{} True{}:
+      MergeTakeNextKeepPrevText{}
+    case _ _ _:
+      MergeTakeNext{}

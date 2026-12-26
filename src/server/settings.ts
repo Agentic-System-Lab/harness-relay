@@ -10,6 +10,9 @@ import {
   type AccountRunSettings,
   type AgentLimits,
   type CheckList,
+  type CostOptimizationSettingsView,
+  type CostOptimizationUpdate,
+  type CostProxyLevel,
   DECISION_BACKENDS,
   type DecisionModelSettings,
   type DecisionModelView,
@@ -48,6 +51,19 @@ import {
   VOICE_REALTIME_MODELS,
   VOICE_REALTIME_VOICES,
   VOICE_SHORTCUTS,
+  TTS_GPU_MODELS,
+  TTS_LOCAL_BACKENDS,
+  TTS_LOCAL_MODELS,
+  TTS_MODES,
+  TTS_OPENAI_MODELS,
+  TTS_OPENAI_VOICES,
+  TTS_SPEECH_DEPTHS,
+  type TtsEngineMode,
+  type TtsGpuModelId,
+  type TtsLocalBackendPref,
+  type TtsLocalModelId,
+  type TtsSettings,
+  type TtsSpeechDepth,
   type LeadAgentSettings,
   type LeadNativeConfig,
   type NativeItemsOff,
@@ -75,7 +91,7 @@ import { claudeProviderSwitch, codexHomeFor, codexHomeKeys, envSignIn, passEnvLi
 import { INHERITED_BACKEND_VARS, ModelBackendStore, backendEnv } from './backends';
 import { CustomAcpStore } from './customAcpStore';
 import { CONFIG, ENV_LIMITS, limitsOf, type ServerConfig } from './config';
-import { transaction, type Database } from './db';
+import { prepareCached, transaction, type Database } from './db';
 import { onWindowsDrive, wslDrives } from './executable';
 import { t } from './i18n';
 import { devRunVars } from './ports';
@@ -121,6 +137,8 @@ interface ProviderSettings extends AccountRunSettings {
   accountLabel: string;
   /** Whether the CLI's commands may use a terminal in the relay sandbox (`SANDBOX_TERMINAL_SUPPORT`). */
   sandboxTerminal: boolean;
+  /** Whether the user paused this member in Settings → Members without signing out or deleting it. */
+  paused: boolean;
 }
 
 /** An account of a CLI besides its default one, with run settings of its own. */
@@ -473,6 +491,24 @@ export class SettingsStore {
     realtimeVoice: 'alloy',
     parserModel: '',
   };
+  private ttsSettings: TtsSettings = {
+    mode: 'browser',
+    speechDepth: 'focus',
+    autoRead: false,
+    streamRead: false,
+    rate: 1,
+    distinctVoices: true,
+    speakerCue: true,
+    cloudBackend: 'openai',
+    cloudModel: TTS_OPENAI_MODELS[0],
+    cloudVoice: TTS_OPENAI_VOICES[0],
+    localModel: TTS_LOCAL_MODELS[0],
+    localGpuModel: TTS_GPU_MODELS[0],
+    localBackend: 'auto',
+    localBin: '',
+    localRefVoiceText: '',
+    briefingModel: '',
+  };
   /** Folder of the CLIs' own homes (absolute); empty = their usual homes. */
   private agentHomeDir: string;
   /** AgentsView's origin; empty = off. */
@@ -522,11 +558,12 @@ export class SettingsStore {
       nativeItems: {},
       nativeOn: [],
       sandboxTerminal: false,
+      paused: false,
     });
     this.providers = Object.fromEntries(PROVIDERS.map((p) => [p, empty()])) as Record<BuiltinProvider, ProviderSettings>;
     const rows = db
       .prepare(
-        'SELECT provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal FROM provider_settings',
+        'SELECT provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal, paused FROM provider_settings',
       )
       .all() as {
       provider: BuiltinProvider;
@@ -540,6 +577,7 @@ export class SettingsStore {
       native_items: string;
       native_on: string;
       sandbox_terminal: number;
+      paused?: number;
     }[];
     for (const r of rows) {
       if (!isBuiltinProvider(r.provider)) continue;
@@ -555,6 +593,7 @@ export class SettingsStore {
         nativeItems: nativeItemsFor(r.provider, parseJson(r.native_items)),
         nativeOn: nativeOnFor(r.provider, r.native_on.split(',')),
         sandboxTerminal: SANDBOX_TERMINAL_SUPPORT.includes(r.provider) && r.sandbox_terminal === 1,
+        paused: r.paused === 1,
       };
     }
     // The open agents have no sign-in, so no accounts: none is ever added for them.
@@ -650,6 +689,41 @@ export class SettingsStore {
         /* keep the defaults */
       }
     }
+    const tts = db.prepare("SELECT value FROM app_settings WHERE key = 'tts'").get() as { value: string } | undefined;
+    if (tts) {
+      try {
+        const tv = JSON.parse(tts.value) as Partial<TtsSettings>;
+        this.ttsSettings = {
+          mode: TTS_MODES.includes(tv.mode as TtsEngineMode) ? tv.mode! : 'browser',
+          speechDepth: TTS_SPEECH_DEPTHS.includes(tv.speechDepth as TtsSpeechDepth) ? tv.speechDepth! : 'focus',
+          autoRead: Boolean(tv.autoRead),
+          streamRead: Boolean(tv.streamRead),
+          rate: typeof tv.rate === 'number' && Number.isFinite(tv.rate) && tv.rate >= 0.5 && tv.rate <= 2 ? tv.rate : 1,
+          distinctVoices: tv.distinctVoices === undefined ? true : Boolean(tv.distinctVoices),
+          speakerCue: tv.speakerCue === undefined ? true : Boolean(tv.speakerCue),
+          cloudBackend: typeof tv.cloudBackend === 'string' && tv.cloudBackend.trim() ? tv.cloudBackend.trim() : 'openai',
+          cloudModel: typeof tv.cloudModel === 'string' ? tv.cloudModel.trim() : TTS_OPENAI_MODELS[0],
+          cloudVoice: typeof tv.cloudVoice === 'string' && tv.cloudVoice.trim() ? tv.cloudVoice.trim() : TTS_OPENAI_VOICES[0],
+          localModel: (TTS_LOCAL_MODELS as readonly string[]).includes(tv.localModel as string)
+            ? (tv.localModel as TtsLocalModelId)
+            : TTS_LOCAL_MODELS[0],
+          localGpuModel: (TTS_GPU_MODELS as readonly string[]).includes(tv.localGpuModel as string)
+            ? (tv.localGpuModel as TtsGpuModelId)
+            : TTS_GPU_MODELS[0],
+          localBackend:
+            (tv.localBackend as string) === 'sherpa-cuda'
+              ? 'qwen-cuda'
+              : (TTS_LOCAL_BACKENDS as readonly string[]).includes(tv.localBackend as string)
+                ? (tv.localBackend as TtsLocalBackendPref)
+                : 'auto',
+          localBin: typeof tv.localBin === 'string' ? tv.localBin : '',
+          localRefVoiceText: typeof tv.localRefVoiceText === 'string' ? tv.localRefVoiceText.trim().slice(0, 300) : '',
+          briefingModel: typeof tv.briefingModel === 'string' ? tv.briefingModel.trim() : '',
+        };
+      } catch {
+        /* keep the defaults */
+      }
+    }
     if (keyring) this.loadKeys(keyring);
     this.tools = new ToolLibrary(db, keyring);
     this.connectors = new ConnectorStore(db, keyring);
@@ -726,15 +800,19 @@ export class SettingsStore {
     return !this.keyring || this.keysLeftInDb.has(slot(p, account));
   }
 
+  private savedLimitsRaw: string | undefined;
+  private savedLimitsParsed: Partial<ServerLimits> | undefined;
+
   private appSetting(key: string): string | undefined {
-    const row = this.db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as { value: string } | undefined;
+    const row = prepareCached(this.db, 'SELECT value FROM app_settings WHERE key = ?').get(key) as { value: string } | undefined;
     return row?.value;
   }
 
   private saveAppSetting(key: string, value: string): void {
-    this.db
-      .prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-      .run(key, value);
+    prepareCached(this.db, 'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+      key,
+      value,
+    );
   }
 
   /** The pass-through lists (`app_settings` key `pass_env`, `{ [provider]: names }`), each checked again as it is read. */
@@ -770,7 +848,7 @@ export class SettingsStore {
    * not given (`withheldEnv()`): for Codex, those its account's `config.toml` names are its own.
    */
   withheldEnv(p: Provider, account?: string): string[] {
-    if (isOpenProvider(p)) return [];
+    if (!isCustomAcpProvider(p) && isOpenProvider(p)) return [];
     const codexKeys = p === 'codex' ? codexHomeKeys(codexHomeFor(this.accountHome(p, account))) : [];
     return withheldEnv(p, process.env, { pass: this.passEnv(p), codexKeys });
   }
@@ -1312,7 +1390,7 @@ export class SettingsStore {
   adoptFirstLead(statuses: readonly ProviderStatus[], canLead: (p: Provider) => boolean = () => true): boolean {
     if (this.leadSaved) return false;
     const readyOf = (s: ProviderStatus): { ready: boolean; account?: string } => {
-      if (!s.installed || s.tooOld || !canLead(s.provider)) return { ready: false };
+      if (s.paused || this.isProviderPaused(s.provider) || !s.installed || s.tooOld || !canLead(s.provider)) return { ready: false };
       if (isOpenProvider(s.provider)) return { ready: s.auth.loggedIn === true };
       const acc = s.accounts.find((a) => a.auth.loggedIn || a.usingStoredApiKey);
       return acc ? { ready: true, account: acc.id || undefined } : { ready: false };
@@ -1507,17 +1585,96 @@ export class SettingsStore {
     this.saveAppSetting('generative_ui', on ? 'on' : 'off');
   }
 
+  /**
+   * Settings → Tools → Tool library → Token cost optimization:
+   * loopback tool-output compaction proxy (`costProxy`, default `'medium'`) and read-only SQLite
+   * `workspace_index` gateway tool (`workspaceIndex`, default `true`, min files default `10`).
+   * Saved choices in `app_settings` win over startup environment variables (`CONFIG`), which win over defaults.
+   */
+  costOptimization(
+    defaults: {
+      costProxy: CostProxyLevel;
+      workspaceIndex: boolean;
+      workspaceIndexMinFiles: number;
+      workspaceIndexMaxFileKb: number;
+      workspaceIndexMaxFiles: number;
+    } = {
+      costProxy: CONFIG.costProxy,
+      workspaceIndex: CONFIG.workspaceIndex,
+      workspaceIndexMinFiles: CONFIG.workspaceIndexMinFiles,
+      workspaceIndexMaxFileKb: CONFIG.workspaceIndexMaxFileKb,
+      workspaceIndexMaxFiles: CONFIG.workspaceIndexMaxFiles,
+    },
+  ): CostOptimizationSettingsView {
+    const savedProxy = this.appSetting('cost_proxy');
+    let costProxy: CostProxyLevel;
+    let costProxySource: 'saved' | 'env' | 'default';
+    if (savedProxy === 'off' || savedProxy === 'light' || savedProxy === 'medium' || savedProxy === 'heavy') {
+      costProxy = savedProxy;
+      costProxySource = 'saved';
+    } else {
+      costProxy = defaults.costProxy;
+      costProxySource = defaults.costProxy === 'medium' ? 'default' : 'env';
+    }
+
+    const savedIndex = this.appSetting('workspace_index');
+    let workspaceIndex: boolean;
+    let workspaceIndexSource: 'saved' | 'env' | 'default';
+    if (savedIndex === 'on' || savedIndex === 'off') {
+      workspaceIndex = savedIndex === 'on';
+      workspaceIndexSource = 'saved';
+    } else {
+      workspaceIndex = defaults.workspaceIndex;
+      workspaceIndexSource = defaults.workspaceIndex ? 'default' : 'env';
+    }
+
+    const savedInt = (key: string, min: number, max: number, fallback: number): number => {
+      const raw = this.appSetting(key);
+      const n = raw !== undefined ? Number(raw) : NaN;
+      return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
+    };
+
+    const workspaceIndexMinFiles = savedInt('workspace_index_min_files', 0, 100_000, defaults.workspaceIndexMinFiles);
+    const workspaceIndexMaxFileKb = savedInt('workspace_index_max_file_kb', 64, 20_480, defaults.workspaceIndexMaxFileKb);
+    const workspaceIndexMaxFiles = savedInt('workspace_index_max_files', 100, 200_000, defaults.workspaceIndexMaxFiles);
+
+    return {
+      costProxy,
+      costProxySource,
+      workspaceIndex,
+      workspaceIndexSource,
+      workspaceIndexMinFiles,
+      workspaceIndexMaxFileKb,
+      workspaceIndexMaxFiles,
+    };
+  }
+
+  /** Saves Token cost optimization preferences in `app_settings`, taking effect from the next turn. */
+  setCostOptimization(u: CostOptimizationUpdate): void {
+    if (u.costProxy !== undefined) this.saveAppSetting('cost_proxy', u.costProxy);
+    if (u.workspaceIndex !== undefined) this.saveAppSetting('workspace_index', u.workspaceIndex ? 'on' : 'off');
+    if (u.workspaceIndexMinFiles !== undefined) this.saveAppSetting('workspace_index_min_files', String(u.workspaceIndexMinFiles));
+    if (u.workspaceIndexMaxFileKb !== undefined) this.saveAppSetting('workspace_index_max_file_kb', String(u.workspaceIndexMaxFileKb));
+    if (u.workspaceIndexMaxFiles !== undefined) this.saveAppSetting('workspace_index_max_files', String(u.workspaceIndexMaxFiles));
+  }
+
   /** Saved runtime limit overrides from `app_settings` (`limits`), keeping only valid in-range integers. */
   private savedLimits(): Partial<ServerLimits> {
-    const raw = parseJson(this.appSetting('limits') ?? 'null');
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const rawStr = this.appSetting('limits');
+    if (this.savedLimitsParsed !== undefined && rawStr === this.savedLimitsRaw) return this.savedLimitsParsed;
+    const raw = parseJson(rawStr ?? 'null');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      this.savedLimitsRaw = rawStr;
+      return (this.savedLimitsParsed = {});
+    }
     const out: Partial<ServerLimits> = {};
     for (const key of SERVER_LIMIT_KEYS) {
       const v = (raw as Record<string, unknown>)[key];
       const spec = SERVER_LIMIT_SPECS[key];
       if (typeof v === 'number' && Number.isSafeInteger(v) && v >= spec.min && v <= spec.max) out[key] = v;
     }
-    return out;
+    this.savedLimitsRaw = rawStr;
+    return (this.savedLimitsParsed = out);
   }
 
   /**
@@ -1603,18 +1760,47 @@ export class SettingsStore {
       .run(JSON.stringify(next));
   }
 
+  /** Voice output (TTS) settings. */
+  get tts(): TtsSettings {
+    return { ...this.ttsSettings };
+  }
+
+  setTts(update: Partial<TtsSettings>): void {
+    const next = { ...this.ttsSettings };
+    if (update.mode !== undefined) next.mode = update.mode;
+    if (update.speechDepth !== undefined) next.speechDepth = update.speechDepth;
+    if (update.autoRead !== undefined) next.autoRead = Boolean(update.autoRead);
+    if (update.streamRead !== undefined) next.streamRead = Boolean(update.streamRead);
+    if (update.rate !== undefined && Number.isFinite(update.rate)) next.rate = Math.max(0.5, Math.min(2, update.rate));
+    if (update.distinctVoices !== undefined) next.distinctVoices = Boolean(update.distinctVoices);
+    if (update.speakerCue !== undefined) next.speakerCue = Boolean(update.speakerCue);
+    if (update.cloudBackend !== undefined) next.cloudBackend = update.cloudBackend.trim() || 'openai';
+    if (update.cloudModel !== undefined) next.cloudModel = update.cloudModel.trim();
+    if (update.cloudVoice !== undefined) next.cloudVoice = update.cloudVoice.trim() || TTS_OPENAI_VOICES[0];
+    if (update.localModel !== undefined) next.localModel = update.localModel;
+    if (update.localGpuModel !== undefined) next.localGpuModel = update.localGpuModel;
+    if (update.localBackend !== undefined) next.localBackend = update.localBackend;
+    if (update.localBin !== undefined) next.localBin = update.localBin.trim();
+    if (update.localRefVoiceText !== undefined) next.localRefVoiceText = update.localRefVoiceText.trim().slice(0, 300);
+    if (update.briefingModel !== undefined) next.briefingModel = update.briefingModel.trim();
+    this.ttsSettings = next;
+    this.db
+      .prepare("INSERT INTO app_settings (key, value) VALUES ('tts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify(next));
+  }
+
   private saveProvider(p: BuiltinProvider): void {
     const s = this.providers[p];
     const limits = agentLimitsFor(p, s.defaultLimits);
     this.db
       .prepare(
-        `INSERT INTO provider_settings (provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO provider_settings (provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal, paused)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(provider) DO UPDATE SET
            bin = excluded.bin, api_key = excluded.api_key, account_label = excluded.account_label,
            default_model = excluded.default_model, default_effort = excluded.default_effort, default_limits = excluded.default_limits,
            native_off = excluded.native_off, native_items = excluded.native_items, native_on = excluded.native_on,
-           sandbox_terminal = excluded.sandbox_terminal`,
+           sandbox_terminal = excluded.sandbox_terminal, paused = excluded.paused`,
       )
       .run(
         p,
@@ -1628,7 +1814,15 @@ export class SettingsStore {
         JSON.stringify(s.nativeItems),
         s.nativeOn.join(','),
         s.sandboxTerminal ? 1 : 0,
+        s.paused ? 1 : 0,
       );
+  }
+
+  /** Whether this added member (built-in CLI, open agent, or custom ACP harness) is paused in Settings → Members. */
+  isProviderPaused(p: Provider): boolean {
+    if (isCustomAcpProvider(p)) return Boolean(this.customAcp.get(customAcpSlug(p))?.paused);
+    if (isBuiltinProvider(p)) return Boolean(this.providers[p].paused);
+    return false;
   }
 
   bin(p: Provider): string {
@@ -1792,6 +1986,7 @@ export class SettingsStore {
     if (u.apiKey !== undefined && API_KEY_ENV[p]) s.apiKey = this.storeKey(p, '', u.apiKey);
     if (u.bin !== undefined) s.bin = u.bin.trim();
     if (u.sandboxTerminal !== undefined) s.sandboxTerminal = SANDBOX_TERMINAL_SUPPORT.includes(p) && u.sandboxTerminal;
+    if (u.paused !== undefined) s.paused = Boolean(u.paused);
     transaction(this.db, () => {
       this.saveProvider(p);
       if (u.passEnv !== undefined && !isOpenProvider(p)) this.setPassEnv(p, u.passEnv);
@@ -1822,6 +2017,7 @@ export class SettingsStore {
           accounts,
           sandboxTerminal: this.providers[p].sandboxTerminal,
           ...(environment ? { environment } : {}),
+          ...(this.providers[p].paused ? { paused: true } : {}),
         };
       }),
     };
@@ -1875,6 +2071,9 @@ export class SettingsStore {
         const inherited = new Set<string>(INHERITED_BACKEND_VARS);
         dropVars(env, (k) => inherited.has(k));
         Object.assign(env, backendEnv(this.backends.forRun()));
+      } else {
+        const withheld = new Set(this.withheldEnv(p));
+        dropVars(env, (k) => withheld.has(k));
       }
       Object.assign(env, {
         [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),

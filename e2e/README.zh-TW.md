@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 73 個 spec 檔、889 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 74 個 spec 檔、899 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -50,6 +50,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
 | [側邊私下追問](#側邊私下追問) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 5 | [使用者說明 → 追問一位成員](../docs/user-guide.zh-TW.md#追問一位成員)、[架構 → 側邊私下追問](../docs/architecture.zh-TW.md#側邊私下追問) |
+| [語音輸出](#語音輸出) | [`voice-output.spec.ts`](specs/voice-output.spec.ts) | 4 | [使用者說明 → 語音輸出](../docs/user-guide.zh-TW.md#語音輸出)、[架構 → 語音輸出](../docs/architecture.zh-TW.md#語音輸出) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [用 / 挑技能](#用--挑技能) | [`skills.spec.ts`](specs/skills.spec.ts) | 6 | [使用者說明 → 用 / 挑技能](../docs/user-guide.zh-TW.md#用--挑技能)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
@@ -62,7 +63,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 34 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
 | [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 30 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
 | [發布應用程式](#發布應用程式) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [使用者說明 → 發布應用程式](../docs/user-guide.zh-TW.md#發布應用程式)、[架構 → 發布應用程式](../docs/architecture.zh-TW.md#發布應用程式) |
-| [工作目錄與其他資料夾](#工作目錄與其他資料夾) | [`folders.spec.ts`](specs/folders.spec.ts) | 34 | [架構 → 多個工作目錄](../docs/architecture.zh-TW.md#多個工作目錄)、[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md) |
+| [工作目錄與其他資料夾](#工作目錄與其他資料夾) | [`folders.spec.ts`](specs/folders.spec.ts) | 35 | [架構 → 多個工作目錄](../docs/architecture.zh-TW.md#多個工作目錄)、[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md) |
 | [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 18 | [各平台的作業系統沙箱 → Harness Relay 自己的沙箱](../docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)、[開源 agent → Harness Relay 的沙箱](../docs/open-agents.zh-TW.md#harness-relay-的沙箱) |
 | [除了 prompt 之外交給各 CLI 的東西](#除了-prompt-之外交給各-cli-的東西) | [`inputs.spec.ts`](specs/inputs.spec.ts) | 34 | [架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
 | [工具庫](#工具庫) | [`tools.spec.ts`](specs/tools.spec.ts) | 22 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
@@ -80,11 +81,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 23 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts) | 52 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
-| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 15 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts) | 61 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 20 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
+| [暫停與恢復成員](#暫停與恢復成員) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [使用者說明 → 暫停與恢復成員](../docs/user-guide.zh-TW.md#暫停與恢復成員)、[架構 → Provider](../docs/architecture.zh-TW.md#provider狀態登入與模型) |
 | [自訂 ACP harness](#自訂-acp-harness) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 4 | [使用者說明 → 自訂 ACP harness](../docs/user-guide.zh-TW.md#自訂-acp-harness)、[開源 agent → 自訂 ACP harness](../docs/open-agents.zh-TW.md#自訂-acp-harness) |
 | [本機 Ollama](#本機-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
@@ -101,7 +103,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [整理會議筆記](#整理會議筆記) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 4 | [使用者說明 → 會議筆記](../docs/user-guide.zh-TW.md#會議筆記)、[架構 → 會議筆記](../docs/architecture.zh-TW.md#會議筆記) |
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
-| [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 4 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色與動態著裝](../docs/architecture.zh-TW.md#成員卡通角色與動態著裝) |
+| [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 6 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色與動態著裝](../docs/architecture.zh-TW.md#成員卡通角色與動態著裝) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
@@ -319,6 +321,17 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 內嵌顯示原生生成的圖片、音訊與影片，帶入目標回覆思考步驟，320px 無水平捲動，分享頁內嵌圖片 | Grok、Codex | 對含思考與工具步驟的回覆（`e2e:think e2e:tool`）開啟私下追問，面板顯示 `.side-follow-up-steps-note` 且側邊提示帶入 `<target_reply_steps>`；向 Grok（`e2e:imagegen e2e:audiogen e2e:videogen`）與 Codex（`e2e:imagegen`）追問會透過隔離的側邊 `/media` 路由內嵌顯示 `img.chat-media`（`naturalWidth > 0`）、`audio.chat-audio`（`200 audio/wav`）與可播放的 `video.chat-media`（`videoWidth > 0`、`200 video/webm`、`Accept-Ranges: bytes`），在 1280px 與 320px 皆無水平捲動；分享頁會在 `.share-side-follow-up:target` 內嵌側邊生成的圖片為 `data:` URL，音訊與影片則顯示 `.media-missing` 佔位提示。 |
 | 在觸控手機上（繁體中文）完整適配畫面，所有操作目標皆 ≥ 44px | Claude Code | 在 Pixel 7（繁體中文、觸控）點擊追問按鈕會開啟滿版對話框，關閉、送出、行內編輯取消／傳送、變色歷史按鈕與浮動選取觸發鈕的高度皆 ≥ 44px，顯示回覆費用並可編輯重送，且畫面無水平捲動。 |
 
+## 語音輸出
+
+[`voice-output.spec.ts`](specs/voice-output.spec.ts)
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 朗讀成員回覆、把程式碼與表格改寫成口語、切換倍速／深度／暫停，並從選單開啟自動朗讀 | Claude Code | 點回覆的朗讀按鈕開啟 `.tts-playback-strip` 並標記 `.tts-speaking-highlight`，將 `e2e:markdown` 程式碼區塊改寫為口語摘要（不念原始程式碼），切換語速（`1×` → `1.25×`）、在播放中切換深度（`Key points` → `Full reply`）不中斷、暫停／繼續、關閉，並透過對話 `⋯` 選單持久開啟 **自動朗讀新回覆**。 |
+| 播放本輪重點摘要與第三階段語音簡報 | Claude Code | 開啟重點閱讀並由兩位成員回覆後，本輪重點顯示 **聽重點**（播放規則式 **Round digest**）與 **語音簡報**（呼叫 `POST /api/conversations/:id/briefing` 並播放 **Round summary**）。 |
+| 在快速問首席成員側邊面板內朗讀回答，關閉後由全域朗讀列無縫接續 | — | 點 **問首席成員** 回答的朗讀按鈕在 `LeadAskPanel` 內直接顯示內嵌 `.tts-playback-strip.embedded` 並標記該筆回答，可在面板內暫停／繼續；關閉面板後，聲音由頂端全域 `.tts-playback-strip` 無縫接續並可關閉。 |
+| 在設定 → 進階 → 語音輸出切換引擎、保存設定，並於各尺寸裝置保持無溢位版面 | — | 於 `#settings-tts` 試聽語音，驗證朗讀列顯示時 `320px`、`390px`、`768px`、`1280px` 皆零水平捲動；切換系統語音、雲端模型與本機神經語音（Kokoro v1.1）；重新整理後保留語速 `1.5×`；設定搜尋可找到 **語音輸出**。 |
+
 ## 直接送進進行中的回合
 
 [`steer.spec.ts`](specs/steer.spec.ts)：團隊設定的 **團隊工作時，把訊息直接送進進行中的回合**。Claude Code 的假 CLI（在輸入寫一則使用者訊息，用 `command_lifecycle` 回報）與 Codex 的假 CLI（`turn/steer`）能把訊息收進進行中的回合；它們的 `e2e:steer` 步驟（`=<秒數>`）在回答之後等一則訊息，再說它聽到了什麼（` I also heard: “…”.`）。其他的假 CLI 會直接回答；各 CLI 自己的方式在離線測試裡（`test/steer.test.ts`）。
@@ -481,12 +494,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | Dockerfile 的容器預覽（模擬） | Claude Code | 用模擬的引擎與終端機串流：面板說明應用程式沒有網路，應用程式提供網頁時開啟網頁，且不會傳訊息給還沒載入網頁的 frame（透過 CDP 讀取 Chromium 自己的記錄），終端機顯示建置與應用程式的輸出，提供正在執行的指令，送出按鍵（手機上面板是對話框時，Escape 與 Tab 也一樣），並能原樣、用修改後的指令列，以及以 shell 再執行一次。 |
 | 容器建置失敗（模擬） | Claude Code | 從「檔案」開啟 compose 檔：建置失敗時說明，不提供再執行一次，終端機最後幾行（去掉顏色）連同原本的草稿放進回報。 |
 | 終端機重新連線時預覽已不在（模擬） | Claude Code | 串流結束，重新連線找不到預覽：面板不再提供再執行一次，也不再顯示重新連線。 |
-| 沒有執行方式的資料夾 | Claude Code | 沒有 Dockerfile 的 Go 資料夾：面板提到 Dockerfile，**請成員加上 Dockerfile** 會在輸入框放一份給團隊的草稿；資料夾有了自己的網頁後，同一個面板的**重試**（Retry）會打開它。 |
+| 「預覽這個資料夾」只對符合條件的資料夾顯示，無啟動腳本的 package.json 仍提供 Dockerfile 提示 | Claude Code | 不含 `index.html`、`package.json`、`Dockerfile` 或 compose 檔的資料夾（僅有 `README.md` 的根目錄、純 Go 資料夾、名為 `Dockerfile` 的子資料夾、僅含 `about.html` 的資料夾）皆不顯示 **預覽這個資料夾**，但點開 `about.html` 仍可按單檔 **預覽應用程式**；含空 `package.json` 的資料夾會顯示 **預覽這個資料夾**，點擊後顯示提示與 **請成員加上 Dockerfile** 草稿，補上 `index.html` 後按 **重試** 即可開啟預覽。 |
 | 透過 Docker 執行的 WebSocket 應用程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`：沒有任何函式庫的 Node WebSocket 伺服器，它的網頁經由預覽自己的 origin 連到 `/live`，送出 ping 後顯示伺服器的回答，瀏覽器的 Cookie 不會到達應用程式。 |
 | 透過 Docker 執行 Python 的 Dockerfile 應用程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`：面板先顯示終端機，再顯示網頁；網頁沒有網路，由映像檔 `EXPOSE` 的 port 提供；終端機有伺服器的輸出。 |
 | 透過 Docker 執行終端機程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`，從「檔案」開啟：出現提示，輸入得到回應，顯示結束代碼；修改後的指令會帶參數再執行，以錯誤結束時放進回報，**開啟 shell** 得到設有 `PORT` 的 shell。 |
 | 透過 Docker 執行有 Redis 的 compose 應用程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`：從專案建置的網頁服務在 Redis 健康後用服務名稱連到它，讀到掛載進來的專案檔案，套用變數的預設值，且連不到外部，也沒有通往這台電腦的閘道。停止後，帶它標籤的東西都不會留下：容器、網路、映像檔，以及 Redis 的匿名 volume。 |
-| 專案頁「檔案」面板可直接預覽靜態 HTML，且不顯示綁定對話的控制項 | Claude Code | 在專案首頁開啟「檔案」，確認可預覽 CSV 表格，點開 `index.html` 後按**預覽**：關閉「檔案」並在專案頁旁開啟應用程式預覽，工具列僅顯示**重新整理**與**在新視窗開啟**（不顯示圈選提問、發布或編輯頁籤），在 390px 手機上以全螢幕對話框開啟且零橫向溢位。 |
+| 專案頁「檔案」面板可直接預覽靜態 HTML，且不顯示綁定對話的控制項 | Claude Code | 在專案首頁開啟「檔案」，確認含 `index.html` 的根目錄顯示 **預覽這個資料夾**、進入不含符合條件檔案的 `notes` 子資料夾時隱藏該按鈕且不留空白 `.file-actions` 列，接著預覽 CSV 表格、點開 `index.html` 後按 **預覽**：關閉「檔案」並在專案頁旁開啟應用程式預覽，工具列僅顯示 **重新整理** 與 **在新視窗開啟**（不顯示圈選提問、發布或編輯頁籤），在 390px 手機上以全螢幕對話框開啟且零橫向溢位。 |
 
 ## 發布應用程式
 
@@ -510,6 +523,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 檔案瀏覽器列出每個工作目錄 | Claude Code | **檔案**有**資料夾**（Folder）選單，列出兩個資料夾；第二個顯示它自己的檔案。 |
 | 平行模式中每位成員在每個資料夾都有 worktree，套用時全部一起套用 | Claude Code、Codex | 兩則回答在每個資料夾都有 worktree 的變更；**套用**會把 Codex 的檔案寫進兩個資料夾。 |
 | 新對話從設定中的預設工作目錄開始 | — | 在**設定 → 進階 → 預設資料夾**存下的資料夾，出現在下一個新對話的輸入框裡。 |
+| 桌面版預設 `chats` 資料夾開箱即允許「替我核准」 | — | 以 `harnessrelay/chats` 作為 `RELAY_DEFAULT_CWD` 啟動時，**設定 → 進階 → 預設資料夾**與**新對話**摘要及資料夾標籤都顯示完整路徑、預選**替我核准**不退回唯讀，且在 320px、390px、768px 與 1280px 皆無水平溢出。 |
 | 選擇資料夾視窗加入在其中選的資料夾，對話在所有資料夾中開始 | 只在 Linux | **選擇資料夾…**（Choose folders…，假的 `zenity`）加入兩個資料夾；視窗開在最後一個資料夾裡，允許多選，標題是英文；新對話有這三個資料夾。 |
 | 在沒有 UTF-8 locale 的伺服器上，以中文開啟選擇資料夾視窗 | 只在 Linux | 視窗標題是中文，並帶 `LC_CTYPE=C.UTF-8`；按取消不會加入任何資料夾。 |
 
@@ -770,14 +784,14 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 側邊欄
 
-[`sidebar.spec.ts`](specs/sidebar.spec.ts)
+[`sidebar.spec.ts`](specs/sidebar.spec.ts)、[`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts)
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | 首席 agent 把新對話分進使用者的群組 | Claude Code | 用「新對話」旁 ▾ 的**新群組**（New group）建立的群組，收到第一則訊息提到它名稱的新對話。 |
 | 標題列顯示較長的問題 | Claude Code | 開啟以網址開頭、具完全存取權且設有每日排程的對話。桌面和平板會顯示超過簡短標題的文字。手機保留權限標示與選單的空間，點標題可查看較長的文字。 |
 | 重新命名與刪除對話 | — | 標題列與側邊欄的標題都改變；對話列的 ⋯（滑過時出現）以對話命名，列出**釘選**（Pin）、**從這裡另開一個對話**（Start a new conversation from here）與**刪除對話**（Delete conversation），還沒有群組時沒有**移到…**；**刪除對話**會把它從側邊欄與伺服器上移除，並改為顯示首頁。 |
-| 「新對話」旁的 ▾ 和首頁的 ▾ 都列出新會議筆記、新專案、新自動任務與新群組，各附一行說明用途；下方那一列只有搜尋；新群組覆蓋新對話列，搜尋跳出對話框，新自動任務打開它的頁面 | — | **新對話**（New chat）和它的 ▾（**其他新增**，More to create，選單按鈕）在同一列，▾ 是右邊的窄欄，兩個一樣高；下方只有**搜尋**（Search）。▾ 的選單列出**新會議筆記**（New meeting notes）、**新專案**（New project）、**新自動任務**（New automation）與**新群組**（New group），每項下面一行說明用途；第一項取得焦點，向下鍵移到下一項，Escape 關閉選單並把焦點還給 ▾。側邊欄收合時，首頁主要連結旁自己的 ▾ 列出同樣四項，它的**新群組**會讓側邊欄重新出現，群組名稱欄位取得焦點。從側邊欄 ▾ 選**新群組**，名稱欄位取得焦點並取代整個**新對話**列（同高同位，下方的**搜尋**留在原位不動），按 Escape 還原**新對話**並把焦點還給 ▾；**搜尋**會打開**搜尋對話**模態對話框並聚焦搜尋欄（按 Escape 關閉並還原焦點到**搜尋**）；**新自動任務**打開它的頁面（`#/schedule`）。 |
+| 「新對話」旁的 ▾ 和首頁的 ▾ 都列出新會議筆記、新專案、新自動任務與新群組，各附一行說明用途；下方那一列並排搜尋與問首席成員；新群組覆蓋新對話列，搜尋跳出對話框，新自動任務打開它的頁面 | — | **新對話**（New chat）和它的 ▾（**其他新增**，More to create，選單按鈕）在同一列，▾ 是右邊的窄欄，兩個一樣高；下方為兩欄並排的**搜尋**（Search）與**問首席成員**（Ask lead）。▾ 的選單列出**新會議筆記**（New meeting notes）、**新專案**（New project）、**新自動任務**（New automation）與**新群組**（New group），每項下面一行說明用途；第一項取得焦點，向下鍵移到下一項，Escape 關閉選單並把焦點還給 ▾。側邊欄收合時，首頁主要連結旁自己的 ▾ 列出同樣四項，它的**新群組**會讓側邊欄重新出現，群組名稱欄位取得焦點。從側邊欄 ▾ 選**新群組**，名稱欄位取得焦點並取代整個**新對話**列（同高同位，下方的**搜尋**與**問首席成員**留在原位不動），按 Escape 還原**新對話**並把焦點還給 ▾；**搜尋**會打開**搜尋對話**模態對話框並聚焦搜尋欄（按 Escape 關閉並還原焦點到**搜尋**）；**新自動任務**打開它的頁面（`#/schedule`）。 |
 | 依 agent 寫的內容搜尋對話 | Codex | 點**搜尋**打開模態對話框，搜尋回答中的文字找到那一個對話，點了關閉對話框並打開該對話。 |
 | 搜尋對話框自動分區列出正在進行中、需要你回覆與新回覆的對話 | Claude Code、Codex | 同時有已讀閒置、等你回答、離開後完成（新回覆）與進行中的對話時，點**搜尋**會依序自動列出三個區塊（**正在進行中**、**需要你回覆**、**新回覆**），不列已讀閒置對話；方向鍵可在搜尋欄與各列間移動；輸入關鍵字切到搜尋結果，按**清除搜尋**回到三個區塊；1280px、1024px、768px 與 320px 皆無橫向捲動；點進行中的對話會關閉對話框並直接切換過去。 |
 | 在 UI 開始的對話以第一個問題為名：新對話不必填標題 | Claude Code | 新對話的**更多設定**（More settings）沒有標題欄位；對話與它在側邊欄的那一列都以問題為標題（*Plan the spring offsite*），回覆之後也一樣。 |
@@ -789,6 +803,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 回報問題左邊的星星請使用者到 GitHub 給一顆星星、說明怎麼按，並在新分頁打開 repo | — | 星星在回報問題圖示左邊、同一行；對話框請使用者給星星並說明要按哪裡；示意圖寫出 repo 名稱，按下的動畫播三次，只用 `transform` 與 `opacity`；**到 GitHub 按星星**（Star it on GitHub）連到 repo（`REPO_URL`），在新分頁以 `noopener` 開啟，新分頁確實打開（GitHub 的頁面由測試代替，不會連上網路），對話框接著謝謝使用者；**稍後再說**（Later）關閉對話框；用鍵盤再打開時還沒有道謝，按 Escape 關閉後焦點回到星星；按**關閉**或點對話框外面也會關閉。側邊欄的星星與連結上的星星是黃色的（連結上的是實心；側邊欄的在滑鼠移上去時）。 |
 | 減少動態效果時，星星對話框的游標停在 Star 上，不播按下的動畫 | — | 示意圖裡沒有動畫在跑；看得到游標與 **Star**，看不到 **Starred** 與實心的星星。 |
 | 什麼都還沒有時，側邊欄顯示已釘選、專案、群組與對話四個區塊，各用一行說明放什麼、怎麼開始 | — | 全新的伺服器上，列表依序是**已釘選**（Pinned）、**專案**（Projects）、**群組**（Groups）與**對話**（Chats），各有一行說明（*No pinned chats yet. Choose Pin in a chat’s menu.*、*No projects yet. Choose New project in the menu beside New chat.*、*No groups yet. Choose New group in the menu beside New chat.*、*No chats yet. Start one with New chat above.*），裡面沒有按鈕或連結（群組的 ⋯ 要有第一個對話後才出現）；上方的**新對話**（New chat）會打開 `#/new`。 |
+| [快速問首席成員：右側追問面板保留範例提問、即時串流、過濾無效導向、重整保留紀錄與站內導向](specs/workspace-ask.spec.ts) | Claude Code | 點**搜尋**旁的**問首席成員**開啟右側 `LeadAskPanel`（`.side-follow-up-panel` 與 `PanelDivider`），顯示唯讀標籤、四個範例提問與語音麥克風按鈕；以 `e2e:askbadroute` 提問串流回傳工作區總覽並過濾虛構對話、外部連結與未排程自動任務，絕不喚醒任何對話或任務；追問自動帶入已保存的問答歷史；桌機點擊導向卡可在右側面板旁直達 `#/task/<id>/board`、`#/settings/apps/mail` 與通知收件匣；重新整理後紀錄仍保留；目標對話被刪除後該導向卡會顯示 `.gone`（**No longer available**）；收合側邊欄後仍可從 `.sidebar-tools` 開啟且不遮擋開啟中對話的 `.chat-head` 標題；按**清除紀錄**清空紀錄並恢復四個範例提問。 |
+| [快速問首席成員於關閉面板後在背景執行，按鈕顯示進行中／新回覆指示並推送收件匣通知](specs/workspace-ask.spec.ts) | Claude Code | 送出慢速提問（`e2e:slowask=2`）並立即關閉面板後，首席成員持續在背景回答；進行中側邊欄**問首席成員**按鈕顯示旋轉標誌（`.is-running`），完成後切換為綠色未讀新回覆圓點（`.is-unread`）並同步於收合工具列與通知收件匣鈴鐺顯示；點擊收件匣通知即可打開面板檢視完整回答並清除未讀狀態。 |
+| [快速問首席成員支援語音輸入轉錄、停止取消與錯誤處理](specs/workspace-ask.spec.ts) | Claude Code | 以模擬麥克風與 `/api/voice/transcribe` 驗證錄音完成後轉錄文字插入輸入框並送出、於 `e2e:slowask` 按停止鈕乾淨中止並標示 **Stopped**，以及 `e2e:askfail` 失敗時於回覆區塊顯示錯誤訊息。 |
+| [尚未加入任何可用成員時，快速問首席成員顯示引導空狀態](specs/workspace-ask.spec.ts) | — | 沒有任何可用成員時，打開**問首席成員**會隱藏範例提問與輸入框，改顯示**加入第一位成員**（直達 `#/settings/overview`）與**瀏覽功能導覽**（直接開啟導覽）。 |
+| [快速問首席成員在 320px、390px、768px 與 1280px 中英文深淺色皆零橫向溢位](specs/workspace-ask.spec.ts) | Claude Code | 在繁中淺色與英文深色下點選範例提問產生回覆與導向卡，驗證 1280×800、768×1024、390×844 與 320×568 頁面與右側面板皆無橫向溢位。 |
+| [快速問首席成員於行動裝置維持 ≥ 44px 觸控目標，點擊導向卡自動關閉覆蓋層](specs/workspace-ask.spec.ts) | Claude Code | 於 Pixel 7 模擬裝置驗證側邊欄**問首席成員**按鈕、範例提問、麥克風按鈕、送出按鈕與導向卡皆達 ≥ 44px 觸控高度且無橫向溢位，點擊導向卡會關閉全螢幕覆蓋層並導向目標頁面。 |
 
 ## 專案
 
@@ -811,7 +831,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [背景規格整理離開畫面後仍持續執行，透過頂端橫幅與收件匣通知，點擊直接跳回整理視窗](specs/project-discovery.spec.ts) | Claude Code | 以 `e2e:slowbrief=2` 啟動規格整理時顯示背景執行提示、**停止整理**與**在背景繼續**；關閉對話框後整理仍在伺服器持續執行（對話底部需求釐清列顯示整理中進度），前往首頁時頂端 `GlobalBriefStrip` 即時追蹤並於完成後翻轉為**檢視並儲存**（於 320px、390px、768px、1280px 驗證無橫向捲動且窄螢幕按鈕 ≥ 44px）。通知收件匣亦列出以專案名稱為標題並連向 `#/c/<id>/brief` 的未讀通知；點擊直接跳回已開啟且載入完成草稿的 `ProjectBriefDialog`（不重複整理），關閉後清乾淨網址並於重新載入後保留草稿，確認儲存後清除伺服器暫存。 |
 | [背景規格整理支援明確停止取消，且背景失敗時發送通知並可直達錯誤恢復畫面](specs/project-discovery.spec.ts) | Claude Code | 以 `e2e:slowbrief=15` 執行時按**停止整理**會中止執行並清空伺服器狀態；以 `e2e:brieffail e2e:slowbrief=2` 轉往背景執行並離開到專案看板後，頂端 `GlobalBriefStrip` 顯示失敗提示，點**檢視**直接跳轉 `#/c/<id>/brief` 呈現錯誤訊息、**重新整理**與**改由我自己填寫**。 |
 | [新專案目標的輸入工具](specs/project-goal.spec.ts) | — | 用模擬麥克風輸入目標，加入檔案、資料夾與已連線的 App，確認目標長度、新專案與專案設定頁的**查看目標寫法範例**外部連結皆附底線與右側外連圖示、離開頁面再回來時表單內容還在、重試及儲存結果。 |
-| 搜尋較早的專案訊息並查看前後文 | — | 目前看板的 100 則預覽之外仍能以中文字串或不分大小寫的英文搜尋，依傳送者與收件任務篩選，點選命中項目可查看相鄰訊息，返回後保留查詢。 |
+| [專案首頁長目標超過 5 行自動收合並可點擊展開（多尺寸與雙語）](specs/project-goal.spec.ts) | — | 短目標（≤ 5 行）不收合、不顯示按鈕；長目標（> 5 行）預設收合為約 5 行並顯示 **Show full goal**／**顯示完整目標**，點擊後展開完整內容並切換為 **Show less**／**收合目標**，再點一次收合；於英文與繁體中文的 1280px、768px、390px、320px 皆零橫向溢位。 |
+| [觸控螢幕上的專案首頁長目標展開／收合](specs/project-goal.spec.ts) | — | 在 Pixel 7 繁體中文觸控模式下，**顯示完整目標** 與 **收合目標** 皆達 ≥ 44px 觸控高度，輕觸即可順暢展開與收合且零橫向溢位。 |
+| [專案頁預設「詢問整個專案」、記錄至專案訊息與寄／收件篩選、右側追問面板與單鍵轉交任務](specs/project-ask.spec.ts) | Claude Code | 預設選取**詢問整個專案（首席成員）**；切到**全部任務**時就地顯示閒置提醒；送出後在專案訊息顯示「你 → 首席成員」（可依寄件者「你」／收件者「首席成員」篩選，且不進入任務待讀也不喚醒任何任務）；點擊訊息連結從右側滑出沿用 `.side-follow-up-panel` 的面板檢視回答、過濾無效與需求釐清推薦、支援面板內追問與「在專案訊息中顯示」跳轉，並唯有明確點擊**傳給「…」**才送出指名訊息並喚醒目標任務（同時驗證較新的指名訊息排在專案訊息最上方）。 |
+| [詢問整個專案於背景持續回答：離開畫面再返回仍保留完整結果](specs/project-ask.spec.ts) | Claude Code | 送出 `e2e:slowask=2` 後於回答中直接離開專案頁，待背景完成再返回專案頁，點擊專案訊息連結即可於右側面板閱讀完整已保存回答。 |
+| [從詢問整個專案單鍵啟動「專案調整建議」檢視](specs/project-ask.spec.ts) | Claude Code | 提問涉及新增或調整任務（`e2e:askadjust`）時，回答維持嚴格唯讀不自動改動專案，唯有使用者明確點擊右側面板的**請首席成員提出調整建議**才啟動既有專案調整檢視並產生提案供勾選套用。 |
+| [右側面板內的即時 SSE 串流回覆、停止取消與錯誤復原](specs/project-ask.spec.ts) | Claude Code | 在 `e2e:slowask` 進行中從專案訊息開啟右側面板，驗證回答未結束前即可在**停止**按鈕與串流轉圈顯示時即時看到已串流的 Markdown 文字，按**停止**後面板保留已串流文字並與專案訊息列同步標示**已停止**；`e2e:askfail` 失敗時標示**未完成**並於右側面板顯示錯誤，可直接追問復原。 |
+| [任務進行中亦預設「詢問整個專案」，切換專案時關閉右側面板](specs/project-ask.spec.ts) | Claude Code | 即使專案內有任務正在執行，發訊框依然預設**詢問整個專案（首席成員）**；切換到其他專案時自動關閉右側回答面板。 |
+| [詢問整個專案的多尺寸響應式排版（320px–1280px）](specs/project-ask.spec.ts) | Claude Code | 驗證英文與繁體中文在右側面板關閉與開啟兩種狀態下，於 1280px、768px、390px、320px 皆零橫向溢位。 |
+| [詢問整個專案的行動裝置觸控目標](specs/project-ask.spec.ts) | Claude Code | 在 Pixel 7 觸控裝置確認收件人選單、詢問送出按鈕、專案訊息查看回答連結，以及右側面板內建議任務連結與轉交按鈕皆達 ≥ 44px 觸控高度且零橫向溢位。 |
+| 搜尋較早的專案訊息並查看前後文 | — | 驗證最新 100 則專案訊息預設為**最新優先**（`Follow-up 99` 在最上方、`Follow-up 0` 在最下方）且可透過**排序**選單切換為**最舊優先**與切回，在 100 則預覽之外仍能以中文字串或不分大小寫的英文搜尋，依傳送者與收件任務篩選，點選命中項目可查看相鄰訊息，返回後保留查詢。 |
 | 任務等使用者允許指令時列在待我處理，直到做出決定 | Claude Code | 專案任務的成員要求執行指令時，任務顯示 **需要你決定**，**待我處理** 數量為 1 並以任務名稱列出它；它的 **前往決定**（Review decision）連結打開對話，在那裡按 **允許** 後回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle）。 |
 | Relay 在接力上限停下的任務列在待我處理，直到使用者讓團隊繼續 | Claude Code | 專案裡一個接力模式、兩位成員、只能交棒一次的任務（`e2e:handoff=Bob`），以 Relay 的說明 *Reached the relay limit (1 hand-offs)* 結束。看板上它那一列顯示 **交還給你**（Back to you），**待我處理** 數量為 1，以任務名稱與交還原因（*Back to you: relay reached its hand-off limit; paused for you to check in.*）列出它；它的 **前往接手**（Pick it up）連結（*Pick it up: Release notes*）打開對話。在那裡按 **讓團隊繼續**（Let the team continue）、隊長再回答一次後，回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle），那一列也不再顯示 **交還給你**。 |
 | 達專案自動觸發上限而交還的任務會說明原因，並可在待我處理或對話中直接處理待讀訊息 | Claude Code | Schema 連續四次指名傳訊息給 API（`e2e:taskmsg=API`），觸及連續自動觸發 3 次的上限，Relay 把 API 交還給使用者並保留 1 則待讀訊息。看板的 **待我處理** 列出 API、*1 message waits for it*、防無限循環的暫停原因（*Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.*）、**立即處理待讀訊息**（Process pending messages now）與 **前往接手**（Pick it up）。點 **前往接手** 進到 API 對話後，置中說明寫出新文案並在下方直接附帶 **立即處理待讀訊息** 按鈕；按後會處理待讀訊息、按鈕消失並重設連續次數。再次觸及上限時，直接在看板 **待我處理** 按 **立即處理待讀訊息**，不離開看板就能清空項目並處理待讀訊息。 |
@@ -902,6 +931,15 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 選另一個 CLI 擔任首席 agent | Codex 當首席 agent | 新對話頁寫出它，團隊卡片寫著「Lead member: Codex」，首席 agent 的 prompt 交給了 Codex。 |
 | 未登入的 CLI 顯示未登入，它的回答說明原因 | 有登入的各一 | `E2E_FAKE_SIGNED_OUT=<cli>`：狀態點與卡片顯示**未登入**（不含 CLI 自己的說法），並有**登入**按鈕，另一個 CLI 則仍然登入；它的回答帶著 CLI 的錯誤。 |
 
+## 暫停與恢復成員
+
+[`member-pause.spec.ts`](specs/member-pause.spec.ts)：在 **設定 → 成員 → 可用的成員** 與成員卡片中暫停／恢復已加入的成員，不登出也不刪除設定。
+
+| 情境 | CLI | 驗證重點 |
+| --- | --- | --- |
+| 暫停保留登入、停止參與討論與新隊伍指派，恢復後重新參與 | Claude Code、Codex | 按**暫停 Claude Code** 後仍留在可用的成員清單並保留登入狀態，側邊欄顯示暫停圓點，新增範本與團隊設定的新增成員清單皆排除 Claude Code 且停用切換成它；既有雙人對話送出訊息時僅 Codex 回覆、不啟動 Claude Code；在卡片按**恢復 Claude Code** 後兩位成員恢復共同回覆。 |
+| 320px、375px、768px、1280px 英文與繁體中文零橫向捲動與 ≥44px 觸控目標 | Claude Code、Codex | 驗證同時顯示已可用與已暫停列時，在窄手機、手機、平板與桌面寬度下皆無橫向捲動、按鈕完整落在視窗範圍內且觸控模式下高度 ≥44px（含繁體中文 320px）。 |
+
 ## 自訂 ACP harness
 
 [`custom-acp.spec.ts`](specs/custom-acp.spec.ts)：**設定 → 成員 → 自訂 ACP harness**（`#/settings/custom-acp`），使用離線 Node ACP 替身腳本透過 `process.execPath` 直接啟動。
@@ -909,9 +947,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | 阻擋不相容 CLI，顯示原因、修改建議、無新增按鈕並可一鍵寄信通知 | 自訂 ACP | 在 stdout 輸出非 JSON 雜訊的 CLI 會觸發 `jsonrpc-stdio` 阻擋，顯示原因與修改建議、不顯示新增按鈕，且一鍵寄信／Gmail／複製皆帶入結構化診斷報告。 |
-| 對設計／安全性偏離顯示警告，確認勾選後可新增並於對話中回覆 | 自訂 ACP | 最小化 ACP CLI 觸發設計／安全警告，未勾選確認前停用**仍要新增**；勾選後加入已連接清單並可展開警告，也能作為 `acp:<slug>` 成員在對話中即時串流回覆。 |
-| 編輯與透過確認對話框移除已連接的自訂 ACP harness | 自訂 ACP | 僅改顯示名稱不改指令可直接儲存；移除時開啟確認對話框並自清單移除。 |
-| 320px、390px、768px、1280px 各尺寸裝置零橫向捲動 | 自訂 ACP | 驗證 1280px、768px、390px、320px 皆無橫向捲動、窄螢幕觸控目標 ≥ 44px，並驗證深色主題與繁體中文介面。 |
+| 對設計／安全性偏離顯示警告，確認勾選後可新增並於對話中回覆 | 自訂 ACP | 最小化 ACP CLI 觸發設計／安全警告，未勾選確認前停用**仍要新增**；勾選後在 `.provider-list` 中呈現與內建成員一致的 `.provider-card`（`#settings-acp-<slug>`，含色塊、版本、預設模型與思考程度選單、暫停／恢復與「可用的成員」深連結 `#/settings/acp:<slug>`），也能作為 `acp:<slug>` 成員在對話中即時串流回覆。 |
+| 編輯與透過確認對話框移除已連接的自訂 ACP harness | 自訂 ACP | 展開該成員卡片內的 **執行檔與 ACP 連線**，僅改顯示名稱不改指令可直接儲存；移除時開啟確認對話框並自成員卡片移除。 |
+| 320px、390px、768px、1280px 各尺寸裝置零橫向捲動 | 自訂 ACP | 驗證自動檢查表單與已連接的自訂 ACP 成員卡片在 1280px、768px、390px、320px 皆無橫向捲動、窄螢幕觸控目標 ≥ 44px，並驗證深色主題與繁體中文介面。 |
 
 ## 本機 Ollama
 
@@ -1088,6 +1126,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 外觀語言為 `zh-TW` 時使用繁體中文角色名稱 | Claude Code、Codex、Grok | 在 `lang: 'zh-TW'` 下，內建範本回傳繁體中文角色名稱（`架構師`、`實作者`、`審查者`），對話成員依角色換裝，角色名片顯示中文名稱、著裝標籤（`架構規劃裝`）與物種名稱（`暖焰靈狐`）。 |
 | 在 320px、375px、768px 與 1280px 下的響應式版面 | Claude Code、Codex、Grok | 在 `320×640`、`375×812`、`768×1024` 與 `1280×800` 下，顯示角色圖案的對話沒有橫向溢位，開啟後的 `.member-profile-dialog` 也完整落在視窗範圍內。 |
 | 頭像固定於名稱旁、點擊不捲動畫面與名片標籤垂直置中 | Claude Code、Codex | 在多行回覆中 `.msg-avatar-btn` 固定貼齊左上 `.msg-head`（高度 `≤ 36px`、與標題頂端差距 `≤ 8px`），點擊頭像開關名片不會造成 `.messages` 的 `scrollTop` 跳動，且 `.member-profile-badges` 內所有標籤皆為 `inline-flex` 垂直置中且等高。 |
+| 各視窗寬度下僅角色定位內容垂直捲動 | Claude Code、Codex | 在 `320×640`、`375×812`、`667×375`（橫向手機）、`768×1024` 與 `1280×800` 下以多段長角色說明開啟角色名片時，`.relay-dialog-body` 維持 `overflow-y: hidden` 不捲動，僅 `.member-profile-role-body` 保持可視高度（`≥ 40px`）並允許垂直捲動（`scrollTop > 0`），標題列、角色立繪、標籤列與角色定位標題位置固定不變。 |
+| 分享頁點擊角色名稱、頭像與標題列膠囊開啟零腳本名片 | Claude Code、Codex | 在零腳本沙箱 `#share-frame` 檢視分享對話時，點擊成員角色名稱、回覆頭像或標題列成員膠囊皆會開啟 `.share-member-profile:target`，顯示保留透明度的 `data:image/webp` 角色圖檔、標籤與固定頂部＋僅 `.member-profile-role-body` 垂直捲動的版面（涵蓋 `320×640`、`375×812`、`667×375`、`768×1024` 與 `1280×800`）；點關閉或遮罩皆無條件驗證不跳動捲動位置；於設定關閉成員卡通角色後分享則不產出任何名片對話框與連結。 |
 
 ## 使用導覽與主題
 

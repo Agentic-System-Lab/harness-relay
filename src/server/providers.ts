@@ -416,6 +416,7 @@ export class ProviderService {
       accounts: [{ id: '', label: h.name, auth, usingStoredApiKey: false }],
       checkedAt,
       customAcp: h,
+      ...(h.paused ? { paused: true } : {}),
     };
   }
 
@@ -434,6 +435,7 @@ export class ProviderService {
         checkedAt: Date.now(),
       };
     }
+    const paused = this.settings.isProviderPaused(p);
     const checkedAt = (this.lastCheckedAt = Math.max(Date.now(), this.lastCheckedAt + 1));
     const bin = this.settings.bin(p);
     const env = this.settings.env(p);
@@ -463,6 +465,7 @@ export class ProviderService {
           usingStoredApiKey: first.usingStoredApiKey,
           accounts,
           checkedAt,
+          ...(paused ? { paused: true } : {}),
         };
       }
       // Each account signs in on its own, in its own home; an open agent has no sign-in (and no other account).
@@ -486,13 +489,23 @@ export class ProviderService {
         usingStoredApiKey: first.usingStoredApiKey,
         accounts,
         checkedAt,
+        ...(paused ? { paused: true } : {}),
       };
     } catch (err) {
       // Not found: Settings says so in its own words, with where to install it. Anything else (the
       // file is there but cannot run, say) is told as it happened.
       const auth: ProviderAuth = { loggedIn: null, detail: err instanceof CommandNotFoundError ? undefined : (err as Error).message };
       const accounts = ids.map((id) => account(id, { loggedIn: null }));
-      status = { provider: p, installed: false, bin, auth, usingStoredApiKey: accounts[0]!.usingStoredApiKey, accounts, checkedAt };
+      status = {
+        provider: p,
+        installed: false,
+        bin,
+        auth,
+        usingStoredApiKey: accounts[0]!.usingStoredApiKey,
+        accounts,
+        checkedAt,
+        ...(paused ? { paused: true } : {}),
+      };
     }
     return status;
   }

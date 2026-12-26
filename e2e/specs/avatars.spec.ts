@@ -1,6 +1,7 @@
 import { expect, test } from '../fixtures';
-import { TURN_MS, composer, openTeamChat, replies, send, settled } from '../support/app';
+import { TURN_MS, chooseChatAction, composer, openTeamChat, replies, send, settled } from '../support/app';
 import { withClis } from '../support/clis';
+import { fakeGithub, openShared } from '../support/share';
 
 /*
  * Member cartoon character avatars, dynamic role outfits, clickable character profile modal,
@@ -225,5 +226,279 @@ test.describe('Member character avatars & role profiles', () => {
     await expect(dialog).toBeHidden();
     const scrollAfter = await page.locator('.messages').evaluate((el) => el.scrollTop);
     expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThanOrEqual(2);
+  });
+
+  test('scrolls only the role/identity body while keeping header, character stage, badges and role heading fixed across viewports', async ({
+    page,
+    relay,
+  }) => {
+    const longRole = [
+      'You are the principal system architect responsible for end-to-end reliability.',
+      ...Array.from(
+        { length: 24 },
+        (_, i) =>
+          `Responsibility ${i + 1}: verify interface contracts, failure isolation, rollback paths, and telemetry for subsystem ${i + 1}.`,
+      ),
+    ].join('\n\n');
+    const chatId = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Architect', provider: 'claude', role: longRole },
+        { name: 'Builder', provider: 'codex', role: 'Implement and verify tests.' },
+      ],
+      { mode: 'roundtable', rounds: 1 },
+    );
+    await send(page, 'Check fixed modal layout.');
+    await settled(relay, chatId);
+
+    for (const [width, height] of [
+      [320, 640],
+      [375, 812],
+      [667, 375],
+      [768, 1024],
+      [1280, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`${relay.base}/#/c/${chatId}`);
+      await expect(replies(page, 'Architect').first().locator('.avatar-character')).toBeVisible({ timeout: TURN_MS });
+
+      await replies(page, 'Architect').first().locator('.msg-head .member-identity-btn').click();
+      const dialog = page.locator('.member-profile-dialog');
+      await expect(dialog).toBeVisible();
+
+      const metrics = await dialog.evaluate((el) => {
+        const dialogBody = el.querySelector<HTMLElement>('.relay-dialog-body')!;
+        const head = el.querySelector<HTMLElement>('.relay-dialog-head')!;
+        const stage = el.querySelector<HTMLElement>('.member-profile-stage')!;
+        const meta = el.querySelector<HTMLElement>('.member-profile-meta')!;
+        const roleHeading = el.querySelector<HTMLElement>('.member-profile-role h3')!;
+        const roleBody = el.querySelector<HTMLElement>('.member-profile-role-body')!;
+        const before = {
+          headY: head.getBoundingClientRect().y,
+          stageY: stage.getBoundingClientRect().y,
+          metaY: meta.getBoundingClientRect().y,
+          roleHeadingY: roleHeading.getBoundingClientRect().y,
+        };
+        roleBody.scrollTop = 220;
+        const after = {
+          headY: head.getBoundingClientRect().y,
+          stageY: stage.getBoundingClientRect().y,
+          metaY: meta.getBoundingClientRect().y,
+          roleHeadingY: roleHeading.getBoundingClientRect().y,
+        };
+        return {
+          bodyOverflowY: getComputedStyle(dialogBody).overflowY,
+          bodyScrollDiff: dialogBody.scrollHeight - dialogBody.clientHeight,
+          roleOverflowY: getComputedStyle(roleBody).overflowY,
+          roleClientHeight: roleBody.clientHeight,
+          roleScrollable: roleBody.scrollHeight > roleBody.clientHeight + 20,
+          roleScrollTop: roleBody.scrollTop,
+          deltas: {
+            head: Math.abs(after.headY - before.headY),
+            stage: Math.abs(after.stageY - before.stageY),
+            meta: Math.abs(after.metaY - before.metaY),
+            roleHeading: Math.abs(after.roleHeadingY - before.roleHeadingY),
+          },
+        };
+      });
+
+      expect(metrics.bodyOverflowY, `body overflow at ${width}x${height}`).toBe('hidden');
+      expect(metrics.bodyScrollDiff, `body non-scrolling at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.roleOverflowY, `role body overflow at ${width}x${height}`).toBe('auto');
+      expect(metrics.roleClientHeight, `role body visible height at ${width}x${height}`).toBeGreaterThanOrEqual(40);
+      expect(metrics.roleScrollable, `role body scrollable at ${width}x${height}`).toBe(true);
+      expect(metrics.roleScrollTop, `role body scrolled at ${width}x${height}`).toBeGreaterThan(0);
+      expect(metrics.deltas.head, `head fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.stage, `stage fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.meta, `meta fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.roleHeading, `role heading fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    }
+  });
+
+  test('opens zero-JS member profile modal on shared pages from role name, avatar icon, and header chip, scrolling only role content, and omits it when avatars are off', async ({
+    page,
+    context,
+    relay,
+  }) => {
+    const longRole = [
+      'You are the technical architect overseeing platform boundaries.',
+      ...Array.from(
+        { length: 24 },
+        (_, i) => `Guideline ${i + 1}: document contracts, invariants, security boundaries, and recovery steps for module ${i + 1}.`,
+      ),
+    ].join('\n\n');
+    const longPrompt = Array.from({ length: 14 }, (_, i) => `Point ${i + 1}: check detail ${i + 1}.`).join('\n');
+    const chatId = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Architect', provider: 'claude', role: longRole },
+        { name: 'Builder', provider: 'codex', role: 'Implement features cleanly and write thorough regression tests.' },
+      ],
+      { mode: 'roundtable', rounds: 1 },
+    );
+    await send(page, longPrompt);
+    await settled(relay, chatId);
+    await expect(replies(page, 'Architect').first().locator('.avatar-character')).toBeVisible({ timeout: TURN_MS });
+
+    // Share the conversation via the share dialog.
+    await chooseChatAction(page, 'Share');
+    const shareDialog = page.getByRole('dialog', { name: 'Share this conversation' });
+    await expect(shareDialog).toBeVisible();
+    await shareDialog.getByRole('button', { name: 'Create share link' }).click();
+    const linkInput = shareDialog.getByRole('textbox', { name: 'Public link' });
+    await expect(linkInput).toHaveValue(/^https:\/\/share\.harnessrelay\.app\//);
+    const shareUrl = await linkInput.inputValue();
+    await shareDialog.getByRole('button', { name: 'Close' }).click();
+
+    // Open the shared conversation inside Harness Relay's zero-JS sandboxed viewer.
+    const shared = await openShared(context, fakeGithub(relay), shareUrl);
+    await expect(shared.frame.locator('.msg-agent').first()).toBeVisible();
+
+    // Verify across portrait mobile, landscape mobile, tablet, and desktop viewports.
+    for (const [width, height] of [
+      [320, 640],
+      [375, 812],
+      [667, 375],
+      [768, 1024],
+      [1280, 800],
+    ] as const) {
+      await shared.page.setViewportSize({ width, height });
+
+      const pageOverflow = await shared.frame.locator('body').evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(pageOverflow, `shared page overflow at ${width}x${height}`).toBeLessThanOrEqual(1);
+
+      // Clicking the member's role name opens the zero-JS :target profile modal.
+      await shared.frame.locator('.msg-agent').first().locator('.msg-head .member-identity-btn').click();
+      const activeModal = shared.frame.locator('.share-member-profile:target');
+      await expect(activeModal).toBeVisible();
+      const dialog = activeModal.locator('.member-profile-dialog');
+      await expect(dialog.getByRole('heading', { name: '@Architect' })).toBeVisible();
+
+      // Portrait is embedded directly as a transparent WebP data: URL (no white JPEG background on WebKit) and loads under strict CSP.
+      const spriteInfo = await dialog.locator('.member-profile-stage .avatar-character img').evaluate((img: HTMLImageElement) => ({
+        src: img.getAttribute('src') ?? '',
+        loaded: img.complete && img.naturalWidth > 0,
+      }));
+      expect(spriteInfo.src.startsWith('data:image/webp;base64,')).toBe(true);
+      expect(spriteInfo.loaded).toBe(true);
+
+      // Badges and role description match Harness Relay's modal.
+      await expect(dialog.locator('.member-profile-badges .provider-tag')).toHaveText('Claude Code');
+      await expect(dialog.locator('.member-profile-role')).toContainText('overseeing platform boundaries');
+
+      // Only `.member-profile-role-body` scrolls vertically; header, stage, badges, and role heading stay fixed.
+      const metrics = await dialog.evaluate((el) => {
+        const dialogBody = el.querySelector<HTMLElement>('.relay-dialog-body')!;
+        const head = el.querySelector<HTMLElement>('.relay-dialog-head')!;
+        const stage = el.querySelector<HTMLElement>('.member-profile-stage')!;
+        const meta = el.querySelector<HTMLElement>('.member-profile-meta')!;
+        const roleHeading = el.querySelector<HTMLElement>('.member-profile-role h3')!;
+        const roleBody = el.querySelector<HTMLElement>('.member-profile-role-body')!;
+        const rect = el.getBoundingClientRect();
+        const before = {
+          headY: head.getBoundingClientRect().y,
+          stageY: stage.getBoundingClientRect().y,
+          metaY: meta.getBoundingClientRect().y,
+          roleHeadingY: roleHeading.getBoundingClientRect().y,
+        };
+        roleBody.scrollTop = 220;
+        const after = {
+          headY: head.getBoundingClientRect().y,
+          stageY: stage.getBoundingClientRect().y,
+          metaY: meta.getBoundingClientRect().y,
+          roleHeadingY: roleHeading.getBoundingClientRect().y,
+        };
+        return {
+          fitsWidth: rect.x >= 0 && rect.x + rect.width <= window.innerWidth + 1,
+          bodyOverflowY: getComputedStyle(dialogBody).overflowY,
+          bodyScrollDiff: dialogBody.scrollHeight - dialogBody.clientHeight,
+          roleOverflowY: getComputedStyle(roleBody).overflowY,
+          roleClientHeight: roleBody.clientHeight,
+          roleScrollable: roleBody.scrollHeight > roleBody.clientHeight + 20,
+          roleScrollTop: roleBody.scrollTop,
+          deltas: {
+            head: Math.abs(after.headY - before.headY),
+            stage: Math.abs(after.stageY - before.stageY),
+            meta: Math.abs(after.metaY - before.metaY),
+            roleHeading: Math.abs(after.roleHeadingY - before.roleHeadingY),
+          },
+        };
+      });
+
+      expect(metrics.fitsWidth, `shared modal fits ${width}x${height}`).toBe(true);
+      expect(metrics.bodyOverflowY, `shared body overflow at ${width}x${height}`).toBe('hidden');
+      expect(metrics.bodyScrollDiff, `shared body non-scrolling at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.roleOverflowY, `shared role overflow at ${width}x${height}`).toBe('auto');
+      expect(metrics.roleClientHeight, `shared role visible height at ${width}x${height}`).toBeGreaterThanOrEqual(40);
+      expect(metrics.roleScrollable, `shared role scrollable at ${width}x${height}`).toBe(true);
+      expect(metrics.roleScrollTop, `shared role scrolled at ${width}x${height}`).toBeGreaterThan(0);
+      expect(metrics.deltas.head, `shared head fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.stage, `shared stage fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.meta, `shared meta fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(metrics.deltas.roleHeading, `shared role heading fixed at ${width}x${height}`).toBeLessThanOrEqual(1);
+
+      // Dismiss via Close link.
+      await dialog.locator('.share-member-profile-close').click();
+      await expect(shared.frame.locator('.share-member-profile:target')).toHaveCount(0);
+    }
+
+    // Clicking the avatar icon directly opens Builder's modal, and clicking the backdrop scrim closes it.
+    await shared.frame.locator('.msg-agent').nth(1).locator('.msg-avatar-btn').click();
+    const builderModal = shared.frame.locator('.share-member-profile:target');
+    await expect(builderModal).toBeVisible();
+    await expect(builderModal.getByRole('heading', { name: '@Builder' })).toBeVisible();
+    await expect(builderModal.locator('.member-profile-stage .avatar-character[data-avatar-outfit="builder"]')).toBeVisible();
+    await builderModal.locator('.share-member-profile-scrim').click({ position: { x: 10, y: 10 } });
+    await expect(shared.frame.locator('.share-member-profile:target')).toHaveCount(0);
+
+    // Header team chip on desktop also opens the member profile modal.
+    await shared.frame.locator('.chat-head .team-chip .member-identity-btn').first().click();
+    await expect(shared.frame.locator('.share-member-profile:target .member-profile-dialog')).toBeVisible();
+    await shared.frame.locator('.share-member-profile:target .share-member-profile-close').click();
+    await expect(shared.frame.locator('.share-member-profile:target')).toHaveCount(0);
+
+    // Opening and closing via avatar icon at a phone viewport does not reset the shared page's scroll position.
+    await shared.page.setViewportSize({ width: 375, height: 640 });
+    const scroller = shared.frame.locator('.messages');
+    const secondAvatar = shared.frame.locator('.msg-agent').nth(1).locator('.msg-avatar-btn');
+    await secondAvatar.scrollIntoViewIfNeeded();
+    const scrolledDown = await scroller.evaluate((el) => {
+      if (el.scrollTop <= 20) el.scrollTop = Math.min(240, el.scrollHeight - el.clientHeight);
+      return el.scrollTop;
+    });
+    expect(scrolledDown).toBeGreaterThan(20);
+    await secondAvatar.scrollIntoViewIfNeeded();
+    const scrollBefore = await scroller.evaluate((el) => el.scrollTop);
+    expect(scrollBefore).toBeGreaterThan(20);
+    await secondAvatar.click();
+    await expect(shared.frame.locator('.share-member-profile:target')).toBeVisible();
+    await shared.frame.locator('.share-member-profile:target .share-member-profile-close').click();
+    await expect(shared.frame.locator('.share-member-profile:target')).toHaveCount(0);
+    const afterClose = await scroller.evaluate((el) => el.scrollTop);
+    expect(Math.abs(afterClose - scrollBefore)).toBeLessThanOrEqual(2);
+
+    await shared.page.close();
+
+    // When member avatars are turned off in Settings, shared pages omit profile modals and links.
+    await page.goto(`${relay.base}/#/settings/overview`);
+    await page.locator('#settings-member-avatars input[type="checkbox"]').uncheck();
+    await page.goto(`${relay.base}/#/c/${chatId}`);
+    await expect(replies(page, 'Architect').first().locator('.avatar-character')).toHaveCount(0);
+    await chooseChatAction(page, 'Share');
+    const shareOffDialog = page.getByRole('dialog', { name: 'Share this conversation' });
+    await shareOffDialog.getByRole('button', { name: 'Create share link' }).click();
+    const offLink = await shareOffDialog.getByRole('textbox', { name: 'Public link' }).inputValue();
+    await shareOffDialog.getByRole('button', { name: 'Close' }).click();
+
+    const sharedOff = await openShared(context, fakeGithub(relay), offLink);
+    await expect(sharedOff.frame.locator('.msg-agent').first()).toBeVisible();
+    await expect(sharedOff.frame.locator('.share-member-profile')).toHaveCount(0);
+    await expect(sharedOff.frame.locator('.share-member-profile-link')).toHaveCount(0);
+    await sharedOff.page.close();
   });
 });

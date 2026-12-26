@@ -1,6 +1,7 @@
 import {
   Fragment,
   memo,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -37,15 +38,9 @@ import {
 } from '../../shared/types';
 import { mostSerious, type ReplyMarks } from '../../shared/review';
 import { scrollInContainer } from '../scroll';
-import { isValidSideFollowUpQuote, sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
-import {
-  resolveSideFollowUpThread,
-  selectionOccurrenceInReply,
-  selectionPopoverPosition,
-  threadsForMessage,
-  type SideFollowUpHighlight,
-  type SideFollowUpTarget,
-} from '../sideFollowUp';
+import { sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
+import { resolveSideFollowUpThread, threadsForMessage, type SideFollowUpHighlight, type SideFollowUpTarget } from '../sideFollowUp';
+import { subscribeReplySelection, type ReplySelectionPrompt } from '../replySelection';
 import { splitAsk } from '../../shared/ask';
 import { withoutStepsTail } from '../../shared/steps';
 import { withoutGenerativeUiStreaming } from '../../shared/ui';
@@ -95,7 +90,7 @@ import {
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
 import { useI18n, useT } from '../i18n';
 import { providerColor, formatBytes, formatDuration, formatTokens, leadLabel, modelSummary } from '../util';
-import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
@@ -120,7 +115,11 @@ import {
   FollowUpIcon,
   RetryIcon,
   ShareIcon,
+  SpeakerIcon,
+  StopSquareIcon,
 } from './icons';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { AnimatedLogo, Logo, LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { DocumentPreview, DocumentResult } from './DocumentPreview';
@@ -1828,14 +1827,17 @@ function PlanActivity({ msg }: { msg: ChatMessage }) {
 /** The lead agent's review of the team's replies (lead review): what to look at closely, and what to do next. */
 function ReviewCard({
   msg,
+  convId,
   onUseStep,
   leadReview,
   readNext,
   onReviewAgain,
-}: Pick<Props, 'msg' | 'onUseStep' | 'leadReview' | 'readNext' | 'onReviewAgain'>) {
-  const t = useT();
+}: Pick<Props, 'msg' | 'convId' | 'onUseStep' | 'leadReview' | 'readNext' | 'onReviewAgain'>) {
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
   const review = msg.review!;
   const lead = leadLabel(review.lead);
+  const speaking = ttsSnap.current?.sourceId === msg.id && ttsSnap.state !== 'idle';
   // A stopped or failed review that the next one reads back over says so (and that it waits for lead
   // review to be on again, when it is off); one it will not reach says nothing of a next review.
   const later = readNext && (
@@ -1936,8 +1938,31 @@ function ReviewCard({
         </div>
       )}
       {/* How many replies it read beside its time and cost: the header keeps to its title on a phone. */}
-      {(review.replyIds || hasMeta(msg.meta)) && (
+      {(review.replyIds || review.summary || hasMeta(msg.meta)) && (
         <div className="plan-actions">
+          {review.summary && (
+            <button
+              type="button"
+              className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+              title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+              aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+              aria-pressed={speaking}
+              onClick={() =>
+                ttsPlayer.playText({
+                  sourceId: msg.id,
+                  text: review.summary ?? '',
+                  speakerKey: '__lead__',
+                  speakerName: t.tts.strip.leadSpeaker,
+                  provider: review.lead.provider,
+                  lang,
+                  conversationId: convId,
+                  messageId: msg.id,
+                })
+              }
+            >
+              {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+            </button>
+          )}
           {review.replyIds && <span className="muted small">{t.review.read(review.replyIds.length)}</span>}
           {hasMeta(msg.meta) && <MetaText m={msg.meta} />}
         </div>
@@ -2346,7 +2371,16 @@ export const MessageItem = memo(function MessageItem({
 
   if (msg.author.kind === 'system') {
     if (msg.review)
-      return <ReviewCard msg={msg} onUseStep={onUseStep} leadReview={leadReview} readNext={readNext} onReviewAgain={onReviewAgain} />;
+      return (
+        <ReviewCard
+          msg={msg}
+          convId={convId}
+          onUseStep={onUseStep}
+          leadReview={leadReview}
+          readNext={readNext}
+          onReviewAgain={onReviewAgain}
+        />
+      );
     if (msg.checks) {
       const none = async () => undefined;
       return (
@@ -2579,7 +2613,9 @@ function AgentMessage({
   | 'hasSchedule'
   | 'commandsKey'
 >) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
+  const speaking = ttsSnap.current?.sourceId === msg.id && ttsSnap.state !== 'idle';
   const body = useRef<HTMLDivElement>(null);
   const live = msg.status === 'streaming';
   // The words the lead agent quotes, marked where the reply has them (again when the reply re-renders).
@@ -2622,8 +2658,6 @@ function AgentMessage({
   const matchedAgent = agents.find((a) => a.id === agentId);
   const targetName = matchedAgent?.name ?? name;
   const agentRole = matchedAgent?.role ?? '';
-  const avatarsEnabled = useMemberAvatars();
-  const openMemberProfile = useOpenMemberProfile();
   const profileTarget = useMemo(
     () => ({
       provider,
@@ -2687,73 +2721,36 @@ function AgentMessage({
     [onSideFollowUp, selectionThreads, msg.id],
   );
 
-  // Floating trigger when the user selects a passage of text inside this finished reply.
-  const [selectionPrompt, setSelectionPrompt] = useState<{
-    quote: string;
-    quoteOccurrence: number;
-    top: number;
-    left: number;
-  } | null>(null);
+  // Single shared delegated selection-listener hub across all mounted AgentMessages:
+  // replaces 6 global document/window listeners per message (600+ in long chats) with 6 total.
+  const [selectionPrompt, setSelectionPrompt] = useState<ReplySelectionPrompt | null>(null);
   const canSelectText = Boolean(onSideFollowUp && canSideFollowUp && copyable && !msg.passed && msg.status === 'done' && !live);
   useEffect(() => {
     if (!canSelectText) {
       setSelectionPrompt(null);
       return;
     }
-    const updateSelection = () => {
-      const el = body.current;
-      const sel = window.getSelection();
-      if (!el || !sel || sel.isCollapsed || sel.rangeCount === 0) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      const startEl =
-        range.startContainer.nodeType === Node.ELEMENT_NODE ? (range.startContainer as Element) : range.startContainer.parentElement;
-      const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE ? (range.endContainer as Element) : range.endContainer.parentElement;
-      const startMd = startEl?.closest('.markdown');
-      const endMd = endEl?.closest('.markdown');
-      if (!startMd || startMd !== endMd || !el.contains(startMd)) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const quote = sel.toString().trim();
-      if (!isValidSideFollowUpQuote(quote)) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const rect = range.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const pos = selectionPopoverPosition(
-        { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
-        { width: window.innerWidth, height: window.innerHeight },
-      );
-      const quoteOccurrence = selectionOccurrenceInReply(el, range, quote);
-      setSelectionPrompt({ quote, quoteOccurrence, top: pos.top, left: pos.left });
-    };
-    const clear = () => setSelectionPrompt(null);
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectionPrompt(null);
-      else updateSelection();
-    };
-    document.addEventListener('selectionchange', updateSelection);
-    document.addEventListener('mouseup', updateSelection);
-    document.addEventListener('touchend', updateSelection);
-    document.addEventListener('keyup', onKey);
-    window.addEventListener('scroll', clear, true);
-    window.addEventListener('resize', clear);
-    return () => {
-      document.removeEventListener('selectionchange', updateSelection);
-      document.removeEventListener('mouseup', updateSelection);
-      document.removeEventListener('touchend', updateSelection);
-      document.removeEventListener('keyup', onKey);
-      window.removeEventListener('scroll', clear, true);
-      window.removeEventListener('resize', clear);
-    };
+    return subscribeReplySelection({
+      getEl: () => body.current,
+      onSelection: setSelectionPrompt,
+    });
   }, [canSelectText]);
+
+  const handleFixUi = useCallback(
+    (kind: 'relay-ui' | 'relay-html') => {
+      onPrefill?.(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name));
+    },
+    [onPrefill, t.generativeUi, name],
+  );
+  const handleRetryUi = useCallback(() => {
+    void onRetry(msg.id);
+  }, [onRetry, msg.id]);
+  const handleExpandInlineArtifact = useCallback(
+    (kind: 'svg' | 'mermaid', code: string) => {
+      onExpandArtifact?.(inlineBlockArtifactKey(msg.id, kind, code));
+    },
+    [onExpandArtifact, msg.id],
+  );
 
   // Focus reading: the reply folds to its answer's opening (src/web/focus.ts). Everything stays in the page,
   // hidden by the stylesheet only under the chat's `focus-reading`, so a share and the review's marks have it all.
@@ -2853,27 +2850,11 @@ function AgentMessage({
   return (
     <div
       ref={root}
-      className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}`}
+      className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}${speaking ? ' tts-speaking-highlight' : ''}`}
       id={replyElementId(msg.id)}
       style={{ ['--accent' as string]: providerColor(provider) }}
     >
-      {avatarsEnabled ? (
-        <button
-          type="button"
-          className="msg-avatar-btn"
-          aria-haspopup="dialog"
-          aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-          title={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-          onClick={(e) => {
-            e.stopPropagation();
-            openMemberProfile(profileTarget);
-          }}
-        >
-          <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
-        </button>
-      ) : (
-        <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
-      )}
+      <MemberAvatarButton target={profileTarget} size="md" />
       <div className="msg-body" ref={body}>
         <div className="msg-head">
           <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="msg-name-identity" />
@@ -2922,20 +2903,11 @@ function AgentMessage({
                         mediaBase={api.mediaBase(convId, msg.id)}
                         downloadBase={api.downloadBase(convId, msg.id)}
                         onPreview={previewFile}
-                        onFixUi={
-                          onPrefill && !live
-                            ? (kind) =>
-                                onPrefill(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name))
-                            : undefined
-                        }
-                        onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
+                        onFixUi={onPrefill && !live ? handleFixUi : undefined}
+                        onRetryUi={!running && !live ? handleRetryUi : undefined}
                         sideFollowUpHighlights={sideFollowUpHighlights}
                         onOpenSideFollowUp={openSelectionThread}
-                        onExpandArtifact={
-                          onExpandArtifact && !live
-                            ? (kind, code) => onExpandArtifact(inlineBlockArtifactKey(msg.id, kind, code))
-                            : undefined
-                        }
+                        onExpandArtifact={onExpandArtifact && !live ? handleExpandInlineArtifact : undefined}
                       />
                     )}
                     {streamed.previews.map((preview, pIdx) => (
@@ -3113,6 +3085,26 @@ function AgentMessage({
           <div className="msg-actions">
             {copyable && (
               <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => messageText(msg)} />
+            )}
+            {copyable && (
+              <button
+                type="button"
+                className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                aria-pressed={speaking}
+                onClick={() =>
+                  ttsPlayer.playMessage(msg, {
+                    conversationId: convId,
+                    lang,
+                    roster: agents.map((a) => a.id),
+                    speakerName: name,
+                    leadLabel: t.tts.strip.leadSpeaker,
+                  })
+                }
+              >
+                {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+              </button>
             )}
             {!running && (
               <button

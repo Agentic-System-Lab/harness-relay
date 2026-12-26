@@ -213,6 +213,7 @@
           <p class="doc-nav-title">More</p>
           <ul>
             <li><a href="../phone/">Use it from your phone</a></li>
+            <li><a href="../avatars/">Characters and outfits</a></li>
             <li><a href="../troubleshooting/">Troubleshooting</a></li>
           </ul>
           <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay#documentation">
@@ -322,7 +323,10 @@
           <p>Choose <b>Start a new chat</b> on the home page or <b>New chat</b> in the sidebar. Type your first question. Open <b>More settings</b> to change the folders or the file permission; there is no title to fill in, as the lead member names the chat from your question. If you visit the lead member’s settings, <b>Return to new chat draft</b> brings you back to the question and choices in this window.</p>
           <ul>
             <li>
-              <b>Folders</b>: the folder the members work in. Type a path and press <kbd>Enter</kbd>, pick one
+              <b>Folders</b>: the folder the members work in. Fresh installs of the desktop app create and start in
+              <code>~/harnessrelay/chats</code> (<code>C:\Users\you\harnessrelay\chats</code> on Windows) automatically, so
+              file changes and <b>Approve for me</b> work right away (change it any time under <b>Settings → Advanced → Default folders</b>).
+              Type a path and press <kbd>Enter</kbd>, pick one
               you used before from the list, or, in a browser on the computer that runs Harness Relay, use the folder button to choose it in your system's own dialog. You can
               add up to eight; the members start in the first. If a folder does not exist yet, Harness Relay asks whether
               to create it.
@@ -726,7 +730,12 @@
               dollars for each completed stage. Team planning, each model check, each member's turn and lead review
               have their own rows. When the Labs <b>Decision model</b> is enabled, each decision gate that runs during
               the question also appears with its probability, whether it passed or did not pass, its decision when
-              passed, and the configured threshold. Older chats may show planning and model checks together.
+              passed, and the configured threshold. When <a href="../tools/#token-cost-optimization"><b>Token cost optimization</b></a>
+              compacts tool outputs on an eligible member's turn, a <b>Token compaction</b> row appears directly beneath
+              that member showing compacted blocks (or reused cached patches), cross-tool pointer hits, prompt-cache
+              prefix stability, and the conservative <code>~N saved</code> input token estimate, with an
+              <b>Estimated input saved</b> footer row beneath <b>Reported subtotal</b>. Neither decision nor compaction
+              rows alter the reported subtotal. Older chats may show planning and model checks together.
             </p>
             <p>
               A figure the member's program did not report appears as <b>Unknown</b>. The <b>Reported subtotal</b> adds

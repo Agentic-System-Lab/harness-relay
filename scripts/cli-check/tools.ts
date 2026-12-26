@@ -35,6 +35,8 @@ export interface PinnedToolSpec {
   sourceFile: string;
   /** Tag format: `'build'` (`bNNNN`) or `'semver'` (`vX.Y.Z` / `X.Y.Z`). */
   tagKind: 'build' | 'semver';
+  /** List recent releases (`releases?per_page=30`) instead of `releases/latest` (for repos that publish non-semver tags like `nightly` or model archives). */
+  listReleases?: boolean;
   /** Release notes / upgrade guidance printed in the opened issue. */
   upgradeChecklist: (latest: string, checked: string) => string[];
 }
@@ -57,15 +59,17 @@ export const PINNED_TOOL_SPECS: Record<PinnedTool, PinnedToolSpec> = {
   sherpa: {
     id: 'sherpa',
     label: 'sherpa-onnx',
-    purpose: 'meeting speaker diarization',
+    purpose: 'meeting speaker diarization & local neural voice output (TTS)',
     repo: 'k2-fsa/sherpa-onnx',
     checked: SHERPA_RELEASE_TAG,
-    sourceFile: 'src/shared/toolVersions.ts (SHERPA_RELEASE_TAG) & src/server/diarization.ts (SHERPA_BUILDS)',
+    sourceFile:
+      'src/shared/toolVersions.ts (SHERPA_RELEASE_TAG), src/server/diarization.ts (SHERPA_BUILDS), src/server/tts.ts (TTS_SHERPA_BUILDS & TTS_SHERPA_CUDA_BUILDS) & src/server/ttsWorker.ts (TTS_WORKER_SCRIPT C ABI)',
     tagKind: 'semver',
+    listReleases: true,
     upgradeChecklist: (latest, checked) => [
-      `1. Read sherpa-onnx's release notes since \`${checked}\` (https://github.com/k2-fsa/sherpa-onnx/releases/tag/${latest}) for changes to \`sherpa-onnx-offline-speaker-diarization\` CLI flags or output format.`,
-      `2. Update \`SHERPA_RELEASE_TAG\` in \`src/shared/toolVersions.ts\` and \`SHERPA_BUILDS\` archive names, sizes, and SHA-256 checksums in \`src/server/diarization.ts\`.`,
-      `3. Run \`npx tsx scripts/cli-check.ts tool sherpa --bin <path>\` and \`npx vitest test/diarization.test.ts\`.`,
+      `1. Read sherpa-onnx's release notes since \`${checked}\` (https://github.com/k2-fsa/sherpa-onnx/releases/tag/${latest}) for changes to \`sherpa-onnx-offline-speaker-diarization\` flags/output format, \`sherpa-onnx-offline-tts\` Kokoro flags (\`--kokoro-model\`, \`--kokoro-voices\`, \`--kokoro-tokens\`, \`--kokoro-lexicon\`, \`--tts-rule-fsts\`, \`--kokoro-length-scale\`, \`--num-threads\`, \`--sid\`, \`--output-filename\`), and \`include/sherpa-onnx/c-api/c-api.h\` \`SherpaOnnxOfflineTts*\` / \`SherpaOnnxGenerationConfig\` struct layouts mirrored in \`src/server/ttsWorker.ts\`.`,
+      `2. Update \`SHERPA_RELEASE_TAG\` in \`src/shared/toolVersions.ts\`, \`SHERPA_BUILDS\` in \`src/server/diarization.ts\`, \`TTS_SHERPA_BUILDS\` and \`TTS_SHERPA_CUDA_BUILDS\` in \`src/server/tts.ts\` (archive names, sizes, and SHA-256 checksums for all platforms), and re-verify \`TTS_WORKER_SCRIPT\` ctypes structs in \`src/server/ttsWorker.ts\` against the new \`c-api.h\`.`,
+      `3. Run \`npx tsx scripts/cli-check.ts tool sherpa --bin <path>\`, \`npx vitest test/diarization.test.ts\`, and \`npx vitest test/tts.test.ts\`.`,
     ],
   },
   ollaya: {
@@ -78,7 +82,7 @@ export const PINNED_TOOL_SPECS: Record<PinnedTool, PinnedToolSpec> = {
     tagKind: 'semver',
     upgradeChecklist: (latest, checked) => [
       `1. Read ollaya's release notes since \`${checked}\` (https://github.com/ollaya-dev/ollaya/releases/tag/${latest}) for changes to \`ollaya serve\`, archive layout (\`bin/ollaya\` + GPU overlay), or \`/api/version\` / OpenAI-compatible endpoints.`,
-      `2. Update \`OLLAYA_PINNED_TAG\` in \`src/shared/toolVersions.ts\` and verify \`selectOllayaAsset()\` archive names in \`src/server/decisionSetup.ts\`.`,
+      `2. Update \`OLLAYA_PINNED_TAG\` in \`src/shared/toolVersions.ts\` and \`OLLAYA_ARCHIVE_SUMS\` SHA-256 digests and sizes in \`src/server/decisionSetup.ts\`.`,
       `3. Run \`npx tsx scripts/cli-check.ts tool ollaya --bin <path>\` and \`npx vitest test/decision-model.test.ts\`.`,
     ],
   },
@@ -157,7 +161,7 @@ export function readPinnedRelease(tool: PinnedTool, body: string): string | unde
       if (r.draft === true) continue;
       // whisper.cpp publishes its binary `bNNNN` builds as `prerelease: true` (while `v1.x.y` releases have no binary assets).
       if (spec.tagKind !== 'build' && r.prerelease === true) continue;
-      if (spec.tagKind === 'build' && Array.isArray(r.assets) && r.assets.length === 0) continue;
+      if ((spec.tagKind === 'build' || spec.listReleases) && Array.isArray(r.assets) && r.assets.length === 0) continue;
       const tag = acceptTag(r.tag_name);
       if (tag) matches.push(tag);
     }
@@ -168,7 +172,7 @@ export function readPinnedRelease(tool: PinnedTool, body: string): string | unde
   const r = parsed as { tag_name?: unknown; prerelease?: unknown; draft?: unknown; assets?: unknown };
   if (r.draft === true) return undefined;
   if (spec.tagKind !== 'build' && r.prerelease === true) return undefined;
-  if (spec.tagKind === 'build' && Array.isArray(r.assets) && r.assets.length === 0) return undefined;
+  if ((spec.tagKind === 'build' || spec.listReleases) && Array.isArray(r.assets) && r.assets.length === 0) return undefined;
   return acceptTag(r.tag_name);
 }
 
@@ -181,8 +185,9 @@ export function pinnedToolStatus(tool: PinnedTool, checked: string, latest: stri
 
 export function pinnedToolApiUrl(tool: PinnedTool): string {
   const spec = PINNED_TOOL_SPECS[tool];
-  // whisper.cpp mixes `v1.x.y` and `bNNNN` tags: list recent releases so build tags are always found.
-  return spec.tagKind === 'build'
+  // whisper.cpp mixes `v1.x.y` and `bNNNN` tags, and sherpa-onnx publishes `nightly` / `*-models` tags ahead of `vX.Y.Z`:
+  // list recent releases so matching release tags are always found.
+  return spec.tagKind === 'build' || spec.listReleases
     ? `https://api.github.com/repos/${spec.repo}/releases?per_page=30`
     : `https://api.github.com/repos/${spec.repo}/releases/latest`;
 }

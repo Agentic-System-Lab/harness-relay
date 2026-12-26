@@ -1,0 +1,393 @@
+/* Voice output (TTS) playback strip, reply speaking indicator, FocusDigest listen bar, and Settings card. */
+
+.tts-playback-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 13.5px;
+  line-height: 1.4;
+  flex-wrap: wrap;
+  z-index: 25;
+}
+
+.tts-playback-strip.embedded {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 12px;
+  margin-bottom: 10px;
+}
+
+.lead-ask-panel .tts-playback-strip.embedded {
+  margin: 10px 14px 0;
+  flex-shrink: 0;
+}
+
+.tts-strip-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.tts-strip-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--info);
+}
+
+.tts-strip-dot.playing {
+  animation: tts-pulse 1.5s ease-in-out infinite;
+}
+
+.tts-strip-dot.paused {
+  opacity: 0.5;
+}
+
+.tts-strip-dot.error {
+  background: var(--danger);
+}
+
+@keyframes tts-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tts-strip-dot.playing {
+    animation: none;
+  }
+}
+
+.tts-strip-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.tts-strip-speaker {
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tts-strip-preview {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.tts-strip-error {
+  color: var(--danger);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.tts-strip-meta {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tts-strip-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.tts-strip-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.tts-strip-icon-btn:hover:not(:disabled) {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+.tts-strip-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tts-strip-chip {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+/* Active speaking highlight on a reply or Lead Ask answer */
+.msg-action.tts-active {
+  color: var(--info);
+}
+
+.tts-speaking-highlight {
+  box-shadow: inset 2px 0 0 var(--info);
+  padding-left: 10px;
+  transition: box-shadow 0.15s ease;
+}
+
+/* FocusDigest listen & spoken briefing buttons in header */
+.focus-digest-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.focus-digest-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.focus-digest-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.focus-digest-listen-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.focus-digest-briefing-err {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+/* LeadAsk answer action row */
+.lead-ask-answer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.lead-ask-answer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Settings → Advanced → Voice output card */
+.tts-card .tts-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.tts-card .tts-check input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.tts-card .tts-test-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.tts-card .tts-rate-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tts-card .segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.tts-card .voice-model-copy {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tts-card .voice-model-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.tts-card .voice-model-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tts-card .tts-ref-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.tts-card .tts-ref-head,
+.tts-card .tts-ref-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.tts-card .tts-ref-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tts-card .tts-ref-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tts-card .tts-ref-transcript {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.tts-card .tts-ref-prompt {
+  color: var(--info);
+  overflow-wrap: anywhere;
+}
+
+.tts-card .tts-ref-quote {
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.tts-card .tts-rate-row button {
+  color: var(--muted);
+  transition:
+    background 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.tts-card .tts-rate-row button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.tts-card .tts-rate-row button.on,
+.tts-card .tts-rate-row button[aria-checked='true'],
+.tts-card .tts-rate-row button[aria-pressed='true'],
+.tts-card .tts-rate-row button.on:hover:not(:disabled),
+.tts-card .tts-rate-row button[aria-checked='true']:hover:not(:disabled),
+.tts-card .tts-rate-row button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--primary-contrast);
+  border-color: var(--primary);
+  font-weight: 650;
+}
+
+@media (max-width: 600px) {
+  .tts-playback-strip {
+    padding: 8px 12px;
+  }
+  .tts-strip-main {
+    flex-basis: 100%;
+  }
+  .tts-strip-controls {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (pointer: coarse) {
+  .tts-strip-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .tts-strip-chip,
+  .focus-digest-listen-btn {
+    min-height: 44px;
+  }
+  .tts-card .tts-rate-row button,
+  .tts-card .segmented button,
+  .tts-card .voice-model-actions button,
+  .tts-card .tts-ref-head button,
+  .tts-card .tts-ref-actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .tts-card .tts-check {
+    min-height: 44px;
+    align-items: center;
+  }
+  .tts-card .tts-check input {
+    margin-top: 0;
+    width: 18px;
+    height: 18px;
+  }
+}

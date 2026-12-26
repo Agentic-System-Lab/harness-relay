@@ -18,9 +18,13 @@ import { zhTW } from '../src/web/locales/zh-TW';
 import { hashFor, routeFromHash } from '../src/web/route';
 import { statusLabel } from '../src/web/util';
 import {
+  PROJECT_GOAL_FOLD_LINES,
   awaitsReview,
   forgetsMadeGroup,
   heldBy,
+  projectGoalExceedsLines,
+  projectGoalFolds,
+  projectGoalShowsToggle,
   projectGroupStep,
   boardCardsHeight,
   boardColumns,
@@ -42,7 +46,15 @@ import {
   taskThreads,
   type CardSort,
 } from '../src/web/taskGroups';
-import { messageDays, messageParties, messageRows, NO_THREAD, searchMessages } from '../src/web/projectMessages';
+import {
+  LEAD_RECIPIENT,
+  messageDays,
+  messageParties,
+  messageRows,
+  NO_THREAD,
+  searchMessages,
+  USER_RECIPIENT,
+} from '../src/web/projectMessages';
 import { snippetAround } from '../src/shared/search';
 import { segments, shownSegments } from '../src/web/chat';
 
@@ -489,41 +501,91 @@ describe('searching project messages', () => {
       text: 'Please review',
       from: { threadId: 'design-b', title: '設計', name: 'Claude' },
     },
+    {
+      id: '4',
+      seq: 4,
+      createdAt: received('2026-11-30T16:02:00Z'),
+      text: 'What is the overall status?',
+      toLead: true,
+      askId: 'ask-1',
+    },
   ];
-  const rows = messageRows(messages, (id) => (id === 'design-a' ? '設計' : undefined), { fromUser: '你', toAll: '所有對話', toMe: '我' });
+  const rows = messageRows(messages, (id) => (id === 'design-a' ? '設計' : undefined), {
+    fromUser: '你',
+    toAll: '所有對話',
+    toMe: '我',
+    toLead: '首席成員',
+  });
 
-  it('matches literal substrings in bodies, current and former chats, member names and localized participants', () => {
+  it('orders project messages newest first by default, supports oldest first, never mutates input, and breaks equal-timestamp ties by seq', () => {
+    expect(messages.map((m) => m.id)).toEqual(['1', '2', '3', '4']);
+    expect(rows.map((r) => r.message.id)).toEqual(['4', '3', '2', '1']);
+    const oldestRows = messageRows(
+      messages,
+      (id) => (id === 'design-a' ? '設計' : undefined),
+      { fromUser: '你', toAll: '所有對話', toMe: '我', toLead: '首席成員' },
+      'oldest',
+    );
+    expect(oldestRows.map((r) => r.message.id)).toEqual(['1', '2', '3', '4']);
+    const tied: TaskMessage[] = [
+      { id: 'a', seq: 10, createdAt: 5000, text: 'older seq' },
+      { id: 'b', seq: 12, createdAt: 5000, text: 'newer seq' },
+      { id: 'c', seq: 9, createdAt: 6000, text: 'newer time' },
+      { id: 'd', seq: 11, createdAt: 5000, text: 'middle seq' },
+    ];
+    const labels = { fromUser: '你', toAll: '所有對話', toMe: '我', toLead: '首席成員' };
+    expect(messageRows(tied, () => undefined, labels, 'newest').map((r) => r.message.id)).toEqual(['c', 'b', 'd', 'a']);
+    expect(messageRows(tied, () => undefined, labels, 'oldest').map((r) => r.message.id)).toEqual(['a', 'd', 'b', 'c']);
+  });
+
+  it('matches literal substrings in bodies, current and former chats, member names and localized participants (newest first)', () => {
     const matching = (query: string) => searchMessages(rows, [query], '', '').map((r) => r.message.id);
     expect(matching('付時')).toEqual(['1']);
     expect(matching('c++  [V2]')).toEqual(['1']);
-    expect(matching('設計')).toEqual(['2', '3']);
+    expect(matching('設計')).toEqual(['3', '2']);
     expect(matching('文件')).toEqual(['2']);
-    expect(matching('@cLaUdE')).toEqual(['2', '3']);
-    expect(matching('你')).toEqual(['1']);
-    expect(matching('所有對話')).toEqual(['1', '3']);
+    expect(matching('@cLaUdE')).toEqual(['3', '2']);
+    expect(matching('你')).toEqual(['4', '1']);
+    expect(matching('所有對話')).toEqual(['3', '1']);
+    expect(matching('首席成員')).toEqual(['4']);
     expect(snippetAround('a'.repeat(200) + messages[0]!.text, ['c++  [v2]'], 20, true)).toContain('C++  [v2]');
     expect(snippetAround('a'.repeat(4000), ['a'], 120, true).length).toBe(121);
     const longPhrase = '交付'.repeat(90);
     expect(snippetAround('a'.repeat(100) + longPhrase + 'b'.repeat(100), [longPhrase], 120, true)).toContain(longPhrase);
   });
 
-  it('intersects filters by identity including the user and broadcast, even with duplicate chat titles', () => {
+  it('intersects filters by identity including the user, lead member, and broadcast, even with duplicate chat titles', () => {
     expect(messageParties(rows, 'from')).toEqual([
-      { id: 'design-a', title: '設計 · design-a' },
       { id: 'design-b', title: '設計 · design-b' },
+      { id: 'design-a', title: '設計 · design-a' },
     ]);
+    // Keeps the newest historical title for a deleted thread that sent messages under two titles.
+    const renamedRows = messageRows(
+      [
+        { id: 'r1', seq: 1, createdAt: 1000, text: 'old', from: { threadId: 'gone', title: 'Old Title', name: 'Claude' } },
+        { id: 'r2', seq: 2, createdAt: 2000, text: 'new', from: { threadId: 'gone', title: 'New Title', name: 'Claude' } },
+      ],
+      () => undefined,
+      { fromUser: '你', toAll: '所有對話', toMe: '我', toLead: '首席成員' },
+    );
+    expect(messageParties(renamedRows, 'from')).toEqual([{ id: 'gone', title: 'New Title' }]);
+
     expect(messageParties(rows, 'to')).toEqual([{ id: 'docs', title: '文件' }]);
-    expect(searchMessages(rows, ['review'], 'design-a', 'docs')).toEqual([rows[1]]);
+    const byId = (id: string) => rows.find((r) => r.message.id === id)!;
+    expect(searchMessages(rows, ['review'], 'design-a', 'docs')).toEqual([byId('2')]);
     expect(searchMessages(rows, ['review'], 'design-b', 'docs')).toEqual([]);
-    expect(searchMessages(rows, [], NO_THREAD, NO_THREAD)).toEqual([rows[0]]);
-    expect(searchMessages(rows, [], '', NO_THREAD)).toEqual([rows[0], rows[2]]);
+    expect(searchMessages(rows, [], NO_THREAD, NO_THREAD)).toEqual([byId('1')]);
+    expect(searchMessages(rows, [], '', NO_THREAD)).toEqual([byId('3'), byId('1')]);
+    expect(searchMessages(rows, [], NO_THREAD, LEAD_RECIPIENT)).toEqual([byId('4')]);
+    expect(searchMessages(rows, [], '', USER_RECIPIENT)).toEqual([]);
   });
 
-  it('divides the feed at local midnight while keeping arrival order', () => {
+  it('divides the feed at local midnight while keeping newest-first order', () => {
     const date = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'Asia/Taipei' });
+    const byId = (id: string) => rows.find((r) => r.message.id === id)!;
     expect(messageDays(rows, date)).toEqual([
-      { day: 'November 30, 2026', rows: [rows[0]] },
-      { day: 'December 1, 2026', rows: [rows[1], rows[2]] },
+      { day: 'December 1, 2026', rows: [byId('4'), byId('3'), byId('2')] },
+      { day: 'November 30, 2026', rows: [byId('1')] },
     ]);
   });
 });
@@ -610,5 +672,36 @@ describe('project overview automations & goal copy', () => {
     expect(normalizeProjectStart('clarify', true)).toBe('review');
     expect(normalizeProjectStart('auto', true)).toBe('review');
     expect(normalizeProjectStart('manual', true)).toBe('manual');
+  });
+
+  it('folds project home goals only past 5 lines and exposes bilingual Show full goal / collapse labels', () => {
+    expect(PROJECT_GOAL_FOLD_LINES).toBe(5);
+    const lh = 26.25; // 15px * 1.75
+    // 1 to 5 lines (including small subpixel rounding) do not fold.
+    expect(projectGoalExceedsLines(0, lh)).toBe(false);
+    expect(projectGoalExceedsLines(lh, lh)).toBe(false);
+    expect(projectGoalExceedsLines(lh * 5, lh)).toBe(false);
+    expect(projectGoalExceedsLines(lh * 5 + 2, lh)).toBe(false);
+    // 6+ lines exceed the 5-line threshold.
+    expect(projectGoalExceedsLines(lh * 6, lh)).toBe(true);
+    expect(projectGoalExceedsLines(lh * 10, lh)).toBe(true);
+    // Invalid dimensions never fold.
+    expect(projectGoalExceedsLines(200, 0)).toBe(false);
+    expect(projectGoalExceedsLines(200, lh, 0)).toBe(false);
+
+    // Folding & toggle visibility truth table.
+    expect(projectGoalFolds(false, true, false)).toBe(false);
+    expect(projectGoalFolds(true, false, false)).toBe(false);
+    expect(projectGoalFolds(true, true, false)).toBe(true);
+    expect(projectGoalFolds(true, true, true)).toBe(false);
+    expect(projectGoalShowsToggle(false, true)).toBe(false);
+    expect(projectGoalShowsToggle(true, false)).toBe(false);
+    expect(projectGoalShowsToggle(true, true)).toBe(true);
+
+    // Bilingual labels exist and match member-reply pattern.
+    expect(zhTW.taskGroup.showFullGoal).toBe('顯示完整目標');
+    expect(zhTW.taskGroup.collapseGoal).toBe('收合目標');
+    expect(en.taskGroup.showFullGoal).toBe('Show full goal');
+    expect(en.taskGroup.collapseGoal).toBe('Show less');
   });
 });

@@ -42,7 +42,6 @@ import {
   type PreviewSuggestion,
 } from '../appPreview';
 import { OPEN_COMPUTER } from '../computer';
-import { folderName } from '../memory';
 import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } from '../../shared/review';
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
@@ -51,6 +50,7 @@ import { handBackNote, handBackOf } from '../../shared/handBack';
 import { replyBlocksGoal } from '../../shared/tracking';
 import { askingReplies } from '../../shared/ask';
 import { stepsOfMessage } from '../../shared/steps';
+import { createStreamSpeechCursor, extractStreamingMessageDelta, type StreamSpeechCursor } from '../../shared/speechScript';
 import {
   afterStreamError,
   BOTTOM_SLACK,
@@ -113,7 +113,7 @@ import {
   type ScheduleDraft,
 } from '../schedule';
 import { providerColor, leadLabel, modelSummary } from '../util';
-import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { DiffView } from './ChangesCard';
 import { Composer } from './Composer';
 import { Deferred, lazyPart } from './Deferred';
@@ -133,11 +133,14 @@ import {
   PinIcon,
   PreviewIcon,
   ShareIcon,
+  SpeakerIcon,
   UsersIcon,
 } from './icons';
 import { parseMeetingTime } from '../../shared/meeting';
 import { autoOpenHtmlArtifact, collectArtifacts, followArtifactUpdate } from '../artifacts';
 import { meetingManager } from '../meetingManager';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { MeetingCard } from './MeetingCard';
 import { HtmlWidgetPanel } from './HtmlWidget';
 import { SideFollowUpPanel } from './SideFollowUpPanel';
@@ -195,7 +198,58 @@ function upsert(messages: ChatMessage[], m: ChatMessage): ChatMessage[] {
   return next;
 }
 
-function reducer(s: State, e: ServerEvent): State {
+type Action =
+  | ServerEvent
+  | {
+      type: 'delta-batch';
+      deltas: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>[];
+    };
+
+function applyDelta(s: State, e: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>): State {
+  if (!s.conv) return s;
+  if (e.type === 'delta') {
+    const msg = s.conv.messages.find((m) => m.id === e.messageId);
+    if (!msg) return s;
+    const parts = [...msg.parts];
+    const cur = parts[e.partIndex];
+    parts[e.partIndex] =
+      cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + e.text } : { type: 'text', text: e.text };
+    return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, { ...msg, parts }) } };
+  }
+  return {
+    ...s,
+    conv: { ...s.conv, sideFollowUps: appendSideFollowUpDelta(s.conv.sideFollowUps, e.threadId, e.messageId, e.text) },
+  };
+}
+
+function reducer(s: State, e: Action): State {
+  if (e.type === 'delta-batch') {
+    if (!s.conv || !e.deltas.length) return s;
+    // Coalesce consecutive deltas targeting the same message/part in one immutable update per animation frame.
+    let messages = s.conv.messages;
+    let messagesCloned = false;
+    let sideFollowUps = s.conv.sideFollowUps;
+    for (const d of e.deltas) {
+      if (d.type === 'delta') {
+        const idx = messages.findIndex((m) => m.id === d.messageId);
+        if (idx < 0) continue;
+        if (!messagesCloned) {
+          messages = [...messages];
+          messagesCloned = true;
+        }
+        const msg = messages[idx]!;
+        const parts = [...msg.parts];
+        const cur = parts[d.partIndex];
+        parts[d.partIndex] =
+          cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + d.text } : { type: 'text', text: d.text };
+        messages[idx] = { ...msg, parts };
+      } else {
+        sideFollowUps = appendSideFollowUpDelta(sideFollowUps, d.threadId, d.messageId, d.text);
+      }
+    }
+    if (!messagesCloned && sideFollowUps === s.conv.sideFollowUps) return s;
+    return { ...s, conv: { ...s.conv, messages, sideFollowUps } };
+  }
   if (e.type === 'snapshot')
     return {
       conv: e.conversation,
@@ -218,15 +272,8 @@ function reducer(s: State, e: ServerEvent): State {
   switch (e.type) {
     case 'message':
       return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, e.message) } };
-    case 'delta': {
-      const msg = s.conv.messages.find((m) => m.id === e.messageId);
-      if (!msg) return s;
-      const parts = [...msg.parts];
-      const cur = parts[e.partIndex];
-      parts[e.partIndex] =
-        cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + e.text } : { type: 'text', text: e.text };
-      return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, { ...msg, parts }) } };
-    }
+    case 'delta':
+      return applyDelta(s, e);
     case 'queue':
       return { ...s, conv: { ...s.conv, queue: e.queue } };
     case 'conversation':
@@ -618,15 +665,33 @@ export function ChatView({
   } | null>(null);
   const artifactDealt = useRef<{ convId: string; seen: DealtReplies } | null>(null);
 
+  // Only finished agent messages can contribute artifacts: stabilize the array reference across streaming
+  // token deltas so `collectArtifacts()`, `artifactVersionsByMsg`, and `React.memo(MessageItem)` stay warm.
+  const finishedAgentMsgsRef = useRef<ChatMessage[]>([]);
+  const finishedAgentMessages = useMemo(() => {
+    const msgs = state.conv?.messages ?? [];
+    const next: ChatMessage[] = [];
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i]!;
+      if (m.author.kind === 'agent' && m.status === 'done') next.push(m);
+    }
+    const prev = finishedAgentMsgsRef.current;
+    if (prev.length === next.length && prev.every((m, i) => m === next[i])) return prev;
+    finishedAgentMsgsRef.current = next;
+    return next;
+  }, [state.conv?.messages]);
+
   const artifacts = useMemo(
     () =>
-      collectArtifacts(state.conv?.messages ?? [], {
+      collectArtifacts(finishedAgentMessages, {
         html: t.generativeUi.canvasTitle,
         svg: t.generativeUi.svgTitle,
         mermaid: t.message.diagram,
       }),
-    [state.conv?.messages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
+    [finishedAgentMessages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
   );
+  const artifactsRef = useRef(artifacts);
+  artifactsRef.current = artifacts;
 
   /** User tagged a member from the open artifact panel: follow the next artifact of the same kind even if renamed. */
   const [pendingArtifactUpdate, setPendingArtifactUpdate] = useState<{ kind: 'html' | 'svg' | 'mermaid'; afterKey: string } | null>(null);
@@ -646,28 +711,26 @@ export function ChatView({
     [closeArtifact],
   );
 
-  const selectArtifact = useCallback(
-    (key: string | null) => {
-      setPendingArtifactUpdate(null);
-      if (!key) {
-        setActiveArtifact(null);
-        return;
-      }
-      const ver = artifacts.byKey.get(key);
-      const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
-      if (ver && grp) {
-        setActiveArtifact({
-          key: ver.key,
-          groupKey: grp.groupKey,
-          wasLatest: grp.latest.key === ver.key,
-          knownLatestKey: grp.latest.key,
-        });
-      } else {
-        setActiveArtifact({ key, groupKey: '', wasLatest: true, knownLatestKey: key });
-      }
-    },
-    [artifacts],
-  );
+  const selectArtifact = useCallback((key: string | null) => {
+    setPendingArtifactUpdate(null);
+    if (!key) {
+      setActiveArtifact(null);
+      return;
+    }
+    const cur = artifactsRef.current;
+    const ver = cur.byKey.get(key);
+    const grp = ver ? cur.byGroup.get(ver.groupKey) : undefined;
+    if (ver && grp) {
+      setActiveArtifact({
+        key: ver.key,
+        groupKey: grp.groupKey,
+        wasLatest: grp.latest.key === ver.key,
+        knownLatestKey: grp.latest.key,
+      });
+    } else {
+      setActiveArtifact({ key, groupKey: '', wasLatest: true, knownLatestKey: key });
+    }
+  }, []);
 
   const openArtifact = useCallback(
     (key: string) => {
@@ -892,6 +955,82 @@ export function ChatView({
     row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior: 'smooth' });
   }, [state.active]);
 
+  const ttsSnap = useTtsSnapshot();
+  const autoReadSeenRef = useRef<{ convId: string; ids: Set<string>; cursors: Map<string, StreamSpeechCursor> }>({
+    convId: '',
+    ids: new Set(),
+    cursors: new Map(),
+  });
+  useEffect(() => {
+    const c = state.conv;
+    if (!c) return;
+    // On first load of a conversation, seed every already-finished message so old history is never replayed.
+    if (autoReadSeenRef.current.convId !== c.id) {
+      autoReadSeenRef.current = {
+        convId: c.id,
+        ids: new Set(c.messages.filter((m) => m.status === 'done' || m.status === 'error').map((m) => m.id)),
+        cursors: new Map(),
+      };
+      return;
+    }
+    const roster = c.agents.map((a) => a.id);
+    for (const m of c.messages) {
+      if (m.author.kind !== 'agent') continue;
+      if (autoReadSeenRef.current.ids.has(m.id)) continue;
+      const finished = m.status === 'done' || m.status === 'error';
+      const agent = c.agents.find((a) => a.id === (m.author.kind === 'agent' ? m.author.agentId : ''));
+      const speakerName = agent?.name ?? m.agentName ?? m.author.agentId;
+      const existingCursor = autoReadSeenRef.current.cursors.get(m.id);
+
+      if (ttsSnap.streamRead || existingCursor) {
+        let cursor = existingCursor;
+        if (!cursor) {
+          cursor = createStreamSpeechCursor();
+          autoReadSeenRef.current.cursors.set(m.id, cursor);
+        }
+        const segments = extractStreamingMessageDelta(m, cursor, {
+          lang,
+          depth: ttsSnap.depth,
+          speakerName,
+          leadLabel: t.tts.strip.leadSpeaker,
+          finished,
+        });
+        if (segments.length > 0 || finished) {
+          ttsPlayer.streamPush({
+            sourceId: m.id,
+            conversationId: c.id,
+            conversationTitle: c.title,
+            messageId: m.id,
+            speakerKey: m.author.agentId,
+            speakerName,
+            provider: m.provider,
+            lang,
+            roster,
+            segments,
+            done: finished,
+            sourceMessage: finished ? m : undefined,
+          });
+        }
+        if (finished) {
+          autoReadSeenRef.current.ids.add(m.id);
+          autoReadSeenRef.current.cursors.delete(m.id);
+        }
+        continue;
+      }
+
+      if (!finished) continue;
+      autoReadSeenRef.current.ids.add(m.id);
+      ttsPlayer.enqueueAutoRead(m, {
+        conversationId: c.id,
+        conversationTitle: c.title,
+        lang,
+        roster,
+        speakerName,
+        leadLabel: t.tts.strip.leadSpeaker,
+      });
+    }
+  }, [state.conv, lang, t.tts.strip.leadSpeaker, ttsSnap.streamRead, ttsSnap.depth]);
+
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -1033,9 +1172,22 @@ export function ChatView({
   useEffect(() => {
     let es: EventSource;
     let timer: number | undefined;
+    let rafId: number | undefined;
+    let pendingDeltas: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>[] = [];
     let closed = false;
+    const flushDeltas = () => {
+      if (rafId !== undefined) {
+        window.cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      if (!pendingDeltas.length) return;
+      const batch = pendingDeltas;
+      pendingDeltas = [];
+      dispatch({ type: 'delta-batch', deltas: batch });
+    };
     const connect = () => {
       if (closed) return;
+      flushDeltas();
       es?.close();
       window.clearTimeout(timer);
       timer = undefined;
@@ -1045,7 +1197,46 @@ export function ChatView({
       source.onmessage = (ev) => {
         if (closed || source !== es) return;
         const e = JSON.parse(ev.data) as ServerEvent;
-        if (e.type === 'snapshot') setConnected(true);
+        if (e.type === 'delta' || e.type === 'side_follow_up_delta') {
+          // Coalesce consecutive deltas targeting the same message/part in-place so background tabs (where
+          // requestAnimationFrame pauses) never accumulate tens of thousands of queued delta objects.
+          const last = pendingDeltas[pendingDeltas.length - 1];
+          if (last && last.type === e.type) {
+            if (last.type === 'delta' && e.type === 'delta' && last.messageId === e.messageId && last.partIndex === e.partIndex) {
+              last.text += e.text;
+            } else if (
+              last.type === 'side_follow_up_delta' &&
+              e.type === 'side_follow_up_delta' &&
+              last.threadId === e.threadId &&
+              last.messageId === e.messageId
+            ) {
+              last.text += e.text;
+            } else {
+              pendingDeltas.push({ ...e });
+            }
+          } else {
+            pendingDeltas.push({ ...e });
+          }
+          if (rafId === undefined) {
+            rafId = window.requestAnimationFrame(() => {
+              rafId = undefined;
+              if (!closed && source === es) flushDeltas();
+            });
+          }
+          return;
+        }
+        if (e.type === 'snapshot') {
+          // A fresh snapshot supersedes any queued deltas from before it; drop without an extra render.
+          if (rafId !== undefined) {
+            window.cancelAnimationFrame(rafId);
+            rafId = undefined;
+          }
+          pendingDeltas = [];
+          setConnected(true);
+        } else {
+          // Flush any queued deltas before non-delta events so exact event ordering is always preserved.
+          flushDeltas();
+        }
         if (e.type === 'meeting') {
           setMeeting(e.meeting);
           meetingManager.syncFromMeeting(e.meeting);
@@ -1123,6 +1314,11 @@ export function ChatView({
       window.removeEventListener('pageshow', restored);
       window.removeEventListener('relay:refresh-chat', connect);
       closed = true;
+      if (rafId !== undefined) {
+        window.cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      pendingDeltas = [];
       window.clearTimeout(timer);
       es.close();
     };
@@ -1796,6 +1992,8 @@ export function ChatView({
   const digestAt = focusOn ? digestBefore(conv.messages) : undefined;
   const focusDigest = focusOn ? (
     <FocusDigest
+      convId={id}
+      convTitle={conv.title}
       items={needsYou({ messages: conv.messages, pause: conv.pause, running })}
       digest={roundDigest(conv.messages)}
       running={running}
@@ -1971,6 +2169,26 @@ export function ChatView({
             >
               <PinIcon size={16} upright={isPinned} />
               <span className="button-label">{pinLabel}</span>
+            </button>
+            <button
+              type="button"
+              className={`ghost small-button head-button ${ttsSnap.autoRead ? 'on' : ''}`}
+              aria-pressed={ttsSnap.autoRead}
+              title={ttsSnap.autoRead ? t.tts.autoReadOn : t.tts.autoReadOff}
+              onClick={openFromHead(() => ttsPlayer.setAutoRead(!ttsSnap.autoRead))}
+            >
+              <SpeakerIcon size={16} />
+              <span className="button-label">{ttsSnap.autoRead ? t.tts.autoReadOn : t.tts.autoReadOff}</span>
+            </button>
+            <button
+              type="button"
+              className={`ghost small-button head-button ${ttsSnap.streamRead ? 'on' : ''}`}
+              aria-pressed={ttsSnap.streamRead}
+              title={ttsSnap.streamRead ? t.tts.streamReadOn : t.tts.streamReadOff}
+              onClick={openFromHead(() => ttsPlayer.setStreamRead(!ttsSnap.streamRead))}
+            >
+              <SpeakerIcon size={16} />
+              <span className="button-label">{ttsSnap.streamRead ? t.tts.streamReadOn : t.tts.streamReadOff}</span>
             </button>
             <button
               className="ghost small-button head-button"
@@ -2721,7 +2939,7 @@ export function ChatView({
           attachFile={attachFile}
         />
         <p className="cwd-line muted small" title={cwdsOf(conv.settings).join('\n')}>
-          📁 {cwdsOf(conv.settings).map(folderName).join(' · ')}
+          📁 {cwdsOf(conv.settings).join(' · ')}
         </p>
       </div>
 
@@ -2986,8 +3204,6 @@ function BranchFrom({
 
 function TeamIntro({ conv }: { conv: Conversation }) {
   const t = useT();
-  const avatarsEnabled = useMemberAvatars();
-  const openMemberProfile = useOpenMemberProfile();
   return (
     <div className="team-intro">
       <h2>{t.chat.teamReady}</h2>
@@ -3003,23 +3219,7 @@ function TeamIntro({ conv }: { conv: Conversation }) {
           return (
             <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
               <div className="intro-head">
-                {avatarsEnabled ? (
-                  <button
-                    type="button"
-                    className="msg-avatar-btn"
-                    aria-haspopup="dialog"
-                    aria-label={t.avatars.inspectMember(`@${a.name}`)}
-                    title={t.avatars.inspectMember(`@${a.name}`)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openMemberProfile(target);
-                    }}
-                  >
-                    <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
-                  </button>
-                ) : (
-                  <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
-                )}
+                <MemberAvatarButton target={target} size="md" />
                 <div className="intro-head-text">
                   <MemberIdentity target={target} showAvatar={false} className="intro-name-identity" />
                   <div className="muted small">

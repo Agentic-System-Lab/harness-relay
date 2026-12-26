@@ -207,11 +207,11 @@ test.describe('the guided tour', () => {
     await appShown(page);
     await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 2} topics you have not read.`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
-    // Getting a member ready changed since: it tells of one-click Ollama, custom ACP, role-dressed avatars, the lead member's memory and agent config, and Settings' search, now.
+    // Getting a member ready changed since: it tells of Ollama, custom ACP, pausing members, avatars, lead agent config, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
     await expect(tour(page)).toContainText('custom ACP');
-    await expect(tour(page)).toContainText('Role-dressed avatars open profiles on click');
-    await expect(tour(page)).toContainText('Lead has memory & agent config; use Search settings.');
+    await expect(tour(page)).toContainText('Pause any member without signing out or removing it');
+    await expect(tour(page)).toContainText('toggle avatars above, set lead agent config, or use Search settings.');
     // Apps & scenario kits sits right under Get a member ready and updated since version 47.
     await expect(listed(page, 'Apps & scenario kits')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
@@ -232,12 +232,13 @@ test.describe('the guided tour', () => {
     // The chat's computer is new since then: unread, not updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('click Search to jump to active, waiting or new-reply chats.');
+    await expect(tour(page)).toContainText('Follow replies, listen, or stop; use Search or Ask lead (voice in/out) to check progress.');
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
-    await expect(tour(page)).toContainText('ask that member privately in a side panel');
-    await expect(tour(page)).toContainText('past follow-ups stay clickable, including on shared pages');
+    await expect(tour(page)).toContainText('Listen to any reply or round briefing');
+    await expect(tour(page)).toContainText('follow up privately on a reply or selection in a side panel');
+    await expect(tour(page)).toContainText('past follow-ups stay clickable');
     await expect(tour(page)).toContainText('/ picks skills; replies can hold cards');
     // Views & app previews: dedicated topic for interactive views, SVGs, diagrams, live app previews, region tagging, and auto-refresh.
     await listed(page, 'Views & app previews').click();
@@ -255,6 +256,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('full brief');
     await expect(tour(page)).toContainText('plan assumptions');
     await expect(tour(page)).toContainText('verified cards and budgets');
+    await expect(tour(page)).toContainText('ask the lead member (read-only)');
+    await expect(tour(page)).toContainText('side panel');
     // Automations: schedules, events, and optional soft budget limit in More settings.
     await listed(page, 'Automations').click();
     await expect(tour(page)).toContainText('soft budget limit');

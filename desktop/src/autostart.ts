@@ -23,13 +23,14 @@ export function execLine(args: string[]): string {
 }
 
 /** The autostart entry that starts `exec` (the program and its arguments) at login. */
-export function desktopEntry(o: { name: string; comment: string; exec: string[] }): string {
+export function desktopEntry(o: { name: string; comment: string; exec: string[]; icon?: string }): string {
   const clean = (s: string) => s.replace(/[\r\n]+/g, ' ');
   return [
     '[Desktop Entry]',
     'Type=Application',
     `Name=${clean(o.name)}`,
     `Comment=${clean(o.comment)}`,
+    ...(o.icon ? [`Icon=${clean(o.icon)}`] : []),
     `Exec=${execLine(o.exec)}`,
     'Terminal=false',
     'X-GNOME-Autostart-enabled=true',

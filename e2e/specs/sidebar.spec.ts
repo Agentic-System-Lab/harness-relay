@@ -150,9 +150,9 @@ test.describe('the sidebar', () => {
     expect(Math.abs(c.height - m.height)).toBeLessThan(1);
     await expect(more).toHaveAttribute('aria-haspopup', 'menu');
     await expect(more).toHaveAttribute('aria-expanded', 'false');
-    // Under them, Search alone, with its word.
+    // Under them, Search and Ask lead share one row.
     const actions = page.locator('.sidebar-actions');
-    await expect(actions.getByRole('button')).toHaveText(['Search']);
+    await expect(actions.getByRole('button')).toHaveText(['Search', 'Ask lead']);
 
     // Three items, each with its line on what it is for; the first focused, the arrows move, Escape closes it
     // and gives the focus back to the ▾.
@@ -530,6 +530,8 @@ test.describe('the sidebar', () => {
     const actions = page.locator('.chat-head-actions');
     await expect(actions.getByRole('button')).toHaveText([
       'Pin',
+      'Auto-read new replies',
+      'Live streaming speech',
       'Share',
       'Files',
       'Automation',

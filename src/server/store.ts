@@ -2,8 +2,10 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
+import { redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
+import { parseCompactionUsage } from '../shared/compaction';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, canTargetAdjustmentMessage, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
@@ -42,6 +44,13 @@ import type {
   PermissionLevel,
   ProgressStatus,
   ProjectBriefSynthesis,
+  ProjectAskHistoryEntry,
+  ProjectAskMessage,
+  ProjectAskMessageStatus,
+  ProjectAskSuggestedAdjustment,
+  ProjectAskSuggestedTask,
+  ProjectAskSummary,
+  ProjectAskThread,
   ProjectPlan,
   PlannedThread,
   ProjectAdjustmentPlan,
@@ -57,6 +66,7 @@ import type {
   TeamPreset,
   ToolCallKind,
   ToolStatus,
+  MessageMeta,
   MessageStatus,
   MemoryAuthor,
   MemoryNote,
@@ -97,8 +107,14 @@ import type {
   JobStatus,
   JobWake,
   UiAnswer,
+  InboxWorkspaceAsk,
   UiReplyRef,
   UiSpec,
+  WorkspaceAskHistoryEntry,
+  WorkspaceAskMessage,
+  WorkspaceAskMessageStatus,
+  WorkspaceAskRoute,
+  WorkspaceAskThread,
 } from '../shared/types';
 import {
   ALERT_KINDS,
@@ -143,7 +159,7 @@ import { readProposal } from '../shared/scheduleProposal';
 import { uiPlainText } from '../shared/ui';
 import { searchTerms, snippetAround, termsIn } from '../shared/search';
 import { shareLinkOf } from '../shared/share';
-import { nul, transaction, type Database } from './db';
+import { nul, prepareCached, transaction, type Database, type Statement } from './db';
 import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
@@ -305,7 +321,9 @@ interface MessageRow {
   event: string | null;
   event_source: string | null;
   ui_reply: string | null;
+  card_answer: number | null;
   decisions: string | null;
+  compaction: string | null;
 }
 
 interface ScheduleRow {
@@ -573,6 +591,8 @@ interface TaskMessageRow {
   from_refuse_approvals: number;
   to_user: number;
   handled_at: number | null;
+  to_lead: number;
+  ask_id: string | null;
   to_conversation_id: string | null;
   to_title: string | null;
   text: string;
@@ -595,6 +615,8 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(r.from_conversation_id && r.from_refuse_approvals ? { fromRefuseApprovals: true } : {}),
     ...(r.to_user ? { toUser: true as const } : {}),
     ...(r.handled_at !== null ? { handledAt: r.handled_at } : {}),
+    ...(r.to_lead ? { toLead: true as const } : {}),
+    ...(r.ask_id ? { askId: r.ask_id } : {}),
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
     ...(handoff ? { handoff } : {}),
@@ -1050,12 +1072,14 @@ function jobData(json: string | null): Omit<JobPart, 'type'> {
 }
 
 function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): ChatMessage {
+  const compaction = parseCompactionUsage(parseJson<unknown>(r.compaction, undefined));
   const meta = {
     round: opt(r.round),
     durationMs: opt(r.duration_ms),
     costUsd: opt(r.cost_usd),
     inputTokens: opt(r.input_tokens),
     outputTokens: opt(r.output_tokens),
+    ...(compaction ? { compaction } : {}),
   };
   const hasMeta = Object.values(meta).some((v) => v !== undefined);
   return {
@@ -1088,6 +1112,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
     ...(r.ui_reply ? { uiReply: parseJson<UiReplyRef | undefined>(r.ui_reply, undefined) } : {}),
+    ...(r.card_answer ? { cardAnswer: true as const } : {}),
     ...decisionsOf(r.decisions),
   };
 }
@@ -1434,9 +1459,9 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, schedule_id, autonomous, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
-                       interrupted)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       asked, scheduled, schedule_id, autonomous, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, card_answer, decisions,
+                       interrupted, compaction)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1448,11 +1473,41 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    autonomous = excluded.autonomous, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
-   ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
+   ui_reply = excluded.ui_reply, card_answer = excluded.card_answer, decisions = excluded.decisions, interrupted = excluded.interrupted, compaction = excluded.compaction`;
 
-const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
+const UPSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(message_id, idx) DO UPDATE SET
+   type = excluded.type, text = excluded.text, tool_id = excluded.tool_id, tool_name = excluded.tool_name,
+   tool_detail = excluded.tool_detail, tool_status = excluded.tool_status, tool_error = excluded.tool_error,
+   tool_output = excluded.tool_output, data = excluded.data`;
+
+const DEFAULT_MAX_CACHED_CONVERSATIONS = 64;
+
+/**
+ * Lightweight runtime snapshot of a project conversation used by `Orchestrator.enrichTaskThreads()`
+ * and `Store.adjustmentBoard()` so polling `GET /api/groups` never hydrates every project chat into RAM.
+ */
+export interface ThreadRuntimeSummary {
+  id: string;
+  queued: boolean;
+  paused: boolean;
+  heldByStop: boolean;
+  userWrote: boolean;
+  hasAnyAgentReply: boolean;
+  lastNonSystem?: { authorKind: 'user' | 'agent'; status: MessageStatus; interrupted: boolean };
+  pendingPlan: boolean;
+  lastReplyBlocked: boolean;
+  handedBack: boolean;
+  designFailedSinceReply: boolean;
+}
+
+function samePartRow(a: readonly (string | number | null)[], b: readonly (string | number | null)[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 const seenKey = (convId: string, agentId: string) => `${convId}\u0000${agentId}`;
 
@@ -1545,6 +1600,8 @@ const HELD_FOR = 'conversation_id = ? AND made_id = ? AND command = ? AND comman
 
 export class Store {
   private cache = new Map<string, Conversation>();
+  private maxCached = DEFAULT_MAX_CACHED_CONVERSATIONS;
+  private pinCheck?: (id: string) => boolean;
   private dirty = new Map<string, Set<string>>();
   private timers = new Map<string, NodeJS.Timeout>();
   /** Deleted conversations: late writes from a run that is still winding down are dropped. */
@@ -1552,11 +1609,54 @@ export class Store {
   /** The `agent_seen` rows in the database, per conversation and agent, so saves write only the difference. */
   private savedSeen = new Map<string, Set<string>>();
   /**
+   * Last persisted `message_parts` column tuples for currently-streaming messages, so 1 s streaming
+   * flushes skip re-writing unchanged finalized parts (`idx 0..N-1`). Cleared once a message stops streaming.
+   */
+  private savedStreamingParts = new Map<string, (string | number | null)[][]>();
+  /**
    * The project chats with a reply sending, and how many (members of a parallel run reply at once: `holdSending()`): what
    * the chat sends meanwhile waits for them (`HELD_SENDING`), read by no task until the last is done (`releaseSending()`).
    * In memory: a server that stops ends every reply.
    */
   private sending = new Map<string, number>();
+
+  private stmt(sql: string): Statement {
+    return prepareCached(this.db, sql);
+  }
+
+  /** Register a predicate reporting conversations with live in-memory holders that must not be LRU-evicted. */
+  setPinCheck(fn: ((id: string) => boolean) | undefined): void {
+    this.pinCheck = fn;
+  }
+
+  /** Adjust the maximum number of idle conversations kept in `Store.cache` (minimum 1). */
+  setCacheLimit(limit: number): void {
+    this.maxCached = Math.max(1, Math.floor(limit));
+    this.evictIdleCache();
+  }
+
+  /** Number of conversations currently hydrated in `Store.cache`. */
+  cachedCount(): number {
+    return this.cache.size;
+  }
+
+  /** Evict least-recently-used idle conversations once `cache.size` exceeds `maxCached`. */
+  private evictIdleCache(keepIds?: string | ReadonlySet<string>): void {
+    if (this.cache.size <= this.maxCached) return;
+    const kept = typeof keepIds === 'string' ? undefined : keepIds;
+    const keptOne = typeof keepIds === 'string' ? keepIds : undefined;
+    for (const id of this.cache.keys()) {
+      if (this.cache.size <= this.maxCached) break;
+      if (id === keptOne || kept?.has(id) || this.dirty.has(id) || this.timers.has(id) || this.sending.has(id) || this.pinCheck?.(id)) {
+        continue;
+      }
+      const evicted = this.cache.get(id);
+      this.cache.delete(id);
+      const prefix = seenKey(id, '');
+      for (const key of this.savedSeen.keys()) if (key.startsWith(prefix)) this.savedSeen.delete(key);
+      if (evicted) for (const m of evicted.messages) this.savedStreamingParts.delete(m.id);
+    }
+  }
 
   /**
    * The runs' records, the timers that wake them, the signals that start them and the run log (`durable_runs`,
@@ -1671,8 +1771,150 @@ export class Store {
 
   /** A conversation's working directory, without loading the conversation (the chat's computer goes by it). */
   cwdOf(id: string): string | undefined {
-    const row = this.db.prepare('SELECT cwd FROM conversations WHERE id = ?').get(id) as { cwd: string } | undefined;
+    const live = this.cache.get(id);
+    if (live) return live.settings.cwd;
+    const row = this.stmt('SELECT cwd FROM conversations WHERE id = ?').get(id) as { cwd: string } | undefined;
     return row?.cwd;
+  }
+
+  /** Whether a conversation exists, without hydrating its messages/parts into `Store.cache`. */
+  exists(id: string): boolean {
+    if (this.deleted.has(id)) return false;
+    if (this.cache.has(id)) return true;
+    return Boolean(this.stmt('SELECT 1 FROM conversations WHERE id = ?').get(id));
+  }
+
+  /** A conversation's permission level, without hydrating its messages/parts into `Store.cache`. */
+  permissionOf(id: string): Permission | undefined {
+    if (this.deleted.has(id)) return undefined;
+    const live = this.cache.get(id);
+    if (live) return live.settings.permission;
+    const row = this.stmt('SELECT permission FROM conversations WHERE id = ?').get(id) as { permission: string } | undefined;
+    return row && isPermission(row.permission) ? row.permission : undefined;
+  }
+
+  /**
+   * Lightweight runtime summaries for project conversations without hydrating uncached chats into
+   * `Store.cache`. Cached conversations are read directly from memory.
+   */
+  threadRuntimeSummaries(ids: readonly string[]): Map<string, ThreadRuntimeSummary> {
+    const out = new Map<string, ThreadRuntimeSummary>();
+    const handBackReasonsJson = JSON.stringify(HAND_BACK_REASONS);
+    for (const id of ids) {
+      if (this.deleted.has(id) || out.has(id)) continue;
+      const live = this.cache.get(id);
+      if (live) {
+        const lastNonSystemMsg = live.messages.findLast((m) => m.author.kind !== 'system');
+        const lastAgentMsg = live.messages.findLast((m) => m.author.kind === 'agent');
+        const latestDesign = live.messages.findLast((m) => m.author.kind === 'agent' || m.plan)?.plan;
+        out.set(id, {
+          id,
+          queued: Boolean(live.queue?.length),
+          paused: Boolean(live.pause),
+          heldByStop: live.heldByStop !== undefined,
+          userWrote: live.messages.some((m) => m.author.kind === 'user' && !m.taskWake && !m.openingSource && !m.suggested),
+          hasAnyAgentReply: Boolean(lastAgentMsg),
+          ...(lastNonSystemMsg && (lastNonSystemMsg.author.kind === 'user' || lastNonSystemMsg.author.kind === 'agent')
+            ? {
+                lastNonSystem: {
+                  authorKind: lastNonSystemMsg.author.kind,
+                  status: lastNonSystemMsg.status,
+                  interrupted: Boolean(lastNonSystemMsg.interrupted),
+                },
+              }
+            : {}),
+          pendingPlan: Boolean(pendingPlan(live.messages)),
+          lastReplyBlocked: replyBlocksGoal(lastAgentMsg),
+          handedBack: Boolean(handBackReason(live.messages)),
+          designFailedSinceReply: latestDesign?.status === 'failed',
+        });
+        continue;
+      }
+      const c = this.stmt('SELECT queue, pause, held_by_stop FROM conversations WHERE id = ?').get(id) as
+        { queue: string | null; pause: string | null; held_by_stop: number } | undefined;
+      if (!c) continue;
+      const lastNonSys = this.stmt(
+        "SELECT seq, author_kind, status, interrupted FROM messages WHERE conversation_id = ? AND author_kind <> 'system' ORDER BY seq DESC LIMIT 1",
+      ).get(id) as { seq: number; author_kind: 'user' | 'agent'; status: MessageStatus; interrupted: number | null } | undefined;
+      const lastAgent = this.stmt(
+        "SELECT id, status FROM messages WHERE conversation_id = ? AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
+      ).get(id) as { id: string; status: MessageStatus } | undefined;
+      const userWrote = Boolean(
+        this.stmt(
+          "SELECT 1 FROM messages WHERE conversation_id = ? AND author_kind = 'user' AND task_wake IS NULL AND suggested IS NULL LIMIT 1",
+        ).get(id),
+      );
+      // Matches `pendingPlan()` (`status === 'ready' && awaitingConfirmation === true`) and hits `messages_with_plan` partial index.
+      const hasPendingPlan = Boolean(
+        this.stmt(
+          `SELECT 1 FROM messages
+           WHERE conversation_id = ? AND plan IS NOT NULL
+             AND json_valid(plan)
+             AND json_extract(plan, '$.status') = 'ready'
+             AND json_extract(plan, '$.awaitingConfirmation') = 1
+           LIMIT 1`,
+        ).get(id),
+      );
+      // Matches `replyBlocksGoal()`: only finished/non-streaming latest agent reply with a `progress` part whose status is 'blocked'.
+      const lastReplyBlocked =
+        lastAgent && lastAgent.status !== 'streaming'
+          ? Boolean(
+              this.stmt(
+                `SELECT 1 FROM message_parts
+                 WHERE message_id = ? AND type = 'progress'
+                   AND data IS NOT NULL AND json_valid(data) AND json_extract(data, '$.status') = 'blocked'
+                 LIMIT 1`,
+              ).get(lastAgent.id),
+            )
+          : false;
+      const isHandedBack = Boolean(
+        this.stmt(
+          `SELECT 1 FROM messages m
+           JOIN message_parts p ON p.message_id = m.id
+           WHERE m.conversation_id = ? AND m.seq > ? AND m.author_kind = 'system'
+             AND p.type = 'text' AND p.data LIKE '%"handBack":%'
+             AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?))
+           LIMIT 1`,
+        ).get(id, lastNonSys?.seq ?? -1, handBackReasonsJson),
+      );
+      const latestDesignRow = this.stmt(
+        "SELECT plan FROM messages WHERE conversation_id = ? AND (author_kind = 'agent' OR plan IS NOT NULL) ORDER BY seq DESC LIMIT 1",
+      ).get(id) as { plan: string | null } | undefined;
+      // Match `queueOf(c.queue, messages)`: exclude crash-recovered queued items already persisted in `messages`.
+      const hasQueued =
+        c.queue !== null &&
+        Boolean(
+          this.stmt(
+            `SELECT 1 FROM json_each(?)
+             WHERE json_valid(?) AND json_type(value) = 'object'
+               AND typeof(json_extract(value, '$.id')) = 'text'
+               AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ? AND m.id = json_extract(value, '$.id'))
+             LIMIT 1`,
+          ).get(c.queue, c.queue, id),
+        );
+      out.set(id, {
+        id,
+        queued: hasQueued,
+        paused: c.pause !== null,
+        heldByStop: Boolean(c.held_by_stop),
+        userWrote,
+        hasAnyAgentReply: Boolean(lastAgent),
+        ...(lastNonSys
+          ? {
+              lastNonSystem: {
+                authorKind: lastNonSys.author_kind,
+                status: lastNonSys.status,
+                interrupted: Boolean(lastNonSys.interrupted),
+              },
+            }
+          : {}),
+        pendingPlan: hasPendingPlan,
+        lastReplyBlocked,
+        handedBack: isHandedBack,
+        designFailedSinceReply: parsePlan(latestDesignRow?.plan ?? null)?.status === 'failed',
+      });
+    }
+    return out;
   }
 
   /** Every conversation's id, title and working directory (Settings' list of the computers). */
@@ -1837,9 +2079,17 @@ export class Store {
 
   get(id: string): Conversation | undefined {
     const cached = this.cache.get(id);
-    if (cached) return cached;
+    if (cached) {
+      // Refresh LRU position so recently accessed conversations stay resident.
+      this.cache.delete(id);
+      this.cache.set(id, cached);
+      return cached;
+    }
     const conv = this.load(id);
-    if (conv) this.cache.set(id, conv);
+    if (conv) {
+      this.cache.set(id, conv);
+      this.evictIdleCache(id);
+    }
     return conv;
   }
 
@@ -2243,6 +2493,7 @@ export class Store {
   create(conv: Conversation, request?: TaskRequest): void {
     transaction(this.db, () => this.insertConversation(conv, request));
     this.cache.set(conv.id, conv);
+    this.evictIdleCache(conv.id);
   }
 
   private insertConversation(conv: Conversation, request?: TaskRequest): void {
@@ -2351,6 +2602,7 @@ export class Store {
     const gone = this.cache.get(id);
     this.deleted.add(id);
     for (const key of this.savedSeen.keys()) if (key.startsWith(seenKey(id, ''))) this.savedSeen.delete(key);
+    if (gone) for (const m of gone.messages) this.savedStreamingParts.delete(m.id);
     clearTimeout(this.timers.get(id));
     this.timers.delete(id);
     this.dirty.delete(id);
@@ -2366,7 +2618,13 @@ export class Store {
       // Its task's cards are left to nobody; the messages it sent keep its title as it was, but those it held for the
       // user's review, which never went out.
       this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE conversation_id = ?').run(id);
-      this.db.prepare(`DELETE FROM task_messages WHERE from_conversation_id = ? AND held = ${HELD_REVIEW}`).run(id);
+      this.db.prepare(`DELETE FROM task_messages WHERE from_conversation_id = ? AND held IS NOT NULL`).run(id);
+      this.db
+        .prepare(
+          `UPDATE task_messages SET reply_resolved_at = ?
+           WHERE (from_conversation_id = ? OR to_conversation_id = ?) AND expect_reply = 1 AND reply_resolved_at IS NULL`,
+        )
+        .run(Date.now(), id, id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
       for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
@@ -2782,21 +3040,30 @@ export class Store {
   }
 
   private writeMessages(convId: string, conv: Conversation, ids: Set<string>, request?: TaskRequest): void {
+    const stagedStreamingParts = new Map<string, (string | number | null)[][] | null>();
     transaction(this.db, () => {
-      this.insertMessages(convId, conv, ids);
+      this.insertMessages(convId, conv, ids, stagedStreamingParts);
       if (request) this.recordTask(request, convId, false);
     });
+    // Commit streaming-part snapshots only after SQLite commits so a rolled-back transaction never poisons cache state.
+    for (const [msgId, cols] of stagedStreamingParts) {
+      if (cols) this.savedStreamingParts.set(msgId, cols);
+      else this.savedStreamingParts.delete(msgId);
+    }
   }
 
   /** Write these of the conversation's messages, with their parts and file changes (inside the caller's transaction). */
-  private insertMessages(convId: string, conv: Conversation, ids: Set<string>): void {
-    const upsert = this.db.prepare(UPSERT_MESSAGE);
-    const clearChanges = this.db.prepare('DELETE FROM message_changes WHERE message_id = ?');
-    const insertChange = this.db.prepare(
-      'INSERT INTO message_changes (message_id, idx, path, status, added, deleted) VALUES (?, ?, ?, ?, ?, ?)',
-    );
-    const clearParts = this.db.prepare('DELETE FROM message_parts WHERE message_id = ?');
-    const insertPart = this.db.prepare(INSERT_PART);
+  private insertMessages(
+    convId: string,
+    conv: Conversation,
+    ids: Set<string>,
+    stagedStreamingParts?: Map<string, (string | number | null)[][] | null>,
+  ): void {
+    const upsert = this.stmt(UPSERT_MESSAGE);
+    const clearChanges = this.stmt('DELETE FROM message_changes WHERE message_id = ?');
+    const insertChange = this.stmt('INSERT INTO message_changes (message_id, idx, path, status, added, deleted) VALUES (?, ?, ?, ?, ?, ?)');
+    const upsertPart = this.stmt(UPSERT_PART);
+    const trimParts = this.stmt('DELETE FROM message_parts WHERE message_id = ? AND idx >= ?');
     conv.messages.forEach((m, seq) => {
       if (!ids.has(m.id)) return;
       const agentId = m.author.kind === 'agent' ? m.author.agentId : null;
@@ -2843,13 +3110,27 @@ export class Store {
         nul(m.usageQuestionId),
         m.suggested ? (m.openingSource === 'project' ? 2 : 1) : null,
         m.uiReply ? JSON.stringify(m.uiReply) : null,
+        m.cardAnswer ? 1 : null,
         m.decisions?.length ? JSON.stringify(m.decisions) : null,
         m.interrupted ? 1 : null,
+        meta.compaction ? JSON.stringify(meta.compaction) : null,
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));
-      clearParts.run(m.id);
-      m.parts.forEach((p, idx) => insertPart.run(m.id, idx, p.type, ...partColumns(p)));
+      const prevParts = this.savedStreamingParts.get(m.id);
+      const nextParts: (string | number | null)[][] | undefined = m.status === 'streaming' ? [] : undefined;
+      for (let idx = 0; idx < m.parts.length; idx++) {
+        const p = m.parts[idx]!;
+        const cols: (string | number | null)[] = [p.type, ...partColumns(p)];
+        if (nextParts) nextParts.push(cols);
+        if (prevParts && idx < prevParts.length && samePartRow(prevParts[idx]!, cols)) continue;
+        upsertPart.run(m.id, idx, ...cols);
+      }
+      if (!prevParts || m.parts.length < prevParts.length) {
+        trimParts.run(m.id, m.parts.length);
+      }
+      if (stagedStreamingParts) stagedStreamingParts.set(m.id, nextParts ?? null);
+      else if (!nextParts) this.savedStreamingParts.delete(m.id);
     });
   }
 
@@ -2857,8 +3138,11 @@ export class Store {
   deleteMessages(convId: string, ids: string[]): void {
     if (this.deleted.has(convId)) return;
     const pending = this.dirty.get(convId);
-    for (const id of ids) pending?.delete(id);
-    const del = this.db.prepare('DELETE FROM messages WHERE conversation_id = ? AND id = ?');
+    for (const id of ids) {
+      pending?.delete(id);
+      this.savedStreamingParts.delete(id);
+    }
+    const del = this.stmt('DELETE FROM messages WHERE conversation_id = ? AND id = ?');
     transaction(this.db, () => {
       for (const id of ids) del.run(convId, id);
     });
@@ -3156,13 +3440,18 @@ export class Store {
       'UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE group_id = ? AND source_thread_id = ?',
     );
     const dropDepends = this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ? AND (conversation_id = ? OR depends_on = ?)');
-    // What it held for the user's review never goes out, and a first message it waited with is not sent.
-    const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`);
+    // What it held for review or while sending never goes out, and open expect-reply waits involving it are resolved.
+    const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held IS NOT NULL`);
+    const resolveWaits = this.db.prepare(
+      `UPDATE task_messages SET reply_resolved_at = ?
+       WHERE group_id = ? AND (from_conversation_id = ? OR to_conversation_id = ?) AND expect_reply = 1 AND reply_resolved_at IS NULL`,
+    );
     const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
     const dropBriefSynthesis = this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
+    const now = Date.now();
     for (const id of ids) {
       const was = from.get(id) as { group_id: string | null; task_since: number | null } | undefined;
       if (!was) continue;
@@ -3176,6 +3465,7 @@ export class Store {
         // Neither depends on the other any longer: one of them left the project.
         dropDepends.run(was.group_id, id, id);
         dropHeld.run(was.group_id, id);
+        resolveWaits.run(now, was.group_id, id, id);
         dropOpening.run(id);
         dropBriefSynthesis.run(id);
         left.run(id);
@@ -3337,6 +3627,8 @@ export class Store {
         this.db.prepare('DELETE FROM project_attachments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM project_adjustments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM project_brief_syntheses WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_ask_messages WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_ask_threads WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM notifications WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
@@ -3437,6 +3729,7 @@ export class Store {
       this.setTaskPlan(groupId, plan);
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
+    this.evictIdleCache(new Set(chats.map((c) => c.id)));
   }
 
   private insertPlannedChats(groupId: string, chats: Conversation[], threads: readonly PlannedThread[]): void {
@@ -3498,6 +3791,246 @@ export class Store {
     return out;
   }
 
+  /**
+   * Cache-friendly recent message excerpts for global Ask-the-Lead snapshots: reads already-cached
+   * conversations directly and queries only the newest user/agent text parts from SQLite for cold
+   * conversations, so scanning highlights never hydrates full `Conversation` objects or evicts hot
+   * chats from `this.cache`.
+   */
+  workspaceExcerpts(threadIds: readonly string[]): Record<string, ThreadExcerptMessage[]> {
+    const out: Record<string, ThreadExcerptMessage[]> = {};
+    let total = 0;
+    const recentMsgStmt = this.stmt(
+      `SELECT id, author_kind
+       FROM messages
+       WHERE conversation_id = ?
+         AND (
+           (author_kind = 'user' AND task_wake IS NULL AND auto_fix IS NULL AND NOT (COALESCE(event, 0) = 1 AND COALESCE(event_source, '') = 'job'))
+           OR (author_kind = 'agent' AND status = 'done')
+         )
+       ORDER BY seq DESC
+       LIMIT 12`,
+    );
+    const textPartsStmt = this.stmt(
+      `SELECT text FROM message_parts WHERE message_id = ? AND type = 'text' AND text IS NOT NULL ORDER BY idx ASC`,
+    );
+    for (const id of threadIds.slice(0, 40)) {
+      if (total >= THREAD_EXCERPT_LIMITS.totalChars) break;
+      if (this.deleted.has(id)) continue;
+      const cached = this.cache.get(id);
+      let recent: ThreadExcerptMessage[];
+      if (cached) {
+        recent = cached.messages.length ? threadExcerpt(cached.messages) : [];
+      } else {
+        const rows = recentMsgStmt.all(id) as { id: string; author_kind: string }[];
+        const picked: ThreadExcerptMessage[] = [];
+        let used = 0;
+        for (const row of rows) {
+          if (picked.length >= THREAD_EXCERPT_LIMITS.messages) break;
+          const parts = textPartsStmt.all(row.id) as { text: string }[];
+          const raw = parts
+            .map((p) => p.text)
+            .join('\n')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!raw) continue;
+          const clean = redactSecrets(raw);
+          const chars = [...clean];
+          const truncated = chars.length > THREAD_EXCERPT_LIMITS.messageChars;
+          const text = truncated ? chars.slice(0, THREAD_EXCERPT_LIMITS.messageChars).join('') + '…' : clean;
+          const textLen = truncated ? THREAD_EXCERPT_LIMITS.messageChars + 1 : chars.length;
+          if (picked.length > 0 && used + textLen > THREAD_EXCERPT_LIMITS.threadChars) break;
+          picked.unshift({ from: row.author_kind === 'user' ? 'user' : 'team', text });
+          used += textLen;
+          if (used >= THREAD_EXCERPT_LIMITS.threadChars) break;
+        }
+        recent = picked;
+      }
+      if (!recent.length) continue;
+      const kept: ThreadExcerptMessage[] = [];
+      let hitBudget = false;
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const entry = recent[i]!;
+        const len = [...entry.text].length;
+        if (total + len > THREAD_EXCERPT_LIMITS.totalChars) {
+          hitBudget = true;
+          break;
+        }
+        kept.unshift(entry);
+        total += len;
+      }
+      if (kept.length) out[id] = kept;
+      if (hitBudget) break;
+    }
+    return out;
+  }
+
+  /**
+   * Batched lightweight board statistics for up to N projects in 3 SQL queries (card counts by
+   * status, unhandled user-directed project messages, and whether an adjustment proposal is pending),
+   * avoiding `taskBoard()`'s per-project hydration and budget usage flushes.
+   */
+  workspaceProjectStats(groupIds: readonly string[]): Record<
+    string,
+    {
+      todo: number;
+      doing: number;
+      blocked: number;
+      done: number;
+      pendingUserMessages?: number;
+      hasAdjustmentProposal?: boolean;
+    }
+  > {
+    const ids = [...new Set(groupIds)].slice(0, 20);
+    if (!ids.length) return {};
+    const out: Record<
+      string,
+      {
+        todo: number;
+        doing: number;
+        blocked: number;
+        done: number;
+        pendingUserMessages?: number;
+        hasAdjustmentProposal?: boolean;
+      }
+    > = {};
+    for (const id of ids) out[id] = { todo: 0, doing: 0, blocked: 0, done: 0 };
+    const placeholders = ids.map(() => '?').join(',');
+
+    const cardRows = this.stmt(
+      `SELECT group_id, status, COUNT(*) AS n FROM task_cards WHERE group_id IN (${placeholders}) GROUP BY group_id, status`,
+    ).all(...ids) as { group_id: string; status: string; n: number }[];
+    for (const row of cardRows) {
+      const entry = out[row.group_id];
+      if (!entry) continue;
+      const n = Number(row.n) || 0;
+      if (row.status === 'todo') entry.todo = n;
+      else if (row.status === 'doing') entry.doing = n;
+      else if (row.status === 'blocked') entry.blocked = n;
+      else if (row.status === 'done') entry.done = n;
+    }
+
+    const msgRows = this.stmt(
+      `SELECT group_id, COUNT(*) AS n FROM task_messages WHERE group_id IN (${placeholders}) AND to_user = 1 AND handled_at IS NULL GROUP BY group_id`,
+    ).all(...ids) as { group_id: string; n: number }[];
+    for (const row of msgRows) {
+      const entry = out[row.group_id];
+      const n = Number(row.n) || 0;
+      if (entry && n > 0) entry.pendingUserMessages = n;
+    }
+
+    const adjRows = this.stmt(
+      `SELECT group_id, plan FROM project_adjustments WHERE group_id IN (${placeholders}) AND plan IS NOT NULL`,
+    ).all(...ids) as { group_id: string; plan: string }[];
+    for (const row of adjRows) {
+      const entry = out[row.group_id];
+      if (!entry) continue;
+      const stored = parseJson<StoredAdjustmentPlan | undefined>(row.plan, undefined);
+      if (stored && !stored.launch?.complete && stored.state === 'proposed') {
+        entry.hasAdjustmentProposal = true;
+      }
+    }
+
+    return out;
+  }
+
+  /**
+   * Bounded read-only drill-down details (brief, top Kanban cards, unhandled user messages, recent
+   * project messages, and adjustment proposal reasons) for at most 2 question-matched projects so
+   * multi-turn follow-up questions like "Tell me details about Project X" get rich context without
+   * calling `taskBoard()` or hydrating cold conversations into `this.cache`.
+   */
+  workspaceProjectDetails(groupIds: readonly string[]): Record<
+    string,
+    {
+      brief?: string;
+      cards: { title: string; status: string; notes?: string }[];
+      pendingMessages: { from: string; text: string }[];
+      recentMessages: { from: string; to: string; text: string }[];
+      adjustmentSummary?: string[];
+    }
+  > {
+    const ids = [...new Set(groupIds)].slice(0, 2);
+    if (!ids.length) return {};
+    const cardsStmt = this.stmt(
+      `SELECT title, status, notes
+       FROM task_cards
+       WHERE group_id = ?
+       ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'doing' THEN 1 WHEN 'todo' THEN 2 ELSE 3 END, position, created_at
+       LIMIT 12`,
+    );
+    const pendingStmt = this.stmt(
+      `SELECT from_name, from_title, text
+       FROM task_messages
+       WHERE group_id = ? AND to_user = 1 AND handled_at IS NULL
+       ORDER BY seq DESC
+       LIMIT 4`,
+    );
+    const recentStmt = this.stmt(
+      `SELECT from_name, from_title, to_title, to_user, text
+       FROM task_messages
+       WHERE group_id = ? AND held IS NULL
+       ORDER BY seq DESC
+       LIMIT 4`,
+    );
+    const adjStmt = this.stmt(`SELECT plan FROM project_adjustments WHERE group_id = ? AND plan IS NOT NULL`);
+
+    const out: Record<
+      string,
+      {
+        brief?: string;
+        cards: { title: string; status: string; notes?: string }[];
+        pendingMessages: { from: string; text: string }[];
+        recentMessages: { from: string; to: string; text: string }[];
+        adjustmentSummary?: string[];
+      }
+    > = {};
+
+    for (const id of ids) {
+      const brief = this.projectBriefText(id);
+      const cardRows = cardsStmt.all(id) as { title: string; status: string; notes: string | null }[];
+      const cards = cardRows.map((r) => ({
+        title: r.title,
+        status: r.status,
+        ...(r.notes?.trim() ? { notes: r.notes.trim() } : {}),
+      }));
+      const pendingRows = pendingStmt.all(id) as { from_name: string | null; from_title: string | null; text: string }[];
+      const pendingMessages = pendingRows.reverse().map((r) => ({
+        from: r.from_title || r.from_name || 'agent',
+        text: r.text,
+      }));
+      const recentRows = recentStmt.all(id) as {
+        from_name: string | null;
+        from_title: string | null;
+        to_title: string | null;
+        to_user: number;
+        text: string;
+      }[];
+      const recentMessages = recentRows.reverse().map((r) => ({
+        from: r.from_title || r.from_name || 'user',
+        to: r.to_user ? 'user' : r.to_title || 'project',
+        text: r.text,
+      }));
+      const adjRow = adjStmt.get(id) as { plan: string } | undefined;
+      let adjustmentSummary: string[] | undefined;
+      if (adjRow?.plan) {
+        const stored = parseJson<StoredAdjustmentPlan | undefined>(adjRow.plan, undefined);
+        if (stored && !stored.launch?.complete && stored.state === 'proposed' && stored.items?.length) {
+          adjustmentSummary = stored.items.slice(0, 4).map((it) => `${it.kind}: ${it.reason}`);
+        }
+      }
+      out[id] = {
+        ...(brief ? { brief } : {}),
+        cards,
+        pendingMessages,
+        recentMessages,
+        ...(adjustmentSummary?.length ? { adjustmentSummary } : {}),
+      };
+    }
+
+    return out;
+  }
+
   /** Highest unread named incoming agent message `seq` per target thread in `groupId`. */
   unreadAgentWakeSeqByThread(groupId: string): Record<string, number> {
     const rows = this.db
@@ -3507,6 +4040,7 @@ export class Store {
          JOIN conversations c ON c.id = m.to_conversation_id AND c.group_id = m.group_id
          WHERE m.group_id = ?
            AND m.to_user = 0
+           AND m.to_lead = 0
            AND m.held IS NULL
            AND m.from_conversation_id IS NOT NULL
            AND m.seq > COALESCE(c.task_read_seq, 0)
@@ -3533,14 +4067,15 @@ export class Store {
     const group = this.getGroup(id);
     if (!group?.task) return undefined;
     const threads = this.taskThreads(id);
+    const threadIds = new Set(threads.map((th) => th.id));
     const openReplyWaits: { from: string; to: string }[] = [];
     for (const [from, targets] of this.openReplyWaitGraph(id, false)) {
       for (const to of targets) openReplyWaits.push({ from, to });
     }
+    const summaries = this.threadRuntimeSummaries(threads.map((th) => th.id));
     const handedBackThreads: string[] = [];
     for (const th of threads) {
-      const conv = this.get(th.id);
-      if (conv && handBackReason(conv.messages)) handedBackThreads.push(th.id);
+      if (summaries.get(th.id)?.handedBack) handedBackThreads.push(th.id);
     }
     const unreadAgentWakeSeq = this.unreadAgentWakeSeqByThread(id);
     const brief = this.projectBriefText(id);
@@ -3550,7 +4085,7 @@ export class Store {
       goal: group.task.goal,
       ...(brief ? { brief } : {}),
       since: group.task.since,
-      cards: this.taskCards(id),
+      cards: this.taskCards(id, threadIds),
       threads,
       messages: this.taskMessages(id, ADJUSTMENT_MESSAGES),
       links: this.taskLinks(id, threads),
@@ -3676,6 +4211,7 @@ export class Store {
       return next;
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
+    this.evictIdleCache(new Set(chats.map((c) => c.id)));
     return saved;
   }
 
@@ -3803,6 +4339,44 @@ export class Store {
         at: Date.now(),
       });
     }
+    const interruptedAt = Date.now();
+    const askInterrupted = t().projectAskInterrupted;
+    transaction(this.db, () => {
+      const affected = this.db
+        .prepare(`SELECT DISTINCT thread_id, group_id FROM project_ask_messages WHERE status = 'streaming'`)
+        .all() as { thread_id: string; group_id: string }[];
+      if (!affected.length) return;
+      this.db
+        .prepare(
+          `UPDATE project_ask_messages
+           SET status = 'error', error = COALESCE(error, ?)
+           WHERE status = 'streaming'`,
+        )
+        .run(askInterrupted);
+      const updateThread = this.db.prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ?');
+      const updateGroup = this.db.prepare(
+        'UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL',
+      );
+      const groups = new Set<string>();
+      for (const row of affected) {
+        updateThread.run(interruptedAt, row.thread_id);
+        groups.add(row.group_id);
+      }
+      for (const groupId of groups) updateGroup.run(interruptedAt, groupId);
+    });
+    const workspaceAskInterrupted = t().workspaceAskInterrupted;
+    transaction(this.db, () => {
+      const res = this.db
+        .prepare(
+          `UPDATE workspace_ask_messages
+           SET status = 'error', error = COALESCE(error, ?)
+           WHERE status = 'streaming'`,
+        )
+        .run(workspaceAskInterrupted);
+      if (Number(res.changes) > 0) {
+        this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at, ?) WHERE id = 1').run(interruptedAt);
+      }
+    });
   }
 
   /** A task group's goal, in the user's words. */
@@ -3942,13 +4516,24 @@ export class Store {
   }
 
   /** A task board's cards, column by column (`TASK_CARD_STATUSES`), each column in the order its cards came. */
-  taskCards(groupId: string): TaskCard[] {
-    const rows = this.db
-      .prepare('SELECT * FROM task_cards WHERE group_id = ? ORDER BY position, created_at')
-      .all(groupId) as unknown as TaskCardRow[];
-    const threads = new Set(this.taskThreads(groupId).map((t) => t.id));
+  taskCards(groupId: string, knownThreads?: ReadonlySet<string>): TaskCard[] {
+    const rows = this.stmt('SELECT * FROM task_cards WHERE group_id = ? ORDER BY position, created_at').all(
+      groupId,
+    ) as unknown as TaskCardRow[];
+    const threads = knownThreads ?? new Set(this.taskThreads(groupId).map((t) => t.id));
     const cards = rows.map((r) => cardOfRow(r, threads));
     return TASK_CARD_STATUSES.flatMap((status) => cards.filter((c) => c.status === status));
+  }
+
+  /** Distinct thread IDs in `groupId` that still have at least one non-done task card. */
+  unfinishedCardThreadIds(groupId: string, knownThreads?: ReadonlySet<string>): Set<string> {
+    const rows = this.stmt(
+      "SELECT DISTINCT conversation_id FROM task_cards WHERE group_id = ? AND status != 'done' AND conversation_id IS NOT NULL",
+    ).all(groupId) as { conversation_id: string }[];
+    const threads = knownThreads ?? new Set(this.taskThreads(groupId).map((t) => t.id));
+    const out = new Set<string>();
+    for (const r of rows) if (threads.has(r.conversation_id)) out.add(r.conversation_id);
+    return out;
   }
 
   taskCard(groupId: string, id: string): TaskCard | undefined {
@@ -4163,12 +4748,39 @@ export class Store {
     this.db
       .prepare(
         `DELETE FROM task_messages WHERE seq IN (
-           SELECT seq FROM task_messages
-           WHERE group_id = ? AND history_order IS NOT NULL
-             AND NOT (expect_reply = 1 AND reply_resolved_at IS NULL)
-           ORDER BY history_order DESC LIMIT -1 OFFSET ?)`,
+           SELECT tm.seq FROM task_messages tm
+           WHERE tm.group_id = ? AND tm.history_order IS NOT NULL
+             AND NOT (
+               tm.expect_reply = 1
+               AND tm.reply_resolved_at IS NULL
+               AND EXISTS (
+                 SELECT 1 FROM conversations c1
+                 WHERE c1.id = tm.from_conversation_id AND c1.group_id = tm.group_id
+                   AND tm.seq > COALESCE(c1.task_joined_seq, 0)
+               )
+               AND EXISTS (
+                 SELECT 1 FROM conversations c2
+                 WHERE c2.id = tm.to_conversation_id AND c2.group_id = tm.group_id
+                   AND tm.seq > COALESCE(c2.task_joined_seq, 0)
+               )
+             )
+             AND NOT (
+               tm.ask_id IS NOT NULL
+               AND EXISTS (
+                 SELECT 1 FROM project_ask_messages pam
+                 WHERE pam.thread_id = tm.ask_id AND pam.status = 'streaming'
+               )
+             )
+           ORDER BY tm.history_order DESC LIMIT -1 OFFSET ?)`,
       )
       .run(groupId, TASK_LIMITS.messagesKept);
+    this.db
+      .prepare(
+        `DELETE FROM project_ask_threads
+         WHERE group_id = ?
+           AND NOT EXISTS (SELECT 1 FROM task_messages tm WHERE tm.group_id = project_ask_threads.group_id AND tm.ask_id = project_ask_threads.id)`,
+      )
+      .run(groupId);
   }
 
   /**
@@ -4187,6 +4799,8 @@ export class Store {
       | 'fromRefuseApprovals'
       | 'to'
       | 'toUser'
+      | 'toLead'
+      | 'askId'
       | 'text'
       | 'handoff'
       | 'expectReply'
@@ -4209,6 +4823,8 @@ export class Store {
       | 'fromRefuseApprovals'
       | 'to'
       | 'toUser'
+      | 'toLead'
+      | 'askId'
       | 'text'
       | 'handoff'
       | 'expectReply'
@@ -4218,22 +4834,23 @@ export class Store {
     now = Date.now(),
   ): TaskMessage {
     const id = randomUUID();
-    const hold = m.from && !m.toUser ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
+    const toLead = Boolean(m.toLead);
+    const hold = m.from && !m.toUser && !toLead ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
     const held = hold !== null;
     const handoffJson = m.handoff ? JSON.stringify(m.handoff) : null;
     // Snapshot the sender thread's permission at send time so later permission changes cannot retroactively escalate
     // an already-sent message (`wakePermissionCeiling()`). Fail-closed to `read-only` if the sender cannot be resolved.
     const fromPermission: Permission | undefined = m.from
-      ? (m.fromPermission ?? this.get(m.from.threadId)?.settings.permission ?? 'read-only')
+      ? (m.fromPermission ?? this.permissionOf(m.from.threadId) ?? 'read-only')
       : undefined;
     const fromUnattended = m.from ? m.fromUnattended : undefined;
     const fromRefuseApprovals = m.from && m.fromRefuseApprovals ? 1 : 0;
-    const expectReply = m.from && m.to && !m.toUser && m.expectReply && !m.replyCycle ? 1 : 0;
-    const replyCycle = m.from && m.to && !m.toUser && m.replyCycle ? 1 : 0;
+    const expectReply = m.from && m.to && !m.toUser && !toLead && m.expectReply && !m.replyCycle ? 1 : 0;
+    const replyCycle = m.from && m.to && !m.toUser && !toLead && m.replyCycle ? 1 : 0;
     this.db
       .prepare(
-        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, to_lead, ask_id, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
       )
       .run(
         id,
@@ -4244,24 +4861,26 @@ export class Store {
         nul(fromPermission),
         nul(fromUnattended),
         fromRefuseApprovals,
-        nul(m.to?.threadId),
-        nul(m.to?.title),
-        m.toUser ? 1 : 0,
+        toLead ? null : nul(m.to?.threadId),
+        toLead ? null : nul(m.to?.title),
+        !toLead && m.toUser ? 1 : 0,
+        toLead ? 1 : 0,
+        toLead ? nul(m.askId) : null,
         m.text,
         handoffJson,
         expectReply,
         replyCycle,
         now,
         // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
-        m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
+        (!toLead && m.toUser) || held ? null : this.nextTaskHistoryOrder(groupId),
         hold,
       );
     // Delivering a named-thread message from `from` to `to` answers any open `expect-reply` request `to` sent `from`.
-    if (!m.toUser && !held && m.from && m.to) {
+    if (!m.toUser && !toLead && !held && m.from && m.to) {
       this.markExpectRepliesResolved(groupId, m.to.threadId, m.from.threadId, now);
     }
     const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
-    if (!m.toUser && !held) this.trimTaskHistory(groupId);
+    if ((!m.toUser || toLead) && !held) this.trimTaskHistory(groupId);
     return sent;
   }
 
@@ -4328,6 +4947,7 @@ export class Store {
    */
   private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
+    const senderGroup = this.db.prepare('SELECT group_id FROM conversations WHERE id = ?');
     const insert = this.db.prepare(
       `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -4335,18 +4955,30 @@ export class Store {
     const groups = new Set<string>();
     const named = new Set<string>();
     for (const r of rows) {
+      // Drop held messages whose sender left this project or was deleted before delivery completes.
+      if (r.from_conversation_id) {
+        if (this.deleted.has(r.from_conversation_id)) {
+          remove.run(r.seq);
+          continue;
+        }
+        const cur = senderGroup.get(r.from_conversation_id) as { group_id: string | null } | undefined;
+        if (!cur || cur.group_id !== r.group_id) {
+          remove.run(r.seq);
+          continue;
+        }
+      }
       const hold = r.from_conversation_id && this.sending.has(r.from_conversation_id) ? HELD_SENDING : null;
-      // Re-validate `expect_reply` against the live wait-for graph when releasing held messages (e.g. `HELD_REVIEW`
-      // approved in manual review mode) so releasing multiple held expectations can never create a live wait-for cycle.
+      // Remove the old held row first so releasing `HELD_SENDING -> NULL` does not see itself in the wait graph,
+      // and run the cycle check for BOTH `HELD_REVIEW -> HELD_SENDING` and `-> NULL` transitions.
+      remove.run(r.seq);
       let expectReply = r.expect_reply ?? 0;
       let replyCycle = r.reply_cycle ?? 0;
-      if (hold === null && expectReply === 1 && r.reply_resolved_at === null && r.from_conversation_id && r.to_conversation_id) {
+      if (expectReply === 1 && r.reply_resolved_at === null && r.from_conversation_id && r.to_conversation_id) {
         if (closesLoop(this.openReplyWaitGraph(r.group_id, true), r.from_conversation_id, r.to_conversation_id)) {
           expectReply = 0;
           replyCycle = 1;
         }
       }
-      remove.run(r.seq);
       insert.run(
         r.id,
         r.group_id,
@@ -4647,7 +5279,605 @@ export class Store {
     const rows = this.db
       .prepare('SELECT * FROM task_messages WHERE group_id = ? ORDER BY seq DESC LIMIT ?')
       .all(groupId, limit === 'all' ? -1 : limit) as unknown as TaskMessageRow[];
-    return rows.reverse().map(messageOfRow);
+    return this.hydrateTaskMessageAsks(groupId, rows.reverse().map(messageOfRow));
+  }
+
+  /** Hydrates lightweight Ask-the-Project thread status summaries onto `toLead` project messages. */
+  private hydrateTaskMessageAsks(groupId: string, messages: TaskMessage[]): TaskMessage[] {
+    const askIds = [...new Set(messages.map((m) => m.askId).filter((id): id is string => Boolean(id)))];
+    if (!askIds.length) return messages;
+    const placeholders = askIds.map(() => '?').join(', ');
+    const threads = this.db
+      .prepare(
+        `SELECT id, lead_provider, lead_name
+         FROM project_ask_threads
+         WHERE group_id = ? AND id IN (${placeholders})`,
+      )
+      .all(groupId, ...askIds) as { id: string; lead_provider: Provider; lead_name: string }[];
+    if (!threads.length) return messages;
+    const stats = this.db
+      .prepare(
+        `SELECT thread_id,
+                SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS turns,
+                (SELECT m2.status FROM project_ask_messages m2
+                 WHERE m2.thread_id = project_ask_messages.thread_id AND m2.role = 'agent'
+                 ORDER BY m2.seq DESC LIMIT 1) AS latest_status
+         FROM project_ask_messages
+         WHERE group_id = ? AND thread_id IN (${placeholders})
+         GROUP BY thread_id`,
+      )
+      .all(groupId, ...askIds) as { thread_id: string; turns: number; latest_status: ProjectAskMessageStatus | null }[];
+    const statById = new Map(stats.map((s) => [s.thread_id, s]));
+    const summaryById = new Map<string, ProjectAskSummary>();
+    for (const th of threads) {
+      const st = statById.get(th.id);
+      summaryById.set(th.id, {
+        threadId: th.id,
+        status: st?.latest_status ?? 'done',
+        turns: Number(st?.turns ?? 1),
+        leadProvider: th.lead_provider,
+        leadName: th.lead_name,
+      });
+    }
+    return messages.map((m) => {
+      const ask = m.askId ? summaryById.get(m.askId) : undefined;
+      return ask ? { ...m, ask } : m;
+    });
+  }
+
+  /**
+   * Creates a persisted read-only Ask-the-Project thread alongside its `You → Lead member` row in `task_messages`
+   * and its initial user question + streaming agent placeholder message, atomically.
+   */
+  createProjectAsk(
+    groupId: string,
+    opts: { question: string; leadProvider: Provider; leadName: string; now?: number },
+  ): { thread: ProjectAskThread; message: TaskMessage; agentMessageId: string } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const threadId = randomUUID();
+      const userMsgId = randomUUID();
+      const agentMsgId = randomUUID();
+      const sent = this.insertTaskMessageRow(groupId, { toLead: true, askId: threadId, text: opts.question }, now);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_threads (id, group_id, message_id, lead_provider, lead_name, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(threadId, groupId, sent.id, opts.leadProvider, opts.leadName, now, now);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, status, error, suggested_tasks_json, created_at)
+           VALUES (?, ?, ?, 1, 'user', ?, 'done', NULL, NULL, ?)`,
+        )
+        .run(userMsgId, threadId, groupId, opts.question, now);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, status, error, suggested_tasks_json, created_at)
+           VALUES (?, ?, ?, 2, 'agent', '', 'streaming', NULL, NULL, ?)`,
+        )
+        .run(agentMsgId, threadId, groupId, now);
+      const thread = this.projectAskThread(groupId, threadId)!;
+      const summary: ProjectAskSummary = {
+        threadId,
+        status: 'streaming',
+        turns: 1,
+        leadProvider: opts.leadProvider,
+        leadName: opts.leadName,
+      };
+      return { thread, message: { ...sent, ask: summary }, agentMessageId: agentMsgId };
+    });
+  }
+
+  /**
+   * Appends a follow-up question + streaming lead answer placeholder to an existing persisted Ask-the-Project thread.
+   * Returns `'not-found'` if the thread does not belong to `groupId`, or `'busy'` if an answer is already streaming.
+   */
+  appendProjectAskTurn(
+    groupId: string,
+    threadId: string,
+    opts: { question: string; leadProvider: Provider; leadName: string; now?: number },
+  ): { ok: true; thread: ProjectAskThread; agentMessageId: string } | { ok: false; reason: 'not-found' | 'busy' } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const existing = this.db.prepare('SELECT id FROM project_ask_threads WHERE id = ? AND group_id = ?').get(threadId, groupId) as
+        { id: string } | undefined;
+      if (!existing) return { ok: false as const, reason: 'not-found' as const };
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM project_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId);
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
+      const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM project_ask_messages WHERE thread_id = ?').get(threadId) as {
+        n: number;
+      };
+      const nextSeq = Number(seqRow.n);
+      const userMsgId = randomUUID();
+      const agentMsgId = randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, status, error, suggested_tasks_json, created_at)
+           VALUES (?, ?, ?, ?, 'user', ?, 'done', NULL, NULL, ?)`,
+        )
+        .run(userMsgId, threadId, groupId, nextSeq + 1, opts.question, now);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, status, error, suggested_tasks_json, created_at)
+           VALUES (?, ?, ?, ?, 'agent', '', 'streaming', NULL, NULL, ?)`,
+        )
+        .run(agentMsgId, threadId, groupId, nextSeq + 2, now);
+      this.db
+        .prepare(
+          `UPDATE project_ask_threads SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?`,
+        )
+        .run(opts.leadProvider, opts.leadName, now, threadId, groupId);
+      this.db
+        .prepare(
+          `UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL`,
+        )
+        .run(now, groupId);
+      const thread = this.projectAskThread(groupId, threadId)!;
+      return { ok: true as const, thread, agentMessageId: agentMsgId };
+    });
+  }
+
+  /** Reads a persisted Ask-the-Project thread and all its messages in sequence order. */
+  projectAskThread(groupId: string, threadId: string): ProjectAskThread | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT id, group_id, message_id, lead_provider, lead_name, created_at, updated_at FROM project_ask_threads WHERE id = ? AND group_id = ?',
+      )
+      .get(threadId, groupId) as
+      | {
+          id: string;
+          group_id: string;
+          message_id: string;
+          lead_provider: Provider;
+          lead_name: string;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    if (!row) return undefined;
+    const msgs = this.db
+      .prepare(
+        `SELECT id, seq, role, text, status, error, suggested_tasks_json, suggested_adjustment_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+           FROM project_ask_messages
+           WHERE thread_id = ? AND group_id = ?
+           ORDER BY seq ASC`,
+      )
+      .all(threadId, groupId) as {
+      id: string;
+      seq: number;
+      role: 'user' | 'agent';
+      text: string;
+      status: ProjectAskMessageStatus;
+      error: string | null;
+      suggested_tasks_json: string | null;
+      suggested_adjustment_json: string | null;
+      created_at: number;
+      duration_ms: number | null;
+      cost_usd: number | null;
+      input_tokens: number | null;
+      output_tokens: number | null;
+    }[];
+    const messages: ProjectAskMessage[] = msgs.map((m) => {
+      const suggestedTasks = m.suggested_tasks_json
+        ? parseJson<ProjectAskSuggestedTask[] | undefined>(m.suggested_tasks_json, undefined)
+        : undefined;
+      const suggestedAdjustment = m.suggested_adjustment_json
+        ? parseJson<ProjectAskSuggestedAdjustment | undefined>(m.suggested_adjustment_json, undefined)
+        : undefined;
+      const hasMeta = m.duration_ms !== null || m.cost_usd !== null || m.input_tokens !== null || m.output_tokens !== null;
+      const meta: MessageMeta | undefined = hasMeta
+        ? {
+            ...(m.duration_ms !== null ? { durationMs: m.duration_ms } : {}),
+            ...(m.cost_usd !== null ? { costUsd: m.cost_usd } : {}),
+            ...(m.input_tokens !== null ? { inputTokens: m.input_tokens } : {}),
+            ...(m.output_tokens !== null ? { outputTokens: m.output_tokens } : {}),
+          }
+        : undefined;
+      return {
+        id: m.id,
+        seq: m.seq,
+        role: m.role,
+        text: m.text,
+        status: m.status,
+        ...(m.error !== null ? { error: m.error } : {}),
+        ...(suggestedTasks?.length ? { suggestedTasks } : {}),
+        ...(suggestedAdjustment?.request ? { suggestedAdjustment } : {}),
+        createdAt: m.created_at,
+        ...(meta ? { meta } : {}),
+      };
+    });
+    return {
+      id: row.id,
+      groupId: row.group_id,
+      messageId: row.message_id,
+      leadProvider: row.lead_provider,
+      leadName: row.lead_name,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      messages,
+    };
+  }
+
+  /** Returns the current status of a specific message in an Ask-the-Project thread, if present. */
+  projectAskMessageStatus(threadId: string, messageId: string): ProjectAskMessageStatus | undefined {
+    const row = this.db.prepare('SELECT status FROM project_ask_messages WHERE id = ? AND thread_id = ?').get(messageId, threadId) as
+      { status: ProjectAskMessageStatus } | undefined;
+    return row?.status;
+  }
+
+  /** Returns completed (question, answer) pairs in an Ask-the-Project thread prior to `beforeAgentMessageId`. */
+  projectAskHistory(groupId: string, threadId: string, beforeAgentMessageId?: string): ProjectAskHistoryEntry[] {
+    const thread = this.projectAskThread(groupId, threadId);
+    if (!thread) return [];
+    const out: ProjectAskHistoryEntry[] = [];
+    let pendingQ: string | undefined;
+    for (const m of thread.messages) {
+      if (beforeAgentMessageId && m.id === beforeAgentMessageId) break;
+      if (m.role === 'user') {
+        pendingQ = m.text.trim();
+      } else if (m.role === 'agent' && m.status === 'done' && m.text.trim() && pendingQ) {
+        out.push({ question: pendingQ, answer: m.text.trim() });
+        pendingQ = undefined;
+      } else if (m.role === 'agent') {
+        pendingQ = undefined;
+      }
+    }
+    return out;
+  }
+
+  /** Commits the final status/answer/error/suggestedTasks/meta of a streaming Ask-the-Project agent message. */
+  finishProjectAskMessage(
+    groupId: string,
+    threadId: string,
+    messageId: string,
+    update: {
+      status: Exclude<ProjectAskMessageStatus, 'streaming'>;
+      text?: string;
+      error?: string;
+      suggestedTasks?: ProjectAskSuggestedTask[];
+      suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+      meta?: MessageMeta;
+    },
+    now = Date.now(),
+  ): boolean {
+    return transaction(this.db, () => {
+      const res = this.db
+        .prepare(
+          `UPDATE project_ask_messages
+           SET status = ?,
+               text = COALESCE(?, text),
+               error = ?,
+               suggested_tasks_json = ?,
+               suggested_adjustment_json = ?,
+               duration_ms = COALESCE(?, duration_ms),
+               cost_usd = COALESCE(?, cost_usd),
+               input_tokens = COALESCE(?, input_tokens),
+               output_tokens = COALESCE(?, output_tokens)
+           WHERE id = ? AND thread_id = ? AND group_id = ? AND status = 'streaming'`,
+        )
+        .run(
+          update.status,
+          nul(update.text),
+          nul(update.error),
+          update.suggestedTasks?.length ? JSON.stringify(update.suggestedTasks) : null,
+          update.suggestedAdjustment?.request ? JSON.stringify(update.suggestedAdjustment) : null,
+          nul(update.meta?.durationMs),
+          nul(update.meta?.costUsd),
+          nul(update.meta?.inputTokens),
+          nul(update.meta?.outputTokens),
+          messageId,
+          threadId,
+          groupId,
+        );
+      if (Number(res.changes) === 0) return false;
+      this.db
+        .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?')
+        .run(now, threadId, groupId);
+      this.db
+        .prepare(
+          `UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL`,
+        )
+        .run(now, groupId);
+      return true;
+    });
+  }
+
+  /** Marks any streaming agent message in `threadId` as `'aborted'` (keeping any partial streamed text) and returns the updated thread. */
+  stopProjectAskThread(groupId: string, threadId: string, now = Date.now(), partialText?: string): ProjectAskThread | undefined {
+    return transaction(this.db, () => {
+      const exists = this.db.prepare('SELECT 1 FROM project_ask_threads WHERE id = ? AND group_id = ?').get(threadId, groupId);
+      if (!exists) return undefined;
+      const res = this.db
+        .prepare(
+          `UPDATE project_ask_messages
+           SET status = 'aborted',
+               text = CASE WHEN ? IS NOT NULL AND length(?) > 0 THEN ? ELSE text END
+           WHERE thread_id = ? AND group_id = ? AND role = 'agent' AND status = 'streaming'`,
+        )
+        .run(nul(partialText), nul(partialText), nul(partialText), threadId, groupId);
+      if (Number(res.changes) > 0) {
+        this.db
+          .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?')
+          .run(now, threadId, groupId);
+        this.db
+          .prepare(
+            `UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL`,
+          )
+          .run(now, groupId);
+      }
+      return this.projectAskThread(groupId, threadId);
+    });
+  }
+
+  // Global Ask-the-Lead background Q&A -------------------------------------------------------
+
+  /** Reads the persisted global Ask-the-Lead thread and all its messages in sequence order. */
+  workspaceAskThread(fallbackLead: { provider: Provider; name: string }): WorkspaceAskThread {
+    const state = this.db.prepare('SELECT lead_provider, lead_name, updated_at FROM workspace_ask_state WHERE id = 1').get() as
+      { lead_provider: Provider; lead_name: string; updated_at: number } | undefined;
+    const msgs = this.db
+      .prepare(
+        `SELECT id, seq, role, text, status, error, routes_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+         FROM workspace_ask_messages
+         ORDER BY seq ASC`,
+      )
+      .all() as {
+      id: string;
+      seq: number;
+      role: 'user' | 'agent';
+      text: string;
+      status: WorkspaceAskMessageStatus;
+      error: string | null;
+      routes_json: string | null;
+      created_at: number;
+      duration_ms: number | null;
+      cost_usd: number | null;
+      input_tokens: number | null;
+      output_tokens: number | null;
+    }[];
+    const messages: WorkspaceAskMessage[] = msgs.map((m) => {
+      const routes = m.routes_json ? parseJson<WorkspaceAskRoute[] | undefined>(m.routes_json, undefined) : undefined;
+      const hasMeta = m.duration_ms !== null || m.cost_usd !== null || m.input_tokens !== null || m.output_tokens !== null;
+      const meta: MessageMeta | undefined = hasMeta
+        ? {
+            ...(m.duration_ms !== null ? { durationMs: m.duration_ms } : {}),
+            ...(m.cost_usd !== null ? { costUsd: m.cost_usd } : {}),
+            ...(m.input_tokens !== null ? { inputTokens: m.input_tokens } : {}),
+            ...(m.output_tokens !== null ? { outputTokens: m.output_tokens } : {}),
+          }
+        : undefined;
+      return {
+        id: m.id,
+        seq: m.seq,
+        role: m.role,
+        text: m.text,
+        status: m.status,
+        ...(m.error !== null ? { error: m.error } : {}),
+        ...(routes?.length ? { routes } : {}),
+        createdAt: m.created_at,
+        ...(meta ? { meta } : {}),
+      };
+    });
+    return {
+      leadProvider: state?.lead_provider ?? fallbackLead.provider,
+      leadName: state?.lead_name ?? fallbackLead.name,
+      updatedAt: state?.updated_at ?? 0,
+      messages,
+    };
+  }
+
+  /** Whether a global Ask-the-Lead background run is currently streaming. */
+  workspaceAskRunning(): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get());
+  }
+
+  /** Returns the current status of a specific message in global Ask-the-Lead, if present. */
+  workspaceAskMessageStatus(messageId: string): WorkspaceAskMessageStatus | undefined {
+    const row = this.db.prepare('SELECT status FROM workspace_ask_messages WHERE id = ?').get(messageId) as
+      { status: WorkspaceAskMessageStatus } | undefined;
+    return row?.status;
+  }
+
+  /** Returns completed (question, answer) pairs in global Ask-the-Lead prior to `beforeAgentMessageId`. */
+  workspaceAskHistory(beforeAgentMessageId?: string): WorkspaceAskHistoryEntry[] {
+    const msgs = this.db.prepare('SELECT id, role, text, status FROM workspace_ask_messages ORDER BY seq ASC').all() as {
+      id: string;
+      role: 'user' | 'agent';
+      text: string;
+      status: WorkspaceAskMessageStatus;
+    }[];
+    const out: WorkspaceAskHistoryEntry[] = [];
+    let pendingQ: string | undefined;
+    for (const m of msgs) {
+      if (beforeAgentMessageId && m.id === beforeAgentMessageId) break;
+      if (m.role === 'user') {
+        pendingQ = m.text.trim();
+      } else if (m.role === 'agent' && m.status === 'done' && m.text.trim() && pendingQ) {
+        out.push({ question: pendingQ, answer: m.text.trim() });
+        pendingQ = undefined;
+      } else if (m.role === 'agent') {
+        pendingQ = undefined;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Appends a user question + streaming lead answer placeholder to the persisted global Ask-the-Lead thread.
+   * Returns `'busy'` if an answer is already streaming.
+   */
+  appendWorkspaceAskTurn(opts: {
+    question: string;
+    leadProvider: Provider;
+    leadName: string;
+    now?: number;
+  }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
+      const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM workspace_ask_messages').get() as { n: number };
+      const nextSeq = Number(seqRow.n);
+      const userMsgId = randomUUID();
+      const agentMsgId = randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
+           VALUES (1, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             lead_provider = excluded.lead_provider,
+             lead_name = excluded.lead_name,
+             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+        )
+        .run(opts.leadProvider, opts.leadName, now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, status, error, routes_json, created_at)
+           VALUES (?, ?, 'user', ?, 'done', NULL, NULL, ?)`,
+        )
+        .run(userMsgId, nextSeq + 1, opts.question, now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, status, error, routes_json, created_at)
+           VALUES (?, ?, 'agent', '', 'streaming', NULL, NULL, ?)`,
+        )
+        .run(agentMsgId, nextSeq + 2, now);
+      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+      return { ok: true as const, thread, agentMessageId: agentMsgId };
+    });
+  }
+
+  /**
+   * Edits an earlier user question in the persisted global Ask-the-Lead thread, drops its previous answer
+   * and any subsequent turns, and appends a fresh streaming lead placeholder.
+   */
+  editWorkspaceAskTurn(opts: {
+    messageId: string;
+    question: string;
+    leadProvider: Provider;
+    leadName: string;
+    now?: number;
+  }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' | 'notFound' } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
+      const target = this.db.prepare('SELECT seq, role FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
+        { seq: number; role: string } | undefined;
+      if (!target || target.role !== 'user') return { ok: false as const, reason: 'notFound' as const };
+      const seq = Number(target.seq);
+      const agentMsgId = randomUUID();
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE seq > ?').run(seq);
+      this.db.prepare('UPDATE workspace_ask_messages SET text = ?, created_at = ? WHERE id = ?').run(opts.question, now, opts.messageId);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
+           VALUES (1, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             lead_provider = excluded.lead_provider,
+             lead_name = excluded.lead_name,
+             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+        )
+        .run(opts.leadProvider, opts.leadName, now);
+      this.db
+        .prepare(
+          `UPDATE notifications SET read_at = ?
+           WHERE read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+        )
+        .run(now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, status, error, routes_json, created_at)
+           VALUES (?, ?, 'agent', '', 'streaming', NULL, NULL, ?)`,
+        )
+        .run(agentMsgId, seq + 1, now);
+      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+      return { ok: true as const, thread, agentMessageId: agentMsgId };
+    });
+  }
+
+  /** Commits the final status/answer/error/routes/meta of a streaming global Ask-the-Lead agent message. */
+  finishWorkspaceAskMessage(
+    messageId: string,
+    update: {
+      status: Exclude<WorkspaceAskMessageStatus, 'streaming'>;
+      text?: string;
+      error?: string;
+      routes?: WorkspaceAskRoute[];
+      meta?: MessageMeta;
+    },
+    now = Date.now(),
+  ): boolean {
+    return transaction(this.db, () => {
+      const res = this.db
+        .prepare(
+          `UPDATE workspace_ask_messages
+           SET status = ?,
+               text = COALESCE(?, text),
+               error = ?,
+               routes_json = ?,
+               duration_ms = COALESCE(?, duration_ms),
+               cost_usd = COALESCE(?, cost_usd),
+               input_tokens = COALESCE(?, input_tokens),
+               output_tokens = COALESCE(?, output_tokens)
+           WHERE id = ? AND status = 'streaming'`,
+        )
+        .run(
+          update.status,
+          nul(update.text),
+          nul(update.error),
+          update.routes?.length ? JSON.stringify(update.routes) : null,
+          nul(update.meta?.durationMs),
+          nul(update.meta?.costUsd),
+          nul(update.meta?.inputTokens),
+          nul(update.meta?.outputTokens),
+          messageId,
+        );
+      if (Number(res.changes) === 0) return false;
+      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      return true;
+    });
+  }
+
+  /** Marks any streaming agent message in global Ask-the-Lead as `'aborted'` (keeping any partial streamed text) and returns the updated thread. */
+  stopWorkspaceAsk(fallbackLead: { provider: Provider; name: string }, now = Date.now(), partialText?: string): WorkspaceAskThread {
+    return transaction(this.db, () => {
+      const res = this.db
+        .prepare(
+          `UPDATE workspace_ask_messages
+           SET status = 'aborted',
+               text = CASE WHEN ? IS NOT NULL AND length(?) > 0 THEN ? ELSE text END
+           WHERE role = 'agent' AND status = 'streaming'`,
+        )
+        .run(nul(partialText), nul(partialText), nul(partialText));
+      if (Number(res.changes) > 0) {
+        this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      }
+      return this.workspaceAskThread(fallbackLead);
+    });
+  }
+
+  /** Clears all persisted global Ask-the-Lead messages unless a run is currently streaming. */
+  clearWorkspaceAsk(
+    fallbackLead: { provider: Provider; name: string },
+    now = Date.now(),
+  ): { ok: true; thread: WorkspaceAskThread } | { ok: false; reason: 'busy' } {
+    return transaction(this.db, () => {
+      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
+      this.db.prepare('DELETE FROM workspace_ask_messages').run();
+      this.db.prepare('DELETE FROM workspace_ask_state').run();
+      this.db
+        .prepare(
+          `UPDATE notifications SET read_at = ?
+           WHERE read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+        )
+        .run(now);
+      return { ok: true as const, thread: this.workspaceAskThread(fallbackLead) };
+    });
   }
 
   /**
@@ -4655,7 +5885,7 @@ export class Store {
    * newest `limit` of them, oldest first; and how many there were in all.
    */
   taskMessagesFor(groupId: string, convId: string, after: number, limit: number): { messages: TaskMessage[]; total: number } {
-    const where = `group_id = ? AND to_user = 0 AND held IS NULL AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
+    const where = `group_id = ? AND to_user = 0 AND to_lead = 0 AND held IS NULL AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
                    AND (from_conversation_id IS NULL OR from_conversation_id != ?)`;
     const { n } = this.db.prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE ${where}`).get(groupId, after, convId, convId) as {
       n: number;
@@ -4700,7 +5930,7 @@ export class Store {
   taskWaiting(groupId: string): Record<string, number> {
     const rows = this.db
       .prepare(
-        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.held IS NULL
+        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.to_lead = 0 AND m.held IS NULL
                   AND m.seq > COALESCE(c.task_read_seq, 0)
                   AND (m.to_conversation_id IS NULL OR m.to_conversation_id = c.id)
                   AND (m.from_conversation_id IS NULL OR m.from_conversation_id != c.id)) AS n
@@ -4739,7 +5969,7 @@ export class Store {
                 m.reply_cycle AS replyCycle
        FROM task_messages m
        JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-       WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
+       WHERE m.to_conversation_id = c.id AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
        ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
       .all(convId) as {
@@ -4805,11 +6035,11 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT c.id, (SELECT m2.from_conversation_id FROM task_messages m2 WHERE m2.group_id = c.group_id
-                  AND m2.to_conversation_id = c.id AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
+                  AND m2.to_conversation_id = c.id AND m2.to_lead = 0 AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
                   ORDER BY m2.seq DESC LIMIT 1) AS from_id
          FROM conversations c
          WHERE EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
-                  AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
+                  AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
       )
       .all() as { id: string; from_id: string | null }[];
     return rows.filter((r) => !this.deleted.has(r.id)).map((r) => ({ id: r.id, ...(r.from_id ? { from: r.from_id } : {}) }));
@@ -4823,6 +6053,7 @@ export class Store {
     const adjustmentPlan = this.publicAdjustments(groupId);
     const goalAttachments = this.storedFileList('project', groupId);
     const threads = this.taskThreads(groupId);
+    const threadIds = new Set(threads.map((th) => th.id));
     return {
       ...(goalAttachments.length ? { goalAttachments } : {}),
       groupId,
@@ -4831,7 +6062,7 @@ export class Store {
       since: group.task_since,
       updatedAt: group.task_updated_at ?? group.task_since,
       threads,
-      cards: this.taskCards(groupId),
+      cards: this.taskCards(groupId, threadIds),
       messages: this.taskMessages(groupId),
       links: this.taskLinks(groupId, threads),
       pendingForUser: (
@@ -4877,35 +6108,54 @@ export class Store {
     };
   }
 
+  /** Flush dirty conversations whose messages can contribute to `convId`'s usage (itself or scheduled spawns). */
+  private flushDirtyForUsage(match: (convId: string, conv: Conversation | undefined) => boolean): void {
+    if (!this.dirty.size) return;
+    for (const id of [...this.dirty.keys()]) {
+      const conv = this.cache.get(id);
+      if (match(id, conv)) this.flush(id);
+    }
+  }
+
   /**
    * Cumulative recorded agent usage for one conversation, including messages in `newChat`
    * conversations spawned by its own schedule (`schedules.made_id`) without double counting
    * in-chat scheduled messages.
    */
   conversationUsage(convId: string): BudgetUsage {
-    if (this.dirty.size) this.flushAll();
-    const row = this.db
-      .prepare(
-        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
-                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
-                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
-                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
-         FROM (
-           SELECT cost_usd, input_tokens, output_tokens, status
-           FROM messages
-           WHERE author_kind = 'agent'
-             AND (
-               conversation_id = ?
-               OR schedule_id IN (SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL)
-             )
-           UNION ALL
-           SELECT cost_usd, input_tokens, output_tokens, status
-           FROM side_follow_up_messages
-           WHERE conversation_id = ? AND role = 'agent'
-         )`,
-      )
-      .get(convId, convId, convId) as
+    if (this.dirty.size) {
+      const madeIds = new Set(
+        (
+          this.stmt('SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL').all(convId) as {
+            made_id: string;
+          }[]
+        ).map((r) => r.made_id),
+      );
+      this.flushDirtyForUsage(
+        (id, conv) => id === convId || (madeIds.size > 0 && Boolean(conv?.messages.some((m) => m.scheduleId && madeIds.has(m.scheduleId)))),
+      );
+    }
+    const row = this.stmt(
+      `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+              COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+              SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+              SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+              SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+       FROM (
+         SELECT id, cost_usd, input_tokens, output_tokens, status
+         FROM messages
+         WHERE author_kind = 'agent' AND conversation_id = ?
+         UNION
+         SELECT id, cost_usd, input_tokens, output_tokens, status
+         FROM messages
+         WHERE author_kind = 'agent'
+           AND schedule_id IN (SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL)
+         UNION ALL
+         SELECT id, cost_usd, input_tokens, output_tokens, status
+         FROM side_follow_up_messages
+         WHERE conversation_id = ? AND role = 'agent'
+       )`,
+    ).get(convId, convId, convId) as
       | {
           cost_usd: number | null;
           total_tokens: number | null;
@@ -4922,36 +6172,50 @@ export class Store {
    * `newChat` conversations spawned by schedules owned by threads in that project.
    */
   projectUsage(groupId: string): BudgetUsage {
-    if (this.dirty.size) this.flushAll();
-    const row = this.db
-      .prepare(
-        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
-                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
-                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
-                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
-         FROM (
-           SELECT m.cost_usd, m.input_tokens, m.output_tokens, m.status
-           FROM messages m
-           JOIN conversations c ON c.id = m.conversation_id
-           WHERE m.author_kind = 'agent'
-             AND (
-               c.group_id = ?
-               OR m.schedule_id IN (
-                 SELECT s.made_id
-                 FROM schedules s
-                 JOIN conversations sc ON sc.id = s.conversation_id
-                 WHERE sc.group_id = ? AND s.made_id IS NOT NULL
-               )
-             )
-           UNION ALL
-           SELECT s.cost_usd, s.input_tokens, s.output_tokens, s.status
-           FROM side_follow_up_messages s
-           JOIN conversations c ON c.id = s.conversation_id
-           WHERE c.group_id = ? AND s.role = 'agent'
-         )`,
-      )
-      .get(groupId, groupId, groupId) as
+    if (this.dirty.size) {
+      const groupThreadIds = new Set(
+        (this.stmt('SELECT id FROM conversations WHERE group_id = ?').all(groupId) as { id: string }[]).map((r) => r.id),
+      );
+      const madeIds = new Set(
+        (
+          this.stmt(
+            'SELECT s.made_id FROM schedules s JOIN conversations sc ON sc.id = s.conversation_id WHERE sc.group_id = ? AND s.made_id IS NOT NULL',
+          ).all(groupId) as { made_id: string }[]
+        ).map((r) => r.made_id),
+      );
+      this.flushDirtyForUsage(
+        (id, conv) =>
+          groupThreadIds.has(id) || (madeIds.size > 0 && Boolean(conv?.messages.some((m) => m.scheduleId && madeIds.has(m.scheduleId)))),
+      );
+    }
+    const row = this.stmt(
+      `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+              COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+              SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+              SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+              SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+       FROM (
+         SELECT m.id, m.cost_usd, m.input_tokens, m.output_tokens, m.status
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.author_kind = 'agent' AND c.group_id = ?
+         UNION
+         SELECT m.id, m.cost_usd, m.input_tokens, m.output_tokens, m.status
+         FROM messages m
+         WHERE m.author_kind = 'agent'
+           AND m.schedule_id IN (
+             SELECT s.made_id
+             FROM schedules s
+             JOIN conversations sc ON sc.id = s.conversation_id
+             WHERE sc.group_id = ? AND s.made_id IS NOT NULL
+           )
+         UNION ALL
+         SELECT s.id, s.cost_usd, s.input_tokens, s.output_tokens, s.status
+         FROM side_follow_up_messages s
+         JOIN conversations c ON c.id = s.conversation_id
+         WHERE c.group_id = ? AND s.role = 'agent'
+       )`,
+    ).get(groupId, groupId, groupId) as
       | {
           cost_usd: number | null;
           total_tokens: number | null;
@@ -5185,19 +6449,50 @@ export class Store {
   search(query: string, limit = 50): SearchResult[] {
     const terms = searchTerms(query);
     if (!terms.length) return [];
+    const termsLower = terms.map((t) => t.toLowerCase());
     try {
       this.flushAll(); // replies still streaming are searchable too
     } catch (err) {
       console.error('[store] could not save messages before searching:', err);
     }
     const like = terms.map((t) => `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
-    const hits = this.db
+    interface ConvSearchAcc {
+      found: Set<string>;
+      msgIds: Set<string>;
+      bestText?: string;
+      bestCount: number;
+    }
+    const byConv = new Map<string, ConvSearchAcc>();
+    const recordHit = (convId: string, msgId: string, text: string) => {
+      const lower = text.toLowerCase();
+      let hitCount = 0;
+      for (let i = 0; i < termsLower.length; i++) {
+        if (lower.includes(termsLower[i]!)) hitCount++;
+      }
+      if (!hitCount) return;
+      let acc = byConv.get(convId);
+      if (!acc) {
+        acc = { found: new Set(), msgIds: new Set(), bestCount: 0 };
+        byConv.set(convId, acc);
+      }
+      acc.msgIds.add(msgId);
+      for (let i = 0; i < termsLower.length; i++) {
+        if (lower.includes(termsLower[i]!)) acc.found.add(termsLower[i]!);
+      }
+      // Keep the first part with the strictly highest number of matched words, never materializing all hit texts in RAM.
+      if (hitCount > acc.bestCount) {
+        acc.bestCount = hitCount;
+        acc.bestText = text;
+      }
+    };
+    const partIter = this.db
       .prepare(
         `SELECT m.conversation_id, m.id AS message_id, p.text FROM message_parts p JOIN messages m ON m.id = p.message_id
          WHERE p.type IN ('text', 'steps', 'ui', 'html-widget') AND m.author_kind IN ('user', 'agent') AND (${like.map(() => "p.text LIKE ? ESCAPE '\\'").join(' OR ')})
          ORDER BY m.conversation_id, m.seq, p.idx`,
       )
-      .all(...like) as { conversation_id: string; message_id: string; text: string }[];
+      .iterate(...like) as IterableIterator<{ conversation_id: string; message_id: string; text: string }>;
+    for (const h of partIter) recordHit(h.conversation_id, h.message_id, h.text);
     // The lead agent's reviews too (their text is in `review`, not in parts): what they say, not their JSON.
     // Their column holds JSON, which escapes quotes and backslashes: the words are looked for as it writes them.
     const inJson = terms.map(
@@ -5206,23 +6501,17 @@ export class Store {
           .slice(1, -1)
           .replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
     );
-    const reviews = this.db
+    const reviewIter = this.db
       .prepare(
         `SELECT conversation_id, id AS message_id, review FROM messages
          WHERE review IS NOT NULL AND (${inJson.map(() => "review LIKE ? ESCAPE '\\'").join(' OR ')})`,
       )
-      .all(...inJson) as { conversation_id: string; message_id: string; review: string }[];
-    for (const r of reviews) {
+      .iterate(...inJson) as IterableIterator<{ conversation_id: string; message_id: string; review: string }>;
+    for (const r of reviewIter) {
       const text = reviewText(parseReview(r.review));
-      if (text) hits.push({ conversation_id: r.conversation_id, message_id: r.message_id, text });
+      if (text) recordHit(r.conversation_id, r.message_id, text);
     }
-    const byConv = new Map<string, typeof hits>();
-    for (const h of hits) {
-      const list = byConv.get(h.conversation_id) ?? [];
-      list.push(h);
-      byConv.set(h.conversation_id, list);
-    }
-    const rows = this.db.prepare('SELECT id, title, updated_at, group_id, branch FROM conversations').all() as {
+    const rows = this.stmt('SELECT id, title, updated_at, group_id, branch FROM conversations').all() as {
       id: string;
       title: string;
       updated_at: number;
@@ -5237,22 +6526,16 @@ export class Store {
       const branch = live ? live.branch : branchOf(r.branch).branch;
       const found = new Set(termsIn(title, terms).map((t) => t.toLowerCase()));
       const titleMatch = found.size === terms.length;
-      // LIKE ignores case for ASCII letters only; the check here is the one that counts.
-      const parts = (byConv.get(r.id) ?? []).filter((h) => termsIn(h.text, terms).length);
-      for (const h of parts) for (const t of termsIn(h.text, terms)) found.add(t.toLowerCase());
+      const acc = byConv.get(r.id);
+      if (acc) for (const term of acc.found) found.add(term);
       if (found.size < terms.length) continue;
-      // The excerpt comes from the part with the most of the words.
-      const best = parts.reduce<(typeof parts)[number] | undefined>(
-        (a, h) => (!a || termsIn(h.text, terms).length > termsIn(a.text, terms).length ? h : a),
-        undefined,
-      );
       results.push({
         id: r.id,
         title,
         updatedAt: live?.updatedAt ?? r.updated_at,
         ...(r.group_id ? { groupId: r.group_id } : {}),
-        ...(best ? { snippet: snippetAround(best.text, terms) } : {}),
-        matches: new Set(parts.map((h) => h.message_id)).size,
+        ...(acc?.bestText ? { snippet: snippetAround(acc.bestText, terms) } : {}),
+        matches: acc ? acc.msgIds.size : 0,
         ...(branch ? { branchFrom: titles.get(branch.fromId) ?? branch.fromTitle } : {}),
         titleMatch,
       });
@@ -5366,7 +6649,11 @@ export class Store {
    * or undefined when its conversation or project is gone (or the group is no longer a project).
    */
   addNotification(
-    n: ({ conversationId: string; groupId?: undefined } | { groupId: string; conversationId?: undefined }) & {
+    n: (
+      | { conversationId: string; groupId?: undefined; workspaceAsk?: undefined }
+      | { groupId: string; conversationId?: undefined; workspaceAsk?: undefined }
+      | { workspaceAsk: true; conversationId?: undefined; groupId?: undefined }
+    ) & {
       id: string;
       kind: AlertKind;
       agent?: string;
@@ -5376,7 +6663,9 @@ export class Store {
   ): InboxItem | undefined {
     if (n.conversationId !== undefined) {
       if (this.deleted.has(n.conversationId)) return undefined;
-    } else if (!this.getGroup(n.groupId)?.task) {
+    } else if (n.groupId !== undefined) {
+      if (!this.getGroup(n.groupId)?.task) return undefined;
+    } else if (!n.workspaceAsk || (n.kind !== 'workspaceAsk' && n.kind !== 'workspaceAskError')) {
       return undefined;
     }
     try {
@@ -5399,13 +6688,15 @@ export class Store {
   notifications(): InboxItem[] {
     const rows = this.db
       .prepare(
-        `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name) AS title,
+        `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name, '') AS title,
                 cg.name AS project_name, n.kind, n.agent, n.text, n.created_at, n.read_at
          FROM notifications n
          LEFT JOIN conversations c ON c.id = n.conversation_id
          LEFT JOIN conversation_groups g ON g.id = n.group_id
          LEFT JOIN conversation_groups cg ON cg.id = c.group_id AND cg.task_since IS NOT NULL
-         WHERE c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
+         WHERE c.id IS NOT NULL
+            OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
+            OR (n.conversation_id IS NULL AND n.group_id IS NULL AND n.kind IN ('workspaceAsk', 'workspaceAskError'))
          ORDER BY n.created_at DESC, n.rowid DESC`,
       )
       .all() as unknown as (NotificationRow & { project_name: string | null })[];
@@ -5472,12 +6763,23 @@ export class Store {
       kind: 'brief' | 'briefError';
       text: string | null;
     }[];
+    const wsAsks = this.db
+      .prepare(
+        `SELECT n.id, n.kind, n.agent, n.text
+         FROM notifications n
+         WHERE n.read_at IS NULL AND n.conversation_id IS NULL AND n.group_id IS NULL AND n.kind IN ('workspaceAsk', 'workspaceAskError')
+         ORDER BY n.created_at DESC, n.rowid DESC`,
+      )
+      .all() as { id: string; kind: 'workspaceAsk' | 'workspaceAskError'; agent: string | null; text: string | null }[];
     const newest = this.db
       .prepare(
         `SELECT n.id FROM notifications n
          LEFT JOIN conversations c ON c.id = n.conversation_id
          LEFT JOIN conversation_groups g ON g.id = n.group_id
-         WHERE n.kind IN (${kindPlaceholders}) AND (c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL))
+         WHERE n.kind IN (${kindPlaceholders})
+           AND (c.id IS NOT NULL
+             OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
+             OR (n.conversation_id IS NULL AND n.group_id IS NULL AND n.kind IN ('workspaceAsk', 'workspaceAskError')))
          ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1`,
       )
       .get(...ALERT_KINDS) as { id: string } | undefined;
@@ -5495,21 +6797,40 @@ export class Store {
       kind: b.kind,
       ...(b.text ? { text: b.text } : {}),
     }));
+    const workspaceAsks: InboxWorkspaceAsk[] = wsAsks.map((w) => ({
+      id: w.id,
+      kind: w.kind,
+      ...(w.agent ? { agent: w.agent } : {}),
+      ...(w.text ? { text: w.text } : {}),
+    }));
     const briefSynthesizing = this.activeBriefSyntheses();
+    const workspaceAskRunning = this.workspaceAskRunning();
     return {
-      unread: unreadConv.reduce((sum, r) => sum + r.n, 0) + unreadProj.reduce((sum, r) => sum + r.n, 0),
+      unread: unreadConv.reduce((sum, r) => sum + r.n, 0) + unreadProj.reduce((sum, r) => sum + r.n, 0) + workspaceAsks.length,
       unreadIn: unreadConv.map((r) => r.conversation_id),
       ...(unreadProj.length ? { unreadProjects: unreadProj.map((r) => r.group_id) } : {}),
       ...(newest ? { newest: newest.id } : {}),
       ...(projectAdjustments.length ? { projectAdjustments } : {}),
       ...(projectBriefs.length ? { projectBriefs } : {}),
       ...(briefSynthesizing.length ? { briefSynthesizing } : {}),
+      ...(workspaceAsks.length ? { workspaceAsks } : {}),
+      ...(workspaceAskRunning ? { workspaceAskRunning: true } : {}),
     };
   }
 
-  /** Marks notifications read (those named, those of one conversation or project, or all); returns how many were unread. */
+  /** Marks notifications read (those named, those of one conversation or project, workspace-ask, or all); returns how many were unread. */
   readNotifications(which: InboxReadRequest, now = Date.now()): number {
     if ('all' in which) return Number(this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL').run(now).changes);
+    if ('workspaceAsk' in which) {
+      return Number(
+        this.db
+          .prepare(
+            `UPDATE notifications SET read_at = ?
+             WHERE read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+          )
+          .run(now).changes,
+      );
+    }
     if ('conversationId' in which) {
       return Number(
         this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND conversation_id = ?').run(now, which.conversationId)
@@ -5533,6 +6854,19 @@ export class Store {
       this.db
         .prepare("UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND conversation_id = ? AND kind IN ('brief', 'briefError')")
         .run(now, convId).changes,
+    );
+  }
+
+  /** Whether a specific global Ask-the-Lead notification is still unread (invalidates stale held/deferred pushes). */
+  hasUnreadWorkspaceAsk(notificationId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM notifications
+           WHERE id = ? AND read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL
+             AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+        )
+        .get(notificationId),
     );
   }
 

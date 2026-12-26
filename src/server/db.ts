@@ -2,9 +2,30 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, statSync } from '
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
 import { dirname, join } from 'node:path';
-import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
+import type { DatabaseSync as DatabaseSyncType, StatementSync as StatementSyncType } from 'node:sqlite';
 
 export type Database = DatabaseSyncType;
+export type Statement = StatementSyncType;
+
+/**
+ * Per-connection cache of compiled SQLite statements for static SQL strings.
+ * WeakMap-keyed on the Database handle so closed/GC'd databases (e.g. in tests) release all cached statements.
+ */
+const statementCaches = new WeakMap<Database, Map<string, Statement>>();
+
+export function prepareCached(db: Database, sql: string): Statement {
+  let cache = statementCaches.get(db);
+  if (!cache) {
+    cache = new Map();
+    statementCaches.set(db, cache);
+  }
+  let stmt = cache.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    cache.set(sql, stmt);
+  }
+  return stmt;
+}
 
 // node:sqlite is stable enough for us but may still print an ExperimentalWarning on load.
 // Load it with that one warning filtered instead of passing a global --no-warnings flag.
@@ -1138,6 +1159,114 @@ const MIGRATIONS: string[] = [
     data            TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS project_brief_syntheses_by_group ON project_brief_syntheses(group_id);`,
+  // 90: whether an added member (built-in CLI, open agent, or custom ACP harness) is paused
+  //     (`provider_settings.paused`, `custom_acp_harnesses.paused`, 0/1). Paused members keep their
+  //     credentials and configuration intact but cannot speak in teams or be dispatched into new teams.
+  `ALTER TABLE provider_settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE custom_acp_harnesses ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;`,
+  // 91: durable timer claim generation (`durable_timers.generation`) for ABA-safe claim firing,
+  //     and card-answer provenance (`messages.card_answer`) so fixed/interactive command outputs
+  //     posted from cards are excluded from "Approve for me" user-words evidence.
+  `ALTER TABLE durable_timers ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN card_answer INTEGER;`,
+  // 92: covering and partial indexes for hot conversation, message, notification, schedule, task card,
+  //     CLI session and outbox queries (avoids repeated full-table scans during sidebar polling and turns).
+  `CREATE INDEX IF NOT EXISTS conversations_by_group ON conversations(group_id);
+  CREATE INDEX IF NOT EXISTS conversations_by_updated ON conversations(updated_at DESC);
+  CREATE INDEX IF NOT EXISTS messages_conv_author_seq ON messages(conversation_id, author_kind, seq);
+  CREATE INDEX IF NOT EXISTS messages_with_plan ON messages(conversation_id) WHERE plan IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;
+  CREATE INDEX IF NOT EXISTS schedules_by_made ON schedules(made_id) WHERE made_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS schedules_by_last_chat ON schedules(last_chat_id) WHERE last_chat_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS task_cards_by_conversation ON task_cards(conversation_id) WHERE conversation_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS cli_sessions_by_created ON cli_sessions(created_at);
+  CREATE INDEX IF NOT EXISTS outbox_by_status ON outbox(status);`,
+  // 93: persisted background Ask-the-Project threads (`project_ask_threads`, `project_ask_messages`)
+  //     and lead-addressed project messages (`task_messages.to_lead`, `task_messages.ask_id`) so
+  //     questions to the lead member appear in Project Messages, keep answering after leaving the screen,
+  //     and open in the right-hand side panel without ever entering or waking execution tasks.
+  `ALTER TABLE task_messages ADD COLUMN to_lead INTEGER NOT NULL DEFAULT 0
+    CHECK (to_lead IN (0, 1) AND (to_lead = 0 OR (to_conversation_id IS NULL AND to_user = 0)));
+  ALTER TABLE task_messages ADD COLUMN ask_id TEXT;
+  CREATE INDEX IF NOT EXISTS task_messages_ask ON task_messages(group_id, ask_id) WHERE ask_id IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS project_ask_threads (
+    id            TEXT PRIMARY KEY,
+    group_id      TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    message_id    TEXT NOT NULL,
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS project_ask_threads_by_group ON project_ask_threads(group_id, updated_at);
+  CREATE INDEX IF NOT EXISTS project_ask_threads_by_message ON project_ask_threads(message_id);
+  CREATE TABLE IF NOT EXISTS project_ask_messages (
+    id                   TEXT PRIMARY KEY,
+    thread_id            TEXT NOT NULL REFERENCES project_ask_threads(id) ON DELETE CASCADE,
+    group_id             TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    seq                  INTEGER NOT NULL,
+    role                 TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text                 TEXT NOT NULL,
+    status               TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error                TEXT,
+    suggested_tasks_json TEXT,
+    suggested_adjustment_json TEXT,
+    created_at           INTEGER NOT NULL,
+    duration_ms          INTEGER,
+    cost_usd             REAL,
+    input_tokens         INTEGER,
+    output_tokens        INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS project_ask_messages_by_thread ON project_ask_messages(thread_id, seq);
+  CREATE INDEX IF NOT EXISTS project_ask_messages_by_group ON project_ask_messages(group_id, thread_id, seq);`,
+  // 94: per-turn loopback tool-output compaction proxy metrics (`ChatMessage.meta.compaction`, JSON).
+  `ALTER TABLE messages ADD COLUMN compaction TEXT;`,
+  // 95: persisted global Ask-the-Lead background Q&A (`workspace_ask_state`, `workspace_ask_messages`)
+  //     and global workspace-ask notifications (`conversation_id IS NULL AND group_id IS NULL` for
+  //     `kind IN ('workspaceAsk', 'workspaceAskError')`) so Ask the Lead runs in the background, survives
+  //     closing the side panel or reloading, and notifies the user when the lead member finishes.
+  `CREATE TABLE IF NOT EXISTS workspace_ask_state (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS workspace_ask_messages (
+    id            TEXT PRIMARY KEY,
+    seq           INTEGER NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text          TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error         TEXT,
+    routes_json   TEXT,
+    created_at    INTEGER NOT NULL,
+    duration_ms   INTEGER,
+    cost_usd      REAL,
+    input_tokens  INTEGER,
+    output_tokens INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS workspace_ask_messages_by_seq ON workspace_ask_messages(seq);
+  CREATE TABLE notifications_v95 (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    agent           TEXT,
+    text            TEXT,
+    created_at      INTEGER NOT NULL,
+    read_at         INTEGER,
+    CHECK (
+      ((conversation_id IS NOT NULL) != (group_id IS NOT NULL))
+      OR (conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError'))
+    )
+  );
+  INSERT INTO notifications_v95 (id, conversation_id, group_id, kind, agent, text, created_at, read_at)
+    SELECT id, conversation_id, group_id, kind, agent, text, created_at, read_at FROM notifications;
+  DROP TABLE notifications;
+  ALTER TABLE notifications_v95 RENAME TO notifications;
+  CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
+  CREATE INDEX notifications_by_group ON notifications(group_id);
+  CREATE INDEX notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;`,
 ];
 
 /**
@@ -1201,6 +1330,8 @@ function repairMissingCustomAcpTable(db: Database, version: number): number {
   if (hasTable) return version;
   transaction(db, () => {
     db.exec(CUSTOM_ACP_HARNESSES_DDL);
+    // Databases already at version >= 90 will not replay migration 90, so bring the recreated table up to its schema-90 shape.
+    if (version >= 90) db.exec('ALTER TABLE custom_acp_harnesses ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;');
   });
   return version;
 }
@@ -1501,7 +1632,11 @@ export function openDatabase(file: string): Database {
   }
   const db = new DatabaseSync(file);
   // secure_delete: overwrite deleted content (removed API keys, deleted chats) instead of leaving it in free pages.
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;');
+  // synchronous = NORMAL is SQLite's recommended WAL durability mode (crash-safe, avoids per-commit fsync stalls).
+  // cache_size = -16000 caps the SQLite page cache at ~16 MiB and journal_size_limit caps WAL retention at 64 MiB.
+  db.exec(
+    'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA journal_size_limit = 67108864;',
+  );
   migrate(db);
   return db;
 }
@@ -1553,7 +1688,13 @@ export function transaction<T>(db: Database, fn: () => T): T {
     db.exec('COMMIT');
     return result;
   } catch (err) {
-    db.exec('ROLLBACK');
+    // On SQLITE_FULL / SQLITE_IOERR SQLite may already have rolled the transaction back automatically;
+    // swallowing rollback errors preserves the original write failure.
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* already rolled back */
+    }
     throw err;
   }
 }

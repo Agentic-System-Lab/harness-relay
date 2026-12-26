@@ -148,6 +148,40 @@ export function wslProblem(out: string): WslProblem {
   return 'failed';
 }
 
+/** How many times `prepareWsl` attempts `wsl --install ... --web-download` on transient network/HTTP errors. */
+export const WSL_INSTALL_ATTEMPTS = 3;
+/** Base backoff delay (ms) between transient WSL distribution download retries (`delay = base * attempt`). */
+export const WSL_INSTALL_RETRY_DELAY_MS = 5_000;
+
+/**
+ * Whether a failed `wsl --install ... --web-download` output indicates a transient network or
+ * upstream HTTP error (such as GitHub raw returning HTTP 503 `HTTP_E_STATUS_SERVICE_UNAVAIL`,
+ * 502/504/500/429/408, or WinInet timeout/connection reset) that is safe to retry.
+ */
+export function isTransientWslInstallError(out: string): boolean {
+  const text = wslText(out);
+  return (
+    /HTTP_E_STATUS_(?:SERVICE_UNAVAIL|BAD_GATEWAY|GATEWAY_TIMEOUT|SERVER_ERROR|REQUEST_TIMEOUT|TOO_MANY_REQUESTS)\b/i.test(text) ||
+    /0x801901(?:98|ad|f4|f6|f7|f8)\b/i.test(text) ||
+    /(?:WININET_E_|INET_E_|ERROR_INTERNET_)/i.test(text) ||
+    /0x80072e(?:e2|e7|fd|fe|ff)\b/i.test(text) ||
+    /\b(?:Service unavailable \(503\)|Bad Gateway \(502\)|Gateway Timeout \(504\)|Internal Server Error \(500\)|Too Many Requests \(429\)|Request Timeout \(408\))/i.test(
+      text,
+    ) ||
+    /\b(?:connection reset|timed out|operation timed out)\b/i.test(text)
+  );
+}
+
+/**
+ * Single retry gate for `wsl --install ... --web-download` (mirrored by `bend/wsl_setup.bend`):
+ * retries ONLY when attempts remain, the classified problem is a generic `failed` (never permanent
+ * environment problems like `virtualization` or `not-enabled`), and the failure is transient.
+ */
+export function shouldRetryWslInstall(o: { attempt: number; maxAttempts?: number; problem: WslProblem; transient: boolean }): boolean {
+  const maxAttempts = Math.max(1, o.maxAttempts ?? WSL_INSTALL_ATTEMPTS);
+  return o.attempt < maxAttempts && o.problem === 'failed' && o.transient;
+}
+
 // --- Setting it up ------------------------------------------------------------------------------
 
 /**
@@ -543,6 +577,9 @@ export async function prepareWsl(o: {
   distro?: string;
   installing?: () => void;
   log?: (line: string) => void;
+  installAttempts?: number;
+  installRetryDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<WslPrepared> {
   const distro = o.distro ?? WSL_DISTRO;
   const log = o.log ?? (() => {});
@@ -560,14 +597,35 @@ export async function prepareWsl(o: {
   let installed = false;
   if (!present) {
     o.installing?.();
-    log(`[app] WSL2: installing ${WSL_IMAGE} as ${distro} in ${o.location}`);
-    const r = await o.host.run(
-      ['--install', WSL_IMAGE, '--name', distro, '--location', o.location, '--version', '2', '--no-launch', '--web-download'],
-      {
-        timeoutMs: 30 * 60_000,
-      },
-    );
-    if (r.code !== 0) return fail(wslProblem(`${r.stdout}\n${r.stderr}`), r);
+    const maxAttempts = Math.max(1, o.installAttempts ?? WSL_INSTALL_ATTEMPTS);
+    const baseDelayMs = o.installRetryDelayMs ?? WSL_INSTALL_RETRY_DELAY_MS;
+    const wait = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    for (let attempt = 1; ; attempt++) {
+      log(
+        attempt === 1
+          ? `[app] WSL2: installing ${WSL_IMAGE} as ${distro} in ${o.location}`
+          : `[app] WSL2: retrying ${WSL_IMAGE} install as ${distro} (attempt ${attempt}/${maxAttempts})`,
+      );
+      const r = await o.host.run(
+        ['--install', WSL_IMAGE, '--name', distro, '--location', o.location, '--version', '2', '--no-launch', '--web-download'],
+        {
+          timeoutMs: 30 * 60_000,
+        },
+      );
+      if (r.code === 0) break;
+      const combined = `${r.stdout}\n${r.stderr}`;
+      const problem = wslProblem(combined);
+      const transient = isTransientWslInstallError(combined);
+      if (!shouldRetryWslInstall({ attempt, maxAttempts, problem, transient })) return fail(problem, r);
+      const delayMs = baseDelayMs * attempt;
+      const firstLine = wslText(combined).trim().split(/\r?\n/)[0] || 'transient error';
+      log(`[app] WSL2: transient install error (${firstLine}); retrying in ${Math.round(delayMs / 1000)} s`);
+      const partial = await o.host.run(['--list', '--quiet'], { timeoutMs: 30_000 });
+      if (partial.code === 0 && parseDistros(partial.stdout).some((d) => d.toLowerCase() === distro.toLowerCase())) {
+        await o.host.run(['--unregister', distro], { timeoutMs: 120_000 });
+      }
+      await wait(delayMs);
+    }
     installed = true;
   }
   const provision = await o.host.run(['-d', distro, '-u', 'root', '--exec', '/bin/sh', '-c', PROVISION_SCRIPT], {

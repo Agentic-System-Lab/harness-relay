@@ -213,6 +213,7 @@
           <p class="doc-nav-title">More</p>
           <ul>
             <li><a href="../phone/">Use it from your phone</a></li>
+            <li><a href="../avatars/">Characters and outfits</a></li>
             <li><a href="../troubleshooting/">Troubleshooting</a></li>
           </ul>
           <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay#documentation">
@@ -248,6 +249,7 @@
           <li><a href="#settings">Members in Settings</a></li>
           <li><a href="#character-avatars">Member characters &amp; role outfits</a></li>
           <li><a href="#sign-in">Sign in to a member</a></li>
+          <li><a href="#pause-member">Pause or resume a member</a></li>
           <li>
             <details>
               <summary>Accounts and plan usage</summary>
@@ -336,6 +338,10 @@
                 <th scope="row">Orange</th>
                 <td>Not signed in yet, or its program needs an update; for an open-source member, no model backend yet.</td>
               </tr>
+              <tr>
+                <th scope="row">Hollow ring</th>
+                <td>Paused in Settings: sign-in and settings are kept, but it skips team discussions and is not assigned to new teams until resumed.</td>
+              </tr>
             </tbody>
           </table>
           <p>
@@ -353,9 +359,11 @@
             team templates and Auto Team also name roles in the language of the UI.
           </p>
           <p>
-            Click any member’s avatar or role name in a chat to open its character profile dialog with an animated portrait
-            and its full role description. This is on by default; turn off <b>Show member character avatars &amp; role outfits</b>
-            at the top of <b>Settings → Members → Available members</b> to switch back to plain letter circles.
+            Click any member’s avatar or role name in a chat — or on a shared conversation page — to open its character
+            profile dialog with an animated portrait, badges, and a scrollable role description below a fixed header and
+            portrait stage. This is on by default; turn off <b>Show member character avatars &amp; role outfits</b>
+            at the top of <b>Settings → Members → Available members</b> to switch back to plain letter circles. See
+            <a href="../avatars/">Characters and outfits</a> to browse all 12 characters and 9 role costumes.
           </p>
         </section>
 
@@ -438,6 +446,33 @@
           </div>
         </section>
 
+        <section id="pause-member" aria-labelledby="pause-member-title">
+          <h2 id="pause-member-title">Pause or resume a member</h2>
+          <p>
+            Need a member to sit out for a while without signing out, deleting API keys, uninstalling its CLI or removing a
+            custom ACP harness? Open <b>Settings → Members</b> and click <b>Pause</b> beside it in <b>Available members</b>
+            or in its member card header.
+          </p>
+          <ul>
+            <li>
+              <b>Everything stays intact:</b> its sign-in, accounts, API keys, model defaults, custom ACP setup and past
+              chat history are untouched.
+            </li>
+            <li>
+              <b>No new teams:</b> the lead member excludes it from Auto Team and new templates, and you cannot add it or
+              switch another member onto it while paused.
+            </li>
+            <li>
+              <b>Silent in existing chats:</b> ongoing teams skip the paused member (in roundtable, parallel, relay
+              handoffs, retries and side follow-ups) while other members keep working. If it is mid-turn when you pause it,
+              only its own turn stops while teammates finish theirs.
+            </li>
+            <li>
+              <b>One-click resume:</b> paused members stay listed in <b>Available members</b> with a <b>Paused</b> badge
+              and hollow ring in the sidebar. Click <b>Resume</b> at any time to bring it back immediately.
+            </li>
+          </ul>
+        </section>
 
         <section id="accounts" aria-labelledby="accounts-title">
           <h2 id="accounts-title">Accounts and plan usage</h2>
@@ -750,9 +785,11 @@
               </li>
             </ul>
             <p>
-              Below full access, custom ACP harnesses always run inside Harness Relay’s OS sandbox (fail-closed) and
-              never receive host <code>fs/*</code> / <code>terminal/*</code> access or permanent
-              <code>allow_always</code> rules.
+              Once connected, each custom ACP member gets its own built-in-style member card in <b>Settings → Members</b>
+              (with status badge, Pause/Resume, default model &amp; effort picker, and collapsible executable &amp;
+              connection settings). Below full access, custom ACP harnesses always run inside Harness Relay’s OS sandbox
+              (fail-closed) and never receive host <code>fs/*</code> / <code>terminal/*</code> access, auto/bypass
+              permission modes, or permanent <code>allow_always</code> rules.
             </p>
           </section>
         </details>

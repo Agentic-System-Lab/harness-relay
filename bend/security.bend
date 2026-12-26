@@ -302,6 +302,43 @@ def preview_shows_problems_bar(has_chat: Bool, has_problems: Bool, has_issues: B
 def preview_shows_edit_tab(has_chat: Bool, has_folder: Bool) -> Bool:
   Bool.and(has_chat, has_folder)
 
+# Eligible folder-preview entry kinds (`FOLDER_PREVIEW_ENTRIES` in `src/shared/types.ts`,
+# `hasPreviewableFolderEntry()` in `src/server/previewTarget.ts`, `hasFolderPreviewEntry()` in `src/web/appPreview.ts`).
+type FolderPreviewEntry is Data:
+  EntryCompose{}
+  EntryDockerfile{}
+  EntryPackageJson{}
+  EntryIndexHtml{}
+  EntryOtherHtml{}
+  EntryOther{}
+
+# Whether a directory entry qualifies the folder for "Preview this folder":
+# ONLY a safe, non-symlink regular file matching `index.html`, `package.json`, `Dockerfile`, or a compose file.
+# Other HTML files (e.g. `about.html`) are previewed per-file, never as a folder; directories, symlinks,
+# and unsafe/private paths never qualify.
+def folder_entry_qualifies(
+  entry: FolderPreviewEntry,
+  is_file: Bool,
+  is_symlink: Bool,
+  path_safe: Bool
+) -> Bool:
+  match entry is_file is_symlink path_safe:
+    case EntryCompose{} True{} False{} True{}:
+      True{}
+    case EntryDockerfile{} True{} False{} True{}:
+      True{}
+    case EntryPackageJson{} True{} False{} True{}:
+      True{}
+    case EntryIndexHtml{} True{} False{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Whether Files shows the "Preview this folder" button (`previewShowsFolderButton()` in `src/web/appPreview.ts`):
+# ONLY when preview is available AND the folder holds an eligible preview entry.
+def preview_shows_folder_button(has_preview: Bool, folder_previewable: Bool) -> Bool:
+  Bool.and(has_preview, folder_previewable)
+
 # Agent-generated media admission gate (`generatedMediaAllowed()` in `src/server/generatedMedia.ts`),
 # covering raster images, audio, and video.
 # Inline media requires count cap, per-kind size cap, valid magic bytes, allowed MIME (never SVG/HTML/
@@ -380,3 +417,146 @@ def telemetry_config_disabled(telemetry_enabled: Bool, always_isolated: Bool) ->
       True{}
     case False{}:
       Bool.not(telemetry_enabled)
+
+# Tailscale pairing origin validation (`allowedPhoneOrigin()` in `src/server/app.ts`):
+# `POST /api/auth/codes` emits `phoneUrl` ONLY when the URL is an `https://<name>.ts.net[:port]`
+# origin (no path, query, fragment or credentials, valid port 1..65535 when present) whose hostname
+# is in `RELAY_ALLOWED_HOSTS` (matched case-insensitively).
+def phone_origin_allowed(
+  is_https: Bool,
+  is_ts_net: Bool,
+  has_path_or_creds: Bool,
+  port_valid: Bool,
+  host_in_allowlist: Bool
+) -> Bool:
+  Bool.and(is_https,
+    Bool.and(is_ts_net,
+      Bool.and(Bool.not(has_path_or_creds),
+        Bool.and(port_valid, host_in_allowlist))))
+
+# Tailscale Serve entry admission (`servedUrl()` in `src/server/tailscale.ts`):
+# Covers both background (`--bg`) and `Foreground` Serve layers. Rejects public Funnel, HTTP/TCP
+# forwarding listeners, multi-handler configs (paths other than `/`), and proxies to another port.
+def tailscale_serve_entry_allowed(
+  is_funnel: Bool,
+  is_http_or_tcp_forward: Bool,
+  has_other_handlers: Bool,
+  proxies_target_port: Bool
+) -> Bool:
+  Bool.and(Bool.not(is_funnel),
+    Bool.and(Bool.not(is_http_or_tcp_forward),
+      Bool.and(Bool.not(has_other_handlers), proxies_target_port)))
+
+# Tailscale Serve phone-address lookup route (`phoneAddressRoute()` / `resolvePhoneAddress()` in `src/server/tailscale.ts`):
+# Without a `.ts.net` host in `RELAY_ALLOWED_HOSTS`, never queries Tailscale or the desktop parent.
+# With a desktop parent (including Windows WSL2 over stdio, where Tailscale runs on Windows), asks
+# the desktop parent; otherwise (`npm start`), runs local `tailscale`.
+type PhoneAddressRoute is Data:
+  PhoneRouteNone{}
+  PhoneRouteDesktopParent{}
+  PhoneRouteLocalTailscale{}
+
+def phone_address_route(has_ts_net_allowed: Bool, has_desktop_parent: Bool) -> PhoneAddressRoute:
+  match has_ts_net_allowed has_desktop_parent:
+    case False{} _:
+      PhoneRouteNone{}
+    case True{} True{}:
+      PhoneRouteDesktopParent{}
+    case True{} False{}:
+      PhoneRouteLocalTailscale{}
+
+# Windows Certum SimplySign automated code signing gate (`scripts/sign-win.ts`, `.github/workflows/release.yml`).
+# Fail-closed configuration validation:
+# - Without `CERTUM_CERT_ALIAS` and no other Certum settings: cleanly disabled (`WinSignDisabled`).
+# - Without `CERTUM_CERT_ALIAS` when any other Certum setting/secret is present: refused (`WinSignConfigError`).
+# - With `CERTUM_CERT_ALIAS`, any invalid alias, missing/invalid secret, or invalid card: refused (`WinSignConfigError`).
+# - Only when all fields are valid: configured (`WinSignConfigured`).
+type WinSignConfigOutcome is Data:
+  WinSignDisabled{}
+  WinSignConfigured{}
+  WinSignConfigError{}
+
+def win_signing_config_outcome(
+  has_alias: Bool,
+  alias_valid: Bool,
+  has_any_other: Bool,
+  secrets_valid: Bool,
+  card_valid: Bool
+) -> WinSignConfigOutcome:
+  match has_alias alias_valid has_any_other secrets_valid card_valid:
+    case False{} _ False{} _ _:
+      WinSignDisabled{}
+    case False{} _ True{} _ _:
+      WinSignConfigError{}
+    case True{} True{} _ True{} True{}:
+      WinSignConfigured{}
+    case True{} _ _ _ _:
+      WinSignConfigError{}
+
+# Release-candidate exclusion gate (`shouldRunWinSigning()` in `scripts/sign-win.ts`, `win_signing` job):
+# Windows signing runs ONLY for final releases (`is_prerelease == False`) with valid configuration;
+# release candidates (`is_prerelease == True`) are NEVER signed on Windows.
+def win_signing_runs(config: WinSignConfigOutcome, is_prerelease: Bool) -> Bool:
+  match config is_prerelease:
+    case WinSignConfigured{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Release publishing gate for Windows signing (`release` job `if:` condition in `.github/workflows/release.yml`):
+# When Windows signing is enabled, `sign_win` MUST succeed (never skipped or failed);
+# when disabled, `sign_win` must be skipped or succeeded (never failed).
+def release_win_signing_ok(win_signing_enabled: Bool, sign_win_succeeded: Bool, sign_win_skipped: Bool) -> Bool:
+  match win_signing_enabled sign_win_succeeded sign_win_skipped:
+    case True{} True{} _:
+      True{}
+    case True{} False{} _:
+      False{}
+    case False{} True{} _:
+      True{}
+    case False{} False{} True{}:
+      True{}
+    case False{} False{} False{}:
+      False{}
+
+# Certum secret isolation across Release workflow jobs:
+# Certum credentials may ONLY enter the shell-only `win_signing` config check and the no-npm signing jobs
+# (`sign_win_app`, `sign_win`); NEVER any job that installs/runs npm packages (`build`, `pack_win`, `check`, `e2e`)
+# or unrelated release jobs (`tokens`, `version`, `signing`, `sign_mac`, `release`, `attest`, `docker`).
+type ReleaseJobKind is Data:
+  JobWinSigningCheck{}
+  JobSignWinApp{}
+  JobSignWinInstaller{}
+  JobRunsNpm{}
+  JobOther{}
+
+def certum_secrets_allowed_in_job(job: ReleaseJobKind) -> Bool:
+  match job:
+    case JobWinSigningCheck{}:
+      True{}
+    case JobSignWinApp{}:
+      True{}
+    case JobSignWinInstaller{}:
+      True{}
+    case JobRunsNpm{}:
+      False{}
+    case JobOther{}:
+      False{}
+
+# Windows auto-update Authenticode continuity gate (`verifyWindowsInstaller()` in `desktop/src/update.ts`):
+# - Unsigned running app (`WinCurNotSigned`, e.g. pre-signing install, RC, dev build): upgrades seamlessly.
+# - Validly signed running app (`WinCurValid`): downloaded installer MUST be valid AND match the publisher CN.
+# - Tampered / invalidly signed running app (`WinCurInvalid`): fails closed.
+type WinCurrentSig is Data:
+  WinCurNotSigned{}
+  WinCurValid{}
+  WinCurInvalid{}
+
+def win_update_allowed(current: WinCurrentSig, installer_valid: Bool, signer_matches: Bool) -> Bool:
+  match current installer_valid signer_matches:
+    case WinCurNotSigned{} _ _:
+      True{}
+    case WinCurValid{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}

@@ -1,0 +1,227 @@
+import {
+  PROJECT_ASK_TARGET,
+  type ProjectAskMessageStatus,
+  type ProjectAskThread,
+  type ProjectMessageSort,
+  type ProjectMessageTargetKind,
+  type TaskMessage,
+} from './types';
+
+/*
+ * Pure invariants for Ask the Project (read-only lead member Q&A & task routing on the project board)
+ * and Project Messages time sorting.
+ * Mirrors `default_message_target`, `composer_broadcast_idle_hint`, `composer_submit_wakes_task`,
+ * `ask_route_target_allowed`, `ask_route_wakes_task`, `ask_adjustment_starts_review`,
+ * `task_message_visible_to_thread`, `project_ask_commit_allowed`, `project_ask_can_send`,
+ * `default_message_sort`, `project_message_time_order`, `project_ask_apply_delta`, and
+ * `project_ask_merge_message` in `bend/projects.bend`.
+ */
+
+export type MessageOrderCmp = 'lt' | 'eq' | 'gt';
+export type ProjectAskMergeChoice = 'keep-prev' | 'take-next' | 'take-next-keep-prev-text';
+
+/** Default Project Messages time sort order (`default_message_sort` in `bend/projects.bend`): always newest first. */
+export function defaultProjectMessageSort(): ProjectMessageSort {
+  return 'newest';
+}
+
+/**
+ * Three-way ordering decision for Project Messages sorted by time
+ * (`project_message_time_order` in `bend/projects.bend`):
+ * - `'newest'` (default): higher `createdAt` sorts before lower `createdAt`; equal timestamps break ties by higher `seq`.
+ * - `'oldest'`: lower `createdAt` sorts before higher `createdAt`; equal timestamps break ties by lower `seq`.
+ */
+export function projectMessageTimeOrder(sort: ProjectMessageSort, tsCmp: MessageOrderCmp, seqCmp: MessageOrderCmp): MessageOrderCmp {
+  const base = tsCmp !== 'eq' ? tsCmp : seqCmp;
+  if (sort === 'oldest') return base;
+  return base === 'gt' ? 'lt' : base === 'lt' ? 'gt' : 'eq';
+}
+
+/** Comparator sorting project messages by time (`'newest'` default: `createdAt DESC, seq DESC`; `'oldest'`: `createdAt ASC, seq ASC`). */
+export function compareProjectMessagesByTime(
+  a: Pick<TaskMessage, 'createdAt' | 'seq'>,
+  b: Pick<TaskMessage, 'createdAt' | 'seq'>,
+  sort: ProjectMessageSort = 'newest',
+): number {
+  const tsCmp: MessageOrderCmp = a.createdAt > b.createdAt ? 'gt' : a.createdAt < b.createdAt ? 'lt' : 'eq';
+  const seqCmp: MessageOrderCmp = a.seq > b.seq ? 'gt' : a.seq < b.seq ? 'lt' : 'eq';
+  const ord = projectMessageTimeOrder(sort, tsCmp, seqCmp);
+  return ord === 'lt' ? -1 : ord === 'gt' ? 1 : 0;
+}
+
+/** Comparator sorting project messages from newest (most recent) to oldest (`createdAt DESC`, tie-breaker `seq DESC`). */
+export function compareProjectMessagesNewestFirst(
+  a: Pick<TaskMessage, 'createdAt' | 'seq'>,
+  b: Pick<TaskMessage, 'createdAt' | 'seq'>,
+): number {
+  return compareProjectMessagesByTime(a, b, 'newest');
+}
+
+/** Classifies a raw composer `<select>` value into its semantic recipient kind. */
+export function messageTargetKind(to: string): ProjectMessageTargetKind {
+  if (to === PROJECT_ASK_TARGET) return 'ask-lead';
+  return to ? 'named-task' : 'all-tasks';
+}
+
+/**
+ * Default recipient in the project message composer (`default_message_target` in `bend/projects.bend`):
+ * always defaults to asking the lead member about the whole project (read-only), whether tasks are active,
+ * idle, or not yet created, so questions on the project page never silently broadcast or wake tasks by accident.
+ */
+export function defaultProjectMessageTarget(_hasTasks: boolean, _anyTaskActive: boolean): ProjectMessageTargetKind {
+  return 'ask-lead';
+}
+
+/**
+ * Whether the composer should show the idle-broadcast warning hint (`composer_broadcast_idle_hint` in
+ * `bend/projects.bend`): true iff the user selected "All tasks" while no task is currently active,
+ * explaining that the broadcast waits for each task's next turn and will not trigger an immediate reply.
+ */
+export function composerShowsIdleBroadcastHint(target: ProjectMessageTargetKind, anyTaskActive: boolean): boolean {
+  return target === 'all-tasks' && !anyTaskActive;
+}
+
+/**
+ * Whether submitting the project message composer may wake an execution task (`composer_submit_wakes_task` in
+ * `bend/projects.bend`): only a named message targeting an existing task wakes it; asking the lead member
+ * (`ask-lead`) and broadcasting to all tasks (`all-tasks`) NEVER wake any task.
+ */
+export function composerSubmitWakesTask(target: ProjectMessageTargetKind, recipientExists: boolean): boolean {
+  return target === 'named-task' && recipientExists;
+}
+
+/**
+ * Whether a task may appear as a follow-up routing suggestion in an Ask-the-Project reply
+ * (`ask_route_target_allowed` in `bend/projects.bend`): only an existing, non-discovery execution task
+ * in the same project.
+ */
+export function canRouteAskToTask(exists: boolean, isDiscovery: boolean): boolean {
+  return exists && !isDiscovery;
+}
+
+/**
+ * Whether a suggested route from Ask the Project may wake an execution task (`ask_route_wakes_task` in
+ * `bend/projects.bend`): only when the user explicitly confirms sending to that task AND the target is an
+ * existing, non-discovery execution task in the same project.
+ */
+export function askRouteWakesTask(userConfirmed: boolean, exists: boolean, isDiscovery: boolean): boolean {
+  return userConfirmed && canRouteAskToTask(exists, isDiscovery);
+}
+
+/**
+ * Whether a suggested Project Adjustment review from Ask the Project may start
+ * (`ask_adjustment_starts_review` in `bend/projects.bend`): only when the user explicitly clicks to start it,
+ * the lead reply provided a valid adjustment suggestion, and no adjustment review/apply/retry is active.
+ */
+export function askAdjustmentStartsReview(userConfirmed: boolean, hasSuggestion: boolean, adjustmentBusyOrRetry: boolean): boolean {
+  return userConfirmed && hasSuggestion && !adjustmentBusyOrRetry;
+}
+
+/**
+ * Whether a `task_messages` row is visible to (delivered to or counted as waiting for) a project task thread
+ * (`task_message_visible_to_thread` in `bend/projects.bend`). User-addressed (`toUser`) and lead-addressed
+ * (`toLead`) messages, held messages, and self-sent messages are NEVER delivered to execution tasks.
+ */
+export function taskMessageVisibleToThread(
+  toUser: boolean,
+  toLead: boolean,
+  held: boolean,
+  isSelf: boolean,
+  isBroadcast: boolean,
+  targetsThread: boolean,
+): boolean {
+  return !toUser && !toLead && !held && !isSelf && (isBroadcast || targetsThread);
+}
+
+/**
+ * Whether a background Ask-the-Project run may commit its answer or error into SQLite
+ * (`project_ask_commit_allowed` in `bend/projects.bend`).
+ */
+export function projectAskCommitAllowed(
+  isCurrentRun: boolean,
+  notClosingOrDeleting: boolean,
+  groupIsProject: boolean,
+  msgStillStreaming: boolean,
+): boolean {
+  return isCurrentRun && notClosingOrDeleting && groupIsProject && msgStillStreaming;
+}
+
+/**
+ * Whether a follow-up question may be started on an existing persisted Ask-the-Project thread
+ * (`project_ask_can_send` in `bend/projects.bend`).
+ */
+export function projectAskCanSend(
+  threadExists: boolean,
+  sameProject: boolean,
+  isStreaming: boolean,
+  leadPaused: boolean,
+  closingOrDeleting: boolean,
+): boolean {
+  return threadExists && sameProject && !isStreaming && !leadPaused && !closingOrDeleting;
+}
+
+/**
+ * Whether a live SSE text delta may update a message inside a `ProjectAskThread`
+ * (`project_ask_apply_delta` in `bend/projects.bend`): ONLY when the message is still
+ * `'streaming'` and its ID matches. Terminal messages (`done`, `error`, `aborted`) are never mutated.
+ */
+export function projectAskApplyDelta(status: ProjectAskMessageStatus, idMatches: boolean): boolean {
+  return status === 'streaming' && idMatches;
+}
+
+/**
+ * Monotonic merge rule for a single `ProjectAskMessage` across HTTP/SSE snapshots
+ * (`project_ask_merge_message` in `bend/projects.bend`):
+ * - Never regress a terminal message (`done`, `error`, `aborted`) back to `'streaming'`.
+ * - Never shorten live streamed text while both snapshots are `'streaming'`.
+ */
+export function projectAskMergeMessage(
+  prevStatus: ProjectAskMessageStatus,
+  nextStatus: ProjectAskMessageStatus,
+  prevTextLonger: boolean,
+): ProjectAskMergeChoice {
+  if (prevStatus !== 'streaming' && nextStatus === 'streaming') return 'keep-prev';
+  if (prevStatus === 'streaming' && nextStatus === 'streaming' && prevTextLonger) return 'take-next-keep-prev-text';
+  return 'take-next';
+}
+
+/** Applies a live SSE text delta to the matching streaming agent message in `thread`, if any. */
+export function applyProjectAskDelta(
+  thread: ProjectAskThread | null | undefined,
+  messageId: string,
+  text: string,
+): ProjectAskThread | null | undefined {
+  if (!thread) return thread;
+  let changed = false;
+  const messages = thread.messages.map((m) => {
+    if (!projectAskApplyDelta(m.status, m.id === messageId)) return m;
+    if (m.text === text) return m;
+    changed = true;
+    return { ...m, text };
+  });
+  return changed ? { ...thread, messages } : thread;
+}
+
+/**
+ * Monotonically merges an HTTP/SSE `ProjectAskThread` snapshot into the current client state so a
+ * slower response can never overwrite newer live SSE deltas or regress a completed/stopped/errored
+ * message back to `'streaming'`.
+ */
+export function mergeProjectAskThread(prev: ProjectAskThread | null | undefined, next: ProjectAskThread): ProjectAskThread {
+  if (!prev || prev.id !== next.id || prev.groupId !== next.groupId) return next;
+  if (next.updatedAt < prev.updatedAt) return prev;
+  const prevById = new Map(prev.messages.map((m) => [m.id, m]));
+  const merged = next.messages.map((m) => {
+    const old = prevById.get(m.id);
+    if (!old) return m;
+    const choice = projectAskMergeMessage(old.status, m.status, old.text.length > m.text.length);
+    if (choice === 'keep-prev') return old;
+    if (choice === 'take-next-keep-prev-text') return { ...m, text: old.text };
+    return m;
+  });
+  return {
+    ...next,
+    updatedAt: Math.max(prev.updatedAt, next.updatedAt),
+    messages: merged,
+  };
+}

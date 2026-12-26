@@ -1208,6 +1208,225 @@ def resolve_seasonal(
             case SolarNone{}:
               SeasonNone{}
 
+# Global Ask the Lead Member (`POST /api/workspace/ask`, `src/shared/workspaceAsk.ts`, `src/server/workspaceAsk.ts`):
+# Strictly read-only, toolless/data-only workspace Q&A and verified internal routing across conversations,
+# automations, projects, settings, and built-in actions.
+type WorkspaceRouteKind is Data:
+  WRouteChat{}
+  WRouteAutomation{}
+  WRouteProject{}
+  WRouteSettings{}
+  WRouteAction{}
+
+type WorkspaceRouteEffect is Data:
+  WEffectGone{}
+  WEffectNavigate{}
+  WEffectOpenModal{}
+
+type WorkspaceAskRunPolicy is Data:
+  WAskRunPolicy{
+    perm: P.Permission,
+    attaches_host_files: Bool,
+    fresh_state: Bool,
+    data_only: Bool,
+    toolless: Bool
+  }
+
+type WorkspaceAskLatestUnread is Data:
+  WAskUnreadNone{}
+  WAskUnreadReply{}
+  WAskUnreadError{}
+
+type WorkspaceAskButtonState is Data:
+  WAskBtnIdle{}
+  WAskBtnRunning{}
+  WAskBtnUnread{}
+  WAskBtnError{}
+
+# Mirrors `canRouteWorkspaceAsk()` in `src/shared/workspaceAsk.ts`:
+# every suggested route MUST pass live server existence / allowlist checks; hallucinated IDs,
+# unscheduled chats tagged as automations, non-project groups tagged as projects, and unknown
+# settings/action targets are ALWAYS rejected.
+def workspace_ask_route_allowed(
+  kind: WorkspaceRouteKind,
+  target_exists: Bool,
+  is_project: Bool,
+  has_schedule: Bool,
+  valid_settings: Bool,
+  valid_action: Bool
+) -> Bool:
+  match kind:
+    case WRouteChat{}:
+      target_exists
+    case WRouteAutomation{}:
+      Bool.and(target_exists, has_schedule)
+    case WRouteProject{}:
+      Bool.and(target_exists, is_project)
+    case WRouteSettings{}:
+      valid_settings
+    case WRouteAction{}:
+      valid_action
+
+# Mirrors `normalizeWorkspaceRouteKind()` in `src/shared/workspaceAsk.ts`:
+# scheduled conversations returned as `chat` are promoted to `automation` so UI classification stays accurate.
+def normalize_workspace_route_kind(kind: WorkspaceRouteKind, has_schedule: Bool) -> WorkspaceRouteKind:
+  match kind:
+    case WRouteChat{}:
+      match has_schedule:
+        case True{}:
+          WRouteAutomation{}
+        case False{}:
+          WRouteChat{}
+    case WRouteAutomation{}:
+      WRouteAutomation{}
+    case WRouteProject{}:
+      WRouteProject{}
+    case WRouteSettings{}:
+      WRouteSettings{}
+    case WRouteAction{}:
+      WRouteAction{}
+
+# Mirrors `workspaceAskRouteEffect()` in `src/shared/workspaceAsk.ts`:
+# resolves a route kind, live availability/allowlist check, and modal-action flag into the UI effect.
+def workspace_ask_route_effect(
+  kind: WorkspaceRouteKind,
+  allowed: Bool,
+  is_modal_action: Bool
+) -> WorkspaceRouteEffect:
+  match kind:
+    case WRouteAction{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          match is_modal_action:
+            case True{}:
+              WEffectOpenModal{}
+            case False{}:
+              WEffectNavigate{}
+    case WRouteChat{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteAutomation{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteProject{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteSettings{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+
+# Mirrors `workspaceRouteEffectWakes()` in `src/shared/workspaceAsk.ts`:
+# every UI effect of a workspace route is strictly read-only navigation or modal display and never wakes any chat/task.
+def workspace_route_effect_wakes(effect: WorkspaceRouteEffect) -> Bool:
+  match effect:
+    case WEffectGone{}:
+      False{}
+    case WEffectNavigate{}:
+      False{}
+    case WEffectOpenModal{}:
+      False{}
+
+# Mirrors `workspaceAskRunPolicy()` in `src/shared/workspaceAsk.ts`:
+# models the draft-runner isolation policy executed by `LeadDrafts.workspaceAsk()`.
+# For workspace Q&A (`is_workspace_ask == True`), host cwds and project groups are always stripped,
+# permission is always read-only, fresh_state and data_only are always true, and toolless follows is_sub_model_cli.
+def workspace_ask_run_policy(
+  is_workspace_ask: Bool,
+  has_cwds: Bool,
+  has_project: Bool,
+  is_sub_model_cli: Bool
+) -> WorkspaceAskRunPolicy:
+  match is_workspace_ask:
+    case True{}:
+      WAskRunPolicy{P.ReadOnly{}, False{}, True{}, True{}, is_sub_model_cli}
+    case False{}:
+      WAskRunPolicy{P.ReadOnly{}, Bool.or(has_cwds, has_project), True{}, False{}, False{}}
+
+def workspace_ask_policy_perm(p: WorkspaceAskRunPolicy) -> P.Permission:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      perm
+
+def workspace_ask_policy_attaches_files(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      attaches_host_files
+
+def workspace_ask_policy_fresh(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      fresh_state
+
+def workspace_ask_policy_data_only(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      data_only
+
+def workspace_ask_policy_toolless(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+      toolless
+
+# Mirrors `workspaceAskCanSend()` in `src/shared/workspaceAsk.ts`:
+# a background global Ask-the-Lead turn may start ONLY when no run is currently streaming,
+# the lead member is not paused, and the server is not shutting down.
+def workspace_ask_can_send(
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing: Bool
+) -> Bool:
+  match is_streaming lead_paused closing:
+    case False{} False{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `workspaceAskCommitAllowed()` in `src/shared/workspaceAsk.ts`:
+# a background global Ask-the-Lead run may commit its answer/error and notify ONLY when
+# it is still the active run, the server is not shutting down, and the target message is still streaming.
+def workspace_ask_commit_allowed(
+  is_current_run: Bool,
+  not_closing: Bool,
+  msg_still_streaming: Bool
+) -> Bool:
+  match is_current_run not_closing msg_still_streaming:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `workspaceAskButtonStatus()` in `src/shared/workspaceAsk.ts`:
+# running always dominates; otherwise the newest unread notification kind (`workspaceAsks[0]?.kind`)
+# determines whether the button shows unread reply, error, or idle.
+def workspace_ask_button_status(
+  running: Bool,
+  latest_unread: WorkspaceAskLatestUnread
+) -> WorkspaceAskButtonState:
+  match running latest_unread:
+    case True{} _:
+      WAskBtnRunning{}
+    case False{} WAskUnreadError{}:
+      WAskBtnError{}
+    case False{} WAskUnreadReply{}:
+      WAskBtnUnread{}
+    case False{} WAskUnreadNone{}:
+      WAskBtnIdle{}
+
+
 
 
 
