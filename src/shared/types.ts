@@ -1649,6 +1649,21 @@ export interface MemoryPartNote {
   skipped?: 'unknown' | 'user-note' | 'full' | 'empty' | 'proposed';
 }
 
+/** One long-term memory note injected into an agent turn (`MessagePart` `memory-recalled`), as its collapsible disclosure shows it. */
+export interface RecalledMemoryNote {
+  id: string;
+  text: string;
+  /** `'pinned'` when loaded with a fresh session's briefing, `'recalled'` when matched for this turn. */
+  source: 'pinned' | 'recalled';
+  scope: 'global' | 'project' | 'group';
+  /** Working directory for `project` scope (shown as basename in the UI). */
+  cwd?: string;
+  /** Project group id for `group` scope. */
+  groupId?: string;
+  basis?: MemoryBasis;
+  kind?: MemoryKind;
+}
+
 // --- What each CLI loads by itself (its own skills, MCP servers and memory) -------------------
 
 /**
@@ -4077,6 +4092,8 @@ export type MessagePart =
     }
   /** What the reply saved to long-term memory (its `<remember>` and `<forget>` blocks, taken out of its text). */
   | { type: 'memory'; notes: MemoryPartNote[] }
+  /** Long-term memory notes injected into this turn's prompt (collapsible disclosure in the reply; dropped on shared pages). */
+  | { type: 'memory-recalled'; notes: RecalledMemoryNote[] }
   /**
    * What the reply did in its task group (its `<task-message>`, `<task-card>`, `<task-purpose>` and `<task-share>` blocks,
    * taken out of its text): the group (its id and name then) and each block's outcome. `lang`: the language of the turn

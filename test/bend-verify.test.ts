@@ -306,7 +306,7 @@ import {
 import { Hub } from '../src/server/hub';
 import { ACCOUNT_DROPPED_ENV, AGENT_HOME_ENV, CREDENTIAL_ENV, SettingsStore, antigravityOtherSignIn } from '../src/server/settings';
 import { autoFixStep, blocking, compilePattern, isProtected, needsFix, sharePreCheckDecision } from '../src/shared/checks';
-import { memoryNeedsReview } from '../src/shared/memory';
+import { memoryNeedsReview, turnRecalledSources } from '../src/shared/memory';
 import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
@@ -3518,6 +3518,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       schedule: { tag: 'SegAsk' },
       progress: { tag: 'SegNote' },
       memory: { tag: 'SegNote' },
+      'memory-recalled': { tag: 'SegActivity' },
       task: { tag: 'SegNote' },
       notice: { tag: 'SegNote' },
       job: { tag: 'SegNote' },
@@ -10874,6 +10875,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const proj = await load('projects');
     const auto = await load('automations');
     const orch = await load('orchestrator');
+    const feat = await load('features');
     const { decideTaskWake } = await import('../src/shared/taskWake');
     const { repeatFailureStep } = await import('../src/shared/notify');
     const { admitRun, shouldYieldSeat } = await import('../src/shared/runAdmission');
@@ -10948,6 +10950,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const ts = discoveryClarifyAction({ hasExistingDiscovery, fromPlan, hasPlanContext });
           const bend = proj.discovery_clarify_action!(hasExistingDiscovery, fromPlan, hasPlanContext) as { $: string };
           expect(clarifyTag(ts)).toBe(bend.$);
+        }
+      }
+    }
+
+    const recalledTag = (s: ReturnType<typeof turnRecalledSources>) =>
+      s === 'none'
+        ? 'TurnMemNone'
+        : s === 'pinned-only'
+          ? 'TurnMemPinnedOnly'
+          : s === 'recalled-only'
+            ? 'TurnMemRecalledOnly'
+            : 'TurnMemBoth';
+    for (const enabled of [false, true]) {
+      for (const isFresh of [false, true]) {
+        for (const hasPinned of [false, true]) {
+          for (const hasRecalled of [false, true]) {
+            const ts = turnRecalledSources(enabled, isFresh, hasPinned, hasRecalled);
+            const bend = feat.turn_recalled_sources!(enabled, isFresh, hasPinned, hasRecalled) as { $: string };
+            expect(recalledTag(ts)).toBe(bend.$);
+          }
         }
       }
     }

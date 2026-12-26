@@ -49,6 +49,7 @@ export const SHARE_DROP = [
   '.outbox-card',
   // What the user's long-term memory holds stays out of a shared page.
   '.memory-card',
+  '.memory-recalled',
   // A task card keeps what the reply did in its task group: not the link to the board, which is the app's.
   '.task-part-board',
   '.event-block',

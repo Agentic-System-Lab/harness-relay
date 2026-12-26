@@ -2261,6 +2261,11 @@ export const en: Messages = {
       },
       manage: 'Manage in Settings',
     },
+    recalled: {
+      title: (n: number) => `Recalled ${n} ${n === 1 ? 'memory' : 'memories'}`,
+      source: { pinned: 'Pinned', recalled: 'Recalled this turn' },
+      groupScope: 'Project group',
+    },
   },
   suggestions: {
     title: 'Suggestions to explore',
@@ -7261,7 +7266,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Listen to any reply or round briefing, or follow up privately on a reply or selection in a side panel; past follow-ups stay clickable. / picks skills; replies can hold cards.',
+        body: 'Listen to any reply or round briefing, inspect recalled memories, or follow up privately in a side panel; past follow-ups stay clickable. / picks skills; replies hold cards.',
         action: 'Open Voice output',
       },
       {

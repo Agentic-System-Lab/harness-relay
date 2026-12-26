@@ -1,4 +1,12 @@
-import { MEMORY_BASES, MEMORY_KINDS, MEMORY_LIMITS, type MemoryBasis, type MemoryKind, type MemoryNote } from './types';
+import {
+  MEMORY_BASES,
+  MEMORY_KINDS,
+  MEMORY_LIMITS,
+  type MemoryBasis,
+  type MemoryKind,
+  type MemoryNote,
+  type RecalledMemoryNote,
+} from './types';
 
 /*
  * Long-term memory: notes that last across conversations (docs/architecture.md, "Long-term memory").
@@ -754,4 +762,73 @@ export function recallFor(
     .sort((a, b) => b.score - a.score)
     .map((r) => r.note);
   return within(ranked, MEMORY_LIMITS.recallChars, MEMORY_LIMITS.recallNotes);
+}
+
+/** Which memory sources are disclosed on a member reply (`turn_recalled_sources` in `bend/features.bend`). */
+export type TurnMemorySources = 'none' | 'pinned-only' | 'recalled-only' | 'both';
+
+/**
+ * Decide which long-term memory sources a turn's collapsible disclosure includes:
+ * - Never leaks notes when long-term memory is disabled.
+ * - On a fresh session (`isFresh`), includes budgeted pinned briefing notes plus turn-recalled notes.
+ * - On a resumed session, includes only newly recalled notes so pinned briefing notes are not repeated every turn.
+ */
+export function turnRecalledSources(enabled: boolean, isFresh: boolean, hasPinned: boolean, hasRecalled: boolean): TurnMemorySources {
+  if (!enabled) return 'none';
+  if (isFresh && hasPinned) return hasRecalled ? 'both' : 'pinned-only';
+  return hasRecalled ? 'recalled-only' : 'none';
+}
+
+/**
+ * Snapshot the deduplicated long-term memory notes actually injected into an agent turn
+ * (`MessagePart` `memory-recalled`). Pinned briefing notes come first on fresh sessions,
+ * followed by turn-recalled notes, deduplicated by `id`.
+ */
+export function collectTurnRecalledNotes(
+  enabled: boolean,
+  isFresh: boolean,
+  pinned: readonly MemoryNote[],
+  recalled: readonly MemoryNote[],
+): RecalledMemoryNote[] {
+  const mode = turnRecalledSources(enabled, isFresh, pinned.length > 0, recalled.length > 0);
+  if (mode === 'none') return [];
+  const out: RecalledMemoryNote[] = [];
+  const seen = new Set<string>();
+  const push = (note: MemoryNote, source: 'pinned' | 'recalled') => {
+    if (seen.has(note.id)) return;
+    seen.add(note.id);
+    const scope: RecalledMemoryNote['scope'] = note.cwd ? 'project' : note.groupId ? 'group' : 'global';
+    out.push({
+      id: note.id,
+      text: note.text,
+      source,
+      scope,
+      ...(note.cwd ? { cwd: note.cwd } : {}),
+      ...(note.groupId ? { groupId: note.groupId } : {}),
+      basis: note.basis,
+      ...(note.kind ? { kind: note.kind } : {}),
+    });
+  };
+  if (mode === 'pinned-only' || mode === 'both') {
+    for (const n of pinned) push(n, 'pinned');
+  }
+  if (mode === 'recalled-only' || mode === 'both') {
+    for (const n of recalled) push(n, 'recalled');
+  }
+  return out;
+}
+
+/** Merge newly injected recalled notes into an existing list without duplicate ids. */
+export function mergeRecalledMemoryNotes(
+  existing: readonly RecalledMemoryNote[],
+  incoming: readonly RecalledMemoryNote[],
+): RecalledMemoryNote[] {
+  const out = [...existing];
+  const seen = new Set(existing.map((n) => n.id));
+  for (const n of incoming) {
+    if (seen.has(n.id)) continue;
+    seen.add(n.id);
+    out.push(n);
+  }
+  return out;
 }

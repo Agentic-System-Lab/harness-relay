@@ -1598,3 +1598,38 @@ def project_ledger_needs_review(actor: MemoryActor) -> Bool:
       False{}
     case _:
       True{}
+
+# Mirrors `turnRecalledSources()` in `src/shared/memory.ts`:
+# Which long-term memory sources are disclosed on a member reply.
+type TurnMemorySources is Data:
+  TurnMemNone{}
+  TurnMemPinnedOnly{}
+  TurnMemRecalledOnly{}
+  TurnMemBoth{}
+
+def turn_recalled_sources(enabled: Bool, is_fresh: Bool, has_pinned: Bool, has_recalled: Bool) -> TurnMemorySources:
+  match enabled:
+    case False{}:
+      TurnMemNone{}
+    case True{}:
+      match is_fresh:
+        case True{}:
+          match has_pinned:
+            case True{}:
+              match has_recalled:
+                case True{}:
+                  TurnMemBoth{}
+                case False{}:
+                  TurnMemPinnedOnly{}
+            case False{}:
+              match has_recalled:
+                case True{}:
+                  TurnMemRecalledOnly{}
+                case False{}:
+                  TurnMemNone{}
+        case False{}:
+          match has_recalled:
+            case True{}:
+              TurnMemRecalledOnly{}
+            case False{}:
+              TurnMemNone{}

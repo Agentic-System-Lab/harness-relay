@@ -303,7 +303,7 @@ import { assignSkills, leadOnlySkills, skillOf, skillRequestOf, skillsOf, skillT
 import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
-import { splitMemory, type MemoryOp } from '../shared/memory';
+import { collectTurnRecalledNotes, mergeRecalledMemoryNotes, splitMemory, type MemoryOp } from '../shared/memory';
 import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
 import { findThread, splitTask, type TaskOp } from '../shared/task';
 import {
@@ -419,6 +419,7 @@ import {
 } from './generatedMedia';
 import { mediaRoots, sideFollowUpMediaRoots } from './media';
 import {
+  budgetedPinnedNotes,
   buildBriefing,
   buildSideFollowUpBriefing,
   buildSideFollowUpPrompt,
@@ -1820,9 +1821,9 @@ function questionOf(m: ChatMessage): string {
   return textOf(m) + (files.length ? `\n\n(Attached files: ${files.join(', ')})` : '');
 }
 
-/** Whether the agent said or did anything in its reply yet: Harness Relay's own notes (`notice`) are not its words. */
+/** Whether the agent said or did anything in its reply yet: Harness Relay's own notes (`notice`) and input context (`memory-recalled`) are not its words. */
 function agentSaid(msg: ChatMessage): boolean {
-  return msg.parts.some((p) => p.type !== 'notice');
+  return msg.parts.some((p) => p.type !== 'notice' && p.type !== 'memory-recalled');
 }
 
 /**
@@ -16303,7 +16304,8 @@ export class Orchestrator {
     /** The session a fresh retry set aside while the member said nothing in the one replacing it, and its account. */
     let kept: (Pick<AgentSessionState, 'sessionId' | 'seen'> & { account: string }) | undefined;
     /** The member said or did something in the running attempt: a part of the reply that was not there as it began. */
-    const saidInAttempt = () => Boolean(running && msg.parts.some((p) => p.type !== 'notice' && !running!.partsBefore.has(p)));
+    const saidInAttempt = () =>
+      Boolean(running && msg.parts.some((p) => p.type !== 'notice' && p.type !== 'memory-recalled' && !running!.partsBefore.has(p)));
     /**
      * What the member's session record holds now (`attemptSession()`, the one decision of it). With `aside`, what the
      * turn would leave of it if it ended now, a crash included: the session a fresh retry set aside (in the account the
@@ -16814,6 +16816,8 @@ export class Orchestrator {
       let fitPromptForProvider: ((suffix: string) => string) | undefined;
       /** Deferred `history_compacted` detail so one attempt logs at most one event reflecting what is actually sent. */
       let compactedEvent: { agent: string; omitted: number; kept: number; reason?: string } | undefined;
+      const isFreshAttempt = !state.sessionId;
+      let recalled: ReturnType<LongTermMemory['recall']> = [];
       if (repair !== undefined) prompt = repair;
       else {
         const seen = new Set(state.seen);
@@ -16826,7 +16830,7 @@ export class Orchestrator {
           (m) => m.id !== msg.id && isForwardable(m) && (!m.checks || m.id === latest) && (!seen.has(m.id) || m.id === run.fixChecks),
         );
         // Long-term memory's notes that match what was said, once per session (kept in `seen` with the messages).
-        const recalled = await this.memory.recallAsync(conv, delta, seen);
+        recalled = await this.memory.recallAsync(conv, delta, seen);
         // What Harness Relay noted about its last reply (cards left out of it), told once.
         const noted = notesForAgent(conv, agent.id, msg.id, seen);
         // How what it put in the outbox ended (sent, failed, discarded), and the runs the user tried from the
@@ -17347,6 +17351,36 @@ export class Orchestrator {
           }
         }
         activeMediaContext = { cwd, addDirs, env: attemptEnv };
+        const longTermBriefing = this.memory.forBriefing(conv);
+        if (repair === undefined) {
+          const injectedMemory = collectTurnRecalledNotes(
+            this.memory.config.enabled,
+            isFreshAttempt,
+            longTermBriefing ? budgetedPinnedNotes(longTermBriefing.pinned) : [],
+            recalled,
+          );
+          const existingIdx = msg.parts.findIndex((p) => p.type === 'memory-recalled');
+          const existingPart = existingIdx >= 0 ? (msg.parts[existingIdx] as Extract<MessagePart, { type: 'memory-recalled' }>) : undefined;
+          let memoryChanged = false;
+          if (agentSaid(msg)) {
+            if (injectedMemory.length) {
+              if (existingPart) existingPart.notes = mergeRecalledMemoryNotes(existingPart.notes, injectedMemory);
+              else msg.parts.push({ type: 'memory-recalled', notes: injectedMemory });
+              memoryChanged = true;
+            }
+          } else if (injectedMemory.length) {
+            if (existingPart) existingPart.notes = injectedMemory;
+            else msg.parts.push({ type: 'memory-recalled', notes: injectedMemory });
+            memoryChanged = true;
+          } else if (existingIdx >= 0) {
+            msg.parts.splice(existingIdx, 1);
+            memoryChanged = true;
+          }
+          if (memoryChanged) {
+            this.hub.emit(conv.id, { type: 'message', message: msg });
+            saveReply(true);
+          }
+        }
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
@@ -17372,7 +17406,7 @@ export class Orchestrator {
                   ...(hasMeeting ? { meeting: true } : {}),
                   ...(relay && hasPreview ? { preview: true } : {}),
                   ...(relay && hasWorkspaceIndex ? { workspaceIndex: true } : {}),
-                  longTerm: this.memory.forBriefing(conv),
+                  longTerm: longTermBriefing,
                   generativeUi: this.settings.generativeUiOn(),
                 },
                 nativeOff,

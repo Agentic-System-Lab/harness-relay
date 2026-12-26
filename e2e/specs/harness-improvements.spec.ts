@@ -2,7 +2,8 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { openLeadPart, saveLead } from '../support/app';
+import { finishedReply, openLeadPart, saveLead, send, settled } from '../support/app';
+import { chatWith, cli } from '../support/clis';
 
 const SHOT_DIR = process.env.CAPTURE_UI_SHOTS_DIR;
 
@@ -36,11 +37,15 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
     });
     await relay.api('/api/memory/notes', {
       method: 'POST',
-      body: { text: 'Always run npm test before opening a PR.', kind: 'preference' },
+      body: { text: 'Always run npm test before opening a PR.', kind: 'preference', pinned: true },
     });
     await relay.api('/api/memory/notes', {
       method: 'POST',
       body: { text: 'Staging cluster runs on branch release-v2.', kind: 'temporary', expiresAt: Date.now() + 7 * 86_400_000 },
+    });
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: 'Production deploys use scripts/deploy.sh on Fridays.', kind: 'fact' },
     });
 
     // 2. Seed a project task group with Project Working State Ledger entries
@@ -218,7 +223,51 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
       await inboxBtn.click();
       await expect(page.locator('.inbox-dialog')).toBeVisible();
       await captureViewports('inbox-attention');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.inbox-dialog')).toBeHidden();
     }
+
+    // F. Chat reply -> Collapsible recalled memories disclosure + MemoryCard below reply
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const claude = cli('claude');
+    const memChatId = await chatWith(page, relay, claude);
+    await send(page, 'Deploy staging release-v2 with scripts/deploy.sh every Friday e2e:remember');
+    const memReply = await finishedReply(page, claude.name);
+    const recalledDetails = memReply.locator('details.memory-recalled');
+    await expect(recalledDetails).toBeVisible();
+    await expect(recalledDetails).toContainText('Recalled 3 memories');
+    expect(await recalledDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+
+    const memCard = memReply.locator('section.memory-card');
+    await expect(memCard).toBeVisible();
+    await expect(memCard).toContainText('Waiting for you');
+    await expect(memCard.getByRole('button', { name: 'Keep' })).toBeVisible();
+    await expect(memCard.getByRole('button', { name: 'Discard' })).toBeVisible();
+    await captureViewports('chat-memory-card', async () => {
+      await memCard.scrollIntoViewIfNeeded();
+    });
+
+    // Expand recalled memories disclosure to inspect every injected note
+    await recalledDetails.locator(':scope > summary').click();
+    expect(await recalledDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
+    await expect(recalledDetails).toContainText('Always run npm test before opening a PR.');
+    await expect(recalledDetails).toContainText('Pinned');
+    await expect(recalledDetails).toContainText('Recalled this turn');
+    await captureViewports('chat-memory-recalled-and-card', async () => {
+      await recalledDetails.scrollIntoViewIfNeeded();
+    });
+
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await memReply.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(120);
+    await shot(page, 'chat-memory-recalled-and-card-desktop-1280-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    // Approve the saved memory directly from MemoryCard
+    await memCard.getByRole('button', { name: 'Keep' }).click();
+    await expect(memCard).toContainText('In use');
+    await expect(memCard.getByRole('button', { name: 'Set aside' })).toBeVisible();
+    await settled(relay, memChatId);
   });
 });
 
@@ -232,11 +281,15 @@ test.describe('harness-improvements-v2 UI (zh-TW 繁體中文)', () => {
     });
     await relay.api('/api/memory/notes', {
       method: 'POST',
-      body: { text: '開 PR 前務必執行 npm test 與 Bend 形式驗證。', kind: 'preference' },
+      body: { text: '開 PR 前務必執行 npm test 與 Bend 形式驗證。', kind: 'preference', pinned: true },
     });
     await relay.api('/api/memory/notes', {
       method: 'POST',
       body: { text: '預發環境目前部署在 release-v2 分支。', kind: 'temporary', expiresAt: Date.now() + 7 * 86_400_000 },
+    });
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: '正式環境每週五使用 scripts/deploy.sh 進行部署。', kind: 'fact' },
     });
 
     const group = await relay.api<{ id: string }>('/api/groups', {
@@ -394,6 +447,48 @@ test.describe('harness-improvements-v2 UI (zh-TW 繁體中文)', () => {
       await inboxBtn.click();
       await expect(page.locator('.inbox-dialog')).toBeVisible();
       await captureViewports('zh-TW-inbox-attention');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.inbox-dialog')).toBeHidden();
     }
+
+    // F. 對話回覆 -> 可折疊「參考了 N 則記憶」提示 + 回覆下方長期記憶卡片（MemoryCard）
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const claude = cli('claude');
+    const memChatId = await chatWith(page, relay, claude);
+    await send(page, '請依預發環境 release-v2 與 scripts/deploy.sh 說明週五部署流程 e2e:remember');
+    const memReply = await finishedReply(page, claude.name);
+    const recalledDetails = memReply.locator('details.memory-recalled');
+    await expect(recalledDetails).toBeVisible();
+    await expect(recalledDetails).toContainText('參考了 3 則記憶');
+    expect(await recalledDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+
+    const memCard = memReply.locator('section.memory-card');
+    await expect(memCard).toBeVisible();
+    await expect(memCard).toContainText('待你保留');
+    await expect(memCard.getByRole('button', { name: '保留' })).toBeVisible();
+    await expect(memCard.getByRole('button', { name: '捨棄' })).toBeVisible();
+    await captureViewports('zh-TW-chat-memory-card', async () => {
+      await memCard.scrollIntoViewIfNeeded();
+    });
+
+    await recalledDetails.locator(':scope > summary').click();
+    expect(await recalledDetails.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
+    await expect(recalledDetails).toContainText('開 PR 前務必執行 npm test 與 Bend 形式驗證。');
+    await expect(recalledDetails).toContainText('已釘選');
+    await expect(recalledDetails).toContainText('本回合召回');
+    await captureViewports('zh-TW-chat-memory-recalled-and-card', async () => {
+      await recalledDetails.scrollIntoViewIfNeeded();
+    });
+
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await memReply.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(120);
+    await shot(page, 'zh-TW-chat-memory-recalled-and-card-desktop-1280-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    await memCard.getByRole('button', { name: '保留' }).click();
+    await expect(memCard).toContainText('使用中');
+    await expect(memCard.getByRole('button', { name: '擱置' })).toBeVisible();
+    await settled(relay, memChatId);
   });
 });

@@ -7,8 +7,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONFIG } from '../src/server/config';
-import { MEMORY_LIMITS, type MemoryNote } from '../src/shared/types';
-import { agentMessages, calls, conversation, fake, finish, orchestrator, store, textOf } from './orchestrator-harness';
+import { collectTurnRecalledNotes, mergeRecalledMemoryNotes } from '../src/shared/memory';
+import { MEMORY_LIMITS, type MemoryNote, type MessagePart } from '../src/shared/types';
+import { segments, shownSegments } from '../src/web/chat';
+import { segmentLayer } from '../src/web/focus';
+import { agentMessages, calls, conversation, fake, finish, orchestrator, settings, store, textOf } from './orchestrator-harness';
 
 const note = (over: Partial<MemoryNote> & { id: string; text: string }): MemoryNote => ({
   basis: 'user',
@@ -313,5 +316,140 @@ describe('long-term memory in team runs', () => {
     expect(orchestrator.memory.view().lastTidy?.error).toBeTruthy();
     orchestrator.memory.updateSettings({ enabled: false });
     expect(() => orchestrator.memory.tidyNow()).toThrow();
+  });
+
+  it('records memory-recalled disclosure on fresh turns (pinned + recalled) and only newly recalled notes on resumed turns', async () => {
+    store.saveMemoryNote(note({ id: 'm_pin', text: 'Always reply concisely.', pinned: 'user', kind: 'preference' }));
+    store.saveMemoryNote(note({ id: 'm_deploy', text: 'Production deploys use scripts/deploy.sh.', kind: 'fact' }));
+    store.saveMemoryNote(note({ id: 'm_staging', text: 'Staging runs on the release-v2 cluster.', kind: 'temporary' }));
+
+    const conv = conversation({ mode: 'relay' });
+    fake.reply = () => 'Got it, using scripts/deploy.sh.';
+    await orchestrator.send(conv.id, 'How should we deploy to production?');
+    await finish(conv.id);
+
+    const [firstReply] = agentMessages(store.get(conv.id)!);
+    const firstRecalled = firstReply!.parts.find(
+      (p): p is Extract<MessagePart, { type: 'memory-recalled' }> => p.type === 'memory-recalled',
+    );
+    expect(firstRecalled).toBeDefined();
+    expect(firstRecalled!.notes).toEqual([
+      expect.objectContaining({ id: 'm_pin', source: 'pinned', scope: 'global', kind: 'preference', basis: 'user' }),
+      expect.objectContaining({ id: 'm_deploy', source: 'recalled', scope: 'global', kind: 'fact', basis: 'user' }),
+    ]);
+
+    // Resumed turn: pinned note is NOT repeated; only the newly recalled staging note appears.
+    fake.reply = () => 'Staging is on release-v2.';
+    await orchestrator.send(conv.id, 'Which cluster does staging run on?');
+    await finish(conv.id);
+
+    const replies = agentMessages(store.get(conv.id)!);
+    const secondRecalled = replies[1]!.parts.find(
+      (p): p is Extract<MessagePart, { type: 'memory-recalled' }> => p.type === 'memory-recalled',
+    );
+    expect(secondRecalled).toBeDefined();
+    expect(secondRecalled!.notes).toEqual([
+      expect.objectContaining({ id: 'm_staging', source: 'recalled', scope: 'global', kind: 'temporary' }),
+    ]);
+
+    // Resumed turn with no newly matched notes: no memory-recalled part attached.
+    fake.reply = () => 'Hello!';
+    await orchestrator.send(conv.id, 'Hi there');
+    await finish(conv.id);
+
+    const thirdReply = agentMessages(store.get(conv.id)!)[2]!;
+    expect(thirdReply.parts.find((p) => p.type === 'memory-recalled')).toBeUndefined();
+  });
+
+  it('does not attach memory-recalled when memory is off and keeps PASS replies marked passed', async () => {
+    store.saveMemoryNote(note({ id: 'm_pin', text: 'Always run tests.', pinned: 'user' }));
+    const conv = conversation({ mode: 'relay' });
+    fake.reply = () => '[PASS]';
+    await orchestrator.send(conv.id, 'Nothing for you yet');
+    await finish(conv.id);
+
+    const [passReply] = agentMessages(store.get(conv.id)!);
+    expect(passReply!.passed).toBe(true);
+    expect(passReply!.parts.some((p) => p.type === 'memory-recalled')).toBe(true);
+
+    // Turning memory off prevents any memory-recalled disclosure on subsequent chats.
+    orchestrator.memory.updateSettings({ enabled: false });
+    const convOff = conversation({ mode: 'relay' });
+    fake.reply = () => 'Done.';
+    await orchestrator.send(convOff.id, 'Run tests');
+    await finish(convOff.id);
+    const [offReply] = agentMessages(store.get(convOff.id)!);
+    expect(offReply!.parts.some((p) => p.type === 'memory-recalled')).toBe(false);
+  });
+
+  it('handles memory-recalled segments cleanly for typing indicator, PASS filtering, focus reading, and deduplication', () => {
+    const pinned = note({ id: 'm_1', text: 'Pinned note', pinned: 'user', cwd: '/repo/app' });
+    const recalled = note({ id: 'm_2', text: 'Recalled note', groupId: 'grp_1' });
+    // Deduplicates if the same id appears in both pinned and recalled.
+    const collected = collectTurnRecalledNotes(true, true, [pinned], [pinned, recalled]);
+    expect(collected).toHaveLength(2);
+    expect(collected[0]).toMatchObject({ id: 'm_1', source: 'pinned', scope: 'project', cwd: '/repo/app' });
+    expect(collected[1]).toMatchObject({ id: 'm_2', source: 'recalled', scope: 'group', groupId: 'grp_1' });
+    expect(
+      mergeRecalledMemoryNotes(collected, [collected[0]!, { id: 'm_3', text: 'Third', source: 'recalled', scope: 'global' }]),
+    ).toHaveLength(3);
+
+    const parts: MessagePart[] = [{ type: 'memory-recalled', notes: collected }];
+    const segs = segments(parts, true);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]!.kind).toBe('memory-recalled');
+    // Live reply with only memory-recalled still shows the typing indicator until the agent writes.
+    expect(shownSegments(segs, false, true).typing).toBe(true);
+    // Passed reply hides memory-recalled disclosure.
+    expect(shownSegments(segs, true, false).shown).toEqual([]);
+    // Focus reading folds memory-recalled in the detail layer.
+    expect(segmentLayer('memory-recalled', false)).toBe('detail');
+  });
+
+  it('still allows automatic retry and fresh-session recovery when pinned or recalled memory is attached before a pre-output failure', async () => {
+    settings.setLimits({ turnRetries: 1 });
+    try {
+      store.saveMemoryNote(note({ id: 'm_pin', text: 'Always reply in bullet points.', pinned: 'user' }));
+      store.saveMemoryNote(note({ id: 'm_deploy', text: 'Deploy with scripts/deploy.sh.' }));
+      const conv = conversation({ mode: 'relay' });
+
+      // 1. Fresh turn fails transiently before any agent output: agentSaid() must stay false so turnRetries retries and succeeds.
+      let attemptCount = 0;
+      fake.fail = () => (++attemptCount === 1 ? new Error('HTTP 503 service unavailable') : undefined);
+      fake.reply = () => 'Recovered on retry.';
+      await orchestrator.send(conv.id, 'First question');
+      await finish(conv.id);
+
+      expect(attemptCount).toBe(2);
+      const [firstReply] = agentMessages(store.get(conv.id)!);
+      expect(firstReply!.status).toBe('done');
+      expect(textOf(firstReply!)).toBe('Recovered on retry.');
+      const firstRecalledParts = firstReply!.parts.filter((p) => p.type === 'memory-recalled');
+      expect(firstRecalledParts).toHaveLength(1);
+      expect((firstRecalledParts[0] as Extract<MessagePart, { type: 'memory-recalled' }>).notes.map((n) => n.id)).toEqual(['m_pin']);
+
+      // 2. Resumed turn fails with stale session before any output while a recalled note is attached:
+      // freshSessionRetry() must NOT be blocked by memory-recalled, and the fresh retry replaces the disclosure cleanly.
+      let secondCalls = 0;
+      fake.fail = (_name, sessionId) => (++secondCalls === 1 && sessionId ? new Error('no conversation found with session id') : undefined);
+      fake.reply = () => 'Recovered with fresh session.';
+      await orchestrator.send(conv.id, 'How do we deploy?');
+      await finish(conv.id);
+
+      expect(secondCalls).toBe(2);
+      const secondReply = agentMessages(store.get(conv.id)!)[1]!;
+      expect(secondReply.status).toBe('done');
+      expect(textOf(secondReply)).toBe('Recovered with fresh session.');
+      const secondRecalled = secondReply.parts.find(
+        (p): p is Extract<MessagePart, { type: 'memory-recalled' }> => p.type === 'memory-recalled',
+      );
+      expect(secondRecalled).toBeDefined();
+      expect(secondRecalled!.notes.map((n) => ({ id: n.id, source: n.source }))).toEqual([
+        { id: 'm_pin', source: 'pinned' },
+        { id: 'm_deploy', source: 'recalled' },
+      ]);
+    } finally {
+      settings.setLimits({ turnRetries: 0 });
+    }
   });
 });

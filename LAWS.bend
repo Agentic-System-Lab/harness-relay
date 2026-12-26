@@ -8169,3 +8169,31 @@ law discovery_clarify_reuses_without_followup_when_not_from_plan:
 law discovery_clarify_reuses_without_followup_when_plan_empty:
   for fp: Bool
   {Proj.discovery_clarify_action(True{}, fp, False{}) == Proj.ClarifyReuseOnly{} : Proj.DiscoveryClarifyAction}
+
+# Turn recalled-memory disclosure: never leaks when memory is off, never repeats pinned notes on resumed sessions,
+# and includes both budgeted pinned notes and turn-recalled notes on fresh sessions.
+law turn_recalled_disabled_never_leaks:
+  for is_fresh: Bool
+  for has_pinned: Bool
+  for has_recalled: Bool
+  {Feat.turn_recalled_sources(False{}, is_fresh, has_pinned, has_recalled) == Feat.TurnMemNone{} : Feat.TurnMemorySources}
+
+law turn_recalled_resumed_never_repeats_pinned_when_no_recall:
+  for has_pinned: Bool
+  {Feat.turn_recalled_sources(True{}, False{}, has_pinned, False{}) == Feat.TurnMemNone{} : Feat.TurnMemorySources}
+
+law turn_recalled_resumed_only_discloses_recalled:
+  for has_pinned: Bool
+  {Feat.turn_recalled_sources(True{}, False{}, has_pinned, True{}) == Feat.TurnMemRecalledOnly{} : Feat.TurnMemorySources}
+
+law turn_recalled_fresh_includes_both:
+  {Feat.turn_recalled_sources(True{}, True{}, True{}, True{}) == Feat.TurnMemBoth{} : Feat.TurnMemorySources}
+
+law turn_recalled_fresh_pinned_only:
+  {Feat.turn_recalled_sources(True{}, True{}, True{}, False{}) == Feat.TurnMemPinnedOnly{} : Feat.TurnMemorySources}
+
+law turn_recalled_fresh_recalled_only:
+  {Feat.turn_recalled_sources(True{}, True{}, False{}, True{}) == Feat.TurnMemRecalledOnly{} : Feat.TurnMemorySources}
+
+law turn_recalled_fresh_empty:
+  {Feat.turn_recalled_sources(True{}, True{}, False{}, False{}) == Feat.TurnMemNone{} : Feat.TurnMemorySources}

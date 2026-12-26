@@ -5120,4 +5120,53 @@ describe('Store schedules', () => {
     const memCols2 = (repaired97.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
     expect(memCols2).toContain('kind');
   });
+
+  it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {
+    const store = new Store(db);
+    const conv = { ...sampleConversation(), id: 'c_mem_rec' };
+    store.create(conv);
+    const validMsg: ChatMessage = {
+      id: 'm_rec_1',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Claude',
+      provider: 'claude',
+      createdAt: 100,
+      status: 'done',
+      parts: [
+        {
+          type: 'memory-recalled',
+          notes: [
+            { id: 'm_1', text: 'Always test first.', source: 'pinned', scope: 'global', basis: 'user', kind: 'preference' },
+            { id: 'm_2', text: 'Use pnpm here.', source: 'recalled', scope: 'project', cwd: '/repo/app', basis: 'checked', kind: 'fact' },
+          ],
+        },
+        { type: 'text', text: 'Done.' },
+      ],
+    };
+    conv.messages.push(validMsg);
+    store.saveMessage(conv.id, validMsg, true);
+
+    const reloaded = new Store(reopen()).get(conv.id)!;
+    expect(reloaded.messages[0]!.parts[0]).toEqual(validMsg.parts[0]);
+
+    // Corrupt r.data directly with null, missing fields, and unknown enum values — must sanitize cleanly without throwing.
+    db.prepare("UPDATE message_parts SET data = ? WHERE message_id = ? AND type = 'memory-recalled'").run(
+      JSON.stringify({
+        notes: [
+          null,
+          'bad',
+          { id: '', text: 'empty id', source: 'pinned', scope: 'global' },
+          { id: 'm_bad_src', text: 'bad source', source: 'unknown', scope: 'global' },
+          { id: 'm_bad_scope', text: 'bad scope', source: 'pinned', scope: 'mars' },
+          { id: 'm_ok', text: 'Valid with bad enums', source: 'recalled', scope: 'group', groupId: 'g1', basis: 'bogus', kind: 'bogus' },
+        ],
+      }),
+      validMsg.id,
+    );
+    const sanitized = new Store(reopen()).get(conv.id)!.messages[0]!.parts[0];
+    expect(sanitized).toEqual({
+      type: 'memory-recalled',
+      notes: [{ id: 'm_ok', text: 'Valid with bad enums', source: 'recalled', scope: 'group', groupId: 'g1' }],
+    });
+  });
 });

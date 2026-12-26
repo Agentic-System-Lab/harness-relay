@@ -85,6 +85,7 @@ import type {
   MemoryAuthor,
   MemoryNote,
   MemoryPartNote,
+  RecalledMemoryNote,
   SecretAsk,
   SkillInvocation,
   SkillUse,
@@ -849,6 +850,32 @@ function toPart(r: PartRow): MessagePart {
       const notes = parseJson<{ notes?: unknown }>(r.data, {}).notes;
       return { type: 'memory', notes: Array.isArray(notes) ? (notes as MemoryPartNote[]) : [] };
     }
+    case 'memory-recalled': {
+      const raw = parseJson<{ notes?: unknown }>(r.data, {}).notes;
+      const notes: RecalledMemoryNote[] = [];
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (!item || typeof item !== 'object') continue;
+          const n = item as Record<string, unknown>;
+          if (typeof n.id !== 'string' || !n.id || typeof n.text !== 'string' || !n.text) continue;
+          if (n.source !== 'pinned' && n.source !== 'recalled') continue;
+          if (n.scope !== 'global' && n.scope !== 'project' && n.scope !== 'group') continue;
+          notes.push({
+            id: n.id,
+            text: n.text,
+            source: n.source,
+            scope: n.scope,
+            ...(typeof n.cwd === 'string' && n.cwd ? { cwd: n.cwd } : {}),
+            ...(typeof n.groupId === 'string' && n.groupId ? { groupId: n.groupId } : {}),
+            ...(typeof n.basis === 'string' && (MEMORY_BASES as readonly string[]).includes(n.basis)
+              ? { basis: n.basis as MemoryNote['basis'] }
+              : {}),
+            ...(typeof n.kind === 'string' && (MEMORY_KINDS as readonly string[]).includes(n.kind) ? { kind: n.kind as MemoryKind } : {}),
+          });
+        }
+      }
+      return { type: 'memory-recalled', notes };
+    }
     case 'task': {
       const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown; lang?: unknown; againFrom?: unknown }>(r.data, {});
       return {
@@ -1000,6 +1027,7 @@ function partColumns(p: MessagePart): (string | null)[] {
     case 'approval':
     case 'attachment':
     case 'memory':
+    case 'memory-recalled':
     case 'task':
     case 'schedule':
     case 'outbox':

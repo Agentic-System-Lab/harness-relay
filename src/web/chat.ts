@@ -565,6 +565,8 @@ export type Segment =
   | { kind: 'handover'; part: HandoverPart; key: number }
   /** What the reply saved to long-term memory. */
   | { kind: 'memory'; part: MemoryPart; key: number }
+  /** Long-term memory notes injected into this turn's prompt (collapsible disclosure). */
+  | { kind: 'memory-recalled'; part: MemoryRecalledPart; key: number }
   /** What the reply did in its task group (messages to other threads, cards, its thread's purpose). */
   | { kind: 'task'; part: TaskPart; key: number }
   /** A schedule the reply proposed, for the user to create or dismiss. */
@@ -589,6 +591,7 @@ export type Segment =
 
 export type OutboxPart = Extract<MessagePart, { type: 'outbox' }>;
 export type MemoryPart = Extract<MessagePart, { type: 'memory' }>;
+export type MemoryRecalledPart = Extract<MessagePart, { type: 'memory-recalled' }>;
 export type TaskPart = Extract<MessagePart, { type: 'task' }>;
 export type SchedulePart = Extract<MessagePart, { type: 'schedule' }>;
 
@@ -670,6 +673,9 @@ export function segments(parts: MessagePart[], live = true): Segment[] {
       case 'memory':
         if (p.notes.length) pushOther({ kind: 'memory', part: p, key: i });
         break;
+      case 'memory-recalled':
+        if (p.notes.length) pushOther({ kind: 'memory-recalled', part: p, key: i });
+        break;
       case 'task':
         if (p.actions.length) pushOther({ kind: 'task', part: p, key: i });
         break;
@@ -721,7 +727,7 @@ export function shownSegments(segs: Segment[], passed: boolean, live: boolean): 
     shown: passed
       ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'task' || s.kind === 'schedule' || s.kind === 'job')
       : segs,
-    typing: live && segs.every((s) => s.kind === 'notice'),
+    typing: live && segs.every((s) => s.kind === 'notice' || s.kind === 'memory-recalled'),
   };
 }
 

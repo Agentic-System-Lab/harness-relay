@@ -10852,3 +10852,24 @@ def Laws.discovery_clarify_reuses_without_followup_when_plan_empty(fp):
       {==}
     case True{}:
       {==}
+
+def Laws.turn_recalled_disabled_never_leaks(is_fresh, has_pinned, has_recalled):
+  {==}
+
+def Laws.turn_recalled_resumed_never_repeats_pinned_when_no_recall(has_pinned):
+  {==}
+
+def Laws.turn_recalled_resumed_only_discloses_recalled(has_pinned):
+  {==}
+
+def Laws.turn_recalled_fresh_includes_both():
+  {==}
+
+def Laws.turn_recalled_fresh_pinned_only():
+  {==}
+
+def Laws.turn_recalled_fresh_recalled_only():
+  {==}
+
+def Laws.turn_recalled_fresh_empty():
+  {==}

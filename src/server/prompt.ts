@@ -991,17 +991,28 @@ export function renderBudgetedMemoryLines(
   }
 }
 
+const PINNED_MEMORY_WRAPPER = '\nThese notes are loaded with every conversation they hold in:\n<memory_notes>\n\n</memory_notes>';
+
+/** The exact pinned notes that fit into the briefing's `<memory_notes>` token and character budget. */
+export function budgetedPinnedNotes(pinned: readonly MemoryNote[]): MemoryNote[] {
+  return renderBudgetedMemoryLines(pinned, {
+    maxTokens: MEMORY_LIMITS.pinnedTokens,
+    maxChars: MEMORY_LIMITS.pinnedChars,
+    wrapper: PINNED_MEMORY_WRAPPER,
+    clippable: (n) => n.pinned === 'user',
+  }).included;
+}
+
 /**
  * The briefing's long-term memory: what it is for (the agent judges what is worth keeping), how to
  * save, correct and set aside a note, and the pinned notes, as data. `cwd`: the conversation's first
  * working directory, which a note of scope "project" holds in.
  */
 export function longTermSection(cwd: string, pinned: readonly MemoryNote[], review: boolean): string {
-  const wrapper = '\nThese notes are loaded with every conversation they hold in:\n<memory_notes>\n\n</memory_notes>';
   const { lines } = renderBudgetedMemoryLines(pinned, {
     maxTokens: MEMORY_LIMITS.pinnedTokens,
     maxChars: MEMORY_LIMITS.pinnedChars,
-    wrapper,
+    wrapper: PINNED_MEMORY_WRAPPER,
     clippable: (n) => n.pinned === 'user',
   });
   const notes = lines.length

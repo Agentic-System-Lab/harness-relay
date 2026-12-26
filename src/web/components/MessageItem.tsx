@@ -49,7 +49,7 @@ import { withoutMemoryBlocks } from '../../shared/memory';
 import { withoutTaskBlocks } from '../../shared/task';
 import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
-import { cardEntry } from '../memory';
+import { cardEntry, folderName } from '../memory';
 import { approvalExplanation, approvalImpacts, folderShortName } from '../commandExplain';
 import { api } from '../api';
 import { hashFor, settingsHref } from '../route';
@@ -83,6 +83,7 @@ import {
   type ToolItem,
   type ToolPart,
   type MemoryPart,
+  type MemoryRecalledPart,
   type TaskPart,
   type SchedulePart,
   type OutboxPart,
@@ -736,6 +737,52 @@ function TaskPartCard({ part }: { part: TaskPart }) {
         })}
       </ul>
     </section>
+  );
+}
+
+/**
+ * Collapsible disclosure showing the exact long-term memory notes injected into this turn's prompt
+ * (budgeted pinned notes on fresh sessions plus turn-recalled notes). Dropped on shared pages.
+ */
+function MemoryRecalledDisclosure({ part, className }: { part: MemoryRecalledPart; className?: string }) {
+  const t = useT();
+  const r = t.longTerm.recalled;
+  const count = part.notes.length;
+  return (
+    <details className={`memory-recalled${className ? ` ${className}` : ''}`} aria-label={r.title(count)}>
+      <summary className="memory-recalled-summary">
+        <span className="memory-recalled-icon" aria-hidden>
+          <MemoryIcon size={14} />
+        </span>
+        <span className="memory-recalled-label">{r.title(count)}</span>
+        <svg className="memory-recalled-caret" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </summary>
+      <ul className="memory-recalled-list">
+        {part.notes.map((n, i) => {
+          const scopeLabel =
+            n.scope === 'project' && n.cwd
+              ? t.longTerm.folder(folderName(n.cwd))
+              : n.scope === 'group'
+                ? r.groupScope
+                : t.longTerm.everywhere;
+          return (
+            <li key={`${n.id}-${i}`} className="memory-recalled-item">
+              <p className="memory-recalled-text">{n.text}</p>
+              <div className="memory-recalled-meta">
+                <span className={`memory-recalled-pill memory-recalled-source-${n.source}`}>{r.source[n.source]}</span>
+                <span className="memory-recalled-pill" title={n.cwd}>
+                  {scopeLabel}
+                </span>
+                {n.kind && <span className="memory-recalled-pill">{t.longTerm.kinds[n.kind]}</span>}
+                {n.basis && <span className="memory-recalled-pill">{t.longTerm.basis[n.basis]}</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }
 
@@ -3127,6 +3174,8 @@ function AgentMessage({
                 );
               case 'memory':
                 return <MemoryCard key={s.key} part={s.part} />;
+              case 'memory-recalled':
+                return <MemoryRecalledDisclosure key={s.key} part={s.part} className={segClass(i)} />;
               case 'task':
                 return <TaskPartCard key={s.key} part={s.part} />;
               case 'secrets':

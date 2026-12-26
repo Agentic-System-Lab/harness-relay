@@ -144,6 +144,8 @@ describe('what a shared page holds', () => {
       '.approval-done',
       '.approval-group',
       '.todo',
+      '.memory-card',
+      '.memory-recalled',
       '.changes-card',
       '.chat-head-actions',
       '.file-missing',
