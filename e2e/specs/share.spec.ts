@@ -916,7 +916,7 @@ test.describe('sharing as a secret gist', () => {
         await page.locator('.chat-head-actions').getByRole('button', { name: '分享', exact: true }).tap();
         const dialog = page.getByRole('dialog', { name: '把這段對話分享出去' });
         await expect(dialog).toBeVisible();
-        await dialog.getByRole('button', { name: '建立分享連結' }).click();
+        await dialog.getByRole('button', { name: '建立分享連結' }).tap();
 
         await expect(dialog).toContainText('要先安裝 GitHub CLI，才能建立連結。');
         const help = dialog.getByRole('alert').filter({ hasText: '找不到 GitHub CLI（gh）' });

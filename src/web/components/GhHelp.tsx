@@ -144,6 +144,9 @@ export function GhHelp({
 }) {
   const g = useT().share.gh;
   const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    setSignedIn(false);
+  }, [problem]);
   const view = ghHelpView(problem, signedIn);
   // Signed in here: the help says so and how to go on, no longer that gh is signed out (the share
   // dialog goes on by itself, and this help goes with it).
