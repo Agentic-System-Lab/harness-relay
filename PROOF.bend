@@ -18,6 +18,7 @@ import ./bend/custom_acp.bend as CustomAcp
 import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
+import ./bend/desktop_icons.bend as DeskIcons
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -9876,4 +9877,125 @@ def Laws.signed_win_app_accepts_matching_valid_update():
   {==}
 
 def Laws.unsigned_win_app_upgrades_seamlessly(installer_valid, signer_matches):
+  {==}
+
+# --- Desktop icons & Windows WSL transient install retry --------------------
+
+def Laws.desktop_ico_small_frames_are_always_dib():
+  {==}
+
+def Laws.desktop_ico_256_frame_is_png():
+  {==}
+
+def Laws.desktop_darwin_never_sets_window_icon(ico_on_disk):
+  match ico_on_disk:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_windows_prefers_ico_outside_asar():
+  {==}
+
+def Laws.desktop_windows_falls_back_to_png_without_ico():
+  {==}
+
+def Laws.desktop_linux_always_uses_png_window_icon(ico_on_disk):
+  match ico_on_disk:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_darwin_uses_template_tray_icon():
+  {==}
+
+def Laws.desktop_windows_uses_color_tray_icon():
+  {==}
+
+def Laws.desktop_linux_uses_color_tray_icon():
+  {==}
+
+def Laws.desktop_packaged_icons_valid_when_complete():
+  {==}
+
+def Laws.desktop_packaged_icons_require_runtime_pngs(plat, has_plat, has_dn):
+  match plat has_plat has_dn:
+    case DeskIcons.PlatDarwin{} _ _:
+      {==}
+    case DeskIcons.PlatWin32{} _ _:
+      {==}
+    case DeskIcons.PlatLinux{} _ _:
+      {==}
+
+def Laws.desktop_packaged_icons_require_platform_icon(plat, has_rt, has_dn):
+  match plat has_rt has_dn:
+    case DeskIcons.PlatDarwin{} False{} _:
+      {==}
+    case DeskIcons.PlatDarwin{} True{} _:
+      {==}
+    case DeskIcons.PlatWin32{} False{} _:
+      {==}
+    case DeskIcons.PlatWin32{} True{} _:
+      {==}
+    case DeskIcons.PlatLinux{} False{} _:
+      {==}
+    case DeskIcons.PlatLinux{} True{} _:
+      {==}
+
+def Laws.desktop_linux_packaged_icons_require_desktop_name(has_rt, has_plat):
+  match has_rt has_plat:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.wsl_install_never_exceeds_max_attempts(prob, trans):
+  match prob trans:
+    case _ _:
+      {==}
+
+def Laws.wsl_install_never_retries_non_transient(below, prob):
+  match below prob:
+    case False{} _:
+      {==}
+    case True{} Wsl.ProbFailed{}:
+      {==}
+    case True{} Wsl.ProbNone{}:
+      {==}
+    case True{} Wsl.ProbNotInstalled{}:
+      {==}
+    case True{} Wsl.ProbNotEnabled{}:
+      {==}
+    case True{} Wsl.ProbOld{}:
+      {==}
+    case True{} Wsl.ProbWsl1{}:
+      {==}
+    case True{} Wsl.ProbVirtualization{}:
+      {==}
+
+def Laws.wsl_install_never_retries_virtualization(below, trans):
+  match below trans:
+    case False{} _:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.wsl_install_never_retries_not_enabled(below, trans):
+  match below trans:
+    case False{} _:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.wsl_install_never_retries_not_installed(below, trans):
+  match below trans:
+    case False{} _:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.wsl_install_retries_transient_failed_within_budget():
   {==}

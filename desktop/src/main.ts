@@ -47,6 +47,7 @@ import { capture, spawnDetached } from '../../src/server/process';
 import { RELAY_FOLDER } from '../../src/shared/auth';
 import type { DesktopWslStatus, WslSetupPhase } from '../../src/shared/types';
 import { appLang, messages } from './i18n';
+import { trayIconPath, windowIconPath } from './icons';
 import {
   chatAddress,
   crashNotice,
@@ -526,7 +527,13 @@ function run(): void {
   app.setPath('sessionData', browser);
   const prefsFile = join(userData, 'desktop.json');
   const logFile = join(app.getPath('logs'), 'server.log');
-  const iconsDir = join(app.getAppPath(), 'icons');
+  const appPath = app.getAppPath();
+  const winIcon = windowIconPath({
+    platform: process.platform,
+    packaged: app.isPackaged,
+    appPath,
+    resourcesPath: process.resourcesPath,
+  });
 
   let prefs: DesktopPrefs = loadPrefs(prefsFile);
   /** The app's words: in the language the chat in its window shows (i18n.ts), the system's until it has told. */
@@ -1476,7 +1483,7 @@ function run(): void {
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#141415' : '#ffffff',
       // On Windows and Linux the menu bar shows with Alt (its Quit is there when a tray icon is hidden).
       autoHideMenuBar: true,
-      ...(process.platform === 'darwin' ? {} : { icon: join(iconsDir, 'app.png') }),
+      ...(winIcon ? { icon: winIcon } : {}),
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true },
     };
   }
@@ -1997,7 +2004,7 @@ function run(): void {
 
   /** Linux: the autostart entry that starts `command` hidden at login. */
   function writeAutostart(command: string[]): void {
-    const entry = desktopEntry({ name: 'Harness Relay', comment: t.open, exec: [...command, HIDDEN_ARG] });
+    const entry = desktopEntry({ name: 'Harness Relay', comment: t.open, icon: 'harness-relay', exec: [...command, HIDDEN_ARG] });
     setAutostart(autostartFile(process.env, homedir()), true, entry);
   }
 
@@ -2175,9 +2182,9 @@ function run(): void {
   }
 
   function createTray(): void {
-    const mac = process.platform === 'darwin';
-    const image = nativeImage.createFromPath(join(iconsDir, mac ? 'trayTemplate.png' : 'tray.png'));
-    if (mac) image.setTemplateImage(true);
+    const { path: iconPath, template } = trayIconPath({ platform: process.platform, appPath });
+    const image = nativeImage.createFromPath(iconPath);
+    if (template) image.setTemplateImage(true);
     tray = new Tray(image);
     // On Windows a click opens the chat; the menu is on the right button.
     if (process.platform === 'win32') {
@@ -2315,7 +2322,7 @@ function run(): void {
           sources,
           dark: nativeTheme.shouldUseDarkColors,
           lang: appLang(prefs.lang, app.getPreferredSystemLanguages()),
-          ...(process.platform === 'darwin' ? {} : { icon: join(iconsDir, 'app.png') }),
+          ...(winIcon ? { icon: winIcon } : {}),
           labels: {
             title: t.pickDisplayTitle,
             screens: t.pickDisplayScreens,

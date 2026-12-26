@@ -19,6 +19,7 @@ import ./bend/avatars.bend as Avatars
 import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
+import ./bend/desktop_icons.bend as DeskIcons
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -7441,3 +7442,82 @@ law unsigned_win_app_upgrades_seamlessly:
   for installer_valid: Bool
   for signer_matches: Bool
   {Sec.win_update_allowed(Sec.WinCurNotSigned{}, installer_valid, signer_matches) == True{} : Bool}
+
+# --- Desktop icons & Windows WSL transient install retry --------------------
+
+law desktop_ico_small_frames_are_always_dib:
+  {DeskIcons.ico_entry_encoding(False{}) == DeskIcons.EncDib{} : DeskIcons.IcoEncoding}
+
+law desktop_ico_256_frame_is_png:
+  {DeskIcons.ico_entry_encoding(True{}) == DeskIcons.EncPng{} : DeskIcons.IcoEncoding}
+
+law desktop_darwin_never_sets_window_icon:
+  for ico_on_disk: Bool
+  {DeskIcons.window_icon_kind(DeskIcons.PlatDarwin{}, ico_on_disk) == DeskIcons.WinIconNone{} : DeskIcons.WindowIconKind}
+
+law desktop_windows_prefers_ico_outside_asar:
+  {DeskIcons.window_icon_kind(DeskIcons.PlatWin32{}, True{}) == DeskIcons.WinIconIco{} : DeskIcons.WindowIconKind}
+
+law desktop_windows_falls_back_to_png_without_ico:
+  {DeskIcons.window_icon_kind(DeskIcons.PlatWin32{}, False{}) == DeskIcons.WinIconPng{} : DeskIcons.WindowIconKind}
+
+law desktop_linux_always_uses_png_window_icon:
+  for ico_on_disk: Bool
+  {DeskIcons.window_icon_kind(DeskIcons.PlatLinux{}, ico_on_disk) == DeskIcons.WinIconPng{} : DeskIcons.WindowIconKind}
+
+law desktop_darwin_uses_template_tray_icon:
+  {DeskIcons.tray_icon_kind(DeskIcons.PlatDarwin{}) == DeskIcons.TrayTemplate{} : DeskIcons.TrayIconKind}
+
+law desktop_windows_uses_color_tray_icon:
+  {DeskIcons.tray_icon_kind(DeskIcons.PlatWin32{}) == DeskIcons.TrayColor{} : DeskIcons.TrayIconKind}
+
+law desktop_linux_uses_color_tray_icon:
+  {DeskIcons.tray_icon_kind(DeskIcons.PlatLinux{}) == DeskIcons.TrayColor{} : DeskIcons.TrayIconKind}
+
+law desktop_packaged_icons_valid_when_complete:
+  {Bool.and(DeskIcons.packaged_icons_valid(DeskIcons.PlatDarwin{}, True{}, True{}, False{}), Bool.and(DeskIcons.packaged_icons_valid(DeskIcons.PlatWin32{}, True{}, True{}, False{}), DeskIcons.packaged_icons_valid(DeskIcons.PlatLinux{}, True{}, True{}, True{}))) == True{} : Bool}
+
+law desktop_packaged_icons_require_runtime_pngs:
+  for plat: DeskIcons.DesktopPlatform
+  for has_plat: Bool
+  for has_dn: Bool
+  {DeskIcons.packaged_icons_valid(plat, False{}, has_plat, has_dn) == False{} : Bool}
+
+law desktop_packaged_icons_require_platform_icon:
+  for plat: DeskIcons.DesktopPlatform
+  for has_rt: Bool
+  for has_dn: Bool
+  {DeskIcons.packaged_icons_valid(plat, has_rt, False{}, has_dn) == False{} : Bool}
+
+law desktop_linux_packaged_icons_require_desktop_name:
+  for has_rt: Bool
+  for has_plat: Bool
+  {DeskIcons.packaged_icons_valid(DeskIcons.PlatLinux{}, has_rt, has_plat, False{}) == False{} : Bool}
+
+law wsl_install_never_exceeds_max_attempts:
+  for prob: Wsl.WslProblemKind
+  for trans: Bool
+  {Wsl.wsl_should_retry_install(False{}, prob, trans) == False{} : Bool}
+
+law wsl_install_never_retries_non_transient:
+  for below: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_should_retry_install(below, prob, False{}) == False{} : Bool}
+
+law wsl_install_never_retries_virtualization:
+  for below: Bool
+  for trans: Bool
+  {Wsl.wsl_should_retry_install(below, Wsl.ProbVirtualization{}, trans) == False{} : Bool}
+
+law wsl_install_never_retries_not_enabled:
+  for below: Bool
+  for trans: Bool
+  {Wsl.wsl_should_retry_install(below, Wsl.ProbNotEnabled{}, trans) == False{} : Bool}
+
+law wsl_install_never_retries_not_installed:
+  for below: Bool
+  for trans: Bool
+  {Wsl.wsl_should_retry_install(below, Wsl.ProbNotInstalled{}, trans) == False{} : Bool}
+
+law wsl_install_retries_transient_failed_within_budget:
+  {Wsl.wsl_should_retry_install(True{}, Wsl.ProbFailed{}, True{}) == True{} : Bool}

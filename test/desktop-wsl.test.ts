@@ -17,6 +17,7 @@ import {
   forwarded,
   hasRebootedSince,
   isRebootRequiredResult,
+  isTransientWslInstallError,
   isUacCancelled,
   MIGRATE_DATA_SCRIPT,
   migrationGate,
@@ -32,6 +33,7 @@ import {
   rebootFailureOutcome,
   serverKey,
   serverRuntime,
+  shouldRetryWslInstall,
   spawnWslServer,
   systemBootAt,
   UPGRADE_SCRIPT,
@@ -756,6 +758,124 @@ describe('setting the distribution up', () => {
       ok: false,
       problem: 'failed',
     });
+  });
+
+  it('retries transient HTTP/network failures during wsl --install and cleans up partial registrations', async () => {
+    const serviceUnavail =
+      "Failed to fetch the distribution list from 'https://raw.githubusercontent.com/microsoft/WSL/master/distributions/DistributionInfo.json'. Service unavailable (503).\nError code: Wsl/InstallDistro/HTTP_E_STATUS_SERVICE_UNAVAIL";
+    expect(isTransientWslInstallError(serviceUnavail)).toBe(true);
+    // Plain HTTP status messages without symbolic or hex HRESULT error codes must also match.
+    expect(isTransientWslInstallError('Service unavailable (503).')).toBe(true);
+    expect(isTransientWslInstallError('Bad Gateway (502)\n')).toBe(true);
+    expect(isTransientWslInstallError('Gateway Timeout (504)')).toBe(true);
+    expect(isTransientWslInstallError('Error code: Wsl/InstallDistro/HTTP_E_STATUS_BAD_GATEWAY')).toBe(true);
+    expect(isTransientWslInstallError('Error code: Wsl/InstallDistro/0x801901f7')).toBe(true);
+    expect(isTransientWslInstallError('Error code: Wsl/InstallDistro/WININET_E_TIMEOUT')).toBe(true);
+    expect(isTransientWslInstallError('Error code: Wsl/InstallDistro/HTTP_E_STATUS_NOT_FOUND')).toBe(false);
+    expect(isTransientWslInstallError('HCS_E_HYPERV_NOT_INSTALLED')).toBe(false);
+
+    expect(shouldRetryWslInstall({ attempt: 1, maxAttempts: 3, problem: 'failed', transient: true })).toBe(true);
+    expect(shouldRetryWslInstall({ attempt: 3, maxAttempts: 3, problem: 'failed', transient: true })).toBe(false);
+    expect(shouldRetryWslInstall({ attempt: 1, maxAttempts: 3, problem: 'failed', transient: false })).toBe(false);
+    expect(shouldRetryWslInstall({ attempt: 1, maxAttempts: 3, problem: 'virtualization', transient: true })).toBe(false);
+
+    // Succeeds on attempt 2 after a transient 503 (with a partial registration cleaned up before retry).
+    let installCalls = 0;
+    let listCalls = 0;
+    const calls: string[][] = [];
+    const delays: number[] = [];
+    let installing = 0;
+    const retryHost: WslHost = {
+      async run(args) {
+        calls.push(args);
+        if (args[0] === '--version') return { code: 0, stdout: 'WSL version: 3.0.5.0', stderr: '' };
+        if (args[0] === '--list') {
+          listCalls++;
+          // Second list (after failed install #1) reports a half-registered distro to verify --unregister cleanup.
+          return { code: 0, stdout: listCalls === 2 ? `${WSL_DISTRO}\r\n` : 'Ubuntu\r\n', stderr: '' };
+        }
+        if (args[0] === '--unregister') return { code: 0, stdout: '', stderr: '' };
+        if (args[0] === '--install') {
+          installCalls++;
+          if (installCalls === 1) return { code: 1, stdout: '', stderr: serviceUnavail };
+          return { code: 0, stdout: '', stderr: '' };
+        }
+        if (args[0] === '--terminate') return { code: 0, stdout: '', stderr: '' };
+        if (args.includes('root')) return { code: 0, stdout: 'provisioned\n', stderr: '' };
+        return { code: 0, stdout: '/home/relay/.harness-relay/server/k\n', stderr: '' };
+      },
+    };
+    const ok = await prepareWsl({
+      ...base,
+      host: retryHost,
+      installing: () => installing++,
+      installAttempts: 3,
+      installRetryDelayMs: 1000,
+      sleep: async (ms) => void delays.push(ms),
+    });
+    expect(ok).toEqual({ ok: true, serverDir: '/home/relay/.harness-relay/server/k', installed: true });
+    expect(installCalls).toBe(2);
+    expect(installing).toBe(1); // notification only fired once
+    expect(delays).toEqual([1000]);
+    expect(calls.some((c) => c[0] === '--unregister' && c[1] === WSL_DISTRO)).toBe(true);
+
+    // Stops after exhausting maxAttempts on persistent 503, and never retries non-transient failures.
+    let persistentCalls = 0;
+    const persistentDelays: number[] = [];
+    const persistentHost: WslHost = {
+      async run(args) {
+        if (args[0] === '--version') return { code: 0, stdout: 'WSL version: 3.0.5.0', stderr: '' };
+        if (args[0] === '--list') return { code: 0, stdout: '', stderr: '' };
+        if (args[0] === '--install') {
+          persistentCalls++;
+          return { code: 1, stdout: '', stderr: serviceUnavail };
+        }
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    };
+    const exhausted = await prepareWsl({
+      ...base,
+      host: persistentHost,
+      installAttempts: 3,
+      installRetryDelayMs: 500,
+      sleep: async (ms) => void persistentDelays.push(ms),
+    });
+    expect(exhausted).toMatchObject({ ok: false, problem: 'failed' });
+    expect(persistentCalls).toBe(3);
+    expect(persistentDelays).toEqual([500, 1000]);
+
+    // Never retries non-transient HTTP 404 or permanent virtualization failures.
+    for (const errCase of [
+      { msg: 'Error code: Wsl/InstallDistro/HTTP_E_STATUS_NOT_FOUND', expectedProblem: 'failed' as const },
+      {
+        msg: 'Error code: Wsl/InstallDistro/Service/RegisterDistro/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED',
+        expectedProblem: 'virtualization' as const,
+      },
+    ]) {
+      let nonTransientCalls = 0;
+      const nonTransientDelays: number[] = [];
+      const nonTransientHost: WslHost = {
+        async run(args) {
+          if (args[0] === '--version') return { code: 0, stdout: 'WSL version: 3.0.5.0', stderr: '' };
+          if (args[0] === '--list') return { code: 0, stdout: '', stderr: '' };
+          if (args[0] === '--install') {
+            nonTransientCalls++;
+            return { code: 1, stdout: '', stderr: errCase.msg };
+          }
+          return { code: 0, stdout: '', stderr: '' };
+        },
+      };
+      const res = await prepareWsl({
+        ...base,
+        host: nonTransientHost,
+        installAttempts: 3,
+        installRetryDelayMs: 500,
+        sleep: async (ms) => void nonTransientDelays.push(ms),
+      });
+      expect(res).toMatchObject({ ok: false, problem: errCase.expectedProblem });
+      expect(nonTransientCalls).toBe(1);
+      expect(nonTransientDelays).toEqual([]);
+    }
   });
 });
 

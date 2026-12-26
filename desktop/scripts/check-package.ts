@@ -30,7 +30,7 @@
  *
  * Usage: tsx desktop/scripts/check-package.ts [--dir <folder electron-builder wrote to>]
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -38,6 +38,18 @@ import { fileURLToPath } from 'node:url';
 import { extractFile } from '@electron/asar';
 import { FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { installFakeClis } from '../../e2e/support/fake-cli';
+import {
+  DESKTOP_ICONS,
+  hasValidWindowsIconSet,
+  inspectIcns,
+  inspectIco,
+  inspectPeIcons,
+  LINUX_ICON_SIZES,
+  packagedIconsValid,
+  pngDimensions,
+  REQUIRED_ICNS_TYPES,
+  RUNTIME_ICON_FILES,
+} from '../src/icons';
 import { withoutOwnSettings } from '../src/selftest';
 import { encodeUpdateSource, updateSourceFrom } from '../src/updateSource';
 import { packagedApps } from './packaged';
@@ -165,10 +177,106 @@ async function main(): Promise<number> {
     }
     const shipped = join(app.resources, 'LICENSE');
     check(existsSync(shipped) && readFileSync(shipped).equals(license), "the repository's LICENSE is in its resources");
-    check(
-      fromArchive(join(app.resources, 'app.asar'), 'LICENSE')?.equals(license),
-      "the repository's LICENSE is in its archive, beside its package.json",
-    );
+    const archive = join(app.resources, 'app.asar');
+    check(fromArchive(archive, 'LICENSE')?.equals(license), "the repository's LICENSE is in its archive, beside its package.json");
+    // Runtime icons inside app.asar (every platform).
+    const runtimeIconsOk = RUNTIME_ICON_FILES.every((file) => {
+      const spec = DESKTOP_ICONS.find((i) => i.file === file);
+      const data = fromArchive(archive, `icons/${file}`);
+      const dims = data ? pngDimensions(data) : undefined;
+      return !!spec && !!dims && dims.width === spec.size && dims.height === spec.size;
+    });
+    check(runtimeIconsOk, `the runtime icons are valid PNGs inside app.asar (${RUNTIME_ICON_FILES.join(', ')})`);
+    // Platform-specific application icons and window-association metadata.
+    if (process.platform === 'darwin') {
+      const icnsPath = join(app.resources, 'icon.icns');
+      const icns = existsSync(icnsPath) ? inspectIcns(readFileSync(icnsPath)) : { ok: false, types: [] as string[], error: 'missing' };
+      const hasSizes = icns.ok && REQUIRED_ICNS_TYPES.every((t) => icns.types.includes(t));
+      const plistPath = join(app.fuses, 'Contents', 'Info.plist');
+      const plistHasIcon =
+        existsSync(plistPath) && /<key>CFBundleIconFile<\/key>\s*<string>icon(?:\.icns)?<\/string>/.test(readFileSync(plistPath, 'utf8'));
+      const macIconOk = hasSizes && plistHasIcon;
+      check(macIconOk, `macOS icon.icns has small and Retina frames (${icns.types.join(', ') || icns.error}) and Info.plist names it`);
+      check(
+        packagedIconsValid({ platform: 'darwin', hasRuntimePngs: runtimeIconsOk, hasPlatformIcon: macIconOk, hasDesktopName: true }),
+        'macOS packaged icon completeness gate passes',
+      );
+    } else if (process.platform === 'win32') {
+      const icoPath = join(app.resources, 'icon.ico');
+      const ico = existsSync(icoPath) ? inspectIco(readFileSync(icoPath)) : { ok: false, entries: [], error: 'missing' };
+      const icoOk = ico.ok && hasValidWindowsIconSet(ico.entries);
+      check(icoOk, `Windows resources/icon.ico exists outside app.asar with DIB (<256) and PNG (256) frames`);
+      const pe = inspectPeIcons(readFileSync(app.exe));
+      // Windows Shell always renders the primary (lowest-ID) RT_GROUP_ICON resource.
+      const primaryGroup = pe.groups[0];
+      const peOk = pe.ok && !!primaryGroup && hasValidWindowsIconSet(primaryGroup.entries);
+      check(
+        peOk,
+        `Windows executable primary RT_GROUP_ICON embeds valid DIB (<256) and PNG (256) frames${pe.error ? ` (${pe.error})` : ''}`,
+      );
+      check(
+        packagedIconsValid({ platform: 'win32', hasRuntimePngs: runtimeIconsOk, hasPlatformIcon: icoOk && peOk, hasDesktopName: true }),
+        'Windows packaged icon completeness gate passes',
+      );
+    } else if (process.platform === 'linux') {
+      const pkgRaw = fromArchive(archive, 'package.json')?.toString('utf8');
+      let pkg: { desktopName?: string } = {};
+      if (pkgRaw) {
+        try {
+          pkg = JSON.parse(pkgRaw) as { desktopName?: string };
+        } catch {
+          pkg = {};
+        }
+      }
+      const desktopNameOk = pkg.desktopName === 'harness-relay.desktop';
+      check(desktopNameOk, 'Linux app.asar package.json sets desktopName for Wayland/X11 window-icon association');
+      // When an AppImage was built in `dir` (Release / desktop:dist), inspect the shipped AppImage directly;
+      // otherwise (CI `--linux dir`), check the build resource hicolor icon set electron-builder consumes.
+      const appImages = readdirSync(dir).filter((f) => f.endsWith('.AppImage'));
+      let hicolorOk = false;
+      let appImageDesktopOk = true;
+      if (appImages.length > 0) {
+        const tmp = mkdtempSync(join(tmpdir(), 'relay-check-appimage-'));
+        try {
+          const appImagePath = join(dir, appImages[0]!);
+          execFileSync(appImagePath, ['--appimage-extract', 'harness-relay.desktop'], { cwd: tmp, stdio: 'ignore', timeout: 60_000 });
+          execFileSync(appImagePath, ['--appimage-extract', 'usr/share/icons/hicolor'], { cwd: tmp, stdio: 'ignore', timeout: 60_000 });
+          const desktopFile = join(tmp, 'squashfs-root', 'harness-relay.desktop');
+          const desktopContent = existsSync(desktopFile) ? readFileSync(desktopFile, 'utf8') : '';
+          appImageDesktopOk = desktopContent.includes('Icon=harness-relay') && desktopContent.includes('StartupWMClass=harness-relay');
+          hicolorOk = LINUX_ICON_SIZES.every((size) => {
+            const file = join(tmp, 'squashfs-root', 'usr', 'share', 'icons', 'hicolor', `${size}x${size}`, 'apps', 'harness-relay.png');
+            if (!existsSync(file)) return false;
+            const dims = pngDimensions(readFileSync(file));
+            return !!dims && dims.width === size && dims.height === size;
+          });
+        } catch {
+          hicolorOk = false;
+          appImageDesktopOk = false;
+        } finally {
+          rmSync(tmp, { recursive: true, force: true });
+        }
+        check(appImageDesktopOk, `Linux AppImage bundles harness-relay.desktop with Icon and StartupWMClass`);
+      } else {
+        const iconsDir = join(DESKTOP, 'build', 'resources', 'icons');
+        hicolorOk = LINUX_ICON_SIZES.every((size) => {
+          const file = join(iconsDir, `${size}x${size}.png`);
+          if (!existsSync(file)) return false;
+          const dims = pngDimensions(readFileSync(file));
+          return !!dims && dims.width === size && dims.height === size;
+        });
+      }
+      check(hicolorOk, `Linux freedesktop hicolor icon set has every standard size (${LINUX_ICON_SIZES.join(', ')})`);
+      check(
+        packagedIconsValid({
+          platform: 'linux',
+          hasRuntimePngs: runtimeIconsOk,
+          hasPlatformIcon: hicolorOk && appImageDesktopOk,
+          hasDesktopName: desktopNameOk,
+        }),
+        'Linux packaged icon completeness gate passes',
+      );
+    }
     // The token for the app's updates, if it was built with one, is its main process's alone (desktop/scripts/build.ts).
     const bundles = ['server.mjs', 'relaySandboxHost.mjs', 'piGate.js']
       .map((name) => join(server, name))
@@ -178,7 +286,7 @@ async function main(): Promise<number> {
       bundles.length === 3 && bundles.every((path) => !token.test(readFileSync(path, 'latin1'))),
       'no file the server runs holds a GitHub token',
     );
-    const main = fromArchive(join(app.resources, 'app.asar'), 'main.cjs')?.toString('latin1');
+    const main = fromArchive(archive, 'main.cjs')?.toString('latin1');
     check(main !== undefined && !token.test(main), "the app's main process holds no GitHub token as text (only encoded)");
     // What it was built to download its updates with, as this environment names it.
     const source = updateSourceFrom(process.env);
