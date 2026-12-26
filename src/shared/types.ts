@@ -8324,7 +8324,8 @@ export type TtsLocalBackendPref = (typeof TTS_LOCAL_BACKENDS)[number];
 export type TtsLocalBackendId = Exclude<TtsLocalBackendPref, 'auto'>;
 
 export type TtsGpuKind = 'metal' | 'cuda' | 'rocm' | 'none';
-export type TtsCudaWheelTag = 'cu128' | 'cu126' | 'cu124' | 'cu121';
+export type TtsCudaWheelTag = 'cu130' | 'cu128' | 'cu126' | 'cu124' | 'cu121';
+export type TtsCudaMemorySource = 'discrete-vram' | 'unified-ram' | 'unknown';
 export type TtsMemoryFit = OllamaMemoryFit;
 
 export interface TtsHardwareInfo {
@@ -8333,9 +8334,11 @@ export interface TtsHardwareInfo {
   gpuLabel: string;
   cudaMajor?: 12 | 13;
   cudaWheelTag?: TtsCudaWheelTag;
-  /** Total GPU VRAM (CUDA) or unified memory (Apple Silicon) in bytes, when available. */
+  /** True when the active GPU shares unified system memory (Apple Silicon Metal or Linux ARM64 NVIDIA unified-memory SoCs like GB10/Jetson). */
+  unifiedMemory?: boolean;
+  /** Total GPU VRAM (CUDA) or unified memory (Apple Silicon / ARM64 unified CUDA) in bytes, when available. */
   gpuMemoryTotalBytes?: number;
-  /** Effective available GPU VRAM (CUDA) or unified Metal budget (Apple Silicon) in bytes. */
+  /** Effective available GPU VRAM (CUDA) or unified GPU memory budget in bytes. */
   gpuMemoryAvailableBytes?: number;
   /** Effective available host RAM budget in bytes (for CPU models). */
   ramAvailableBytes?: number;

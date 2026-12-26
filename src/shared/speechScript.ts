@@ -13,6 +13,8 @@ import {
   type Lang,
   type MessagePart,
   type Provider,
+  type TtsCudaMemorySource,
+  type TtsCudaWheelTag,
   type TtsEngineMode,
   type TtsLocalBackendId,
   type TtsLocalBackendPref,
@@ -147,8 +149,8 @@ export function ttsLocalFailureKind(o: { aborted: boolean; timedOut: boolean; ex
 
 /**
  * Mirrors `tts_select_local_backend` in `bend/voice_output.bend`.
- * Selects the effective local neural TTS backend across Apple Silicon (Metal/MLX), Linux NVIDIA
- * CUDA (`sherpa-cuda`), and universal CPU (`sherpa-cpu`).
+ * Selects the effective local neural TTS backend across Apple Silicon (Metal/MLX), Linux/Windows
+ * NVIDIA CUDA (`qwen-cuda`), and universal CPU (`sherpa-cpu`).
  */
 export function ttsSelectLocalBackend(o: {
   pref: TtsLocalBackendPref;
@@ -172,6 +174,46 @@ export function ttsSelectLocalBackend(o: {
   if (o.hasLinuxCuda) return 'qwen-cuda';
   if (o.isAppleSilicon && o.hasMlxPython) return 'mlx-metal';
   return 'sherpa-cpu';
+}
+
+/**
+ * Mirrors `tts_cuda_platform_supported` in `bend/voice_output.bend`.
+ * PyTorch publishes official CUDA wheels for Linux x64, Linux arm64 (e.g. DGX Spark / GB10 / Grace / Jetson),
+ * and Windows x64 — never macOS or Windows arm64.
+ */
+export function ttsCudaPlatformSupported(platform: string, arch: string): boolean {
+  return (platform === 'linux' && (arch === 'x64' || arch === 'arm64')) || (platform === 'win32' && arch === 'x64');
+}
+
+/**
+ * Mirrors `tts_cuda_wheel_tag` in `bend/voice_output.bend`.
+ * Maps platform, architecture, and driver-reported max CUDA version to the newest compatible
+ * PyTorch CUDA wheel index tag. Linux arm64 (`aarch64`) only has official CUDA wheels from `cu126` onward.
+ */
+export function ttsResolveCudaWheelTag(platform: string, arch: string, major: number, minor = 0): TtsCudaWheelTag | undefined {
+  if (!ttsCudaPlatformSupported(platform, arch)) return undefined;
+  if (!Number.isFinite(major) || !Number.isFinite(minor) || major < 12 || minor < 0) return undefined;
+  if (major >= 13) return 'cu130';
+  if (major === 12 && minor >= 8) return 'cu128';
+  if (major === 12 && minor >= 6) return 'cu126';
+  if (arch === 'arm64') return undefined;
+  if (major === 12 && minor >= 4) return 'cu124';
+  if (major === 12 && minor >= 1) return 'cu121';
+  return undefined;
+}
+
+/**
+ * Mirrors `tts_cuda_memory_source` in `bend/voice_output.bend`.
+ * Chooses how CUDA memory capacity is measured:
+ * - Discrete VRAM reported by `nvidia-smi` always takes precedence (including discrete GPUs on Linux arm64).
+ * - Unified-memory Linux arm64 NVIDIA SoCs (e.g. GB10 / DGX Spark, Jetson) where `nvidia-smi` reports `[N/A]`
+ *   fall back to host unified memory.
+ * - Discrete x64 systems with unavailable VRAM never treat host RAM as GPU VRAM (`unknown`).
+ */
+export function ttsCudaMemorySource(platform: string, arch: string, hasDiscreteVram: boolean, unifiedMemory: boolean): TtsCudaMemorySource {
+  if (hasDiscreteVram) return 'discrete-vram';
+  if (platform === 'linux' && arch === 'arm64' && unifiedMemory) return 'unified-ram';
+  return 'unknown';
 }
 
 // --- 2. Secret detection & scrubbing -----------------------------------------

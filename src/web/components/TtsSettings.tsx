@@ -493,7 +493,7 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                 {(() => {
                   const hw = status.local.hardware;
                   if (status.local.activeBackend === 'qwen-cuda' && hw.gpuMemoryAvailableBytes !== undefined) {
-                    return ` · ${tt.localGpuMemorySummary(
+                    return ` · ${(hw.unifiedMemory ? tt.localUnifiedMemorySummary : tt.localGpuMemorySummary)(
                       formatBytes(hw.gpuMemoryAvailableBytes),
                       hw.gpuMemoryTotalBytes ? formatBytes(hw.gpuMemoryTotalBytes) : undefined,
                     )}`;
@@ -554,7 +554,7 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                                   <strong>{name}</strong>
                                   <span className="muted small">{formatBytes(m.size)}</span>
                                   <span className="muted small">
-                                    {gpuBackend === 'qwen-cuda'
+                                    {gpuBackend === 'qwen-cuda' && !status.local.hardware.unifiedMemory
                                       ? tt.localNeedVram(formatBytes(m.requiredMemoryBytes))
                                       : tt.localNeedMemory(formatBytes(m.requiredMemoryBytes))}
                                   </span>

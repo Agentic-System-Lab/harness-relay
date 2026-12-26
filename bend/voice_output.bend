@@ -3,8 +3,8 @@ import Base
 # Formal model of Harness Relay's voice output (TTS), spoken layering, secret scrubbing,
 # local neural TTS install lifecycle, audio mutual exclusion, and oral round briefings.
 # Mirrors:
-#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackOnCapture`, `ttsInstallMayPublish`, `ttsBriefingRoute`, `ttsWarmupShouldRun`, `ttsLocalExecRoute`, `ttsLocalFailureKind`, `ttsSelectLocalBackend`)
-#   - `src/server/tts.ts` (`TtsService`) & `src/server/ttsWorker.ts` (`LocalTtsWorker`, `MlxTtsWorker`)
+#   - `src/shared/speechScript.ts` (`ttsCloudMaySend`, `ttsSegmentSpoken`, `ttsMayAutoPlay`, `ttsPlaybackOnCapture`, `ttsInstallMayPublish`, `ttsBriefingRoute`, `ttsWarmupShouldRun`, `ttsLocalExecRoute`, `ttsLocalFailureKind`, `ttsSelectLocalBackend`, `ttsCudaPlatformSupported`, `ttsResolveCudaWheelTag`, `ttsCudaMemorySource`)
+#   - `src/server/tts.ts` (`TtsService`) & `src/server/ttsWorker.ts` (`LocalTtsWorker`, `MlxTtsWorker`, `CudaTtsWorker`)
 #   - `src/web/ttsPlayer.ts` (`TtsPlayer`)
 
 # --- 1. Engine modes & speech depth -----------------------------------------
@@ -315,4 +315,119 @@ def tts_select_local_backend(
       BackendMlx{}
     case BackendAuto{} _ _ _ _ _ _:
       BackendCpu{}
+
+# --- 11. CUDA platform, wheel selection & unified-memory source --------------
+
+type TtsPlatform is Data:
+  PlatDarwinArm64{}
+  PlatDarwinX64{}
+  PlatLinuxX64{}
+  PlatLinuxArm64{}
+  PlatWinX64{}
+  PlatWinArm64{}
+
+type CudaVerBand is Data:
+  CudaBelow12_1{}
+  Cuda12_1{}
+  Cuda12_4{}
+  Cuda12_6{}
+  Cuda12_8{}
+  Cuda13Plus{}
+
+type CudaWheelTag is Data:
+  WheelNone{}
+  WheelCu121{}
+  WheelCu124{}
+  WheelCu126{}
+  WheelCu128{}
+  WheelCu130{}
+
+type CudaMemSource is Data:
+  MemDiscreteVram{}
+  MemUnifiedRam{}
+  MemUnknown{}
+
+# Mirrors `ttsCudaPlatformSupported`: Linux x64, Linux arm64 (DGX Spark / GB10 / Grace / Jetson),
+# and Windows x64 support official PyTorch CUDA wheels; macOS and Windows arm64 never do.
+def tts_cuda_platform_supported(plat: TtsPlatform) -> Bool:
+  match plat:
+    case PlatLinuxX64{}:
+      True{}
+    case PlatLinuxArm64{}:
+      True{}
+    case PlatWinX64{}:
+      True{}
+    case PlatDarwinArm64{}:
+      False{}
+    case PlatDarwinX64{}:
+      False{}
+    case PlatWinArm64{}:
+      False{}
+
+# Mirrors `ttsResolveCudaWheelTag`: selects the newest PyTorch CUDA wheel tag compatible with
+# both driver CUDA version and target platform/arch. Linux arm64 has official CUDA wheels only
+# from cu126 onward (cu121/cu124 have zero aarch64 CUDA wheels), and CUDA 13.0+ uses cu130.
+def tts_cuda_wheel_tag(plat: TtsPlatform, ver: CudaVerBand) -> CudaWheelTag:
+  match plat ver:
+    case PlatLinuxX64{} Cuda13Plus{}:
+      WheelCu130{}
+    case PlatLinuxX64{} Cuda12_8{}:
+      WheelCu128{}
+    case PlatLinuxX64{} Cuda12_6{}:
+      WheelCu126{}
+    case PlatLinuxX64{} Cuda12_4{}:
+      WheelCu124{}
+    case PlatLinuxX64{} Cuda12_1{}:
+      WheelCu121{}
+    case PlatLinuxArm64{} Cuda13Plus{}:
+      WheelCu130{}
+    case PlatLinuxArm64{} Cuda12_8{}:
+      WheelCu128{}
+    case PlatLinuxArm64{} Cuda12_6{}:
+      WheelCu126{}
+    case PlatWinX64{} Cuda13Plus{}:
+      WheelCu130{}
+    case PlatWinX64{} Cuda12_8{}:
+      WheelCu128{}
+    case PlatWinX64{} Cuda12_6{}:
+      WheelCu126{}
+    case PlatWinX64{} Cuda12_4{}:
+      WheelCu124{}
+    case PlatWinX64{} Cuda12_1{}:
+      WheelCu121{}
+    case _ _:
+      WheelNone{}
+
+# Mirrors `ttsCudaMemorySource`: discrete VRAM reported by `nvidia-smi` always takes precedence;
+# unified-memory Linux arm64 SoCs (e.g. GB10 / DGX Spark, Jetson) reporting `[N/A]` fall back to
+# unified host memory; x64 discrete platforms never treat host RAM as GPU VRAM.
+def tts_cuda_memory_source(plat: TtsPlatform, has_discrete_vram: Bool, unified_na: Bool) -> CudaMemSource:
+  match plat has_discrete_vram unified_na:
+    case _ True{} _:
+      MemDiscreteVram{}
+    case PlatLinuxArm64{} False{} True{}:
+      MemUnifiedRam{}
+    case _ False{} _:
+      MemUnknown{}
+
+def is_mem_unified_ram(s: CudaMemSource) -> Bool:
+  match s:
+    case MemUnifiedRam{}:
+      True{}
+    case _:
+      False{}
+
+def is_wheel_none(w: CudaWheelTag) -> Bool:
+  match w:
+    case WheelNone{}:
+      True{}
+    case _:
+      False{}
+
+def is_wheel_cu130(w: CudaWheelTag) -> Bool:
+  match w:
+    case WheelCu130{}:
+      True{}
+    case _:
+      False{}
 
