@@ -136,6 +136,7 @@ import {
   swapMacApp,
   UpdateError,
   updateSystem,
+  verifyWindowsInstaller,
   whenIdle,
   WINDOWS_INSTALLER_ARGS,
   type Locate,
@@ -1928,6 +1929,7 @@ function run(): void {
         swapMacApp(plan.app);
         await finishUpdate(relaunchCommand('darwin', process.pid, plan.app, process.env));
       } else {
+        await verifyWindowsInstaller({ installer, currentExe: process.execPath, env: process.env });
         if (!(await waitForConversations())) return;
         await finishUpdate({ bin: installer, args: WINDOWS_INSTALLER_ARGS, env: process.env });
       }

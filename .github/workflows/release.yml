@@ -252,9 +252,119 @@ jobs:
           echo "macOS signing and notarization enabled for Apple Team ID $team."
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
+  # Windows Certum SimplySign (Cloud) signing settings, checked before anything is installed or built,
+  # in a job of its own with nothing checked out and no npm packages: a runner keeps the secrets a job
+  # names for the whole job, so no job that installs packages names Certum's signing secrets. Windows
+  # signing runs for final releases only — release candidates (-rc*) always stay unsigned (enabled=false).
+  # When CERTUM_CERT_ALIAS is unset and no other Certum setting/secret is set, Windows stays unsigned;
+  # a partial or malformed configuration stops the run here even on release candidates.
+  win_signing:
+    name: Check Windows signing settings
+    needs: [version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - name: Check Windows signing configuration
+        id: check
+        env:
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          CERTUM_CERT_ALIAS: ${{ vars.CERTUM_CERT_ALIAS }}
+          CERTUM_CARD: ${{ vars.CERTUM_CARD }}
+          CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
+          CERTUM_TOTP_SECRET: ${{ secrets.CERTUM_TOTP_SECRET }}
+        run: |
+          trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
+          alias=$(trim "$CERTUM_CERT_ALIAS")
+          card=$(trim "$CERTUM_CARD")
+          email=$(trim "$CERTUM_EMAIL")
+          totp_raw=$(trim "$CERTUM_TOTP_SECRET")
+          present_other=()
+          if [ -n "$card" ]; then present_other+=(CERTUM_CARD); fi
+          if [ -n "$email" ]; then present_other+=(CERTUM_EMAIL); fi
+          if [ -n "$totp_raw" ]; then present_other+=(CERTUM_TOTP_SECRET); fi
+          if [ -z "$alias" ]; then
+            if [ "${#present_other[@]}" -gt 0 ]; then
+              echo "::error::Certum signing settings are set (${present_other[*]}), but the CERTUM_CERT_ALIAS variable is not set. Set CERTUM_CERT_ALIAS to your certificate Common Name or 40-character SHA-1 thumbprint (docs/developer-guide.md, \"Releasing\"), or remove the secrets to build without Windows signing."
+              exit 1
+            fi
+            echo "::notice::Windows signing is not configured (CERTUM_CERT_ALIAS is not set): Windows installers will remain unsigned."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${#alias}" -gt 200 ] || [[ "$alias" == *'|'* ]] || [[ "$alias" =~ [[:cntrl:]] ]]; then
+            echo "::error::CERTUM_CERT_ALIAS must be 1-200 printable characters without \"|\" or control characters."
+            exit 1
+          fi
+          missing=()
+          if [ -z "$email" ]; then missing+=(CERTUM_EMAIL); fi
+          if [ -z "$totp_raw" ]; then missing+=(CERTUM_TOTP_SECRET); fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::CERTUM_CERT_ALIAS is set, but required Certum signing secrets are missing: ${missing[*]} (docs/developer-guide.md, \"Releasing\")."
+            exit 1
+          fi
+          if [[ ! "$email" =~ ^[^[:space:]@|]+@[^[:space:]@|]+\.[^[:space:]@|]+$ ]]; then
+            echo "::error::CERTUM_EMAIL must be a valid email address without spaces or \"|\"."
+            exit 1
+          fi
+          seed="$totp_raw"
+          lower_raw=$(printf '%s' "$totp_raw" | tr '[:upper:]' '[:lower:]')
+          if [[ "$lower_raw" == otpauth://* ]]; then
+            if [[ "$totp_raw" != *'?'* ]]; then
+              echo "::error::CERTUM_TOTP_SECRET otpauth:// URI is missing its query parameters."
+              exit 1
+            fi
+            query="${totp_raw#*\?}"
+            query="${query%%#*}"
+            found_secret=''
+            IFS='&' read -ra params <<< "$query"
+            for param in "${params[@]}"; do
+              if [[ "$param" == secret=* ]]; then
+                found_secret="${param#*=}"
+                break
+              fi
+            done
+            if [ -z "$found_secret" ]; then
+              echo "::error::CERTUM_TOTP_SECRET otpauth:// URI is missing its secret query parameter."
+              exit 1
+            fi
+            seed="${found_secret//%3D/=}"
+            seed="${seed//%3d/=}"
+            seed="${seed//%2D/-}"
+            seed="${seed//%2d/-}"
+            seed="${seed//%20/}"
+            seed="${seed//+/}"
+          fi
+          seed=$(printf '%s' "$seed" | tr -d '[:space:]-' | tr '[:lower:]' '[:upper:]')
+          unpadded="${seed%%=*}"
+          rem=$(( ${#unpadded} % 8 ))
+          if [[ ! "$seed" =~ ^[A-Z2-7]+=*$ ]] || [ "${#unpadded}" -lt 16 ] || [ "$rem" -eq 1 ] || [ "$rem" -eq 3 ] || [ "$rem" -eq 6 ]; then
+            echo "::error::CERTUM_TOTP_SECRET must be a valid Base32 TOTP seed (at least 16 Base32 characters) or an otpauth:// URI containing one."
+            exit 1
+          fi
+          if [ -n "$card" ] && [[ ! "$card" =~ ^[0-9]{16}$ ]]; then
+            echo "::error::CERTUM_CARD must be a 16-digit Certum SimplySign virtual card number."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+          if [ "$PRERELEASE" = "true" ]; then
+            echo "::notice::Windows signing is configured for Certum SimplySign, but skipped for release candidates (final releases only)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$PRERELEASE" != "false" ]; then
+            echo "::error::Unexpected PRERELEASE value (${PRERELEASE:-empty}); refusing to guess whether this is a final release."
+            exit 1
+          fi
+          echo "Windows signing enabled via Certum SimplySign (final release)."
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
   check:
     name: Check the code
-    needs: [tokens, version, signing]
+    needs: [tokens, version, signing, win_signing]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -309,7 +419,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.name }})
-    needs: [version, check]
+    needs: [version, win_signing, check]
     strategy:
       fail-fast: true
       matrix:
@@ -460,6 +570,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # When Windows signing is enabled (final releases only), stage the unpacked app directory and the
+      # tiny packaging metadata needed by `pack_win` so `sign_win_app` can sign Harness Relay.exe and
+      # native binaries without Certum secrets ever entering a job that installs npm packages.
+      - name: Stage unpacked Windows app for signing
+        if: runner.os == 'Windows' && needs.win_signing.outputs.enabled == 'true'
+        run: |
+          stage="desktop/win-sign-stage"
+          rm -rf "$stage"
+          mkdir -p "$stage/meta/app" "$stage/meta/resources"
+          unpacked=(desktop/release/win*-unpacked)
+          if [ "${#unpacked[@]}" -ne 1 ] || [ ! -d "${unpacked[0]}" ]; then
+            echo "::error::Expected one unpacked Windows directory in desktop/release, found ${#unpacked[@]}."
+            exit 1
+          fi
+          cp -R "${unpacked[0]}" "$stage/app"
+          cp desktop/build/app/package.json desktop/build/app/LICENSE "$stage/meta/app/"
+          cp desktop/build/resources/icon.png "$stage/meta/resources/"
+
+      - name: Upload unpacked Windows app for signing
+        if: runner.os == 'Windows' && needs.win_signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unpacked-${{ matrix.name }}
+          overwrite: true
+          path: ${{ env.BUILD_DIR }}/desktop/win-sign-stage
+          if-no-files-found: error
+          retention-days: 7
+
   # Signs, notarizes and staples the macOS installer in a job of its own that installs no npm packages
   # (scripts/sign-mac.ts, plain Node 24 + macOS system tools): Apple's signing certificate and notary
   # key never enter `build`. Runs only when `signing` enabled it (APPLE_TEAM_ID and all five secrets
@@ -507,6 +645,189 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Signs the unpacked Windows app binaries (Harness Relay.exe, native .node addons, unsigned Electron
+  # DLLs) for both x64 and Arm64 in one job that installs no npm packages (scripts/sign-win.ts, plain
+  # Node 24 + pinned Jsign 7.7 JAR + Windows Get-AuthenticodeSignature): Certum credentials never enter
+  # `build` or `pack_win`. Both architectures run sequentially in one job so Jsign shares a single
+  # SimplySign session token and never hits Certum's single-use 30-second TOTP rule. Runs only for
+  # final releases when Windows signing is configured (skipped on release candidates).
+  sign_win_app:
+    name: Sign Windows app binaries
+    needs: [version, win_signing, build]
+    if: needs.win_signing.outputs.enabled == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: unpacked-Windows
+          path: unpacked-x64
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: unpacked-Windows Arm64
+          path: unpacked-arm64
+
+      - name: Sign unpacked Windows app binaries
+        env:
+          CERTUM_CERT_ALIAS: ${{ vars.CERTUM_CERT_ALIAS }}
+          CERTUM_CARD: ${{ vars.CERTUM_CARD }}
+          CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
+          CERTUM_TOTP_SECRET: ${{ secrets.CERTUM_TOTP_SECRET }}
+        run: |
+          java -version
+          node scripts/sign-win.ts sign-dir unpacked-x64/app unpacked-arm64/app
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-unpacked-Windows
+          overwrite: true
+          path: unpacked-x64
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-unpacked-Windows Arm64
+          overwrite: true
+          path: unpacked-arm64
+          if-no-files-found: error
+          retention-days: 7
+
+  # Repacks the signed Windows app directories into NSIS installers with electron-builder --prepackaged
+  # in a job with no signing secrets (isolated from `sign_win_app` and `sign_win` because electron-builder
+  # runs npm packages). Verifies Harness Relay.exe keeps its valid Authenticode signature untouched.
+  pack_win:
+    name: Pack signed Windows installers
+    needs: [version, win_signing, sign_win_app]
+    if: needs.win_signing.outputs.enabled == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      RELAY_VERSION: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install the desktop app's tools
+        run: npm ci --prefix desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-unpacked-Windows
+          path: signed-x64
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-unpacked-Windows Arm64
+          path: signed-arm64
+
+      - name: Pack signed Windows NSIS installers
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          CERTUM_CERT_ALIAS: ${{ vars.CERTUM_CERT_ALIAS }}
+        run: |
+          mkdir -p desktop/build/app desktop/build/resources
+          cp signed-x64/meta/app/package.json signed-x64/meta/app/LICENSE desktop/build/app/
+          cp signed-x64/meta/resources/icon.png desktop/build/resources/
+          (cd desktop && npx electron-builder --prepackaged ../signed-x64/app --win nsis --x64 --publish never -c.nsis.packElevateHelper=false -c.artifactName='Harness-Relay-${env.RELAY_VERSION}-${os}-${arch}.${ext}')
+
+          cp signed-arm64/meta/app/package.json signed-arm64/meta/app/LICENSE desktop/build/app/
+          cp signed-arm64/meta/resources/icon.png desktop/build/resources/
+          (cd desktop && npx electron-builder --prepackaged ../signed-arm64/app --win nsis --arm64 --publish never -c.nsis.packElevateHelper=false -c.artifactName='Harness-Relay-${env.RELAY_VERSION}-${os}-${arch}.${ext}')
+
+          node scripts/sign-win.ts verify-file "signed-x64/app/Harness Relay.exe" "signed-arm64/app/Harness Relay.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packed-installer-Windows
+          overwrite: true
+          path: desktop/release/Harness-Relay-*-win-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packed-installer-Windows Arm64
+          overwrite: true
+          path: desktop/release/Harness-Relay-*-win-arm64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signs and verifies both final Windows NSIS installers (x64 and Arm64) in a job of its own that
+  # installs no npm packages (scripts/sign-win.ts, plain Node 24 + pinned Jsign 7.7 JAR + Windows
+  # Get-AuthenticodeSignature). Runs only for final releases when Windows signing is configured.
+  sign_win:
+    name: Sign Windows installers
+    needs: [version, win_signing, pack_win]
+    if: needs.win_signing.outputs.enabled == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packed-installer-Windows
+          path: packed
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packed-installer-Windows Arm64
+          path: packed
+
+      - name: Sign and verify Windows NSIS installers
+        env:
+          RELAY_VERSION: ${{ needs.version.outputs.tag }}
+          CERTUM_CERT_ALIAS: ${{ vars.CERTUM_CERT_ALIAS }}
+          CERTUM_CARD: ${{ vars.CERTUM_CARD }}
+          CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
+          CERTUM_TOTP_SECRET: ${{ secrets.CERTUM_TOTP_SECRET }}
+        run: |
+          java -version
+          x64="packed/Harness-Relay-${RELAY_VERSION}-win-x64.exe"
+          arm64="packed/Harness-Relay-${RELAY_VERSION}-win-arm64.exe"
+          node scripts/sign-win.ts sign-file "$x64" "$arm64"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-installer-Windows
+          overwrite: true
+          path: packed/Harness-Relay-*-win-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-installer-Windows Arm64
+          overwrite: true
+          path: packed/Harness-Relay-*-win-arm64.exe
+          if-no-files-found: error
+          retention-days: 7
+
   # The end-to-end tests (e2e.yml, as for a pull request: every system, in halves), for a release
   # candidate only, beside the builds: it is published only once they pass. A release runs none, as it
   # is made only once its newest release candidate is out (the version job's check), which passed them.
@@ -519,13 +840,15 @@ jobs:
 
   release:
     name: Publish the release
-    needs: [version, check, signing, build, sign_mac, e2e]
+    needs: [version, check, signing, win_signing, build, sign_mac, sign_win, e2e]
     # A job a needed one skipped is skipped too, unless its condition says otherwise: the end-to-end
     # tests are skipped for a release, and must pass for a release candidate; sign_mac is skipped only
-    # when signing is disabled, and must pass whenever it is enabled.
+    # when macOS signing is disabled, and must pass whenever it is enabled; sign_win is skipped when
+    # Windows signing is disabled (including all release candidates), and must pass whenever enabled.
     if: >-
-      !cancelled() && needs.version.result == 'success' && needs.check.result == 'success' && needs.signing.result == 'success' && needs.build.result == 'success' &&
+      !cancelled() && needs.version.result == 'success' && needs.check.result == 'success' && needs.signing.result == 'success' && needs.win_signing.result == 'success' && needs.build.result == 'success' &&
       (needs.sign_mac.result == 'success' || (needs.sign_mac.result == 'skipped' && needs.signing.outputs.enabled == 'false')) &&
+      (needs.sign_win.result == 'success' || (needs.sign_win.result == 'skipped' && needs.win_signing.outputs.enabled == 'false')) &&
       (needs.e2e.result == 'success' || (needs.e2e.result == 'skipped' && needs.version.outputs.prerelease == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -595,6 +918,28 @@ jobs:
             exit 1
           fi
           mv -f "signed-mac/$dmg" "installers/$dmg"
+
+      - name: Download the signed Windows installers
+        if: needs.win_signing.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: signed-installer-Windows*
+          path: signed-win
+          merge-multiple: true
+
+      - name: Replace the unsigned Windows installers with the signed ones
+        if: needs.win_signing.outputs.enabled == 'true'
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          for arch in x64 arm64; do
+            exe="Harness-Relay-${TAG}-win-${arch}.exe"
+            if [ ! -f "signed-win/$exe" ]; then
+              echo "::error::Expected signed Windows installer signed-win/$exe."
+              exit 1
+            fi
+            mv -f "signed-win/$exe" "installers/$exe"
+          done
 
       # One folder for each build's: checked against this run's below.
       - uses: actions/download-artifact@v8
@@ -792,6 +1137,7 @@ jobs:
           TITLE: ${{ needs.version.outputs.title }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
           MACOS_SIGNED: ${{ needs.signing.outputs.enabled }}
+          WINDOWS_SIGNED: ${{ needs.win_signing.outputs.enabled }}
         run: |
           if [ "$PRERELEASE" = true ]; then
             channel=(--prerelease --latest=false)
@@ -802,8 +1148,17 @@ jobs:
             kind='A release.'
             offered='A Harness Relay already installed offers this release in its menu (**Update to …**) and in its chat, and updates itself.'
           fi
-          if [ "$MACOS_SIGNED" = true ]; then
-            signing_note='The macOS installer is signed and notarized with Apple. The Windows installer is not signed yet: click **More info → Run anyway**; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with `--no-sandbox`.'
+          if [ "$MACOS_SIGNED" = true ] && [ "$WINDOWS_SIGNED" = true ]; then
+            signing_note='The macOS installer is signed and notarized with Apple, and the Windows installers are signed with Certum Code Signing; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with `--no-sandbox`.'
+          elif [ "$MACOS_SIGNED" = true ]; then
+            if [ "$PRERELEASE" = true ]; then
+              win_unsigned='Windows release candidates are not signed: click **More info → Run anyway**'
+            else
+              win_unsigned='The Windows installer is not signed yet: click **More info → Run anyway**'
+            fi
+            signing_note="The macOS installer is signed and notarized with Apple. ${win_unsigned}; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with \`--no-sandbox\`."
+          elif [ "$WINDOWS_SIGNED" = true ]; then
+            signing_note='The Windows installers are signed with Certum Code Signing. The macOS installer is not signed yet: open **System Settings → Privacy & Security** and click **Open Anyway**; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with `--no-sandbox`.'
           else
             signing_note='The installers are not signed yet: on macOS, open **System Settings → Privacy & Security** and click **Open Anyway**; on Windows, click **More info → Run anyway**; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with `--no-sandbox`.'
           fi
@@ -893,7 +1248,7 @@ jobs:
   # that the local files match the published release assets byte for byte (their SHA-256 digests).
   attest:
     name: Attest the installers' provenance
-    needs: [version, signing, release]
+    needs: [version, signing, win_signing, release]
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -926,6 +1281,28 @@ jobs:
             exit 1
           fi
           mv -f "signed-mac/$dmg" "installers/$dmg"
+
+      - name: Download the signed Windows installers
+        if: needs.win_signing.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: signed-installer-Windows*
+          path: signed-win
+          merge-multiple: true
+
+      - name: Replace the unsigned Windows installers with the signed ones
+        if: needs.win_signing.outputs.enabled == 'true'
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          for arch in x64 arm64; do
+            exe="Harness-Relay-${TAG}-win-${arch}.exe"
+            if [ ! -f "signed-win/$exe" ]; then
+              echo "::error::Expected signed Windows installer signed-win/$exe."
+              exit 1
+            fi
+            mv -f "signed-win/$exe" "installers/$exe"
+          done
 
       - name: Check that the installers match the published release
         env:

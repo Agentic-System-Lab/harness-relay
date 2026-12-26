@@ -464,3 +464,99 @@ def phone_address_route(has_ts_net_allowed: Bool, has_desktop_parent: Bool) -> P
       PhoneRouteDesktopParent{}
     case True{} False{}:
       PhoneRouteLocalTailscale{}
+
+# Windows Certum SimplySign automated code signing gate (`scripts/sign-win.ts`, `.github/workflows/release.yml`).
+# Fail-closed configuration validation:
+# - Without `CERTUM_CERT_ALIAS` and no other Certum settings: cleanly disabled (`WinSignDisabled`).
+# - Without `CERTUM_CERT_ALIAS` when any other Certum setting/secret is present: refused (`WinSignConfigError`).
+# - With `CERTUM_CERT_ALIAS`, any invalid alias, missing/invalid secret, or invalid card: refused (`WinSignConfigError`).
+# - Only when all fields are valid: configured (`WinSignConfigured`).
+type WinSignConfigOutcome is Data:
+  WinSignDisabled{}
+  WinSignConfigured{}
+  WinSignConfigError{}
+
+def win_signing_config_outcome(
+  has_alias: Bool,
+  alias_valid: Bool,
+  has_any_other: Bool,
+  secrets_valid: Bool,
+  card_valid: Bool
+) -> WinSignConfigOutcome:
+  match has_alias alias_valid has_any_other secrets_valid card_valid:
+    case False{} _ False{} _ _:
+      WinSignDisabled{}
+    case False{} _ True{} _ _:
+      WinSignConfigError{}
+    case True{} True{} _ True{} True{}:
+      WinSignConfigured{}
+    case True{} _ _ _ _:
+      WinSignConfigError{}
+
+# Release-candidate exclusion gate (`shouldRunWinSigning()` in `scripts/sign-win.ts`, `win_signing` job):
+# Windows signing runs ONLY for final releases (`is_prerelease == False`) with valid configuration;
+# release candidates (`is_prerelease == True`) are NEVER signed on Windows.
+def win_signing_runs(config: WinSignConfigOutcome, is_prerelease: Bool) -> Bool:
+  match config is_prerelease:
+    case WinSignConfigured{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Release publishing gate for Windows signing (`release` job `if:` condition in `.github/workflows/release.yml`):
+# When Windows signing is enabled, `sign_win` MUST succeed (never skipped or failed);
+# when disabled, `sign_win` must be skipped or succeeded (never failed).
+def release_win_signing_ok(win_signing_enabled: Bool, sign_win_succeeded: Bool, sign_win_skipped: Bool) -> Bool:
+  match win_signing_enabled sign_win_succeeded sign_win_skipped:
+    case True{} True{} _:
+      True{}
+    case True{} False{} _:
+      False{}
+    case False{} True{} _:
+      True{}
+    case False{} False{} True{}:
+      True{}
+    case False{} False{} False{}:
+      False{}
+
+# Certum secret isolation across Release workflow jobs:
+# Certum credentials may ONLY enter the shell-only `win_signing` config check and the no-npm signing jobs
+# (`sign_win_app`, `sign_win`); NEVER any job that installs/runs npm packages (`build`, `pack_win`, `check`, `e2e`)
+# or unrelated release jobs (`tokens`, `version`, `signing`, `sign_mac`, `release`, `attest`, `docker`).
+type ReleaseJobKind is Data:
+  JobWinSigningCheck{}
+  JobSignWinApp{}
+  JobSignWinInstaller{}
+  JobRunsNpm{}
+  JobOther{}
+
+def certum_secrets_allowed_in_job(job: ReleaseJobKind) -> Bool:
+  match job:
+    case JobWinSigningCheck{}:
+      True{}
+    case JobSignWinApp{}:
+      True{}
+    case JobSignWinInstaller{}:
+      True{}
+    case JobRunsNpm{}:
+      False{}
+    case JobOther{}:
+      False{}
+
+# Windows auto-update Authenticode continuity gate (`verifyWindowsInstaller()` in `desktop/src/update.ts`):
+# - Unsigned running app (`WinCurNotSigned`, e.g. pre-signing install, RC, dev build): upgrades seamlessly.
+# - Validly signed running app (`WinCurValid`): downloaded installer MUST be valid AND match the publisher CN.
+# - Tampered / invalidly signed running app (`WinCurInvalid`): fails closed.
+type WinCurrentSig is Data:
+  WinCurNotSigned{}
+  WinCurValid{}
+  WinCurInvalid{}
+
+def win_update_allowed(current: WinCurrentSig, installer_valid: Bool, signer_matches: Bool) -> Bool:
+  match current installer_valid signer_matches:
+    case WinCurNotSigned{} _ _:
+      True{}
+    case WinCurValid{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}

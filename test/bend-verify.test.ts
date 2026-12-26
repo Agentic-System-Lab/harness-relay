@@ -86,6 +86,8 @@ import { assistantReadiness } from '../src/web/clis';
 import { readyProviders } from '../src/web/templates';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { StartClaims } from '../src/server/durableRuns';
+import { shouldRunWinSigning, validateWinSigningConfig } from '../scripts/sign-win';
+import { verifyWindowsInstaller } from '../desktop/src/update';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
@@ -9938,6 +9940,81 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           },
         });
         expect(called).toBe(bendRoute);
+      }
+    }
+  });
+
+  it('cross-checks Windows Certum SimplySign signing & update continuity against security.bend', async () => {
+    const sec = await load('security');
+    const VALID_SEED = 'JBSWY3DPEHPK3PXP';
+
+    // 1. win_signing_config_outcome + win_signing_runs vs validateWinSigningConfig + shouldRunWinSigning
+    for (const hasAlias of [false, true]) {
+      for (const aliasValid of [false, true]) {
+        for (const hasAnyOther of [false, true]) {
+          for (const secretsValid of [false, true]) {
+            for (const cardValid of [false, true]) {
+              const env: NodeJS.ProcessEnv = {};
+              if (hasAlias) env.CERTUM_CERT_ALIAS = aliasValid ? 'Chih-Yu Yeh' : 'bad|alias';
+              if (hasAlias) {
+                if (secretsValid) {
+                  env.CERTUM_EMAIL = 'dev@example.com';
+                  env.CERTUM_TOTP_SECRET = VALID_SEED;
+                } else {
+                  env.CERTUM_EMAIL = 'not-an-email';
+                  env.CERTUM_TOTP_SECRET = 'short';
+                }
+                if (!cardValid) env.CERTUM_CARD = '1234';
+                else if (hasAnyOther) env.CERTUM_CARD = '1234567890123456';
+              } else if (hasAnyOther) {
+                env.CERTUM_EMAIL = 'dev@example.com';
+              }
+
+              const bendOutcome = sec.win_signing_config_outcome!(hasAlias, aliasValid, hasAnyOther, secretsValid, cardValid) as {
+                $: string;
+              };
+              for (const prerelease of [false, true]) {
+                const tsRes = validateWinSigningConfig(env, { prerelease });
+                const tsTag = !tsRes.ok ? 'WinSignConfigError' : tsRes.value.configured ? 'WinSignConfigured' : 'WinSignDisabled';
+                expect(tsTag).toBe(bendOutcome.$);
+
+                const bendRuns = Boolean(sec.win_signing_runs!(bendOutcome, prerelease));
+                const tsRuns = tsRes.ok ? shouldRunWinSigning(tsRes.value.configured, prerelease) : false;
+                expect(tsRuns).toBe(bendRuns);
+                if (tsRes.ok) expect(tsRes.value.enabled).toBe(bendRuns);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. win_update_allowed vs verifyWindowsInstaller
+    const currentCases = [
+      { tag: 'WinCurNotSigned', sig: { status: 'NotSigned' } },
+      { tag: 'WinCurValid', sig: { status: 'Valid', subject: 'CN=Chih-Yu Yeh, C=TW' } },
+      { tag: 'WinCurInvalid', sig: { status: 'HashMismatch', subject: 'CN=Chih-Yu Yeh, C=TW' } },
+    ] as const;
+    for (const cur of currentCases) {
+      for (const installerValid of [false, true]) {
+        for (const signerMatches of [false, true]) {
+          const bendAllowed = Boolean(sec.win_update_allowed!({ $: cur.tag }, installerValid, signerMatches));
+          const installerSig = installerValid
+            ? { status: 'Valid', subject: signerMatches ? 'CN=Chih-Yu Yeh, C=TW' : 'CN=Other Person, C=US' }
+            : { status: 'NotSigned' };
+          let tsAllowed = true;
+          try {
+            await verifyWindowsInstaller({
+              installer: 'new.exe',
+              currentExe: 'cur.exe',
+              env: {},
+              probe: async (p) => (p === 'cur.exe' ? cur.sig : installerSig),
+            });
+          } catch {
+            tsAllowed = false;
+          }
+          expect(tsAllowed, `${cur.tag}/${installerValid}/${signerMatches}`).toBe(bendAllowed);
+        }
       }
     }
   });
