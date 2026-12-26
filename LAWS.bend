@@ -7192,3 +7192,95 @@ law workspace_ask_button_error_when_idle_with_error:
 
 law workspace_ask_button_idle_when_clean:
   {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadNone{}) == Feat.WAskBtnIdle{} : Feat.WorkspaceAskButtonState}
+
+# --- Windows Certum SimplySign Automated Code Signing -----------------------
+
+law win_signing_empty_config_disables:
+  for alias_valid: Bool
+  for secrets_valid: Bool
+  for card_valid: Bool
+  {Sec.win_signing_config_outcome(False{}, alias_valid, False{}, secrets_valid, card_valid) == Sec.WinSignDisabled{} : Sec.WinSignConfigOutcome}
+
+law win_signing_partial_config_without_alias_errors:
+  for alias_valid: Bool
+  for secrets_valid: Bool
+  for card_valid: Bool
+  {Sec.win_signing_config_outcome(False{}, alias_valid, True{}, secrets_valid, card_valid) == Sec.WinSignConfigError{} : Sec.WinSignConfigOutcome}
+
+law win_signing_invalid_alias_errors:
+  for has_other: Bool
+  for secrets_valid: Bool
+  for card_valid: Bool
+  {Sec.win_signing_config_outcome(True{}, False{}, has_other, secrets_valid, card_valid) == Sec.WinSignConfigError{} : Sec.WinSignConfigOutcome}
+
+law win_signing_invalid_secrets_errors:
+  for has_other: Bool
+  for alias_valid: Bool
+  for card_valid: Bool
+  {Sec.win_signing_config_outcome(True{}, alias_valid, has_other, False{}, card_valid) == Sec.WinSignConfigError{} : Sec.WinSignConfigOutcome}
+
+law win_signing_invalid_card_errors:
+  for has_other: Bool
+  for alias_valid: Bool
+  for secrets_valid: Bool
+  {Sec.win_signing_config_outcome(True{}, alias_valid, has_other, secrets_valid, False{}) == Sec.WinSignConfigError{} : Sec.WinSignConfigOutcome}
+
+law win_signing_valid_config_configures:
+  for has_other: Bool
+  {Sec.win_signing_config_outcome(True{}, True{}, has_other, True{}, True{}) == Sec.WinSignConfigured{} : Sec.WinSignConfigOutcome}
+
+law win_signing_never_runs_on_prerelease:
+  for cfg: Sec.WinSignConfigOutcome
+  {Sec.win_signing_runs(cfg, True{}) == False{} : Bool}
+
+law win_signing_never_runs_when_disabled:
+  for pre: Bool
+  {Sec.win_signing_runs(Sec.WinSignDisabled{}, pre) == False{} : Bool}
+
+law win_signing_never_runs_on_config_error:
+  for pre: Bool
+  {Sec.win_signing_runs(Sec.WinSignConfigError{}, pre) == False{} : Bool}
+
+law win_signing_runs_on_configured_final_release:
+  {Sec.win_signing_runs(Sec.WinSignConfigured{}, False{}) == True{} : Bool}
+
+law release_blocks_when_win_signing_enabled_and_not_succeeded:
+  for skipped: Bool
+  {Sec.release_win_signing_ok(True{}, False{}, skipped) == False{} : Bool}
+
+law release_allows_when_win_signing_enabled_and_succeeded:
+  for skipped: Bool
+  {Sec.release_win_signing_ok(True{}, True{}, skipped) == True{} : Bool}
+
+law release_blocks_when_win_signing_disabled_and_failed:
+  {Sec.release_win_signing_ok(False{}, False{}, False{}) == False{} : Bool}
+
+law release_allows_when_win_signing_disabled_and_skipped:
+  {Sec.release_win_signing_ok(False{}, False{}, True{}) == True{} : Bool}
+
+law certum_secrets_never_in_npm_jobs:
+  {Sec.certum_secrets_allowed_in_job(Sec.JobRunsNpm{}) == False{} : Bool}
+
+law certum_secrets_never_in_other_jobs:
+  {Sec.certum_secrets_allowed_in_job(Sec.JobOther{}) == False{} : Bool}
+
+law signed_win_app_rejects_unsigned_update:
+  for signer_matches: Bool
+  {Sec.win_update_allowed(Sec.WinCurValid{}, False{}, signer_matches) == False{} : Bool}
+
+law signed_win_app_rejects_mismatched_signer:
+  for installer_valid: Bool
+  {Sec.win_update_allowed(Sec.WinCurValid{}, installer_valid, False{}) == False{} : Bool}
+
+law tampered_win_app_fails_closed:
+  for installer_valid: Bool
+  for signer_matches: Bool
+  {Sec.win_update_allowed(Sec.WinCurInvalid{}, installer_valid, signer_matches) == False{} : Bool}
+
+law signed_win_app_accepts_matching_valid_update:
+  {Sec.win_update_allowed(Sec.WinCurValid{}, True{}, True{}) == True{} : Bool}
+
+law unsigned_win_app_upgrades_seamlessly:
+  for installer_valid: Bool
+  for signer_matches: Bool
+  {Sec.win_update_allowed(Sec.WinCurNotSigned{}, installer_valid, signer_matches) == True{} : Bool}

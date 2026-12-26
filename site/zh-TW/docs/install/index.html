@@ -349,7 +349,7 @@
 
         <section id="first-open" aria-labelledby="first-open-title">
           <h2 id="first-open-title">第一次打開</h2>
-          <p>macOS 安裝檔已完成 Apple Developer ID 簽章與公證，可直接開啟。Windows 與 Linux 安裝檔還沒有為發佈簽章，各系統的安裝與首次開啟方式如下：</p>
+          <p>macOS 安裝檔已完成 Apple Developer ID 簽章與公證，Windows 正式版安裝檔已完成 Certum 程式碼簽章（Windows 候選版本與 Linux 安裝檔則未簽章）。各系統的安裝與首次開啟方式如下：</p>
           <table class="doc-table">
             <thead>
               <tr>
@@ -364,7 +364,7 @@
               </tr>
               <tr>
                 <th scope="row"><span class="keep">Windows</span></th>
-                <td>執行 <code>.exe</code>，它會安裝給你的帳號。第一次打開時，SmartScreen 顯示「Windows 已保護您的電腦」。按<b>其他資訊</b>，再按<b>仍要執行</b>。</td>
+                <td>執行 <code>.exe</code>，它會安裝給你的帳號。正式版附帶 Certum Authenticode 簽章；剛發佈的新版本在累積信譽期間，或未簽章的候選版本，仍可能遇到 SmartScreen（「Windows 已保護您的電腦」— 按<b>其他資訊</b>，再按<b>仍要執行</b>）或防毒軟體（如 McAfee）的啟發式誤報。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">Linux</span></th>

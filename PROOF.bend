@@ -9601,3 +9601,110 @@ def Laws.workspace_ask_button_error_when_idle_with_error():
 
 def Laws.workspace_ask_button_idle_when_clean():
   {==}
+
+# --- Windows Certum SimplySign Automated Code Signing -----------------------
+
+def Laws.win_signing_empty_config_disables(alias_valid, secrets_valid, card_valid):
+  match alias_valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.win_signing_partial_config_without_alias_errors(alias_valid, secrets_valid, card_valid):
+  match alias_valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.win_signing_invalid_alias_errors(has_other, secrets_valid, card_valid):
+  {==}
+
+def Laws.win_signing_invalid_secrets_errors(has_other, alias_valid, card_valid):
+  match has_other alias_valid:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.win_signing_invalid_card_errors(has_other, alias_valid, secrets_valid):
+  match has_other alias_valid secrets_valid:
+    case False{} False{} _:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.win_signing_valid_config_configures(has_other):
+  match has_other:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.win_signing_never_runs_on_prerelease(cfg):
+  match cfg:
+    case Sec.WinSignDisabled{}:
+      {==}
+    case Sec.WinSignConfigured{}:
+      {==}
+    case Sec.WinSignConfigError{}:
+      {==}
+
+def Laws.win_signing_never_runs_when_disabled(pre):
+  {==}
+
+def Laws.win_signing_never_runs_on_config_error(pre):
+  {==}
+
+def Laws.win_signing_runs_on_configured_final_release():
+  {==}
+
+def Laws.release_blocks_when_win_signing_enabled_and_not_succeeded(skipped):
+  {==}
+
+def Laws.release_allows_when_win_signing_enabled_and_succeeded(skipped):
+  {==}
+
+def Laws.release_blocks_when_win_signing_disabled_and_failed():
+  {==}
+
+def Laws.release_allows_when_win_signing_disabled_and_skipped():
+  {==}
+
+def Laws.certum_secrets_never_in_npm_jobs():
+  {==}
+
+def Laws.certum_secrets_never_in_other_jobs():
+  {==}
+
+def Laws.signed_win_app_rejects_unsigned_update(signer_matches):
+  {==}
+
+def Laws.signed_win_app_rejects_mismatched_signer(installer_valid):
+  match installer_valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.tampered_win_app_fails_closed(installer_valid, signer_matches):
+  {==}
+
+def Laws.signed_win_app_accepts_matching_valid_update():
+  {==}
+
+def Laws.unsigned_win_app_upgrades_seamlessly(installer_valid, signer_matches):
+  {==}

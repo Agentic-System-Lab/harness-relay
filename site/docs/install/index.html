@@ -355,8 +355,9 @@
         <section id="first-open" aria-labelledby="first-open-title">
           <h2 id="first-open-title">Open it the first time</h2>
           <p>
-            The macOS installer is signed and notarized with Apple Developer ID, so it opens directly. The Windows and Linux
-            installers are not signed for distribution yet; here is how to install and open the app on each system:
+            The macOS installer is signed and notarized with Apple Developer ID, and final Windows releases are signed with
+            Certum Code Signing (Windows release candidates and Linux installers remain unsigned). Here is how to install and
+            open the app on each system:
           </p>
           <table class="doc-table">
             <thead>
@@ -372,7 +373,7 @@
               </tr>
               <tr>
                 <th scope="row">Windows</th>
-                <td>Run the <code>.exe</code>. It installs for your user. The first time it opens, SmartScreen says <i>Windows protected your PC</i>. Click <b>More info</b>, then <b>Run anyway</b>.</td>
+                <td>Run the <code>.exe</code>. It installs for your user. Final releases carry a Certum Authenticode signature; newly published builds or unsigned release candidates may still show SmartScreen (<i>Windows protected your PC</i> — click <b>More info</b>, then <b>Run anyway</b>) or heuristic antivirus warnings (such as McAfee) while reputation builds.</td>
               </tr>
               <tr>
                 <th scope="row">Linux</th>
