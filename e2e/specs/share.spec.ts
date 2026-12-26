@@ -635,6 +635,7 @@ test.describe('sharing as a secret gist', () => {
       await expect(help).toContainText('Then come back and press "Create share link" again.');
       // Not the help for a missing gh, and ready for another try.
       await expect(help).not.toContainText('brew install gh');
+      await expect(help.getByRole('link', { name: 'Install GitHub CLI in Settings' })).toHaveCount(0);
       await expect(dialog.getByRole('button', { name: 'Create share link' })).toBeEnabled();
       expect(ghCalls(relay, 'gist')).toEqual([['gist', 'create', '--filename', 'index.html', '--desc', 'Not yet · Harness Relay', '-']]);
       expect(ghCalls(relay, 'auth')).toEqual([]);
@@ -840,20 +841,105 @@ test.describe('sharing as a secret gist', () => {
       },
     });
 
-    test('sharing says how to install gh and sign it in', async ({ page, relay }) => {
+    test('sharing directs the user to Settings → Tools → Common apps → GitHub to install gh', async ({ page, relay }) => {
       const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
       await send(page, 'Share me');
       await finishedReply(page, 'Claude');
       await settled(relay, id);
 
+      // Stand in for the dependency probe on this test's broken-#! gh shim so the GitHub row shows Install GitHub CLI.
+      await page.route('**/api/apps/github/install', (route) =>
+        route.fulfill({ contentType: 'application/json', body: JSON.stringify({ available: false, canInstall: true }) }),
+      );
+
       const dialog = await shareChat(page);
       await dialog.getByRole('button', { name: 'Create share link' }).click();
+      await expect(dialog).toContainText('Install the GitHub CLI first to create the link.');
       const help = dialog.getByRole('alert').filter({ hasText: 'GitHub CLI (gh) not found' });
       await expect(help).toBeVisible();
-      await expect(help.getByText('brew install gh', { exact: true })).toBeVisible();
-      await expect(help.getByText('gh auth login', { exact: true })).toBeVisible();
-      await expect(help).toContainText('Restart Harness Relay so it reads the new PATH.');
+      await expect(help).toContainText('Settings → Tools → Common apps → GitHub');
+      await expect(help).not.toContainText('brew install gh');
+      await expect(help).not.toContainText('winget install');
+      await expect(help).not.toContainText('gh auth login');
+      await expect(help).not.toContainText('Restart Harness Relay');
+      const installLink = help.getByRole('link', { name: 'Install GitHub CLI in Settings' });
+      await expect(installLink).toBeVisible();
+      await expect(installLink).toHaveAttribute('href', '#/settings/apps/github');
       expect(await relay.api('/api/shares')).toEqual([]);
+
+      // Verify zero horizontal overflow across narrow phone, phone, tablet, and desktop widths.
+      for (const size of [
+        { width: 320, height: 640 },
+        { width: 390, height: 844 },
+        { width: 768, height: 1024 },
+        { width: 1280, height: 800 },
+      ]) {
+        await page.setViewportSize(size);
+        const overflow = await page.evaluate(() => ({
+          doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          dialog: (document.querySelector('.share-dialog') as HTMLElement | null)?.scrollWidth ?? 0,
+          dialogClient: (document.querySelector('.share-dialog') as HTMLElement | null)?.clientWidth ?? 0,
+        }));
+        expect(overflow.doc, `doc overflow at ${size.width}`).toBeLessThanOrEqual(0);
+        expect(overflow.dialog - overflow.dialogClient, `dialog overflow at ${size.width}`).toBeLessThanOrEqual(0);
+      }
+
+      // Clicking the link opens Settings → Tools → Common apps → GitHub with the GitHub row unfolded.
+      await installLink.click();
+      await expect(page).toHaveURL(/#\/settings\/apps\/github$/);
+      const row = page.locator('#settings-apps-github');
+      await expect(row).toBeVisible();
+      await expect(row.locator(':scope > details')).toHaveAttribute('open', '');
+      await expect(row.getByRole('button', { name: 'Install GitHub CLI' })).toBeVisible();
+    });
+
+    test.describe('touch phone in zh-TW', () => {
+      test.use({
+        lang: 'zh-TW',
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+      });
+
+      test('missing gh guidance keeps 44px touch target, zero overflow, and opens Settings GitHub row on tap', async ({ page, relay }) => {
+        const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+        await composer(page).fill('Share me');
+        await page.getByRole('button', { name: '送出', exact: true }).tap();
+        await finishedReply(page, 'Claude');
+        await settled(relay, id);
+
+        await page.route('**/api/apps/github/install', (route) =>
+          route.fulfill({ contentType: 'application/json', body: JSON.stringify({ available: false, canInstall: true }) }),
+        );
+
+        await page.getByRole('button', { name: '更多', exact: true }).tap();
+        await page.locator('.chat-head-actions').getByRole('button', { name: '分享', exact: true }).tap();
+        const dialog = page.getByRole('dialog', { name: '把這段對話分享出去' });
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole('button', { name: '建立分享連結' }).click();
+
+        await expect(dialog).toContainText('要先安裝 GitHub CLI，才能建立連結。');
+        const help = dialog.getByRole('alert').filter({ hasText: '找不到 GitHub CLI（gh）' });
+        await expect(help).toBeVisible();
+        await expect(help).toContainText('設定 → 工具 → 常用 App → GitHub');
+        await expect(help).not.toContainText('brew install gh');
+        await expect(help).not.toContainText('gh auth login');
+
+        const installLink = help.getByRole('link', { name: '前往設定安裝 GitHub CLI' });
+        await expect(installLink).toBeVisible();
+        const box = await installLink.boundingBox();
+        expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+        const docOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(docOverflow).toBeLessThanOrEqual(0);
+
+        await installLink.tap();
+        await expect(page).toHaveURL(/#\/settings\/apps\/github$/);
+        const row = page.locator('#settings-apps-github');
+        await expect(row).toBeVisible();
+        await expect(row.locator(':scope > details')).toHaveAttribute('open', '');
+        await expect(row.getByRole('button', { name: '安裝 GitHub CLI' })).toBeVisible();
+      });
     });
   });
 });

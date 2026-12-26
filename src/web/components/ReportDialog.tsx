@@ -439,6 +439,7 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
               problem={gh.problem}
               retry={gh.action === 'upload' ? r.shots.retryUpload : t.share.gh.retryRemove}
               onSignedIn={gh.action === 'upload' ? uploadShots : removeUpload}
+              onNavigate={onClose}
             />
             {waiting && <p className="small muted">{r.shots.fallback}</p>}
           </>
