@@ -42,7 +42,6 @@ import {
   type PreviewSuggestion,
 } from '../appPreview';
 import { OPEN_COMPUTER } from '../computer';
-import { folderName } from '../memory';
 import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } from '../../shared/review';
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
@@ -2940,7 +2939,7 @@ export function ChatView({
           attachFile={attachFile}
         />
         <p className="cwd-line muted small" title={cwdsOf(conv.settings).join('\n')}>
-          📁 {cwdsOf(conv.settings).map(folderName).join(' · ')}
+          📁 {cwdsOf(conv.settings).join(' · ')}
         </p>
       </div>
 

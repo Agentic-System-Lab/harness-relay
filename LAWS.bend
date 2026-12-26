@@ -7521,3 +7521,35 @@ law wsl_install_never_retries_not_installed:
 
 law wsl_install_retries_transient_failed_within_budget:
   {Wsl.wsl_should_retry_install(True{}, Wsl.ProbFailed{}, True{}) == True{} : Bool}
+
+# --- Desktop default working directory (`desktop/src/env.ts`) ---------------
+
+law default_folder_env_override_always_wins:
+  for saved: Inst.DefaultFolderSaved
+  for existing: Bool
+  {Inst.desktop_default_folder(True{}, saved, existing) == Inst.DefaultFolderDec{Inst.SourceEnv{}, False{}, Inst.PersistNone{}} : Inst.DefaultFolderDecision}
+
+law default_folder_fresh_install_uses_and_creates_chats:
+  {Inst.desktop_default_folder(False{}, Inst.SavedNone{}, False{}) == Inst.DefaultFolderDec{Inst.SourceChats{}, True{}, Inst.PersistChats{}} : Inst.DefaultFolderDecision}
+
+law default_folder_existing_install_never_switches_to_chats:
+  {Inst.desktop_default_folder(False{}, Inst.SavedNone{}, True{}) == Inst.DefaultFolderDec{Inst.SourceHome{}, False{}, Inst.PersistHome{}} : Inst.DefaultFolderDecision}
+
+law default_folder_saved_chats_persists_across_restarts:
+  for existing: Bool
+  {Inst.desktop_default_folder(False{}, Inst.SavedChats{}, existing) == Inst.DefaultFolderDec{Inst.SourceChats{}, False{}, Inst.PersistNone{}} : Inst.DefaultFolderDecision}
+
+law default_folder_saved_home_stays_home:
+  for existing: Bool
+  {Inst.desktop_default_folder(False{}, Inst.SavedHome{}, existing) == Inst.DefaultFolderDec{Inst.SourceHome{}, False{}, Inst.PersistNone{}} : Inst.DefaultFolderDecision}
+
+law default_folder_existing_data_never_creates_chats:
+  for has_env: Bool
+  for saved: Inst.DefaultFolderSaved
+  {Inst.df_create_chats(Inst.desktop_default_folder(has_env, saved, True{})) == False{} : Bool}
+
+law default_folder_create_failure_falls_back_to_home:
+  {Inst.desktop_default_folder_outcome(Inst.desktop_default_folder(False{}, Inst.SavedNone{}, False{}), False{}) == Inst.DefaultFolderDec{Inst.SourceHome{}, False{}, Inst.PersistNone{}} : Inst.DefaultFolderDecision}
+
+law default_folder_create_success_keeps_chats:
+  {Inst.desktop_default_folder_outcome(Inst.desktop_default_folder(False{}, Inst.SavedNone{}, False{}), True{}) == Inst.DefaultFolderDec{Inst.SourceChats{}, True{}, Inst.PersistChats{}} : Inst.DefaultFolderDecision}

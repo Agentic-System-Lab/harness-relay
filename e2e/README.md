@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 898 tests in 74 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 899 tests in 74 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -63,7 +63,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Files and changes](#files-and-changes) | [`files.spec.ts`](specs/files.spec.ts) | 34 | [User guide → Reviewing and applying changes](../docs/user-guide.md#reviewing-and-applying-changes), [Browsing files](../docs/user-guide.md#browsing-files), [Architecture → Changing files](../docs/architecture.md#changing-files), [Architecture → Workspaces and file changes](../docs/architecture.md#workspaces-and-file-changes) |
 | [App previews](#app-previews) | [`app-preview.spec.ts`](specs/app-preview.spec.ts), [`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 30 | [User guide → Previewing an app](../docs/user-guide.md#previewing-an-app) |
 | [Publishing an app](#publishing-an-app) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [User guide → Publishing an app](../docs/user-guide.md#publishing-an-app), [Architecture → Publishing an app](../docs/architecture.md#publishing-an-app) |
-| [Working directories and other folders](#working-directories-and-other-folders) | [`folders.spec.ts`](specs/folders.spec.ts) | 34 | [Architecture → Several working directories](../docs/architecture.md#several-working-directories), [OS sandboxes by platform](../docs/sandboxing.md) |
+| [Working directories and other folders](#working-directories-and-other-folders) | [`folders.spec.ts`](specs/folders.spec.ts) | 35 | [Architecture → Several working directories](../docs/architecture.md#several-working-directories), [OS sandboxes by platform](../docs/sandboxing.md) |
 | [Harness Relay's own sandbox](#harness-relays-own-sandbox) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 18 | [OS sandboxes by platform → Harness Relay's own sandbox](../docs/sandboxing.md#harness-relays-own-sandbox), [Open agents → The relay sandbox](../docs/open-agents.md#the-relay-sandbox) |
 | [What reaches each CLI besides the prompt](#what-reaches-each-cli-besides-the-prompt) | [`inputs.spec.ts`](specs/inputs.spec.ts) | 34 | [Architecture → Tool library](../docs/architecture.md#tool-library) |
 | [The tool library](#the-tool-library) | [`tools.spec.ts`](specs/tools.spec.ts) | 22 | [User guide → Tool library](../docs/user-guide.md#tool-library-mcp-servers-skills-and-memory), [Architecture → Tool library](../docs/architecture.md#tool-library) |
@@ -521,6 +521,7 @@ Against stand-ins for Render's and Neon's APIs on this computer (`support/cloud.
 | The file browser lists every working directory | Claude Code | **Files** has a **Folder** list with both folders; the second shows its own files. |
 | In parallel mode each member gets a worktree of each folder, and Apply applies them all | Claude Code, Codex | Both replies have a worktree change in each folder; **Apply** writes Codex's files in both folders. |
 | Settings' default working directories are where new chats start | — | A folder saved in **Settings → Advanced → Default folders** is in the box of the next new chat. |
+| Desktop default chats folder starts with Approve for me allowed | — | Starting with `RELAY_DEFAULT_CWD` pointing to `harnessrelay/chats` shows the full path in **Settings → Advanced → Default folders**, **New chat**'s summary and folder chips, starts with **Approve for me** selected rather than Read-only, and stays free of horizontal overflow at 320px, 390px, 768px and 1280px. |
 | The folder dialog adds the folders chosen in it, and the chat starts in all of them | Linux only | **Choose folders…** (the fake `zenity`) adds two folders; the dialog opened inside the last folder, with several allowed and an English title; the new chat has the three folders. |
 | The folder dialog in Chinese, on a server without a UTF-8 locale | Linux only | The dialog's title is in Chinese and it gets `LC_CTYPE=C.UTF-8`; Cancel adds nothing. |
 

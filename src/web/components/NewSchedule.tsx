@@ -15,7 +15,6 @@ import { useLimits } from '../limits';
 import { draftFrom, toUpdate, handOverHook, type ScheduleDraft } from '../schedule';
 import { LAST_STEP, automationStarted, flowStep, newAutomationForm, scheduleStepProblems, type FlowStep } from '../flows';
 import { leadLabel } from '../util';
-import { folderName } from '../memory';
 import { routeFromHash } from '../route';
 import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { autoTeam } from '../autoTeam';
@@ -267,7 +266,7 @@ export function NewSchedule({
         }}
         moreNote={[
           t.permissions[permissionLevel(team.settings)].label,
-          ...cwdsOf(team.settings).map(folderName),
+          ...cwdsOf(team.settings),
           team.settings.autoConfirm ? t.newSchedule.useTeam : t.newChat.waitForMe,
           team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
           ...(budgetSummary ? [budgetSummary] : []),

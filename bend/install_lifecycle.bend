@@ -273,3 +273,75 @@ def portable_swap_outcome(
       SwapRestoredPrevious{}
     case False{} _ _:
       SwapCleanAbort{}
+
+# --- 5. Desktop default working directory resolution (`desktop/src/env.ts`) --
+
+type DefaultFolderSaved is Data:
+  SavedNone{}
+  SavedChats{}
+  SavedHome{}
+
+type DefaultFolderSource is Data:
+  SourceEnv{}
+  SourceChats{}
+  SourceHome{}
+
+type DefaultFolderPersist is Data:
+  PersistNone{}
+  PersistChats{}
+  PersistHome{}
+
+type DefaultFolderDecision is Data:
+  DefaultFolderDec{
+    source: DefaultFolderSource,
+    create_chats_dir: Bool,
+    persist: DefaultFolderPersist
+  }
+
+# Mirrors `resolveDefaultFolder()` in `desktop/src/env.ts`.
+# Explicit `RELAY_DEFAULT_CWD` always wins; saved desktop preference is preserved without recreating
+# directories; existing installs keep home; fresh installs create and persist `~/harnessrelay/chats`.
+def desktop_default_folder(
+  has_env_override: Bool,
+  saved: DefaultFolderSaved,
+  has_existing_data: Bool
+) -> DefaultFolderDecision:
+  match has_env_override saved has_existing_data:
+    case True{} _ _:
+      DefaultFolderDec{SourceEnv{}, False{}, PersistNone{}}
+    case False{} SavedChats{} _:
+      DefaultFolderDec{SourceChats{}, False{}, PersistNone{}}
+    case False{} SavedHome{} _:
+      DefaultFolderDec{SourceHome{}, False{}, PersistNone{}}
+    case False{} SavedNone{} True{}:
+      DefaultFolderDec{SourceHome{}, False{}, PersistHome{}}
+    case False{} SavedNone{} False{}:
+      DefaultFolderDec{SourceChats{}, True{}, PersistChats{}}
+
+# Mirrors `finalizeDefaultFolder()` in `desktop/src/env.ts`.
+# If creating `~/harnessrelay/chats` fails (symlink, file in the way, permission denied),
+# fall back to `SourceHome` and never persist `PersistChats`.
+def desktop_default_folder_outcome(
+  dec: DefaultFolderDecision,
+  create_ok: Bool
+) -> DefaultFolderDecision:
+  match dec create_ok:
+    case DefaultFolderDec{SourceChats{}, True{}, PersistChats{}} False{}:
+      DefaultFolderDec{SourceHome{}, False{}, PersistNone{}}
+    case d _:
+      d
+
+def df_source(d: DefaultFolderDecision) -> DefaultFolderSource:
+  match d:
+    case DefaultFolderDec{s, _, _}:
+      s
+
+def df_create_chats(d: DefaultFolderDecision) -> Bool:
+  match d:
+    case DefaultFolderDec{_, c, _}:
+      c
+
+def df_persist(d: DefaultFolderDecision) -> DefaultFolderPersist:
+  match d:
+    case DefaultFolderDec{_, _, p}:
+      p

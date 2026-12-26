@@ -2686,7 +2686,7 @@ details.sub .model-picker {
   gap: 2px;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 2px 2px 8px;
+  padding: 3px 2px 3px 8px;
   border-radius: 7px;
   background: var(--surface);
   font-size: 13px;
@@ -2701,12 +2701,11 @@ details.sub .model-picker {
 
 .cwd-chip-path {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .cwd-chip-remove {
+  position: relative;
   flex-shrink: 0;
   width: 22px;
   height: 22px;
@@ -2719,13 +2718,21 @@ details.sub .model-picker {
   line-height: 1;
 }
 
+@media (pointer: coarse) {
+  .cwd-chip-remove::after {
+    content: '';
+    position: absolute;
+    inset: -11px;
+  }
+}
+
 .cwd-chip-remove:hover {
   background: color-mix(in srgb, var(--text) 10%, transparent);
   color: var(--text);
 }
 
 .input-row .cwd-input {
-  min-width: 200px;
+  min-width: min(200px, 100%);
 }
 
 /* While a folder is typed: the Enter key that adds it, at the end of the box */
@@ -5726,9 +5733,7 @@ video.chat-media {
 
 .cwd-line {
   margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   max-width: 840px;
   margin-left: auto;
   margin-right: auto;
@@ -14597,7 +14602,8 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
 }
 
 .memory-scope select {
-  max-width: 16rem;
+  max-width: min(16rem, 100%);
+  min-width: 0;
 }
 
 .memory-list-head {
@@ -14643,6 +14649,7 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
   flex-wrap: wrap;
   gap: 2px 10px;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .memory-id {

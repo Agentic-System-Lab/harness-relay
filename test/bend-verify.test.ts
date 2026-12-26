@@ -10106,4 +10106,56 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend desktop_default_folder and desktop_default_folder_outcome against real TS code', async () => {
+    const inst = await load('install_lifecycle');
+    const { finalizeDefaultFolder, resolveDefaultFolder } = await import('../desktop/src/env');
+
+    const savedCases = [
+      { tag: 'SavedNone', value: undefined },
+      { tag: 'SavedChats', value: 'chats' as const },
+      { tag: 'SavedHome', value: 'home' as const },
+    ];
+    const sourceToTag = { env: 'SourceEnv', chats: 'SourceChats', home: 'SourceHome' } as const;
+    const persistToTag = (p?: 'chats' | 'home') => (p === 'chats' ? 'PersistChats' : p === 'home' ? 'PersistHome' : 'PersistNone');
+
+    const home = '/Users/alice';
+    const chats = '/Users/alice/harnessrelay/chats';
+
+    for (const hasEnv of [false, true]) {
+      for (const saved of savedCases) {
+        for (const hasExistingData of [false, true]) {
+          const bendDec = inst.desktop_default_folder!(hasEnv, { $: saved.tag }, hasExistingData);
+          const tsDec = resolveDefaultFolder({
+            envDefaultCwd: hasEnv ? '/custom/env' : undefined,
+            saved: saved.value,
+            hasExistingData,
+            home,
+            chatsDir: chats,
+          });
+          expect(sourceToTag[tsDec.source], `${hasEnv}/${saved.tag}/${hasExistingData}`).toBe(
+            (inst.df_source!(bendDec) as { $: string }).$,
+          );
+          expect(tsDec.createChatsDir, `${hasEnv}/${saved.tag}/${hasExistingData}`).toBe(Boolean(inst.df_create_chats!(bendDec)));
+          expect(persistToTag(tsDec.persist), `${hasEnv}/${saved.tag}/${hasExistingData}`).toBe(
+            (inst.df_persist!(bendDec) as { $: string }).$,
+          );
+
+          for (const createOk of [false, true]) {
+            const bendOut = inst.desktop_default_folder_outcome!(bendDec, createOk);
+            const tsOut = finalizeDefaultFolder(tsDec, createOk, home);
+            expect(sourceToTag[tsOut.source], `out:${hasEnv}/${saved.tag}/${hasExistingData}/${createOk}`).toBe(
+              (inst.df_source!(bendOut) as { $: string }).$,
+            );
+            expect(tsOut.createChatsDir, `out:${hasEnv}/${saved.tag}/${hasExistingData}/${createOk}`).toBe(
+              Boolean(inst.df_create_chats!(bendOut)),
+            );
+            expect(persistToTag(tsOut.persist), `out:${hasEnv}/${saved.tag}/${hasExistingData}/${createOk}`).toBe(
+              (inst.df_persist!(bendOut) as { $: string }).$,
+            );
+          }
+        }
+      }
+    }
+  });
 });
