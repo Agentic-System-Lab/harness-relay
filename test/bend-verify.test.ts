@@ -254,7 +254,8 @@ import {
   type ProviderModels,
 } from '../src/shared/types';
 import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents } from '../src/server/planner';
-import { createApp, isLoopbackWebhookRequest } from '../src/server/app';
+import { allowedPhoneOrigin, createApp, isLoopbackWebhookRequest } from '../src/server/app';
+import { phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
 import { ProviderService } from '../src/server/providers';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
@@ -9849,6 +9850,95 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } finally {
       db.close();
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks Tailscale pairing QR origin, Serve admission, and lookup route against security.bend', async () => {
+    const sec = await load('security');
+    const bools = [false, true] as const;
+
+    // 1. phone_origin_allowed vs allowedPhoneOrigin() across all 32 boolean combinations.
+    for (const isHttps of bools) {
+      for (const isTsNet of bools) {
+        for (const hasPathOrCreds of bools) {
+          for (const portValid of bools) {
+            for (const hostInAllowlist of bools) {
+              const bendAllowed = sec.phone_origin_allowed!(isHttps, isTsNet, hasPathOrCreds, portValid, hostInAllowlist);
+              const scheme = isHttps ? 'https' : 'http';
+              const host = isTsNet ? 'DESKTOP-WIN.tail1234.ts.net' : 'desktop-win.example.com';
+              const port = portValid ? ':8443' : ':70000';
+              const suffix = hasPathOrCreds ? '/extra' : '';
+              const url = `${scheme}://${host}${port}${suffix}`;
+              const extraHosts = hostInAllowlist ? [host.toLowerCase()] : ['other.tail1234.ts.net'];
+              const tsAllowed = Boolean(allowedPhoneOrigin(url, extraHosts));
+              expect(tsAllowed, JSON.stringify({ isHttps, isTsNet, hasPathOrCreds, portValid, hostInAllowlist })).toBe(bendAllowed);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. tailscale_serve_entry_allowed vs servedUrl() for both background and Foreground configs (HTTP & TCPForward).
+    for (const foreground of bools) {
+      for (const tcpKind of ['https', 'http', 'tcp-forward'] as const) {
+        const isHttpOrTcp = tcpKind !== 'https';
+        for (const isFunnel of bools) {
+          for (const hasOtherHandlers of bools) {
+            for (const proxiesTarget of bools) {
+              const bendAllowed = sec.tailscale_serve_entry_allowed!(isFunnel, isHttpOrTcp, hasOtherHandlers, proxiesTarget);
+              const hostPort = 'win-box.tail1234.ts.net:443';
+              const tcpListener =
+                tcpKind === 'http' ? { HTTP: true } : tcpKind === 'tcp-forward' ? { TCPForward: '127.0.0.1:22' } : { HTTPS: true };
+              const layer = {
+                TCP: { '443': tcpListener },
+                Web: {
+                  [hostPort]: {
+                    Handlers: {
+                      '/': { Proxy: proxiesTarget ? 'http://127.0.0.1:8787' : 'http://127.0.0.1:9999' },
+                      ...(hasOtherHandlers ? { '/other': { Proxy: 'http://127.0.0.1:3000' } } : {}),
+                    },
+                  },
+                },
+                ...(isFunnel ? { AllowFunnel: { [hostPort]: true } } : {}),
+              };
+              const json = JSON.stringify(foreground ? { Foreground: { s1: layer } } : layer);
+              const tsAllowed = Boolean(servedUrl(json, 8787));
+              expect(tsAllowed, JSON.stringify({ foreground, tcpKind, isFunnel, hasOtherHandlers, proxiesTarget })).toBe(bendAllowed);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. phone_address_route vs phoneAddressRoute() and resolvePhoneAddress().
+    const routeTag = (v: unknown) => {
+      const tag = (v as { $?: string })?.$;
+      return tag === 'PhoneRouteNone' ? 'none' : tag === 'PhoneRouteDesktopParent' ? 'desktop-parent' : 'local-tailscale';
+    };
+    for (const hasTsNet of bools) {
+      for (const hasParent of bools) {
+        const bendRoute = routeTag(sec.phone_address_route!(hasTsNet, hasParent));
+        const extraHosts = hasTsNet ? ['WIN-PC.tail1234.ts.net'] : ['example.com'];
+        expect(phoneAddressRoute(extraHosts, hasParent)).toBe(bendRoute);
+        let called: 'none' | 'desktop-parent' | 'local-tailscale' = 'none';
+        await resolvePhoneAddress({
+          extraHosts,
+          port: 8787,
+          ...(hasParent
+            ? {
+                askParent: async () => {
+                  called = 'desktop-parent';
+                  return 'https://win-pc.tail1234.ts.net';
+                },
+              }
+            : {}),
+          localServedUrl: async () => {
+            called = 'local-tailscale';
+            return 'https://win-pc.tail1234.ts.net';
+          },
+        });
+        expect(called).toBe(bendRoute);
+      }
     }
   });
 });

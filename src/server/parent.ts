@@ -86,6 +86,12 @@ export interface DesktopParent {
    * wait). Undefined elsewhere, where the server opens the system's dialog itself (folderPicker.ts).
    */
   pickFolder?(o: { title: string; start: string; signal?: AbortSignal }): Promise<string[]>;
+  /**
+   * Asks the desktop app for the private Tailscale HTTPS address sharing `port` (undefined when none,
+   * or when the app does not answer in time). Works over both Electron's parentPort and WSL2's stdio
+   * pipe (in WSL2, Tailscale runs on Windows where the server cannot reach it).
+   */
+  phoneAddress(port: number, o?: { timeoutMs?: number; signal?: AbortSignal }): Promise<string | undefined>;
 }
 
 /** The desktop app that started this server, or undefined when nothing did. */
@@ -114,14 +120,28 @@ export function desktopParent(
   /** The folder dialogs waiting for the app's answer, by id. */
   const picks = new Map<number, (folders: string[]) => void>();
   let nextPick = 0;
-  if (stdio) {
-    port.on('message', (event) => {
-      const message = event?.data as DesktopToServer | undefined;
-      if (message?.type !== 'picked-folder' || typeof message.id !== 'number') return;
+  /** The phone-address queries waiting for the app's answer, by id. */
+  const phoneQueries = new Map<number, (url: string | undefined) => void>();
+  let nextPhoneQuery = 0;
+  let closed = false;
+  port.on('message', (event) => {
+    const message = event?.data as DesktopToServer | undefined;
+    if (message?.type === 'shutdown') {
+      closed = true;
+      for (const done of [...picks.values()]) done([]);
+      for (const done of [...phoneQueries.values()]) done(undefined);
+      return;
+    }
+    if (stdio && message?.type === 'picked-folder' && typeof message.id === 'number') {
       const folders = Array.isArray(message.folders) ? message.folders.filter((f): f is string => typeof f === 'string' && f !== '') : [];
       picks.get(message.id)?.(folders);
-    });
-  }
+      return;
+    }
+    if (message?.type === 'phone-address' && typeof message.id === 'number') {
+      const url = typeof message.url === 'string' && message.url ? message.url : undefined;
+      phoneQueries.get(message.id)?.(url);
+    }
+  });
   return {
     send: (message) => port.postMessage(message),
     onShutdown(fn) {
@@ -157,6 +177,7 @@ export function desktopParent(
       ? {
           pickFolder: ({ title, start, signal }: { title: string; start: string; signal?: AbortSignal }) =>
             new Promise<string[]>((done) => {
+              if (closed || signal?.aborted) return done([]);
               const id = ++nextPick;
               const finish = (folders: string[]) => {
                 picks.delete(id);
@@ -164,12 +185,31 @@ export function desktopParent(
                 done(folders);
               };
               const cancel = () => finish([]);
-              if (signal?.aborted) return done([]);
               signal?.addEventListener('abort', cancel, { once: true });
               picks.set(id, finish);
               port.postMessage({ type: 'pick-folder', id, title, start } satisfies ServerToDesktop);
             }),
         }
       : {}),
+    phoneAddress: (serverPort: number, { timeoutMs = 10_000, signal } = {}) =>
+      new Promise<string | undefined>((done) => {
+        if (closed || signal?.aborted) return done(undefined);
+        const id = ++nextPhoneQuery;
+        let settled = false;
+        const finish = (url: string | undefined) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          phoneQueries.delete(id);
+          signal?.removeEventListener('abort', cancel);
+          done(url);
+        };
+        const cancel = () => finish(undefined);
+        const timer = setTimeout(cancel, timeoutMs);
+        timer.unref?.();
+        signal?.addEventListener('abort', cancel, { once: true });
+        phoneQueries.set(id, finish);
+        port.postMessage({ type: 'phone-address', id, port: serverPort } satisfies ServerToDesktop);
+      }),
   };
 }

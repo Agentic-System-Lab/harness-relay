@@ -510,6 +510,26 @@ export function isLoopbackWebhookRequest(peer: string | undefined, hasIncoming: 
   return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
 }
 
+/**
+ * Validates a candidate Tailscale pairing origin for `POST /api/auth/codes`:
+ * must be an `https://<name>.ts.net[:port]` origin (no path, query, fragment or credentials,
+ * valid port 1–65535 when present) whose hostname (case-insensitive) is in `extraHosts`.
+ * Mirrors `phone_origin_allowed` in `bend/security.bend`.
+ */
+export function allowedPhoneOrigin(url: string | undefined, extraHosts: readonly string[]): string | undefined {
+  if (!url) return undefined;
+  const m = /^https:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ts\.net)(?::([1-9]\d{0,4}))?$/i.exec(url);
+  if (!m) return undefined;
+  const host = m[1]!.toLowerCase();
+  const portStr = m[2];
+  if (portStr !== undefined) {
+    const port = Number(portStr);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  }
+  const allowed = extraHosts.some((h) => h.trim().toLowerCase() === host);
+  return allowed ? `https://${host}${portStr ? `:${portStr}` : ''}` : undefined;
+}
+
 const FORWARDED_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'] as const;
 
 export function createApp({
@@ -606,8 +626,9 @@ export function createApp({
 
   // This server launches coding agents that can edit files, so only the local UI may talk to it:
   // block DNS-rebinding (Host) and cross-site requests (Origin / non-JSON simple POSTs).
+  const allowedExtraHosts = new Set(extraHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
   const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
-  const hostAllowed = (h: string) => LOCAL_HOST.test(h) || extraHosts.includes(h.replace(/:\d+$/, ''));
+  const hostAllowed = (h: string) => LOCAL_HOST.test(h) || allowedExtraHosts.has(h.replace(/:\d+$/, '').toLowerCase());
 
   // Immediately tear down previews and open SSE streams whenever a browser session is revoked.
   auth?.onRevoke((id) => void previews.revokeBrowser(id));
@@ -619,7 +640,7 @@ export function createApp({
     if (origin?.startsWith('https://')) return true;
     const xfProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
     const host = (c.req.header('host') ?? '').replace(/:\d+$/, '').toLowerCase();
-    return xfProto === 'https' && extraHosts.some((h) => h.toLowerCase() === host);
+    return xfProto === 'https' && allowedExtraHosts.has(host);
   }
 
   /**
@@ -769,9 +790,10 @@ export function createApp({
   /** A code for another device (a phone), from a browser that is signed in. */
   app.post('/api/auth/codes', async (c) => {
     if (!auth) throw new HttpError(404, 'Signing in is off');
-    const url = await phoneAddress?.();
-    const origin =
-      url && /^https:\/\/[a-z0-9.-]+\.ts\.net(?::\d{1,5})?$/i.test(url) && hostAllowed(url.slice('https://'.length)) ? url : undefined;
+    const url = await Promise.resolve()
+      .then(() => phoneAddress?.())
+      .catch(() => undefined);
+    const origin = allowedPhoneOrigin(url, extraHosts);
     return c.json({ ...auth.createCode(CODE_TTL_MS.device), ...(origin ? { phoneUrl: origin } : {}) });
   });
 

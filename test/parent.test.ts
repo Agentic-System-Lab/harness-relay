@@ -113,6 +113,32 @@ describe('the desktop app, seen from the server', () => {
       { type: 'busy', conversations: 0 },
     ]);
   });
+
+  it('asks the app for the live Tailscale phone address by id, and stops waiting on timeout, abort or shutdown', async () => {
+    const fake = fakePort();
+    const parent = desktopParent({ parentPort: fake.port })!;
+    const first = parent.phoneAddress(8787);
+    const second = parent.phoneAddress(8787);
+    expect(fake.sent).toEqual([
+      { type: 'phone-address', id: 1, port: 8787 },
+      { type: 'phone-address', id: 2, port: 8787 },
+    ]);
+    fake.deliver({ type: 'phone-address', id: 2, url: 'https://my-win.tail1234.ts.net' });
+    fake.deliver({ type: 'phone-address', id: 1 });
+    expect(await second).toBe('https://my-win.tail1234.ts.net');
+    expect(await first).toBeUndefined();
+
+    expect(await parent.phoneAddress(8787, { timeoutMs: 10 })).toBeUndefined();
+    const ac = new AbortController();
+    const aborted = parent.phoneAddress(8787, { signal: ac.signal });
+    ac.abort();
+    expect(await aborted).toBeUndefined();
+
+    const pending = parent.phoneAddress(8787);
+    fake.deliver({ type: 'shutdown' });
+    expect(await pending).toBeUndefined();
+    expect(await parent.phoneAddress(8787)).toBeUndefined();
+  });
 });
 
 describe('the desktop app over stdio, as it talks to a server in WSL2', () => {
@@ -201,6 +227,18 @@ describe('the desktop app over stdio, as it talks to a server in WSL2', () => {
     expect(await parent.pickFolder!({ title: 't', start: '/', signal: AbortSignal.abort() })).toEqual([]);
   });
 
+  it('asks the app for the Tailscale phone address over stdio (WSL2) and resolves on stdin end', async () => {
+    const { input, out, parent } = stdio();
+    const query = parent.phoneAddress(8787);
+    expect(out.map((l) => JSON.parse(l.slice(1)))).toEqual([{ type: 'phone-address', id: 1, port: 8787 }]);
+    input.write('{"type":"phone-address","id":1,"url":"https://win-box.tail1234.ts.net:8443"}\n');
+    expect(await query).toBe('https://win-box.tail1234.ts.net:8443');
+
+    const pending = parent.phoneAddress(8787);
+    input.end();
+    expect(await pending).toBeUndefined();
+  });
+
   it('has no folder dialog of the app in a utility process (the server opens the system’s there)', () => {
     expect(desktopParent({ parentPort: fakePort().port }, {})!.pickFolder).toBeUndefined();
     // Without RELAY_PARENT=stdio, no stdio port.
@@ -245,6 +283,71 @@ describe('a server the desktop app runs in WSL2, over its stdio', () => {
         expect(String(link?.link)).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${listening!.port}/#code=`));
         // As in a utility process, the code never goes to the log.
         expect(log).not.toMatch(/#code=/);
+        child.stdin.end();
+        expect(await exited).toBe(0);
+      } finally {
+        if (child.exitCode === null) child.kill();
+      }
+    },
+    stuck(60_000),
+  );
+
+  it(
+    'asks the desktop parent over stdio for the Tailscale pairing URL when generating a phone sign-in code in WSL2',
+    async () => {
+      const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts'], {
+        env: {
+          ...process.env,
+          HOST: '127.0.0.1',
+          PORT: '0',
+          RELAY_ALLOWED_HOSTS: 'WIN-DESKTOP.tail1234.ts.net',
+          RELAY_DATA_DIR: join(dir, 'stdio-phone-data'),
+          RELAY_KEYRING: 'off',
+          RELAY_WEB_DIR: join(dir, 'no-web'),
+          RELAY_PARENT: 'stdio',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const lines = new ParentLines();
+      const messages: { type: string; [k: string]: unknown }[] = [];
+      child.stdout.on('data', (b: Buffer) => {
+        const got = lines.push(b.toString('utf8'));
+        for (const msg of got.messages as { type: string; id?: number; port?: number }[]) {
+          messages.push(msg);
+          if (msg.type === 'phone-address' && typeof msg.id === 'number') {
+            child.stdin.write(`${JSON.stringify({ type: 'phone-address', id: msg.id, url: 'https://win-desktop.tail1234.ts.net' })}\n`);
+          }
+        }
+      });
+      const exited = new Promise<number | null>((r) => child.on('exit', r));
+      const until = async (type: string) => {
+        for (let i = 0; i < 600 && !messages.some((m) => m.type === type); i++) await new Promise((r) => setTimeout(r, 50));
+        return messages.find((m) => m.type === type);
+      };
+      try {
+        const listening = await until('listening');
+        expect(listening).toMatchObject({ type: 'listening', host: '127.0.0.1' });
+        const port = listening!.port as number;
+        child.stdin.write('{"type":"sign-in-link"}\n');
+        const linkMsg = await until('sign-in-link');
+        const code = String(linkMsg?.link).split('#code=')[1]!;
+        const login = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        expect(login.status).toBe(200);
+        const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+        const { key } = (await login.json()) as { key: string };
+        const res = await fetch(`http://127.0.0.1:${port}/api/auth/codes`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie, 'x-relay-key': key },
+          body: '{}',
+        });
+        expect(res.status).toBe(200);
+        const payload = (await res.json()) as { code: string; phoneUrl?: string };
+        expect(payload.phoneUrl).toBe('https://win-desktop.tail1234.ts.net');
+        expect(messages.some((m) => m.type === 'phone-address' && m.port === port)).toBe(true);
         child.stdin.end();
         expect(await exited).toBe(0);
       } finally {

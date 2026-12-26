@@ -7272,3 +7272,80 @@ law workspace_ask_button_error_when_idle_with_error:
 
 law workspace_ask_button_idle_when_clean:
   {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadNone{}) == Feat.WAskBtnIdle{} : Feat.WorkspaceAskButtonState}
+
+# --- Tailscale pairing QR origin & route ------------------------------------
+
+law phone_origin_requires_https:
+  for ts: Bool
+  for path: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(False{}, ts, path, port, allow) == False{} : Bool}
+
+law phone_origin_requires_ts_net:
+  for https: Bool
+  for path: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, False{}, path, port, allow) == False{} : Bool}
+
+law phone_origin_rejects_path_or_creds:
+  for https: Bool
+  for ts: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, ts, True{}, port, allow) == False{} : Bool}
+
+law phone_origin_requires_valid_port:
+  for https: Bool
+  for ts: Bool
+  for path: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, ts, path, False{}, allow) == False{} : Bool}
+
+law phone_origin_requires_allowlist:
+  for https: Bool
+  for ts: Bool
+  for path: Bool
+  for port: Bool
+  {Sec.phone_origin_allowed(https, ts, path, port, False{}) == False{} : Bool}
+
+law phone_origin_allows_valid_entry:
+  {Sec.phone_origin_allowed(True{}, True{}, False{}, True{}, True{}) == True{} : Bool}
+
+law tailscale_serve_rejects_funnel:
+  for http_tcp: Bool
+  for other: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(True{}, http_tcp, other, target) == False{} : Bool}
+
+law tailscale_serve_rejects_http_or_tcp_forward:
+  for funnel: Bool
+  for other: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, True{}, other, target) == False{} : Bool}
+
+law tailscale_serve_rejects_other_handlers:
+  for funnel: Bool
+  for http_tcp: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, http_tcp, True{}, target) == False{} : Bool}
+
+law tailscale_serve_requires_target_port:
+  for funnel: Bool
+  for http_tcp: Bool
+  for other: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, http_tcp, other, False{}) == False{} : Bool}
+
+law tailscale_serve_allows_private_root_proxy:
+  {Sec.tailscale_serve_entry_allowed(False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law phone_address_route_none_without_ts_net_host:
+  for has_parent: Bool
+  {Sec.phone_address_route(False{}, has_parent) == Sec.PhoneRouteNone{} : Sec.PhoneAddressRoute}
+
+law phone_address_route_uses_desktop_parent_when_present:
+  {Sec.phone_address_route(True{}, True{}) == Sec.PhoneRouteDesktopParent{} : Sec.PhoneAddressRoute}
+
+law phone_address_route_uses_local_tailscale_without_parent:
+  {Sec.phone_address_route(True{}, False{}) == Sec.PhoneRouteLocalTailscale{} : Sec.PhoneAddressRoute}
