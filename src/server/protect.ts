@@ -220,6 +220,15 @@ export function projectInputsRoot(dataDir = DATA_DIR): string {
 }
 
 /**
+ * Isolated attachments folder for global Ask-the-Lead uploads (`DATA_DIR/attachments/workspace-ask`):
+ * kept in every sandbox's deny list (`protectedReads()`) except when `LeadDrafts.workspaceAsk()`
+ * explicitly runs with user uploads (`workspaceAskUploadsAllowed(true, true)`).
+ */
+export function workspaceAskAttachmentsRoot(dataDir = DATA_DIR): string {
+  return join(dataDir, 'attachments', 'workspace-ask');
+}
+
+/**
  * The folders of Harness Relay's own sandbox's runs (`relaySandboxRoot()`, `relaySandboxHostRoot()` in
  * `relaySandbox.ts`, which a test keeps equal to these): each run's own folder, where a fixed command's
  * run finds its secrets file. Kept from the other CLIs' sandboxes (`agentProtectedReads`); the relay
@@ -441,6 +450,8 @@ export function protectedReads(
     env?: NodeJS.ProcessEnv;
     codespaceDir?: string;
     projectInputDenials?: readonly string[];
+    /** Whether this run is an Ask-the-Lead run with user uploads (`workspaceAskUploadsAllowed`). */
+    allowWorkspaceAskAttachments?: boolean;
     /** The token of the computer beside Harness Relay (`RELAY_COMPUTER_TOKEN_FILE`); default: this server's. */
     computerTokenFile?: string;
     /** The account folders Harness Relay keeps; default: the server's (`signInFolders`). */
@@ -458,6 +469,7 @@ export function protectedReads(
     // With it anything could drive the computer around the computer tools, as with Cua's home.
     ...(computerToken ? [computerToken] : []),
     ...(o.projectInputDenials?.length ? o.projectInputDenials : [projectInputsRoot(o.dataDir)]),
+    ...(o.allowWorkspaceAskAttachments ? [] : [workspaceAskAttachmentsRoot(o.dataDir)]),
   ];
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).

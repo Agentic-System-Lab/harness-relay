@@ -176,6 +176,8 @@ import {
   safeFileName,
   sideAttachmentPath,
   sideAttachmentsDir,
+  workspaceAskAttachmentPath,
+  workspaceAskAttachmentsDir,
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
@@ -746,7 +748,7 @@ export function createApp({
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
   const BROWSER_LOADS =
-    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
+    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip)|workspace\/ask\/attachments\/[^/]+)$/;
 
   // --- Signing in ---------------------------------------------------------------------
 
@@ -3398,17 +3400,23 @@ export function createApp({
   });
 
   app.post('/api/workspace/ask', async (c) => {
-    const b = await body<{ question?: unknown }>(c);
-    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, true);
+    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[] }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
     const v = voice.status();
-    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }));
+    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments));
   });
 
   app.put('/api/workspace/ask/messages/:messageId', async (c) => {
     const b = await body<{ question?: unknown }>(c);
-    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, true);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
     const v = voice.status();
     return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.get('/api/workspace/ask/attachments/:attachmentId', async (c) => {
+    const part = store.workspaceAskAttachment(c.req.param('attachmentId'));
+    if (!part) throw new HttpError(404, t().attachmentNotFound);
+    return serveAttachment(c, workspaceAskAttachmentsDir(), workspaceAskAttachmentPath(part), part);
   });
 
   app.post('/api/workspace/ask/stop', (c) => c.json(orchestrator.stopWorkspaceAsk()));
@@ -4580,31 +4588,8 @@ export function createApp({
     return c.json({ run, events: store.durable.runEvents(run.id) });
   });
 
-  // A file attached to a user message. Only common image types are shown inline; anything else
-  // is a download, so an attached HTML or SVG file can never run in this origin. An attached folder
-  // is a ZIP file of it, zipped as it is sent.
-  app.get('/api/conversations/:id/attachments/:attachmentId', async (c) => {
-    const conv = getConv(c.req.param('id'));
-    const id = c.req.param('attachmentId');
-    // Messages waiting in the queue show their files too; private side follow-ups serve from their isolated thread folder.
-    let part = [...conv.messages, ...(conv.queue ?? [])]
-      .flatMap((m) => m.parts)
-      .find((p): p is AttachmentPart => p.type === 'attachment' && p.id === id);
-    let sideThreadId: string | undefined;
-    if (!part && conv.sideFollowUps?.length) {
-      for (const th of conv.sideFollowUps) {
-        const hit = th.messages.flatMap((m) => m.attachments ?? []).find((p) => p.id === id);
-        if (hit) {
-          part = hit;
-          sideThreadId = th.id;
-          break;
-        }
-      }
-    }
-    if (!part) throw new HttpError(404, t().attachmentNotFound);
-    const rootDir = sideThreadId ? sideAttachmentsDir(conv.id, sideThreadId) : attachmentsDir(conv.id);
+  const serveAttachment = async (c: Context, rootDir: string, filePath: string, part: AttachmentPart): Promise<Response> => {
     const partDir = join(rootDir, part.id);
-    const filePath = sideThreadId ? sideAttachmentPath(conv.id, sideThreadId, part) : attachmentPath(conv.id, part);
     const isRealDir = (dir: string) => {
       try {
         const s = lstatSync(dir);
@@ -4664,6 +4649,33 @@ export function createApp({
     } finally {
       if (!handedOff) await fh.close().catch(() => {});
     }
+  };
+
+  // A file attached to a user message. Only common image types are shown inline; anything else
+  // is a download, so an attached HTML or SVG file can never run in this origin. An attached folder
+  // is a ZIP file of it, zipped as it is sent.
+  app.get('/api/conversations/:id/attachments/:attachmentId', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const id = c.req.param('attachmentId');
+    // Messages waiting in the queue show their files too; private side follow-ups serve from their isolated thread folder.
+    let part = [...conv.messages, ...(conv.queue ?? [])]
+      .flatMap((m) => m.parts)
+      .find((p): p is AttachmentPart => p.type === 'attachment' && p.id === id);
+    let sideThreadId: string | undefined;
+    if (!part && conv.sideFollowUps?.length) {
+      for (const th of conv.sideFollowUps) {
+        const hit = th.messages.flatMap((m) => m.attachments ?? []).find((p) => p.id === id);
+        if (hit) {
+          part = hit;
+          sideThreadId = th.id;
+          break;
+        }
+      }
+    }
+    if (!part) throw new HttpError(404, t().attachmentNotFound);
+    const rootDir = sideThreadId ? sideAttachmentsDir(conv.id, sideThreadId) : attachmentsDir(conv.id);
+    const filePath = sideThreadId ? sideAttachmentPath(conv.id, sideThreadId, part) : attachmentPath(conv.id, part);
+    return serveAttachment(c, rootDir, filePath, part);
   });
 
   // An image, video or audio file a reply embeds, e.g. ![chart](out/chart.png), or plays from a link

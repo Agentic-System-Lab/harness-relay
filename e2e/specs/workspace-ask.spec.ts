@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { devices } from '@playwright/test';
 import type { Conversation, ConversationGroup, VoiceStatus } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
@@ -366,13 +369,125 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
       await panel.locator('.side-follow-up-head .relay-dialog-close').click();
     }
   });
+
+  test('uploads files, inline images, pasted files, and folders in Ask the Lead Member with previews, downloads, edit retention, and Clear cleanup', async ({
+    page,
+    relay,
+  }) => {
+    await seedRichWorkspace(relay);
+    await page.goto(relay.base);
+
+    await page.locator('.sidebar-actions .sidebar-action-lead').click();
+    const panel = page.locator('.lead-ask-panel.side-follow-up-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.attach-button')).toBeVisible();
+
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b0AAAAASUVORK5CYII=', 'base64');
+    const folderRoot = mkdtempSync(join(tmpdir(), 'relay-e2e-lead-folder-'));
+    const bundleDir = join(folderRoot, 'specs');
+    try {
+      mkdirSync(join(bundleDir, 'nested'), { recursive: true });
+      writeFileSync(join(bundleDir, 'plan.md'), '# Q3 Plan\nShip attachments.\n');
+      writeFileSync(join(bundleDir, 'nested', 'metrics.csv'), 'k,v\nlatency,12\n');
+
+      // 1. Attach a regular file and an inline PNG via the file input, plus a folder via the webkitdirectory input.
+      const fileInput = panel.locator('.attach-picker input[type="file"]').first();
+      await fileInput.setInputFiles([
+        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Lead review notes') },
+        { name: 'preview.png', mimeType: 'image/png', buffer: pngBytes },
+      ]);
+      await expect(panel.locator('.attach-tray')).toContainText('notes.txt');
+      await expect(panel.locator('.attach-tray img[alt="preview.png"]')).toBeVisible();
+
+      const folderInput = panel.locator('.attach-picker input[webkitdirectory]');
+      await folderInput.setInputFiles(bundleDir);
+      await expect(panel.locator('.attach-tray')).toContainText('specs');
+      await expect(panel.locator('.attach-tray')).toContainText('2 files');
+
+      // 2. Paste a file directly into the composer textarea (clipboard paste).
+      await panel.locator('.side-follow-up-composer textarea').evaluate((el) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File(['pasted log line'], 'pasted.log', { type: 'text/plain' }));
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      await expect(panel.locator('.attach-tray')).toContainText('pasted.log');
+
+      // 3. Submit with text -> attachments render in the user bubble and reach the lead member.
+      await panel.locator('.side-follow-up-composer textarea').fill('Check these uploaded files and folder');
+      await panel.locator('.side-follow-up-send').click();
+
+      const firstUser = panel.locator('.side-follow-up-msg.user').first();
+      await expect(firstUser.locator('.msg-images img')).toHaveAttribute('alt', 'preview.png');
+      await expect(firstUser.locator('.file-chip', { hasText: 'notes.txt' })).toBeVisible();
+      await expect(firstUser.locator('.file-chip', { hasText: 'pasted.log' })).toBeVisible();
+      await expect(firstUser.locator('.file-chip', { hasText: 'specs' })).toHaveAttribute('download', 'specs.zip');
+
+      const firstAgent = panel.locator('.side-follow-up-msg.agent').first();
+      await expect(firstAgent).toContainText('notes.txt', { timeout: TURN_MS });
+      await expect(firstAgent).toContainText('specs/', { timeout: TURN_MS });
+      await expect(firstAgent).toContainText('pasted.log', { timeout: TURN_MS });
+      await expect(firstAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+
+      // Verify served attachment URLs return 200 (inline image, file, and folder ZIP).
+      const imgSrc = await firstUser.locator('.msg-images img').getAttribute('src');
+      const fileHref = await firstUser.locator('.file-chip', { hasText: 'notes.txt' }).getAttribute('href');
+      const zipHref = await firstUser.locator('.file-chip', { hasText: 'specs' }).getAttribute('href');
+      expect(imgSrc).toMatch(/^\/api\/workspace\/ask\/attachments\//);
+      const [imgRes, fileRes, zipRes] = await Promise.all([
+        page.request.get(`${relay.base}${imgSrc}`),
+        page.request.get(`${relay.base}${fileHref}`),
+        page.request.get(`${relay.base}${zipHref}`),
+      ]);
+      expect(imgRes.status()).toBe(200);
+      expect(fileRes.status()).toBe(200);
+      expect(await fileRes.text()).toBe('Lead review notes');
+      expect(zipRes.status()).toBe(200);
+      expect(zipRes.headers()['content-type']).toBe('application/zip');
+
+      // 4. Submit an attachment-only follow-up (empty textarea, send button enabled by pending file).
+      await fileInput.setInputFiles({ name: 'only.md', mimeType: 'text/markdown', buffer: Buffer.from('# Only') });
+      await expect(panel.locator('.side-follow-up-send.primary')).toBeEnabled();
+      await panel.locator('.side-follow-up-send.primary').click();
+      await expect(panel.locator('.side-follow-up-msg.user').nth(1).locator('.file-chip', { hasText: 'only.md' })).toBeVisible();
+      const secondAgent = panel.locator('.side-follow-up-msg.agent').nth(1);
+      await expect(secondAgent).toContainText('only.md', { timeout: TURN_MS });
+      await expect(secondAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+
+      // 5. Reload preserves rendered attachments; editing user turn 1 shows kept attachments and allows empty-text resend.
+      await page.reload();
+      await page.locator('.sidebar-actions .sidebar-action-lead').click();
+      await expect(panel.locator('.side-follow-up-msg.user').first().locator('.file-chip', { hasText: 'specs' })).toBeVisible();
+
+      const reloadedFirstUser = panel.locator('.side-follow-up-msg.user').first();
+      await reloadedFirstUser.hover();
+      await reloadedFirstUser.getByRole('button', { name: 'Edit' }).click();
+      await expect(panel.locator('.side-follow-up-msg.user.editing .file-chip', { hasText: 'specs' })).toBeVisible();
+      await panel.locator('.side-follow-up-edit-box textarea').fill('');
+      await expect(panel.locator('.side-follow-up-edit-box').getByRole('button', { name: 'Send' })).toBeEnabled();
+      await panel.locator('.side-follow-up-edit-box').getByRole('button', { name: 'Send' }).click();
+      await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('specs/', { timeout: TURN_MS });
+      await expect(panel.locator('.side-follow-up-msg.agent').first().locator('.side-follow-up-msg-foot')).toBeVisible({
+        timeout: TURN_MS,
+      });
+      // Dropped turn 2 attachment is now gone (404).
+      await expect(panel.locator('.side-follow-up-msg.user')).toHaveCount(1);
+
+      // 6. Clear removes all messages and uploaded attachments from disk (previous URL returns 404).
+      await panel.locator('.lead-ask-clear').click();
+      await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+      const goneRes = await page.request.get(`${relay.base}${fileHref}`);
+      expect(goneRes.status()).toBe(404);
+    } finally {
+      rmSync(folderRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 test.describe('Ask the Lead Member — touch targets (mobile)', () => {
   const { defaultBrowserType: _unused, ...pixel7 } = devices['Pixel 7'];
   test.use(pixel7);
 
-  test('keeps sidebar trigger, starters, voice mic, submit, and route cards at >= 44px touch height and closes overlay on route tap', async ({
+  test('keeps sidebar trigger, starters, attach, voice mic, submit, and route cards at >= 44px touch height and closes overlay on route tap', async ({
     page,
     relay,
   }) => {
@@ -390,6 +505,7 @@ test.describe('Ask the Lead Member — touch targets (mobile)', () => {
 
     const starter = panel.locator('.lead-ask-starter').first();
     expect((await starter.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await panel.locator('.attach-button').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect((await panel.locator('.mic-button').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect((await panel.locator('.side-follow-up-send').boundingBox())!.height).toBeGreaterThanOrEqual(44);
 

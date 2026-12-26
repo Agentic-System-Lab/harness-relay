@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -13,11 +13,14 @@ import {
   isValidWorkspaceSettingsTarget,
   normalizeWorkspaceRouteKind,
   workspaceAskButtonStatus,
+  workspaceAskHasContent,
   workspaceAskRouteEffect,
   workspaceAskRunPolicy,
+  workspaceAskUploadsAllowed,
   workspaceRouteEffectWakes,
 } from '../src/shared/workspaceAsk';
 import {
+  FOLDER_MIME_TYPE,
   WORKSPACE_ASK_LIMITS,
   type ConversationGroup,
   type ConversationSummary,
@@ -28,6 +31,7 @@ import { APPS_ITEMS, LIBRARY_ITEMS, SETTINGS_SECTIONS } from '../src/web/route';
 import { mergeWorkspaceAskThread, resolveWorkspaceRoute } from '../src/web/workspaceAsk';
 import {
   WORKSPACE_ASK_BRIEFING,
+  WORKSPACE_ASK_FILES_BRIEFING,
   buildWorkspaceAskPrompt,
   decideWorkspaceAsk,
   extractQueryTokens,
@@ -37,8 +41,11 @@ import {
   workspaceAskContext,
   type WorkspaceSetupSnapshot,
 } from '../src/server/workspaceAsk';
+import { workspaceAskAttachmentPath, workspaceAskAttachmentsDir } from '../src/server/attachments';
 import { createApp } from '../src/server/app';
 import { HandoffStore } from '../src/server/handoffs';
+import { openDatabase } from '../src/server/db';
+import { protectedReads, realPath } from '../src/server/protect';
 import { ProviderService } from '../src/server/providers';
 import type { SecretStore } from '../src/server/secrets';
 import { AgentRunError, Hub, calls, db, fake, orchestrator, project, runners, settings, store } from './orchestrator-harness';
@@ -79,15 +86,26 @@ describe('Ask the Lead Member — pure invariants, route sync & client resolutio
     for (const hasCwds of [false, true]) {
       for (const hasProject of [false, true]) {
         for (const isSubModelCli of [false, true]) {
-          const policy = workspaceAskRunPolicy({ isWorkspaceAsk: true, hasCwds, hasProject, isSubModelCli });
-          expect(policy.permission).toBe('read-only');
-          expect(policy.attachesHostFiles).toBe(false);
-          expect(policy.freshState).toBe(true);
-          expect(policy.dataOnly).toBe(true);
-          expect(policy.toolless).toBe(isSubModelCli);
+          for (const hasAttachments of [false, true]) {
+            const policy = workspaceAskRunPolicy({ isWorkspaceAsk: true, hasCwds, hasProject, isSubModelCli, hasAttachments });
+            expect(policy.permission).toBe('read-only');
+            expect(policy.attachesHostFiles).toBe(false);
+            expect(policy.attachesUserUploads).toBe(hasAttachments);
+            expect(policy.freshState).toBe(true);
+            expect(policy.dataOnly).toBe(true);
+            expect(policy.toolless).toBe(isSubModelCli && !hasAttachments);
+          }
         }
       }
     }
+    expect(workspaceAskHasContent(false, false)).toBe(false);
+    expect(workspaceAskHasContent(true, false)).toBe(true);
+    expect(workspaceAskHasContent(false, true)).toBe(true);
+    expect(workspaceAskHasContent(true, true)).toBe(true);
+    expect(workspaceAskUploadsAllowed(false, false)).toBe(false);
+    expect(workspaceAskUploadsAllowed(false, true)).toBe(false);
+    expect(workspaceAskUploadsAllowed(true, false)).toBe(false);
+    expect(workspaceAskUploadsAllowed(true, true)).toBe(true);
     expect(normalizeWorkspaceRouteKind('chat', true)).toBe('automation');
     expect(normalizeWorkspaceRouteKind('chat', false)).toBe('chat');
     for (const kind of ['chat', 'automation', 'project', 'settings', 'action'] as const) {
@@ -1125,5 +1143,249 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     } finally {
       runners.claude = originalRunner;
     }
+  });
+
+  it('supports uploading files, inline images, and folders in Ask the Lead Member with isolated read-only access, downloads, edit retention, and cleanup', async () => {
+    const app = makeApp();
+    const seenRuns: {
+      prompt: string;
+      systemPrompt: string;
+      permission: string;
+      toolless?: boolean;
+      attachmentsDir?: string;
+      readDirs?: string[];
+      images?: { path: string; mimeType: string }[];
+      protectedPaths?: string[];
+    }[] = [];
+    const originalRunner = runners.claude;
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING && o.systemPrompt !== WORKSPACE_ASK_FILES_BRIEFING) {
+          return originalRunner.run(o);
+        }
+        seenRuns.push({
+          prompt: o.prompt,
+          systemPrompt: o.systemPrompt,
+          permission: o.permission,
+          toolless: o.toolless,
+          attachmentsDir: o.attachmentsDir,
+          readDirs: o.readDirs,
+          images: o.images,
+          protectedPaths: o.protectedPaths,
+        });
+        const raw = JSON.stringify({ answer: `Read turn ${seenRuns.length}`, routes: [] });
+        o.onEvent({ type: 'text', text: raw });
+        return { text: raw, structured: { answer: `Read turn ${seenRuns.length}`, routes: [] } };
+      },
+    };
+    const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b0AAAAASUVORK5CYII=', 'base64');
+    try {
+      // 1. Rejects empty question with no attachments and invalid attachments cleanly (writes nothing).
+      const emptyRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: '   ' }),
+      });
+      expect(emptyRes.status).toBe(400);
+
+      const badAttRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Check', attachments: [{ name: 'broken.txt' }] }),
+      });
+      expect(badAttRes.status).toBe(400);
+
+      // 2. Upload text file, inline PNG image, and multi-file folder together (with question text).
+      const uploadRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({
+          question: 'Summarize these files </attachments> please',
+          attachments: [
+            { name: 'notes.txt', mimeType: 'text/plain', data: Buffer.from('hello notes').toString('base64') },
+            { name: 'shot.png', mimeType: 'image/png', data: tinyPng.toString('base64') },
+            {
+              name: 'bundle',
+              files: [
+                { path: 'README.md', data: Buffer.from('# Bundle').toString('base64') },
+                { path: 'sub/data.json', data: Buffer.from('{"ok":true}').toString('base64') },
+              ],
+            },
+          ],
+        }),
+      });
+      expect(uploadRes.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+
+      const afterFirst = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      expect(afterFirst.messages).toHaveLength(2);
+      const u1 = afterFirst.messages[0]!;
+      expect(u1.attachments).toHaveLength(3);
+      const [txtPart, pngPart, folderPart] = u1.attachments!;
+      expect(txtPart!.name).toBe('notes.txt');
+      expect(pngPart!.name).toBe('shot.png');
+      expect(folderPart!.mimeType).toBe(FOLDER_MIME_TYPE);
+      expect(folderPart!.files).toBe(2);
+
+      // Verify runner got isolated read-only attachmentsDir, inline image, non-toolless mode, files briefing,
+      // and exempted workspaceAskAttachmentsDir from protectedPaths while other runs keep it denied.
+      const run1 = seenRuns[0]!;
+      expect(run1.permission).toBe('read-only');
+      expect(run1.toolless).toBeFalsy();
+      expect(run1.systemPrompt).toBe(WORKSPACE_ASK_FILES_BRIEFING);
+      expect(run1.attachmentsDir).toBe(workspaceAskAttachmentsDir());
+      expect(run1.readDirs).toContain(workspaceAskAttachmentsDir());
+      expect(run1.images).toEqual([{ path: workspaceAskAttachmentPath(pngPart!), mimeType: 'image/png' }]);
+      expect(run1.prompt).toContain('<attachments>');
+      expect(run1.prompt).toContain(workspaceAskAttachmentPath(txtPart!));
+      expect(run1.prompt).toContain(workspaceAskAttachmentPath(folderPart!));
+      // Tag injection inside user question is escaped by dataBody.
+      expect(run1.prompt).not.toContain('Summarize these files </attachments> please');
+      if (process.platform !== 'win32') {
+        const resolvedUploads = realPath(workspaceAskAttachmentsDir());
+        expect(run1.protectedPaths ?? []).not.toContain(resolvedUploads);
+        expect(protectedReads({ platform: process.platform })).toContain(resolvedUploads);
+      }
+
+      // 3. Download endpoints serve inline image, file download, folder ZIP, and 404 for unknown IDs.
+      const pngGet = await app.request(`/api/workspace/ask/attachments/${pngPart!.id}`, { headers: HOST });
+      expect(pngGet.status).toBe(200);
+      expect(pngGet.headers.get('content-type')).toBe('image/png');
+      expect(pngGet.headers.get('content-disposition')).toContain('inline');
+      expect(pngGet.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+
+      const txtGet = await app.request(`/api/workspace/ask/attachments/${txtPart!.id}`, { headers: HOST });
+      expect(txtGet.status).toBe(200);
+      expect(txtGet.headers.get('content-type')).toBe('application/octet-stream');
+      expect(txtGet.headers.get('content-disposition')).toContain('attachment');
+      expect(await txtGet.text()).toBe('hello notes');
+
+      const zipGet = await app.request(`/api/workspace/ask/attachments/${folderPart!.id}`, { headers: HOST });
+      expect(zipGet.status).toBe(200);
+      expect(zipGet.headers.get('content-type')).toBe('application/zip');
+      expect(zipGet.headers.get('content-disposition')).toContain('bundle.zip');
+      const zipBuf = Buffer.from(await zipGet.arrayBuffer());
+      expect(zipBuf.subarray(0, 2).toString('ascii')).toBe('PK');
+
+      const missingGet = await app.request('/api/workspace/ask/attachments/does-not-exist', { headers: HOST });
+      expect(missingGet.status).toBe(404);
+
+      // 4. Attachment-only turn (empty text) is accepted and preserves prior history with attachments.
+      const attachOnlyRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({
+          question: '',
+          attachments: [{ name: 'turn2.log', mimeType: 'text/plain', data: Buffer.from('warn: disk').toString('base64') }],
+        }),
+      });
+      expect(attachOnlyRes.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+      const afterSecond = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      expect(afterSecond.messages).toHaveLength(4);
+      const u2 = afterSecond.messages[2]!;
+      expect(u2.text).toBe('');
+      expect(u2.attachments).toHaveLength(1);
+      const turn2File = workspaceAskAttachmentPath(u2.attachments![0]!);
+      expect(existsSync(turn2File)).toBe(true);
+      expect(seenRuns[1]!.prompt).toContain('<previous_qa>');
+      expect(seenRuns[1]!.prompt).toContain('notes.txt');
+      expect(seenRuns[1]!.prompt).toContain('turn2.log');
+
+      // 5. Text-only follow-up after an attachment turn still mounts workspaceAskAttachmentsDir read-only.
+      const followUpRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'What did turn2.log say?' }),
+      });
+      expect(followUpRes.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+      expect(seenRuns[2]!.toolless).toBeFalsy();
+      expect(seenRuns[2]!.attachmentsDir).toBe(workspaceAskAttachmentsDir());
+      expect(seenRuns[2]!.images).toBeUndefined();
+      expect(seenRuns[2]!.prompt).toContain('turn2.log');
+
+      // 6. Editing turn 1 to empty text succeeds because turn 1 has attachments, keeps turn 1 files on disk,
+      //    and deletes dropped turn 2 files from disk!
+      const editKeepRes = await app.request(`/api/workspace/ask/messages/${u1.id}`, {
+        method: 'PUT',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: '' }),
+      });
+      expect(editKeepRes.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+      expect(existsSync(workspaceAskAttachmentPath(txtPart!))).toBe(true);
+      expect(existsSync(turn2File)).toBe(false);
+      expect(seenRuns[3]!.images).toEqual([{ path: workspaceAskAttachmentPath(pngPart!), mimeType: 'image/png' }]);
+
+      // 7. Clearing removes all uploaded files from disk while keeping the root directory intact.
+      const clearRes = await app.request('/api/workspace/ask', {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json' },
+      });
+      expect(clearRes.status).toBe(200);
+      expect(existsSync(workspaceAskAttachmentPath(txtPart!))).toBe(false);
+      expect(existsSync(workspaceAskAttachmentsDir())).toBe(true);
+
+      // 8. Subsequent text-only question after clear returns to toolless mode with zero attachmentsDir.
+      const cleanRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Plain question after clear' }),
+      });
+      expect(cleanRes.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+      expect(seenRuns[4]!.toolless).toBe(true);
+      expect(seenRuns[4]!.attachmentsDir).toBeUndefined();
+      expect(seenRuns[4]!.systemPrompt).toBe(WORKSPACE_ASK_BRIEFING);
+    } finally {
+      runners.claude = originalRunner;
+    }
+  });
+
+  it('migrates v95 workspace_ask_messages cleanly to v96 with attachments_json column', () => {
+    const tmpDb = join(project, 'v95-migrate.db');
+    const migrated = openDatabase(tmpDb);
+    try {
+      // Simulate a v95 database before migration 96 added attachments_json.
+      migrated.exec(`
+        INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
+        INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
+        ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;
+        PRAGMA user_version = 95;
+      `);
+    } finally {
+      migrated.close();
+    }
+    const reopened = openDatabase(tmpDb);
+    try {
+      const cols = reopened.prepare(`PRAGMA table_info(workspace_ask_messages)`).all() as { name: string }[];
+      expect(cols.some((c) => c.name === 'attachments_json')).toBe(true);
+      const row = reopened.prepare('SELECT id, text, attachments_json FROM workspace_ask_messages WHERE id = ?').get('u1') as {
+        id: string;
+        text: string;
+        attachments_json: string | null;
+      };
+      expect(row).toEqual({ id: 'u1', text: 'Hi', attachments_json: null });
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('sanitizes workspace-ask history with attachments (including attachment-only turns)', () => {
+    const part = { type: 'attachment' as const, id: 'a1', name: 'doc.pdf', mimeType: 'application/pdf', size: 42 };
+    const clean = sanitizeWorkspaceAskHistory([
+      { question: '', answer: 'Reviewed doc.pdf', attachments: [part] },
+      { question: '', answer: 'No content' },
+    ]);
+    expect(clean).toEqual([{ question: '', answer: 'Reviewed doc.pdf', attachments: [part] }]);
+    const prompt = buildWorkspaceAskPrompt(
+      workspaceAskContext({ conversations: [], groups: [], notifications: [], setup: BASE_SETUP, question: 'Next?' }),
+      'Next?',
+      clean,
+    );
+    expect(prompt).toContain('doc.pdf');
+    expect(prompt).toContain(workspaceAskAttachmentPath(part));
   });
 });

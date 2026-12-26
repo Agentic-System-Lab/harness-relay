@@ -170,6 +170,7 @@ export function workspaceRouteEffectWakes(effect: WorkspaceRouteEffect): boolean
 export interface WorkspaceAskRunPolicy {
   permission: Permission;
   attachesHostFiles: boolean;
+  attachesUserUploads: boolean;
   freshState: boolean;
   dataOnly: boolean;
   toolless: boolean;
@@ -179,30 +180,52 @@ export interface WorkspaceAskRunPolicy {
  * Pure draft-runner isolation policy (`workspace_ask_run_policy` in `bend/features.bend`):
  * for global workspace Q&A (`isWorkspaceAsk: true`), host folders and project groups are always
  * stripped regardless of caller inputs, permission is always `read-only`, `freshState` and `dataOnly`
- * are always `true`, and `toolless` is enabled whenever the lead CLI supports toolless sub-model runs.
+ * are always `true`, isolated user uploads are mounted read-only iff `hasAttachments` is true, and
+ * `toolless` is enabled on sub-model CLIs only when there are no attached files/folders to inspect.
  */
 export function workspaceAskRunPolicy(req: {
   isWorkspaceAsk: boolean;
   hasCwds: boolean;
   hasProject: boolean;
   isSubModelCli: boolean;
+  hasAttachments?: boolean;
 }): WorkspaceAskRunPolicy {
+  const hasAttachments = Boolean(req.hasAttachments);
   if (req.isWorkspaceAsk) {
     return {
       permission: 'read-only',
       attachesHostFiles: false,
+      attachesUserUploads: hasAttachments,
       freshState: true,
       dataOnly: true,
-      toolless: req.isSubModelCli,
+      toolless: req.isSubModelCli && !hasAttachments,
     };
   }
   return {
     permission: 'read-only',
     attachesHostFiles: req.hasCwds || req.hasProject,
+    attachesUserUploads: false,
     freshState: true,
     dataOnly: false,
     toolless: false,
   };
+}
+
+/**
+ * Pure content gate (`workspace_ask_has_content` in `bend/features.bend`):
+ * a global Ask-the-Lead question (or edit) is non-empty when it has text OR attached files/folders.
+ */
+export function workspaceAskHasContent(hasText: boolean, hasAttachments: boolean): boolean {
+  return hasText || hasAttachments;
+}
+
+/**
+ * Pure sandbox-exemption gate (`workspace_ask_uploads_allowed` in `bend/features.bend`):
+ * ONLY a global Ask-the-Lead run that actually has user uploads may read `workspaceAskAttachmentsRoot()`.
+ * Every other run (chats, side follow-ups, other drafts, and attachment-free workspace asks) keeps it denied.
+ */
+export function workspaceAskUploadsAllowed(isWorkspaceAsk: boolean, hasAttachments: boolean): boolean {
+  return isWorkspaceAsk && hasAttachments;
 }
 
 /**

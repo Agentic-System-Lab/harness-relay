@@ -1227,6 +1227,7 @@ type WorkspaceAskRunPolicy is Data:
   WAskRunPolicy{
     perm: P.Permission,
     attaches_host_files: Bool,
+    attaches_user_uploads: Bool,
     fresh_state: Bool,
     data_only: Bool,
     toolless: Bool
@@ -1343,43 +1344,66 @@ def workspace_route_effect_wakes(effect: WorkspaceRouteEffect) -> Bool:
 # Mirrors `workspaceAskRunPolicy()` in `src/shared/workspaceAsk.ts`:
 # models the draft-runner isolation policy executed by `LeadDrafts.workspaceAsk()`.
 # For workspace Q&A (`is_workspace_ask == True`), host cwds and project groups are always stripped,
-# permission is always read-only, fresh_state and data_only are always true, and toolless follows is_sub_model_cli.
+# permission is always read-only, fresh_state and data_only are always true, isolated user uploads are
+# mounted read-only iff `has_attachments` is true, and toolless is enabled on sub-model CLIs only when
+# there are no attached files/folders to inspect.
 def workspace_ask_run_policy(
   is_workspace_ask: Bool,
   has_cwds: Bool,
   has_project: Bool,
-  is_sub_model_cli: Bool
+  is_sub_model_cli: Bool,
+  has_attachments: Bool
 ) -> WorkspaceAskRunPolicy:
   match is_workspace_ask:
     case True{}:
-      WAskRunPolicy{P.ReadOnly{}, False{}, True{}, True{}, is_sub_model_cli}
+      match has_attachments:
+        case True{}:
+          WAskRunPolicy{P.ReadOnly{}, False{}, True{}, True{}, True{}, False{}}
+        case False{}:
+          WAskRunPolicy{P.ReadOnly{}, False{}, False{}, True{}, True{}, is_sub_model_cli}
     case False{}:
-      WAskRunPolicy{P.ReadOnly{}, Bool.or(has_cwds, has_project), True{}, False{}, False{}}
+      WAskRunPolicy{P.ReadOnly{}, Bool.or(has_cwds, has_project), False{}, True{}, False{}, False{}}
 
 def workspace_ask_policy_perm(p: WorkspaceAskRunPolicy) -> P.Permission:
   match p:
-    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
       perm
 
 def workspace_ask_policy_attaches_files(p: WorkspaceAskRunPolicy) -> Bool:
   match p:
-    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
       attaches_host_files
+
+def workspace_ask_policy_attaches_uploads(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
+      attaches_user_uploads
 
 def workspace_ask_policy_fresh(p: WorkspaceAskRunPolicy) -> Bool:
   match p:
-    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
       fresh_state
 
 def workspace_ask_policy_data_only(p: WorkspaceAskRunPolicy) -> Bool:
   match p:
-    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
       data_only
 
 def workspace_ask_policy_toolless(p: WorkspaceAskRunPolicy) -> Bool:
   match p:
-    case WAskRunPolicy{perm, attaches_host_files, fresh_state, data_only, toolless}:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
       toolless
+
+# Mirrors `workspaceAskHasContent()` in `src/shared/workspaceAsk.ts`:
+# a workspace-ask send or edit has valid content iff it has text OR attached files/folders.
+def workspace_ask_has_content(has_text: Bool, has_attachments: Bool) -> Bool:
+  Bool.or(has_text, has_attachments)
+
+# Mirrors `workspaceAskUploadsAllowed()` in `src/shared/workspaceAsk.ts`:
+# ONLY a global Ask-the-Lead run with user uploads may read `workspaceAskAttachmentsRoot()`;
+# every other run (chats, side follow-ups, other drafts, attachment-free workspace asks) denies it.
+def workspace_ask_uploads_allowed(is_workspace_ask: Bool, has_attachments: Bool) -> Bool:
+  Bool.and(is_workspace_ask, has_attachments)
 
 # Mirrors `workspaceAskCanSend()` in `src/shared/workspaceAsk.ts`:
 # a background global Ask-the-Lead turn may start ONLY when no run is currently streaming,

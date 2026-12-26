@@ -47,6 +47,7 @@ import {
   voiceDirProblem,
   voiceFolder,
   windowsProtectedDirs,
+  workspaceAskAttachmentsRoot,
 } from '../src/server/protect';
 import { withLang } from '../src/server/i18n';
 import { DATA_DIR } from '../src/server/settings';
@@ -120,6 +121,13 @@ describe('what agents may not read', () => {
     writeFileSync(token, 'x');
     expect(protectedReads({ platform: 'linux', home, dataDir: data, computerTokenFile: token }).map((p) => resolve(p))).toContain(token);
     expect(protectedReads({ platform: 'linux', home, dataDir: data, computerTokenFile: undefined })).not.toContain(token);
+    // Global Ask-the-Lead uploads folder is denied by default and exempted only when explicitly allowed.
+    const wsUploads = workspaceAskAttachmentsRoot(data);
+    mkdirSync(wsUploads, { recursive: true });
+    expect(protectedReads({ platform: 'linux', home, dataDir: data }).map((p) => resolve(p))).toContain(wsUploads);
+    expect(
+      protectedReads({ platform: 'linux', home, dataDir: data, allowWorkspaceAskAttachments: true }).map((p) => resolve(p)),
+    ).not.toContain(wsUploads);
   });
 
   it("takes the desktop app's own browser folder, where its window keeps its cookie and key", () => {

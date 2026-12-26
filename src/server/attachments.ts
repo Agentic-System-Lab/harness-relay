@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { constants, lstatSync, mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { cp, lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import { cutName, isWindowsDevice, pathClash } from '../shared/fileNames';
@@ -9,6 +9,7 @@ import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { GENERATED_MEDIA_FILE_RE, GENERATED_MEDIA_SINGLE_RE } from './generatedMedia';
 import { t } from './i18n';
+import { workspaceAskAttachmentsRoot } from './protect';
 import { DATA_DIR } from './settings';
 
 /** A file the user attached, as the browser sends it, or a folder (`files` in place of `data`). */
@@ -46,6 +47,18 @@ export function sideAttachmentsDir(convId: string, threadId: string): string {
 
 export function sideAttachmentPath(convId: string, threadId: string, a: Pick<AttachmentPart, 'id' | 'name'>): string {
   return join(sideAttachmentsDir(convId, threadId), a.id, safeFileName(a.name));
+}
+
+/**
+ * Isolated attachments folder for global Ask-the-Lead user uploads (`DATA_DIR/attachments/workspace-ask`).
+ * Denied in `protectedReads()` for every run except Ask-the-Lead runs with user uploads.
+ */
+export function workspaceAskAttachmentsDir(): string {
+  return workspaceAskAttachmentsRoot(DATA_DIR);
+}
+
+export function workspaceAskAttachmentPath(a: Pick<AttachmentPart, 'id' | 'name'>): string {
+  return join(workspaceAskAttachmentsDir(), a.id, safeFileName(a.name));
 }
 
 /** A file name that is safe to put on disk (no directories, no control characters). */
@@ -455,6 +468,36 @@ export function removeSideAttachments(convId: string, threadId?: string, parts?:
   safeRemoveAttachmentTree(threadId ? sideAttachmentsDir(convId, threadId) : sideAttachmentsRoot(convId));
 }
 
+function isRealDirectorySync(dir: string): boolean {
+  try {
+    const st = lstatSync(dir);
+    return !st.isSymbolicLink() && st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Removes user-uploaded attachments from global Ask-the-Lead. When `parts` is omitted (e.g. Clear),
+ * removes all children inside `workspaceAskAttachmentsDir()` while keeping the root directory itself
+ * so running sandboxes denying that directory inode keep denying it.
+ */
+export function removeWorkspaceAskAttachments(parts?: AttachmentPart[]): void {
+  const root = workspaceAskAttachmentsDir();
+  if (!isRealDirectorySync(root)) return;
+  if (parts) {
+    for (const p of parts) safeRemoveAttachmentTree(join(root, p.id));
+    return;
+  }
+  try {
+    for (const entry of readdirSync(root)) {
+      safeRemoveAttachmentTree(join(root, entry));
+    }
+  } catch {
+    /* best effort */
+  }
+}
+
 /** Removes specific server-generated media files (`generated-<16 hex>.<ext>`) from one side follow-up thread's folder. */
 export function removeSideGeneratedMedia(convId: string, threadId: string, filenames: Iterable<string>): void {
   const dir = sideAttachmentsDir(convId, threadId);
@@ -477,6 +520,10 @@ export function sideImageInputs(convId: string, threadId: string, parts: Attachm
   return parts
     .filter((p) => isInlineImage(p.mimeType))
     .map((p) => ({ path: sideAttachmentPath(convId, threadId, p), mimeType: p.mimeType }));
+}
+
+export function workspaceAskImageInputs(parts: AttachmentPart[]): { path: string; mimeType: string }[] {
+  return parts.filter((p) => isInlineImage(p.mimeType)).map((p) => ({ path: workspaceAskAttachmentPath(p), mimeType: p.mimeType }));
 }
 
 export { isInlineImage };

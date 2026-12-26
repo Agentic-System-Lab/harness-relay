@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { extractStreamingTextDelta } from '../../shared/speechScript';
 import {
   WORKSPACE_ASK_LIMITS,
+  isFolderAttachment,
+  isInlineImage,
   providerLabel,
   type ConversationGroup,
   type ConversationSummary,
@@ -13,12 +15,12 @@ import {
 import { ApiError, api } from '../api';
 import { sseMessages } from '../appPreview';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
-import { useI18n } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { revealItem, scrollToSection, settingsHref } from '../route';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from '../sideFollowUp';
 import { ttsPlayer } from '../ttsPlayer';
 import { useTtsSnapshot } from '../useTts';
-import { providerColor } from '../util';
+import { formatBytes, providerColor } from '../util';
 import { insertTranscript } from '../voice';
 import { mergeWorkspaceAskThread, resolveWorkspaceRoute } from '../workspaceAsk';
 import { CopyButton } from './CopyButton';
@@ -29,7 +31,9 @@ import {
   BoardIcon,
   ClockIcon,
   CopyIcon,
+  FolderIcon,
   FollowUpIcon,
+  PaperclipIcon,
   PencilIcon,
   PlusIcon,
   SettingsIcon,
@@ -41,6 +45,7 @@ import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
+import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { PanelDivider } from './PanelDivider';
 import { TtsPlaybackStrip } from './TtsPlaybackStrip';
 import { useDialog } from './useDialog';
@@ -118,10 +123,12 @@ export function LeadAskPanel({
   const [loadError, setLoadError] = useState('');
   const [retrySeq, setRetrySeq] = useState(0);
   const [draft, setDraft] = useState('');
+  const [files, setFiles] = useState<PendingFile[]>([]);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState('');
+  const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
   const sendingRef = useRef(false);
   const mountedRef = useRef(true);
   const hasThreadRef = useRef(false);
@@ -338,7 +345,7 @@ export function LeadAskPanel({
   const busy = sending || stopping || clearing || streaming;
   const noMembers = !hasReadyMember && messages.length === 0 && !busy;
   const canClear = (messages.length > 0 || Boolean(error)) && !busy;
-  const canSubmit = Boolean(draft.trim()) && !busy && !noMembers;
+  const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && !noMembers;
 
   const insertVoice = (spoken: string) => {
     setError('');
@@ -358,12 +365,13 @@ export function LeadAskPanel({
 
   const submit = async (question = draft) => {
     const text = question.trim();
-    if (!text || busy || sendingRef.current || noMembers) return;
+    if ((!text && !files.length) || busy || sendingRef.current || noMembers) return;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
-      const updated = await api.askWorkspace(text);
+      const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
+      const updated = await api.askWorkspace(text, uploads);
       if (!mountedRef.current) return;
       hasThreadRef.current = true;
       setThread((prev) => {
@@ -373,6 +381,7 @@ export function LeadAskPanel({
       });
       setLoadError('');
       setDraft('');
+      setFiles([]);
       onUpdatedRef.current();
     } catch (e) {
       if (mountedRef.current) setError((e as Error).message);
@@ -384,7 +393,8 @@ export function LeadAskPanel({
 
   const editMessage = async (messageId: string, question: string): Promise<boolean> => {
     const text = question.trim();
-    if (!text || busy || sendingRef.current || noMembers) return false;
+    const hasFiles = Boolean(messages.find((m) => m.id === messageId)?.attachments?.length);
+    if ((!text && !hasFiles) || busy || sendingRef.current || noMembers) return false;
     sendingRef.current = true;
     setError('');
     setSending(true);
@@ -683,7 +693,7 @@ export function LeadAskPanel({
         </div>
 
         {!noMembers && (
-          <footer className="side-follow-up-composer">
+          <footer className={`side-follow-up-composer${dragging ? ' dragging' : ''}`} {...dropZone}>
             {error && (
               <div className="error-line" role="alert">
                 <span>{error}</span>
@@ -708,8 +718,10 @@ export function LeadAskPanel({
                 </button>
               </div>
             )}
-            <div className="side-follow-up-input-box">
+            <div className={`side-follow-up-input-box${dragging ? ' dragging' : ''}`}>
+              <AttachmentTray files={files} removeFile={removeFile} />
               <div className="side-follow-up-input-row">
+                <AttachmentPicker addFiles={addFiles} onNotice={setError} />
                 <textarea
                   ref={inputRef}
                   rows={1}
@@ -722,6 +734,7 @@ export function LeadAskPanel({
                     setError('');
                     setDraft(e.target.value);
                   }}
+                  onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (isImeComposing(e)) return;
                     if (enterSends(e, isTouchScreen())) {
@@ -819,7 +832,8 @@ function LeadAskUserMessage({
     return (
       <div className="side-follow-up-msg user">
         <div className="side-follow-up-bubble">
-          <Markdown text={m.text} breaks />
+          {m.attachments?.length ? <LeadAskAttachments files={m.attachments} /> : null}
+          {m.text ? <Markdown text={m.text} breaks /> : null}
         </div>
         {(m.text || canEdit) && (
           <div className="msg-actions side-follow-up-user-actions">
@@ -841,7 +855,8 @@ function LeadAskUserMessage({
     );
   }
 
-  const ready = draft.trim().length > 0 && canEdit && !saving;
+  const hasFiles = Boolean(m.attachments?.length);
+  const ready = (draft.trim().length > 0 || hasFiles) && canEdit && !saving;
   const submit = async () => {
     if (!ready || savingRef.current) return;
     savingRef.current = true;
@@ -875,6 +890,11 @@ function LeadAskUserMessage({
 
   return (
     <div className="side-follow-up-msg user editing">
+      {m.attachments?.length ? (
+        <div className="side-follow-up-bubble">
+          <LeadAskAttachments files={m.attachments} />
+        </div>
+      ) : null}
       <div className="edit-box side-follow-up-edit-box" onKeyDown={onBoxKeyDown}>
         <textarea
           ref={ref}
@@ -896,6 +916,53 @@ function LeadAskUserMessage({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Files, folders, and inline images attached to a user's Ask-the-Lead message. */
+function LeadAskAttachments({ files }: { files: NonNullable<WorkspaceAskMessage['attachments']> }) {
+  const t = useT();
+  const images = files.filter((f) => isInlineImage(f.mimeType));
+  const others = files.filter((f) => !isInlineImage(f.mimeType));
+  return (
+    <div className="msg-attachments">
+      {images.length > 0 && (
+        <div className="msg-images">
+          {images.map((f) => (
+            <a key={f.id} href={api.workspaceAskAttachmentUrl(f.id)} target="_blank" rel="noreferrer" title={t.message.openImage(f.name)}>
+              <img src={api.workspaceAskAttachmentUrl(f.id)} alt={f.name} loading="lazy" />
+            </a>
+          ))}
+        </div>
+      )}
+      {others.map((f) =>
+        isFolderAttachment(f) ? (
+          <a
+            key={f.id}
+            className="file-chip"
+            href={api.workspaceAskAttachmentUrl(f.id)}
+            download={`${f.name}.zip`}
+            title={t.message.downloadFolder(f.name)}
+          >
+            <FolderIcon size={14} />
+            <span className="ellipsis">{f.name}</span>
+            <span className="muted">{t.composer.folderSize(f.files ?? 0, formatBytes(f.size))}</span>
+          </a>
+        ) : (
+          <a
+            key={f.id}
+            className="file-chip"
+            href={api.workspaceAskAttachmentUrl(f.id)}
+            download={f.name}
+            title={t.message.download(f.name)}
+          >
+            <PaperclipIcon size={14} />
+            <span className="ellipsis">{f.name}</span>
+            <span className="muted">{formatBytes(f.size)}</span>
+          </a>
+        ),
+      )}
     </div>
   );
 }

@@ -815,9 +815,11 @@ export const api = {
     }
     return res;
   },
-  askWorkspace: (question: string) => request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question }),
+  askWorkspace: (question: string, attachments?: AttachmentUpload[]) =>
+    request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question, ...(attachments?.length ? { attachments } : {}) }),
   editWorkspaceAsk: (messageId: string, question: string) =>
     request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
+  workspaceAskAttachmentUrl: (attachmentId: string) => `/api/workspace/ask/attachments/${encodeURIComponent(attachmentId)}`,
   stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
   clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>

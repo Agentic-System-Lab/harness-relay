@@ -1267,6 +1267,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
   CREATE INDEX notifications_by_group ON notifications(group_id);
   CREATE INDEX notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;`,
+  // 96: user-uploaded files and folders on global Ask-the-Lead messages (`WorkspaceAskMessage.attachments`, JSON).
+  `ALTER TABLE workspace_ask_messages ADD COLUMN attachments_json TEXT;`,
 ];
 
 /**
