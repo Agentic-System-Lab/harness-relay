@@ -28,6 +28,7 @@ const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
 };
 
 /** A file of the website, as GitHub Pages serves it (a folder's index.html for the folder), or null. */

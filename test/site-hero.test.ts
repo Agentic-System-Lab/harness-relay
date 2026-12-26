@@ -53,6 +53,104 @@ describe("the landing page's hero", () => {
     expect(phrases.at(-1)).toMatch(/。$/);
     expect(css).not.toMatch(/hero-story[^}]*word-break: keep-all/);
   });
+
+  it('peeks Claude Code, Grok (top-left) and Codex, Antigravity (top-right) in four distinct role outfits above the ask box in both languages', () => {
+    const expected = [
+      { group: 'hero-peek-left', cls: 'hero-peek-claude', species: 'claude', outfit: 'lead' },
+      { group: 'hero-peek-left', cls: 'hero-peek-grok', species: 'grok', outfit: 'researcher' },
+      { group: 'hero-peek-right', cls: 'hero-peek-codex', species: 'codex', outfit: 'builder' },
+      { group: 'hero-peek-right', cls: 'hero-peek-antigravity', species: 'antigravity', outfit: 'designer' },
+    ] as const;
+    // Four distinct species and four distinct non-default outfits.
+    expect(new Set(expected.map((e) => e.species)).size).toBe(4);
+    expect(new Set(expected.map((e) => e.outfit)).size).toBe(4);
+    for (const { species, outfit } of expected) {
+      expect(existsSync(new URL(`../site/assets/avatars/${species}/${outfit}.webp`, import.meta.url))).toBe(true);
+    }
+
+    for (const { file } of PAGES) {
+      const prefix = file === 'site/index.html' ? '' : '../';
+      const html = hero(read(file));
+      const stageMatch = html.match(/<div class="hero-ask-stage">([\s\S]*?)<form class="ask" data-ask>/);
+      expect(stageMatch, file).not.toBeNull();
+      const stage = stageMatch![1]!;
+      expect(stage, file).toContain('<div class="hero-peek" aria-hidden="true">');
+      const leftBlock = stage.match(/<div class="hero-peek-group hero-peek-left">([\s\S]*?)<\/div>/)?.[1] ?? '';
+      const rightBlock = stage.match(/<div class="hero-peek-group hero-peek-right">([\s\S]*?)<\/div>/)?.[1] ?? '';
+      expect(leftBlock.match(/<img\b/g), `${file} left count`).toHaveLength(2);
+      expect(rightBlock.match(/<img\b/g), `${file} right count`).toHaveLength(2);
+
+      for (const item of expected) {
+        const block = item.group === 'hero-peek-left' ? leftBlock : rightBlock;
+        const src = `${prefix}assets/avatars/${item.species}/${item.outfit}.webp`;
+        expect(block, `${file} ${item.species}`).toContain(`class="hero-peek-item ${item.cls}"`);
+        expect(block, `${file} ${item.species}`).toContain(
+          `src="${src}" alt="" width="92" height="92" decoding="async" fetchpriority="low"`,
+        );
+      }
+    }
+
+    // Docs static ask mockups do not include hero peeking motion.
+    for (const doc of ['site/docs/first-chat/index.html', 'site/zh-TW/docs/first-chat/index.html']) {
+      expect(read(doc), doc).not.toContain('hero-peek');
+    }
+  });
+
+  it('animates the hero peeking characters with compositor-only CSS behind prefers-reduced-motion and reserves layout space at every breakpoint', () => {
+    const stageRule = rule('.hero-ask-stage');
+    expect(stageRule).toContain('isolation: isolate;');
+    expect(stageRule).toContain('padding-top: var(--hero-peek-space);');
+
+    const peekRule = rule('.hero-peek');
+    expect(peekRule).toContain('pointer-events: none;');
+    expect(peekRule).toContain('contain: layout style;');
+    expect(peekRule).toContain('z-index: 0;');
+
+    const askRule = rule('.hero .ask');
+    expect(askRule).toContain('z-index: 1;');
+
+    // Animations are gated inside prefers-reduced-motion: no-preference and stop after finite cycles (WCAG 2.2.2).
+    const motionStart = css.indexOf('@media (prefers-reduced-motion: no-preference) {', css.indexOf('.hero-preview-note'));
+    expect(motionStart).toBeGreaterThan(-1);
+    const motionBlock = css.slice(motionStart, css.indexOf('\n@keyframes hero-peek-play-l', motionStart));
+    expect(motionBlock).toContain('hero-peek-play-l');
+    expect(motionBlock).toContain('hero-peek-play-r');
+    expect(motionBlock).toContain('hero-peek-hop');
+    expect(motionBlock).not.toContain('infinite');
+    // Submit hop animates .hero-peek rather than replacing animation-name on .hero-peek-img (which would restart the entrance).
+    expect(motionBlock).toContain('.hero-ask-stage:has(.ask.is-sending) .hero-peek {');
+    expect(motionBlock).not.toContain('.hero-ask-stage:has(.ask.is-sending) .hero-peek-img');
+    // Hover lift is gated behind @media (hover: hover) so touch devices do not stick in a lifted state after tapping.
+    expect(motionBlock).toContain('@media (hover: hover)');
+    expect(motionBlock).toContain('.hero-ask-stage:hover .hero-peek-group');
+    expect(motionBlock).toContain('.hero-ask-stage:focus-within .hero-peek-group');
+
+    // Keyframes animate only GPU-composited properties (transform and opacity) without CSS variables
+    // (var() inside @keyframes or multiple simultaneous transform animations forces Blink off the compositor).
+    for (const name of ['hero-peek-play-l', 'hero-peek-play-r', 'hero-peek-hop']) {
+      const start = css.indexOf(`@keyframes ${name} {`);
+      expect(start, name).toBeGreaterThan(-1);
+      const body = css.slice(start, css.indexOf('\n}\n', start));
+      expect(body, `${name} avoids var() for GPU compositing`).not.toContain('var(');
+      const props = [...body.matchAll(/^\s+([a-z-]+):/gm)].map((m) => m[1]);
+      expect(props.length, name).toBeGreaterThan(0);
+      for (const prop of props) expect(['transform', 'opacity'], `${name}:${prop}`).toContain(prop);
+    }
+
+    // Mobile (<=640px) and narrow-phone (<=380px) overrides scale down the sprites cleanly.
+    const mobileBlock = css.slice(
+      css.indexOf('@media (max-width: 640px) {'),
+      css.indexOf('\n}\n', css.indexOf('@media (max-width: 640px) {')),
+    );
+    expect(mobileBlock).toContain('.hero-ask-stage');
+    expect(mobileBlock).toContain('--hero-peek-size: 66px;');
+    const narrowBlock = css.slice(
+      css.indexOf('@media (max-width: 380px) {'),
+      css.indexOf('\n}\n', css.indexOf('@media (max-width: 380px) {')),
+    );
+    expect(narrowBlock).toContain('.hero-ask-stage');
+    expect(narrowBlock).toContain('--hero-peek-size: 54px;');
+  });
 });
 
 describe("the landing page's team design in its preview", () => {
