@@ -88,13 +88,22 @@ law flagged_never_adds_allow_rule:
   for c: Bool
   for a: Bool
   for o: Bool
-  {Perm.may_add_allow_rule(c, a, True{}, o) == False{} : Bool}
+  for os: Bool
+  {Perm.may_add_allow_rule(c, a, True{}, o, os) == False{} : Bool}
 
 law auto_reviewed_never_adds_allow_rule:
   for c: Bool
   for f: Bool
   for o: Bool
-  {Perm.may_add_allow_rule(c, True{}, f, o) == False{} : Bool}
+  for os: Bool
+  {Perm.may_add_allow_rule(c, True{}, f, o, os) == False{} : Bool}
+
+law outside_sandbox_never_adds_allow_rule:
+  for c: Bool
+  for a: Bool
+  for f: Bool
+  for o: Bool
+  {Perm.may_add_allow_rule(c, a, f, o, True{}) == False{} : Bool}
 
 law sandbox_required_in_edit:
   for fx: Bool
@@ -4826,18 +4835,75 @@ law forced_read_only_always_read_only:
   for e: Bool
   {Perm.effective_turn_permission(p, u, e, True{}) == Perm.ReadOnly{} : Perm.Permission}
 
-# Conversation always-allow rules NEVER auto-approve during unattended or forced read-only turns.
+# Conversation always-allow rules NEVER auto-approve during unattended, forced read-only, or outside-sandbox turns.
 law unattended_always_allow_never_applies:
   for fr: Bool
+  for os: Bool
   for cp: Perm.Permission
   for mp: Perm.MemberPerm
-  {Perm.allow_rule_applies(True{}, fr, cp, mp) == False{} : Bool}
+  {Perm.allow_rule_applies(True{}, fr, os, cp, mp) == False{} : Bool}
 
 law forced_read_only_always_allow_never_applies:
   for u: Bool
+  for os: Bool
   for cp: Perm.Permission
   for mp: Perm.MemberPerm
-  {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
+  {Perm.allow_rule_applies(u, True{}, os, cp, mp) == False{} : Bool}
+
+law outside_sandbox_always_allow_never_applies:
+  for u: Bool
+  for fr: Bool
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  {Perm.allow_rule_applies(u, fr, True{}, cp, mp) == False{} : Bool}
+
+# On-demand plain-language explanation only runs for attended pending requests with details.
+law explain_approval_never_unattended:
+  for p: Bool
+  for d: Bool
+  {Perm.may_explain_approval(p, True{}, d) == False{} : Bool}
+
+law explain_approval_requires_pending:
+  for u: Bool
+  for d: Bool
+  {Perm.may_explain_approval(False{}, u, d) == False{} : Bool}
+
+# Blocked-folder grants never widen project folders, unsafe folders, unattended turns, or non-edit permissions.
+law blocked_folder_grant_requires_edit:
+  for os: Bool
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, Perm.ReadOnly{}, u, fr, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_project_folder:
+  for os: Bool
+  for p: Perm.Permission
+  for u: Bool
+  for fr: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, p, u, fr, True{}, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_unsafe_folder:
+  for os: Bool
+  for p: Perm.Permission
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, p, u, fr, pf, False{}, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_unattended:
+  for os: Bool
+  for p: Perm.Permission
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, p, True{}, fr, pf, fs, ul) == False{} : Bool}
 
 # Unattended run classification: schedules, refuseApprovals, and unclassified autonomous runs are
 # ALWAYS unattended; interactive continuations (teammate project wakes, user-watched background job

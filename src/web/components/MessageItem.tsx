@@ -50,7 +50,7 @@ import { withoutTaskBlocks } from '../../shared/task';
 import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
 import { cardEntry } from '../memory';
-import { approvalExplanation } from '../commandExplain';
+import { approvalExplanation, approvalImpacts, folderShortName } from '../commandExplain';
 import { api } from '../api';
 import { hashFor, settingsHref } from '../route';
 import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
@@ -908,9 +908,15 @@ function ApprovalDoneLine({
     ) : null;
   const said = (
     <span className="approval-outcome">
-      {outcomeText}
-      {why ? t.approval.withNote(why) : ''}
-      {part.note ? t.approval.withNote(part.note) : ''}
+      {part.grantedFolder ? (
+        t.approval.grantedFolderDone(part.grantedFolder)
+      ) : (
+        <>
+          {outcomeText}
+          {why ? t.approval.withNote(why) : ''}
+          {part.note ? t.approval.withNote(part.note) : ''}
+        </>
+      )}
       {countBadge}
     </span>
   );
@@ -1034,21 +1040,39 @@ function ApprovalCard({
   agentName,
   live,
   onAnswer,
+  onExplain,
+  showApproveForMeTip,
 }: {
   part: ApprovalPart;
   agentName: string;
   live: boolean;
   onAnswer: ((approvalId: string, answer: ApprovalAnswer) => Promise<void>) | undefined;
+  onExplain: ((approvalId: string) => Promise<void>) | undefined;
+  showApproveForMeTip?: boolean;
 }) {
   const t = useT();
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
+  const [requestingExplain, setRequestingExplain] = useState(false);
+  const [commandExpanded, setCommandExpanded] = useState(false);
   const status = effectiveApprovalStatus(part, live);
   // Read once per command, not at every render of a streaming reply (a long here-document takes a while),
   // and only while it waits: an answered card shows no such line.
   const explained = useMemo(
     () => (status === 'pending' ? approvalExplanation({ kind: part.kind, detail: part.detail }, t.approval) : undefined),
     [status, part.kind, part.detail, t],
+  );
+  const impacts = useMemo(
+    () =>
+      status === 'pending'
+        ? approvalImpacts({
+            kind: part.kind,
+            detail: part.detail,
+            outsideSandbox: part.outsideSandbox,
+            blockedFolder: part.blockedFolder,
+          })
+        : [],
+    [status, part.kind, part.detail, part.outsideSandbox, part.blockedFolder],
   );
   const heading = `@${agentName} ${t.approval.heading[part.kind]}${part.kind === 'other' && part.tool ? ` ${part.tool}` : ''}`;
 
@@ -1058,6 +1082,7 @@ function ApprovalCard({
   }
 
   const reviewing = part.review?.status === 'reviewing';
+  const explaining = requestingExplain || part.explain?.status === 'explaining';
   const answer = async (a: ApprovalAnswer) => {
     if (!onAnswer) return;
     setSending(true);
@@ -1067,6 +1092,41 @@ function ApprovalCard({
       setSending(false);
     }
   };
+  const triggerExplain = async () => {
+    if (!onExplain || explaining) return;
+    setRequestingExplain(true);
+    try {
+      await onExplain(part.id);
+    } finally {
+      setRequestingExplain(false);
+    }
+  };
+
+  // Multi-line commands (> 3 lines) on outside-sandbox cards preview the first 2 lines with a toggle
+  // so non-technical users see the plain-language guide and actions without scrolling past a long script.
+  const detailLines = part.detail ? part.detail.split('\n') : [];
+  const foldLongOutside = Boolean(part.outsideSandbox && detailLines.length > 3);
+  const shownDetail = foldLongOutside && !commandExpanded ? `${detailLines.slice(0, 2).join('\n')}\n…` : part.detail;
+
+  // Structured plain-language guide from either on-demand explain or Approve-for-me's flagged review.
+  const guide =
+    part.explain?.status === 'done'
+      ? {
+          summary: part.explain.summary,
+          whyOutside: part.explain.whyOutside,
+          risk: part.explain.risk,
+          suggestion: part.explain.suggestion,
+        }
+      : part.review?.status === 'flagged' && (part.review.summary || part.review.risk || part.review.suggestion)
+        ? {
+            summary: part.review.summary,
+            whyOutside: undefined,
+            risk: part.review.risk,
+            suggestion: part.review.suggestion,
+          }
+        : undefined;
+  const canAskExplain = Boolean(!reviewing && onExplain && part.detail?.trim() && !guide);
+  const blockedFolderName = part.blockedFolder ? folderShortName(part.blockedFolder) : undefined;
 
   // "Approve for me" still reviewing it: nothing waits for the user yet, so the card does not look as if
   // it did (no pause sign, no warning colour, its answers secondary), and says what happens next.
@@ -1084,9 +1144,29 @@ function ApprovalCard({
       {/* What the command does, in plain words, before the command itself: Harness Relay's own reading of
           it, never the agent's (its CLI's description, often a tool's title, stays under the command). */}
       {explained && <p className="approval-explain">{explained}</p>}
-      {part.detail && <pre className="approval-detail">{part.detail}</pre>}
+      {impacts.length > 0 && (
+        <ul className="approval-impacts" aria-label={t.approval.explainRisk}>
+          {impacts.map((imp) => (
+            <li key={imp.key} className={`approval-impact-chip ${imp.tone}`} title={imp.key === 'folder' ? imp.path : undefined}>
+              {imp.key === 'folder' ? t.approval.impacts.folder(folderShortName(imp.path)) : t.approval.impacts[imp.key]}
+            </li>
+          ))}
+        </ul>
+      )}
+      {shownDetail && <pre className="approval-detail">{shownDetail}</pre>}
+      {foldLongOutside && (
+        <button
+          type="button"
+          className="ghost small-button approval-cmd-toggle"
+          onClick={() => setCommandExpanded((v) => !v)}
+          aria-expanded={commandExpanded}
+        >
+          {commandExpanded ? t.approval.hideCommand : t.approval.showCommand(detailLines.length)}
+        </button>
+      )}
       {part.reason && part.reason !== part.detail && <p className="approval-reason">{part.reason}</p>}
       {part.outsideSandbox && <p className="approval-reason approval-sandbox">{t.approval.outsideSandbox}</p>}
+      {part.blockedFolder && <p className="approval-reason approval-grant-hint">{t.approval.grantFolderHint(part.blockedFolder)}</p>}
       {part.readOnlySandbox && <p className="approval-reason approval-sandbox">{t.approval.readOnlySandbox}</p>}
       {/* "Approve for me": what the lead agent says of it, or Harness Relay's reason it was never reviewed.
           One it approved goes through at once, so nothing is said of it here. */}
@@ -1101,7 +1181,45 @@ function ApprovalCard({
                 : t.approval.reviewFailed(part.review.reason ?? '')}
         </p>
       )}
-      {part.review?.status === 'flagged' && part.ruleLabel && <p className="muted small approval-once">{t.approval.flaggedOnce}</p>}
+      {guide && (
+        <div className="approval-plain-guide">
+          <strong className="approval-guide-title">{t.approval.explainHeading}</strong>
+          {guide.summary && (
+            <p className="approval-guide-row">
+              <span className="approval-guide-label">{t.approval.explainWhat}</span>
+              <span>{guide.summary}</span>
+            </p>
+          )}
+          {guide.whyOutside && (
+            <p className="approval-guide-row">
+              <span className="approval-guide-label">{t.approval.explainWhyOutside}</span>
+              <span>{guide.whyOutside}</span>
+            </p>
+          )}
+          {guide.risk && (
+            <p className="approval-guide-row">
+              <span className="approval-guide-label">{t.approval.explainRisk}</span>
+              <span>{guide.risk}</span>
+            </p>
+          )}
+          {guide.suggestion && (
+            <p className="approval-guide-row">
+              <span className="approval-guide-label">{t.approval.explainSuggestion}</span>
+              <span>{guide.suggestion}</span>
+            </p>
+          )}
+        </div>
+      )}
+      {part.explain?.status === 'failed' && part.explain.error && (
+        <p className="approval-reason approval-explain-error" role="status">
+          {part.explain.error}
+        </p>
+      )}
+      {part.outsideSandbox ? (
+        <p className="muted small approval-once">{t.approval.outsideOnce}</p>
+      ) : (
+        part.review?.status === 'flagged' && part.ruleLabel && <p className="muted small approval-once">{t.approval.flaggedOnce}</p>
+      )}
       {/* While the lead agent reviews, a reason to give when declining waits for its verdict. */}
       {!reviewing && (
         <input
@@ -1123,8 +1241,30 @@ function ApprovalCard({
         >
           {reviewing ? t.approval.allowNow : t.approval.allow}
         </button>
-        {/* One the lead agent flagged is allowed once only: a rule would let the next one like it through unreviewed. */}
-        {part.ruleLabel && part.review?.status !== 'flagged' && (
+        {!reviewing && part.blockedFolder && blockedFolderName && (
+          <button
+            type="button"
+            className="ghost small-button"
+            disabled={sending || !onAnswer}
+            title={part.blockedFolder}
+            onClick={() => answer({ allow: false, grantFolder: true })}
+          >
+            {t.approval.grantFolder(blockedFolderName)}
+          </button>
+        )}
+        {!reviewing && part.outsideSandbox && (
+          <button
+            type="button"
+            className="ghost small-button"
+            disabled={sending || !onAnswer}
+            onClick={() => answer({ allow: false, note: t.approval.stayInSandboxNote })}
+          >
+            {t.approval.stayInSandbox}
+          </button>
+        )}
+        {/* One the lead agent flagged or running outside the sandbox is allowed once only: a rule would let
+            the next one like it through unreviewed. */}
+        {part.ruleLabel && !part.outsideSandbox && part.review?.status !== 'flagged' && (
           <button
             type="button"
             className="ghost small-button"
@@ -1132,6 +1272,23 @@ function ApprovalCard({
             onClick={() => answer({ allow: true, always: true })}
           >
             {part.kind === 'edit' ? t.approval.alwaysEdits : part.ruleExact ? t.approval.alwaysExact : t.approval.always(part.ruleLabel)}
+          </button>
+        )}
+        {canAskExplain && (
+          <button
+            type="button"
+            className="ghost small-button approval-explain-btn"
+            disabled={sending || explaining}
+            aria-label={part.explain?.status === 'failed' ? t.approval.explainRetry : t.approval.explainButton}
+            onClick={() => void triggerExplain()}
+          >
+            {explaining ? (
+              <LogoSpinner size={14} />
+            ) : part.explain?.status === 'failed' ? (
+              t.approval.explainRetry
+            ) : (
+              t.approval.explainButton
+            )}
           </button>
         )}
         <button
@@ -1143,6 +1300,7 @@ function ApprovalCard({
           {reviewing ? t.approval.denyNow : t.approval.deny}
         </button>
       </div>
+      {!reviewing && part.outsideSandbox && showApproveForMeTip && <p className="muted small approval-tip">{t.approval.approveForMeTip}</p>}
     </section>
   );
 }
@@ -1234,6 +1392,8 @@ interface Props {
   onAdjustTeam: () => void;
   /** Answer an agent's approval request. */
   onApproval: ((approvalId: string, answer: ApprovalAnswer) => Promise<void>) | undefined;
+  onExplainApproval?: (approvalId: string) => Promise<void>;
+  showApproveForMeTip?: boolean;
   /** Let the agent answer again (drops this reply and what follows). */
   onRetry: (messageId: string) => Promise<void>;
   /** Have the replies reviewed again (a failed or skipped review's card that ends the chat, the team not working). */
@@ -2333,6 +2493,8 @@ export const MessageItem = memo(function MessageItem({
   onSavePlan,
   onAdjustTeam,
   onApproval,
+  onExplainApproval,
+  showApproveForMeTip,
   onRetry,
   waitingAnswer,
   othersWaiting,
@@ -2478,6 +2640,8 @@ export const MessageItem = memo(function MessageItem({
       onOpenFile={onOpenFile}
       worktreesKey={worktreesKey}
       onApproval={onApproval}
+      onExplainApproval={onExplainApproval}
+      showApproveForMeTip={showApproveForMeTip}
       onRetry={onRetry}
       waitingAnswer={waitingAnswer}
       othersWaiting={othersWaiting}
@@ -2555,6 +2719,8 @@ function AgentMessage({
   onDiff,
   onApply,
   onApproval,
+  onExplainApproval,
+  showApproveForMeTip,
   onRetry,
   waitingAnswer,
   othersWaiting,
@@ -2592,6 +2758,8 @@ function AgentMessage({
   | 'onOpenFile'
   | 'worktreesKey'
   | 'onApproval'
+  | 'onExplainApproval'
+  | 'showApproveForMeTip'
   | 'onRetry'
   | 'waitingAnswer'
   | 'othersWaiting'
@@ -2928,7 +3096,17 @@ function AgentMessage({
               case 'todo':
                 return <TodoList key={s.key} entries={s.entries} className={segClass(i)} />;
               case 'approval':
-                return <ApprovalCard key={s.key} part={s.part} agentName={name} live={live} onAnswer={onApproval} />;
+                return (
+                  <ApprovalCard
+                    key={s.key}
+                    part={s.part}
+                    agentName={name}
+                    live={live}
+                    onAnswer={onApproval}
+                    onExplain={onExplainApproval}
+                    showApproveForMeTip={showApproveForMeTip}
+                  />
+                );
               case 'approvals':
                 return <ApprovalGroup key={s.key} parts={s.parts} agentName={name} live={live} className={segClass(i)} />;
               case 'progress':

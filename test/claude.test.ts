@@ -1241,8 +1241,14 @@ describe("Claude Code's sandbox below full access", () => {
       reason: 'A command in the sandbox wants to connect to this host.',
       connection: true,
     });
-    const blocked = claudeApprovalRequest('Bash', { command: 'touch ~/x', description: 'Touch' }, undefined, true);
-    expect(blocked).toEqual({ kind: 'command', detail: 'touch ~/x', reason: 'Touch', outsideSandbox: true });
+    const blocked = claudeApprovalRequest('Bash', { command: 'touch ~/x', description: 'Touch' }, undefined, true, '/home/me/x');
+    expect(blocked).toEqual({
+      kind: 'command',
+      detail: 'touch ~/x',
+      reason: 'Touch',
+      outsideSandbox: true,
+      blockedPath: '/home/me/x',
+    });
     expect(claudeApprovalRequest('Bash', { command: 'make' }, undefined, false)).not.toHaveProperty('outsideSandbox');
   });
 

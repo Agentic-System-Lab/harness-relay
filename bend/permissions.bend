@@ -175,13 +175,19 @@ def is_auto_approved(o: ApprovalOutcome) -> Bool:
     case RefuseUnattended{}:
       False{}
 
-# Whether resolving an approval may persist an `allowRules` entry.
-# Auto-reviewed or lead-flagged requests NEVER add persistent allow rules.
-def may_add_allow_rule(user_clicked_always: Bool, was_auto_reviewed: Bool, was_flagged: Bool, is_opaque: Bool) -> Bool:
-  match user_clicked_always was_auto_reviewed was_flagged is_opaque:
-    case True{} False{} False{} False{}:
+# Whether resolving an approval may persist an `allowRules` entry (`mayAddAllowRule()` in src/shared/types.ts).
+# Auto-reviewed, lead-flagged, opaque, outside-sandbox, or non-inheriting requests NEVER add persistent allow rules.
+def may_add_allow_rule(
+  user_clicked_always: Bool,
+  was_auto_reviewed: Bool,
+  was_flagged: Bool,
+  is_opaque: Bool,
+  outside_sandbox: Bool
+) -> Bool:
+  match user_clicked_always was_auto_reviewed was_flagged is_opaque outside_sandbox:
+    case True{} False{} False{} False{} False{}:
       True{}
-    case _ _ _ _:
+    case _ _ _ _ _:
       False{}
 
 # Whether Harness Relay requires an OS sandbox for open agents, check commands,
@@ -447,16 +453,52 @@ def is_unattended_run(
   )
 
 # Whether conversation-wide `conv.allowRules` may auto-approve a request (`allowRuleApplies()` in src/shared/types.ts):
-# NEVER applies during unattended turns (`unattended == True{}`) OR forced read-only turns
-# (`forced_read_only == True{}`), even if the member inherits conv rules.
-def allow_rule_applies(unattended: Bool, forced_read_only: Bool, conv_perm: Permission, member_perm: MemberPerm) -> Bool:
-  match unattended forced_read_only:
-    case True{} _:
+# NEVER applies during unattended turns (`unattended == True{}`), forced read-only turns
+# (`forced_read_only == True{}`), or outside-sandbox requests (`outside_sandbox == True{}`).
+def allow_rule_applies(
+  unattended: Bool,
+  forced_read_only: Bool,
+  outside_sandbox: Bool,
+  conv_perm: Permission,
+  member_perm: MemberPerm
+) -> Bool:
+  match unattended forced_read_only outside_sandbox:
+    case True{} _ _:
       False{}
-    case False{} True{}:
+    case False{} True{} _:
       False{}
-    case False{} False{}:
+    case False{} False{} True{}:
+      False{}
+    case False{} False{} False{}:
       member_inherits_conv_allow_rules(conv_perm, member_perm)
+
+# Whether the user may request an on-demand plain-language explanation from the read-only lead member
+# (`mayExplainApproval()` in src/shared/types.ts): only while pending, attended, and carrying details.
+def may_explain_approval(is_pending: Bool, unattended: Bool, has_details: Bool) -> Bool:
+  match is_pending unattended has_details:
+    case True{} False{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Whether a sandbox-blocked folder may be offered and granted as a protected additional working directory
+# (`mayGrantBlockedFolder()` in src/shared/types.ts) instead of running outside the sandbox:
+# requires outside-sandbox, Edit permission, attended, not forced read-only, not a project-folder chat,
+# safe validated folder, and under MAX_CWDS.
+def may_grant_blocked_folder(
+  outside_sandbox: Bool,
+  eff_perm: Permission,
+  unattended: Bool,
+  forced_read_only: Bool,
+  is_project_folder: Bool,
+  folder_safe: Bool,
+  under_limit: Bool
+) -> Bool:
+  match outside_sandbox eff_perm unattended forced_read_only is_project_folder folder_safe under_limit:
+    case True{} Edit{} False{} False{} False{} True{} True{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
 
 # Gateway tool call decision (`gatewayDecision()` in src/server/gateway.ts):
 # `GwSend` -> `GwOutbox`; `GwRead` -> `GwRun`; `GwAct` -> `GwRun` ONLY when `Full{}` AND attended

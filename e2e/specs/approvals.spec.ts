@@ -377,4 +377,74 @@ test.describe('approvals', () => {
     await expect(mixed.locator('> ul > li').nth(0).locator('.approval-count')).toHaveText('×2');
     await expect(mixed.locator('> ul > li').nth(1)).toContainText('Declined');
   });
+
+  test('outside-sandbox command shows plain-language impact chips, on-demand lead guide, guided stay-in-sandbox decline, and never offers Always allow', async ({
+    page,
+    relay,
+  }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' });
+    await send(page, 'Install helper e2e:approve=outside');
+    const card = page.getByRole('region', { name: '@Claude wants to run a command' });
+    await expect(card).toBeVisible();
+    // Plain-language outside-sandbox warning + impact chips + no Always allow.
+    await expect(card.locator('.approval-sandbox')).toContainText("outside this folder's protected boundary (sandbox)");
+    await expect(card.locator('.approval-impacts')).toContainText('Outside folder boundary');
+    await expect(card.locator('.approval-impacts')).toContainText('Uses network');
+    await expect(card.locator('.approval-impacts')).toContainText('Changes system or packages');
+    await expect(card.getByRole('button', { name: /Always allow/ })).toHaveCount(0);
+    await expect(card.locator('.approval-once')).toContainText('allowed this once only');
+    await expect(card.locator('.approval-tip')).toContainText('Approve for me');
+
+    // On-demand plain-language explanation from the read-only lead member (never auto-approves).
+    await card.getByRole('button', { name: 'Explain in plain words' }).click();
+    const guide = card.locator('.approval-plain-guide');
+    await expect(guide).toBeVisible();
+    await expect(guide).toContainText('downloads and installs a helper package');
+    await expect(guide).toContainText('network access or a folder outside');
+    await expect(card.locator('.approval-waiting')).toHaveText('Needs your decision');
+
+    // Responsive check across desktop (1280px), tablet (820px), phone (390px), and narrow phone (320px).
+    for (const width of [1280, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // One-click guided decline tells the agent to stay inside the sandbox.
+    await card.getByRole('button', { name: 'Keep inside this folder' }).click();
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply.locator('.approval-done')).toContainText('Declined');
+    await expect(reply).toContainText('Do not run this outside the sandbox.');
+  });
+
+  test('long outside-sandbox script folds raw command by default and expands on click; blocked folder can be added safely without leaving sandbox', async ({
+    page,
+    relay,
+  }) => {
+    const other = relay.addProject('other');
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' });
+
+    // 1. Long outside-sandbox command folds to a 2-line preview with a toggle.
+    await send(page, 'Run script e2e:approve=outside-long');
+    const longCard = page.getByRole('region', { name: '@Claude wants to run a command' });
+    await expect(longCard).toBeVisible();
+    await expect(longCard.locator('.approval-detail')).not.toContainText('sys.stdout.flush()');
+    await longCard.getByRole('button', { name: /Show full command/ }).click();
+    await expect(longCard.locator('.approval-detail')).toContainText('sys.stdout.flush()');
+    await longCard.getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(await finishedReply(page, 'Claude')).toContainText('The command ran: e2e-approval.');
+
+    // 2. Blocked path outside the folder offers a narrow one-click folder grant that stays protected.
+    await send(page, 'Copy report e2e:approve=blocked');
+    const blockedCard = page.getByRole('region', { name: '@Claude wants to run a command' });
+    await expect(blockedCard).toBeVisible();
+    await expect(blockedCard.locator('.approval-impacts')).toContainText('Accesses "other"');
+    await blockedCard.getByRole('button', { name: 'Allow "other" & stay protected' }).click();
+    await expect(replies(page, 'Claude')).toHaveCount(2);
+    const second = await finishedReply(page, 'Claude');
+    await expect(second.locator('.approval-done')).toContainText('Added "');
+    await expect(second.locator('.approval-done')).toContainText('declined outside-sandbox run');
+    const conv = await relay.api<Conversation>(`/api/conversations/${id}`);
+    expect(conv.settings.extraCwds?.some((d) => d.endsWith('other') || d === other)).toBe(true);
+  });
 });

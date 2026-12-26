@@ -794,7 +794,8 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/messages/:messageId/review` | → `202`：再審閱一次首席審閱卡片讀過的回覆，只跑審閱，在同一張卡片上（**再審閱一次**、**仍要審閱**）：只限對話最後一張失敗或略過的審閱，團隊沒在工作、也沒有東西在等時（否則 `409`；不是審閱的訊息 `404`） |
 | `GET /api/conversations/:id/branch-point` | 預覽最近可分支的回覆，或以 `?messageId=…` 指定回覆。回傳 `{ id, createdAt, excerpt }`；側欄沒有已完成的回覆時為 `null`。 |
 | `POST /api/conversations/:id/messages/:messageId/branch` | 複製到指定的 agent 回覆。`?kind=child`（預設）保留分支關係與待回答的問題；`?kind=topic` 開獨立議題並帶入紀錄、當前團隊、設定與群組。種類無效或指定非 agent 訊息時回 400，id 已失效時回 404，截止點之前有進行中回合時回 409。 |
-| `POST /api/conversations/:id/approvals/:approvalId` | `{ allow, always?, note? }`：回應 agent 的核准請求（已回應或已過期時回 404） |
+| `POST /api/conversations/:id/approvals/:approvalId` | `{ allow, always?, grantFolder?, note? }`：回應 agent 的核准請求（已回應或已過期時回 404；`grantFolder: true` 會將安全的 `blockedFolder` 加入 `extraCwds` 於下一輪生效並拒絕沙盒外執行，不可開放時回 409） |
+| `POST /api/conversations/:id/approvals/:approvalId/explain` | `{}` → `{ ok }`：請唯讀且無工具的首席成員為等待中的核准卡片產出結構化白話解說，絕不自動放行（非等待中回 404，無細節或無人值守回 400） |
 | `PUT /api/conversations/:id/messages/:messageId/steps/:index` | `{ done }` → `{ ok }`：團隊等使用者時，勾選（或取消）回覆的步驟卡片中的一步，會保存並送給每個瀏覽器（`Orchestrator.tickStep()`；沒有這一步時回 400，訊息沒有步驟卡片時回 404，已經回覆或已不再等待時回 409） |
 | `POST /api/conversations/:id/messages/:messageId/steps/answer` | `{ done: number[], stuckAt?, note? }` → `202` `{ ok, queued }`：回覆步驟卡片：完成的步驟（索引）、卡住的那一步、最多 2,000 字的備註。卡片會保留回答，回答也會以請求的語言當成使用者的訊息送出（`answerSteps()`、`stepsAnswerText()`），於是團隊由提問的 agent 先繼續（還有其他 agent 在等時，只有它）。400、404、409 與勾選時相同，團隊工作中或首席 agent 審閱時也回 409（回答絕不排進佇列，也不送進進行中的回合）；訊息送不出去時卡片保持原狀 |
 | `POST /api/conversations/:id/messages/:messageId/secrets/:partId` | `{ values: { NAME: value } }` 或 `{ decline: true }` → `{ ok }`：回答密鑰卡（`answerSecrets()`）：提供的值（只限卡片還在等的名稱）存進憑證儲存區，給卡片的工作目錄用，每個 ask 標成 `saved` 或 `declined`，並把回答當作使用者的訊息送出，只列名稱、從不含值。名稱或值無效、或一個都沒提供時 400，找不到卡片時 404，已經回答過時 409，沒有憑證儲存區時 503 |

@@ -89,6 +89,8 @@ export interface ApprovalRequest {
   command?: string;
   /** Allowing it runs the command outside the CLI's sandbox. */
   outsideSandbox?: boolean;
+  /** Path outside the sandbox that caused the CLI to ask for approval (e.g. Claude Code's `blocked_path`). */
+  blockedPath?: string;
   /**
    * Asked in a read-only conversation by an agent in Harness Relay's own sandbox, which keeps it from
    * writing whatever the answer: allowing it cannot lift read-only.

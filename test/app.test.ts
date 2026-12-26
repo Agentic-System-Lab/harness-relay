@@ -6095,3 +6095,11 @@ describe('sharing conversations', () => {
     expect(store.listShares()).toEqual([]);
   });
 });
+
+it('rejects POST /api/conversations/:id/approvals/:approvalId/explain with 404 when no matching approval is waiting', async () => {
+  const created = await (
+    await app.request('/api/conversations', json('POST', { title: 'Explain check', settings: { cwd: project } }))
+  ).json();
+  const res = await app.request(`/api/conversations/${created.id}/approvals/missing-id/explain`, json('POST', {}));
+  expect(res.status).toBe(404);
+});

@@ -374,7 +374,7 @@
           <p>
             With <b>Ask me</b>, the member's reply shows a card that says <b>Needs your decision</b>: what it wants to do (the exact command, file, address
             or host) and why. Above the command, a line in plain words says what Harness Relay reads the command to do; what the
-            member's CLI says of it stays under the command. When allowing it would run a command outside the sandbox, the card says so.
+            member's CLI says of it stays under the command. When allowing it would run a command outside this folder's protected boundary (sandbox), the card highlights its concrete impact (such as network access, system/package changes, file deletion, or another folder it tried to touch), folds long multi-line scripts to a short preview with a toggle, and lets you ask the read-only lead member to <b>Explain in plain words</b> before you decide.
           </p>
           <figure class="doc-figure">
             <img
@@ -390,9 +390,18 @@
             </figcaption>
           </figure>
           <ul>
-            <li><b>Allow</b>: just this once.</li>
+            <li><b>Allow</b>: just this once. Commands running outside the protected boundary can only be allowed once — never always in this chat.</li>
             <li>
-              <b>Always allow "…" in this chat</b>: this and later requests like it, for the rest of the conversation. For
+              <b>Allow "…" &amp; stay protected</b> (when blocked on a safe folder outside this chat): adds only that folder to the conversation's protected folders (taking effect on the next turn) and declines running outside the sandbox.
+            </li>
+            <li>
+              <b>Keep inside this folder</b> (for outside-sandbox commands): declines with a guided instruction telling the member to stay within the current folder and temporary storage, or explain why that is not possible.
+            </li>
+            <li>
+              <b>Explain in plain words</b>: asks the read-only lead member to translate what the command does, why it asks to leave the folder, its concrete risk, and a suggested choice — without approving anything.
+            </li>
+            <li>
+              <b>Always allow "…" in this chat</b>: this and later requests like it inside the sandbox, for the rest of the conversation. For
               a command, that means the same program and subcommand, such as <code>npm install</code>. A command line that
               changes what decides what runs (<code>PATH=…</code>, say) is allowed again only exactly as it is: <b>Always allow
               this exact command in this chat</b>.

@@ -2440,9 +2440,37 @@ export const en: Messages = {
     alwaysEdits: 'Always allow file changes in this chat',
     alwaysExact: 'Always allow this exact command in this chat',
     flaggedOnce: 'What the lead member finds potentially unsafe can be allowed this once only, never always in this chat.',
+    outsideOnce: 'Commands outside the protected boundary can be allowed this once only, never always in this chat.',
     deny: 'Decline',
+    stayInSandbox: 'Keep inside this folder',
+    stayInSandboxNote:
+      'Do not run this outside the sandbox. Please use an approach that stays inside the current folder and temporary storage, or explain in plain words why that is not possible and what alternatives exist.',
+    grantFolder: (name) => `Allow "${name}" & stay protected`,
+    grantFolderHint: (path) =>
+      `Add only ${path} to this chat's protected folders and decline running outside the sandbox (takes effect next turn).`,
+    grantedFolderDone: (path) => `Added "${path}" to protected folders (next turn); declined outside-sandbox run`,
+    explainButton: 'Explain in plain words',
+    explainRetry: 'Try explaining again',
+    explainHeading: "Lead member's plain-language guide",
+    explainWhat: 'What it does',
+    explainWhyOutside: 'Why outside this folder',
+    explainRisk: 'Impact & risk',
+    explainSuggestion: 'Suggested choice',
+    approveForMeTip:
+      'Unsure how to judge these? Switch to "Approve for me" in Team settings so the lead member approves routine steps and only asks on risky ones — without opening full access.',
+    impacts: {
+      outside: 'Outside folder boundary',
+      folder: (name) => `Accesses "${name}"`,
+      network: 'Uses network',
+      delete: 'Deletes files',
+      admin: 'Admin privileges',
+      system: 'Changes system or packages',
+    },
+    showCommand: (n) => `Show full command (${n} lines)`,
+    hideCommand: 'Hide full command',
     notePlaceholder: 'Tell it what to do instead (optional, when declining)',
-    outsideSandbox: 'If you allow it, this command runs outside the sandbox.',
+    outsideSandbox:
+      "If you allow it, this command runs outside this folder's protected boundary (sandbox) and can access other files on this computer or the network.",
     readOnlySandbox:
       "This conversation is read-only: even if you allow it, Harness Relay's sandbox keeps it from writing files (only its own temporary and session folders are writable), so a file change does not happen. It still runs, though: it can read files and reach the hosts this run may reach (the model backend, and hosts you allowed). To let it change files, set the permission to “Allow file changes”.",
     allowed: 'Allowed',

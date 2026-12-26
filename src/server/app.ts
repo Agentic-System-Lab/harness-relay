@@ -5687,6 +5687,12 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  // Ask the read-only lead member for a plain-language explanation of a pending approval request.
+  app.post('/api/conversations/:id/approvals/:approvalId/explain', (c) => {
+    orchestrator.explainApproval(c.req.param('id'), c.req.param('approvalId'));
+    return c.json({ ok: true });
+  });
+
   // A steps card (an agent's <steps> block), while the team waits for the user: tick a step as they go
   // (or untick it), kept for every browser.
   app.put('/api/conversations/:id/messages/:messageId/steps/:index', async (c) => {

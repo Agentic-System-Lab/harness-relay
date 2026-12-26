@@ -7,9 +7,11 @@
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts. A run a schedule
  * starts is in orchestrator-schedule.test.ts.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { resolveBlockedFolderCandidate } from '../src/server/orchestrator';
 import { projectRoot } from '../src/server/projectFolders';
 import { setTreeScanLimits } from '../src/server/treeScan';
 import type { Conversation, ConversationSettings } from '../src/shared/types';
@@ -432,12 +434,154 @@ describe('Approve for me', () => {
     expect(approverCalls()).toEqual([]);
   });
 
-  it('tells the agents in their briefing that what is beyond Edit is reviewed', async () => {
+  it('tells the agents in their briefing that what is beyond Edit is reviewed and to stay inside the sandbox', async () => {
     const conv = solo();
     await orchestrator.send(conv.id, 'hello');
     await finish(conv.id);
-    expect(calls.find((c) => c.name === 'Alice')!.systemPrompt).toContain(
-      'Anything beyond that is reviewed by the lead agent before the user is asked',
-    );
+    const sys = calls.find((c) => c.name === 'Alice')!.systemPrompt;
+    expect(sys).toContain('Anything beyond that is reviewed by the lead agent before the user is asked');
+    expect(sys).toContain('Stay inside the sandbox whenever possible');
+    expect(sys).toContain('NPM_CONFIG_CACHE');
+  });
+
+  it('never applies existing allowRules to outsideSandbox requests and never persists always-allow for them', async () => {
+    const conv = solo({ approvals: undefined });
+    conv.allowRules = [{ kind: 'command', key: 'python3' }];
+    store.saveMeta(conv);
+    fake.inTurn = async (_name, o) => {
+      await o.requestApproval!({ kind: 'command', detail: 'python3 script.py', outsideSandbox: true });
+    };
+    await orchestrator.send(conv.id, 'run script');
+    await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
+    const part = approvals(conv)[0]!;
+    expect(part.outsideSandbox).toBe(true);
+    expect(part.ruleLabel).toBeUndefined();
+    // Even if a client sends always: true, server refuses to persist a conversation-wide rule.
+    orchestrator.answerApproval(conv.id, part.id, { allow: true, always: true });
+    await finish(conv.id);
+    expect(approvals(conv)[0]!.status).toBe('allowed');
+    expect(approvals(conv)[0]!.always).toBeUndefined();
+    expect(conv.allowRules).toEqual([{ kind: 'command', key: 'python3' }]);
+  });
+
+  it('propagates structured summary/risk/suggestion from a flagged Approve-for-me review', async () => {
+    const conv = solo();
+    fake.approverReply = JSON.stringify({
+      decision: 'ask',
+      reason: 'Runs outside the protected folder.',
+      summary: 'Downloads a setup script and installs tools.',
+      risk: 'Can touch files outside this folder and access the network.',
+      suggestion: 'Allow once only if you recognize the source.',
+    });
+    await orchestrator.send(conv.id, 'please install');
+    await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
+    const part = approvals(conv)[0]!;
+    expect(part.review).toEqual({
+      status: 'flagged',
+      reason: 'Runs outside the protected folder.',
+      summary: 'Downloads a setup script and installs tools.',
+      risk: 'Can touch files outside this folder and access the network.',
+      suggestion: 'Allow once only if you recognize the source.',
+    });
+    orchestrator.answerApproval(conv.id, part.id, { allow: false });
+    await finish(conv.id);
+  });
+
+  it('runs on-demand read-only plain-language explanation without ever auto-approving, and aborts cleanly on answer', async () => {
+    const conv = solo({ approvals: undefined });
+    fake.inTurn = async (_name, o) => {
+      await o.requestApproval!({ kind: 'command', detail: 'curl https://example.com/a.sh', outsideSandbox: true });
+    };
+    await orchestrator.send(conv.id, 'download helper');
+    await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
+    const part = approvals(conv)[0]!;
+
+    orchestrator.explainApproval(conv.id, part.id);
+    await vi.waitFor(() => expect(approvals(conv)[0]?.explain?.status).toBe('done'));
+    expect(approvals(conv)[0]!.status).toBe('pending');
+    expect(approvals(conv)[0]!.explain).toMatchObject({
+      status: 'done',
+      summary: 'Installs a project package.',
+      whyOutside: 'It downloads from the internet.',
+      risk: 'Can touch files and network while running.',
+      suggestion: 'Allow once if expected.',
+    });
+    // Idempotent once done: calling again does not spawn a second lead call.
+    const countBefore = calls.filter((c) => c.name === 'explainer').length;
+    orchestrator.explainApproval(conv.id, part.id);
+    expect(calls.filter((c) => c.name === 'explainer')).toHaveLength(countBefore);
+    const explainerCall = calls.find((c) => c.name === 'explainer')!;
+    expect(explainerCall.permission).toBe('read-only');
+    expect(explainerCall.asksApproval).toBeUndefined();
+
+    orchestrator.answerApproval(conv.id, part.id, { allow: false });
+    await finish(conv.id);
+  });
+
+  it('grants a safe blockedFolder into extraCwds while declining outside-sandbox execution, and refuses unsafe or project folders', async () => {
+    const sibling = mkdtempSync(join(tmpdir(), 'relay-blocked-ok-'));
+    try {
+      const targetFile = join(sibling, 'report.txt');
+      writeFileSync(targetFile, 'hello');
+      const conv = solo({ approvals: undefined });
+      let receivedAnswer: { allow: boolean; note?: string } | undefined;
+      fake.inTurn = async (_name, o) => {
+        receivedAnswer = await o.requestApproval!({
+          kind: 'command',
+          detail: `cp ${targetFile} ./report.txt`,
+          outsideSandbox: true,
+          blockedPath: targetFile,
+        });
+      };
+      await orchestrator.send(conv.id, 'copy report');
+      await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
+      const part = approvals(conv)[0]!;
+      expect(part.blockedFolder).toBeTruthy();
+
+      orchestrator.answerApproval(conv.id, part.id, { allow: false, grantFolder: true });
+      await finish(conv.id);
+      expect(receivedAnswer?.allow).toBe(false);
+      expect(receivedAnswer?.note).toContain('added');
+      expect(approvals(conv)[0]!.status).toBe('denied');
+      expect(approvals(conv)[0]!.grantedFolder).toBe(part.blockedFolder);
+      expect(conv.settings.extraCwds).toContain(part.blockedFolder);
+
+      // Project folder conversations NEVER offer blockedFolder grants.
+      store.createGroup({ id: 'pf', name: 'Project folder guard' });
+      store.setTaskGroup('pf', true, 'Keep files scoped');
+      const pRoot = mkdtempSync(join(tmpdir(), 'relay-grant-guard-proj-'));
+      try {
+        const kept = await projectRoot(pRoot);
+        store.setTaskRoot('pf', kept);
+        const pConv = solo({ approvals: undefined, cwd: kept });
+        store.moveToGroup(pConv.id, 'pf');
+        fake.inTurn = async (_name, o) => {
+          await o.requestApproval!({
+            kind: 'command',
+            detail: `cp ${targetFile} ./report.txt`,
+            outsideSandbox: true,
+            blockedPath: targetFile,
+          });
+        };
+        await orchestrator.send(pConv.id, 'copy report in project');
+        await vi.waitFor(() => expect(orchestrator.isWaiting(pConv.id)).toBe(true));
+        expect(approvals(pConv)[0]!.blockedFolder).toBeUndefined();
+        expect(() => orchestrator.answerApproval(pConv.id, approvals(pConv)[0]!.id, { allow: false, grantFolder: true })).toThrow();
+        orchestrator.answerApproval(pConv.id, approvals(pConv)[0]!.id, { allow: false });
+        await finish(pConv.id);
+      } finally {
+        rmSync(pRoot, { recursive: true, force: true });
+      }
+
+      // Unsafe paths (.ssh, .git, protected overlap, refusalFn hit) are rejected by resolveBlockedFolderCandidate.
+      const sshDir = join(sibling, '.ssh');
+      mkdirSync(sshDir);
+      expect(resolveBlockedFolderCandidate(sshDir, [conv.settings.cwd], [], () => undefined)).toBeUndefined();
+      expect(resolveBlockedFolderCandidate(sibling, [conv.settings.cwd], [sibling], () => undefined)).toBeUndefined();
+      expect(resolveBlockedFolderCandidate(sibling, [conv.settings.cwd], [], () => 'refused')).toBeUndefined();
+      expect(resolveBlockedFolderCandidate('/', [conv.settings.cwd], [], () => undefined)).toBeUndefined();
+    } finally {
+      rmSync(sibling, { recursive: true, force: true });
+    }
   });
 });
