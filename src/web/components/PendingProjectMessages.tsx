@@ -27,6 +27,8 @@ export function PendingProjectMessages({
   scheduleProposals = [],
   waiting,
   messages,
+  targetSeq,
+  jumpToken,
   highlightedSeq,
   threads,
   formatTime,
@@ -47,7 +49,11 @@ export function PendingProjectMessages({
   scheduleProposals?: TaskScheduleProposal[];
   waiting: Record<string, number>;
   messages: TaskMessage[];
-  /** Pending `to-user` message seq jumped to from the notification inbox: auto-expanded and highlighted. */
+  /** Pending `to-user` message seq targeted by an inbox jump (keeps the list expanded even after the highlight fades). */
+  targetSeq?: number;
+  /** Monotonic token for each inbox jump so clicking Show fewer can collapse and a fresh jump re-expands. */
+  jumpToken?: number;
+  /** Transient highlight seq for the jumped `to-user` message. */
   highlightedSeq?: number;
   threads: TaskThread[];
   formatTime: (ms: number) => string;
@@ -65,7 +71,9 @@ export function PendingProjectMessages({
   const list = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const [all, setAll] = useState(false);
-  const showAll = pendingMessagesExpanded(messages, highlightedSeq, all, PREVIEW);
+  const [dismissedToken, setDismissedToken] = useState<number>();
+  const effectiveTarget = jumpToken !== undefined && dismissedToken === jumpToken ? undefined : targetSeq;
+  const showAll = pendingMessagesExpanded(messages, effectiveTarget, all, PREVIEW);
   const [saving, setSaving] = useState<string>();
   const [reading, setReading] = useState<string>();
   const zone = browserTimeZone();
@@ -352,7 +360,20 @@ export function PendingProjectMessages({
         </ol>
       )}
       {messages.length > PREVIEW && (
-        <button type="button" className="link-button" aria-controls={list} aria-expanded={showAll} onClick={() => setAll(!showAll)}>
+        <button
+          type="button"
+          className="link-button"
+          aria-controls={list}
+          aria-expanded={showAll}
+          onClick={() => {
+            if (showAll) {
+              setAll(false);
+              if (jumpToken !== undefined) setDismissedToken(jumpToken);
+            } else {
+              setAll(true);
+            }
+          }}
+        >
           {showAll ? k.fewerPending : k.showPending(messages.length - PREVIEW)}
         </button>
       )}

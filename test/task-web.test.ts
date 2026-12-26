@@ -725,8 +725,9 @@ describe('project overview automations & goal copy', () => {
     expect(routeFromHash('#/task/proj-1/pending/42')).toEqual({ page: 'task', id: 'proj-1', section: 'pending', pendingSeq: 42 });
     expect(routeFromHash('#/task/proj%2F1/pending/7')).toEqual({ page: 'task', id: 'proj/1', section: 'pending', pendingSeq: 7 });
     expect(routeFromHash('#/task/proj-1/pending')).toEqual({ page: 'task', id: 'proj-1', section: 'pending' });
-    // Non-positive or malformed seq falls back to project root without throwing.
+    // Non-positive, unsafe-integer, or malformed seq falls back to project root without throwing.
     expect(routeFromHash('#/task/proj-1/pending/0')).toEqual({ page: 'task', id: 'proj-1' });
+    expect(routeFromHash('#/task/proj-1/pending/99999999999999999999999')).toEqual({ page: 'task', id: 'proj-1' });
     expect(routeFromHash('#/task/proj-1/pending/abc')).toEqual({ page: 'task', id: 'proj-1' });
 
     expect(hashFor({ page: 'task', id: 'proj/1', section: 'pending', pendingSeq: 42 })).toBe('#/task/proj%2F1/pending/42');

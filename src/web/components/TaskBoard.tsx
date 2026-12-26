@@ -981,6 +981,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             scheduleProposals={board.scheduleProposals}
             waiting={board.waiting}
             messages={board.pendingForUser}
+            targetSeq={pendingJump?.seq}
+            jumpToken={pendingJump?.token}
             highlightedSeq={highlightedPendingSeq}
             threads={board.threads}
             formatTime={cardTime.format}
@@ -1338,7 +1340,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
           </Deferred>
         ) : null}
       </div>
-      <ProjectSectionNav id={id} page={pageRef} start={pendingSeq !== undefined ? undefined : section} />
+      <ProjectSectionNav
+        id={id}
+        page={pageRef}
+        start={pendingSeq !== undefined ? undefined : section}
+        suppressOverviewReset={Boolean(adjustments || pendingSeq !== undefined)}
+      />
       {viewingBriefId && (
         <ProjectBriefViewerDialog groupId={id} groupName={board.name} fileId={viewingBriefId} onClose={() => setViewingBriefId(null)} />
       )}

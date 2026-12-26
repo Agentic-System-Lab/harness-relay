@@ -419,8 +419,26 @@ test.describe('the notification inbox', () => {
     }
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // Switch to the Needs attention tab and confirm localized label ("Project message", never raw "to-user").
+    // Keyboard ArrowRight / ArrowLeft / End / Home move between category tabs.
+    const notifTab = tablist.getByRole('tab', { name: /Notifications/ });
     const attnTab = tablist.getByRole('tab', { name: /Needs attention/ });
+    const suggTab = tablist.getByRole('tab', { name: /Suggestions/ });
+    await notifTab.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('End');
+    await expect(suggTab).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Home');
+    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
+
+    // Clearing notifications stays on the Notifications tab instead of teleporting to Needs attention.
+    await expect(dialog.getByRole('button', { name: 'Clear all' })).toBeEnabled();
+    page.once('dialog', (d) => void d.accept());
+    await dialog.getByRole('button', { name: 'Clear all' }).click();
+    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
+
+    // Switch to the Needs attention tab and confirm localized label ("Project message", never raw "to-user").
     await attnTab.click();
     await expect(attnTab).toHaveAttribute('aria-selected', 'true');
     const targetItem = dialog.locator('.attention-item.attention-to-user').filter({ hasText: 'Decision needed 4' });
@@ -435,5 +453,21 @@ test.describe('the notification inbox', () => {
     await expect(highlighted).toBeVisible({ timeout: TURN_MS });
     await expect(highlighted).toHaveClass(/project-pending-highlight/);
     await expect(highlighted).toContainText('Decision needed #4');
+
+    // "Show fewer" collapses immediately even while the highlight is still active.
+    await page.getByRole('button', { name: 'Show fewer' }).click();
+    await expect(highlighted).toHaveCount(0);
+
+    // Re-opening the same to-user item from the inbox while already on the same URL re-expands and re-highlights it,
+    // and the item remains visible even after the 4s transient highlight fades.
+    await bell(page).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('tab', { name: /Needs attention/ }).click();
+    await dialog.locator('.attention-item.attention-to-user').filter({ hasText: 'Decision needed 4' }).locator('a.attention-title').click();
+    await expect(dialog).toBeHidden();
+    await expect(highlighted).toBeVisible({ timeout: TURN_MS });
+    await expect(highlighted).toHaveClass(/project-pending-highlight/);
+    await expect(highlighted).not.toHaveClass(/project-pending-highlight/, { timeout: 6500 });
+    await expect(highlighted).toBeVisible();
   });
 });

@@ -2231,7 +2231,7 @@ export const zhTW = {
       'opening-error': '啟動失敗',
       stalled: '停滯任務',
       'expired-approval': '過期核准',
-    } as Record<AttentionKind, string>,
+    } satisfies Record<AttentionKind, string>,
     attentionEmpty: '目前沒有待處理事項。',
     attentionRerun: '重跑回合',
     attentionDismiss: '忽略',

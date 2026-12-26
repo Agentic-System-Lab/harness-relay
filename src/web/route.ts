@@ -169,7 +169,10 @@ export function routeFromHash(hash: string): Route {
       // `pending/<seq>` opens the For me to handle section and highlights that specific to-user message.
       if (tail === 'adjustments') return { page: 'task', id, adjustments: true };
       const pendingMatch = /^pending\/([1-9]\d*)$/.exec(tail);
-      if (pendingMatch) return { page: 'task', id, section: 'pending', pendingSeq: Number(pendingMatch[1]) };
+      if (pendingMatch) {
+        const seq = Number(pendingMatch[1]);
+        if (Number.isSafeInteger(seq)) return { page: 'task', id, section: 'pending', pendingSeq: seq };
+      }
       return isProjectSection(tail) ? { page: 'task', id, section: tail } : { page: 'task', id };
     } catch {
       return { page: 'home' };

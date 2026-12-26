@@ -15094,7 +15094,7 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
   flex-direction: column;
   gap: 8px;
   margin: 0;
-  padding: 0;
+  padding: 0 8px;
 }
 
 .inbox-suggestions h3 {
@@ -18125,7 +18125,7 @@ mark.side-follow-up-mark:focus-visible {
 
 .inbox-attention {
   margin: 0;
-  padding: 0;
+  padding: 0 8px;
 }
 
 .inbox-attention h3 {

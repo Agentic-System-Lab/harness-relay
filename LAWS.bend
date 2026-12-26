@@ -8213,6 +8213,11 @@ law adjustment_jump_starts_when_non_positive:
   for fits: Bool
   {Proj.adjustment_jump_align(False{}, True{}, fits) == Proj.JumpStart{} : Proj.AdjustmentJumpAlign}
 
+law adjustment_jump_starts_when_view_non_positive:
+  for pp: Bool
+  for fits: Bool
+  {Proj.adjustment_jump_align(pp, False{}, fits) == Proj.JumpStart{} : Proj.AdjustmentJumpAlign}
+
 law adjustment_jump_stops_after_user_interaction:
   for hidden: Bool
   {Proj.adjustment_jump_follows_resize(hidden, True{}) == False{} : Bool}

@@ -50,6 +50,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const tabsRef = useRef<HTMLDivElement>(null);
   const tabButtonRefs = useRef<Partial<Record<InboxTab, HTMLButtonElement | null>>>({});
   const userPickedTab = useRef(false);
+  const initialTabApplied = useRef(false);
   const [activeTab, setActiveTab] = useState<InboxTab>('notifications');
   const [items, setItems] = useState<InboxItem[]>();
   const [attention, setAttention] = useState<AttentionDigest>();
@@ -84,15 +85,16 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changes, m]);
 
-  // Pick the default initial tab once data settles, without overriding a tab the user explicitly chose.
+  // Pick the default initial tab once after all three initial datasets arrive, so Clear all or background polls never yank the active tab.
   useEffect(() => {
-    if (userPickedTab.current) return;
-    if (items === undefined && attention === undefined && suggestions === undefined) return;
+    if (initialTabApplied.current || userPickedTab.current) return;
+    if (items === undefined || attention === undefined || suggestions === undefined) return;
+    initialTabApplied.current = true;
     setActiveTab(
       defaultInboxTab({
-        notifications: items?.length ?? 0,
-        attention: attention?.items.length ?? 0,
-        suggestions: suggestions?.list.length ?? 0,
+        notifications: items.length,
+        attention: attention.items.length,
+        suggestions: suggestions.list.length,
       }),
     );
   }, [items, attention, suggestions]);
@@ -158,6 +160,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
 
   const clear = async () => {
     if (!confirm(m.confirmClear)) return;
+    initialTabApplied.current = true;
     setBusy(true);
     try {
       await api.clearNotifications();
@@ -207,6 +210,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
 
   const selectTab = (tab: InboxTab, focus = false) => {
     userPickedTab.current = true;
+    initialTabApplied.current = true;
     setActiveTab(tab);
     const btn = tabButtonRefs.current[tab];
     if (btn) {

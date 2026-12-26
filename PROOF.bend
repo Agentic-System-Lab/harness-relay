@@ -10889,6 +10889,13 @@ def Laws.adjustment_jump_starts_when_taller_than_view(pp, vp):
 def Laws.adjustment_jump_starts_when_non_positive(fits):
   {==}
 
+def Laws.adjustment_jump_starts_when_view_non_positive(pp, fits):
+  match pp:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.adjustment_jump_stops_after_user_interaction(hidden):
   match hidden:
     case False{}:
