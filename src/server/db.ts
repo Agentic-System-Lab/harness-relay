@@ -1456,9 +1456,34 @@ function repairMissingCustomAcpTable(db: Database, version: number): number {
   return version;
 }
 
+/**
+ * On the `harness-improvements-v2` branch before `main`'s migration 97 (`project_ask_messages.attachments_json`)
+ * was merged in, migrations 98–103 had numbers 97–102. A data folder migrated by that build already has
+ * `memories.seq` (and up through `memories.kind` / `background_jobs` at version 102) without
+ * `project_ask_messages.attachments_json`. Apply migration 97 and advance `user_version` by 1 so the
+ * remaining migrations (if any) run without replaying an already-applied step.
+ */
+function repairEarlyHarnessImprovementsNumbering(db: Database, version: number): number {
+  if (version < 97 || version > 102) return version;
+  const has = (sql: string) => Boolean(db.prepare(sql).get());
+  const early =
+    has("SELECT 1 FROM pragma_table_info('memories') WHERE name = 'seq'") &&
+    !has("SELECT 1 FROM pragma_table_info('project_ask_messages') WHERE name = 'attachments_json'");
+  if (!early) return version;
+  const nextVersion = version + 1;
+  transaction(db, () => {
+    db.exec(MIGRATIONS[96]!);
+    db.exec(`PRAGMA user_version = ${nextVersion}`);
+  });
+  return nextVersion;
+}
+
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial)));
+  const current = repairEarlyHarnessImprovementsNumbering(
+    db,
+    repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+  );
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[v]!);
