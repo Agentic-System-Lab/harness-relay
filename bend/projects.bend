@@ -1195,21 +1195,24 @@ def may_set_card_evidence(actor: EvidenceActor, requested: EvidenceKind) -> Bool
   evidence_kind_eq(requested, card_evidence_kind_for(actor))
 
 # Post-save follow-up action when saving a clarified project goal & brief from `ProjectBriefDialog`
-# (`briefSaveAction()` in src/web/briefFormat.ts): when the project already has execution tasks,
-# saving NEVER triggers a fresh initial task plan (`BriefSavePlan{}`) — it reviews & adjusts existing
-# tasks (`BriefSaveAdjust{}`) when follow-up is enabled, or saves only (`BriefSaveNone{}`).
+# (`briefSaveAction()` in src/web/briefFormat.ts): when the user has not answered the lead member's
+# questions yet (`user_answered_lead == False{}`) or follow-up is unchecked, saving NEVER triggers
+# initial planning or adjustment review (`BriefSaveNone{}`). When execution tasks already exist,
+# saving NEVER triggers a fresh initial task plan (`BriefSavePlan{}`).
 type BriefSaveAction is Data:
   BriefSaveNone{}
   BriefSavePlan{}
   BriefSaveAdjust{}
 
-def brief_save_action(has_execution_tasks: Bool, run_follow_up: Bool) -> BriefSaveAction:
-  match has_execution_tasks run_follow_up:
-    case _ False{}:
+def brief_save_action(has_execution_tasks: Bool, run_follow_up: Bool, user_answered_lead: Bool) -> BriefSaveAction:
+  match has_execution_tasks run_follow_up user_answered_lead:
+    case _ False{} _:
       BriefSaveNone{}
-    case False{} True{}:
+    case _ _ False{}:
+      BriefSaveNone{}
+    case False{} True{} True{}:
       BriefSavePlan{}
-    case True{} True{}:
+    case True{} True{} True{}:
       BriefSaveAdjust{}
 
 def is_brief_save_plan(action: BriefSaveAction) -> Bool:
@@ -1329,14 +1332,99 @@ def brief_synthesis_held_push_valid(current: BriefSynthState, ver_ok: Bool, targ
       False{}
 
 # Mirrors `briefDialogShouldAutoStart()` in `src/shared/notify.ts`:
-# Opening `ProjectBriefDialog` auto-starts a fresh synthesis ONLY when no stored synthesis exists
-# AND it was opened by explicit user click (never from a stale notification deep-link `#/c/<id>/brief`).
-def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: Bool) -> Bool:
-  match has_existing opened_from_link:
-    case False{} False{}:
+# Opening `ProjectBriefDialog` auto-starts a fresh synthesis ONLY when no stored synthesis exists,
+# it was opened by explicit user click (never from a stale notification deep-link `#/c/<id>/brief`),
+# AND the user has already answered the lead member's clarifying questions (`user_answered_lead`).
+def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: Bool, user_answered_lead: Bool) -> Bool:
+  match has_existing opened_from_link user_answered_lead:
+    case False{} False{} True{}:
       True{}
-    case _ _:
+    case _ _ _:
       False{}
+
+# Requirements clarification answer-before-plan invariants (`src/shared/projectDiscovery.ts`,
+# `Orchestrator.startProjectBriefSynthesis()`, `Orchestrator.planProject()`,
+# `Orchestrator.startPlannedThreads()`, `ChatView.tsx`, `ProjectBriefDialog.tsx`,
+# `TaskBoard.tsx`, `TaskDialogs.tsx`, `followUpSources()`).
+type DiscoveryMsgKind is Data:
+  DiscLeadDone{}
+  DiscLeadOther{}
+  DiscUserAnswer{}
+  DiscRelayOrEmpty{}
+  DiscSystem{}
+
+# Mirrors `hasUserAnsweredDiscoveryLead()` in `src/shared/projectDiscovery.ts`:
+# True ONLY when a genuine human user answer (`DiscUserAnswer{}`) appears strictly AFTER
+# a completed lead member reply (`DiscLeadDone{}`).
+def discovery_answered_step(msgs: List<&2, DiscoveryMsgKind>, seen_lead: Bool) -> Bool:
+  match msgs:
+    case Nil{}:
+      False{}
+    case Con{DiscLeadDone{}, rest}:
+      discovery_answered_step(rest, True{})
+    case Con{DiscLeadOther{}, rest}:
+      discovery_answered_step(rest, seen_lead)
+    case Con{DiscUserAnswer{}, rest}:
+      match seen_lead:
+        case True{}:
+          True{}
+        case False{}:
+          discovery_answered_step(rest, False{})
+    case Con{DiscRelayOrEmpty{}, rest}:
+      discovery_answered_step(rest, seen_lead)
+    case Con{DiscSystem{}, rest}:
+      discovery_answered_step(rest, seen_lead)
+
+def discovery_user_answered_lead(msgs: List<&2, DiscoveryMsgKind>) -> Bool:
+  discovery_answered_step(msgs, False{})
+
+# Mirrors `discoveryCanStartSynthesis()` in `src/shared/projectDiscovery.ts`.
+def discovery_can_start_synthesis(is_discovery: Bool, running: Bool, user_answered_lead: Bool) -> Bool:
+  match is_discovery running user_answered_lead:
+    case True{} False{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `discoveryBarActionAllowed()` in `src/shared/projectDiscovery.ts`.
+def discovery_bar_action_allowed(
+  is_discovery: Bool,
+  connected: Bool,
+  running: Bool,
+  user_answered_lead: Bool,
+  has_existing_synthesis: Bool
+) -> Bool:
+  match is_discovery connected running user_answered_lead has_existing_synthesis:
+    case True{} True{} _ _ True{}:
+      True{}
+    case True{} True{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Mirrors `projectClarificationBlocksPlan()` in `src/shared/projectDiscovery.ts`.
+def project_clarification_blocks_plan(
+  start_clarify: Bool,
+  has_exec_tasks: Bool,
+  has_discovery: Bool,
+  any_discovery_answered: Bool
+) -> Bool:
+  match has_exec_tasks any_discovery_answered:
+    case True{} _:
+      False{}
+    case False{} True{}:
+      False{}
+    case False{} False{}:
+      Bool.or(start_clarify, has_discovery)
+
+# Mirrors `discoveryShowsFollowUpRoute()` in `src/shared/projectDiscovery.ts` and `followUpSources()`.
+# A single-lead requirements-clarification chat has no team to switch to, so the follow-up route bar is omitted.
+def discovery_shows_follow_up_route(is_discovery: Bool, multi_member: Bool) -> Bool:
+  match is_discovery multi_member:
+    case True{} False{}:
+      False{}
+    case _ _:
+      True{}
 
 # Hierarchical project progress model (`src/shared/projectProgress.ts`, `Orchestrator.taskBoard()`,
 # `Orchestrator.projectTaskProgress()`, `ProjectProgress` in `TaskBoard.tsx`, `SidebarGroups.tsx`).

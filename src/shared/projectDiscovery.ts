@@ -1,0 +1,116 @@
+import type { ChatMessage } from './types';
+
+/*
+ * Shared invariants for project requirements-clarification (`taskRole: 'discovery'`) chats.
+ * Mirrored in `bend/projects.bend`, proved in `LAWS.bend` / `PROOF.bend`, and cross-checked in
+ * `test/bend-verify.test.ts`. Both server (`Orchestrator`) and client (`ChatView`,
+ * `ProjectBriefDialog`, `TaskBoard`, `TaskDialogs`, `followUpSources`) import these helpers so
+ * every entry point applies the exact same rule.
+ */
+
+export type DiscoveryMessageLike = Pick<
+  ChatMessage,
+  | 'author'
+  | 'status'
+  | 'parts'
+  | 'scheduled'
+  | 'eventSource'
+  | 'autoFix'
+  | 'suggested'
+  | 'openingSource'
+  | 'taskWake'
+  | 'uiReply'
+  | 'cardAnswer'
+>;
+
+/**
+ * Whether `m` is a genuine human user reply in a requirements-clarification chat (typed text,
+ * uploaded attachment, interactive `uiReply`, or `cardAnswer`), excluding Relay-generated openings
+ * (`suggested` / `openingSource`), automations (`scheduled`), background jobs (`eventSource: 'job'`),
+ * automatic check fixes (`autoFix`), and project-board task wakes (`taskWake`).
+ */
+export function isDiscoveryUserAnswer(m: DiscoveryMessageLike): boolean {
+  if (m.author.kind !== 'user') return false;
+  if (m.scheduled || m.eventSource === 'job' || m.autoFix || m.suggested || m.openingSource || m.taskWake) return false;
+  return Boolean(
+    m.uiReply || m.cardAnswer || m.parts.some((p) => (p.type === 'text' ? p.text.trim().length > 0 : p.type === 'attachment')),
+  );
+}
+
+/** Whether the lead member has completed at least one reply in the clarification chat. */
+export function hasDiscoveryLeadReply(messages: readonly Pick<ChatMessage, 'author' | 'status'>[]): boolean {
+  return messages.some((m) => m.author.kind === 'agent' && m.status === 'done');
+}
+
+/**
+ * Whether the user has answered the lead member's questions in a clarification chat:
+ * requires at least one genuine user answer (`isDiscoveryUserAnswer()`) strictly AFTER a
+ * completed lead member reply (`author.kind === 'agent' && status === 'done'`).
+ *
+ * Once answered, subsequent lead confirmations or follow-ups do not re-lock the chat.
+ */
+export function hasUserAnsweredDiscoveryLead(messages: readonly DiscoveryMessageLike[]): boolean {
+  let seenLeadReply = false;
+  for (const m of messages) {
+    if (m.author.kind === 'agent' && m.status === 'done') {
+      seenLeadReply = true;
+      continue;
+    }
+    if (seenLeadReply && isDiscoveryUserAnswer(m)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether starting a new (or forced) background brief synthesis is allowed for a conversation.
+ * Mirrors `discovery_can_start_synthesis` in `bend/projects.bend`.
+ */
+export function discoveryCanStartSynthesis(isDiscovery: boolean, running: boolean, userAnsweredLead: boolean): boolean {
+  return isDiscovery && !running && userAnsweredLead;
+}
+
+/**
+ * Whether the clarification bar's primary button above the composer is enabled:
+ * always requires an active discovery chat and live connection; when no synthesis state already
+ * exists, requires the chat to be idle AND the user to have answered the lead member's questions.
+ * Mirrors `discovery_bar_action_allowed` in `bend/projects.bend`.
+ */
+export function discoveryBarActionAllowed(
+  isDiscovery: boolean,
+  connected: boolean,
+  running: boolean,
+  userAnsweredLead: boolean,
+  hasExistingSynthesis: boolean,
+): boolean {
+  return isDiscovery && connected && (hasExistingSynthesis || (!running && userAnsweredLead));
+}
+
+/**
+ * Whether a project's initial task planning (`POST /api/groups/:id/task/plan`) is blocked while
+ * requirements clarification awaits the user's answer to the lead member's questions.
+ *
+ * Mirrors `project_clarification_blocks_plan` in `bend/projects.bend`:
+ * - Once the project already has execution tasks (`hasExecTasks`), initial clarification is past.
+ * - Once the user has answered the lead member in any discovery chat (`anyDiscoveryAnswered`),
+ *   planning is allowed.
+ * - Otherwise, if the project starts in clarify mode (`startClarify`) or has an unanswered
+ *   discovery chat (`hasDiscovery`), planning is blocked until the user answers.
+ */
+export function projectClarificationBlocksPlan(o: {
+  startClarify: boolean;
+  hasExecTasks: boolean;
+  hasDiscovery: boolean;
+  anyDiscoveryAnswered: boolean;
+}): boolean {
+  if (o.hasExecTasks || o.anyDiscoveryAnswered) return false;
+  return o.startClarify || o.hasDiscovery;
+}
+
+/**
+ * Whether the composer should show the follow-up routing bar ("@X answers next · Ask the whole team").
+ * A project requirements-clarification chat with its sole lead member has no team to switch to, so
+ * the bar is omitted there. Mirrors `discovery_shows_follow_up_route` in `bend/projects.bend`.
+ */
+export function discoveryShowsFollowUpRoute(isDiscovery: boolean, agentCount: number): boolean {
+  return !(isDiscovery && agentCount <= 1);
+}

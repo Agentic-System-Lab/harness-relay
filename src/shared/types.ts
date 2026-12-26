@@ -5735,6 +5735,8 @@ export interface TaskBoard {
   /** The lead member's plan for its chats, while it is being made, waits for the user, or failed. */
   plan?: ProjectPlan;
   adjustmentPlan?: ProjectAdjustmentPlan;
+  /** True while requirements clarification awaits the user's answer to the lead member before planning tasks. */
+  clarificationPending?: boolean;
   /** The project's folder (`TaskGroupInfo.root`). */
   root?: string;
   /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */

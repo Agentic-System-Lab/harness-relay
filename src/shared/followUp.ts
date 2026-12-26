@@ -1,4 +1,5 @@
 import { mentionsInMarkdown, unknownMentions } from './mentions';
+import { discoveryShowsFollowUpRoute } from './projectDiscovery';
 import { LEAD_SKILL_AGENT_ID, type AgentConfig, type ChatMessage, type Conversation } from './types';
 
 export interface FollowUpSource {
@@ -11,7 +12,7 @@ export function followUpId(message?: ChatMessage): string | undefined {
   return message?.parts.find((p) => p.type === 'text')?.followUp?.replyId;
 }
 
-type History = Pick<Conversation, 'agents' | 'messages' | 'pause' | 'queue' | 'branch'>;
+type History = Pick<Conversation, 'agents' | 'messages' | 'pause' | 'queue' | 'branch' | 'taskRole'>;
 
 export function followUpSource(message: ChatMessage, agents: AgentConfig[], lead?: AgentConfig): FollowUpSource | undefined {
   const author = message.author;
@@ -40,6 +41,7 @@ export function topicCutoff(conv: Pick<History, 'branch' | 'messages'>): number 
 
 /** Only infer from the latest completed exchange. Older replies can still be selected explicitly. */
 export function followUpSources(conv: History, lead?: AgentConfig): FollowUpSource[] {
+  if (!discoveryShowsFollowUpRoute(conv.taskRole === 'discovery', conv.agents.length)) return [];
   if (conv.pause || conv.queue?.length) return [];
   const { messages } = conv;
   const start = messages.findLastIndex((m) => m.author.kind === 'user');

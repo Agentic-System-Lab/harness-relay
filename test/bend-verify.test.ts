@@ -294,6 +294,15 @@ import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import {
+  discoveryBarActionAllowed,
+  discoveryCanStartSynthesis,
+  discoveryShowsFollowUpRoute,
+  hasUserAnsweredDiscoveryLead,
+  projectClarificationBlocksPlan,
+  type DiscoveryMessageLike,
+} from '../src/shared/projectDiscovery';
+import { followUpSources } from '../src/shared/followUp';
+import {
   AlertTracker,
   alertFor,
   briefDialogShouldAutoStart,
@@ -2036,6 +2045,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
         settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: synthDir },
         messages: [
+          {
+            id: 'm0',
+            createdAt: 0,
+            status: 'done',
+            author: { kind: 'agent', agentId: 'a1' },
+            parts: [{ type: 'text', text: 'What is the scope?' }],
+          },
           {
             id: 'm1',
             createdAt: 1,
@@ -6127,7 +6143,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const projects = await load('projects');
     const bools = [false, true] as const;
 
-    // 1. briefSaveAction vs Proj.brief_save_action (all 4 combinations)
+    // 1. briefSaveAction vs Proj.brief_save_action (all 8 combinations)
     const tagToAction = (v: unknown) => {
       const tag = (v as { $?: string })?.$;
       if (tag === 'BriefSavePlan') return 'plan';
@@ -6136,10 +6152,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     };
     for (const hasExecutionTasks of bools) {
       for (const runFollowUp of bools) {
-        const bendVal = projects.brief_save_action!(hasExecutionTasks, runFollowUp);
-        const actual = briefSaveAction(hasExecutionTasks, runFollowUp);
-        expect(actual, JSON.stringify({ hasExecutionTasks, runFollowUp })).toBe(tagToAction(bendVal));
-        expect(actual === 'plan').toBe(projects.is_brief_save_plan!(bendVal));
+        for (const userAnsweredLead of bools) {
+          const bendVal = projects.brief_save_action!(hasExecutionTasks, runFollowUp, userAnsweredLead);
+          const actual = briefSaveAction(hasExecutionTasks, runFollowUp, userAnsweredLead);
+          expect(actual, JSON.stringify({ hasExecutionTasks, runFollowUp, userAnsweredLead })).toBe(tagToAction(bendVal));
+          expect(actual === 'plan').toBe(projects.is_brief_save_plan!(bendVal));
+        }
       }
     }
 
@@ -6213,10 +6231,221 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     for (const hasExisting of bools) {
       for (const openedFromLink of bools) {
-        expect(briefDialogShouldAutoStart(hasExisting, openedFromLink), JSON.stringify({ hasExisting, openedFromLink })).toBe(
-          projects.brief_synthesis_deep_link_autostarts!(hasExisting, openedFromLink),
-        );
+        for (const userAnsweredLead of bools) {
+          expect(
+            briefDialogShouldAutoStart(hasExisting, openedFromLink, userAnsweredLead),
+            JSON.stringify({ hasExisting, openedFromLink, userAnsweredLead }),
+          ).toBe(projects.brief_synthesis_deep_link_autostarts!(hasExisting, openedFromLink, userAnsweredLead));
+        }
       }
+    }
+
+    // 4. Discovery clarification answer-before-plan & single-lead follow-up route vs Bend projects.bend
+    for (const isDiscovery of bools) {
+      for (const running of bools) {
+        for (const userAnsweredLead of bools) {
+          expect(
+            discoveryCanStartSynthesis(isDiscovery, running, userAnsweredLead),
+            JSON.stringify({ isDiscovery, running, userAnsweredLead }),
+          ).toBe(projects.discovery_can_start_synthesis!(isDiscovery, running, userAnsweredLead));
+        }
+      }
+    }
+    for (const isDiscovery of bools) {
+      for (const connected of bools) {
+        for (const running of bools) {
+          for (const userAnsweredLead of bools) {
+            for (const hasExistingSynthesis of bools) {
+              expect(
+                discoveryBarActionAllowed(isDiscovery, connected, running, userAnsweredLead, hasExistingSynthesis),
+                JSON.stringify({ isDiscovery, connected, running, userAnsweredLead, hasExistingSynthesis }),
+              ).toBe(projects.discovery_bar_action_allowed!(isDiscovery, connected, running, userAnsweredLead, hasExistingSynthesis));
+            }
+          }
+        }
+      }
+    }
+    for (const startClarify of bools) {
+      for (const hasExecTasks of bools) {
+        for (const hasDiscovery of bools) {
+          for (const anyDiscoveryAnswered of bools) {
+            expect(
+              projectClarificationBlocksPlan({ startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered }),
+              JSON.stringify({ startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered }),
+            ).toBe(projects.project_clarification_blocks_plan!(startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered));
+          }
+        }
+      }
+    }
+    const discKinds = ['DiscLeadDone', 'DiscLeadOther', 'DiscUserAnswer', 'DiscRelayOrEmpty', 'DiscSystem'] as const;
+    const msgOfKind = (kind: (typeof discKinds)[number]): DiscoveryMessageLike => {
+      switch (kind) {
+        case 'DiscLeadDone':
+          return { author: { kind: 'agent', agentId: 'a1' }, status: 'done', parts: [{ type: 'text', text: 'Q?' }] };
+        case 'DiscLeadOther':
+          return { author: { kind: 'agent', agentId: 'a1' }, status: 'error', parts: [{ type: 'text', text: 'err' }] };
+        case 'DiscUserAnswer':
+          return { author: { kind: 'user' }, status: 'done', parts: [{ type: 'text', text: 'Answer' }] };
+        case 'DiscRelayOrEmpty':
+          return {
+            author: { kind: 'user' },
+            status: 'done',
+            suggested: true,
+            openingSource: 'project',
+            parts: [{ type: 'text', text: 'Auto opening' }],
+          };
+        case 'DiscSystem':
+          return { author: { kind: 'system' }, status: 'done', parts: [{ type: 'text', text: 'Notice' }] };
+      }
+    };
+    const toBendList = (seq: readonly (typeof discKinds)[number][]): unknown =>
+      seq.reduceRight<unknown>((tail, k) => ({ $: 'Con', head: { $: k }, tail }), { $: 'Nil' });
+    const checkSeq = (seq: (typeof discKinds)[number][]) => {
+      expect(hasUserAnsweredDiscoveryLead(seq.map(msgOfKind)), seq.join(',')).toBe(projects.discovery_user_answered_lead!(toBendList(seq)));
+      if (seq.length < 4) {
+        for (const k of discKinds) checkSeq([...seq, k]);
+      }
+    };
+    checkSeq([]);
+
+    for (const isDiscovery of bools) {
+      for (const multiMember of bools) {
+        const expected = projects.discovery_shows_follow_up_route!(isDiscovery, multiMember);
+        expect(discoveryShowsFollowUpRoute(isDiscovery, multiMember ? 2 : 1), JSON.stringify({ isDiscovery, multiMember })).toBe(expected);
+        const agents: AgentConfig[] = multiMember
+          ? [
+              { id: 'a1', name: 'Lead', provider: 'claude', role: '' },
+              { id: 'a2', name: 'Helper', provider: 'codex', role: '' },
+            ]
+          : [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }];
+        const sources = followUpSources({
+          ...(isDiscovery ? { taskRole: 'discovery' as const } : {}),
+          agents,
+          messages: [
+            { id: 'u1', author: { kind: 'user' }, createdAt: 1, status: 'done', parts: [{ type: 'text', text: 'Hi' }] },
+            { id: 'r1', author: { kind: 'agent', agentId: 'a1' }, createdAt: 2, status: 'done', parts: [{ type: 'text', text: 'Reply' }] },
+          ],
+        });
+        expect(sources.length > 0, JSON.stringify({ isDiscovery, multiMember })).toBe(expected);
+      }
+    }
+
+    // 5. Runtime HTTP + Orchestrator cross-check for project_clarification_blocks_plan across all 16 combinations.
+    const gateDb = openDatabase(':memory:');
+    const gateDir = mkdtempSync(join(tmpdir(), 'relay-bend-clarify-gate-'));
+    try {
+      const store = new Store(gateDb);
+      const settings = new SettingsStore(gateDb);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const app = createApp({ auth: null, store, settings, hub, orchestrator: orch, providers: new ProviderService(settings) });
+      const planSpy = vi.spyOn(orch.drafts, 'project').mockResolvedValue({
+        direction: 'Split cleanly',
+        threads: [{ title: 'Task A', purpose: 'Do A', message: 'Start A' }],
+        meta: { durationMs: 10 },
+      });
+      const headers = { Host: '127.0.0.1:8789', Origin: 'http://127.0.0.1:8789', 'Content-Type': 'application/json' };
+      let idx = 0;
+      for (const startClarify of bools) {
+        for (const hasExecTasks of bools) {
+          for (const hasDiscovery of bools) {
+            for (const anyDiscoveryAnswered of bools) {
+              if (!hasDiscovery && anyDiscoveryAnswered) continue;
+              const gid = `g-clarify-gate-${idx++}`;
+              store.createGroup({ id: gid, name: gid });
+              store.setTaskGroup(gid, true, 'Ship feature', 1, { start: startClarify ? 'clarify' : 'review' });
+              if (hasExecTasks) {
+                const execId = `${gid}-exec`;
+                store.create({
+                  id: execId,
+                  title: 'Exec task',
+                  createdAt: 1,
+                  updatedAt: 1,
+                  agents: [],
+                  settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: gateDir },
+                  messages: [],
+                  agentState: {},
+                  worktrees: {},
+                });
+                store.moveToGroup(execId, gid);
+              }
+              if (hasDiscovery) {
+                const discId = `${gid}-disc`;
+                const msgs: ChatMessage[] = [
+                  {
+                    id: `${discId}-open`,
+                    createdAt: 1,
+                    status: 'done',
+                    author: { kind: 'user' },
+                    suggested: true,
+                    openingSource: 'project',
+                    parts: [{ type: 'text', text: 'Opening' }],
+                  },
+                  {
+                    id: `${discId}-lead`,
+                    createdAt: 2,
+                    status: 'done',
+                    author: { kind: 'agent', agentId: 'a1' },
+                    parts: [{ type: 'text', text: 'What are the constraints?' }],
+                  },
+                  ...(anyDiscoveryAnswered
+                    ? [
+                        {
+                          id: `${discId}-ans`,
+                          createdAt: 3,
+                          status: 'done' as const,
+                          author: { kind: 'user' as const },
+                          parts: [{ type: 'text' as const, text: 'Keep it local only.' }],
+                        },
+                      ]
+                    : []),
+                ];
+                store.create({
+                  id: discId,
+                  title: 'Clarify',
+                  createdAt: 1,
+                  updatedAt: 1,
+                  agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+                  settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: gateDir },
+                  messages: msgs,
+                  agentState: {},
+                  worktrees: {},
+                  taskRole: 'discovery',
+                });
+                store.moveToGroup(discId, gid);
+                store.setTaskRole(discId, 'discovery');
+              }
+              const blocked = projects.project_clarification_blocks_plan!(startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered);
+              const boardRes = await app.request(`/api/groups/${gid}/task`, { headers: { Host: headers.Host } });
+              expect(boardRes.status).toBe(200);
+              const board = (await boardRes.json()) as { clarificationPending?: boolean };
+              expect(Boolean(board.clarificationPending), gid).toBe(blocked);
+
+              const callsBefore = planSpy.mock.calls.length;
+              const planRes = await app.request(`/api/groups/${gid}/task/plan`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ mode: 'review' }),
+              });
+              expect(planRes.status, gid).toBe(blocked ? 409 : 200);
+              if (blocked) {
+                expect(store.taskPlan(gid), gid).toBeUndefined();
+                expect(planSpy.mock.calls.length, gid).toBe(callsBefore);
+                const startRes = await app.request(`/api/groups/${gid}/task/plan/start`, {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify({ threads: [{ title: 'Bypass', purpose: 'Bypass', message: 'Do it' }] }),
+                });
+                expect(startRes.status, gid).toBe(409);
+              }
+            }
+          }
+        }
+      }
+      orch.stopAll();
+    } finally {
+      gateDb.close();
+      rmSync(gateDir, { recursive: true, force: true });
     }
     // Ready brief notification is urgent (`NEEDS_KINDS`) and never deferred during quiet hours.
     const quietNow = new Date('2026-06-01T23:00:00Z').getTime();

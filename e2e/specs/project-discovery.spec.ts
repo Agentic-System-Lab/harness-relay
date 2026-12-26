@@ -30,9 +30,14 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   // Must NOT hand back for task-review even though projects default to manual task review.
   await expect(page.getByRole('button', { name: en.taskGroup.approve })).toHaveCount(0);
 
-  // Discovery bar is visible above the composer and stays clean at 320px and 390px narrow widths too.
+  // Single-lead discovery chats have no team to switch to, so the "@Lead answers next · Ask the whole team" route is omitted.
+  await expect(page.locator('.follow-up-route')).toHaveCount(0);
+
+  // Discovery bar is visible above the composer, stays clean at 320px and 390px, and keeps Finalize DISABLED until the user answers.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await expect(bar).toBeVisible();
+  await expect(bar).toContainText(en.taskGroup.discovery.barNeedAnswerHint);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeDisabled();
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 740 });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
@@ -42,9 +47,49 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
+  // Visiting #/c/<id>/brief directly before answering shows the answer-first notice (never auto-starts synthesis or allows Save & plan).
+  const clarifyChatId = page.url().match(/#\/c\/([^/]+)$/)![1]!;
+  await page.goto(`${relay.base}/#/c/${clarifyChatId}/brief`);
+  const earlyDialog = page.getByRole('dialog');
+  await expect(earlyDialog).toBeVisible();
+  await expect(earlyDialog).toContainText(en.taskGroup.discovery.dialogNeedAnswer);
+  await expect(earlyDialog.getByRole('button', { name: en.taskGroup.discovery.saveAndPlan })).toHaveCount(0);
+  await earlyDialog.locator('.relay-dialog-primary').click();
+  await expect(earlyDialog).toHaveCount(0);
+
+  // On the project page before answering, the clarification banner directs the user back to answer (clean across 320px–1280px), and Project settings locks direct planning.
+  const createdGroup = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Discovery app')!;
+  await page.goto(`${relay.base}/#/task/${createdGroup.id}`);
+  const boardBanner = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
+  await expect(boardBanner).toContainText(en.taskGroup.discovery.boardPendingTitle);
+  await expect(boardBanner).toContainText(en.taskGroup.discovery.boardPendingHint);
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(overflow).toBe(false);
+    if (width <= 600) {
+      const linkBox = await boardBanner.getByRole('link', { name: en.taskGroup.discovery.boardOpenChat }).boundingBox();
+      expect(Math.round(linkBox?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('button', { name: en.taskGroup.settings.open }).click();
+  const settingsDrawer = page.getByRole('dialog', { name: en.taskGroup.settings.open });
+  await expect(settingsDrawer).toContainText(en.taskGroup.discovery.settingsClarifyLock);
+  await expect(settingsDrawer.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeDisabled();
+  await expect(settingsDrawer.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) })).toBeDisabled();
+  await settingsDrawer.getByRole('button', { name: en.common.cancel }).click();
+  await expect(settingsDrawer).toHaveCount(0);
+
+  // Click "Answer questions" on the project page banner -> returns to the clarification chat.
+  await boardBanner.getByRole('link', { name: en.taskGroup.discovery.boardOpenChat }).click();
+  await expect(page).toHaveURL(new RegExp(`#/c/${clarifyChatId}$`));
+
   // User answers a follow-up clarification turn, then clicks Finalize goal & plan tasks.
   await send(page, 'Use OAuth2 login, no mobile app needed, target p95 under 200ms.');
   await finishedReply(page, 'Lead member');
+  await expect(page.locator('.follow-up-route')).toHaveCount(0);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeEnabled();
 
   await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
   const dialog = page.getByRole('dialog');
@@ -164,6 +209,8 @@ test('Brief synthesis failure offers Try again and Fill in myself manual fallbac
 
   await page.goto(`${relay.base}/#/c/${conversationId}`);
   await finishedReply(page, 'Lead member');
+  await send(page, 'Standalone binary with JSON output and zero runtime dependencies.');
+  await finishedReply(page, 'Lead member');
 
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
@@ -218,6 +265,8 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
 
   await page.goto(`${relay.base}/#/c/${conversationId}`);
   await finishedReply(page, 'Lead member');
+  await send(page, 'Focus on APAC and EU launch channels first.');
+  await finishedReply(page, 'Lead member');
 
   // Discovery bar switches copy to "Update goal & review tasks" when execution tasks exist.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
@@ -257,6 +306,8 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
   });
 
   await page.goto(`${relay.base}/#/c/${conversationId}`);
+  await finishedReply(page, 'Lead member');
+  await send(page, 'iOS and Android, offline sync required.');
   await finishedReply(page, 'Lead member');
 
   // Start synthesis -> dialog shows background hint, Stop, and Continue in background.
@@ -390,6 +441,8 @@ test('Background brief synthesis supports explicit Stop cancellation and notifie
 
   await page.goto(`${relay.base}/#/c/${stopConvId}`);
   await finishedReply(page, 'Lead member');
+  await send(page, 'Use incremental delta sync.');
+  await finishedReply(page, 'Lead member');
   const stopBar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await stopBar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
   const stopDialog = page.getByRole('dialog');
@@ -414,6 +467,8 @@ test('Background brief synthesis supports explicit Stop cancellation and notifie
   });
 
   await page.goto(`${relay.base}/#/c/${failConvId}`);
+  await finishedReply(page, 'Lead member');
+  await send(page, 'Support JSON and YAML inputs.');
   await finishedReply(page, 'Lead member');
   const failBar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await failBar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();

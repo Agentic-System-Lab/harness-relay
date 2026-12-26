@@ -828,9 +828,42 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             onStartNow={(convId) => act(() => api.openTaskNow(convId))}
           />
 
+          {board.clarificationPending && !board.plan && (
+            <div className="discovery-bar task-clarify-banner" role="region" aria-label={k.discovery.barLabel}>
+              <div className="discovery-bar-copy">
+                <strong className="discovery-bar-heading">{k.discovery.boardPendingTitle}</strong>
+                <span className="muted small">{k.discovery.boardPendingHint}</span>
+              </div>
+              <div className="discovery-bar-actions">
+                {(() => {
+                  const discoveryThread = board.threads.findLast((th) => th.role === 'discovery');
+                  return discoveryThread ? (
+                    <a className="primary small-button" href={hashFor({ page: 'chat', id: discoveryThread.id })}>
+                      {k.discovery.boardOpenChat}
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      onClick={() =>
+                        void act(async () => {
+                          const res = await api.startProjectClarification(id);
+                          navigate({ page: 'chat', id: res.conversationId });
+                        })
+                      }
+                    >
+                      {k.discovery.boardStartClarify}
+                    </button>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
           {board.plan && !planWorking && (
             <PlanCard
               plan={board.plan}
+              clarificationPending={Boolean(board.clarificationPending)}
               onStart={(threads, version) => act(() => api.startProjectPlan(id, threads, version))}
               onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
               onClarify={async () => {
@@ -1116,6 +1149,7 @@ function AdjustmentWorkingBanner({ plan, onDismiss }: { plan: NonNullable<Board[
  */
 function PlanCard({
   plan,
+  clarificationPending = false,
   projectTitles,
   onStart,
   onPlan,
@@ -1125,6 +1159,8 @@ function PlanCard({
   onEditing,
 }: {
   plan: ProjectPlan;
+  /** True while requirements clarification awaits the user's answer to the lead member before planning tasks. */
+  clarificationPending?: boolean;
   /** The project's tasks' titles, which a planned chat renamed may not take. */
   projectTitles: readonly string[];
   onStart: (threads: PlannedThread[], version: string) => Promise<boolean>;
@@ -1189,7 +1225,7 @@ function PlanCard({
       <button
         type="button"
         className="ghost small-button"
-        disabled={busy}
+        disabled={busy || clarificationPending}
         onClick={() => replace(() => onPlan(ask.trim()).then((ok) => (setAsk(''), ok)))}
       >
         {k.again}
@@ -1318,6 +1354,7 @@ function PlanCard({
       {again}
       {/* What starts is the plan as saved: a chat still being changed would start as it was. */}
       {editing.size > 0 && <p className="muted small task-plan-note">{k.finishEditing}</p>}
+      {clarificationPending && <p className="muted small task-plan-note">{t.taskGroup.discovery.planBlockedByClarify}</p>}
       <div className="task-plan-actions">
         <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
           {k.dismiss}
@@ -1330,7 +1367,7 @@ function PlanCard({
         <button
           type="button"
           className="primary"
-          disabled={busy || !kept.length || editing.size > 0}
+          disabled={busy || !kept.length || editing.size > 0 || (clarificationPending && !plan.retryStart)}
           onClick={() => run(() => onStart(kept, plan.version ?? String(plan.at)))}
         >
           {plan.retryStart ? t.dialogs.retry : k.start(kept.length)}

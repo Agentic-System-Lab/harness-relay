@@ -5868,18 +5868,37 @@ def Laws.rec_cli_remove_requires_user_click(in_cat, is_cli, relay_managed):
             case True{}:
               {==}
 
-def Laws.brief_save_with_tasks_never_plans(f):
-  match f:
-    case False{}:
+def Laws.brief_save_with_tasks_never_plans(f, a):
+  match f a:
+    case False{} False{}:
       {==}
-    case True{}:
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
       {==}
 
-def Laws.brief_save_without_followup_is_none(t):
-  match t:
-    case False{}:
+def Laws.brief_save_without_followup_is_none(t, a):
+  match t a:
+    case False{} False{}:
       {==}
-    case True{}:
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.brief_save_unanswered_is_none(t, f):
+  match t f:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
       {==}
 
 def Laws.brief_save_with_tasks_and_followup_adjusts():
@@ -7595,15 +7614,38 @@ def Laws.mismatched_brief_outcome_drops_held_push(v):
 def Laws.matching_brief_outcome_flushes_held_push():
   {==}
 
-def Laws.brief_deep_link_never_autostarts_synthesis(ex):
-  match ex:
-    case True{}:
+def Laws.brief_deep_link_never_autostarts_synthesis(ex, ans):
+  match ex ans:
+    case False{} False{}:
       {==}
-    case False{}:
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
       {==}
 
-def Laws.existing_brief_synthesis_never_autostarts_duplicate(link):
-  {==}
+def Laws.existing_brief_synthesis_never_autostarts_duplicate(link, ans):
+  match link ans:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.unanswered_brief_dialog_never_autostarts_synthesis(ex, link):
+  match ex link:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
 
 def Laws.manual_finalize_without_existing_starts_synthesis():
   {==}
@@ -10091,4 +10133,111 @@ def Laws.default_folder_create_failure_falls_back_to_home():
   {==}
 
 def Laws.default_folder_create_success_keeps_chats():
+  {==}
+
+# --- Requirements clarification answer-before-plan & single-lead follow-up --
+
+def Laws.discovery_synthesis_requires_user_answer(d, r):
+  match d r:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.discovery_synthesis_requires_discovery_chat(r, a):
+  match r a:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.discovery_synthesis_requires_idle(d, a):
+  match d a:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.discovery_synthesis_allowed_when_answered_and_idle():
+  {==}
+
+def Laws.discovery_bar_blocks_new_finalize_before_answer(d, c, r):
+  match d c r:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.discovery_bar_allows_answered_idle():
+  {==}
+
+def Laws.clarify_project_blocks_plan_before_answer(hd):
+  {==}
+
+def Laws.unanswered_discovery_blocks_plan(sc):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.answered_discovery_allows_plan(sc, he, hd):
+  match he:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_with_exec_tasks_allows_plan(sc, hd, ans):
+  {==}
+
+def Laws.non_clarify_without_discovery_allows_plan(he, ans):
+  match he ans:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.discovery_lead_only_not_answered():
+  {==}
+
+def Laws.discovery_user_before_lead_not_answered():
+  {==}
+
+def Laws.discovery_user_after_lead_is_answered(tail):
+  {==}
+
+def Laws.single_lead_discovery_hides_follow_up_route():
+  {==}
+
+def Laws.non_discovery_keeps_follow_up_route(m):
+  {==}
+
+def Laws.multi_member_discovery_keeps_follow_up_route():
   {==}
