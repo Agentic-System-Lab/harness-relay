@@ -17753,6 +17753,14 @@ mark.side-follow-up-mark:focus-visible {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.memory-options,
+.memory-embedding-box {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .memory-tuning-field input,
@@ -17878,13 +17886,26 @@ mark.side-follow-up-mark:focus-visible {
 .project-ledger-add {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin: 10px 0;
+}
+
+.project-ledger-add select {
+  width: auto;
+  flex: 0 0 auto;
 }
 
 .project-ledger-add input {
   flex: 1 1 200px;
   min-width: 0;
+}
+
+@media (max-width: 520px) {
+  .project-ledger-add select {
+    width: 100%;
+    flex: 1 1 100%;
+  }
 }
 
 .project-ledger-list {
