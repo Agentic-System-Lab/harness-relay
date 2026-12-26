@@ -9,7 +9,7 @@ import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom
 import { projectLedgerNeedsReview, splitLedgerBlocks } from '../shared/projectLedger';
 import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
-import { projectAskCanSend, projectAskCommitAllowed } from '../shared/projectAsk';
+import { projectAskCanEdit, projectAskCanSend, projectAskCommitAllowed, projectAskHasContent } from '../shared/projectAsk';
 import { workspaceAskCanSend, workspaceAskCommitAllowed, workspaceAskHasContent } from '../shared/workspaceAsk';
 import { sanitizeAskHistory } from './projectAsk';
 import {
@@ -386,7 +386,9 @@ import {
   copyShownFiles,
   decodeAttachments,
   imageInputs,
+  projectAskAttachmentsDir,
   removeAttachments,
+  removeProjectAskAttachments,
   removeSideAttachments,
   removeSideGeneratedMedia,
   removeWorkspaceAskAttachments,
@@ -2423,6 +2425,7 @@ export class Orchestrator {
         this.wakeThread(convId);
       },
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
+      maxDepends: () => this.settings.limits().projectMaxDependsOn,
     });
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
@@ -4254,7 +4257,18 @@ export class Orchestrator {
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
     const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await this.threadSecrets(conv, agent);
-    const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance);
+    const done = applyTaskOps(
+      this.store,
+      conv,
+      agent,
+      ops,
+      Date.now(),
+      known,
+      msg.id,
+      finished,
+      provenance,
+      this.settings.limits().projectMaxCards,
+    );
     // Out of the text once applied: should that throw, they are still there, for the turn's failure to find and tell.
     for (const { part, text } of splits) {
       if (text) part.text = text;
@@ -4315,7 +4329,10 @@ export class Orchestrator {
     return {
       type: 'notice',
       text: t().taskUndone(agent.name, untold.length),
-      forAgent: undoneNote(untold, { shares: sharesWithProject(this.store, conv, agent) }),
+      forAgent: undoneNote(untold, {
+        shares: sharesWithProject(this.store, conv, agent),
+        maxCards: this.settings.limits().projectMaxCards,
+      }),
     };
   }
 
@@ -7067,7 +7084,11 @@ export class Orchestrator {
     const plan = this.store.storedTaskPlan(groupId);
     if (!plan || !planEditable(plan, version)) throw new HttpError(409, t().projectPlanChanged);
     const projectTitles = this.store.taskThreads(groupId).map((thread) => thread.title);
-    const threads = editPlannedThread(plan.threads ?? [], index, edit, projectTitles);
+    const liveLimits = this.settings.limits();
+    const threads = editPlannedThread(plan.threads ?? [], index, edit, projectTitles, {
+      maxThreads: liveLimits.projectPlanMaxThreads,
+      maxDepends: liveLimits.projectMaxDependsOn,
+    });
     if (typeof threads === 'string') {
       const title = edit.title.replace(/\s+/g, ' ').trim();
       if (threads === 'titleInPlan') throw new HttpError(409, t().projectPlanTitleInPlan(title));
@@ -7250,7 +7271,7 @@ export class Orchestrator {
       error: undefined,
       launch: { ids: chats.map((c) => c.id), suggested },
     };
-    this.store.createPlanChats(groupId, chats, plan);
+    this.store.createPlanChats(groupId, chats, plan, this.settings.limits().projectMaxDependsOn);
     return plan;
   }
 
@@ -11885,16 +11906,18 @@ export class Orchestrator {
     return { done, total: exec.length };
   }
 
-  /** Attaches live execution-task progress to a project group (`ConversationGroup.task.progress`). */
+  /** Attaches live execution-task progress and pending plan state to a project group (`ConversationGroup.task`). */
   groupWithProgress(group: ConversationGroup): ConversationGroup {
     if (!group.task) return group;
     const progress = this.projectTaskProgress(group.id);
-    const { progress: _, ...restTask } = group.task;
+    const planState = this.store.taskPlan(group.id)?.state;
+    const { progress: _p, planState: _ps, ...restTask } = group.task;
     return {
       ...group,
       task: {
         ...restTask,
         ...(progress ? { progress } : {}),
+        ...(planState ? { planState } : {}),
       },
     };
   }
@@ -12012,7 +12035,11 @@ export class Orchestrator {
    * Leaving the project page never cancels the run; the user can open or revisit the answer anytime
    * from Project Messages in the right-hand side panel.
    */
-  startProjectAsk(groupId: string, question: string, threadId?: string): ProjectAskStartResponse {
+  startProjectAsk(groupId: string, question: string, threadId?: string, attachments?: AttachmentUpload[]): ProjectAskStartResponse {
+    const decoded = decodeAttachments(attachments);
+    if (!projectAskHasContent(Boolean(question.trim()), decoded.length > 0)) {
+      throw new HttpError(400, t().projectAskEmpty);
+    }
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const board = this.taskBoard(groupId);
@@ -12025,10 +12052,6 @@ export class Orchestrator {
     const leadProvider = lead.provider;
     const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
 
-    let thread: ProjectAskThread;
-    let message: ReturnType<Store['createProjectAsk']>['message'] | undefined;
-    let agentMessageId: string;
-
     if (threadId) {
       const existing = this.store.projectAskThread(groupId, threadId);
       const isStreaming = Boolean(existing?.messages.some((m) => m.status === 'streaming'));
@@ -12036,28 +12059,133 @@ export class Orchestrator {
         if (!existing) throw new HttpError(404, t().projectAskNotFound);
         throw new HttpError(409, t().projectAskBusy);
       }
-      const appended = this.store.appendProjectAskTurn(groupId, threadId, { question, leadProvider, leadName });
-      if (!appended.ok) {
-        throw new HttpError(
-          appended.reason === 'not-found' ? 404 : 409,
-          appended.reason === 'not-found' ? t().projectAskNotFound : t().projectAskBusy,
-        );
-      }
-      thread = appended.thread;
-      agentMessageId = appended.agentMessageId;
-    } else {
-      const created = this.store.createProjectAsk(groupId, { question, leadProvider, leadName });
-      thread = created.thread;
-      message = created.message;
-      agentMessageId = created.agentMessageId;
     }
 
+    // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
+    const targetAskId = threadId ?? randomUUID();
+    const savedFiles = decoded.length ? writeAttachmentsIn(projectAskAttachmentsDir(groupId, targetAskId), decoded) : [];
+    const rollbackFiles = () => {
+      if (!savedFiles.length) return;
+      if (threadId) removeProjectAskAttachments(groupId, targetAskId, savedFiles);
+      else removeProjectAskAttachments(groupId, targetAskId);
+    };
+
+    let thread: ProjectAskThread;
+    let message: ReturnType<Store['createProjectAsk']>['message'] | undefined;
+    let agentMessageId: string;
+
+    try {
+      if (threadId) {
+        const appended = this.store.appendProjectAskTurn(groupId, threadId, {
+          question,
+          ...(savedFiles.length ? { attachments: savedFiles } : {}),
+          leadProvider,
+          leadName,
+        });
+        if (!appended.ok) {
+          rollbackFiles();
+          throw new HttpError(
+            appended.reason === 'not-found' ? 404 : 409,
+            appended.reason === 'not-found' ? t().projectAskNotFound : t().projectAskBusy,
+          );
+        }
+        thread = appended.thread;
+        agentMessageId = appended.agentMessageId;
+      } else {
+        const created = this.store.createProjectAsk(groupId, {
+          threadId: targetAskId,
+          question,
+          ...(savedFiles.length ? { attachments: savedFiles } : {}),
+          leadProvider,
+          leadName,
+        });
+        thread = created.thread;
+        message = created.message;
+        agentMessageId = created.agentMessageId;
+      }
+    } catch (err) {
+      rollbackFiles();
+      throw err;
+    }
+
+    this.runProjectAskTurn(groupId, thread, agentMessageId, question, message?.id, savedFiles);
+    return { thread, ...(message ? { message } : {}) };
+  }
+
+  /**
+   * Edits an earlier user question in a persisted Ask-the-Project thread, drops its answer and any later turns,
+   * keeps any attachments on the edited message, removes dropped turns' attachments from disk, syncs the
+   * originating Project Messages row when editing the first question, and starts a fresh background read-only run
+   * (`PUT /api/groups/:id/task/asks/:askId/messages/:messageId`).
+   */
+  editProjectAsk(groupId: string, askId: string, messageId: string, question: string): ProjectAskThread {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const board = this.taskBoard(groupId);
+    if (!board) throw new HttpError(409, t().notTaskGroup);
+    const lead = this.settings.lead;
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    if (leadPaused) {
+      throw new HttpError(409, t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+    }
+    const existing = this.store.projectAskThread(groupId, askId);
+    const isStreaming = Boolean(existing?.messages.some((m) => m.status === 'streaming'));
+    const target = existing?.messages.find((m) => m.id === messageId);
+    const hasContent = projectAskHasContent(Boolean(question.trim()), Boolean(target?.attachments?.length));
+    if (
+      !projectAskCanEdit(
+        Boolean(existing),
+        existing?.groupId === groupId,
+        target?.role === 'user',
+        isStreaming,
+        leadPaused,
+        false,
+        hasContent,
+      )
+    ) {
+      if (!existing) throw new HttpError(404, t().projectAskNotFound);
+      if (isStreaming) throw new HttpError(409, t().projectAskBusy);
+      if (target?.role !== 'user') throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(400, t().projectAskEmpty);
+    }
+    const leadProvider = lead.provider;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const edited = this.store.editProjectAskTurn(groupId, askId, { messageId, question, leadProvider, leadName });
+    if (!edited.ok) {
+      if (edited.reason === 'not-found') throw new HttpError(404, t().messageNotFound);
+      if (edited.reason === 'empty') throw new HttpError(400, t().projectAskEmpty);
+      throw new HttpError(409, t().projectAskBusy);
+    }
+    if (edited.droppedAttachments.length) removeProjectAskAttachments(groupId, askId, edited.droppedAttachments);
+    this.runProjectAskTurn(
+      groupId,
+      edited.thread,
+      edited.agentMessageId,
+      question,
+      edited.isFirstQuestion ? edited.taskMessageId : undefined,
+      edited.keptAttachments,
+    );
+    return edited.thread;
+  }
+
+  /** Removes persisted Ask-the-Project uploaded attachments for a deleted or demoted project. */
+  removeProjectAskFiles(groupId: string): void {
+    removeProjectAskAttachments(groupId);
+  }
+
+  private runProjectAskTurn(
+    groupId: string,
+    thread: ProjectAskThread,
+    agentMessageId: string,
+    question: string,
+    excludeMessageId: string | undefined,
+    attachments: readonly AttachmentPart[] = [],
+  ): void {
     const askId = thread.id;
     const controller = new AbortController();
     const runState = { groupId, messageId: agentMessageId, abort: controller, streamingText: '' };
     this.projectAsks.set(askId, runState);
     const lang = currentLang();
-    const excludeMessageId = message?.id;
     this.emitProjectAsk(groupId, askId, { type: 'thread', thread });
 
     const mine = () =>
@@ -12118,7 +12246,7 @@ export class Orchestrator {
           cleanedHistory,
           controller.signal,
           known,
-          { askId, excludeMessageId, onPartialAnswer: emitDelta },
+          { askId, excludeMessageId, onPartialAnswer: emitDelta, attachments },
         );
         clearTimeout(flushTimer);
         flushTimer = undefined;
@@ -12155,7 +12283,6 @@ export class Orchestrator {
       if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
     });
     this.projectAskJobs.add(job);
-    return { thread, ...(message ? { message } : {}) };
   }
 
   /** Subscribes to live Ask-the-Project stream events (text deltas and thread transitions) for one thread. */
@@ -13320,10 +13447,11 @@ export class Orchestrator {
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
     }
+    const wakeCap = this.settings.limits().projectTaskWakes;
     const attempt = wakesInARow(conv.messages) + 1;
     // The wakes in a row ran out: Relay hands the chat back (once; the messages wait for the user).
-    if (!byUser && attempt > TASK_LIMITS.wakes) {
-      this.handBack(conv, 'task-wakes', t().taskWakeLimit(TASK_LIMITS.wakes));
+    if (!byUser && attempt > wakeCap) {
+      this.handBack(conv, 'task-wakes', t().taskWakeLimit(wakeCap));
       this.emitStatus(conv.id);
       return false;
     }
@@ -13334,7 +13462,7 @@ export class Orchestrator {
         act: undefined,
         keepTeam: true,
         request: pending.request,
-        taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
+        taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: wakeCap },
         ...(wakeUnattended ? { unattended: wakeUnattended } : {}),
         ...(wakeRefuseApprovals ? { refuseApprovals: true } : {}),
         ...(opts?.claims ? { claims: opts.claims } : {}),
@@ -16655,7 +16783,7 @@ export class Orchestrator {
         const scheduled = this.scheduleNow(conv, seen);
         // Its task group, told when it changed since this session last heard it, and the task's messages
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
-        const tasked = taskNow(this.store, conv, seen, agent);
+        const tasked = taskNow(this.store, conv, seen, agent, this.settings.limits().projectTaskWakes);
         taskReadSeq = tasked?.readSeq;
         taskViewCommit = tasked?.viewCommit;
         taskExpectingReplies = tasked?.expectingReplies ?? [];
@@ -17626,7 +17754,8 @@ export class Orchestrator {
         saveReply(true);
         let failed = false;
         try {
-          await attempt(false, replyRepairPrompt(cardGaps, first, { shares, missingReplies }));
+          const maxCards = this.settings.limits().projectMaxCards;
+          await attempt(false, replyRepairPrompt(cardGaps, first, { shares, missingReplies, maxCards }));
         } catch (err) {
           // Stopped, or its CLI failed: the reply stands as it was, what that run wrote of the hand-off
           // and steps blocks taken out unacted (as from a reply that failed), what it spent added, and

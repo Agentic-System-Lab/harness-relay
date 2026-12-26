@@ -47,6 +47,7 @@ import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
 import {
   discoveryBarActionAllowed,
+  discoveryBarMode,
   discoveryShowsFollowUpRoute,
   hasDiscoveryLeadReply,
   hasUserAnsweredDiscoveryLead,
@@ -2160,6 +2161,29 @@ export function ChatView({
         <div className="chat-head-top">
           {/* The title and a branch's "Continued from" share the row by what they need (styles.css). */}
           <div className="chat-title-row">
+            {task && (
+              <a
+                className="chat-project-back"
+                href={hashFor({ page: 'task', id: task.group.id })}
+                aria-label={t.taskGroup.backToProject(task.group.name)}
+                title={t.taskGroup.backToProject(task.group.name)}
+              >
+                <svg
+                  width={15}
+                  height={15}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10.25 3.5L5.75 8l4.5 4.5" />
+                </svg>
+                <span className="chat-project-back-name">{task.group.name}</span>
+              </a>
+            )}
             {(meeting || summary?.hasMeeting) && (
               <span className="chat-meeting-icon" title={t.meeting.panelTitle} aria-hidden="true">
                 <MeetingIcon size={17} />
@@ -2840,48 +2864,69 @@ export function ChatView({
             const hasExecutionTasks = Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
             const synth = conv.briefSynthesis;
             const synthState = synth?.state;
+            const planState = taskGroup.task?.planState;
+            const mode = discoveryBarMode({ synthState, planState, hasExecutionTasks });
             const hasLeadReply = hasDiscoveryLeadReply(conv.messages);
             const answeredLead = hasUserAnsweredDiscoveryLead(conv.messages);
             const canAct = discoveryBarActionAllowed(true, connected, running, answeredLead, Boolean(synthState));
             const barClass =
-              synthState === 'ready' ? 'discovery-bar ready' : synthState === 'failed' ? 'discovery-bar warn' : 'discovery-bar';
+              mode === 'ready' || mode === 'plan-proposed' || mode === 'with-tasks'
+                ? 'discovery-bar ready'
+                : mode === 'failed'
+                  ? 'discovery-bar warn'
+                  : 'discovery-bar';
+            const showSpinner = mode === 'synthesizing' || mode === 'plan-planning' || mode === 'plan-starting';
+            const title =
+              mode === 'synthesizing'
+                ? d.barSynthesizingTitle
+                : mode === 'ready'
+                  ? d.barReadyTitle
+                  : mode === 'failed'
+                    ? d.barFailedTitle
+                    : mode === 'plan-planning'
+                      ? d.barPlanPlanningTitle
+                      : mode === 'plan-starting'
+                        ? d.barPlanStartingTitle
+                        : mode === 'plan-proposed'
+                          ? d.barPlanProposedTitle
+                          : mode === 'with-tasks'
+                            ? d.barCompletedTitle
+                            : d.barTitle;
+            const hint =
+              mode === 'synthesizing'
+                ? d.barSynthesizingHint
+                : mode === 'ready'
+                  ? synth?.draft?.summary || d.barReadyHint
+                  : mode === 'failed'
+                    ? synth?.error || d.barFailedTitle
+                    : mode === 'plan-planning'
+                      ? d.barPlanPlanningHint
+                      : mode === 'plan-starting'
+                        ? d.barPlanStartingHint
+                        : mode === 'plan-proposed'
+                          ? d.barPlanProposedHint
+                          : mode === 'with-tasks'
+                            ? d.barCompletedHint
+                            : !answeredLead
+                              ? hasLeadReply
+                                ? d.barNeedAnswerHint
+                                : d.barWaitingLeadHint
+                              : d.barHint;
+            const openBriefDialog = () => {
+              setBriefOpenedFromLink(false);
+              setBriefDialogOpen(true);
+            };
             return (
               <div className={barClass} role="region" aria-label={d.barLabel}>
                 <div className="discovery-bar-copy">
                   <strong className="discovery-bar-heading">
-                    {synthState === 'synthesizing' && <LogoSpinner size={14} />}
-                    <span>
-                      {synthState === 'synthesizing'
-                        ? d.barSynthesizingTitle
-                        : synthState === 'ready'
-                          ? d.barReadyTitle
-                          : synthState === 'failed'
-                            ? d.barFailedTitle
-                            : d.barTitle}
-                    </span>
+                    {showSpinner && <LogoSpinner size={14} />}
+                    <span>{title}</span>
                   </strong>
-                  <span className="muted small">
-                    {synthState === 'synthesizing'
-                      ? d.barSynthesizingHint
-                      : synthState === 'ready'
-                        ? synth?.draft?.summary || d.barReadyHint
-                        : synthState === 'failed'
-                          ? synth?.error || d.barFailedTitle
-                          : !answeredLead
-                            ? hasLeadReply
-                              ? hasExecutionTasks
-                                ? d.barNeedAnswerHintWithTasks
-                                : d.barNeedAnswerHint
-                              : hasExecutionTasks
-                                ? d.barWaitingLeadHintWithTasks
-                                : d.barWaitingLeadHint
-                            : hasExecutionTasks
-                              ? d.barHintWithTasks
-                              : d.barHint}
-                  </span>
+                  <span className="muted small">{hint}</span>
                 </div>
                 <div className="discovery-bar-actions">
-                  {synthState === 'synthesizing' && (
+                  {mode === 'synthesizing' && (
                     <button
                       type="button"
                       className="ghost small-button"
@@ -2898,25 +2943,37 @@ export function ChatView({
                       {d.stopSynthesize}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="primary small-button"
-                    disabled={!canAct}
-                    onClick={() => {
-                      setBriefOpenedFromLink(false);
-                      setBriefDialogOpen(true);
-                    }}
-                  >
-                    {synthState === 'synthesizing'
-                      ? d.barViewProgress
-                      : synthState === 'ready'
-                        ? d.barReviewDraft
-                        : synthState === 'failed'
-                          ? d.barReviewError
-                          : hasExecutionTasks
-                            ? d.finalizeWithTasks
+                  {(mode === 'plan-planning' || mode === 'plan-starting') && (
+                    <a className="primary small-button" href={hashFor({ page: 'task', id: taskGroup.id })}>
+                      {d.barOpenProject}
+                    </a>
+                  )}
+                  {mode === 'plan-proposed' && (
+                    <>
+                      <button type="button" className="ghost small-button" disabled={!canAct} onClick={openBriefDialog}>
+                        {d.barUpdateGoal}
+                      </button>
+                      <a className="primary small-button" href={hashFor({ page: 'task', id: taskGroup.id })}>
+                        {d.barReviewPlan}
+                      </a>
+                    </>
+                  )}
+                  {mode === 'with-tasks' && (
+                    <a className="ghost small-button" href={hashFor({ page: 'task', id: taskGroup.id, adjustments: true })}>
+                      {d.barOpenAdjustments}
+                    </a>
+                  )}
+                  {mode !== 'plan-planning' && mode !== 'plan-starting' && mode !== 'plan-proposed' && mode !== 'with-tasks' && (
+                    <button type="button" className="primary small-button" disabled={!canAct} onClick={openBriefDialog}>
+                      {mode === 'synthesizing'
+                        ? d.barViewProgress
+                        : mode === 'ready'
+                          ? d.barReviewDraft
+                          : mode === 'failed'
+                            ? d.barReviewError
                             : d.finalize}
-                  </button>
+                    </button>
+                  )}
                 </div>
               </div>
             );

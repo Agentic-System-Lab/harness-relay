@@ -5712,6 +5712,8 @@ export interface TaskGroupInfo {
   review?: 'manual';
   /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
   start?: ProjectStart;
+  /** Live state of the project's pending initial task plan (`planning`, `proposed`, `starting`, `failed`), when one exists. */
+  planState?: ProjectPlan['state'];
   /** Optional cumulative soft spending limit across all threads in this project. */
   budget?: BudgetLimit;
 }
@@ -6193,6 +6195,7 @@ export const PROJECT_ASK_LIMITS = {
 export interface ProjectAskHistoryEntry {
   question: string;
   answer: string;
+  attachments?: Extract<MessagePart, { type: 'attachment' }>[];
 }
 
 /** An existing execution task the lead member recommends for follow-up action or deeper detail. */
@@ -6232,6 +6235,8 @@ export interface ProjectAskSummary {
   turns: number;
   leadProvider: Provider;
   leadName: string;
+  /** Attachments uploaded with the initial user question, shown on the Project Messages row without exposing them to execution tasks. */
+  attachments?: Extract<MessagePart, { type: 'attachment' }>[];
 }
 
 /** One message (user question or read-only lead answer) inside a persisted `ProjectAskThread`. */
@@ -6240,6 +6245,7 @@ export interface ProjectAskMessage {
   seq: number;
   role: 'user' | 'agent';
   text: string;
+  attachments?: Extract<MessagePart, { type: 'attachment' }>[];
   status: ProjectAskMessageStatus;
   error?: string;
   suggestedTasks?: ProjectAskSuggestedTask[];
@@ -7045,6 +7051,16 @@ export interface ServerLimits {
    * conversation, project, or schedule soft budget is configured (`RELAY_AUTONOMOUS_BUDGET_TOKENS`; min 1,000, never unbounded).
    */
   autonomousBudgetTokens: number;
+  /** Maximum tasks the lead member may propose in one initial project plan (`RELAY_PROJECT_PLAN_MAX_THREADS`). */
+  projectPlanMaxThreads: number;
+  /** Maximum changes the lead member may propose in one project adjustment review (`RELAY_PROJECT_ADJUSTMENT_LIMIT`). */
+  projectAdjustmentLimit: number;
+  /** Consecutive automatic cross-task wakes before a project task waits for the user (`RELAY_PROJECT_TASK_WAKES`). */
+  projectTaskWakes: number;
+  /** Maximum upstream tasks a single project task may depend on (`RELAY_PROJECT_MAX_DEPENDS_ON`). */
+  projectMaxDependsOn: number;
+  /** Maximum cards a project board may hold (`RELAY_PROJECT_MAX_CARDS`). */
+  projectMaxCards: number;
   /** Hours after an open `expect-reply` message until its receiver is reminded once (`RELAY_EXPECT_REPLY_REMINDER_HOURS`; 0: off). */
   expectReplyReminderHours: number;
   /** Hours after an open `expect-reply` message until the sender is handed back (`RELAY_EXPECT_REPLY_TIMEOUT_HOURS`; 0: off). */
@@ -7082,6 +7098,11 @@ export const DEFAULT_LIMITS: ServerLimits = {
   pauseReminderHours: 4,
   autonomousBudgetUsd: 20,
   autonomousBudgetTokens: 20_000_000,
+  projectPlanMaxThreads: PROJECT_PLAN_LIMITS.threads,
+  projectAdjustmentLimit: 8,
+  projectTaskWakes: TASK_LIMITS.wakes,
+  projectMaxDependsOn: TASK_LIMITS.dependsOn,
+  projectMaxCards: TASK_LIMITS.cards,
   expectReplyReminderHours: 4,
   expectReplyTimeoutHours: 24,
   taskWakeBatchSeconds: 3,
@@ -7106,6 +7127,11 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'turnTimeoutMinutes',
   'checkAutoFixes',
   'maxAccounts',
+  'projectPlanMaxThreads',
+  'projectAdjustmentLimit',
+  'projectTaskWakes',
+  'projectMaxDependsOn',
+  'projectMaxCards',
   'jobsPerChat',
   'jobsRunning',
   'jobMaxHours',
@@ -7164,6 +7190,41 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: 1,
     max: 100,
     defaultValue: DEFAULT_LIMITS.maxAccounts,
+  },
+  projectPlanMaxThreads: {
+    key: 'projectPlanMaxThreads',
+    env: 'RELAY_PROJECT_PLAN_MAX_THREADS',
+    min: 1,
+    max: 20,
+    defaultValue: DEFAULT_LIMITS.projectPlanMaxThreads,
+  },
+  projectAdjustmentLimit: {
+    key: 'projectAdjustmentLimit',
+    env: 'RELAY_PROJECT_ADJUSTMENT_LIMIT',
+    min: 1,
+    max: 20,
+    defaultValue: DEFAULT_LIMITS.projectAdjustmentLimit,
+  },
+  projectTaskWakes: {
+    key: 'projectTaskWakes',
+    env: 'RELAY_PROJECT_TASK_WAKES',
+    min: 1,
+    max: 20,
+    defaultValue: DEFAULT_LIMITS.projectTaskWakes,
+  },
+  projectMaxDependsOn: {
+    key: 'projectMaxDependsOn',
+    env: 'RELAY_PROJECT_MAX_DEPENDS_ON',
+    min: 1,
+    max: 30,
+    defaultValue: DEFAULT_LIMITS.projectMaxDependsOn,
+  },
+  projectMaxCards: {
+    key: 'projectMaxCards',
+    env: 'RELAY_PROJECT_MAX_CARDS',
+    min: 10,
+    max: 1000,
+    defaultValue: DEFAULT_LIMITS.projectMaxCards,
   },
   jobsPerChat: {
     key: 'jobsPerChat',

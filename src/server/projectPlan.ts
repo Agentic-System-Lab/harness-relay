@@ -115,6 +115,7 @@ export function buildProjectPlanPrompt(
   request = '',
   existingThreads: readonly ExistingProjectThread[] = [],
   brief = '',
+  maxThreads: number = PROJECT_PLAN_LIMITS.threads,
 ): string {
   const asked = request.trim();
   const briefText = brief.trim();
@@ -167,7 +168,7 @@ How to plan:
 - Say the direction you would take, in two to four sentences: how you split the work, and in what order its parts depend on each other.
 - List any non-obvious assumptions you had to make where the goal left details unspecified, in "assumptions" (at most ${PROJECT_PLAN_LIMITS.assumptions}, concise one-line items; [] when none).
 - List any critical open questions whose answers could materially change the task breakdown, in "openQuestions" (at most ${PROJECT_PLAN_LIMITS.questions}, concise one-line items; [] when the goal is clear enough to proceed).
-- Plan as few chats as the work needs, one to ${PROJECT_PLAN_LIMITS.threads}: one for each part a team of its own does better apart (other skills, other files, or a step that waits for another one's result). A small job is one chat. Keep tightly coupled work that needs frequent back-and-forth alignment or edits to the same files inside ONE chat so its team collaborates directly in a shared context; split into separate chats only when boundaries are clear and work hands off primarily in one direction via "dependsOn" and shared files (<task-share>), avoiding bidirectional ping-pong between chats.${
+- Plan as few chats as the work needs, one to ${maxThreads}: one for each part a team of its own does better apart (other skills, other files, or a step that waits for another one's result). A small job is one chat. Keep tightly coupled work that needs frequent back-and-forth alignment or edits to the same files inside ONE chat so its team collaborates directly in a shared context; split into separate chats only when boundaries are clear and work hands off primarily in one direction via "dependsOn" and shared files (<task-share>), avoiding bidirectional ping-pong between chats.${
     hasExecutionTasks ? ' Plan only the additional chats needed alongside the existing tasks, using distinct titles.' : ''
   }${
     hasDiscovery
@@ -204,11 +205,12 @@ function planNotes(input: unknown, maxItems: number): string[] {
 /**
  * A plan as the user sees it: each chat with a title, what it handles, a first message and the other chats of
  * the plan it depends on, cut to their limits, a title another one or an existing task has (ignoring case and
- * spaces) left out, at most `PROJECT_PLAN_LIMITS.threads`. Throws when no chat is left.
+ * spaces) left out, at most `maxThreads` (defaults to `PROJECT_PLAN_LIMITS.threads`). Throws when no chat is left.
  */
 export function decideProjectPlan(
   raw: Record<string, unknown>,
   existingTitles: readonly string[] = [],
+  limits: { maxThreads?: number; maxDepends?: number } = {},
 ): { direction: string; assumptions?: string[]; openQuestions?: string[]; threads: PlannedThread[] } {
   const direction = cut(typeof raw.direction === 'string' ? raw.direction.trim() : '', PROJECT_PLAN_LIMITS.direction);
   const assumptions = planNotes(raw.assumptions, PROJECT_PLAN_LIMITS.assumptions);
@@ -217,7 +219,7 @@ export function decideProjectPlan(
     direction,
     ...(assumptions.length ? { assumptions } : {}),
     ...(openQuestions.length ? { openQuestions } : {}),
-    threads: plannedThreads(raw.threads, existingTitles),
+    threads: plannedThreads(raw.threads, existingTitles, limits),
   };
 }
 
@@ -230,7 +232,13 @@ export function needsPlanOpening(inProject: boolean, received: boolean): boolean
 export { projectTitleKey };
 
 /** The chats of a plan, checked as `decideProjectPlan()` checks them: what the user starts goes through it too. */
-export function plannedThreads(input: unknown, existingTitles: readonly string[] = []): PlannedThread[] {
+export function plannedThreads(
+  input: unknown,
+  existingTitles: readonly string[] = [],
+  limits: { maxThreads?: number; maxDepends?: number } = {},
+): PlannedThread[] {
+  const maxThreads = limits.maxThreads ?? PROJECT_PLAN_LIMITS.threads;
+  const maxDepends = limits.maxDepends ?? TASK_LIMITS.dependsOn;
   const threads: PlannedThread[] = [];
   const seen = new Set<string>(existingTitles.map((title) => projectTitleKey(title)));
   for (const t of Array.isArray(input) ? input : []) {
@@ -243,8 +251,8 @@ export function plannedThreads(input: unknown, existingTitles: readonly string[]
     if (seen.has(key)) continue;
     seen.add(key);
     const purpose = cut(typeof o.purpose === 'string' ? o.purpose.replace(/\s+/g, ' ').trim() : '', TASK_LIMITS.purposeChars);
-    threads.push({ title, purpose, message, dependsOn: dependsTitles(o.dependsOn, PROJECT_PLAN_LIMITS.title) });
-    if (threads.length === PROJECT_PLAN_LIMITS.threads) break;
+    threads.push({ title, purpose, message, dependsOn: dependsTitles(o.dependsOn, PROJECT_PLAN_LIMITS.title, maxThreads + maxDepends) });
+    if (threads.length === maxThreads) break;
   }
   if (!threads.length) throw new Error('the plan has no chat with a title and a first message');
   // Only the plan's own chats (a chat left out, as the user's Start leaves some, is no longer one), none twice
@@ -253,6 +261,7 @@ export function plannedThreads(input: unknown, existingTitles: readonly string[]
   const kept = keptDepends(
     threads.map((thread) => ({ key: projectTitleKey(thread.title), dependsOn: thread.dependsOn ?? [] })),
     (title) => (keys.has(projectTitleKey(title)) ? projectTitleKey(title) : undefined),
+    maxDepends,
   );
   return threads.map((thread, index) => {
     const { dependsOn: _, ...rest } = thread;
@@ -265,13 +274,13 @@ export function plannedThreads(input: unknown, existingTitles: readonly string[]
  * The titles a planned chat says it depends on, as it wrote them: strings, trimmed, each cut as the titles it
  * names are (`max`: a plan's chats are cut to `PROJECT_PLAN_LIMITS.title`, so a name copied whole still finds one).
  */
-export function dependsTitles(input: unknown, max: number): string[] {
+export function dependsTitles(input: unknown, max: number, maxItems = PROJECT_PLAN_LIMITS.threads + TASK_LIMITS.dependsOn): string[] {
   if (!Array.isArray(input)) return [];
   return input
     .filter((title): title is string => typeof title === 'string')
     .map((title) => cut(title.replace(/\s+/g, ' ').trim(), max))
     .filter(Boolean)
-    .slice(0, PROJECT_PLAN_LIMITS.threads + TASK_LIMITS.dependsOn);
+    .slice(0, maxItems);
 }
 
 /**
@@ -295,7 +304,7 @@ export interface PlannedThreadEdit {
 /**
  * Why a planned chat's edit is refused: `index`, no such chat; `title` or `message`, empty; `titleInPlan`, another
  * chat of the plan has that title; `titleInProject`, a task of the project has it (the start would be refused);
- * `dependsOn`, a chat that is not another of the plan's, more than `TASK_LIMITS.dependsOn`, or a loop.
+ * `dependsOn`, a chat that is not another of the plan's, more than `maxDepends`, or a loop.
  */
 export type PlanEditProblem = 'index' | 'title' | 'message' | 'titleInPlan' | 'titleInProject' | 'dependsOn';
 
@@ -321,7 +330,10 @@ export function editPlannedThread(
   index: number,
   edit: PlannedThreadEdit,
   projectTitles: readonly string[] = [],
+  limits: { maxThreads?: number; maxDepends?: number } = {},
 ): PlannedThread[] | PlanEditProblem | PlanEditTooLong {
+  const maxDepends = limits.maxDepends ?? TASK_LIMITS.dependsOn;
+  const maxThreads = Math.max(threads.length, limits.maxThreads ?? PROJECT_PLAN_LIMITS.threads);
   const old = Number.isInteger(index) ? threads[index] : undefined;
   if (!old) return 'index';
   const title = cut(edit.title.replace(/\s+/g, ' ').trim(), PROJECT_PLAN_LIMITS.title);
@@ -340,7 +352,7 @@ export function editPlannedThread(
     threads.map((thread, i) => [i === index ? key : projectTitleKey(thread.title), (thread.dependsOn ?? []).map(renamed)]),
   );
   const on = [...new Set(edit.dependsOn.map((name) => projectTitleKey(name.replace(/\s+/g, ' ').trim())))];
-  if (dependsProblem(keys, graph, key, on)) return 'dependsOn';
+  if (dependsProblem(keys, graph, key, on, undefined, maxDepends)) return 'dependsOn';
   const byKey = new Map(
     threads.map((thread, i) => [i === index ? key : projectTitleKey(thread.title), i === index ? title : thread.title]),
   );
@@ -362,5 +374,5 @@ export function editPlannedThread(
   );
   if (long) return { tooLong: long.title };
   // Cut and checked as any plan is: nothing is left out, since every chat passed the checks above.
-  return plannedThreads(next);
+  return plannedThreads(next, [], { maxThreads, maxDepends });
 }

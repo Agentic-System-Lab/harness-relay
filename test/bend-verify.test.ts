@@ -25,9 +25,13 @@ import {
   defaultProjectMessageTarget,
   mergeProjectAskThread,
   projectAskApplyDelta,
+  projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskHasContent,
   projectAskMergeMessage,
+  projectAskToolless,
+  projectAskUploadsAllowed,
   projectMessageTimeOrder,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
@@ -92,6 +96,7 @@ import { shouldRunWinSigning, validateWinSigningConfig } from '../scripts/sign-w
 import { verifyWindowsInstaller } from '../desktop/src/update';
 import {
   projectInputsRoot,
+  projectAskAttachmentsRoot,
   protectedReads,
   agentProtectedReads,
   realPath,
@@ -307,6 +312,7 @@ import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import {
   discoveryBarActionAllowed,
+  discoveryBarMode,
   discoveryCanStartSynthesis,
   discoveryShowsFollowUpRoute,
   hasUserAnsweredDiscoveryLead,
@@ -1881,7 +1887,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     expect(stored).toContain('    });\n    // A reply that was sending ended with the server');
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
-    expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance)');
+    expect(source).toMatch(
+      /applyTaskOps\(\s*this\.store,\s*conv,\s*agent,\s*ops,\s*Date\.now\(\),\s*known,\s*msg\.id,\s*finished,\s*provenance,\s*this\.settings\.limits\(\)\.projectMaxCards,?\s*\)/,
+    );
     expect(source).toContain('attempt(false, replyRepairPrompt(');
     // Each run of a reply takes its hand-off cards with the reply's run's unattended state, and blocks them through it alone.
     expect(source).toContain('const handoffRun = { automation: automationHandoff };');
@@ -6343,6 +6351,39 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    const synthPairs = [
+      [undefined, { $: 'DiscSynthNone' }],
+      ['synthesizing', { $: 'DiscSynthRunning' }],
+      ['ready', { $: 'DiscSynthReady' }],
+      ['failed', { $: 'DiscSynthFailed' }],
+    ] as const;
+    const planPairs = [
+      [undefined, { $: 'DiscPlanNone' }],
+      ['planning', { $: 'DiscPlanPlanning' }],
+      ['starting', { $: 'DiscPlanStarting' }],
+      ['proposed', { $: 'DiscPlanProposed' }],
+      ['failed', { $: 'DiscPlanFailed' }],
+    ] as const;
+    const modeTag: Record<string, string> = {
+      synthesizing: 'BarSynthesizing',
+      ready: 'BarReady',
+      failed: 'BarFailed',
+      'plan-planning': 'BarPlanPlanning',
+      'plan-starting': 'BarPlanStarting',
+      'plan-proposed': 'BarPlanProposed',
+      'with-tasks': 'BarWithTasks',
+      initial: 'BarInitial',
+    };
+    for (const [synthState, bendSynth] of synthPairs) {
+      for (const [planState, bendPlan] of planPairs) {
+        for (const hasExecutionTasks of bools) {
+          const tsMode = discoveryBarMode({ synthState, planState, hasExecutionTasks });
+          const bendMode = projects.discovery_bar_mode!(bendSynth, bendPlan, hasExecutionTasks) as { $: string };
+          expect(modeTag[tsMode], JSON.stringify({ synthState, planState, hasExecutionTasks })).toBe(bendMode.$);
+        }
+      }
+    }
+
     // 5. Runtime HTTP + Orchestrator cross-check for project_clarification_blocks_plan across all 16 combinations.
     const gateDb = openDatabase(':memory:');
     const gateDir = mkdtempSync(join(tmpdir(), 'relay-bend-clarify-gate-'));
@@ -9704,6 +9745,98 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(s.taskWaiting('p-ask')).toEqual({});
       expect(s.pendingTaskWake('c-exec')).toBeUndefined();
       expect(projMod.task_message_visible_to_thread!(false, true, false, false, true, true)).toBe(false);
+
+      // Cross-check Ask-the-Project upload, edit-and-resend, and toolless Bend invariants exhaustively.
+      for (const hasText of bools) {
+        for (const hasAtt of bools) {
+          expect(projectAskHasContent(hasText, hasAtt)).toBe(projMod.project_ask_has_content!(hasText, hasAtt));
+        }
+      }
+      for (const exists of bools) {
+        for (const sameProj of bools) {
+          for (const isUser of bools) {
+            for (const streaming of bools) {
+              for (const paused of bools) {
+                for (const closing of bools) {
+                  for (const hasContent of bools) {
+                    expect(projectAskCanEdit(exists, sameProj, isUser, streaming, paused, closing, hasContent)).toBe(
+                      projMod.project_ask_can_edit!(exists, sameProj, isUser, streaming, paused, closing, hasContent),
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      for (const isAsk of bools) {
+        for (const sameProj of bools) {
+          for (const sameThread of bools) {
+            for (const hasAtt of bools) {
+              expect(projectAskUploadsAllowed(isAsk, sameProj, sameThread, hasAtt)).toBe(
+                projMod.project_ask_uploads_allowed!(isAsk, sameProj, sameThread, hasAtt),
+              );
+            }
+          }
+        }
+      }
+      for (const isSub of bools) {
+        for (const hasFolder of bools) {
+          for (const hasGoal of bools) {
+            for (const hasUploads of bools) {
+              expect(projectAskToolless(isSub, hasFolder, hasGoal, hasUploads)).toBe(
+                projMod.project_ask_toolless!(isSub, hasFolder, hasGoal, hasUploads),
+              );
+            }
+          }
+        }
+      }
+      // Cross-check real Store.editProjectAskTurn & protectedReads denial of persisted project-ask uploads root.
+      const created = s.createProjectAsk('p-ask', {
+        question: '',
+        attachments: [{ type: 'attachment', id: 'att-1', name: 'spec.md', mimeType: 'text/markdown', size: 12 }],
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+      });
+      // Still streaming -> edit refused (`busy`).
+      expect(
+        s.editProjectAskTurn('p-ask', created.thread.id, {
+          messageId: created.thread.messages[0]!.id,
+          question: 'Updated',
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+        }),
+      ).toEqual({ ok: false, reason: 'busy' });
+      s.finishProjectAskMessage('p-ask', created.thread.id, created.agentMessageId, { status: 'done', text: 'Answer' });
+      // Agent message -> refused (`not-found`); user message with kept attachment + empty text -> allowed.
+      expect(
+        s.editProjectAskTurn('p-ask', created.thread.id, {
+          messageId: created.agentMessageId,
+          question: 'Updated',
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+        }),
+      ).toEqual({ ok: false, reason: 'not-found' });
+      const edited = s.editProjectAskTurn('p-ask', created.thread.id, {
+        messageId: created.thread.messages[0]!.id,
+        question: '',
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+      });
+      expect(edited.ok).toBe(true);
+      if (edited.ok) expect(edited.keptAttachments).toHaveLength(1);
+      // Persisted project-ask uploads root is unconditionally denied by protectedReads() on Unix.
+      const tmpProjAskDir = mkdtempSync(join(tmpdir(), 'relay-bend-proj-ask-'));
+      try {
+        const projRoot = projectAskAttachmentsRoot(tmpProjAskDir);
+        mkdirSync(projRoot, { recursive: true });
+        for (const allowWs of bools) {
+          const denied = protectedReads({ platform: 'linux', dataDir: tmpProjAskDir, allowWorkspaceAskAttachments: allowWs });
+          expect(denied).toContain(realPath(projRoot));
+        }
+      } finally {
+        rmSync(tmpProjAskDir, { recursive: true, force: true });
+      }
     } finally {
       db.close();
     }

@@ -850,6 +850,7 @@ export const en: Messages = {
       `This chat is a thread of the project "${name}", and a branch of it joins the project too: its members see the project's goal, board and other chats, and can send them messages.`,
     topicStaysOut: (name) => `A new topic does not join the project "${name}": it goes to Chats, and you can move it in yourself.`,
     openProject: (name) => `Open the project "${name}"`,
+    backToProject: (name) => `Back to project "${name}"`,
     make: 'Make it a project',
     create: 'Create project',
     nameLabel: 'Project name',
@@ -1069,6 +1070,21 @@ export const en: Messages = {
       barReviewDraft: 'Review & save',
       barFailedTitle: 'Couldn’t summarize goal & brief',
       barReviewError: 'Review',
+      barPlanPlanningTitle: 'Planning project tasks…',
+      barPlanPlanningHint:
+        'Goal and requirements brief are saved. The lead member is planning the tasks — open the project page to follow progress.',
+      barPlanStartingTitle: 'Starting project tasks…',
+      barPlanStartingHint: 'The task plan is confirmed — creating and starting the task chats now.',
+      barPlanProposedTitle: 'Goal finalized · plan awaiting review',
+      barPlanProposedHint:
+        'Goal and brief are saved and a task plan is waiting on the project page. Review and start tasks there, or keep discussing and update later.',
+      barOpenProject: 'Open project',
+      barReviewPlan: 'Review plan',
+      barUpdateGoal: 'Update goal & brief',
+      barCompletedTitle: 'Requirements clarified',
+      barCompletedHint:
+        'This project already has execution tasks. Use Project adjustments on the project page to update the goal, requirements brief, or tasks together.',
+      barOpenAdjustments: 'Open project adjustments',
       stripSynthesizing: (name: string) => `Summarizing goal & brief for “${name}”…`,
       stripReady: (name: string) => `Goal & brief ready for “${name}”`,
       stripFailed: (name: string) => `Couldn’t summarize goal & brief for “${name}”`,
@@ -6318,7 +6334,7 @@ export const en: Messages = {
         sandboxes: 'sandbox, isolation, security, permissions, bubblewrap, AppArmor, Seatbelt',
         env: 'environment variables, env, variables, PATH',
         limits:
-          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES, autonomous budget, soft budget, safety cap',
+          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, project plan tasks, project adjustments, task wakes, task dependencies, board cards, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_PROJECT_PLAN_MAX_THREADS, RELAY_PROJECT_ADJUSTMENT_LIMIT, RELAY_PROJECT_TASK_WAKES, RELAY_PROJECT_MAX_DEPENDS_ON, RELAY_PROJECT_MAX_CARDS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES, autonomous budget, soft budget, safety cap',
         handoffs: 'secrets, passwords, tokens, fixed commands, commands',
         sessions: 'work history, sessions, history, records, CLI home, home folder, AgentsView',
         publish: 'publish, deploy, hosting, cloud, database, Render, Neon, PostgreSQL',
@@ -6928,15 +6944,17 @@ export const en: Messages = {
 
   runtimeLimits: {
     title: 'Runtime limits',
-    hint: "Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.",
+    hint: "Adjust the limits that shape team size, project planning and coordination, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.",
     groups: {
       team: 'Teams & turns',
+      projects: 'Projects',
       recovery: 'Failures & restarts',
       automations: 'Automations',
       jobs: 'Background jobs',
     },
     groupHints: {
       team: 'Team size, turn time limit, check fixes, accounts',
+      projects: 'Initial planned tasks, adjustment proposals, cross-task wakes, dependencies, board cards',
       recovery: 'Retries, model switches, carrying on after a restart, silent turns, long chats',
       automations: 'Failed events sent again, and the reminder while it waits for you',
       jobs: 'How many at once, how long, wakes in a row',
@@ -6972,6 +6990,34 @@ export const en: Messages = {
         label: 'Max accounts per CLI',
         description: 'Accounts each CLI may hold (the default one included), for mixing subscriptions or keys.',
         unit: 'accounts',
+      },
+      projectPlanMaxThreads: {
+        label: 'Max tasks per initial project plan',
+        description:
+          'Most task chats the lead member may propose in a single initial project plan (never caps tasks you add or move in later).',
+        unit: 'tasks',
+      },
+      projectAdjustmentLimit: {
+        label: 'Max changes per project adjustment review',
+        description:
+          'Most changes (adding tasks, refining purposes, reopening cards, messaging tasks, updating goal/brief) proposed in one review.',
+        unit: 'changes',
+      },
+      projectTaskWakes: {
+        label: 'Project cross-task auto-wakes in a row',
+        description:
+          'Consecutive times other tasks’ named messages may wake a task automatically without you in between before pausing for you.',
+        unit: 'times',
+      },
+      projectMaxDependsOn: {
+        label: 'Max dependencies per project task',
+        description: 'Most upstream tasks a single project task may depend on.',
+        unit: 'tasks',
+      },
+      projectMaxCards: {
+        label: 'Max cards per project board',
+        description: 'Most cards a single project board may hold.',
+        unit: 'cards',
       },
       jobsPerChat: {
         label: 'Background jobs per chat',

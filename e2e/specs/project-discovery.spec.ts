@@ -273,21 +273,13 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
   await send(page, 'Focus on APAC and EU launch channels first.');
   await finishedReply(page, 'Lead member');
 
-  // Discovery bar switches copy to "Update goal & review tasks" when execution tasks exist.
+  // Once execution tasks exist, the discovery bar switches to the completed state and routes straight to Project adjustments (no duplicate update button).
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
-  await expect(bar).toContainText(en.taskGroup.discovery.barHintWithTasks);
-  await bar.getByRole('button', { name: en.taskGroup.discovery.finalizeWithTasks }).click();
-
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel })).toHaveValue(
-    /Launch global marketing campaign \(clarified scope/,
-    { timeout: TURN_MS },
-  );
-  // Checkbox & primary action automatically switch to reviewing and adjusting existing tasks instead of planning from scratch.
-  const reviewCheckbox = dialog.getByRole('checkbox', { name: en.taskGroup.discovery.reviewAfter });
-  await expect(reviewCheckbox).toBeChecked();
-  await dialog.getByRole('button', { name: en.taskGroup.discovery.saveAndReview }).click();
+  await expect(bar).toContainText(en.taskGroup.discovery.barCompletedTitle);
+  await expect(bar).toContainText(en.taskGroup.discovery.barCompletedHint);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toHaveCount(0);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalizeWithTasks })).toHaveCount(0);
+  await bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments }).click();
 
   // Navigates straight to #/task/<id>/adjustments and opens Project adjustments (not a fresh PlanCard).
   await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/adjustments$`), { timeout: TURN_MS });
@@ -406,6 +398,16 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
   );
   expect(afterSave.synthesis).toBeNull();
 
+  // Wait for the proposed plan to arrive so "Awaiting plan review" renders neatly right beside "Project progress" (not flung far right).
+  await expect(page.getByRole('region', { name: en.taskGroup.plan.title })).toBeVisible({ timeout: TURN_MS });
+  const progressGap = await page.locator('.project-progress-head.is-phase').evaluate((el) => {
+    const h2 = el.querySelector('h2')!;
+    const phase = el.querySelector('.project-progress-phase')!;
+    return phase.getBoundingClientRect().left - h2.getBoundingClientRect().right;
+  });
+  expect(progressGap).toBeGreaterThanOrEqual(4);
+  expect(progressGap).toBeLessThanOrEqual(24);
+
   // Visiting a stale #/c/<id>/brief deep-link after the draft was saved opens the dialog with noDraftNotice without auto-starting synthesis.
   await page.goto(`${relay.base}/#/c/${conversationId}/brief`);
   const staleDialog = page.getByRole('dialog');
@@ -417,15 +419,26 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
   expect(afterStale.synthesis).toBeNull();
 
   // Re-summarizing from the noDraftNotice banner produces a ready draft, and Discard draft clears it cleanly.
+  // Because a proposed plan is already waiting on the project board, the bar switches to "Review plan" + secondary "Update goal & brief"
+  // instead of misleadingly re-showing the initial "Finalize goal & plan tasks" CTA.
   await staleDialog.getByRole('button', { name: en.taskGroup.discovery.resummarize }).click();
   await expect(staleDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft })).toBeVisible({ timeout: TURN_MS });
   await staleDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft }).click();
   await expect(staleDialog).toHaveCount(0);
-  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeVisible();
+  await expect(bar).toContainText(en.taskGroup.discovery.barPlanProposedTitle);
+  await expect(bar.getByRole('link', { name: en.taskGroup.discovery.barReviewPlan })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barUpdateGoal })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toHaveCount(0);
   const afterDiscard = await relay.api<{ synthesis: unknown }>(
     `/api/groups/${group.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(conversationId)}`,
   );
   expect(afterDiscard.synthesis).toBeNull();
+
+  // Top navbar back-to-project link returns directly to the project home.
+  const backLink = page.locator('.chat-head .chat-project-back');
+  await expect(backLink).toBeVisible();
+  await backLink.click();
+  await expect(page).toHaveURL(new RegExp(`#/task/${group.id}$`));
 });
 
 test('Background brief synthesis supports explicit Stop cancellation and notifies on background failure with deep-link recovery', async ({

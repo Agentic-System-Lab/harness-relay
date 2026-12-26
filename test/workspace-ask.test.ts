@@ -1349,7 +1349,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     const tmpDb = join(project, 'v95-migrate.db');
     const migrated = openDatabase(tmpDb);
     try {
-      // Simulate a v95 database before migration 96 added attachments_json (undoing 96..102).
+      // Simulate a v95 database before migrations 96..103 ran.
       migrated.exec(`
         INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
@@ -1373,6 +1373,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         ALTER TABLE memories DROP COLUMN archived_at; ALTER TABLE memories DROP COLUMN terms_len;
         ALTER TABLE memories DROP COLUMN seq;
         ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;
+        ALTER TABLE project_ask_messages DROP COLUMN attachments_json;
         PRAGMA user_version = 95;
       `);
     } finally {

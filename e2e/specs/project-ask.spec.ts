@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { devices } from '@playwright/test';
 import type { Conversation, ConversationGroup, TaskBoard } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
@@ -381,13 +384,159 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       await panel.getByRole('button', { name: lang === 'zh-TW' ? '關閉' : 'Close', exact: true }).click();
     }
   });
+
+  test('supports isolated file, folder, and clipboard paste uploads in Project messages and side panel, plus inline edit-and-resend', async ({
+    page,
+    relay,
+  }) => {
+    const { groupId, ids } = await createCompletedProject(relay);
+    const other = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Other Project' } });
+    await relay.api(`/api/groups/${other.id}/task`, { method: 'PUT', body: { task: true, goal: 'Separate goal' } });
+
+    const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZcAAAAASUVORK5CYII=', 'base64');
+    const folderRoot = mkdtempSync(join(tmpdir(), 'relay-proj-ask-folder-'));
+    const specsDir = join(folderRoot, 'specs');
+    mkdirSync(specsDir);
+    writeFileSync(join(specsDir, 'plan.md'), '# Project spec\n');
+
+    try {
+      await page.goto(`${relay.base}/#/task/${groupId}`);
+      const composer = page.locator('.task-composer');
+      const select = composer.getByRole('combobox');
+      await expect(select).toHaveValue('__lead__');
+      await expect(composer.locator('.attach-button')).toBeVisible();
+
+      // Switching away from Ask-the-Project hides attachments and clears pending files so tasks never receive them.
+      const boardFileInput = composer.locator('.attach-picker input[type="file"]').first();
+      await boardFileInput.setInputFiles({ name: 'temp.txt', mimeType: 'text/plain', buffer: Buffer.from('temp') });
+      await expect(composer.locator('.attach-tray')).toContainText('temp.txt');
+      await select.selectOption(ids['Auth API']!);
+      await expect(composer.locator('.attach-button')).toHaveCount(0);
+      await expect(composer.locator('.attach-tray')).toHaveCount(0);
+      await select.selectOption('__lead__');
+      await expect(composer.locator('.attach-tray')).toHaveCount(0);
+
+      // Upload a file, an inline PNG image, and a folder from the Project Messages composer.
+      await boardFileInput.setInputFiles([
+        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Project lead notes') },
+        { name: 'preview.png', mimeType: 'image/png', buffer: tinyPng },
+      ]);
+      const boardFolderInput = composer.locator('.attach-picker input[webkitdirectory]');
+      await boardFolderInput.setInputFiles(specsDir);
+      await expect(composer.locator('.attach-tray')).toContainText('notes.txt');
+      await expect(composer.locator('.attach-tray img[alt="preview.png"]')).toBeVisible();
+      await expect(composer.locator('.attach-tray')).toContainText('specs');
+
+      await composer.getByRole('textbox').fill('Review these project files');
+      await composer.getByRole('button', { name: 'Ask', exact: true }).click();
+
+      // Originating Project Messages row renders attachments and opens the side panel without waking tasks.
+      const askRow = page.locator('.task-message').filter({ hasText: 'Review these project files' });
+      await expect(askRow).toBeVisible({ timeout: TURN_MS });
+      await expect(askRow.locator('.msg-images img')).toHaveAttribute('alt', 'preview.png');
+      await expect(askRow.locator('.file-chip', { hasText: 'notes.txt' })).toBeVisible();
+      await expect(askRow.locator('.file-chip', { hasText: 'specs' })).toHaveAttribute('download', 'specs.zip');
+
+      const boardAfterAsk = await relay.api<TaskBoard>(`/api/groups/${groupId}/task`);
+      expect(boardAfterAsk.waiting).toEqual({});
+
+      const viewLink = askRow.getByRole('button', { name: /View lead member answer/ });
+      await expect(viewLink).toBeVisible({ timeout: TURN_MS });
+      await viewLink.click();
+
+      const panel = page.locator('.project-ask-side-panel');
+      await expect(panel).toBeVisible();
+      const firstUser = panel.locator('.side-follow-up-msg.user').first();
+      await expect(firstUser.locator('.msg-images img')).toHaveAttribute('alt', 'preview.png');
+      await expect(firstUser.locator('.file-chip', { hasText: 'notes.txt' })).toBeVisible();
+      await expect(firstUser.locator('.file-chip', { hasText: 'specs' })).toHaveAttribute('download', 'specs.zip');
+
+      // Attachments inside the user bubble align to the right edge of the bubble's content box.
+      const attachRightDelta = await firstUser.evaluate((el) => {
+        const bubble = el.querySelector('.side-follow-up-bubble');
+        const chip = el.querySelector('.side-follow-up-bubble .file-chip');
+        if (!bubble || !chip) return 999;
+        const padRight = parseFloat(getComputedStyle(bubble).paddingRight) || 0;
+        const innerRight = bubble.getBoundingClientRect().right - padRight - 1;
+        return Math.abs(innerRight - chip.getBoundingClientRect().right);
+      });
+      expect(attachRightDelta).toBeLessThanOrEqual(2);
+
+      const firstAgent = panel.locator('.side-follow-up-msg.agent').first();
+      await expect(firstAgent).toContainText('notes.txt', { timeout: TURN_MS });
+      await expect(firstAgent).toContainText('specs/', { timeout: TURN_MS });
+      await expect(firstAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+
+      // Served attachment URLs return 200 (and ZIP for folder), while cross-project URL returns 404.
+      const imgSrc = await firstUser.locator('.msg-images img').getAttribute('src');
+      const fileHref = await firstUser.locator('.file-chip', { hasText: 'notes.txt' }).getAttribute('href');
+      const zipHref = await firstUser.locator('.file-chip', { hasText: 'specs' }).getAttribute('href');
+      expect(imgSrc).toMatch(new RegExp(`^/api/groups/${groupId}/task/asks/[^/]+/attachments/`));
+      const [imgRes, fileRes, zipRes, crossRes] = await Promise.all([
+        page.request.get(`${relay.base}${imgSrc}`),
+        page.request.get(`${relay.base}${fileHref}`),
+        page.request.get(`${relay.base}${zipHref}`),
+        page.request.get(`${relay.base}${fileHref!.replace(`/groups/${groupId}/`, `/groups/${other.id}/`)}`),
+      ]);
+      expect(imgRes.status()).toBe(200);
+      expect(fileRes.status()).toBe(200);
+      expect(await fileRes.text()).toBe('Project lead notes');
+      expect(zipRes.status()).toBe(200);
+      expect(zipRes.headers()['content-type']).toBe('application/zip');
+      expect(crossRes.status()).toBe(404);
+
+      // Clipboard paste of a file into the side panel textarea enables attachment-only follow-up submit.
+      const sideTextarea = panel.locator('.side-follow-up-input-row textarea');
+      await sideTextarea.evaluate((el) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File(['pasted trace'], 'pasted.log', { type: 'text/plain' }));
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      await expect(panel.locator('.attach-tray')).toContainText('pasted.log');
+      await expect(panel.locator('.side-follow-up-send.primary')).toBeEnabled();
+      await panel.locator('.side-follow-up-send.primary').click();
+
+      const secondUser = panel.locator('.side-follow-up-msg.user').nth(1);
+      await expect(secondUser.locator('.file-chip', { hasText: 'pasted.log' })).toBeVisible();
+      const pastedHref = await secondUser.locator('.file-chip', { hasText: 'pasted.log' }).getAttribute('href');
+      const secondAgent = panel.locator('.side-follow-up-msg.agent').nth(1);
+      await expect(secondAgent).toContainText('pasted.log', { timeout: TURN_MS });
+      await expect(secondAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+
+      // Reload preserves attachments; editing turn 1 keeps its attachments, drops turn 2 + its file, and updates Project Messages.
+      await page.reload();
+      await page.locator('.task-message-ask-link').first().click();
+      await expect(panel).toBeVisible();
+      const reloadedFirstUser = panel.locator('.side-follow-up-msg.user').first();
+      await expect(reloadedFirstUser.locator('.file-chip', { hasText: 'specs' })).toBeVisible();
+      await reloadedFirstUser.hover();
+      await reloadedFirstUser.getByRole('button', { name: 'Edit' }).click();
+      await expect(panel.locator('.side-follow-up-msg.user.editing .file-chip', { hasText: 'specs' })).toBeVisible();
+      await panel.locator('.side-follow-up-edit-box textarea').fill('Revised first project question');
+      await panel.locator('.side-follow-up-edit-box').getByRole('button', { name: 'Send' }).click();
+
+      await expect(panel.locator('.side-follow-up-msg.user')).toHaveCount(1);
+      await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('Revised first project question');
+      await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('specs/', { timeout: TURN_MS });
+      await expect(panel.locator('.side-follow-up-msg.agent').first().locator('.side-follow-up-msg-foot')).toBeVisible({
+        timeout: TURN_MS,
+      });
+
+      // Dropped turn 2 attachment is removed from disk (404), and originating Project Message text stays synced.
+      const droppedRes = await page.request.get(`${relay.base}${pastedHref}`);
+      expect(droppedRes.status()).toBe(404);
+      await expect(page.locator('.task-message').filter({ hasText: 'Revised first project question' })).toBeVisible();
+    } finally {
+      rmSync(folderRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
   const { defaultBrowserType: _unused, ...pixel7 } = devices['Pixel 7'];
   test.use(pixel7);
 
-  test('keeps select, message link, and side panel controls at >= 44px touch height with zero horizontal overflow', async ({
+  test('keeps select, attach, message link, and side panel controls at >= 44px touch height with desktop-consistent context spacing', async ({
     page,
     relay,
   }) => {
@@ -397,6 +546,8 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     const composer = page.locator('.task-composer');
     const selectBox = await composer.getByRole('combobox').boundingBox();
     expect(selectBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    const boardAttachBox = await composer.locator('.attach-button').boundingBox();
+    expect(boardAttachBox?.height ?? 0).toBeGreaterThanOrEqual(44);
     const sortBox = await page.getByRole('combobox', { name: 'Sort', exact: true }).boundingBox();
     expect(sortBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
@@ -415,6 +566,33 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
 
     const panel = page.locator('.project-ask-side-panel');
     await expect(panel).toBeVisible();
+
+    const assertContextSpacing = async () => {
+      const jumpBtn = panel.locator('.side-follow-up-jump');
+      const jumpBox = await jumpBtn.boundingBox();
+      expect(jumpBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+      const contextSpacing = await panel.evaluate((el) => {
+        const ctx = el.querySelector('.side-follow-up-context')!;
+        const label = el.querySelector('.side-follow-up-context-label')!;
+        const excerpt = el.querySelector('.side-follow-up-excerpt')!;
+        const ctxRect = ctx.getBoundingClientRect();
+        const labelRect = label.getBoundingClientRect();
+        const excerptRect = excerpt.getBoundingClientRect();
+        return {
+          topPad: labelRect.top - ctxRect.top,
+          labelToExcerptGap: excerptRect.top - labelRect.bottom,
+        };
+      });
+      expect(contextSpacing.topPad).toBeLessThanOrEqual(14);
+      expect(contextSpacing.labelToExcerptGap).toBeLessThanOrEqual(12);
+    };
+
+    // Context box spacing on mobile touch matches desktop while keeping >= 44px tap target on the jump link.
+    await assertContextSpacing();
+
+    // Side panel attach button meets 44px touch target.
+    expect((await panel.locator('.attach-button').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+
     const routeItem = panel.locator('.project-ask-route-item').first();
     const routeBtn = routeItem.getByRole('button');
     const routeLink = routeItem.locator('.project-ask-route-head .task-inline-link');
@@ -433,5 +611,11 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+
+    // Tablet viewport (768x1024, touch) keeps the exact same compact context spacing and zero horizontal overflow.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await assertContextSpacing();
+    const tabletOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(tabletOverflow).toBeLessThanOrEqual(1);
   });
 });

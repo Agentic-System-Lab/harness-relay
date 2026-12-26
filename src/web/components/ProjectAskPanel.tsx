@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { applyProjectAskDelta, askAdjustmentStartsReview, askRouteWakesTask, mergeProjectAskThread } from '../../shared/projectAsk';
 import {
   PROJECT_ASK_LIMITS,
+  isFolderAttachment,
+  isInlineImage,
   providerLabel,
   type ProjectAdjustmentPlan,
+  type ProjectAskMessage,
   type ProjectAskStreamEvent,
   type ProjectAskSuggestedAdjustment,
   type ProjectAskSuggestedTask,
@@ -13,21 +16,22 @@ import {
 import { ApiError, api } from '../api';
 import { sseMessages } from '../appPreview';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
-import { useI18n } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { clip, plainLine } from '../plainText';
 import { hashFor } from '../route';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from '../sideFollowUp';
 import { ttsPlayer } from '../ttsPlayer';
 import { useTtsSnapshot } from '../useTts';
-import { providerColor } from '../util';
+import { formatBytes, providerColor } from '../util';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
-import { ArrowUpRightIcon, CopyIcon, SpeakerIcon, StopSquareIcon } from './icons';
+import { ArrowUpRightIcon, CopyIcon, FolderIcon, PaperclipIcon, PencilIcon, SpeakerIcon, StopSquareIcon } from './icons';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
+import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { PanelDivider } from './PanelDivider';
 import { useDialog } from './useDialog';
 import { VoiceButton } from './VoiceInput';
@@ -58,7 +62,8 @@ interface Props {
  * Right-hand Ask-the-Project side panel sharing the `.app-preview` slot and reusing the `SideFollowUpPanel`
  * layout & controls (with `PanelDivider` on wide screens and full-screen modal dialog below 1100px).
  * Displays persisted background lead member answers opened from Project Messages, supports follow-up
- * questions inside the same thread, Stop cancellation, and explicit one-click routing to suggested tasks.
+ * questions (with isolated file/folder/paste/drag-drop uploads), inline edit-and-resend, Stop cancellation,
+ * and explicit one-click routing to suggested tasks.
  */
 export function ProjectAskPanel({
   groupId,
@@ -99,9 +104,11 @@ export function ProjectAskPanel({
   const [loadError, setLoadError] = useState('');
   const [retrySeq, setRetrySeq] = useState(0);
   const [draft, setDraft] = useState('');
+  const [files, setFiles] = useState<PendingFile[]>([]);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
+  const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
   const [sendingRouteKey, setSendingRouteKey] = useState<string | null>(null);
   const [sendingAdjustKey, setSendingAdjustKey] = useState<string | null>(null);
   const sendingRef = useRef(false);
@@ -127,6 +134,7 @@ export function ProjectAskPanel({
     setLoadError('');
     setError('');
     setDraft('');
+    setFiles([]);
     setSending(false);
     setStopping(false);
     setSendingRouteKey(null);
@@ -144,6 +152,17 @@ export function ProjectAskPanel({
     if (wasStreamingRef.current && !streaming) onUpdatedRef.current();
     wasStreamingRef.current = streaming;
   }, [streaming]);
+
+  // Stop TTS if an edit-and-resend removes the message currently being read aloud.
+  useEffect(() => {
+    if (!thread) return;
+    const prefix = `project-ask:${askId}:`;
+    const activeSource = ttsPlayer.getSnapshot().current?.sourceId;
+    if (activeSource?.startsWith(prefix)) {
+      const msgId = activeSource.slice(prefix.length);
+      if (!thread.messages.some((m) => m.id === msgId)) ttsPlayer.stop();
+    }
+  }, [thread, askId]);
 
   // Stream live updates (initial snapshot, incremental answer text deltas, and completion/error/stop)
   // over authenticated SSE while the panel is open, reconnecting with bounded backoff on transient drops.
@@ -238,7 +257,8 @@ export function ProjectAskPanel({
   const leadProvider = thread?.leadProvider ?? 'claude';
   const leadName = t.taskGroup.toLead;
   const providerTag = thread?.leadName || providerLabel(leadProvider);
-  const firstQuestion = messages.find((m) => m.role === 'user')?.text ?? '';
+  const firstUser = messages.find((m) => m.role === 'user');
+  const firstQuestion = firstUser?.text.trim() || firstUser?.attachments?.map((a) => a.name).join(', ') || '';
   const questionExcerpt = useMemo(() => clip(plainLine(firstQuestion), 160), [firstQuestion]);
 
   const profileTarget = useMemo(
@@ -252,38 +272,69 @@ export function ProjectAskPanel({
   );
 
   const busy = sending || stopping || streaming;
-  const canSubmit = Boolean(draft.trim()) && !busy && Boolean(thread);
+  const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && Boolean(thread);
 
   const insertVoice = (spoken: string) => {
     const el = inputRef.current;
     const from = el?.selectionStart ?? draftRef.current.length;
     const to = el?.selectionEnd ?? from;
     const next = insertTranscript(draftRef.current, from, to, spoken);
-    setDraft(next.text);
+    const bounded = next.text.slice(0, PROJECT_ASK_LIMITS.questionChars);
+    setDraft(bounded);
     setError('');
     requestAnimationFrame(() => {
       el?.focus({ preventScroll: true });
-      el?.setSelectionRange(next.caret, next.caret);
+      const pos = Math.min(next.caret, bounded.length);
+      el?.setSelectionRange(pos, pos);
     });
   };
 
   const submit = async () => {
     const text = draft.trim();
-    if (!text || busy || sendingRef.current || !thread) return;
+    if ((!text && !files.length) || busy || sendingRef.current || !thread) return;
     const gen = reqGenRef.current;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
-      const res = await api.askProject(groupId, text, thread.id);
+      const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
+      const res = await api.askProject(groupId, text, thread.id, uploads);
       if (reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
       setThread((prev) => mergeProjectAskThread(prev, res.thread));
       setDraft('');
+      setFiles([]);
       onUpdatedRef.current();
     } catch (e) {
       if (reqGenRef.current !== gen) return;
       setError((e as Error).message);
+    } finally {
+      if (reqGenRef.current === gen) {
+        sendingRef.current = false;
+        setSending(false);
+      }
+    }
+  };
+
+  const editMessage = async (messageId: string, question: string): Promise<boolean> => {
+    if (!thread) return false;
+    const text = question.trim();
+    const hasFiles = Boolean(messages.find((m) => m.id === messageId)?.attachments?.length);
+    if ((!text && !hasFiles) || busy || sendingRef.current) return false;
+    const gen = reqGenRef.current;
+    sendingRef.current = true;
+    setError('');
+    setSending(true);
+    try {
+      const updated = await api.editProjectAsk(groupId, thread.id, messageId, text);
+      if (reqGenRef.current !== gen) return false;
+      hasThreadRef.current = true;
+      setThread((prev) => mergeProjectAskThread(prev, updated));
+      onUpdatedRef.current();
+      return true;
+    } catch (e) {
+      if (reqGenRef.current === gen) setError((e as Error).message);
+      return false;
     } finally {
       if (reqGenRef.current === gen) {
         sendingRef.current = false;
@@ -426,16 +477,14 @@ export function ProjectAskPanel({
           ) : (
             messages.map((m) =>
               m.role === 'user' ? (
-                <div key={m.id} className="side-follow-up-msg user">
-                  <div className="side-follow-up-bubble">
-                    <Markdown text={m.text} breaks />
-                  </div>
-                  {m.text && (
-                    <div className="msg-actions side-follow-up-user-actions">
-                      <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />
-                    </div>
-                  )}
-                </div>
+                <ProjectAskUserMessage
+                  key={m.id}
+                  groupId={groupId}
+                  askId={thread.id}
+                  m={m}
+                  canEdit={!busy && Boolean(thread)}
+                  onResend={editMessage}
+                />
               ) : (
                 <div key={m.id} className="side-follow-up-msg agent">
                   {m.text ? (
@@ -581,7 +630,7 @@ export function ProjectAskPanel({
           )}
         </div>
 
-        <footer className="side-follow-up-composer">
+        <footer className={`side-follow-up-composer${dragging ? ' dragging' : ''}`} {...(thread ? dropZone : {})}>
           {error && (
             <div className="error-line" role="alert">
               <span>{error}</span>
@@ -607,8 +656,10 @@ export function ProjectAskPanel({
             </div>
           )}
           {thread && (
-            <div className="side-follow-up-input-box">
+            <div className={`side-follow-up-input-box${dragging ? ' dragging' : ''}`}>
+              <AttachmentTray files={files} removeFile={removeFile} />
               <div className="side-follow-up-input-row">
+                <AttachmentPicker addFiles={addFiles} onNotice={setError} />
                 <textarea
                   ref={inputRef}
                   rows={1}
@@ -617,7 +668,11 @@ export function ProjectAskPanel({
                   readOnly={sending}
                   placeholder={k.followUpPlaceholder}
                   aria-label={k.followUpPlaceholder}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => {
+                    setError('');
+                    setDraft(e.target.value);
+                  }}
+                  onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (isImeComposing(e)) return;
                     if (enterSends(e, isTouchScreen())) {
@@ -677,5 +732,186 @@ export function ProjectAskPanel({
         </footer>
       </aside>
     </>
+  );
+}
+
+/** One user question inside the Ask-the-Project panel, with copy, attachment preview/download, and inline edit-and-resend. */
+function ProjectAskUserMessage({
+  groupId,
+  askId,
+  m,
+  canEdit,
+  onResend,
+}: {
+  groupId: string;
+  askId: string;
+  m: ProjectAskMessage;
+  canEdit: boolean;
+  onResend: (messageId: string, text: string) => Promise<boolean>;
+}) {
+  const { t } = useI18n();
+  const s = t.sideFollowUp;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  }, [draft]);
+
+  if (draft === null) {
+    return (
+      <div className="side-follow-up-msg user">
+        <div className="side-follow-up-bubble">
+          {m.attachments?.length ? <ProjectAskAttachments groupId={groupId} askId={askId} files={m.attachments} /> : null}
+          {m.text ? <Markdown text={m.text} breaks /> : null}
+        </div>
+        {(m.text || canEdit) && (
+          <div className="msg-actions side-follow-up-user-actions">
+            {m.text && <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />}
+            {canEdit && (
+              <button
+                type="button"
+                className="msg-action icon-action"
+                title={t.message.edit}
+                aria-label={t.message.edit}
+                onClick={() => setDraft(m.text)}
+              >
+                <PencilIcon size={16} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const hasFiles = Boolean(m.attachments?.length);
+  const ready = (draft.trim().length > 0 || hasFiles) && canEdit && !saving;
+  const submit = async () => {
+    if (!ready || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const ok = await onResend(m.id, draft);
+      if (ok) setDraft(null);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const onBoxKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e)) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+      if (!saving) setDraft(null);
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
+    if (enterSends(e, isTouchScreen())) {
+      e.preventDefault();
+      void submit();
+    }
+  };
+
+  return (
+    <div className="side-follow-up-msg user editing">
+      {m.attachments?.length ? (
+        <div className="side-follow-up-bubble">
+          <ProjectAskAttachments groupId={groupId} askId={askId} files={m.attachments} />
+        </div>
+      ) : null}
+      <div className="edit-box side-follow-up-edit-box" onKeyDown={onBoxKeyDown}>
+        <textarea
+          ref={ref}
+          value={draft}
+          maxLength={PROJECT_ASK_LIMITS.questionChars}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={onKeyDown}
+          rows={2}
+          autoFocus
+          aria-label={t.message.editLabel}
+        />
+        <div className="edit-foot">
+          <span className="muted small">{canEdit || saving ? s.resendNote : s.busyNote}</span>
+          <button type="button" className="ghost small-button" disabled={saving} onClick={() => setDraft(null)}>
+            {t.common.cancel}
+          </button>
+          <button type="button" className="primary small-button" disabled={!ready} onClick={() => void submit()}>
+            {saving ? t.common.sending : t.common.send}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Files, folders, and inline images attached to a user's Ask-the-Project message. */
+export function ProjectAskAttachments({
+  groupId,
+  askId,
+  files,
+}: {
+  groupId: string;
+  askId: string;
+  files: NonNullable<ProjectAskMessage['attachments']>;
+}) {
+  const t = useT();
+  const images = files.filter((f) => isInlineImage(f.mimeType));
+  const others = files.filter((f) => !isInlineImage(f.mimeType));
+  return (
+    <div className="msg-attachments">
+      {images.length > 0 && (
+        <div className="msg-images">
+          {images.map((f) => (
+            <a
+              key={f.id}
+              href={api.projectAskAttachmentUrl(groupId, askId, f.id)}
+              target="_blank"
+              rel="noreferrer"
+              title={t.message.openImage(f.name)}
+            >
+              <img src={api.projectAskAttachmentUrl(groupId, askId, f.id)} alt={f.name} loading="lazy" />
+            </a>
+          ))}
+        </div>
+      )}
+      {others.map((f) =>
+        isFolderAttachment(f) ? (
+          <a
+            key={f.id}
+            className="file-chip"
+            href={api.projectAskAttachmentUrl(groupId, askId, f.id)}
+            download={`${f.name}.zip`}
+            title={t.message.downloadFolder(f.name)}
+          >
+            <FolderIcon size={14} />
+            <span className="ellipsis">{f.name}</span>
+            <span className="muted">{t.composer.folderSize(f.files ?? 0, formatBytes(f.size))}</span>
+          </a>
+        ) : (
+          <a
+            key={f.id}
+            className="file-chip"
+            href={api.projectAskAttachmentUrl(groupId, askId, f.id)}
+            download={f.name}
+            title={t.message.download(f.name)}
+          >
+            <PaperclipIcon size={14} />
+            <span className="ellipsis">{f.name}</span>
+            <span className="muted">{formatBytes(f.size)}</span>
+          </a>
+        ),
+      )}
+    </div>
   );
 }

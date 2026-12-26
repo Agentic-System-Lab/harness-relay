@@ -6941,6 +6941,129 @@ law project_ask_merge_accepts_aborted_transition:
   for prev_longer: Bool
   {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskAborted{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
 
+law project_ask_empty_without_text_or_attachments:
+  {Proj.project_ask_has_content(False{}, False{}) == False{} : Bool}
+
+law project_ask_accepts_attachments_only:
+  {Proj.project_ask_has_content(False{}, True{}) == True{} : Bool}
+
+law project_ask_accepts_text_only:
+  {Proj.project_ask_has_content(True{}, False{}) == True{} : Bool}
+
+law project_ask_edit_requires_existing_thread:
+  for same_proj: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(False{}, same_proj, is_user, streaming, paused, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_requires_same_project:
+  for exists: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, False{}, is_user, streaming, paused, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_requires_user_message:
+  for exists: Bool
+  for same_proj: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, False{}, streaming, paused, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_refuses_while_streaming:
+  for exists: Bool
+  for same_proj: Bool
+  for is_user: Bool
+  for paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, is_user, True{}, paused, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_refuses_when_lead_paused:
+  for exists: Bool
+  for same_proj: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, is_user, streaming, True{}, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_refuses_when_closing_or_deleting:
+  for exists: Bool
+  for same_proj: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for paused: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, is_user, streaming, paused, True{}, has_content) == False{} : Bool}
+
+law project_ask_edit_refuses_empty_content:
+  for exists: Bool
+  for same_proj: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, is_user, streaming, paused, closing, False{}) == False{} : Bool}
+
+law project_ask_edit_allows_valid_user_message:
+  {Proj.project_ask_can_edit(True{}, True{}, True{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law project_ask_uploads_denied_to_other_runs:
+  for same_proj: Bool
+  for same_thread: Bool
+  for has_att: Bool
+  {Proj.project_ask_uploads_allowed(False{}, same_proj, same_thread, has_att) == False{} : Bool}
+
+law project_ask_uploads_denied_to_other_projects:
+  for is_ask: Bool
+  for same_thread: Bool
+  for has_att: Bool
+  {Proj.project_ask_uploads_allowed(is_ask, False{}, same_thread, has_att) == False{} : Bool}
+
+law project_ask_uploads_denied_to_sibling_threads:
+  for is_ask: Bool
+  for same_proj: Bool
+  for has_att: Bool
+  {Proj.project_ask_uploads_allowed(is_ask, same_proj, False{}, has_att) == False{} : Bool}
+
+law project_ask_uploads_denied_without_attachments:
+  for is_ask: Bool
+  for same_proj: Bool
+  for same_thread: Bool
+  {Proj.project_ask_uploads_allowed(is_ask, same_proj, same_thread, False{}) == False{} : Bool}
+
+law project_ask_uploads_allowed_only_for_owning_thread_with_attachments:
+  {Proj.project_ask_uploads_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law project_ask_toolless_disabled_with_uploads:
+  for is_sub: Bool
+  for has_folder: Bool
+  for has_goal: Bool
+  {Proj.project_ask_toolless(is_sub, has_folder, has_goal, True{}) == False{} : Bool}
+
+law project_ask_toolless_disabled_with_project_folder:
+  for is_sub: Bool
+  for has_goal: Bool
+  for has_uploads: Bool
+  {Proj.project_ask_toolless(is_sub, True{}, has_goal, has_uploads) == False{} : Bool}
+
+law project_ask_toolless_disabled_with_goal_files:
+  for is_sub: Bool
+  for has_folder: Bool
+  for has_uploads: Bool
+  {Proj.project_ask_toolless(is_sub, has_folder, True{}, has_uploads) == False{} : Bool}
+
+law project_ask_toolless_enabled_only_for_sub_model_without_files:
+  {Proj.project_ask_toolless(True{}, False{}, False{}, False{}) == True{} : Bool}
+
 # --- Global Ask the Lead Member (read-only workspace Q&A & verified routing) ---
 
 law workspace_ask_chat_route_requires_existing:
@@ -7882,6 +8005,29 @@ law non_discovery_keeps_follow_up_route:
 
 law multi_member_discovery_keeps_follow_up_route:
   {Proj.discovery_shows_follow_up_route(True{}, True{}) == True{} : Bool}
+
+law discovery_bar_mode_synth_precedence:
+  for plan: Proj.DiscoveryPlanOpt
+  for he: Bool
+  {Proj.discovery_bar_mode(Proj.DiscSynthReady{}, plan, he) == Proj.BarReady{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_proposed_replaces_initial:
+  for he: Bool
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanProposed{}, he) == Proj.BarPlanProposed{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_planning_replaces_initial:
+  for he: Bool
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanPlanning{}, he) == Proj.BarPlanPlanning{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_starting_replaces_initial:
+  for he: Bool
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanStarting{}, he) == Proj.BarPlanStarting{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_with_tasks_when_no_plan:
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanNone{}, True{}) == Proj.BarWithTasks{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_initial_when_clean:
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanNone{}, False{}) == Proj.BarInitial{} : Proj.DiscoveryBarMode}
 
 # --- Harness Improvements v2 (RFC-001 M2, RFC-002 B5/B6, RFC-003 B7, P1 B1, P2 B12) ---
 

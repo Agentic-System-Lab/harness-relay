@@ -1724,6 +1724,115 @@ def project_ask_merge_message(
     case _ _ _:
       MergeTakeNext{}
 
+# Ask-the-Project upload & edit-and-resend invariants (`projectAskHasContent`, `projectAskCanEdit`,
+# `projectAskUploadsAllowed`, `projectAskToolless` in `src/shared/projectAsk.ts`):
+
+# An Ask-the-Project question (initial, follow-up, or edited) is non-empty iff it has text or attachments.
+def project_ask_has_content(has_text: Bool, has_attachments: Bool) -> Bool:
+  Bool.or(has_text, has_attachments)
+
+# Editing and re-asking a prior user question in an Ask-the-Project thread requires: the thread exists in
+# the same project, the target message is a user message in that thread, no answer is streaming, the lead
+# member is not paused, the server/project is not closing or deleting, and the resulting message has content.
+def project_ask_can_edit(
+  thread_exists: Bool,
+  same_project: Bool,
+  target_is_user: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing_or_deleting: Bool,
+  has_content: Bool
+) -> Bool:
+  match thread_exists same_project target_is_user is_streaming lead_paused closing_or_deleting has_content:
+    case True{} True{} True{} False{} False{} False{} True{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Per-thread upload isolation: ONLY an Ask-the-Project run for the exact owning project and ask thread that
+# actually has uploaded attachments may mount a staged read-only copy of those attachments. Every other run
+# (chats, execution tasks, global Ask-the-Lead, other projects, sibling ask threads, or attachment-free asks)
+# is strictly denied.
+def project_ask_uploads_allowed(
+  is_project_ask: Bool,
+  same_project: Bool,
+  same_thread: Bool,
+  has_attachments: Bool
+) -> Bool:
+  match is_project_ask same_project same_thread has_attachments:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Toolless mode on sub-model CLIs is allowed ONLY when there is no project folder, no goal attachments,
+# and no user-uploaded ask attachments to inspect.
+def project_ask_toolless(
+  is_sub_model: Bool,
+  has_project_folder: Bool,
+  has_goal_files: Bool,
+  has_uploads: Bool
+) -> Bool:
+  match is_sub_model has_project_folder has_goal_files has_uploads:
+    case True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Discovery bar display mode (`discoveryBarMode` in `src/shared/projectDiscovery.ts`):
+# Active brief synthesis takes precedence; otherwise a pending initial plan (`planning`, `starting`,
+# `proposed`) replaces the initial "Finalize goal & plan tasks" CTA so users are never misled into
+# clicking it again after already finalizing.
+type DiscoverySynthOpt is Data:
+  DiscSynthNone{}
+  DiscSynthRunning{}
+  DiscSynthReady{}
+  DiscSynthFailed{}
+
+type DiscoveryPlanOpt is Data:
+  DiscPlanNone{}
+  DiscPlanPlanning{}
+  DiscPlanStarting{}
+  DiscPlanProposed{}
+  DiscPlanFailed{}
+
+type DiscoveryBarMode is Data:
+  BarSynthesizing{}
+  BarReady{}
+  BarFailed{}
+  BarPlanPlanning{}
+  BarPlanStarting{}
+  BarPlanProposed{}
+  BarWithTasks{}
+  BarInitial{}
+
+def discovery_bar_mode(
+  synth: DiscoverySynthOpt,
+  plan: DiscoveryPlanOpt,
+  has_exec_tasks: Bool
+) -> DiscoveryBarMode:
+  match synth:
+    case DiscSynthRunning{}:
+      BarSynthesizing{}
+    case DiscSynthReady{}:
+      BarReady{}
+    case DiscSynthFailed{}:
+      BarFailed{}
+    case DiscSynthNone{}:
+      match plan:
+        case DiscPlanPlanning{}:
+          BarPlanPlanning{}
+        case DiscPlanStarting{}:
+          BarPlanStarting{}
+        case DiscPlanProposed{}:
+          BarPlanProposed{}
+        case _:
+          match has_exec_tasks:
+            case True{}:
+              BarWithTasks{}
+            case False{}:
+              BarInitial{}
+
 # --- RFC-002 (B5, B6) cross-thread wake coalescing, rate-limiting & reply-timeout models ---
 
 type WakeDecisionKind is Data:

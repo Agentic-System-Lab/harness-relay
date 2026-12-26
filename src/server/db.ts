@@ -1269,7 +1269,9 @@ const MIGRATIONS: string[] = [
   CREATE INDEX notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;`,
   // 96: user-uploaded files and folders on global Ask-the-Lead messages (`WorkspaceAskMessage.attachments`, JSON).
   `ALTER TABLE workspace_ask_messages ADD COLUMN attachments_json TEXT;`,
-  // 97: memory lifecycle, retention clock, review proposals, and lexical index keys (RFC-001).
+  // 97: user-uploaded files and folders on Ask-the-Project messages (`ProjectAskMessage.attachments`, JSON).
+  `ALTER TABLE project_ask_messages ADD COLUMN attachments_json TEXT;`,
+  // 98: memory lifecycle, retention clock, review proposals, and lexical index keys (RFC-001).
   `ALTER TABLE memories ADD COLUMN seq INTEGER;
   UPDATE memories SET seq = rowid WHERE seq IS NULL;
   CREATE UNIQUE INDEX IF NOT EXISTS memories_seq ON memories(seq);
@@ -1283,7 +1285,7 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS memories_live ON memories(state, pinned, cwd);
   CREATE INDEX IF NOT EXISTS memories_archived ON memories(archived_at) WHERE state = 'archived';
   CREATE INDEX IF NOT EXISTS memories_proposed ON memories(proposed_at) WHERE proposed_op IS NOT NULL;`,
-  // 98: reply clocks, wake reasons, and per-session task board snapshots for `<task_delta>` (RFC-002).
+  // 99: reply clocks, wake reasons, and per-session task board snapshots for `<task_delta>` (RFC-002).
   `ALTER TABLE task_messages ADD COLUMN reply_timed_out_at INTEGER;
   ALTER TABLE task_messages ADD COLUMN reply_timeout_handed_at INTEGER;
   ALTER TABLE task_messages ADD COLUMN reminder_of INTEGER;
@@ -1298,7 +1300,7 @@ const MIGRATIONS: string[] = [
     updated_at      INTEGER NOT NULL,
     PRIMARY KEY (conversation_id, agent_id)
   );`,
-  // 99: deterministic quiet runs and once-per-failure alert deduplication (RFC-003).
+  // 100: deterministic quiet runs and once-per-failure alert deduplication (RFC-003).
   `ALTER TABLE messages ADD COLUMN silent TEXT;
   CREATE TABLE IF NOT EXISTS alert_dedupe (
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -1309,7 +1311,7 @@ const MIGRATIONS: string[] = [
     count           INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (conversation_id, channel)
   );`,
-  // 100: P1 M4 scope normalization & group_id, M1b optional local memory embeddings.
+  // 101: P1 M4 scope normalization & group_id, M1b optional local memory embeddings.
   `ALTER TABLE memories ADD COLUMN normalized_cwd TEXT;
   ALTER TABLE memories ADD COLUMN group_id TEXT;
   CREATE INDEX IF NOT EXISTS memories_norm_cwd ON memories(normalized_cwd) WHERE normalized_cwd IS NOT NULL;
@@ -1322,7 +1324,7 @@ const MIGRATIONS: string[] = [
     text_hash  TEXT NOT NULL,
     updated_at INTEGER NOT NULL
   );`,
-  // 101: P1 Wave 4 — M3 tidy audit log, B1 project working state ledger, B11 restart-surviving expired approvals.
+  // 102: P1 Wave 4 — M3 tidy audit log, B1 project working state ledger, B11 restart-surviving expired approvals.
   `CREATE TABLE IF NOT EXISTS memory_tidy_runs (
     id           TEXT PRIMARY KEY,
     started_at   INTEGER NOT NULL,
@@ -1363,7 +1365,7 @@ const MIGRATIONS: string[] = [
     dismissed_at    INTEGER
   );
   CREATE INDEX IF NOT EXISTS expired_approvals_active ON expired_approvals(conversation_id, dismissed_at) WHERE dismissed_at IS NULL;`,
-  // 102: P2 Wave 5 — M6 memory kind & expires_at, B13 detached background_jobs tracking.
+  // 103: P2 Wave 5 — M6 memory kind & expires_at, B13 detached background_jobs tracking.
   `ALTER TABLE memories ADD COLUMN kind TEXT;
   ALTER TABLE memories ADD COLUMN expires_at INTEGER;
   CREATE INDEX IF NOT EXISTS memories_expires ON memories(expires_at) WHERE state = 'active' AND expires_at IS NOT NULL;

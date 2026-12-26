@@ -369,6 +369,7 @@ export function ProjectBriefDialog({
         setSaving(false);
         return;
       }
+      onSaved?.();
       onClose();
       navigate({ page: 'task', id: group.id });
       return;
@@ -386,6 +387,7 @@ export function ProjectBriefDialog({
         setSaving(false);
         return;
       }
+      onSaved?.();
       onClose();
       navigate({ page: 'task', id: group.id, adjustments: true });
       return;

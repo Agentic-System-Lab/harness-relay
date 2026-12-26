@@ -9289,6 +9289,156 @@ def Laws.project_ask_merge_accepts_error_transition(prev_longer):
 def Laws.project_ask_merge_accepts_aborted_transition(prev_longer):
   {==}
 
+def Laws.project_ask_empty_without_text_or_attachments():
+  {==}
+
+def Laws.project_ask_accepts_attachments_only():
+  {==}
+
+def Laws.project_ask_accepts_text_only():
+  {==}
+
+def Laws.project_ask_edit_requires_existing_thread(same_proj, is_user, streaming, paused, closing, has_content):
+  {==}
+
+def Laws.project_ask_edit_requires_same_project(exists, is_user, streaming, paused, closing, has_content):
+  match exists:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_edit_requires_user_message(exists, same_proj, streaming, paused, closing, has_content):
+  match exists same_proj:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_ask_edit_refuses_while_streaming(exists, same_proj, is_user, paused, closing, has_content):
+  match exists same_proj is_user:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_ask_edit_refuses_when_lead_paused(exists, same_proj, is_user, streaming, closing, has_content):
+  match exists same_proj is_user streaming:
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.project_ask_edit_refuses_when_closing_or_deleting(exists, same_proj, is_user, streaming, paused, has_content):
+  match exists same_proj is_user streaming paused:
+    case True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case False{} _ _ _ _:
+      {==}
+
+def Laws.project_ask_edit_refuses_empty_content(exists, same_proj, is_user, streaming, paused, closing):
+  match exists same_proj is_user streaming paused closing:
+    case True{} True{} True{} False{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} True{} True{} _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _:
+      {==}
+
+def Laws.project_ask_edit_allows_valid_user_message():
+  {==}
+
+def Laws.project_ask_uploads_denied_to_other_runs(same_proj, same_thread, has_att):
+  {==}
+
+def Laws.project_ask_uploads_denied_to_other_projects(is_ask, same_thread, has_att):
+  match is_ask:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_uploads_denied_to_sibling_threads(is_ask, same_proj, has_att):
+  match is_ask same_proj:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_ask_uploads_denied_without_attachments(is_ask, same_proj, same_thread):
+  match is_ask same_proj same_thread:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_ask_uploads_allowed_only_for_owning_thread_with_attachments():
+  {==}
+
+def Laws.project_ask_toolless_disabled_with_uploads(is_sub, has_folder, has_goal):
+  match is_sub has_folder has_goal:
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_ask_toolless_disabled_with_project_folder(is_sub, has_goal, has_uploads):
+  match is_sub:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_toolless_disabled_with_goal_files(is_sub, has_folder, has_uploads):
+  match is_sub has_folder:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_ask_toolless_enabled_only_for_sub_model_without_files():
+  {==}
+
 def Laws.workspace_ask_chat_route_requires_existing(is_proj, has_sched, valid_set, valid_act):
   {==}
 
@@ -10531,6 +10681,24 @@ def Laws.non_discovery_keeps_follow_up_route(m):
   {==}
 
 def Laws.multi_member_discovery_keeps_follow_up_route():
+  {==}
+
+def Laws.discovery_bar_mode_synth_precedence(plan, he):
+  {==}
+
+def Laws.discovery_bar_mode_proposed_replaces_initial(he):
+  {==}
+
+def Laws.discovery_bar_mode_planning_replaces_initial(he):
+  {==}
+
+def Laws.discovery_bar_mode_starting_replaces_initial(he):
+  {==}
+
+def Laws.discovery_bar_mode_with_tasks_when_no_plan():
+  {==}
+
+def Laws.discovery_bar_mode_initial_when_clean():
   {==}
 
 # --- Harness Improvements v2 proofs ---
