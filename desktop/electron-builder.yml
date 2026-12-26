@@ -61,6 +61,9 @@ win:
 nsis:
   oneClick: true
   perMachine: false
+  # Per-user install never elevates, and keeping elevate.exe out avoids packing an unsigned helper
+  # during `pack_win` (--prepackaged) and reduces antivirus false positives.
+  packElevateHelper: false
 linux:
   target: AppImage
   category: Development

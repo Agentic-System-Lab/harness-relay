@@ -45,6 +45,7 @@ import {
 import { open, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { powershellExe } from './wsl';
 import { compareSemver, parseVersion, semverOf } from '../../scripts/release';
 import {
   INSTALLERS,
@@ -1532,6 +1533,7 @@ export function parseWinSignatureJson(stdout: string): WinSignatureInfo | undefi
 
 const WIN_SIGNATURE_PS = [
   '$ErrorActionPreference = "Stop"',
+  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
   '$sig = Get-AuthenticodeSignature -LiteralPath $env:RELAY_SIGNATURE_PATH',
   '[pscustomobject]@{ status = $sig.Status.ToString(); subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { $null } } | ConvertTo-Json -Compress',
 ].join('\n');
@@ -1539,12 +1541,18 @@ const WIN_SIGNATURE_PS = [
 export type WinSignatureProbe = (filePath: string, env: NodeJS.ProcessEnv) => Promise<WinSignatureInfo>;
 
 async function probeWinSignature(filePath: string, env: NodeJS.ProcessEnv): Promise<WinSignatureInfo> {
-  const res = await capture(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', WIN_SIGNATURE_PS],
-    { ...env, RELAY_SIGNATURE_PATH: filePath },
-    { timeoutMs: 30_000 },
-  );
+  let res: { code: number | null; stdout: string; stderr: string; timedOut: boolean };
+  try {
+    res = await capture(
+      powershellExe(env),
+      ['-NoProfile', '-NonInteractive', '-Command', WIN_SIGNATURE_PS],
+      { ...env, RELAY_SIGNATURE_PATH: filePath },
+      { timeoutMs: 30_000 },
+    );
+  } catch (err) {
+    throw new UpdateError('verify', err instanceof Error ? err.message : String(err));
+  }
+  if (res.timedOut) throw new UpdateError('verify', 'Get-AuthenticodeSignature timed out');
   if (res.code !== 0) throw new UpdateError('verify', res.stderr.trim() || `Get-AuthenticodeSignature: exit code ${res.code}`);
   const parsed = parseWinSignatureJson(res.stdout);
   if (!parsed) throw new UpdateError('verify', 'could not parse Get-AuthenticodeSignature output');
@@ -1567,8 +1575,16 @@ export async function verifyWindowsInstaller(o: {
 }): Promise<void> {
   const probe = o.probe ?? probeWinSignature;
   let expectedSigner = o.expectedSigner?.trim();
+  if (o.expectedSigner !== undefined && !expectedSigner) {
+    throw new UpdateError('verify', 'expected signer CN is empty');
+  }
   if (expectedSigner === undefined) {
-    const current = await probe(o.currentExe, o.env);
+    let current: WinSignatureInfo;
+    try {
+      current = await probe(o.currentExe, o.env);
+    } catch (err) {
+      throw err instanceof UpdateError ? err : new UpdateError('verify', err instanceof Error ? err.message : String(err));
+    }
     if (current.status === 'NotSigned') return;
     if (current.status !== 'Valid') {
       throw new UpdateError('verify', `running app signature status is ${current.status}`);
@@ -1576,7 +1592,12 @@ export async function verifyWindowsInstaller(o: {
     expectedSigner = current.subject ? winSignerCommonName(current.subject) : undefined;
     if (!expectedSigner) throw new UpdateError('verify', 'signed running app is missing a publisher CN');
   }
-  const downloaded = await probe(o.installer, o.env);
+  let downloaded: WinSignatureInfo;
+  try {
+    downloaded = await probe(o.installer, o.env);
+  } catch (err) {
+    throw err instanceof UpdateError ? err : new UpdateError('verify', err instanceof Error ? err.message : String(err));
+  }
   if (downloaded.status !== 'Valid') {
     throw new UpdateError('verify', `installer signature status is ${downloaded.status}`);
   }

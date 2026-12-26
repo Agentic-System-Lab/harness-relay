@@ -2123,9 +2123,11 @@ describe('the release workflow', () => {
     expect(packWin).not.toContain('secrets.');
     expect(packWin).toContain('--prepackaged ../signed-x64/app --win nsis --x64');
     expect(packWin).toContain('--prepackaged ../signed-arm64/app --win nsis --arm64');
+    expect(packWin).toContain('-c.nsis.packElevateHelper=false');
     expect(packWin).toContain(
       'node scripts/sign-win.ts verify-file "signed-x64/app/Harness Relay.exe" "signed-arm64/app/Harness Relay.exe"',
     );
+    expect(readFileSync('desktop/electron-builder.yml', 'utf8')).toContain('packElevateHelper: false');
 
     const signWin = job('sign_win');
     expect(signWin).toMatch(/^ {4}needs: \[version, win_signing, pack_win\]$/m);
@@ -2141,6 +2143,9 @@ describe('the release workflow', () => {
     expect(release).toContain('pattern: signed-installer-Windows*');
     expect(release).toContain('WINDOWS_SIGNED: ${{ needs.win_signing.outputs.enabled }}');
     expect(release).toContain('signed with Certum Code Signing');
+    expect(release).toContain('Windows release candidates are not signed');
+    expect(release).toContain('The Windows installer is not signed yet');
+    expect(release).toContain('The installers are not signed yet');
     const replacedWin = release.indexOf('- name: Replace the unsigned Windows installers with the signed ones');
     expect(replacedWin).toBeGreaterThan(0);
     expect(replacedWin).toBeLessThan(release.indexOf("- name: Copy the installers for the app's updates"));

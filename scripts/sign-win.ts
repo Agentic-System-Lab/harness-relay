@@ -110,13 +110,16 @@ export function extractTotpSeed(raw: string): ValidationResult<string> {
 
   const normalized = candidate.replace(/[\s-]+/g, '').toUpperCase();
   const unpadded = normalized.replace(/=+$/, '');
-  if (!BASE32_RE.test(normalized) || unpadded.length < 16) {
+  const rem = unpadded.length % 8;
+  if (!BASE32_RE.test(normalized) || unpadded.length < 16 || rem === 1 || rem === 3 || rem === 6) {
     return {
       ok: false,
       error: 'CERTUM_TOTP_SECRET must be a valid Base32 TOTP seed (at least 16 Base32 characters) or an otpauth:// URI containing one.',
     };
   }
-  return { ok: true, value: normalized };
+  // Return unpadded Base32: Jsign 7.7's CertumCloudCredentials.decodeSeed() pads to a multiple of 8
+  // with `=`, so passing pre-padded strings with non-multiple-of-8 length would cause extra `=` padding.
+  return { ok: true, value: unpadded };
 }
 
 /**
@@ -411,6 +414,7 @@ export function buildJsignArgs(o: {
     o.tsaUrls ?? DEFAULT_TSA_URLS,
     '--tsmode',
     'RFC3161',
+    '--replace',
     '--name',
     o.name ?? APP_SIGN_NAME,
     '--url',
@@ -471,9 +475,23 @@ export async function ensureJsignJar(
   return target;
 }
 
+/** Normalizes a filesystem path for map lookups (case-insensitive on Windows). */
+export function pathKey(filePath: string, platform: NodeJS.Platform = process.platform): string {
+  const resolved = resolve(filePath);
+  return platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/** Resolves Windows PowerShell under SystemRoot so PATH lookup cannot hijack signature verification. */
+export function resolveWindowsPowerShell(env: NodeJS.ProcessEnv = process.env): string {
+  if (process.platform !== 'win32') return 'pwsh';
+  const root = env.SystemRoot?.trim() || env.SYSTEMROOT?.trim() || 'C:\\Windows';
+  return join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
 /** Fixed PowerShell script that inspects Authenticode signatures for JSON-listed paths in `RELAY_SIGN_PATHS_FILE`. */
 const INSPECT_SIGNATURES_PS = [
   '$ErrorActionPreference = "Stop"',
+  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
   '$paths = Get-Content -LiteralPath $env:RELAY_SIGN_PATHS_FILE -Raw -Encoding UTF8 | ConvertFrom-Json',
   '$results = @()',
   'foreach ($p in @($paths)) {',
@@ -490,6 +508,22 @@ const INSPECT_SIGNATURES_PS = [
   '$results | ConvertTo-Json -Compress -Depth 3',
 ].join('\n');
 
+/** Parses the compact JSON emitted by `INSPECT_SIGNATURES_PS` (single object or array). */
+export function parseAuthenticodeJson(raw: string): AuthenticodeInfo[] {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error('Get-AuthenticodeSignature returned empty output.');
+  const parsed = JSON.parse(trimmed) as AuthenticodeInfo | AuthenticodeInfo[];
+  const list = Array.isArray(parsed) ? parsed : [parsed];
+  return list.map((item) => ({
+    path: String(item.path),
+    status: String(item.status),
+    statusMessage: item.statusMessage ? String(item.statusMessage) : undefined,
+    subject: item.subject ? String(item.subject) : undefined,
+    thumbprint: item.thumbprint ? String(item.thumbprint) : undefined,
+    hasTimestamp: Boolean(item.hasTimestamp),
+  }));
+}
+
 /**
  * Inspects Windows Authenticode signatures for `filePaths` using Windows PowerShell's native
  * `Get-AuthenticodeSignature`. Paths are passed via a temp JSON file (never interpolated into code).
@@ -501,7 +535,7 @@ export function inspectAuthenticodeWindows(filePaths: readonly string[]): Authen
   const pathsFile = join(work, 'paths.json');
   try {
     writeFileSync(pathsFile, JSON.stringify(normalized), 'utf8');
-    const ps = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+    const ps = resolveWindowsPowerShell(process.env);
     const r = spawnSync(ps, ['-NoProfile', '-NonInteractive', '-Command', INSPECT_SIGNATURES_PS], {
       encoding: 'utf8',
       timeout: 120_000,
@@ -513,29 +547,22 @@ export function inspectAuthenticodeWindows(filePaths: readonly string[]): Authen
     if (r.status !== 0) {
       throw new Error(`${ps} Get-AuthenticodeSignature failed (exit ${r.status ?? 'signal'}): ${(r.stderr || r.stdout || '').trim()}`);
     }
-    const raw = (r.stdout ?? '').trim();
-    if (!raw) throw new Error('Get-AuthenticodeSignature returned empty output.');
-    const parsed = JSON.parse(raw) as AuthenticodeInfo | AuthenticodeInfo[];
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    return list.map((item) => ({
-      path: String(item.path),
-      status: String(item.status),
-      statusMessage: item.statusMessage ? String(item.statusMessage) : undefined,
-      subject: item.subject ? String(item.subject) : undefined,
-      thumbprint: item.thumbprint ? String(item.thumbprint) : undefined,
-      hasTimestamp: Boolean(item.hasTimestamp),
-    }));
+    return parseAuthenticodeJson(r.stdout ?? '');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
 
 /** Verifies every file in `filePaths` has a valid, timestamped Authenticode signature matching `expectedAlias`. */
-export function verifySignedFiles(filePaths: readonly string[], expectedAlias: string): void {
-  const results = inspectAuthenticodeWindows(filePaths);
-  const byPath = new Map(results.map((r) => [resolve(r.path), r]));
+export function verifySignedFiles(
+  filePaths: readonly string[],
+  expectedAlias: string,
+  inspect: (paths: readonly string[]) => AuthenticodeInfo[] = inspectAuthenticodeWindows,
+): void {
+  const results = inspect(filePaths);
+  const byPath = new Map(results.map((r) => [pathKey(r.path), r]));
   for (const file of filePaths) {
-    const sig = byPath.get(resolve(file));
+    const sig = byPath.get(pathKey(file));
     if (!sig) throw new Error(`No Authenticode verification result returned for ${file}.`);
     const check = matchesExpectedSigner(sig, expectedAlias);
     if (!check.ok) {
@@ -553,6 +580,8 @@ export async function signFilesWithJsign(o: {
   config: Extract<WinSigningConfig, { configured: true }>;
   jarPath: string;
   tsaUrls?: string;
+  javaBin?: string;
+  sleepImpl?: (ms: number) => Promise<void>;
 }): Promise<void> {
   if (o.files.length === 0) return;
   const work = mkdtempSync(join(tmpdir(), 'relay-sign-win-'));
@@ -570,10 +599,12 @@ export async function signFilesWithJsign(o: {
       tsaUrls: o.tsaUrls,
       files: o.files,
     });
-    const secretsToMask = [o.config.totpSeed, o.config.email, storepass];
+    const secretsToMask = [storepass, o.config.totpSeed, o.config.email];
+    const javaBin = o.javaBin ?? 'java';
+    const sleepImpl = o.sleepImpl ?? ((ms: number) => new Promise((res) => setTimeout(res, ms)));
 
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const r = spawnSync('java', args, {
+      const r = spawnSync(javaBin, args, {
         encoding: 'utf8',
         timeout: 10 * 60_000,
         maxBuffer: 16 * 1024 * 1024,
@@ -588,7 +619,7 @@ export async function signFilesWithJsign(o: {
       if (attempt === 1 && isTotpReuseError(combined)) {
         const waitMs = msUntilNextTotpWindow();
         console.log(`Certum authentication rejected (likely TOTP window reuse); waiting ${Math.ceil(waitMs / 1000)}s to retry once...`);
-        await new Promise((res) => setTimeout(res, waitMs));
+        await sleepImpl(waitMs);
         continue;
       }
       throw new Error(`Jsign failed (exit ${r.status ?? 'signal'})${combined ? `:\n${combined}` : ''}`);
@@ -660,11 +691,11 @@ async function main(argv: string[]): Promise<void> {
     // Skip third-party PE files that already carry a valid Authenticode signature (e.g. Microsoft's
     // d3dcompiler_47.dll), but always sign Harness Relay.exe itself with our certificate.
     const existing = inspectAuthenticodeWindows(allTargets);
-    const mustSignSet = new Set(mustVerifyWithOurCert.map((p) => resolve(p)));
+    const mustSignSet = new Set(mustVerifyWithOurCert.map((p) => pathKey(p)));
     const alreadyValid = new Set(
-      existing.filter((s) => s.status === 'Valid' && !mustSignSet.has(resolve(s.path))).map((s) => resolve(s.path)),
+      existing.filter((s) => s.status === 'Valid' && !mustSignSet.has(pathKey(s.path))).map((s) => pathKey(s.path)),
     );
-    filesToSign = allTargets.filter((f) => !alreadyValid.has(resolve(f)));
+    filesToSign = allTargets.filter((f) => !alreadyValid.has(pathKey(f)));
     console.log(`Found ${allTargets.length} PE binaries (${alreadyValid.size} already validly signed, signing ${filesToSign.length}).`);
   } else {
     filesToSign = rest.map((f) => resolve(f));
