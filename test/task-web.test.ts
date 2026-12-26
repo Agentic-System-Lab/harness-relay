@@ -19,9 +19,12 @@ import { hashFor, routeFromHash } from '../src/web/route';
 import { statusLabel } from '../src/web/util';
 import {
   PROJECT_GOAL_FOLD_LINES,
+  adjustmentJumpAlign,
+  adjustmentJumpFollowsResize,
   awaitsReview,
   forgetsMadeGroup,
   heldBy,
+  pendingMessagesExpanded,
   projectGoalExceedsLines,
   projectGoalFolds,
   projectGoalShowsToggle,
@@ -703,5 +706,39 @@ describe('project overview automations & goal copy', () => {
     expect(zhTW.taskGroup.collapseGoal).toBe('收合目標');
     expect(en.taskGroup.showFullGoal).toBe('Show full goal');
     expect(en.taskGroup.collapseGoal).toBe('Show less');
+  });
+
+  it('centers the Project adjustments jump whenever the panel fits and stops re-centering once the user interacts', () => {
+    expect(adjustmentJumpAlign(180, 640)).toBe('center');
+    expect(adjustmentJumpAlign(640, 640)).toBe('center');
+    expect(adjustmentJumpAlign(720, 640)).toBe('start');
+    expect(adjustmentJumpAlign(0, 640)).toBe('start');
+    expect(adjustmentJumpAlign(180, 0)).toBe('start');
+
+    expect(adjustmentJumpFollowsResize(false, false)).toBe(true);
+    expect(adjustmentJumpFollowsResize(true, false)).toBe(false);
+    expect(adjustmentJumpFollowsResize(false, true)).toBe(false);
+    expect(adjustmentJumpFollowsResize(true, true)).toBe(false);
+  });
+
+  it('parses and formats #/task/<id>/pending/<seq> routes and auto-expands pending to-user messages past the preview slice', () => {
+    expect(routeFromHash('#/task/proj-1/pending/42')).toEqual({ page: 'task', id: 'proj-1', section: 'pending', pendingSeq: 42 });
+    expect(routeFromHash('#/task/proj%2F1/pending/7')).toEqual({ page: 'task', id: 'proj/1', section: 'pending', pendingSeq: 7 });
+    expect(routeFromHash('#/task/proj-1/pending')).toEqual({ page: 'task', id: 'proj-1', section: 'pending' });
+    // Non-positive or malformed seq falls back to project root without throwing.
+    expect(routeFromHash('#/task/proj-1/pending/0')).toEqual({ page: 'task', id: 'proj-1' });
+    expect(routeFromHash('#/task/proj-1/pending/abc')).toEqual({ page: 'task', id: 'proj-1' });
+
+    expect(hashFor({ page: 'task', id: 'proj/1', section: 'pending', pendingSeq: 42 })).toBe('#/task/proj%2F1/pending/42');
+    expect(hashFor({ page: 'task', id: 'proj-1', section: 'pending' })).toBe('#/task/proj-1/pending');
+    expect(hashFor({ page: 'task', id: 'proj-1', section: 'pending', pendingSeq: 0 })).toBe('#/task/proj-1/pending');
+
+    const msgs = [{ seq: 10 }, { seq: 11 }, { seq: 12 }, { seq: 13 }, { seq: 14 }];
+    expect(pendingMessagesExpanded(msgs, undefined, false, 3)).toBe(false);
+    expect(pendingMessagesExpanded(msgs, 12, false, 3)).toBe(false);
+    expect(pendingMessagesExpanded(msgs, 13, false, 3)).toBe(true);
+    expect(pendingMessagesExpanded(msgs, 14, false, 3)).toBe(true);
+    expect(pendingMessagesExpanded(msgs, 99, false, 3)).toBe(false);
+    expect(pendingMessagesExpanded(msgs, undefined, true, 3)).toBe(true);
   });
 });

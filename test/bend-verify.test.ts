@@ -428,7 +428,10 @@ import {
 import { asksAgain, handoffCardBlock, wakesAfter, wakesBefore } from '../src/server/handoffGaps';
 import {
   PROJECT_GOAL_FOLD_LINES,
+  adjustmentJumpAlign,
+  adjustmentJumpFollowsResize,
   normalizeProjectStart,
+  pendingMessagesExpanded,
   projectGoalExceedsLines,
   projectGoalFolds,
   projectGoalShowsToggle,
@@ -466,7 +469,17 @@ import {
   type NeedsItem,
 } from '../src/web/focus';
 import { SEARCH_SECTION_ORDER, searchThreadBucket, searchThreadSections, type SearchThreadSectionKey } from '../src/web/sidebar';
-import { approvalDisplayMode, approvalNeedsAttention, approvalOutcome, isApprovalPending, segments, type Segment } from '../src/web/chat';
+import {
+  approvalDisplayMode,
+  approvalNeedsAttention,
+  approvalOutcome,
+  canDeleteFromChatMenu,
+  chatDeleteConfirmKind,
+  isApprovalPending,
+  segments,
+  type Segment,
+} from '../src/web/chat';
+import { attentionHref, defaultInboxTab } from '../src/web/inbox';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
@@ -10970,6 +10983,108 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             const bend = feat.turn_recalled_sources!(enabled, isFresh, hasPinned, hasRecalled) as { $: string };
             expect(recalledTag(ts)).toBe(bend.$);
           }
+        }
+      }
+    }
+
+    // Adjustment jump centering & resize-follow cross-checks.
+    for (const panelPos of [false, true]) {
+      for (const viewPos of [false, true]) {
+        for (const fits of [false, true]) {
+          const panelHeight = !panelPos ? 0 : fits ? 240 : 900;
+          const viewHeight = !viewPos ? 0 : 600;
+          const ts = adjustmentJumpAlign(panelHeight, viewHeight);
+          const bend = proj.adjustment_jump_align!(panelPos, viewPos, fits) as { $: string };
+          expect(ts === 'center' ? 'JumpCenter' : 'JumpStart').toBe(bend.$);
+        }
+      }
+    }
+    for (const panelHidden of [false, true]) {
+      for (const userInteracted of [false, true]) {
+        expect(adjustmentJumpFollowsResize(panelHidden, userInteracted)).toBe(
+          Boolean(proj.adjustment_jump_follows_resize!(panelHidden, userInteracted)),
+        );
+      }
+    }
+
+    // Pending to-user message expansion cross-checks.
+    const seqMsgs = [{ seq: 1 }, { seq: 2 }, { seq: 3 }, { seq: 4 }];
+    for (const userExpanded of [false, true]) {
+      for (const hasTarget of [false, true]) {
+        for (const beyond of [false, true]) {
+          const targetSeq = !hasTarget ? undefined : beyond ? 4 : 2;
+          expect(pendingMessagesExpanded(seqMsgs, targetSeq, userExpanded, 3)).toBe(
+            Boolean(proj.pending_messages_expanded!(userExpanded, hasTarget, beyond)),
+          );
+        }
+      }
+    }
+
+    // Attention item routing cross-checks (especially `to-user` -> project pending highlight).
+    const attnKinds = [
+      { ts: 'to-user' as const, bend: { $: 'AttnToUser' } },
+      { ts: 'adjustments' as const, bend: { $: 'AttnAdjustments' } },
+      { ts: 'brief' as const, bend: { $: 'AttnBrief' } },
+      { ts: 'answer' as const, bend: { $: 'AttnOther' } },
+    ];
+    const classifyHref = (href: string): string => {
+      if (href === '#/task/g1/pending/7') return 'TargetPendingWithSeq';
+      if (href === '#/task/g1/pending') return 'TargetPending';
+      if (href === '#/task/g1/adjustments') return 'TargetAdjustments';
+      if (href === '#/c/c1/brief') return 'TargetBrief';
+      if (href === '#/c/c1') return 'TargetChat';
+      if (href === '#/task/g1') return 'TargetProject';
+      return 'TargetLeadSettings';
+    };
+    for (const k of attnKinds) {
+      for (const hasGroup of [false, true]) {
+        for (const hasConv of [false, true]) {
+          for (const hasSeq of [false, true]) {
+            const href = attentionHref({
+              kind: k.ts,
+              ref: {
+                ...(hasGroup ? { groupId: 'g1' } : {}),
+                ...(hasConv ? { conversationId: 'c1' } : {}),
+                ...(hasSeq ? { taskSeq: 7 } : {}),
+              },
+            });
+            const bend = proj.attention_target!(k.bend, hasGroup, hasConv, hasSeq) as { $: string };
+            expect(classifyHref(href)).toBe(bend.$);
+          }
+        }
+      }
+    }
+
+    // Chat top-right menu deletion & confirmation cross-checks across all conversation kinds.
+    const chatKinds = ['ChatNormal', 'ChatProject', 'ChatDiscovery', 'ChatAutomation', 'ChatMeeting'];
+    for (const kind of chatKinds) {
+      for (const hasConversation of [false, true]) {
+        for (const hasHandler of [false, true]) {
+          for (const deleting of [false, true]) {
+            const ts = canDeleteFromChatMenu({ hasConversation, hasHandler, deleting });
+            const bend = Boolean(feat.chat_menu_can_delete!({ $: kind }, hasConversation, hasHandler, deleting));
+            expect(ts).toBe(bend);
+          }
+        }
+      }
+    }
+    for (const hasBranches of [false, true]) {
+      const ts = chatDeleteConfirmKind(hasBranches ? 2 : 0);
+      const bend = feat.chat_delete_confirm_kind!(hasBranches) as { $: string };
+      expect(ts === 'branched' ? 'ConfirmBranched' : 'ConfirmPlain').toBe(bend.$);
+    }
+
+    // Default inbox category tab cross-checks.
+    for (const hasNotif of [false, true]) {
+      for (const hasAttn of [false, true]) {
+        for (const hasSugg of [false, true]) {
+          const ts = defaultInboxTab({
+            notifications: hasNotif ? 2 : 0,
+            attention: hasAttn ? 5 : 0,
+            suggestions: hasSugg ? 1 : 0,
+          });
+          const bend = feat.default_inbox_tab!(hasNotif, hasAttn, hasSugg) as { $: string };
+          expect(ts === 'notifications' ? 'TabNotifications' : ts === 'attention' ? 'TabAttention' : 'TabSuggestions').toBe(bend.$);
         }
       }
     }

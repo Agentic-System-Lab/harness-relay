@@ -539,6 +539,7 @@ test.describe('the sidebar', () => {
       'Preview',
       'Meeting',
       'Computer',
+      'Delete conversation',
     ]);
     await page.keyboard.press(tabToButton);
     await expect(headPin).toBeFocused();
@@ -909,5 +910,97 @@ test.describe('the sidebar', () => {
     expect(await shown('.star-picture-off')).toBe('1');
     expect(await shown('.star-picture-on')).toBe('0');
     expect(await shown('.star-picture-filled')).toBe('0');
+  });
+
+  test('chat header top-right menu deletes regular, branched, automation, and meeting notes conversations across desktop and mobile', async ({
+    page,
+    relay,
+  }) => {
+    const more = page.locator('.chat-head').getByRole('button', { name: 'More', exact: true });
+    const actions = page.locator('.chat-head-actions');
+    const deleteBtn = actions.getByRole('button', { name: 'Delete conversation', exact: true });
+
+    // 1. Regular chat (also check mobile 320px/390px touch height >= 44px and zero horizontal overflow).
+    const regularId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Regular head delete');
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 740 });
+      await more.click();
+      await expect(actions).toBeVisible();
+      await expect(deleteBtn).toBeVisible();
+      await expect(actions.locator('.chat-head-actions-divider')).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+      expect(overflow, `overflow at ${width}px`).toBe(false);
+      if (width <= 600) {
+        const box = await deleteBtn.boundingBox();
+        expect(Math.round(box?.height ?? 0), `touch height at ${width}px`).toBeGreaterThanOrEqual(44);
+      }
+      await more.click();
+      await expect(actions).toBeHidden();
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Dismissing confirm keeps the conversation intact.
+    await more.click();
+    page.once('dialog', (d) => void d.dismiss());
+    await deleteBtn.click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${regularId}$`));
+
+    // Accepting confirm deletes it and returns to Home.
+    await more.click();
+    acceptNextDialog(page);
+    await deleteBtn.click();
+    await expect(homePage(page)).toBeVisible();
+    await expect.poll(async () => (await relay.api<{ id: string }[]>('/api/conversations')).some((c) => c.id === regularId)).toBe(false);
+
+    // 2. Branched chat warns that child branches are kept and preserves the child.
+    const parentId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Parent head delete');
+    await send(page, 'Hello');
+    await finishedReply(page, 'Claude');
+    const parentConv = await settled(relay, parentId);
+    const parentMsg = parentConv.messages.find((m) => m.author.kind === 'agent')!;
+    const branchRes = await relay.api<{ id: string }>(`/api/conversations/${parentId}/messages/${parentMsg.id}/branch`, {
+      body: { kind: 'branch' },
+    });
+    await page.goto(`${relay.base}/#/c/${parentId}`);
+    await expect(page.locator('.sidebar').getByText('Branch · Parent head delete')).toBeVisible();
+    await more.click();
+    const confirmText = new Promise<string>((resolve) =>
+      page.once('dialog', (d) => {
+        resolve(d.message());
+        void d.accept();
+      }),
+    );
+    await deleteBtn.click();
+    expect(await confirmText).toContain('branched from it');
+    await expect(homePage(page)).toBeVisible();
+    await expect.poll(async () => (await relay.api<{ id: string }[]>('/api/conversations')).some((c) => c.id === parentId)).toBe(false);
+    expect((await relay.api<{ id: string }[]>('/api/conversations')).some((c) => c.id === branchRes.id)).toBe(true);
+
+    // 3. Automation conversation can be deleted directly from the chat header ⋯ menu.
+    const autoId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Daily automation');
+    await relay.api(`/api/conversations/${autoId}/schedule`, {
+      method: 'PUT',
+      body: { text: 'Check status', repeat: { kind: 'daily', time: '09:00' }, approvals: 'deny', missed: 'skip', enabled: true },
+    });
+    await page.goto(`${relay.base}/#/c/${autoId}`);
+    await expect(page.locator('.schedule-badge')).toBeVisible();
+    await more.click();
+    await expect(deleteBtn).toBeVisible();
+    acceptNextDialog(page);
+    await deleteBtn.click();
+    await expect(homePage(page)).toBeVisible();
+    await expect.poll(async () => (await relay.api<{ id: string }[]>('/api/conversations')).some((c) => c.id === autoId)).toBe(false);
+
+    // 4. Meeting notes conversation can be deleted directly from the chat header ⋯ menu.
+    const meetingId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Weekly sync meeting');
+    await relay.api(`/api/conversations/${meetingId}/meeting`, { body: {} });
+    await page.goto(`${relay.base}/#/c/${meetingId}`);
+    await expect(page.locator('.chat-meeting-icon')).toBeVisible();
+    await more.click();
+    await expect(deleteBtn).toBeVisible();
+    acceptNextDialog(page);
+    await deleteBtn.click();
+    await expect(homePage(page)).toBeVisible();
+    await expect.poll(async () => (await relay.api<{ id: string }[]>('/api/conversations')).some((c) => c.id === meetingId)).toBe(false);
   });
 });

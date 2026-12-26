@@ -1070,3 +1070,22 @@ export function aroundNames(sentence: (names: string) => string): [before: strin
   const [before = '', after = ''] = sentence('\u0000').split('\u0000');
   return [before, after];
 }
+
+/**
+ * Whether the chat header's top-right `⋯` menu can invoke Delete conversation.
+ * Uniform across every conversation kind (regular chat, project task, discovery chat, automation chat,
+ * and meeting notes chat): enabled whenever a loaded conversation and delete handler exist and no delete
+ * request is already in flight. Mirrors `chat_menu_can_delete` in `bend/features.bend`.
+ */
+export function canDeleteFromChatMenu(o: { hasConversation: boolean; hasHandler: boolean; deleting: boolean }): boolean {
+  return o.hasConversation && o.hasHandler && !o.deleting;
+}
+
+/**
+ * Which confirmation message to show before deleting a conversation (shared by the sidebar row menu and
+ * the chat header's top-right `⋯` menu): `'branched'` when child conversations branch from it so the user
+ * knows they are kept, else `'plain'`. Mirrors `chat_delete_confirm_kind` in `bend/features.bend`.
+ */
+export function chatDeleteConfirmKind(branchDescendants: number): 'plain' | 'branched' {
+  return branchDescendants > 0 ? 'branched' : 'plain';
+}

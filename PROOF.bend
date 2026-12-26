@@ -10873,3 +10873,111 @@ def Laws.turn_recalled_fresh_recalled_only():
 
 def Laws.turn_recalled_fresh_empty():
   {==}
+
+def Laws.adjustment_jump_centers_when_panel_fits():
+  {==}
+
+def Laws.adjustment_jump_starts_when_taller_than_view(pp, vp):
+  match pp vp:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.adjustment_jump_starts_when_non_positive(fits):
+  {==}
+
+def Laws.adjustment_jump_stops_after_user_interaction(hidden):
+  match hidden:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.adjustment_jump_stops_when_hidden(interacted):
+  {==}
+
+def Laws.chat_menu_delete_uniform_across_all_kinds(kind):
+  match kind:
+    case Feat.ChatNormal{}:
+      {==}
+    case Feat.ChatProject{}:
+      {==}
+    case Feat.ChatDiscovery{}:
+      {==}
+    case Feat.ChatAutomation{}:
+      {==}
+    case Feat.ChatMeeting{}:
+      {==}
+
+def Laws.chat_menu_delete_blocks_reentry(kind, hc, hh):
+  match hc hh:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.chat_menu_delete_requires_loaded_conv(kind, hh, del):
+  {==}
+
+def Laws.chat_delete_branched_uses_branched_confirm():
+  {==}
+
+def Laws.chat_delete_unbranched_uses_plain_confirm():
+  {==}
+
+def Laws.inbox_tab_prefers_notifications_when_present(attn, sugg):
+  {==}
+
+def Laws.inbox_tab_falls_back_to_attention_when_no_notifications(sugg):
+  {==}
+
+def Laws.inbox_tab_falls_back_to_suggestions_when_only_suggestions():
+  {==}
+
+def Laws.inbox_tab_empty_defaults_to_notifications():
+  {==}
+
+def Laws.attention_to_user_with_seq_always_targets_pending_highlight(has_conv):
+  match has_conv:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.attention_to_user_without_seq_targets_pending_section(has_conv):
+  match has_conv:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.attention_adjustments_targets_adjustments_panel(has_conv, has_seq):
+  match has_conv has_seq:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.pending_messages_auto_expand_for_deep_linked_target(user_exp):
+  match user_exp:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.pending_messages_stay_collapsed_within_preview_unless_expanded(has_target):
+  match has_target:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+

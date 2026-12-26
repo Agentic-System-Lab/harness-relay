@@ -1889,3 +1889,88 @@ def discovery_clarify_action(
       ClarifyReuseFollowUp{}
     case True{} _ _:
       ClarifyReuseOnly{}
+
+# Mirrors `adjustmentJumpAlign()` in `src/web/taskGroups.ts`:
+# Jumping to `#<id>-adjustments` centers the panel in the visible scrollport whenever its height is
+# positive and fits within the positive scrollport height, falling back to `JumpStart` only when
+# the panel is taller than the scrollport (or dimensions are non-positive) so its heading stays visible.
+type AdjustmentJumpAlign is Data:
+  JumpCenter{}
+  JumpStart{}
+
+def adjustment_jump_align(
+  panel_positive: Bool,
+  view_positive: Bool,
+  panel_fits_view: Bool
+) -> AdjustmentJumpAlign:
+  match panel_positive view_positive panel_fits_view:
+    case True{} True{} True{}:
+      JumpCenter{}
+    case _ _ _:
+      JumpStart{}
+
+# Mirrors `adjustmentJumpFollowsResize()` in `src/web/taskGroups.ts`:
+# Async layout-shift re-centering stays active only while the panel is visible and before the user interacts.
+def adjustment_jump_follows_resize(panel_hidden: Bool, user_interacted: Bool) -> Bool:
+  match panel_hidden user_interacted:
+    case False{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `pendingMessagesExpanded()` in `src/web/taskGroups.ts`:
+# Pending `to-user` messages expand beyond the preview slice when the user expanded them OR when a
+# targeted `pendingSeq` from the notification inbox sits beyond the preview slice.
+def pending_messages_expanded(
+  user_expanded: Bool,
+  has_target: Bool,
+  target_beyond_preview: Bool
+) -> Bool:
+  match user_expanded has_target target_beyond_preview:
+    case True{} _ _:
+      True{}
+    case False{} True{} True{}:
+      True{}
+    case False{} _ _:
+      False{}
+
+# Mirrors `attentionHref()` in `src/web/inbox.ts`:
+# Clicking a `to-user` item in the notification inbox ALWAYS routes to the project's For me to handle
+# section (with its seq when present), NEVER the source conversation even when `has_conv == True`.
+type AttentionRouteKind is Data:
+  AttnToUser{}
+  AttnAdjustments{}
+  AttnBrief{}
+  AttnOther{}
+
+type AttentionTarget is Data:
+  TargetPendingWithSeq{}
+  TargetPending{}
+  TargetAdjustments{}
+  TargetBrief{}
+  TargetChat{}
+  TargetProject{}
+  TargetLeadSettings{}
+
+def attention_target(
+  kind: AttentionRouteKind,
+  has_group: Bool,
+  has_conv: Bool,
+  has_seq: Bool
+) -> AttentionTarget:
+  match kind has_group has_conv has_seq:
+    case AttnToUser{} True{} _ True{}:
+      TargetPendingWithSeq{}
+    case AttnToUser{} True{} _ False{}:
+      TargetPending{}
+    case AttnAdjustments{} True{} _ _:
+      TargetAdjustments{}
+    case AttnBrief{} _ True{} _:
+      TargetBrief{}
+    case _ _ True{} _:
+      TargetChat{}
+    case _ True{} False{} _:
+      TargetProject{}
+    case _ False{} False{} _:
+      TargetLeadSettings{}
+

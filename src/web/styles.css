@@ -3451,6 +3451,7 @@ details.sub .model-picker {
   min-width: 190px;
   max-height: calc(100dvh - 64px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   margin-left: 0;
   padding: 6px;
   background: var(--bg);
@@ -3486,6 +3487,27 @@ details.sub .model-picker {
 .chat-head-actions .head-button svg {
   display: block;
   flex-shrink: 0;
+}
+
+.chat-head-actions-divider {
+  flex-shrink: 0;
+  margin: 4px 6px;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.chat-head-actions .head-button.danger {
+  color: var(--danger);
+}
+
+.chat-head-actions .head-button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+@media (pointer: coarse), (max-width: 600px) {
+  .chat-head-actions .head-button {
+    min-height: 44px;
+  }
 }
 
 /* Full access, beside the title on phones and tablets (the badges row shows it on wide screens). */
@@ -15066,14 +15088,13 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
   justify-content: flex-end;
 }
 
-/* The inbox's part: above the notifications, apart from them by a line. */
+/* The inbox's suggestions tab panel content. */
 .inbox-suggestions {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0 8px 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
+  margin: 0;
+  padding: 0;
 }
 
 .inbox-suggestions h3 {
@@ -18033,10 +18054,78 @@ mark.side-follow-up-mark:focus-visible {
   }
 }
 
-.inbox-attention {
-  margin-bottom: 12px;
-  padding-bottom: 12px;
+.inbox-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 2px 10px;
+  margin-bottom: 4px;
   border-bottom: 1px solid var(--border);
+}
+
+.inbox-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.inbox-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.inbox-tab:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.inbox-tab[aria-selected='true'] {
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.inbox-tab-count {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2, var(--surface));
+  color: var(--muted);
+}
+
+.inbox-tab[aria-selected='true'] .inbox-tab-count {
+  background: color-mix(in srgb, var(--info) 20%, transparent);
+  color: var(--info);
+}
+
+@media (pointer: coarse), (max-width: 600px) {
+  .inbox-tab {
+    min-height: 44px;
+  }
+}
+
+.inbox-attention {
+  margin: 0;
+  padding: 0;
 }
 
 .inbox-attention h3 {

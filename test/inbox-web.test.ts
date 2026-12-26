@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { ATTENTION_KINDS } from '../src/shared/attention';
 import type { InboxItem, InboxSummary } from '../src/shared/types';
 import {
   BADGE_MAX,
   EMPTY_INBOX,
+  INBOX_TABS,
+  attentionHref,
   badgeText,
+  defaultInboxTab,
   inboxHref,
   inboxLine,
   inboxTone,
   markedRead,
+  nextInboxTab,
   readOnView,
   readPayloadFor,
   readViewKey,
@@ -193,5 +198,38 @@ describe('the notification inbox in the page', () => {
     expect(
       sameSummary({ unread: 0, unreadIn: [], workspaceAskRunning: false }, { unread: 0, unreadIn: [], workspaceAskRunning: true }),
     ).toBe(false);
+  });
+
+  it('orders single-row inbox tabs, picks default tab deterministically, and navigates with keyboard arrows', () => {
+    expect(INBOX_TABS).toEqual(['notifications', 'attention', 'suggestions']);
+    expect(defaultInboxTab({ notifications: 2, attention: 5, suggestions: 1 })).toBe('notifications');
+    expect(defaultInboxTab({ notifications: 0, attention: 5, suggestions: 1 })).toBe('attention');
+    expect(defaultInboxTab({ notifications: 0, attention: 0, suggestions: 1 })).toBe('suggestions');
+    expect(defaultInboxTab({ notifications: 0, attention: 0, suggestions: 0 })).toBe('notifications');
+
+    expect(nextInboxTab('notifications', 'ArrowRight')).toBe('attention');
+    expect(nextInboxTab('suggestions', 'ArrowRight')).toBe('notifications');
+    expect(nextInboxTab('notifications', 'ArrowLeft')).toBe('suggestions');
+    expect(nextInboxTab('attention', 'Home')).toBe('notifications');
+    expect(nextInboxTab('notifications', 'End')).toBe('suggestions');
+  });
+
+  it('routes inbox to-user attention items to the project pending section with highlight seq and localizes every AttentionKind', () => {
+    // Even when `conversationId` names the source task, `to-user` opens the project's For me to handle section.
+    expect(attentionHref({ kind: 'to-user', ref: { groupId: 'g/1', taskSeq: 19, conversationId: 'c1' } })).toBe('#/task/g%2F1/pending/19');
+    expect(attentionHref({ kind: 'to-user', ref: { groupId: 'g1', conversationId: 'c1' } })).toBe('#/task/g1/pending');
+    expect(attentionHref({ kind: 'adjustments', ref: { groupId: 'g1' } })).toBe('#/task/g1/adjustments');
+    expect(attentionHref({ kind: 'brief', ref: { groupId: 'g1', conversationId: 'c1' } })).toBe('#/c/c1/brief');
+    expect(attentionHref({ kind: 'answer', ref: { conversationId: 'c2' } })).toBe('#/c/c2');
+    expect(attentionHref({ kind: 'memory-review', ref: { noteId: 'n1' } })).toBe('#/settings/lead');
+
+    // Every AttentionKind has non-empty localized labels in both English and Traditional Chinese (never raw key fallback).
+    for (const kind of ATTENTION_KINDS) {
+      expect(en.longTerm.attentionKindLabels[kind]).toBeTruthy();
+      expect(zhTW.longTerm.attentionKindLabels[kind]).toBeTruthy();
+      expect(zhTW.longTerm.attentionKindLabels[kind]).not.toBe(kind);
+    }
+    expect(en.longTerm.attentionKindLabels['to-user']).toBe('Project message');
+    expect(zhTW.longTerm.attentionKindLabels['to-user']).toBe('專案訊息');
   });
 });

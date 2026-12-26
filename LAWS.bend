@@ -8197,3 +8197,89 @@ law turn_recalled_fresh_recalled_only:
 
 law turn_recalled_fresh_empty:
   {Feat.turn_recalled_sources(True{}, True{}, False{}, False{}) == Feat.TurnMemNone{} : Feat.TurnMemorySources}
+
+# Project adjustments jump centering (`adjustmentJumpAlign`, `adjustmentJumpFollowsResize`):
+# centers whenever panel fits the visible scrollport, falls back to start when taller or non-positive,
+# and never fights user scroll or hidden panels on layout shifts.
+law adjustment_jump_centers_when_panel_fits:
+  {Proj.adjustment_jump_align(True{}, True{}, True{}) == Proj.JumpCenter{} : Proj.AdjustmentJumpAlign}
+
+law adjustment_jump_starts_when_taller_than_view:
+  for pp: Bool
+  for vp: Bool
+  {Proj.adjustment_jump_align(pp, vp, False{}) == Proj.JumpStart{} : Proj.AdjustmentJumpAlign}
+
+law adjustment_jump_starts_when_non_positive:
+  for fits: Bool
+  {Proj.adjustment_jump_align(False{}, True{}, fits) == Proj.JumpStart{} : Proj.AdjustmentJumpAlign}
+
+law adjustment_jump_stops_after_user_interaction:
+  for hidden: Bool
+  {Proj.adjustment_jump_follows_resize(hidden, True{}) == False{} : Bool}
+
+law adjustment_jump_stops_when_hidden:
+  for interacted: Bool
+  {Proj.adjustment_jump_follows_resize(True{}, interacted) == False{} : Bool}
+
+# Chat top-right menu deletion (`canDeleteFromChatMenu`, `chatDeleteConfirmKind`):
+# uniformly available for regular, project, discovery, automation, and meeting conversations,
+# never re-entrant while deleting, and branched conversations always show the branch-preserving prompt.
+law chat_menu_delete_uniform_across_all_kinds:
+  for kind: Feat.ChatKind
+  {Feat.chat_menu_can_delete(kind, True{}, True{}, False{}) == True{} : Bool}
+
+law chat_menu_delete_blocks_reentry:
+  for kind: Feat.ChatKind
+  for hc: Bool
+  for hh: Bool
+  {Feat.chat_menu_can_delete(kind, hc, hh, True{}) == False{} : Bool}
+
+law chat_menu_delete_requires_loaded_conv:
+  for kind: Feat.ChatKind
+  for hh: Bool
+  for del: Bool
+  {Feat.chat_menu_can_delete(kind, False{}, hh, del) == False{} : Bool}
+
+law chat_delete_branched_uses_branched_confirm:
+  {Feat.chat_delete_confirm_kind(True{}) == Feat.ConfirmBranched{} : Feat.ChatDeleteConfirm}
+
+law chat_delete_unbranched_uses_plain_confirm:
+  {Feat.chat_delete_confirm_kind(False{}) == Feat.ConfirmPlain{} : Feat.ChatDeleteConfirm}
+
+# Inbox tabs & `to-user` pending-section deep-link highlight (`defaultInboxTab`, `attentionHref`, `pendingMessagesExpanded`):
+law inbox_tab_prefers_notifications_when_present:
+  for attn: Bool
+  for sugg: Bool
+  {Feat.default_inbox_tab(True{}, attn, sugg) == Feat.TabNotifications{} : Feat.InboxTabKind}
+
+law inbox_tab_falls_back_to_attention_when_no_notifications:
+  for sugg: Bool
+  {Feat.default_inbox_tab(False{}, True{}, sugg) == Feat.TabAttention{} : Feat.InboxTabKind}
+
+law inbox_tab_falls_back_to_suggestions_when_only_suggestions:
+  {Feat.default_inbox_tab(False{}, False{}, True{}) == Feat.TabSuggestions{} : Feat.InboxTabKind}
+
+law inbox_tab_empty_defaults_to_notifications:
+  {Feat.default_inbox_tab(False{}, False{}, False{}) == Feat.TabNotifications{} : Feat.InboxTabKind}
+
+law attention_to_user_with_seq_always_targets_pending_highlight:
+  for has_conv: Bool
+  {Proj.attention_target(Proj.AttnToUser{}, True{}, has_conv, True{}) == Proj.TargetPendingWithSeq{} : Proj.AttentionTarget}
+
+law attention_to_user_without_seq_targets_pending_section:
+  for has_conv: Bool
+  {Proj.attention_target(Proj.AttnToUser{}, True{}, has_conv, False{}) == Proj.TargetPending{} : Proj.AttentionTarget}
+
+law attention_adjustments_targets_adjustments_panel:
+  for has_conv: Bool
+  for has_seq: Bool
+  {Proj.attention_target(Proj.AttnAdjustments{}, True{}, has_conv, has_seq) == Proj.TargetAdjustments{} : Proj.AttentionTarget}
+
+law pending_messages_auto_expand_for_deep_linked_target:
+  for user_exp: Bool
+  {Proj.pending_messages_expanded(user_exp, True{}, True{}) == True{} : Bool}
+
+law pending_messages_stay_collapsed_within_preview_unless_expanded:
+  for has_target: Bool
+  {Proj.pending_messages_expanded(False{}, has_target, False{}) == False{} : Bool}
+

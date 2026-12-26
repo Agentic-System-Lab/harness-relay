@@ -24,7 +24,7 @@ export type Route =
   | { page: 'schedule' }
   | { page: 'newProject' }
   | { page: 'chat'; id: string; messageId?: string; brief?: true }
-  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true }
+  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true; pendingSeq?: number }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
 
 /**
@@ -161,13 +161,16 @@ export function routeFromHash(hash: string): Route {
   if (h.startsWith('task/') && h.length > 'task/'.length) {
     const rest = h.slice('task/'.length);
     const slash = rest.indexOf('/');
-    const section = slash < 0 ? '' : rest.slice(slash + 1);
+    const tail = slash < 0 ? '' : rest.slice(slash + 1);
     try {
       const id = decodeURIComponent(slash < 0 ? rest : rest.slice(0, slash));
       if (!id) return { page: 'home' };
-      // An unknown section (or none) opens the page at its top; `adjustments` opens the adjustments panel.
-      if (section === 'adjustments') return { page: 'task', id, adjustments: true };
-      return isProjectSection(section) ? { page: 'task', id, section } : { page: 'task', id };
+      // An unknown section (or none) opens the page at its top; `adjustments` opens the adjustments panel;
+      // `pending/<seq>` opens the For me to handle section and highlights that specific to-user message.
+      if (tail === 'adjustments') return { page: 'task', id, adjustments: true };
+      const pendingMatch = /^pending\/([1-9]\d*)$/.exec(tail);
+      if (pendingMatch) return { page: 'task', id, section: 'pending', pendingSeq: Number(pendingMatch[1]) };
+      return isProjectSection(tail) ? { page: 'task', id, section: tail } : { page: 'task', id };
     } catch {
       return { page: 'home' };
     }
@@ -201,7 +204,14 @@ export function hashFor(r: Route): string {
     if (r.brief) return `#/c/${r.id}/brief`;
     return r.messageId ? `#/c/${r.id}/${encodeURIComponent(r.messageId)}` : `#/c/${r.id}`;
   }
-  if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}${r.adjustments ? '/adjustments' : r.section ? `/${r.section}` : ''}`;
+  if (r.page === 'task') {
+    const base = `#/task/${encodeURIComponent(r.id)}`;
+    if (r.adjustments) return `${base}/adjustments`;
+    if (r.section === 'pending' && r.pendingSeq !== undefined && Number.isInteger(r.pendingSeq) && r.pendingSeq > 0) {
+      return `${base}/pending/${r.pendingSeq}`;
+    }
+    return r.section ? `${base}/${r.section}` : base;
+  }
   if (r.page === 'settings') {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';

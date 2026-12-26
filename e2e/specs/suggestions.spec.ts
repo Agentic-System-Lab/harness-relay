@@ -101,7 +101,9 @@ test.describe('suggestions to explore in a new install', () => {
     await expect.poll(() => bellSays(1), { timeout: 15_000 }).toBe(true);
     await bell(page).click();
     const dialog = inbox(page);
-    await expect(dialog.getByRole('heading', { name: 'Worth exploring' })).toBeVisible();
+    const suggestionsTab = dialog.getByRole('tab', { name: /Suggestions/ });
+    await suggestionsTab.click();
+    await expect(suggestionsTab).toHaveAttribute('aria-selected', 'true');
     const waiting = dialog.getByRole('article', { name: TOPIC });
     await expect(waiting.getByRole('button', { name: 'Explore' })).toBeVisible();
     await expect.poll(() => bellSays(0), { timeout: 15_000 }).toBe(true);
@@ -109,7 +111,6 @@ test.describe('suggestions to explore in a new install', () => {
     await waiting.getByRole('button', { name: 'Not interested' }).click();
     await waiting.getByLabel('Why not? (optional)').fill('I know CI caching well');
     await waiting.getByRole('button', { name: 'Mark not interested' }).click();
-    await expect(dialog.getByRole('heading', { name: 'Worth exploring' })).toHaveCount(0);
     await expect(dialog.getByRole('article')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
 
@@ -151,6 +152,9 @@ test.describe('suggestions to explore', () => {
     await lookNow(relay);
     await page.goto(`${relay.base}/#/`);
     await bell(page).click();
+    await inbox(page)
+      .getByRole('tab', { name: /Suggestions/ })
+      .click();
     await inbox(page).getByRole('article', { name: TOPIC }).getByRole('button', { name: 'Explore' }).click();
     await expect(inbox(page)).toHaveCount(0);
     await expect(page).toHaveURL(/#\/c\//);
@@ -223,6 +227,9 @@ test.describe('suggestions to explore', () => {
     // The sidebar has its chat; the inbox shows it explored, with its chat.
     await expect(page.locator('.sidebar').getByText('Outside: “Add a dark mode to my site”')).toBeVisible();
     await bell(page).click();
+    await inbox(page)
+      .getByRole('tab', { name: /Suggestions/ })
+      .click();
     const card = inbox(page).getByRole('article', { name: s.topic });
     await expect(card).toContainText('Explored for you');
     await expect(card).toContainText('From: Claude Code (site)');
@@ -243,6 +250,9 @@ test.describe('suggestions to explore on a phone', () => {
     await lookNow(relay);
     await page.goto(`${relay.base}/#/inbox`);
     // The link opens the inbox over the start page.
+    await inbox(page)
+      .getByRole('tab', { name: /Suggestions/ })
+      .click();
     const card = inbox(page).getByRole('article', { name: TOPIC });
     await expect(card).toBeVisible();
     await expect(page).toHaveURL(/#\/$/);

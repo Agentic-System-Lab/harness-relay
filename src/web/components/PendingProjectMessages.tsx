@@ -5,7 +5,7 @@ import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskSched
 import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
-import { awaitsReview, awaitsShare, offersReadNow, type TaskDecision } from '../taskGroups';
+import { awaitsReview, awaitsShare, offersReadNow, pendingMessagesExpanded, type TaskDecision } from '../taskGroups';
 import { ArrowUpRightIcon, ClockIcon } from './icons';
 
 const PREVIEW = 3;
@@ -27,6 +27,7 @@ export function PendingProjectMessages({
   scheduleProposals = [],
   waiting,
   messages,
+  highlightedSeq,
   threads,
   formatTime,
   onHandle,
@@ -46,6 +47,8 @@ export function PendingProjectMessages({
   scheduleProposals?: TaskScheduleProposal[];
   waiting: Record<string, number>;
   messages: TaskMessage[];
+  /** Pending `to-user` message seq jumped to from the notification inbox: auto-expanded and highlighted. */
+  highlightedSeq?: number;
   threads: TaskThread[];
   formatTime: (ms: number) => string;
   onHandle: (messageId: string) => Promise<boolean>;
@@ -62,6 +65,7 @@ export function PendingProjectMessages({
   const list = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const [all, setAll] = useState(false);
+  const showAll = pendingMessagesExpanded(messages, highlightedSeq, all, PREVIEW);
   const [saving, setSaving] = useState<string>();
   const [reading, setReading] = useState<string>();
   const zone = browserTimeZone();
@@ -299,11 +303,17 @@ export function PendingProjectMessages({
               </li>
             );
           })}
-          {(all ? messages : messages.slice(0, PREVIEW)).map((message) => {
+          {(showAll ? messages : messages.slice(0, PREVIEW)).map((message) => {
             const from = message.from;
             const chat = from && threads.find((thread) => thread.id === from.threadId);
+            const highlighted = highlightedSeq === message.seq;
             return (
-              <li key={message.id}>
+              <li
+                key={message.id}
+                id={`${heading}-msg-${message.seq}`}
+                data-pending-seq={message.seq}
+                className={highlighted ? 'project-pending-highlight' : undefined}
+              >
                 <div className="project-pending-meta muted small">
                   <span>{from ? `${chat?.title ?? from.title} · @${from.name}` : k.fromUser}</span>
                   <time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time>
@@ -342,8 +352,8 @@ export function PendingProjectMessages({
         </ol>
       )}
       {messages.length > PREVIEW && (
-        <button type="button" className="link-button" aria-controls={list} aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? k.fewerPending : k.showPending(messages.length - PREVIEW)}
+        <button type="button" className="link-button" aria-controls={list} aria-expanded={showAll} onClick={() => setAll(!showAll)}>
+          {showAll ? k.fewerPending : k.showPending(messages.length - PREVIEW)}
         </button>
       )}
     </section>
