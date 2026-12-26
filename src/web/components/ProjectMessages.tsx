@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { defaultProjectMessageSort } from '../../shared/projectAsk';
 import { snippetAround } from '../../shared/search';
-import { TASK_LIMITS, type TaskMessage } from '../../shared/types';
+import { TASK_LIMITS, type ProjectMessageSort, type TaskMessage } from '../../shared/types';
 import { api } from '../api';
 import { useI18n, useT } from '../i18n';
 import { scrollInContainer } from '../scroll';
@@ -42,6 +43,7 @@ export function ProjectMessages({ id, recent, pending, updatedAt, titleOf, openA
   const [query, setQuery] = useState('');
   const [sender, setSender] = useState('');
   const [recipient, setRecipient] = useState('');
+  const [sort, setSort] = useState<ProjectMessageSort>(() => defaultProjectMessageSort());
   const [selected, setSelected] = useState('');
   const [history, setHistory] = useState<TaskMessage[] | null>(null);
   const [error, setError] = useState('');
@@ -51,7 +53,7 @@ export function ProjectMessages({ id, recent, pending, updatedAt, titleOf, openA
   const resultId = (messageId: string) => `${prefix}-result-${messageId}`;
   const entryId = (messageId: string) => `${prefix}-entry-${messageId}`;
   const nextFocus = useRef('');
-  const latestSeq = recent.at(-1)?.seq;
+  const latestSeq = recent.reduce((max, m) => Math.max(max, m.seq), 0);
   const pendingIds = pending.map((m) => m.id).join(',');
   const askStatuses = recent
     .filter((m) => m.askId)
@@ -120,9 +122,9 @@ export function ProjectMessages({ id, recent, pending, updatedAt, titleOf, openA
   const searching = Boolean(phrase || sender || recipient);
   const retained = needsHistory ? history : recent;
   const historyError = needsHistory && error;
-  const rows = messageRows(retained ?? recent, titleOf, k);
+  const rows = messageRows(retained ?? recent, titleOf, k, sort);
   const results = searching && !selected && retained ? searchMessages(rows, terms, sender, recipient) : [];
-  const feed = !selected && needsHistory ? messageRows(recent, titleOf, k) : rows;
+  const feed = !selected && needsHistory ? messageRows(recent, titleOf, k, sort) : rows;
 
   return (
     <section className="task-section project-messages" aria-labelledby={`${id}-messages`}>
@@ -167,6 +169,13 @@ export function ProjectMessages({ id, recent, pending, updatedAt, titleOf, openA
             setSelected('');
           }}
         />
+        <label className="task-party-filter task-message-sort small">
+          <span>{search.sort}</span>
+          <select value={sort} onChange={(event) => setSort(event.target.value as ProjectMessageSort)}>
+            <option value="newest">{search.orders.newest}</option>
+            <option value="oldest">{search.orders.oldest}</option>
+          </select>
+        </label>
       </div>
       {historyError && (
         <div className="task-history-error">
@@ -228,8 +237,8 @@ export function ProjectMessages({ id, recent, pending, updatedAt, titleOf, openA
           )}
           {feed.length ? (
             <div className="task-message-feed" role="group" aria-label={k.messages} tabIndex={0}>
-              {messageDays(feed, formats.day).map((group) => (
-                <div className="task-message-day" key={group.rows[0]!.message.id}>
+              {messageDays(feed, formats.day).map((group, idx) => (
+                <div className="task-message-day" key={`${group.day}-${idx}`}>
                   <h3>{group.day}</h3>
                   <ol className="task-messages">
                     {group.rows.map((row) => {

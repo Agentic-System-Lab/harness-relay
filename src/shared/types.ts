@@ -5947,12 +5947,18 @@ export interface ProjectAskThread {
   messages: ProjectAskMessage[];
 }
 
+/** Time sort direction for Project Messages (`newest` by default). */
+export type ProjectMessageSort = 'newest' | 'oldest';
+
 /** Response from `POST /api/groups/:id/task/ask` when starting a background Ask-the-Project turn. */
 export interface ProjectAskStartResponse {
   thread: ProjectAskThread;
   /** Created `task_messages` row when starting a new Q&A thread from Project Messages; omitted on side-panel follow-ups. */
   message?: TaskMessage;
 }
+
+/** Live Server-Sent Events emitted by `GET /api/groups/:id/task/asks/:askId/events`. */
+export type ProjectAskStreamEvent = { type: 'thread'; thread: ProjectAskThread } | { type: 'delta'; messageId: string; text: string };
 
 /** Bounds for global Ask-the-Lead workspace Q&A & routing (`POST /api/workspace/ask`). */
 export const WORKSPACE_ASK_LIMITS = {

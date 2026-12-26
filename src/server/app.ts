@@ -3088,6 +3088,95 @@ export function createApp({
     return c.json(orchestrator.projectAskThread(group.id, c.req.param('askId')));
   });
 
+  app.get('/api/groups/:id/task/asks/:askId/events', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const askId = c.req.param('askId');
+    // Validate project & thread ownership before opening the SSE stream (404 on missing/cross-project).
+    orchestrator.projectAskThread(group.id, askId);
+    const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
+    const SSE_MAX_QUEUE_EVENTS = 500;
+    const res = streamSSE(c, async (stream) => {
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const queue: string[] = [];
+      let queuedBytes = 0;
+      const notify = () => {
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const enqueue = (payload: string) => {
+        if (closed || stream.aborted) return;
+        const bytes = Buffer.byteLength(payload);
+        if (queue.length > 0 && (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES)) {
+          closed = true;
+          queue.length = 0;
+          queuedBytes = 0;
+          unsubscribe();
+          stream.abort();
+          notify();
+          return;
+        }
+        queue.push(payload);
+        queuedBytes += bytes;
+        notify();
+      };
+      const unsubscribe = orchestrator.subscribeProjectAsk(group.id, askId, (ev) => {
+        if (closed) return;
+        enqueue(JSON.stringify(ev));
+      });
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      try {
+        let initialThread: ReturnType<typeof orchestrator.projectAskThread>;
+        try {
+          initialThread = orchestrator.projectAskThread(group.id, askId);
+        } catch {
+          return;
+        }
+        const initial = JSON.stringify({ type: 'thread', thread: initialThread });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: initial });
+        while (!stream.aborted && !closed) {
+          if (queue.length) {
+            const next = queue.shift()!;
+            queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(next));
+            await stream.writeSSE({ data: next });
+            continue;
+          }
+          let timedOut = false;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              timedOut = true;
+              resolve();
+            }, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          if (timedOut && !stream.aborted && !closed) {
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+      } finally {
+        closed = true;
+        unsubscribe();
+        unsubRevoke();
+        notify();
+      }
+    });
+    res.headers.set('cache-control', 'no-store');
+    return res;
+  });
+
   app.post('/api/groups/:id/task/asks/:askId/stop', (c) => {
     const group = getTaskGroup(c.req.param('id'));
     return c.json(orchestrator.stopProjectAsk(group.id, c.req.param('askId')));
@@ -3199,10 +3288,9 @@ export function createApp({
   app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
 
   app.get('/api/workspace/ask/events', (c) => {
-    c.header('cache-control', 'no-store');
     const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
     const SSE_MAX_QUEUE_EVENTS = 500;
-    return streamSSE(c, async (stream) => {
+    const res = streamSSE(c, async (stream) => {
       let closed = false;
       let wake: (() => void) | undefined;
       const queue: string[] = [];
@@ -3274,6 +3362,8 @@ export function createApp({
         notify();
       }
     });
+    res.headers.set('cache-control', 'no-store');
+    return res;
   });
 
   app.post('/api/workspace/ask', async (c) => {

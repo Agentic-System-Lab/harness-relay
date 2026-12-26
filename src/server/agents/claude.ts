@@ -1915,9 +1915,14 @@ export interface ClaudeControlRequest {
 }
 
 /** Parses `claude -p --output-format stream-json --verbose --include-partial-messages`. */
-export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (req: ClaudeControlRequest) => void) {
+export function createClaudeParser(
+  emit: (e: AgentEvent) => void,
+  onControl?: (req: ClaudeControlRequest) => void,
+  opts?: { streamStructuredOutput?: boolean },
+) {
   const openTextBlocks = new Set<number>();
   const thinkingBlocks = new Set<number>();
+  const structuredBlocks = new Set<number>();
   const streamedMessages = new Set<string>();
   /** Tool calls shown as something else (the to-do list), so their results are not tool rows. */
   const hiddenTools = new Set<string>();
@@ -2030,14 +2035,31 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
         if (e.type === 'message_start' && e.message?.id) streamedMessages.add(e.message.id);
         if (e.type === 'content_block_start' && e.content_block?.type === 'text') openTextBlocks.add(e.index);
         if (e.type === 'content_block_start' && e.content_block?.type === 'thinking') thinkingBlocks.add(e.index);
+        if (
+          opts?.streamStructuredOutput &&
+          e.type === 'content_block_start' &&
+          e.content_block?.type === 'tool_use' &&
+          e.content_block.name === 'StructuredOutput'
+        ) {
+          structuredBlocks.add(e.index);
+        }
         if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta' && e.delta.text) {
           emit({ type: 'text', text: e.delta.text });
+        }
+        if (
+          e.type === 'content_block_delta' &&
+          e.delta?.type === 'input_json_delta' &&
+          e.delta.partial_json &&
+          structuredBlocks.has(e.index)
+        ) {
+          emit({ type: 'text', text: e.delta.partial_json });
         }
         if (e.type === 'content_block_delta' && e.delta?.type === 'thinking_delta' && e.delta.thinking) {
           emit({ type: 'thinking', text: e.delta.thinking });
         }
         if (e.type === 'content_block_stop') {
           if (openTextBlocks.delete(e.index)) emit({ type: 'text_end' });
+          if (structuredBlocks.delete(e.index)) emit({ type: 'text_end' });
           thinkingBlocks.delete(e.index);
         }
         break;
@@ -2454,7 +2476,7 @@ async function runClaudeTurn(
     );
   };
 
-  const parser = createClaudeParser(o.onEvent, onControl);
+  const parser = createClaudeParser(o.onEvent, onControl, { streamStructuredOutput: Boolean(run.jsonSchema) });
   const initId = `init-${randomUUID()}`;
   // Never once the user stopped the run (the gate below may answer after that).
   let prompted = false;

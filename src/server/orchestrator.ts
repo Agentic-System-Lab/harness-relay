@@ -96,6 +96,7 @@ import type {
   HandoffBlock,
   ProjectAskHistoryEntry,
   ProjectAskStartResponse,
+  ProjectAskStreamEvent,
   ProjectAskThread,
   ProjectBriefDraft,
   ProjectBriefSynthesis,
@@ -2123,8 +2124,9 @@ export class Orchestrator {
   private briefSyntheses = new Map<string, { groupId: string; abort: AbortController }>();
   private briefSynthesisJobs = new Set<Promise<void>>();
   /** In-flight background Ask-the-Project Q&A runs, keyed by `project_ask_threads.id`. */
-  private projectAsks = new Map<string, { groupId: string; abort: AbortController }>();
+  private projectAsks = new Map<string, { groupId: string; messageId: string; abort: AbortController; streamingText: string }>();
   private projectAskJobs = new Set<Promise<void>>();
+  private projectAskListeners = new Map<string, Set<(ev: ProjectAskStreamEvent) => void>>();
   /** In-flight background global Ask-the-Lead run (single-flight), with live partial answer buffer. */
   private workspaceAskRun?: { messageId: string; abort: AbortController; streamingText: string };
   private workspaceAskJobs = new Set<Promise<void>>();
@@ -11415,9 +11417,11 @@ export class Orchestrator {
 
     const askId = thread.id;
     const controller = new AbortController();
-    this.projectAsks.set(askId, { groupId, abort: controller });
+    const runState = { groupId, messageId: agentMessageId, abort: controller, streamingText: '' };
+    this.projectAsks.set(askId, runState);
     const lang = currentLang();
     const excludeMessageId = message?.id;
+    this.emitProjectAsk(groupId, askId, { type: 'thread', thread });
 
     const mine = () =>
       projectAskCommitAllowed(
@@ -11426,6 +11430,27 @@ export class Orchestrator {
         Boolean(this.store.getGroup(groupId)?.task),
         this.store.projectAskMessageStatus(askId, agentMessageId) === 'streaming',
       );
+
+    let lastEmitAt = 0;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const emitDelta = (text: string) => {
+      if (!mine()) return;
+      runState.streamingText = text;
+      const now = Date.now();
+      if (now - lastEmitAt >= 40) {
+        lastEmitAt = now;
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        this.emitProjectAsk(groupId, askId, { type: 'delta', messageId: agentMessageId, text });
+      } else if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = undefined;
+          if (!mine()) return;
+          lastEmitAt = Date.now();
+          this.emitProjectAsk(groupId, askId, { type: 'delta', messageId: agentMessageId, text: runState.streamingText });
+        }, 40);
+      }
+    };
 
     const job = withLang(lang, async () => {
       try {
@@ -11442,25 +11467,39 @@ export class Orchestrator {
           cleanedHistory,
           controller.signal,
           known,
-          { askId, excludeMessageId },
+          { askId, excludeMessageId, onPartialAnswer: emitDelta },
         );
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
         if (!mine()) return;
-        this.store.finishProjectAskMessage(groupId, askId, agentMessageId, {
+        const committed = this.store.finishProjectAskMessage(groupId, askId, agentMessageId, {
           status: 'done',
           text: reply.answer,
           suggestedTasks: reply.suggestedTasks,
           suggestedAdjustment: reply.suggestedAdjustment,
           meta: reply.meta,
         });
+        if (!committed) return;
+        if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
+        const updated = this.store.projectAskThread(groupId, askId);
+        if (updated) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
       } catch (err) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
         if (!mine()) return;
         const detail = err instanceof Error ? err.message : String(err);
-        this.store.finishProjectAskMessage(groupId, askId, agentMessageId, {
+        const committed = this.store.finishProjectAskMessage(groupId, askId, agentMessageId, {
           status: 'error',
           error: detail,
         });
+        if (!committed) return;
+        if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
+        const updated = this.store.projectAskThread(groupId, askId);
+        if (updated) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
       }
     }).finally(() => {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
       this.projectAskJobs.delete(job);
       if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
     });
@@ -11468,12 +11507,48 @@ export class Orchestrator {
     return { thread, ...(message ? { message } : {}) };
   }
 
-  /** Reads a persisted Ask-the-Project thread belonging to `groupId` (`GET /api/groups/:id/task/asks/:askId`). */
+  /** Subscribes to live Ask-the-Project stream events (text deltas and thread transitions) for one thread. */
+  subscribeProjectAsk(groupId: string, askId: string, listener: (ev: ProjectAskStreamEvent) => void): () => void {
+    const key = `${groupId}\0${askId}`;
+    let set = this.projectAskListeners.get(key);
+    if (!set) {
+      set = new Set();
+      this.projectAskListeners.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = this.projectAskListeners.get(key);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.projectAskListeners.delete(key);
+    };
+  }
+
+  private emitProjectAsk(groupId: string, askId: string, ev: ProjectAskStreamEvent): void {
+    const set = this.projectAskListeners.get(`${groupId}\0${askId}`);
+    if (!set) return;
+    for (const listener of set) {
+      try {
+        listener(ev);
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
+  }
+
+  /** Reads a persisted Ask-the-Project thread belonging to `groupId`, merging any in-flight live streamed text (`GET /api/groups/:id/task/asks/:askId`). */
   projectAskThread(groupId: string, askId: string): ProjectAskThread {
     if (!this.store.getGroup(groupId)?.task) throw new HttpError(409, t().notTaskGroup);
     const thread = this.store.projectAskThread(groupId, askId);
     if (!thread) throw new HttpError(404, t().projectAskNotFound);
-    return thread;
+    const active = this.projectAsks.get(askId);
+    if (!active || active.groupId !== groupId || !active.streamingText) return thread;
+    return {
+      ...thread,
+      messages: thread.messages.map((m) =>
+        m.id === active.messageId && m.status === 'streaming' ? { ...m, text: active.streamingText } : m,
+      ),
+    };
   }
 
   /** Stops an in-flight background Ask-the-Project run and returns the updated thread (`POST .../asks/:askId/stop`). */
@@ -11482,11 +11557,16 @@ export class Orchestrator {
     const existing = this.store.projectAskThread(groupId, askId);
     if (!existing) throw new HttpError(404, t().projectAskNotFound);
     const active = this.projectAsks.get(askId);
+    const hadActive = Boolean(active && active.groupId === groupId) || existing.messages.some((m) => m.status === 'streaming');
+    let partialText: string | undefined;
     if (active && active.groupId === groupId) {
+      partialText = active.streamingText || undefined;
       this.projectAsks.delete(askId);
       active.abort.abort();
     }
-    return this.store.stopProjectAskThread(groupId, askId) ?? existing;
+    const updated = this.store.stopProjectAskThread(groupId, askId, Date.now(), partialText) ?? existing;
+    if (hadActive) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
+    return updated;
   }
 
   /** Cancels all in-flight Ask-the-Project background runs belonging to `groupId`. */

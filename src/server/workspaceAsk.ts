@@ -218,13 +218,17 @@ function holdBackPartialSecret(text: string, knownSecretValues: readonly string[
  * the end of the buffer, holding back partial secret prefixes while unclosed, and redacting secret
  * patterns/values before emitting. Linear O(N) scan.
  */
-export function extractStreamingJsonAnswer(raw: string, knownSecretValues: readonly string[] = []): string {
+export function extractStreamingJsonAnswer(
+  raw: string,
+  knownSecretValues: readonly string[] = [],
+  maxChars: number = WORKSPACE_ASK_LIMITS.answerChars,
+): string {
   const keyMatch = /"answer"\s*:\s*"/.exec(raw);
   if (!keyMatch) return '';
   let i = keyMatch.index + keyMatch[0].length;
   let out = '';
   let closed = false;
-  const max = WORKSPACE_ASK_LIMITS.answerChars;
+  const max = maxChars;
   while (i < raw.length && out.length < max) {
     const ch = raw[i]!;
     if (ch === '"') {

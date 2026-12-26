@@ -2714,4 +2714,44 @@ describe("a working directory's own Claude Code setup", () => {
       expect(plain.start.args).not.toContain('--setting-sources');
     });
   });
+
+  describe('createClaudeParser structured output streaming', () => {
+    it('emits text deltas for StructuredOutput input_json_delta only when streamStructuredOutput is enabled', () => {
+      const feed = (streamStructuredOutput: boolean) => {
+        const events: unknown[] = [];
+        const parser = createClaudeParser((e) => events.push(e), undefined, { streamStructuredOutput });
+        const lines = [
+          // Regular Read tool input_json_delta must NEVER be emitted as text even when streamStructuredOutput is enabled.
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't1', name: 'Read' } },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"file_path":"a.ts"}' } },
+          },
+          { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+          // Synthetic StructuredOutput tool_use streams JSON deltas when streamStructuredOutput is enabled.
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't2', name: 'StructuredOutput' } },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"answer":"Hello ' } },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: 'world"}' } },
+          },
+          { type: 'stream_event', event: { type: 'content_block_stop', index: 1 } },
+        ];
+        for (const line of lines) parser.handle(JSON.stringify(line));
+        return events;
+      };
+
+      expect(feed(true)).toEqual([{ type: 'text', text: '{"answer":"Hello ' }, { type: 'text', text: 'world"}' }, { type: 'text_end' }]);
+      expect(feed(false)).toEqual([]);
+    });
+  });
 });

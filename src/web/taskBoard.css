@@ -2339,7 +2339,8 @@ a.task-badge span {
   }
 
   .task-new-card input,
-  .task-message-search > input {
+  .task-message-search > input,
+  .task-message-sort {
     grid-column: 1 / -1;
   }
 
