@@ -10287,4 +10287,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend gh_help_decision against real ghHelpView and itemHref', async () => {
+    const inst = await load('install_lifecycle');
+    const { ghHelpView } = await import('../src/web/share');
+    const { itemHref } = await import('../src/web/route');
+    const modeToTag = {
+      'signed-in': 'GhHelpSignedIn',
+      'install-in-settings': 'GhHelpInstallSettings',
+      'sign-in': 'GhHelpSignIn',
+    } as const;
+    const problems = [
+      { ts: 'gh-missing' as const, bend: { $: 'GhProbMissing' } },
+      { ts: 'gh-signed-out' as const, bend: { $: 'GhProbSignedOut' } },
+    ];
+    for (const prob of problems) {
+      for (const signedIn of [false, true]) {
+        const bendDec = inst.gh_help_decision!(prob.bend, signedIn);
+        const tsView = ghHelpView(prob.ts, signedIn);
+        expect(modeToTag[tsView.mode], `${prob.ts}/${signedIn}:mode`).toBe((inst.gh_help_mode!(bendDec) as { $: string }).$);
+        const routesToSettings = tsView.settingsItem === 'github';
+        expect(routesToSettings, `${prob.ts}/${signedIn}:settings`).toBe(Boolean(inst.gh_help_routes_to_settings!(bendDec)));
+        if (routesToSettings) {
+          expect(itemHref(tsView.settingsItem!)).toBe('#/settings/apps/github');
+        }
+        expect(tsView.showSignIn, `${prob.ts}/${signedIn}:signin`).toBe(Boolean(inst.gh_help_shows_signin!(bendDec)));
+        expect(tsView.showTerminalLogin, `${prob.ts}/${signedIn}:terminal`).toBe(Boolean(inst.gh_help_shows_terminal!(bendDec)));
+      }
+    }
+  });
 });

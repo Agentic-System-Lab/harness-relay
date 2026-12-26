@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  GH_MISSING,
   SHARE_FILES_MAX,
   SHARE_FILES_MAX_BYTES,
   SHARE_FILE_MAX_BYTES,
   SHARE_FILE_REFUSED,
   SHARE_MAX_BYTES,
   type Conversation,
-  type GH_MISSING,
   type GH_SIGNED_OUT,
   type ShareFileInfo,
   type ShareFileRef,
@@ -344,8 +344,8 @@ export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
       {streaming && phase === 'idle' && !link && <p className="muted small">{s.streaming}</p>}
       {gh && (
         <div className="share-gh">
-          <p>{s.signInFirst}</p>
-          <GhHelp problem={gh} retry={s.gh.retryLink} onSignedIn={() => canCreateNow.current && void create()} />
+          <p>{gh === GH_MISSING ? s.installFirst : s.signInFirst}</p>
+          <GhHelp problem={gh} retry={s.gh.retryLink} onSignedIn={() => canCreateNow.current && void create()} onNavigate={onClose} />
         </div>
       )}
       {error &&

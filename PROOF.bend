@@ -10135,3 +10135,36 @@ def Laws.default_folder_create_failure_falls_back_to_home():
 
 def Laws.default_folder_create_success_keeps_chats():
   {==}
+
+# --- GitHub CLI missing / signed-out guidance (`src/web/share.ts`) ----------
+
+def Laws.gh_help_missing_routes_to_settings():
+  {==}
+
+def Laws.gh_help_signed_out_offers_signin():
+  {==}
+
+def Laws.gh_help_signed_in_clears_actions(prob):
+  match prob:
+    case Inst.GhProbMissing{}:
+      {==}
+    case Inst.GhProbSignedOut{}:
+      {==}
+
+def Laws.gh_help_missing_never_shows_signin_or_terminal(signed_in):
+  match signed_in:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.gh_help_settings_and_terminal_exclusive(prob, signed_in):
+  match prob signed_in:
+    case Inst.GhProbMissing{} False{}:
+      {==}
+    case Inst.GhProbMissing{} True{}:
+      {==}
+    case Inst.GhProbSignedOut{} False{}:
+      {==}
+    case Inst.GhProbSignedOut{} True{}:
+      {==}

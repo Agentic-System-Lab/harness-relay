@@ -139,6 +139,7 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
   };
   /** Whether the dialog is still open, for what an upload says once it is done (set on each mount: StrictMode mounts twice). */
   const live = useRef(true);
+  const restoreFocus = useRef(true);
   useEffect(() => {
     live.current = true;
     return () => {
@@ -277,6 +278,7 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
       portal
       className="report-dialog"
       onClose={close}
+      restoreFocus={restoreFocus}
       dialogProps={{ onPaste, onDragOver, onDrop }}
       footer={(cancel) => (
         <>
@@ -439,6 +441,10 @@ export function ReportDialog({ providers, initialKind, onClose }: Props) {
               problem={gh.problem}
               retry={gh.action === 'upload' ? r.shots.retryUpload : t.share.gh.retryRemove}
               onSignedIn={gh.action === 'upload' ? uploadShots : removeUpload}
+              onNavigate={() => {
+                restoreFocus.current = false;
+                close();
+              }}
             />
             {waiting && <p className="small muted">{r.shots.fallback}</p>}
           </>
