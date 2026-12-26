@@ -40,7 +40,7 @@ src/
   shared/family.ts         一串分支對話：每個對話的上一層與頂端，頂端刪除後也一樣（伺服器與介面共用）
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   shared/projectProgress.ts 階層式專案進度模型（以執行任務為主骨架、未完成任務的卡片採有界子進度，嚴格避免假 100%，對應 `bend/projects.bend`）
-  shared/projectAsk.ts     「詢問整個專案」純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛、唯讀任務推薦條件與明確啟動專案調整檢視守衛（對應 `bend/projects.bend`）
+  shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
   shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機檔案與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
@@ -345,7 +345,7 @@ src/
     notebook.ts            讀取 Jupyter notebook 來預覽：儲存格與輸出，圖片只用 notebook 自己的
     delimited.ts           純函式 RFC 4180 CSV／TSV 解析器（含 Unix TSV 退回與截斷末列捨棄）及「檔案」面板檢視模式邏輯（已於 bend/features.bend 證明）
     briefFormat.ts         `ProjectBriefDialog` 友善排版工具列（`applyBriefFormat`）與依專案階段決定儲存後接續動作（`briefSaveAction`）的純函式邏輯
-    projectMessages.ts     看板的訊息：列、日期、寄件與收件對象，以及搜尋（messageRows、searchMessages）
+    projectMessages.ts     看板的訊息（支援時間排序，預設最新優先）：列、日期、寄件與收件對象，以及搜尋（messageRows、searchMessages）
     workspaceAsk.ts        `LeadAskPanel` 的純用戶端導向解析（`resolveWorkspaceRoute`）與單調合併快照工具（`mergeWorkspaceAskThread`）
     questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段、可計費的 token 與費用小計（`rowCountsInReportedSubtotal`，於 bend/cost_optimization.bend 證明），以及每回合工具壓縮節省估算（`totalEstimatedSavedTokens`）
     connectors.ts          郵件與行事曆帳號表單的非 React 部分：各服務常用的伺服器、新帳號的 id、表單要儲存什麼
@@ -742,8 +742,9 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/groups/:id/task/attachments/:attachmentId` | 下載專案目標的附件。資料夾以 ZIP 提供 |
 | `POST /api/groups/:id/task/messages` | `{ text, to? }` → `TaskMessage`。最多 4000 字。`to` 指定對話，閒置時會開始一回合。省略 `to` 時由各任務在下一回合讀取。從看板傳給自己（`toUser: true`）或偽造 `toLead: true` 皆回 400；成員使用 `<task-message to="user">` 將訊息交給使用者 |
 | `POST /api/groups/:id/task/ask` | `{ question, threadId? }` → `ProjectAskStartResponse`（`{ thread, message? }`）。在背景啟動首席成員嚴格唯讀問答（`dataOnly: true`），綜覽專案目標、規格、各任務摘要、看板卡片、近期訊息與專案資料夾，絕不喚醒任何任務；未指定 `threadId` 時同步在 `task_messages` 記錄一則對執行任務不可見的「你 → 首席成員」訊息（`to_lead = 1`），指定 `threadId` 時在同一串問答中接續追問 |
-| `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄、狀態、用量統計、最多 3 個經伺服器驗證的非需求釐清執行任務推薦，以及選填的 `suggestedAdjustment` 專案調整建議），供右側回答面板顯示（不屬此專案時回 404） |
-| `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`，回傳更新後的 `ProjectAskThread` |
+| `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄與串流中的即時文字、狀態、用量統計、最多 3 個經伺服器驗證的非需求釐清執行任務推薦，以及選填的 `suggestedAdjustment` 專案調整建議），供右側回答面板顯示（不屬此專案時回 404） |
+| `GET /api/groups/:id/task/asks/:askId/events` | Server-Sent Events 串流（`ProjectAskStreamEvent`），推送初始 `ProjectAskThread` 快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止更新（不屬此專案回 404，非專案回 409） |
+| `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`（保留已串流的部分回答文字），回傳更新後的 `ProjectAskThread` |
 | `GET /api/workspace/ask` | `WorkspaceAskThread`：已持久化的全工作區「快速問首席成員」問答紀錄（含串流中的即時文字） |
 | `GET /api/workspace/ask/events` | Server-Sent Events 串流（`WorkspaceAskStreamEvent`），推送初始紀錄快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止／清除更新 |
 | `POST /api/workspace/ask` | `{ question }` → `WorkspaceAskThread`。立即寫入使用者提問與串流中回覆並在伺服器背景以嚴格唯讀、無工具且不掛載本機檔案模式（`dataOnly: true`）綜覽有界且遮罩機密的工作區快照，絕不修改狀態或喚醒任何對話與任務；完成或失敗時寫入最多 5 張經伺服器白名單驗證的站內導向卡（`chat`、`automation`、`project`、`settings`、`action`）並發送 `workspaceAsk`／`workspaceAskError` 收件匣與推播通知 |

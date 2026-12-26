@@ -2,15 +2,23 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  applyProjectAskDelta,
   askAdjustmentStartsReview,
   askRouteWakesTask,
   canRouteAskToTask,
+  compareProjectMessagesByTime,
+  compareProjectMessagesNewestFirst,
   composerShowsIdleBroadcastHint,
   composerSubmitWakesTask,
+  defaultProjectMessageSort,
   defaultProjectMessageTarget,
+  mergeProjectAskThread,
   messageTargetKind,
+  projectAskApplyDelta,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskMergeMessage,
+  projectMessageTimeOrder,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
 import {
@@ -29,9 +37,13 @@ import {
   projectAskContext,
   sanitizeAskHistory,
 } from '../src/server/projectAsk';
+import { AUTH_KEY_HEADER } from '../src/shared/auth';
 import { createApp } from '../src/server/app';
+import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
+import { HandoffStore } from '../src/server/handoffs';
 import { ProviderService } from '../src/server/providers';
-import { Hub, calls, fake, orchestrator, project, settings, store } from './orchestrator-harness';
+import type { SecretStore } from '../src/server/secrets';
+import { Hub, calls, db, fake, orchestrator, project, runners, settings, store } from './orchestrator-harness';
 
 describe('Ask the Project — pure logic & server validation', () => {
   it('computes composer target defaults, idle broadcast warning, submit wake gate, and routing gates', () => {
@@ -74,6 +86,72 @@ describe('Ask the Project — pure logic & server validation', () => {
     expect(askRouteWakesTask(true, false, false)).toBe(false);
     expect(askRouteWakesTask(true, true, true)).toBe(false);
     expect(askRouteWakesTask(true, true, false)).toBe(true);
+
+    // Project Messages time sorting (default newest first, optional oldest first) & Ask-the-Project streaming invariants.
+    expect(defaultProjectMessageSort()).toBe('newest');
+    expect(projectMessageTimeOrder('newest', 'gt', 'lt')).toBe('lt');
+    expect(projectMessageTimeOrder('newest', 'lt', 'gt')).toBe('gt');
+    expect(projectMessageTimeOrder('newest', 'eq', 'gt')).toBe('lt');
+    expect(projectMessageTimeOrder('newest', 'eq', 'lt')).toBe('gt');
+    expect(projectMessageTimeOrder('newest', 'eq', 'eq')).toBe('eq');
+    expect(projectMessageTimeOrder('oldest', 'lt', 'gt')).toBe('lt');
+    expect(projectMessageTimeOrder('oldest', 'gt', 'lt')).toBe('gt');
+    expect(projectMessageTimeOrder('oldest', 'eq', 'lt')).toBe('lt');
+    expect(projectMessageTimeOrder('oldest', 'eq', 'gt')).toBe('gt');
+    expect(projectMessageTimeOrder('oldest', 'eq', 'eq')).toBe('eq');
+    expect(compareProjectMessagesNewestFirst({ createdAt: 20, seq: 1 }, { createdAt: 10, seq: 9 })).toBeLessThan(0);
+    expect(compareProjectMessagesNewestFirst({ createdAt: 10, seq: 5 }, { createdAt: 10, seq: 2 })).toBeLessThan(0);
+    expect(compareProjectMessagesNewestFirst({ createdAt: 10, seq: 2 }, { createdAt: 10, seq: 2 })).toBe(0);
+    expect(compareProjectMessagesByTime({ createdAt: 20, seq: 1 }, { createdAt: 10, seq: 9 }, 'oldest')).toBeGreaterThan(0);
+    expect(compareProjectMessagesByTime({ createdAt: 10, seq: 2 }, { createdAt: 10, seq: 5 }, 'oldest')).toBeLessThan(0);
+
+    expect(projectAskApplyDelta('streaming', true)).toBe(true);
+    expect(projectAskApplyDelta('streaming', false)).toBe(false);
+    expect(projectAskApplyDelta('done', true)).toBe(false);
+    expect(projectAskApplyDelta('error', true)).toBe(false);
+    expect(projectAskApplyDelta('aborted', true)).toBe(false);
+
+    expect(projectAskMergeMessage('done', 'streaming', false)).toBe('keep-prev');
+    expect(projectAskMergeMessage('error', 'streaming', false)).toBe('keep-prev');
+    expect(projectAskMergeMessage('aborted', 'streaming', false)).toBe('keep-prev');
+    expect(projectAskMergeMessage('streaming', 'streaming', true)).toBe('take-next-keep-prev-text');
+    expect(projectAskMergeMessage('streaming', 'streaming', false)).toBe('take-next');
+    expect(projectAskMergeMessage('streaming', 'done', true)).toBe('take-next');
+
+    const baseThread: ProjectAskThread = {
+      id: 'ask-1',
+      groupId: 'p1',
+      messageId: 'm-1',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      createdAt: 100,
+      updatedAt: 200,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Status?', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: 'Partial answer so far', status: 'streaming', createdAt: 100 },
+      ],
+    };
+    expect(applyProjectAskDelta(baseThread, 'a1', 'Partial answer so far, extended')!.messages[1]!.text).toBe(
+      'Partial answer so far, extended',
+    );
+    expect(applyProjectAskDelta(baseThread, 'u1', 'mutated')).toBe(baseThread);
+    // Monotonic merge never shortens live streamed text or regresses terminal states.
+    const shorterSnap: ProjectAskThread = {
+      ...baseThread,
+      updatedAt: 200,
+      messages: [baseThread.messages[0]!, { ...baseThread.messages[1]!, text: 'Partial' }],
+    };
+    expect(mergeProjectAskThread(baseThread, shorterSnap).messages[1]!.text).toBe('Partial answer so far');
+    const doneThread: ProjectAskThread = {
+      ...baseThread,
+      updatedAt: 300,
+      messages: [baseThread.messages[0]!, { ...baseThread.messages[1]!, status: 'done', text: 'Final answer' }],
+    };
+    expect(mergeProjectAskThread(doneThread, { ...baseThread, updatedAt: 300 }).messages[1]!.status).toBe('done');
+    // Stale updatedAt snapshot is ignored; switching thread id or group id replaces cleanly.
+    expect(mergeProjectAskThread(doneThread, { ...baseThread, updatedAt: 150 })).toBe(doneThread);
+    const otherThread: ProjectAskThread = { ...baseThread, id: 'ask-2', updatedAt: 50 };
+    expect(mergeProjectAskThread(doneThread, otherThread)).toBe(otherThread);
   });
 
   it('sanitizes follow-up Q&A history safely with bounds and secret redaction', () => {
@@ -672,6 +750,316 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
       expect(loaded?.messages[1]?.error).toContain('sync board failure');
     } finally {
       orchestrator.taskBoard = origTaskBoard;
+    }
+  });
+
+  it('streams live secret-redacted answer deltas over subscribeProjectAsk and GET /api/groups/:id/task/asks/:askId/events, and preserves partial text on Stop', async () => {
+    const app = makeApp();
+    const envDir = join(project, 'ask-stream-proj');
+    mkdirSync(envDir, { recursive: true });
+    const envSecret = 'ProjectStreamEnvSecret_86420!';
+    writeFileSync(join(envDir, '.env'), `API_KEY=${envSecret}\n`);
+    setupCompletedProject(envDir);
+
+    // Plain group -> 409, unknown askId -> 404 on SSE endpoint.
+    store.createGroup({ id: 'plain-sse', name: 'Plain' });
+    expect((await app.request('/api/groups/plain-sse/task/asks/x/events', { headers: HOST })).status).toBe(409);
+    expect((await app.request('/api/groups/p1/task/asks/missing/events', { headers: HOST })).status).toBe(404);
+
+    // Second project verifies cross-project SSE isolation (404).
+    store.createGroup({ id: 'p2', name: 'Other Project' });
+    store.setTaskGroup('p2', true, 'Other goal');
+
+    const originalRunner = runners.claude;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    let streamedChunk1!: () => void;
+    const chunk1Ready = new Promise<void>((r) => {
+      streamedChunk1 = r;
+    });
+    let callNum = 0;
+
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        if (o.systemPrompt !== PROJECT_ASK_BRIEFING && o.systemPrompt !== PROJECT_FILES_ASK_BRIEFING) {
+          return originalRunner.run(o);
+        }
+        callNum += 1;
+        if (callNum === 1) {
+          // Stream incrementally across multiple chunks, including a partial secret prefix and a known `.env` secret!
+          o.onEvent({ type: 'text', text: '{"answer": "Progress part 1 ' });
+          o.onEvent({ type: 'text', text: 'sk-ant-' });
+          o.onEvent({ type: 'text', text: 'api03-abcdefghijklmnopqrstuv ' });
+          o.onEvent({ type: 'text', text: `${envSecret} and part 2` });
+          streamedChunk1();
+          await firstGate;
+          const tail = ' complete.", "suggestedTasks": [], "suggestedAdjustment": null}';
+          o.onEvent({ type: 'text', text: tail });
+          return {
+            text: `{"answer": "Progress part 1 sk-ant-api03-abcdefghijklmnopqrstuv ${envSecret} and part 2${tail}`,
+            structured: {
+              answer: `Progress part 1 sk-ant-api03-abcdefghijklmnopqrstuv ${envSecret} and part 2 complete.`,
+              suggestedTasks: [],
+              suggestedAdjustment: null,
+            },
+          };
+        }
+        // Second run: stream partial text then wait until aborted by Stop.
+        o.onEvent({ type: 'text', text: '{"answer": "Partial streamed text before stop' });
+        streamedChunk1();
+        await new Promise<void>((resolve) => {
+          if (o.signal.aborted) resolve();
+          else o.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return { text: '' };
+      },
+    };
+
+    try {
+      const startRes = await app.request('/api/groups/p1/task/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Stream project status' }),
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as ProjectAskStartResponse;
+      const askId = started.thread.id;
+
+      // Cross-project SSE access to p1's askId via p2 is refused with 404.
+      expect((await app.request(`/api/groups/p2/task/asks/${askId}/events`, { headers: HOST })).status).toBe(404);
+
+      const events: { type: string; text?: string; status?: string }[] = [];
+      const unsub = orchestrator.subscribeProjectAsk('p1', askId, (ev) => {
+        if (ev.type === 'delta') events.push({ type: 'delta', text: ev.text });
+        else events.push({ type: 'thread', status: ev.thread.messages.at(-1)?.status });
+      });
+
+      await chunk1Ready;
+      // Wait past the 40ms throttle so the delta flushes to subscribers and GET snapshot.
+      await new Promise((r) => setTimeout(r, 70));
+
+      // Live GET endpoint merges in-flight streamed text with secrets redacted.
+      const midGet = (await (await app.request(`/api/groups/p1/task/asks/${askId}`, { headers: HOST })).json()) as ProjectAskThread;
+      expect(midGet.messages[1]!.status).toBe('streaming');
+      expect(midGet.messages[1]!.text).toContain('Progress part 1');
+      expect(midGet.messages[1]!.text).toContain('and part 2');
+      expect(midGet.messages[1]!.text).not.toContain('sk-ant-');
+      expect(midGet.messages[1]!.text).not.toContain(envSecret);
+
+      // Live SSE endpoint streams initial snapshot with live streamed text + subsequent terminal `done` snapshot.
+      const sseAbort = new AbortController();
+      const sseRes = await app.request(`/api/groups/p1/task/asks/${askId}/events`, {
+        headers: HOST,
+        signal: sseAbort.signal,
+      });
+      expect(sseRes.status).toBe(200);
+      expect(sseRes.headers.get('cache-control')).toBe('no-store');
+      expect(sseRes.headers.get('content-type')).toContain('text/event-stream');
+      const reader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+      const firstChunk = await reader.read();
+      const firstText = decoder.decode(firstChunk.value);
+      expect(firstText).toContain('"type":"thread"');
+      expect(firstText).toContain('Progress part 1');
+      expect(firstText).not.toContain(envSecret);
+
+      releaseFirst();
+      await orchestrator.projectAsksSettled();
+
+      // Read until the terminal `done` event arrives on SSE.
+      let collected = firstText;
+      while (!collected.includes('complete.')) {
+        const next = await reader.read();
+        if (next.done) break;
+        collected += decoder.decode(next.value);
+      }
+      sseAbort.abort();
+      await reader.cancel().catch(() => undefined);
+      unsub();
+
+      expect(collected).toContain('complete.');
+      expect(collected).not.toContain(envSecret);
+      expect(collected).not.toContain('sk-ant-');
+      expect(events.some((e) => e.type === 'delta' && e.text?.includes('Progress part 1'))).toBe(true);
+      expect(events.some((e) => e.type === 'thread' && e.status === 'done')).toBe(true);
+      for (const e of events) {
+        if (e.text) {
+          expect(e.text).not.toContain('sk-ant-');
+          expect(e.text).not.toContain(envSecret);
+        }
+      }
+
+      // Second turn: Stop mid-stream preserves partial streamed text on 'aborted' and emits one terminal thread event.
+      const chunk2Ready = new Promise<void>((r) => {
+        streamedChunk1 = r;
+      });
+      const stopEvents: { type: string; status?: string; text?: string }[] = [];
+      const unsub2 = orchestrator.subscribeProjectAsk('p1', askId, (ev) => {
+        if (ev.type === 'thread')
+          stopEvents.push({ type: 'thread', status: ev.thread.messages.at(-1)?.status, text: ev.thread.messages.at(-1)?.text });
+      });
+      const followRes = await app.request('/api/groups/p1/task/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Stop me mid-stream', threadId: askId }),
+      });
+      expect(followRes.status).toBe(200);
+      await chunk2Ready;
+      await new Promise((r) => setTimeout(r, 70));
+
+      const stopRes = await app.request(`/api/groups/p1/task/asks/${askId}/stop`, {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: '{}',
+      });
+      expect(stopRes.status).toBe(200);
+      const stopped = (await stopRes.json()) as ProjectAskThread;
+      expect(stopped.messages.at(-1)!.status).toBe('aborted');
+      expect(stopped.messages.at(-1)!.text).toContain('Partial streamed text before stop');
+      await orchestrator.projectAsksSettled();
+
+      const countBeforeIdleStop = stopEvents.length;
+      expect(stopEvents.some((e) => e.status === 'aborted' && e.text?.includes('Partial streamed text before stop'))).toBe(true);
+      // Stopping an already-idle thread is a no-op and emits no spurious SSE event.
+      await app.request(`/api/groups/p1/task/asks/${askId}/stop`, {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: '{}',
+      });
+      expect(stopEvents.length).toBe(countBeforeIdleStop);
+      unsub2();
+    } finally {
+      runners.claude = originalRunner;
+    }
+  });
+
+  it('scrubs saved handoff secrets during streaming, emits SSE terminal error events, enforces SSE auth/revoke, and closes streams on project cancellation', async () => {
+    const origHandoffs = settings.handoffs;
+    const originalRunner = runners.claude;
+    const keys = new Map<string, string>();
+    const keyring: SecretStore = {
+      storage: 'keychain',
+      get: (k) => keys.get(k) ?? null,
+      set: (k, v) => void keys.set(k, v),
+      delete: (k) => void keys.delete(k),
+    };
+    Object.assign(settings, { handoffs: new HandoffStore(db, keyring) });
+    const savedSecret = 'SavedHandoffAskSecret_998877!';
+    settings.handoffs.setSecrets(project, { DEPLOY_TOKEN: savedSecret });
+
+    // Project with NO project folder still scrubs saved handoff secrets during live streaming and final output.
+    store.createGroup({ id: 'p-nosrc', name: 'No Folder Project' });
+    store.setTaskGroup('p-nosrc', true, 'Coordinate release');
+
+    let mode: 'secret' | 'error' = 'secret';
+    const seenDeltas: string[] = [];
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        if (o.systemPrompt !== PROJECT_ASK_BRIEFING && o.systemPrompt !== PROJECT_FILES_ASK_BRIEFING) {
+          return originalRunner.run(o);
+        }
+        if (mode === 'error') {
+          throw new Error('Upstream lead failure');
+        }
+        o.onEvent({ type: 'text', text: '{"answer": "Token check ' });
+        o.onEvent({ type: 'text', text: savedSecret.slice(0, 10) });
+        o.onEvent({ type: 'text', text: `${savedSecret.slice(10)} ok.", "suggestedTasks": [], "suggestedAdjustment": null}` });
+        return {
+          text: `{"answer": "Token check ${savedSecret} ok.", "suggestedTasks": [], "suggestedAdjustment": null}`,
+          structured: { answer: `Token check ${savedSecret} ok.`, suggestedTasks: [], suggestedAdjustment: null },
+        };
+      },
+    };
+
+    try {
+      const auth = new AuthStore(db);
+      const authApp = createApp({
+        auth,
+        store,
+        settings,
+        hub: new Hub(),
+        orchestrator,
+        providers: new ProviderService(settings),
+        folderPicker: { available: () => false, pick: async () => [] },
+      });
+      const { code } = auth.createCode(60_000);
+      const signed = auth.redeem(code, 'test-browser')!;
+      expect(signed).toBeTruthy();
+      const authed = { ...HOST, cookie: `${SESSION_COOKIE}=${signed.cookie}`, [AUTH_KEY_HEADER]: signed.key };
+
+      const started = orchestrator.startProjectAsk('p-nosrc', 'Check secret handling');
+      const askId = started.thread.id;
+      const unsub = orchestrator.subscribeProjectAsk('p-nosrc', askId, (ev) => {
+        if (ev.type === 'delta') seenDeltas.push(ev.text);
+      });
+      await orchestrator.projectAsksSettled();
+      unsub();
+
+      const finished = orchestrator.projectAskThread('p-nosrc', askId);
+      expect(finished.messages[1]!.status).toBe('done');
+      expect(finished.messages[1]!.text).not.toContain(savedSecret);
+      expect(finished.messages[1]!.text).toContain('[redacted]');
+      for (const delta of seenDeltas) {
+        expect(delta).not.toContain(savedSecret);
+        expect(delta).not.toContain(savedSecret.slice(0, 10));
+      }
+
+      // Unauthenticated request to SSE endpoint is rejected with 401.
+      const unauth = await authApp.request(`/api/groups/p-nosrc/task/asks/${askId}/events`, { headers: HOST });
+      expect(unauth.status).toBe(401);
+
+      // Authenticated SSE receives terminal `error` snapshot when a follow-up fails.
+      mode = 'error';
+      const sseAbort = new AbortController();
+      const sseRes = await authApp.request(`/api/groups/p-nosrc/task/asks/${askId}/events`, {
+        headers: authed,
+        signal: sseAbort.signal,
+      });
+      expect(sseRes.status).toBe(200);
+      const reader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = decoder.decode((await reader.read()).value);
+      expect(buf).toContain('"type":"thread"');
+
+      orchestrator.startProjectAsk('p-nosrc', 'Trigger error event', askId);
+      await orchestrator.projectAsksSettled();
+      while (!buf.includes('"status":"error"')) {
+        const next = await reader.read();
+        if (next.done) break;
+        buf += decoder.decode(next.value);
+      }
+      expect(buf).toContain('"status":"error"');
+      expect(buf).toContain('Upstream lead failure');
+
+      // Revoking the session closes the open SSE stream cleanly.
+      expect(auth.revoke(signed.id)).toBe(true);
+      const afterRevoke = await reader.read();
+      expect(afterRevoke.done).toBe(true);
+      sseAbort.abort();
+
+      // Canceling a project's asks immediately closes active SSE subscribers and cleans up listeners.
+      const app = makeApp();
+      const cancelAbort = new AbortController();
+      const cancelRes = await app.request(`/api/groups/p-nosrc/task/asks/${askId}/events`, {
+        headers: HOST,
+        signal: cancelAbort.signal,
+      });
+      expect(cancelRes.status).toBe(200);
+      const cancelReader = cancelRes.body!.getReader();
+      await cancelReader.read(); // initial snapshot
+      orchestrator.cancelProjectAsks('p-nosrc');
+      const afterCancel = await cancelReader.read();
+      expect(afterCancel.done).toBe(true);
+      cancelAbort.abort();
+      const listenersMap = (orchestrator as unknown as { projectAskListeners: Map<string, Set<unknown>> }).projectAskListeners;
+      expect([...listenersMap.keys()].some((k) => k.startsWith('p-nosrc\0'))).toBe(false);
+    } finally {
+      runners.claude = originalRunner;
+      Object.assign(settings, { handoffs: origHandoffs });
     }
   });
 });

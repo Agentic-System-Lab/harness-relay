@@ -6732,6 +6732,86 @@ law project_ask_closing_blocks_followup:
 law project_ask_valid_followup_can_send:
   {Proj.project_ask_can_send(True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
 
+law project_message_default_sort_is_newest:
+  {Proj.default_message_sort() == Proj.MsgSortNewest{} : Proj.MsgSort}
+
+law project_message_newest_higher_ts_first:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpGt{}, seq_cmp) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_newest_lower_ts_after:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpLt{}, seq_cmp) == Proj.CmpGt{} : Proj.MsgCmp}
+
+law project_message_newest_tie_higher_seq_first:
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpEq{}, Proj.CmpGt{}) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_oldest_lower_ts_first:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpLt{}, seq_cmp) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_oldest_higher_ts_after:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpGt{}, seq_cmp) == Proj.CmpGt{} : Proj.MsgCmp}
+
+law project_message_oldest_tie_lower_seq_first:
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpEq{}, Proj.CmpLt{}) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_equal_ts_and_seq_is_equal:
+  for sort: Proj.MsgSort
+  {Proj.project_message_time_order(sort, Proj.CmpEq{}, Proj.CmpEq{}) == Proj.CmpEq{} : Proj.MsgCmp}
+
+law project_message_newest_and_oldest_are_reverse:
+  for ts_cmp: Proj.MsgCmp
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, ts_cmp, seq_cmp) == Proj.flip_cmp(Proj.project_message_time_order(Proj.MsgSortOldest{}, ts_cmp, seq_cmp)) : Proj.MsgCmp}
+
+law project_ask_delta_applies_to_matching_streaming:
+  {Proj.project_ask_apply_delta(Proj.AskStreaming{}, True{}) == True{} : Bool}
+
+law project_ask_delta_wrong_id_ignored:
+  for status: Proj.AskMsgStatus
+  {Proj.project_ask_apply_delta(status, False{}) == False{} : Bool}
+
+law project_ask_delta_never_mutates_done:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskDone{}, id_matches) == False{} : Bool}
+
+law project_ask_delta_never_mutates_error:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskError{}, id_matches) == False{} : Bool}
+
+law project_ask_delta_never_mutates_aborted:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskAborted{}, id_matches) == False{} : Bool}
+
+law project_ask_merge_never_regresses_done:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskDone{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_regresses_error:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskError{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_regresses_aborted:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskAborted{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_shortens_live_stream:
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskStreaming{}, True{}) == Proj.MergeTakeNextKeepPrevText{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_done_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskDone{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_error_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskError{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_aborted_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskAborted{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
 # --- Global Ask the Lead Member (read-only workspace Q&A & verified routing) ---
 
 law workspace_ask_chat_route_requires_existing:

@@ -1422,6 +1422,8 @@ export const zhTW = {
       placeholder: '搜尋內容、任務或成員名稱',
       sender: '寄件者',
       recipient: '收件者',
+      sort: '排序',
+      orders: { newest: '最新優先', oldest: '最舊優先' },
       anySender: '所有寄件者',
       anyRecipient: '不限收件者',
       count: (n: number) => `找到 ${n} 則訊息`,

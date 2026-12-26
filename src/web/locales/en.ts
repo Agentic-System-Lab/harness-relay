@@ -1371,6 +1371,8 @@ export const en: Messages = {
       placeholder: 'Search text, task or member name',
       sender: 'Sender',
       recipient: 'Recipient',
+      sort: 'Sort',
+      orders: { newest: 'Newest first', oldest: 'Oldest first' },
       anySender: 'Any sender',
       anyRecipient: 'Any recipient',
       count: (n) => `${n} ${n === 1 ? 'result' : 'results'}`,

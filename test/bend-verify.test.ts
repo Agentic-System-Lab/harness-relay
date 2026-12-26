@@ -14,16 +14,24 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  applyProjectAskDelta,
   askAdjustmentStartsReview,
   askRouteWakesTask,
   canRouteAskToTask,
+  compareProjectMessagesByTime,
   composerShowsIdleBroadcastHint,
   composerSubmitWakesTask,
+  defaultProjectMessageSort,
   defaultProjectMessageTarget,
+  mergeProjectAskThread,
+  projectAskApplyDelta,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskMergeMessage,
+  projectMessageTimeOrder,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
+import { messageRows } from '../src/web/projectMessages';
 import {
   canRouteWorkspaceAsk,
   normalizeWorkspaceRouteKind,
@@ -9186,6 +9194,126 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 projMod.project_ask_can_send!(exists, sameProject, streaming, paused, closing),
               );
             }
+          }
+        }
+      }
+    }
+    // Cross-check Project Messages time sorting (default newest first + oldest first) against `bend/projects.bend`.
+    const sortToTag = { newest: 'MsgSortNewest', oldest: 'MsgSortOldest' } as const;
+    const tagToSort = { MsgSortNewest: 'newest', MsgSortOldest: 'oldest' } as const;
+    expect(defaultProjectMessageSort()).toBe(tagToSort[(projMod.default_message_sort!() as { $: keyof typeof tagToSort }).$]);
+    const cmpToTag = { lt: 'CmpLt', eq: 'CmpEq', gt: 'CmpGt' } as const;
+    const tagToCmp = { CmpLt: 'lt', CmpEq: 'eq', CmpGt: 'gt' } as const;
+    for (const sort of ['newest', 'oldest'] as const) {
+      for (const tsCmp of ['lt', 'eq', 'gt'] as const) {
+        for (const seqCmp of ['lt', 'eq', 'gt'] as const) {
+          const expected =
+            tagToCmp[
+              (
+                projMod.project_message_time_order!({ $: sortToTag[sort] }, { $: cmpToTag[tsCmp] }, { $: cmpToTag[seqCmp] }) as {
+                  $: keyof typeof tagToCmp;
+                }
+              ).$
+            ];
+          expect(projectMessageTimeOrder(sort, tsCmp, seqCmp)).toBe(expected);
+          const aTs = tsCmp === 'gt' ? 20 : tsCmp === 'lt' ? 10 : 15;
+          const bTs = 15;
+          const aSeq = seqCmp === 'gt' ? 2 : seqCmp === 'lt' ? 0 : 1;
+          const bSeq = 1;
+          const sign = compareProjectMessagesByTime({ createdAt: aTs, seq: aSeq }, { createdAt: bTs, seq: bSeq }, sort);
+          expect(sign < 0 ? 'lt' : sign > 0 ? 'gt' : 'eq').toBe(expected);
+        }
+      }
+    }
+    const sampleMsgs = [
+      { id: 'old', seq: 1, createdAt: 1000, text: 'old' },
+      { id: 'tie-a', seq: 2, createdAt: 2000, text: 'tie-a' },
+      { id: 'tie-b', seq: 3, createdAt: 2000, text: 'tie-b' },
+      { id: 'new', seq: 4, createdAt: 3000, text: 'new' },
+    ];
+    const rowLabels = { fromUser: 'You', toAll: 'All', toMe: 'Me', toLead: 'Lead' };
+    expect(messageRows(sampleMsgs, () => undefined, rowLabels).map((r) => r.message.id)).toEqual(['new', 'tie-b', 'tie-a', 'old']);
+    expect(messageRows(sampleMsgs, () => undefined, rowLabels, 'oldest').map((r) => r.message.id)).toEqual([
+      'old',
+      'tie-a',
+      'tie-b',
+      'new',
+    ]);
+
+    // Cross-check Ask-the-Project streaming delta & monotonic merge invariants against `bend/projects.bend`.
+    const statusToTag = {
+      streaming: 'AskStreaming',
+      done: 'AskDone',
+      error: 'AskError',
+      aborted: 'AskAborted',
+    } as const;
+    const mergeTagToChoice = {
+      MergeKeepPrev: 'keep-prev',
+      MergeTakeNext: 'take-next',
+      MergeTakeNextKeepPrevText: 'take-next-keep-prev-text',
+    } as const;
+    const statuses = ['streaming', 'done', 'error', 'aborted'] as const;
+    for (const status of statuses) {
+      for (const idMatches of bools) {
+        const expected = projMod.project_ask_apply_delta!({ $: statusToTag[status] }, idMatches);
+        expect(projectAskApplyDelta(status, idMatches)).toBe(expected);
+        const sample = {
+          id: 't1',
+          groupId: 'p1',
+          messageId: 'm1',
+          leadProvider: 'claude' as const,
+          leadName: 'Claude Code',
+          createdAt: 1,
+          updatedAt: 1,
+          messages: [{ id: 'a1', seq: 2, role: 'agent' as const, text: 'old', status, createdAt: 1 }],
+        };
+        const after = applyProjectAskDelta(sample, idMatches ? 'a1' : 'other', 'new')!;
+        expect(after.messages[0]!.text === 'new').toBe(expected);
+      }
+      for (const nextStatus of statuses) {
+        for (const prevLonger of bools) {
+          const expected =
+            mergeTagToChoice[
+              (
+                projMod.project_ask_merge_message!({ $: statusToTag[status] }, { $: statusToTag[nextStatus] }, prevLonger) as {
+                  $: keyof typeof mergeTagToChoice;
+                }
+              ).$
+            ];
+          expect(projectAskMergeMessage(status, nextStatus, prevLonger)).toBe(expected);
+          const prevText = prevLonger ? 'longer live text' : 'short';
+          const nextText = prevLonger ? 'short' : 'longer next text';
+          const merged = mergeProjectAskThread(
+            {
+              id: 't1',
+              groupId: 'p1',
+              messageId: 'm1',
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              createdAt: 1,
+              updatedAt: 2,
+              messages: [{ id: 'a1', seq: 2, role: 'agent', text: prevText, status, createdAt: 1 }],
+            },
+            {
+              id: 't1',
+              groupId: 'p1',
+              messageId: 'm1',
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              createdAt: 1,
+              updatedAt: 2,
+              messages: [{ id: 'a1', seq: 2, role: 'agent', text: nextText, status: nextStatus, createdAt: 1 }],
+            },
+          );
+          if (expected === 'keep-prev') {
+            expect(merged.messages[0]!.status).toBe(status);
+            expect(merged.messages[0]!.text).toBe(prevText);
+          } else if (expected === 'take-next-keep-prev-text') {
+            expect(merged.messages[0]!.status).toBe(nextStatus);
+            expect(merged.messages[0]!.text).toBe(prevText);
+          } else {
+            expect(merged.messages[0]!.status).toBe(nextStatus);
+            expect(merged.messages[0]!.text).toBe(nextText);
           }
         }
       }

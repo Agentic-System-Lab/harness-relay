@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { askAdjustmentStartsReview, askRouteWakesTask } from '../../shared/projectAsk';
+import { applyProjectAskDelta, askAdjustmentStartsReview, askRouteWakesTask, mergeProjectAskThread } from '../../shared/projectAsk';
 import {
   PROJECT_ASK_LIMITS,
   providerLabel,
   type ProjectAdjustmentPlan,
+  type ProjectAskStreamEvent,
   type ProjectAskSuggestedAdjustment,
   type ProjectAskSuggestedTask,
   type ProjectAskThread,
   type TaskThread,
 } from '../../shared/types';
-import { api } from '../api';
+import { ApiError, api } from '../api';
+import { sseMessages } from '../appPreview';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { useI18n } from '../i18n';
 import { clip, plainLine } from '../plainText';
@@ -30,8 +32,8 @@ import { PanelDivider } from './PanelDivider';
 import { useDialog } from './useDialog';
 import { VoiceButton } from './VoiceInput';
 
-/** How often the side panel refreshes an Ask-the-Project thread while the lead member is still answering. */
-const ASK_POLL_MS = 900;
+/** Initial reconnect delay when the Ask-the-Project SSE stream drops transiently. */
+const ASK_RECONNECT_MS = 900;
 
 interface Props {
   groupId: string;
@@ -101,6 +103,7 @@ export function ProjectAskPanel({
   const [sendingRouteKey, setSendingRouteKey] = useState<string | null>(null);
   const [sendingAdjustKey, setSendingAdjustKey] = useState<string | null>(null);
   const sendingRef = useRef(false);
+  const hasThreadRef = useRef(false);
   const reqGenRef = useRef(0);
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
@@ -113,11 +116,11 @@ export function ProjectAskPanel({
   const streaming = messages.some((m) => m.status === 'streaming');
   const wasStreamingRef = useRef(false);
 
-  // Load persisted thread when opening or switching to another Ask message (resets transient action state
-  // and bumps monotonic generation so stale in-flight polls/submits/stops never clobber the newly active thread).
+  // Reset transient state when switching to another project or Ask-the-Project thread.
   useEffect(() => {
-    const gen = ++reqGenRef.current;
+    reqGenRef.current += 1;
     sendingRef.current = false;
+    hasThreadRef.current = false;
     setThread(undefined);
     setLoadError('');
     setError('');
@@ -130,55 +133,88 @@ export function ProjectAskPanel({
     if (!narrowRef.current) {
       requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
     }
-    const controller = new AbortController();
-    api
-      .projectAskThread(groupId, askId, controller.signal)
-      .then((loaded) => {
-        if (controller.signal.aborted || reqGenRef.current !== gen) return;
-        setThread(loaded);
-        setLoadError('');
-        wasStreamingRef.current = loaded.messages.some((m) => m.status === 'streaming');
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted || reqGenRef.current !== gen) return;
-        const status = (err as { status?: number }).status;
-        if (status === 404 || status === 409) setThread(null);
-        else setLoadError(err instanceof Error ? err.message : String(err));
-      });
-    return () => controller.abort();
-  }, [groupId, askId, retrySeq]);
+  }, [groupId, askId]);
 
-  // Poll while the lead member is still answering in the background so results appear live.
-  // Uses `onUpdatedRef` and `reqGenRef` so parent re-renders never starve polling and stale polls
-  // can never revert a newer `stop()` or `submit()` state transition.
+  // Notify the project board whenever a live streaming answer transitions to a terminal state
+  // (derived from merged `thread` state so stale reconnect snapshots or out-of-order POST responses
+  // can never swallow or spuriously trigger a refresh).
   useEffect(() => {
-    if (!streaming) return;
+    if (wasStreamingRef.current && !streaming) onUpdatedRef.current();
+    wasStreamingRef.current = streaming;
+  }, [streaming]);
+
+  // Stream live updates (initial snapshot, incremental answer text deltas, and completion/error/stop)
+  // over authenticated SSE while the panel is open, reconnecting with bounded backoff on transient drops.
+  useEffect(() => {
+    const gen = reqGenRef.current;
     let alive = true;
     const controller = new AbortController();
-    const timer = setInterval(() => {
-      if (!alive || document.visibilityState === 'hidden') return;
-      const pollGen = reqGenRef.current;
-      api
-        .projectAskThread(groupId, askId, controller.signal)
-        .then((loaded) => {
-          if (!alive || controller.signal.aborted || reqGenRef.current !== pollGen) return;
-          setThread(loaded);
-          const stillStreaming = loaded.messages.some((m) => m.status === 'streaming');
-          if (wasStreamingRef.current && !stillStreaming) {
-            wasStreamingRef.current = false;
-            onUpdatedRef.current();
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
+
+    const applyEvent = (ev: ProjectAskStreamEvent) => {
+      if (!alive || reqGenRef.current !== gen) return;
+      if (ev.type === 'thread') {
+        hasThreadRef.current = true;
+        setThread((prev) => mergeProjectAskThread(prev, ev.thread));
+        setLoadError('');
+      } else if (ev.type === 'delta') {
+        setThread((prev) => applyProjectAskDelta(prev, ev.messageId, ev.text));
+      }
+    };
+
+    const connect = async () => {
+      try {
+        const res = await api.projectAskEvents(groupId, askId, controller.signal);
+        retries = 0;
+        const reader = res.body?.getReader();
+        if (!reader) {
+          const loaded = await api.projectAskThread(groupId, askId, controller.signal);
+          if (!alive || controller.signal.aborted || reqGenRef.current !== gen) return;
+          applyEvent({ type: 'thread', thread: loaded });
+          return;
+        }
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (alive && !controller.signal.aborted && reqGenRef.current === gen) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const { messages: chunks, rest } = sseMessages(buffer);
+          buffer = rest;
+          for (const raw of chunks) {
+            try {
+              const ev = JSON.parse(raw) as ProjectAskStreamEvent;
+              if (ev && (ev.type === 'thread' || ev.type === 'delta')) applyEvent(ev);
+            } catch {
+              /* ignore malformed event */
+            }
           }
-        })
-        .catch(() => {
-          /* transient poll error; next tick retries */
-        });
-    }, ASK_POLL_MS);
+        }
+      } catch (err) {
+        if (!alive || controller.signal.aborted || reqGenRef.current !== gen) return;
+        const status = err instanceof ApiError ? err.status : (err as { status?: number }).status;
+        if (status === 404 || status === 409) {
+          setThread(null);
+          return;
+        }
+        if (!hasThreadRef.current) setLoadError(err instanceof Error ? err.message : String(err));
+        if (status === 401 || status === 403) return;
+        retries += 1;
+      }
+      if (alive && !controller.signal.aborted && reqGenRef.current === gen) {
+        const delay = retries <= 1 ? ASK_RECONNECT_MS : retries === 2 ? 2000 : 5000;
+        reconnectTimer = setTimeout(() => void connect(), delay);
+      }
+    };
+
+    void connect();
     return () => {
       alive = false;
-      clearInterval(timer);
+      clearTimeout(reconnectTimer);
       controller.abort();
     };
-  }, [groupId, askId, streaming]);
+  }, [groupId, askId, retrySeq]);
 
   // Auto-resize follow-up textarea cleanly (identical to SideFollowUpPanel).
   useLayoutEffect(() => {
@@ -232,15 +268,15 @@ export function ProjectAskPanel({
   const submit = async () => {
     const text = draft.trim();
     if (!text || busy || sendingRef.current || !thread) return;
-    const gen = ++reqGenRef.current;
+    const gen = reqGenRef.current;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
       const res = await api.askProject(groupId, text, thread.id);
       if (reqGenRef.current !== gen) return;
-      setThread(res.thread);
-      wasStreamingRef.current = res.thread.messages.some((m) => m.status === 'streaming');
+      hasThreadRef.current = true;
+      setThread((prev) => mergeProjectAskThread(prev, res.thread));
       setDraft('');
       onUpdatedRef.current();
     } catch (e) {
@@ -256,14 +292,14 @@ export function ProjectAskPanel({
 
   const stop = async () => {
     if (!thread || stopping) return;
-    const gen = ++reqGenRef.current;
+    const gen = reqGenRef.current;
     setStopping(true);
     setError('');
     try {
       const updated = await api.stopProjectAsk(groupId, thread.id);
       if (reqGenRef.current !== gen) return;
-      setThread(updated);
-      wasStreamingRef.current = false;
+      hasThreadRef.current = true;
+      setThread((prev) => mergeProjectAskThread(prev, updated));
       onUpdatedRef.current();
     } catch (e) {
       if (reqGenRef.current !== gen) return;
@@ -369,7 +405,14 @@ export function ProjectAskPanel({
               <span className="group-error" role="alert">
                 {loadError}
               </span>
-              <button type="button" className="ghost small-button" onClick={() => setRetrySeq((n) => n + 1)}>
+              <button
+                type="button"
+                className="ghost small-button"
+                onClick={() => {
+                  setLoadError('');
+                  setRetrySeq((n) => n + 1);
+                }}
+              >
                 {t.dialogs.retry}
               </button>
             </div>
@@ -400,6 +443,11 @@ export function ProjectAskPanel({
                       <span className="muted small">{k.asking}</span>
                     </div>
                   ) : null}
+                  {m.status === 'streaming' && m.text && (
+                    <div className="typing" role="status" aria-live="polite" aria-label={k.asking}>
+                      <LogoSpinner size={14} />
+                    </div>
+                  )}
                   {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
                   {m.status === 'aborted' && <p className="muted small">{s.stopped}</p>}
                   {m.suggestedTasks && m.suggestedTasks.length > 0 && (
