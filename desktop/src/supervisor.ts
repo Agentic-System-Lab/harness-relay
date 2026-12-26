@@ -55,8 +55,11 @@ interface Request {
  * What the server asks the app for, on the user's behalf (from the chat: in WSL, Windows' folder dialog
  * too), or tells it of the chat in its window (the language it shows): its message.
  */
-export type ServerRequest = Extract<ServerToDesktop, { type: 'update-check' | 'update-install' | 'wsl-setup' | 'lang' | 'pick-folder' }>;
-const REQUESTS: ServerRequest['type'][] = ['update-check', 'update-install', 'wsl-setup', 'lang', 'pick-folder'];
+export type ServerRequest = Extract<
+  ServerToDesktop,
+  { type: 'update-check' | 'update-install' | 'wsl-setup' | 'lang' | 'pick-folder' | 'phone-address' }
+>;
+const REQUESTS: ServerRequest['type'][] = ['update-check', 'update-install', 'wsl-setup', 'lang', 'pick-folder', 'phone-address'];
 
 export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [string]; request: [ServerRequest] }> {
   state: ServerState = { kind: 'stopped' };
@@ -213,7 +216,7 @@ export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [st
   }
 
   /** Tells the running server `message` (nothing when none runs: a server tells the app once it listens). */
-  tell(message: Extract<DesktopToServer, { type: 'update' | 'wsl' | 'picked-folder' }>): void {
+  tell(message: Extract<DesktopToServer, { type: 'update' | 'wsl' | 'picked-folder' | 'phone-address' }>): void {
     if (this.child && this.state.kind === 'running') this.child.postMessage(message);
   }
 

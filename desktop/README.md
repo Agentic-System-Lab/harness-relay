@@ -69,7 +69,7 @@ scripts/check-package.ts, scripts/packaged.ts   the packaged app's checks
 electron-builder.yml the installers; entitlements.mac.plist and macos/ (the microphone's reason in each language)
 ```
 
-The server's side of the app is `src/server/parent.ts` (the messages over Electron's `parentPort`, or in WSL2 over the server's stdin and stdout: listening, sign-in links, busy, shut down, updates, Windows WSL2 status/setup, and in WSL2 Windows' folder dialog), `src/server/updates.ts` (updates in the chat) and `src/server/desktopWsl.ts` (Windows WSL2 guided setup in Settings and New chat).
+The server's side of the app is `src/server/parent.ts` (the messages over Electron's `parentPort`, or in WSL2 over the server's stdin and stdout: listening, sign-in links, busy, shut down, updates, Windows WSL2 status/setup, live Tailscale phone-address lookup, and in WSL2 Windows' folder dialog), `src/server/updates.ts` (updates in the chat) and `src/server/desktopWsl.ts` (Windows WSL2 guided setup in Settings and New chat).
 
 The app preview lives in a separate frame inside the chat window. In `src/lifecycle.ts`, `guardContents()` permits a subframe redirect within its current origin. It blocks cross-origin subframe redirects and keeps them from opening the system browser. Main-frame navigation follows the window’s existing rules. The packaged smoke test starts a static preview through the server, checks the assigned origin and stops it. [Preview architecture](../docs/architecture.md#app-previews)
 

@@ -67,7 +67,7 @@ scripts/check-package.ts、scripts/packaged.ts   打包好的 app 的檢查
 electron-builder.yml 安裝檔；entitlements.mac.plist 與 macos/（各語言的麥克風使用說明）
 ```
 
-伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息，在 WSL2 中則透過伺服器的 stdin 與 stdout：開始監聽、登入連結、忙碌狀態、關閉、更新、Windows WSL2 狀態與設定要求，以及在 WSL2 中 Windows 的選擇資料夾對話框）、`src/server/updates.ts`（聊天中的更新）與 `src/server/desktopWsl.ts`（設定頁與新對話裡的 Windows WSL2 引導設定）。
+伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息，在 WSL2 中則透過伺服器的 stdin 與 stdout：開始監聽、登入連結、忙碌狀態、關閉、更新、Windows WSL2 狀態與設定要求、即時 Tailscale 手機網址查詢，以及在 WSL2 中 Windows 的選擇資料夾對話框）、`src/server/updates.ts`（聊天中的更新）與 `src/server/desktopWsl.ts`（設定頁與新對話裡的 Windows WSL2 引導設定）。
 
 桌面版的應用程式預覽使用聊天視窗中的獨立 frame。於 `src/lifecycle.ts`，`guardContents()` 只允許子 frame 重新導向到自己的 origin；跨 origin 的子 frame 重新導向會被阻擋，且無法開啟系統瀏覽器。主視窗仍由原本的導覽規則處理。打包驗證會透過伺服器開啟靜態預覽、確認其專屬 origin，並停止預覽。詳見[預覽架構](../docs/architecture.zh-TW.md#應用程式預覽)。
 

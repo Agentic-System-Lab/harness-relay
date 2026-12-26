@@ -648,6 +648,9 @@ function run(): void {
       case 'pick-folder':
         void pickFolderForServer(request);
         return;
+      case 'phone-address':
+        void answerPhoneAddress(request);
+        return;
       default:
         // A request added to the supervisor's REQUESTS needs its own case here.
         request satisfies never;
@@ -716,6 +719,34 @@ function run(): void {
     const tailscale = new Tailscale(bin, env);
     const status = await tailscale.status();
     return { tailscale, dnsName: status.dnsName, running: status.running };
+  }
+
+  /**
+   * Answers the server's live Tailscale Serve lookup (`phone-address`): in WSL2, Tailscale runs on
+   * Windows where the server cannot reach it, and on every platform this uses the desktop app's own
+   * environment and keeps the tray's copied address in step.
+   */
+  async function answerPhoneAddress(request: Extract<ServerRequest, { type: 'phone-address' }>): Promise<void> {
+    let url: string | undefined;
+    try {
+      const state = supervisor.state;
+      const port = state.kind === 'running' ? state.port : prefs.port;
+      if (request.port === port) {
+        const bin = findTailscale(env);
+        if (bin) {
+          const ts = new Tailscale(bin, env);
+          const [status, served] = await Promise.all([ts.status(), ts.servedUrl(port)]);
+          url = status.running ? served : undefined;
+        }
+        if (url !== phoneUrl) {
+          phoneUrl = url;
+          updateTray();
+        }
+      }
+    } catch {
+      url = undefined;
+    }
+    supervisor.tell({ type: 'phone-address', id: request.id, ...(url ? { url } : {}) });
   }
 
   /** Starts the server (once at a time), then opens the chat's window if asked; explains a failure. */

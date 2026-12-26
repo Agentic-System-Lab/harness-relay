@@ -4,20 +4,71 @@
  */
 import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
-import { searchDirs } from './executable';
+import { searchDirs, wslDrives } from './executable';
 import { capture, type SpawnResult } from './process';
+
+/** Reads an environment variable (case-insensitively on Windows, where plain objects may keep `Path` or `PROGRAMFILES`). */
+function envVar(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform): string | undefined {
+  if (env[name] !== undefined) return env[name];
+  if (platform !== 'win32') return undefined;
+  const lower = name.toLowerCase();
+  return Object.entries(env).find(([k]) => k.toLowerCase() === lower)?.[1];
+}
+
+/** Standard Windows Tailscale CLI locations (modern `Tailscale` and legacy `Tailscale IPN`). */
+function windowsKnownTailscales(env: NodeJS.ProcessEnv): string[] {
+  const roots = [
+    envVar(env, 'ProgramFiles', 'win32') ?? 'C:\\Program Files',
+    envVar(env, 'ProgramW6432', 'win32'),
+    envVar(env, 'ProgramFiles(x86)', 'win32'),
+  ]
+    .map((r) => r?.trim().replace(/[\\/]+$/, ''))
+    .filter((r): r is string => Boolean(r));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const root of roots) {
+    const key = root.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(`${root}\\Tailscale\\tailscale.exe`, `${root}\\Tailscale IPN\\tailscale.exe`);
+  }
+  return out;
+}
+
+/** Fixed Windows Tailscale CLI paths reachable from a user's own WSL2 distro (never scans Windows PATH). */
+function wslWindowsTailscales(mounts: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const mount of mounts) {
+    out.push(
+      posix.join(mount, 'Program Files', 'Tailscale', 'tailscale.exe'),
+      posix.join(mount, 'Program Files', 'Tailscale IPN', 'tailscale.exe'),
+      posix.join(mount, 'Program Files (x86)', 'Tailscale', 'tailscale.exe'),
+      posix.join(mount, 'Program Files (x86)', 'Tailscale IPN', 'tailscale.exe'),
+    );
+  }
+  return out;
+}
 
 /** The tailscale command: on PATH, or where the Tailscale apps put it. */
 export function findTailscale(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
   exists: (p: string) => boolean = existsSync,
+  mounts: readonly string[] = platform === 'linux' ? wslDrives() : [],
 ): string | undefined {
   const name = platform === 'win32' ? 'tailscale.exe' : 'tailscale';
   const sep = platform === 'win32' ? ';' : ':';
   // Windows paths keep their own separators, so the parts are joined with `\` there.
   const joinDir = (dir: string) => (platform === 'win32' ? `${dir.replace(/[\\/]+$/, '')}\\${name}` : posix.join(dir, name));
-  for (const dir of platform === 'win32' ? (env.PATH ?? '').split(sep).filter(Boolean) : searchDirs(env.PATH ?? '')) {
+  const rawPath = envVar(env, 'PATH', platform) ?? '';
+  const dirs =
+    platform === 'win32'
+      ? rawPath
+          .split(sep)
+          .map((d) => d.trim().replace(/^"+|"+$/g, ''))
+          .filter(Boolean)
+      : searchDirs(rawPath, mounts);
+  for (const dir of dirs) {
     const candidate = joinDir(dir);
     if (exists(candidate)) return candidate;
   }
@@ -26,8 +77,8 @@ export function findTailscale(
       ? // The Mac app (standalone or App Store) answers the CLI's commands itself.
         ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale']
       : platform === 'win32'
-        ? [`${env.ProgramFiles ?? 'C:\\Program Files'}\\Tailscale\\tailscale.exe`]
-        : ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'];
+        ? windowsKnownTailscales(env)
+        : ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale', ...wslWindowsTailscales(mounts)];
   return known.find((p) => exists(p));
 }
 
@@ -51,7 +102,7 @@ export function parseStatus(json: string): TailscaleStatus {
 
 /** Whether a serve handler's target is this computer's `port`. */
 function proxiesTo(target: string, port: number): boolean {
-  const m = /^(?:https?:\/\/)?(127\.0\.0\.1|localhost|\[::1\])?:?(\d+)\/?$/.exec(target.trim());
+  const m = /^(?:https?:\/\/)?(127\.0\.0\.1|localhost|\[::1\])?:?(\d+)\/?$/i.exec(target.trim());
   return !!m && Number(m[2]) === port;
 }
 
@@ -60,31 +111,76 @@ interface ServeConfig {
   Web?: Record<string, { Handlers?: Record<string, { Proxy?: string; Path?: string; Text?: string }> }>;
   /** `<name>:<port>` published to the internet (Funnel). */
   AllowFunnel?: Record<string, boolean>;
+  /** Ephemeral foreground `tailscale serve` sessions (started without `--bg`), keyed by session ID. */
+  Foreground?: Record<string, ServeConfig>;
 }
 
 function serveConfig(json: string): ServeConfig | undefined {
   try {
     const config = JSON.parse(json) as ServeConfig | null;
-    return config && typeof config === 'object' ? config : undefined;
+    return config && typeof config === 'object' && !Array.isArray(config) ? config : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** Top-level serve configuration plus any active foreground `tailscale serve` sessions. */
+function serveLayers(config: ServeConfig): ServeConfig[] {
+  const fg = config.Foreground && typeof config.Foreground === 'object' ? Object.values(config.Foreground) : [];
+  return [config, ...fg.filter((layer): layer is ServeConfig => Boolean(layer && typeof layer === 'object' && !Array.isArray(layer)))];
+}
+
+function hasFunnelOnHostPort(layers: readonly ServeConfig[], hostPort: string): boolean {
+  const target = hostPort.toLowerCase();
+  return layers.some((layer) => Object.entries(layer.AllowFunnel ?? {}).some(([hp, on]) => Boolean(on) && hp.toLowerCase() === target));
+}
+
+function hasFunnelOnPort(layers: readonly ServeConfig[], https: number): boolean {
+  const suffix = `:${https}`;
+  return layers.some((layer) => Object.entries(layer.AllowFunnel ?? {}).some(([hp, on]) => Boolean(on) && hp.endsWith(suffix)));
+}
+
+function hasTcpConflict(layers: readonly ServeConfig[], portStr: string): boolean {
+  return layers.some((layer) => {
+    const listener = layer.TCP?.[portStr];
+    return Boolean(listener?.HTTP || listener?.TCPForward);
+  });
+}
+
+function hasWebConflict(layers: readonly ServeConfig[], hostPort: string, port: number): boolean {
+  const target = hostPort.toLowerCase();
+  return layers.some((layer) =>
+    Object.entries(layer.Web ?? {}).some(([hp, web]) => {
+      if (hp.toLowerCase() !== target) return false;
+      if (Object.keys(web?.Handlers ?? {}).some((path) => path !== '/')) return true;
+      const root = web?.Handlers?.['/'];
+      return Boolean(root && !(root.Proxy && proxiesTo(root.Proxy, port)));
+    }),
+  );
+}
+
 /**
  * The address the tailnet reaches `port` at, from `tailscale serve status --json`, or undefined when
- * the port is not shared. The configuration lists each `<name>:<https port>` with its handlers.
+ * the port is not shared. Covers both background (`--bg`) and foreground `tailscale serve` sessions.
+ * Mirrors `tailscale_serve_entry_allowed` in `bend/security.bend`.
  */
 export function servedUrl(json: string, port: number): string | undefined {
   const config = serveConfig(json);
-  for (const [hostPort, web] of Object.entries(config?.Web ?? {})) {
-    const listener = config?.TCP?.[hostPort.split(':').at(-1)!];
-    if (listener?.HTTP || listener?.TCPForward || config?.AllowFunnel?.[hostPort]) continue;
-    if (Object.keys(web?.Handlers ?? {}).some((path) => path !== '/')) continue;
-    const root = web?.Handlers?.['/'];
-    if (!root?.Proxy || !proxiesTo(root.Proxy, port)) continue;
-    const host = hostPort.replace(/:443$/, '').toLowerCase();
-    return `https://${host}`;
+  if (!config) return undefined;
+  const layers = serveLayers(config);
+  for (const layer of layers) {
+    for (const [hostPort, web] of Object.entries(layer.Web ?? {})) {
+      const portStr = hostPort.split(':').at(-1)!;
+      if (hasTcpConflict(layers, portStr) || hasFunnelOnHostPort(layers, hostPort)) continue;
+      if (hasWebConflict(layers, hostPort, port)) continue;
+      const root = web?.Handlers?.['/'];
+      if (!root?.Proxy || !proxiesTo(root.Proxy, port)) continue;
+      const host = hostPort
+        .replace(/:443$/, '')
+        .replace(/\.(:|$)/, '$1')
+        .toLowerCase();
+      return `https://${host}`;
+    }
   }
   return undefined;
 }
@@ -94,22 +190,51 @@ export const HTTPS_PORTS = [443, 8443, 10000] as const;
 
 /**
  * Pick a private HTTPS port where Relay can be the only handler. Leave existing HTTP listeners,
- * TCP forwards, other web handlers and Funnel ports alone. Return undefined if every port is taken.
+ * TCP forwards, other web handlers, foreground sessions and Funnel ports alone. Return undefined if every port is taken.
  */
 export function freeHttpsPort(json: string, port: number): number | undefined {
   const config = serveConfig(json) ?? {};
+  const layers = serveLayers(config);
   return HTTPS_PORTS.find((https) => {
-    const tcp = config.TCP?.[String(https)];
-    if (tcp?.HTTP || tcp?.TCPForward) return false; // the whole port goes elsewhere
-    if (Object.entries(config.AllowFunnel ?? {}).some(([hostPort, on]) => on && hostPort.endsWith(`:${https}`))) return false;
-    for (const [hostPort, web] of Object.entries(config.Web ?? {})) {
-      if (!hostPort.endsWith(`:${https}`)) continue;
-      if (Object.keys(web?.Handlers ?? {}).some((path) => path !== '/')) return false;
-      const root = web?.Handlers?.['/'];
-      if (root && !(root.Proxy && proxiesTo(root.Proxy, port))) return false;
+    if (hasTcpConflict(layers, String(https))) return false; // the whole port goes elsewhere
+    if (hasFunnelOnPort(layers, https)) return false;
+    for (const layer of layers) {
+      for (const [hostPort, web] of Object.entries(layer.Web ?? {})) {
+        if (!hostPort.endsWith(`:${https}`)) continue;
+        if (Object.keys(web?.Handlers ?? {}).some((path) => path !== '/')) return false;
+        const root = web?.Handlers?.['/'];
+        if (root && !(root.Proxy && proxiesTo(root.Proxy, port))) return false;
+      }
     }
     return true;
   });
+}
+
+export type PhoneAddressRoute = 'none' | 'desktop-parent' | 'local-tailscale';
+
+/**
+ * Where the server resolves the active Tailscale Serve address for pairing QR codes:
+ * - `'none'` when `RELAY_ALLOWED_HOSTS` lists no `.ts.net` host (never spawns Tailscale or asks parent);
+ * - `'desktop-parent'` when started by the desktop app (so WSL2 asks Windows where Tailscale runs);
+ * - `'local-tailscale'` otherwise (`npm start` / standalone server).
+ * Mirrors `phone_address_route` in `bend/security.bend`.
+ */
+export function phoneAddressRoute(extraHosts: readonly string[], hasDesktopParent: boolean): PhoneAddressRoute {
+  if (!extraHosts.some((name) => name.trim().toLowerCase().endsWith('.ts.net'))) return 'none';
+  return hasDesktopParent ? 'desktop-parent' : 'local-tailscale';
+}
+
+/** Resolves the live Tailscale Serve HTTPS address for `port`, via the desktop parent or local `tailscale`. */
+export async function resolvePhoneAddress(o: {
+  extraHosts: readonly string[];
+  port: number;
+  askParent?: (port: number) => Promise<string | undefined>;
+  localServedUrl: (port: number) => Promise<string | undefined>;
+}): Promise<string | undefined> {
+  const route = phoneAddressRoute(o.extraHosts, Boolean(o.askParent));
+  if (route === 'none') return undefined;
+  if (route === 'desktop-parent') return o.askParent!(o.port);
+  return o.localServedUrl(o.port);
 }
 
 export type SharePlan =

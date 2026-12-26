@@ -9601,3 +9601,91 @@ def Laws.workspace_ask_button_error_when_idle_with_error():
 
 def Laws.workspace_ask_button_idle_when_clean():
   {==}
+
+def Laws.phone_origin_requires_https(ts, path, port, allow):
+  {==}
+
+def Laws.phone_origin_requires_ts_net(https, path, port, allow):
+  match https:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.phone_origin_rejects_path_or_creds(https, ts, port, allow):
+  match https ts:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.phone_origin_requires_valid_port(https, ts, path, allow):
+  match https ts path:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.phone_origin_requires_allowlist(https, ts, path, port):
+  match https ts path port:
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.phone_origin_allows_valid_entry():
+  {==}
+
+def Laws.tailscale_serve_rejects_funnel(http_tcp, other, target):
+  {==}
+
+def Laws.tailscale_serve_rejects_http_or_tcp_forward(funnel, other, target):
+  match funnel:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.tailscale_serve_rejects_other_handlers(funnel, http_tcp, target):
+  match funnel http_tcp:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.tailscale_serve_requires_target_port(funnel, http_tcp, other):
+  match funnel http_tcp other:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.tailscale_serve_allows_private_root_proxy():
+  {==}
+
+def Laws.phone_address_route_none_without_ts_net_host(has_parent):
+  {==}
+
+def Laws.phone_address_route_uses_desktop_parent_when_present():
+  {==}
+
+def Laws.phone_address_route_uses_local_tailscale_without_parent():
+  {==}

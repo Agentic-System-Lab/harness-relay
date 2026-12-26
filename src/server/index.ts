@@ -16,7 +16,7 @@ import { signInLink } from './signin';
 import { exitAfterRunDatabaseReads, exitOnUncaughtException, lockDataDir, openDatabase, runDatabaseReadsLeft } from './db';
 import { Hub } from './hub';
 import { Orchestrator } from './orchestrator';
-import { findTailscale, Tailscale } from './tailscale';
+import { findTailscale, resolvePhoneAddress, Tailscale } from './tailscale';
 import { desktopParent } from './parent';
 import { parentFolderPicker } from './folderPicker';
 import { Updates } from './updates';
@@ -463,7 +463,7 @@ const parent = desktopParent();
 delete process.env.RELAY_PARENT;
 const extraHosts = (process.env.RELAY_ALLOWED_HOSTS ?? '')
   .split(',')
-  .map((h) => h.trim())
+  .map((h) => h.trim().toLowerCase())
   .filter(Boolean);
 // What the desktop app says of its updates, for the chat to show (only the version otherwise).
 const updates = new Updates(parent, relayVersion);
@@ -539,12 +539,16 @@ const app = createApp({
   desktopApp: Boolean(parent),
   // In WSL, where the desktop app runs it on Windows by default, Windows' folder dialog through the app.
   ...(parent?.pickFolder ? { folderPicker: parentFolderPicker(parent.pickFolder) } : {}),
-  phoneAddress: () => {
-    if (!extraHosts.some((name) => name.toLowerCase().endsWith('.ts.net'))) return undefined;
-    const bin = findTailscale(process.env);
-    if (bin) return new Tailscale(bin, process.env).servedUrl(servingPort());
-    return undefined;
-  },
+  phoneAddress: () =>
+    resolvePhoneAddress({
+      extraHosts,
+      port: servingPort(),
+      askParent: parent ? (port) => parent.phoneAddress(port) : undefined,
+      localServedUrl: (port) => {
+        const bin = findTailscale(process.env);
+        return bin ? new Tailscale(bin, process.env).servedUrl(port) : Promise.resolve(undefined);
+      },
+    }),
   updates,
   desktopWsl,
   desktopLang,

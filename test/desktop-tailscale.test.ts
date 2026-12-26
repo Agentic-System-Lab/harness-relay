@@ -6,6 +6,8 @@ import {
   findTailscale,
   freeHttpsPort,
   parseStatus,
+  phoneAddressRoute,
+  resolvePhoneAddress,
   servedUrl,
   shareOutcome,
   sharePlan,
@@ -28,17 +30,57 @@ describe('finding tailscale', () => {
     expect(findTailscale({ PATH: '/usr/bin' }, 'darwin', exists)).toBe('/Applications/Tailscale.app/Contents/MacOS/Tailscale');
   });
 
-  it('finds tailscale.exe on Windows, on PATH or in Program Files', () => {
+  it('finds tailscale.exe on Windows, on PATH/Path (quoted or not) or in Program Files / Tailscale IPN', () => {
     expect(findTailscale({ PATH: 'C:\\Windows;C:\\Tools\\' }, 'win32', (p) => p === 'C:\\Tools\\tailscale.exe')).toBe(
       'C:\\Tools\\tailscale.exe',
     );
+    // Plain env objects from mergeWindowsEnv keep Windows' `Path` casing and may contain quoted segments.
+    expect(
+      findTailscale({ Path: 'C:\\Windows; "C:\\Custom Tailscale\\" ' }, 'win32', (p) => p === 'C:\\Custom Tailscale\\tailscale.exe'),
+    ).toBe('C:\\Custom Tailscale\\tailscale.exe');
     expect(
       findTailscale({ PATH: 'C:\\Windows', ProgramFiles: 'D:\\Programs' }, 'win32', (p) => p === 'D:\\Programs\\Tailscale\\tailscale.exe'),
     ).toBe('D:\\Programs\\Tailscale\\tailscale.exe');
+    // Case-insensitive PROGRAMFILES and legacy Tailscale IPN folder.
+    expect(
+      findTailscale(
+        { Path: 'C:\\Windows', PROGRAMFILES: 'C:\\Program Files' },
+        'win32',
+        (p) => p === 'C:\\Program Files\\Tailscale IPN\\tailscale.exe',
+      ),
+    ).toBe('C:\\Program Files\\Tailscale IPN\\tailscale.exe');
+    // ProgramFiles(x86) fallback for 32-bit installs.
+    expect(
+      findTailscale(
+        { Path: 'C:\\Windows', 'ProgramFiles(x86)': 'C:\\Program Files (x86)' },
+        'win32',
+        (p) => p === 'C:\\Program Files (x86)\\Tailscale\\tailscale.exe',
+      ),
+    ).toBe('C:\\Program Files (x86)\\Tailscale\\tailscale.exe');
+  });
+
+  it('falls back to fixed Windows install paths in WSL only when no Linux tailscale exists, without scanning Windows PATH', () => {
+    const probed: string[] = [];
+    const exists = (p: string) => {
+      probed.push(p);
+      return p === '/mnt/c/Program Files/Tailscale/tailscale.exe';
+    };
+    const found = findTailscale({ PATH: '/usr/bin:/mnt/c/Slow/Dir' }, 'linux', exists, ['/mnt/c']);
+    expect(found).toBe('/mnt/c/Program Files/Tailscale/tailscale.exe');
+    expect(probed).not.toContain('/mnt/c/Slow/Dir/tailscale');
+    // Linux tailscale wins over Windows' when both exist.
+    expect(
+      findTailscale(
+        { PATH: '/usr/bin' },
+        'linux',
+        (p) => p === '/usr/bin/tailscale' || p === '/mnt/c/Program Files/Tailscale/tailscale.exe',
+        ['/mnt/c'],
+      ),
+    ).toBe('/usr/bin/tailscale');
   });
 
   it('is undefined when there is none', () => {
-    expect(findTailscale({ PATH: '/usr/bin' }, 'linux', () => false)).toBeUndefined();
+    expect(findTailscale({ PATH: '/usr/bin' }, 'linux', () => false, [])).toBeUndefined();
   });
 });
 
@@ -82,8 +124,44 @@ describe('the shared address', () => {
     expect(servedUrl(JSON.stringify(status), 8787)).toBe('https://pc.example.ts.net:8443');
   });
 
-  it('keeps another HTTPS port, and accepts localhost as the target', () => {
+  it('keeps another HTTPS port, accepts uppercase localhost and trailing dots, and recognizes Foreground sessions', () => {
     expect(servedUrl(config('my-mac.tail1234.ts.net:8443', 'http://localhost:8787'), 8787)).toBe('https://my-mac.tail1234.ts.net:8443');
+    expect(servedUrl(config('DESKTOP-PC.tail1234.ts.net.:443', 'HTTP://LOCALHOST:8787/'), 8787)).toBe('https://desktop-pc.tail1234.ts.net');
+    const fg = JSON.stringify({
+      Foreground: {
+        'sess-1': {
+          TCP: { '443': { HTTPS: true } },
+          Web: { 'my-win.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+        },
+      },
+    });
+    expect(servedUrl(fg, 8787)).toBe('https://my-win.tail1234.ts.net');
+    expect(sharePlan(fg, 8787)).toEqual({ kind: 'shared', url: 'https://my-win.tail1234.ts.net' });
+  });
+
+  it('rejects Foreground Funnel, HTTP/TCPForward, and cross-layer handler conflicts', () => {
+    const fgFunnel = JSON.stringify({
+      Foreground: {
+        'sess-1': {
+          TCP: { '443': { HTTPS: true } },
+          Web: { 'My-Win.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+          AllowFunnel: { 'my-win.tail1234.ts.net:443': true },
+        },
+      },
+    });
+    expect(servedUrl(fgFunnel, 8787)).toBeUndefined();
+    expect(freeHttpsPort(fgFunnel, 8787)).toBe(8443);
+
+    const fgOtherService = JSON.stringify({
+      Foreground: {
+        'sess-1': {
+          TCP: { '443': { HTTPS: true } },
+          Web: { 'my-win.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:3000' } } } },
+        },
+      },
+    });
+    expect(servedUrl(fgOtherService, 8787)).toBeUndefined();
+    expect(freeHttpsPort(fgOtherService, 8787)).toBe(8443);
   });
 
   it('is undefined when another port, or nothing, is shared', () => {
@@ -201,6 +279,61 @@ describe('where to share without taking over what is shared', () => {
         8787,
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('routing phone-address lookups', () => {
+  it('routes by allowed .ts.net hosts and desktop parent presence', async () => {
+    expect(phoneAddressRoute([], true)).toBe('none');
+    expect(phoneAddressRoute(['example.com'], false)).toBe('none');
+    expect(phoneAddressRoute(['DESKTOP-1.TAIL1234.TS.NET'], true)).toBe('desktop-parent');
+    expect(phoneAddressRoute(['desktop-1.tail1234.ts.net'], false)).toBe('local-tailscale');
+
+    let parentCalls = 0;
+    let localCalls = 0;
+    expect(
+      await resolvePhoneAddress({
+        extraHosts: ['example.com'],
+        port: 8787,
+        askParent: async () => {
+          parentCalls++;
+          return 'https://ignored.ts.net';
+        },
+        localServedUrl: async () => {
+          localCalls++;
+          return 'https://ignored.ts.net';
+        },
+      }),
+    ).toBeUndefined();
+    expect([parentCalls, localCalls]).toEqual([0, 0]);
+
+    expect(
+      await resolvePhoneAddress({
+        extraHosts: ['DESKTOP-1.TAIL1234.TS.NET'],
+        port: 8787,
+        askParent: async (p) => {
+          parentCalls++;
+          return `https://desktop-1.tail1234.ts.net:${p}`;
+        },
+        localServedUrl: async () => {
+          localCalls++;
+          return 'https://should-not-run.ts.net';
+        },
+      }),
+    ).toBe('https://desktop-1.tail1234.ts.net:8787');
+    expect([parentCalls, localCalls]).toEqual([1, 0]);
+
+    expect(
+      await resolvePhoneAddress({
+        extraHosts: ['desktop-1.tail1234.ts.net'],
+        port: 8787,
+        localServedUrl: async () => {
+          localCalls++;
+          return 'https://desktop-1.tail1234.ts.net';
+        },
+      }),
+    ).toBe('https://desktop-1.tail1234.ts.net');
+    expect([parentCalls, localCalls]).toEqual([1, 1]);
   });
 });
 
