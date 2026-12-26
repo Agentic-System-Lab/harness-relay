@@ -297,6 +297,7 @@ async function checkStickyBarsSeamless(page: Page, label: string) {
       }
     }
     return {
+      scrollY: window.scrollY,
       headerBottom: header.bottom,
       navLeft: nav.left,
       navRight: nav.right,
@@ -309,6 +310,7 @@ async function checkStickyBarsSeamless(page: Page, label: string) {
       leaked,
     };
   });
+  expect(m.scrollY, `${label}: page must be scrolled so sticky clamping engages`).toBeGreaterThan(8);
   expect(m.navTop, `${label}: doc-nav top must not leave a gap below site-header`).toBeLessThanOrEqual(m.headerBottom);
   expect(m.headerBottom - m.navTop, `${label}: doc-nav should tuck only behind the 1px header border`).toBeLessThanOrEqual(1.5);
   expect(Math.abs(m.tocTop - m.navBottom), `${label}: doc-toc must sit flush below doc-nav`).toBeLessThanOrEqual(0.5);
@@ -333,9 +335,10 @@ test('sticky docs navbars stay flush with zero gap across all compact viewport w
     }
     // Focusing search expands it to 100% width and hides the page picker; sticky alignment must still hold.
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('[data-doc-search-input]').focus();
+    const searchInput = page.locator('[data-doc-search-input]');
+    await searchInput.focus();
     await checkStickyBarsSeamless(page, `${path} 390px (search focused)`);
-    await page.keyboard.press('Escape');
+    await searchInput.blur();
     // Returning to desktop (> 1180px, fine pointer) restores the three-column layout.
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(page.locator('.doc-toc-toggle')).toBeHidden();
