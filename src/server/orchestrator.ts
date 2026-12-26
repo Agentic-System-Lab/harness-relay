@@ -4213,7 +4213,10 @@ export class Orchestrator {
     return {
       type: 'notice',
       text: t().taskUndone(agent.name, untold.length),
-      forAgent: undoneNote(untold, { shares: sharesWithProject(this.store, conv, agent) }),
+      forAgent: undoneNote(untold, {
+        shares: sharesWithProject(this.store, conv, agent),
+        maxCards: this.settings.limits().projectMaxCards,
+      }),
     };
   }
 
@@ -16132,7 +16135,7 @@ export class Orchestrator {
         const scheduled = this.scheduleNow(conv, seen);
         // Its task group, told when it changed since this session last heard it, and the task's messages
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
-        const tasked = taskNow(this.store, conv, seen, agent);
+        const tasked = taskNow(this.store, conv, seen, agent, this.settings.limits().projectTaskWakes);
         taskReadSeq = tasked?.readSeq;
         taskExpectingReplies = tasked?.expectingReplies ?? [];
         // Its background jobs still running, told each turn: their ends come as messages of their own.
@@ -17096,7 +17099,8 @@ export class Orchestrator {
         saveReply(true);
         let failed = false;
         try {
-          await attempt(false, replyRepairPrompt(cardGaps, first, { shares, missingReplies }));
+          const maxCards = this.settings.limits().projectMaxCards;
+          await attempt(false, replyRepairPrompt(cardGaps, first, { shares, missingReplies, maxCards }));
         } catch (err) {
           // Stopped, or its CLI failed: the reply stands as it was, what that run wrote of the hand-off
           // and steps blocks taken out unacted (as from a reply that failed), what it spent added, and

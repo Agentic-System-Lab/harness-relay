@@ -9,7 +9,7 @@ import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, canTargetAdjustmentMessage, type AdjustmentBoard } from './projectAdjustments';
-import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
+import { removeProjectAskAttachments, type AttachmentData, type AttachmentPart, type FolderFileData } from './attachments';
 import type {
   AgentConfig,
   AgentSessionState,
@@ -4164,7 +4164,7 @@ export class Store {
     maxDepends: number = TASK_LIMITS.dependsOn,
   ): StoredAdjustmentPlan {
     const changed = () => new HttpError(409, t().projectPlanChanged);
-    const saved = transaction(this.db, () => {
+    const saved = this.runTaskTx((pruned) => {
       const plan = this.storedAdjustments(id);
       const board = this.adjustmentBoard(id);
       if (!board || !plan?.items || plan.version !== version || plan.state !== 'proposed' || plan.launch) throw changed();
@@ -4210,7 +4210,7 @@ export class Store {
             throw changed();
           }
           // User explicitly selected and applied this nudge: recorded as a user-originated named board message.
-          this.insertTaskMessageRow(id, { to: { threadId: target.id, title: target.title }, text: item.message }, now);
+          this.insertTaskMessageRow(id, { to: { threadId: target.id, title: target.title }, text: item.message }, now, pruned);
         }
       }
       this.insertPlannedChats(id, chats, additions, maxDepends);
@@ -4758,8 +4758,16 @@ export class Store {
     return Number(row.n);
   }
 
+  /** Runs a task-history transaction and deletes disk attachments for any pruned Ask-the-Project threads strictly after commit. */
+  private runTaskTx<T>(fn: (pruned: { groupId: string; askId: string }[]) => T): T {
+    const pruned: { groupId: string; askId: string }[] = [];
+    const result = transaction(this.db, () => fn(pruned));
+    for (const p of pruned) removeProjectAskAttachments(p.groupId, p.askId);
+    return result;
+  }
+
   /** Outstanding requests have no history order and are retained until handled. */
-  private trimTaskHistory(groupId: string): void {
+  private trimTaskHistory(groupId: string, pruned?: { groupId: string; askId: string }[]): void {
     this.db
       .prepare(
         `DELETE FROM task_messages WHERE seq IN (
@@ -4789,13 +4797,25 @@ export class Store {
            ORDER BY tm.history_order DESC LIMIT -1 OFFSET ?)`,
       )
       .run(groupId, TASK_LIMITS.messagesKept);
-    this.db
+    const orphaned = this.db
       .prepare(
-        `DELETE FROM project_ask_threads
+        `SELECT id FROM project_ask_threads
          WHERE group_id = ?
            AND NOT EXISTS (SELECT 1 FROM task_messages tm WHERE tm.group_id = project_ask_threads.group_id AND tm.ask_id = project_ask_threads.id)`,
       )
-      .run(groupId);
+      .all(groupId) as { id: string }[];
+    if (orphaned.length) {
+      this.db
+        .prepare(
+          `DELETE FROM project_ask_threads
+           WHERE group_id = ?
+             AND NOT EXISTS (SELECT 1 FROM task_messages tm WHERE tm.group_id = project_ask_threads.group_id AND tm.ask_id = project_ask_threads.id)`,
+        )
+        .run(groupId);
+      if (pruned) {
+        for (const row of orphaned) pruned.push({ groupId, askId: row.id });
+      }
+    }
   }
 
   /**
@@ -4824,7 +4844,7 @@ export class Store {
     >,
     now = Date.now(),
   ): TaskMessage {
-    return transaction(this.db, () => this.insertTaskMessageRow(groupId, m, now));
+    return this.runTaskTx((pruned) => this.insertTaskMessageRow(groupId, m, now, pruned));
   }
 
   /** Inserts a single `task_messages` row inside the caller's active transaction (must not nest `transaction()`). */
@@ -4847,6 +4867,7 @@ export class Store {
       | 'held'
     >,
     now = Date.now(),
+    pruned?: { groupId: string; askId: string }[],
   ): TaskMessage {
     const id = randomUUID();
     const toLead = Boolean(m.toLead);
@@ -4895,7 +4916,7 @@ export class Store {
       this.markExpectRepliesResolved(groupId, m.to.threadId, m.from.threadId, now);
     }
     const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
-    if ((!m.toUser || toLead) && !held) this.trimTaskHistory(groupId);
+    if ((!m.toUser || toLead) && !held) this.trimTaskHistory(groupId, pruned);
     return sent;
   }
 
@@ -4905,13 +4926,13 @@ export class Store {
    * that every one it is for reads it at its next turn. Returns how many went out.
    */
   releaseTaskMessages(groupId: string, from?: string, now = Date.now()): number {
-    return transaction(this.db, () => {
+    return this.runTaskTx((pruned) => {
       const rows = this.db
         .prepare(
           `SELECT * FROM task_messages WHERE group_id = ? AND held = ${HELD_REVIEW} ${from ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`,
         )
         .all(...(from ? [groupId, from] : [groupId])) as unknown as (TaskMessageRow & { created_at: number })[];
-      this.sendOut(rows, now);
+      this.sendOut(rows, now, pruned);
       return rows.length;
     });
   }
@@ -4947,11 +4968,11 @@ export class Store {
       }
       this.sending.delete(hold.convId);
     }
-    return transaction(this.db, () => {
+    return this.runTaskTx((pruned) => {
       const rows = this.db
         .prepare(`SELECT * FROM task_messages WHERE held = ${HELD_SENDING} ${hold ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
         .all(...(hold ? [hold.convId] : [])) as unknown as (TaskMessageRow & { created_at: number })[];
-      return this.sendOut(rows, now);
+      return this.sendOut(rows, now, pruned);
     });
   }
 
@@ -4960,7 +4981,11 @@ export class Store {
    * one); one whose reply is still sending waits for it instead (`HELD_SENDING`), as newest too. Returns the chats those
    * that went out name (`to`).
    */
-  private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
+  private sendOut(
+    rows: readonly (TaskMessageRow & { created_at: number })[],
+    now: number,
+    pruned?: { groupId: string; askId: string }[],
+  ): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
     const senderGroup = this.db.prepare('SELECT group_id FROM conversations WHERE id = ?');
     const insert = this.db.prepare(
@@ -5021,7 +5046,7 @@ export class Store {
       groups.add(r.group_id);
       if (r.to_conversation_id) named.add(r.to_conversation_id);
     }
-    for (const groupId of groups) this.trimTaskHistory(groupId);
+    for (const groupId of groups) this.trimTaskHistory(groupId, pruned);
     return [...named];
   }
 
@@ -5276,14 +5301,14 @@ export class Store {
 
   /** Only messages addressed to the user can be handled. Repeated requests preserve the first timestamp. */
   handleTaskMessage(groupId: string, id: string, now = Date.now()): boolean {
-    return transaction(this.db, () => {
+    return this.runTaskTx((pruned) => {
       const row = this.db.prepare('SELECT handled_at FROM task_messages WHERE group_id = ? AND id = ? AND to_user = 1').get(groupId, id);
       if (!row) return false;
       if (row.handled_at === null) {
         this.db
           .prepare('UPDATE task_messages SET handled_at = ?, history_order = ? WHERE group_id = ? AND id = ?')
           .run(now, this.nextTaskHistoryOrder(groupId), groupId, id);
-        this.trimTaskHistory(groupId);
+        this.trimTaskHistory(groupId, pruned);
       }
       return true;
     });
@@ -5361,11 +5386,11 @@ export class Store {
     opts: { threadId?: string; question: string; attachments?: AttachmentPart[]; leadProvider: Provider; leadName: string; now?: number },
   ): { thread: ProjectAskThread; message: TaskMessage; agentMessageId: string } {
     const now = opts.now ?? Date.now();
-    return transaction(this.db, () => {
+    return this.runTaskTx((pruned) => {
       const threadId = opts.threadId ?? randomUUID();
       const userMsgId = randomUUID();
       const agentMsgId = randomUUID();
-      const sent = this.insertTaskMessageRow(groupId, { toLead: true, askId: threadId, text: opts.question }, now);
+      const sent = this.insertTaskMessageRow(groupId, { toLead: true, askId: threadId, text: opts.question }, now, pruned);
       this.db
         .prepare(
           `INSERT INTO project_ask_threads (id, group_id, message_id, lead_provider, lead_name, created_at, updated_at)

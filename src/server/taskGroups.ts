@@ -805,6 +805,7 @@ export function taskNow(
   conv: Conversation,
   seen: ReadonlySet<string>,
   member?: Pick<AgentConfig, 'permission'>,
+  maxWakes?: number,
 ): TaskNow | undefined {
   const group = store.taskGroupOf(conv.id);
   const ours = [...seen].filter((k) => k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN));
@@ -827,6 +828,7 @@ export function taskNow(
     cards: store.taskCards(group.id),
     ...(folders ? { folders } : {}),
     review: group.task.review,
+    ...(maxWakes !== undefined ? { maxWakes } : {}),
   });
   const key = `${TASK_SEEN}${group.id}:${createHash('sha256').update(context).digest('hex').slice(0, 16)}`;
   const readPrefix = `${TASK_READ_SEEN}${group.id}:`;

@@ -2242,6 +2242,15 @@ function MessageComposer({
   const to = pickedTo ?? defaultTo;
   const targetKind = messageTargetKind(to);
   const askMode = targetKind === 'ask-lead';
+  useEffect(() => {
+    if (pickedTo === null && askMode && files.length > 0) setPickedTo(PROJECT_ASK_TARGET);
+  }, [pickedTo, askMode, files.length]);
+  useEffect(() => {
+    if (!askMode) {
+      setFiles([]);
+      setFileError('');
+    }
+  }, [askMode]);
   const recipientGone = Boolean(
     (targetKind === 'named-task' && !threads.some((thread) => thread.id === to)) || (targetKind === 'all-tasks' && !threads.length),
   );

@@ -581,6 +581,44 @@ describe('UI runtime limits helpers and store push', () => {
         expect((await req('POST', `/api/groups/${group.id}/task/cards`, { title: `Card ${i}` })).status).toBe(200);
       }
       expect((await req('POST', `/api/groups/${group.id}/task/cards`, { title: 'Card 11' })).status).toBe(409);
+
+      // Live projectMaxDependsOn override takes effect immediately on PUT /api/conversations/:id/task-depends.
+      expect((await req('PUT', '/api/settings/limits', { projectMaxDependsOn: 1 })).status).toBe(200);
+      const makeTask = async (title: string) => {
+        const res = await req('POST', '/api/conversations', {
+          title,
+          groupId: group.id,
+          agents: [{ id: 'a', name: 'Claude', provider: 'claude', role: '' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: process.cwd() },
+        });
+        return ((await res.json()) as { id: string }).id;
+      };
+      const t1 = await makeTask('Task A');
+      const t2 = await makeTask('Task B');
+      const t3 = await makeTask('Task C');
+      expect((await req('PUT', `/api/conversations/${t3}/task-depends`, { dependsOn: [t1] })).status).toBe(200);
+      expect((await req('PUT', `/api/conversations/${t3}/task-depends`, { dependsOn: [t1, t2] })).status).toBe(400);
+
+      // Live projectTaskWakes and projectMaxCards propagate to agent prompts (taskContext / undoneLine / undoneNote).
+      const { taskContext, undoneLine, undoneNote } = await import('../src/server/prompt');
+      const ctx = taskContext({
+        name: 'Limits Project',
+        goal: 'Test limits',
+        self: { id: t1, title: 'Task A' },
+        threads: [{ id: t1, title: 'Task A' }],
+        cards: [],
+        maxWakes: 7,
+      });
+      expect(ctx).toContain('7 times in a row at most before it waits for the user');
+      const fullCard = {
+        kind: 'card' as const,
+        op: 'created' as const,
+        title: 'Overflow',
+        status: 'todo' as const,
+        skipped: 'full' as const,
+      };
+      expect(undoneLine(fullCard, 'Your', 25)).toContain('the board holds its most cards (25)');
+      expect(undoneNote([fullCard], { maxCards: 25 })).toContain('the board holds its most cards (25)');
     } finally {
       db.close();
     }

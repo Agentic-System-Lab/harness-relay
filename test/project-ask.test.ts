@@ -30,6 +30,7 @@ import {
   NATIVE_OFF_SUPPORT,
   PROJECT_ASK_LIMITS,
   PROJECT_ASK_TARGET,
+  TASK_LIMITS,
   type ProjectAskStartResponse,
   type ProjectAskThread,
   type TaskBoard,
@@ -1575,5 +1576,26 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
     } finally {
       runners.claude = orig;
     }
+  });
+
+  it('removes disk attachment directories when old Ask-the-Project threads are pruned past TASK_LIMITS.messagesKept', async () => {
+    store.createGroup({ id: 'p-prune', name: 'Prune Project' });
+    store.setTaskGroup('p-prune', true, 'Test pruning');
+    const started = orchestrator.startProjectAsk('p-prune', 'Old ask with file', undefined, [
+      { name: 'old.txt', mimeType: 'text/plain', data: Buffer.from('old data').toString('base64') },
+    ]);
+    await orchestrator.projectAsksSettled();
+    const askId = started.thread.id;
+    const oldPart = started.thread.messages[0]!.attachments![0]!;
+    const oldDiskPath = projectAskAttachmentPath('p-prune', askId, oldPart);
+    expect(existsSync(oldDiskPath)).toBe(true);
+
+    // Push TASK_LIMITS.messagesKept newer project messages so the old completed Ask row is pruned from history.
+    for (let i = 0; i < TASK_LIMITS.messagesKept; i++) {
+      store.addTaskMessage('p-prune', { text: `Message ${i}` });
+    }
+
+    expect(store.projectAskThread('p-prune', askId)).toBeUndefined();
+    expect(existsSync(oldDiskPath)).toBe(false);
   });
 });
