@@ -247,20 +247,40 @@
           <p class="lead hero-story">
             Harness Relay is a local workspace built for AI-native users: say what you want done, let your agents work as a team, and approve before anything goes out.
           </p>
-          <form class="ask" data-ask>
-            <div class="ask-box">
-              <label class="visually-hidden" for="ask-q">What would you like the team to do?</label>
-              <textarea class="ask-input" id="ask-q" rows="2" placeholder="What would you like the team to do?" data-ask-input></textarea>
-              <div class="ask-tools">
-                <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>Send question</button>
+          <div class="hero-ask-stage">
+            <div class="hero-peek" aria-hidden="true">
+              <div class="hero-peek-group hero-peek-left">
+                <span class="hero-peek-item hero-peek-claude">
+                  <img class="hero-peek-img" src="assets/avatars/claude/lead.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+                <span class="hero-peek-item hero-peek-grok">
+                  <img class="hero-peek-img" src="assets/avatars/grok/researcher.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+              </div>
+              <div class="hero-peek-group hero-peek-right">
+                <span class="hero-peek-item hero-peek-codex">
+                  <img class="hero-peek-img" src="assets/avatars/codex/builder.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+                <span class="hero-peek-item hero-peek-antigravity">
+                  <img class="hero-peek-img" src="assets/avatars/antigravity/designer.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
               </div>
             </div>
-            <ul class="ask-examples" aria-label="Examples">
-                <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="Turn this week's meeting notes into a one-page summary and send it to the team">Summarize meeting notes</button></li>
-                <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="Compare these three quotes and show on one page where they differ">Compare three quotes</button></li>
-                <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="Turn what I finished this week into a one-page weekly report">Write my weekly report</button></li>
-            </ul>
-          </form>
+            <form class="ask" data-ask>
+              <div class="ask-box">
+                <label class="visually-hidden" for="ask-q">What would you like the team to do?</label>
+                <textarea class="ask-input" id="ask-q" rows="2" placeholder="What would you like the team to do?" data-ask-input></textarea>
+                <div class="ask-tools">
+                  <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>Send question</button>
+                </div>
+              </div>
+              <ul class="ask-examples" aria-label="Examples">
+                  <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="Turn this week's meeting notes into a one-page summary and send it to the team">Summarize meeting notes</button></li>
+                  <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="Compare these three quotes and show on one page where they differ">Compare three quotes</button></li>
+                  <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="Turn what I finished this week into a one-page weekly report">Write my weekly report</button></li>
+              </ul>
+            </form>
+          </div>
           <div class="hero-preview" role="region" aria-label="Preview of how the team hands over its work" tabindex="-1" data-ask-preview data-working="Working…" data-done="Done">
             <p class="hero-preview-note">This is a preview: nothing is sent. Below is what the app looks like; in the app, the team works on your own files and accounts.</p>
             <div class="app-mock" data-mock-root data-route-default="@Claude answers next">

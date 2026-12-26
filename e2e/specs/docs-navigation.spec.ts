@@ -633,3 +633,148 @@ test.describe('characters and outfits docs page without JavaScript', () => {
     await expect(page.locator('#outfits table.doc-table tbody tr')).toHaveCount(9);
   });
 });
+
+test('landing hero peeks four distinct outfitted agents (top-left & top-right) cleanly across viewports, themes, languages, and zero CLS', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __heroCls: number }).__heroCls = 0;
+    if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) {
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const shift = entry as PerformanceEntry & { hadRecentInput?: boolean; value?: number };
+          if (!shift.hadRecentInput && typeof shift.value === 'number') {
+            (window as unknown as { __heroCls: number }).__heroCls += shift.value;
+          }
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    }
+  });
+
+  for (const path of ['', 'zh-TW/'] as const) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(SITE_URL + path, { waitUntil: 'load' });
+    await expect(page.locator('.hero-peek')).toHaveAttribute('aria-hidden', 'true');
+    await expect(page.locator('.hero-peek-left .hero-peek-img')).toHaveCount(2);
+    await expect(page.locator('.hero-peek-right .hero-peek-img')).toHaveCount(2);
+
+    // Wait for all 4 WebP sprites to decode cleanly with distinct species & outfits.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.hero-peek-img')].map((img) => ({
+            src: img.getAttribute('src') ?? '',
+            loaded: img.complete && img.naturalWidth > 0,
+            decoding: img.getAttribute('decoding'),
+            fetchpriority: img.getAttribute('fetchpriority'),
+          })),
+        ),
+      )
+      .toEqual([
+        { src: expect.stringMatching(/assets\/avatars\/claude\/lead\.webp$/), loaded: true, decoding: 'async', fetchpriority: 'low' },
+        { src: expect.stringMatching(/assets\/avatars\/grok\/researcher\.webp$/), loaded: true, decoding: 'async', fetchpriority: 'low' },
+        { src: expect.stringMatching(/assets\/avatars\/codex\/builder\.webp$/), loaded: true, decoding: 'async', fetchpriority: 'low' },
+        {
+          src: expect.stringMatching(/assets\/avatars\/antigravity\/designer\.webp$/),
+          loaded: true,
+          decoding: 'async',
+          fetchpriority: 'low',
+        },
+      ]);
+
+    // Zero layout shift during load and entrance animation.
+    const cls = await page.evaluate(() => (window as unknown as { __heroCls: number }).__heroCls);
+    expect(cls, `${path || '/'} CLS`).toBe(0);
+
+    // Compositor animations are attached when motion is allowed.
+    const animNames = await page.evaluate(() => ({
+      img: getComputedStyle(document.querySelector('.hero-peek-claude .hero-peek-img')!).animationName,
+    }));
+    expect(animNames.img, `${path || '/'} img animation`).toBe('hero-peek-play-l');
+
+    // Geometry, non-overlap, tuck behind ask box, and zero horizontal overflow across all device widths and themes.
+    for (const width of [320, 360, 390, 412, 640, 641, 768, 1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+        const layout = await page.evaluate(() => {
+          const ask = document.querySelector('.hero .ask')!.getBoundingClientRect();
+          const left = document.querySelector('.hero-peek-left')!.getBoundingClientRect();
+          const right = document.querySelector('.hero-peek-right')!.getBoundingClientRect();
+          const story = document.querySelector('.hero-story');
+          const above = (
+            story && getComputedStyle(story).display !== 'none' ? story : document.querySelector('#hero-title')!
+          ).getBoundingClientRect();
+          const hitTopAsk = document.elementFromPoint(ask.left + ask.width / 2, ask.top + 8);
+          return {
+            overflowX: document.documentElement.scrollWidth - window.innerWidth,
+            aboveBottom: above.bottom,
+            peekTop: Math.min(left.top, right.top),
+            peekBottom: Math.max(left.bottom, right.bottom),
+            askTop: ask.top,
+            leftInside: left.left >= ask.left - 1 && left.right <= ask.right + 1,
+            rightInside: right.left >= ask.left - 1 && right.right <= ask.right + 1,
+            centerGap: right.left - left.right,
+            hitInsideAsk: Boolean(hitTopAsk?.closest('.ask')),
+            hitPeek: Boolean(hitTopAsk?.closest('.hero-peek')),
+          };
+        });
+        const label = `${path || '/'} @ ${width}px (${theme})`;
+        expect(layout.overflowX, `${label} overflowX`).toBeLessThanOrEqual(0);
+        expect(layout.peekTop, `${label} clears text above`).toBeGreaterThanOrEqual(layout.aboveBottom);
+        expect(layout.peekTop, `${label} peeks above ask top`).toBeLessThan(layout.askTop);
+        expect(layout.peekBottom, `${label} tucks behind ask top`).toBeGreaterThan(layout.askTop);
+        expect(layout.leftInside, `${label} left pair within ask width`).toBe(true);
+        expect(layout.rightInside, `${label} right pair within ask width`).toBe(true);
+        expect(layout.centerGap, `${label} positive center gap`).toBeGreaterThan(10);
+        expect(layout.hitInsideAsk && !layout.hitPeek, `${label} ask box remains interactive on top`).toBe(true);
+      }
+    }
+
+    // Example pill interaction and submission still work seamlessly with the peeking stage wrapper.
+    await page.setViewportSize({ width: 1280, height: 844 });
+    const firstExample = page.locator('.hero .ask-example').first();
+    await firstExample.click();
+    await expect(page.locator('[data-ask-send]')).toBeEnabled();
+    await page.locator('[data-ask-send]').click();
+    await expect(page.locator('[data-ask-preview]')).toHaveClass(/is-open/);
+  }
+});
+
+test('landing hero peeking characters disable all motion under prefers-reduced-motion: reduce', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto(SITE_URL + 'zh-TW/', { waitUntil: 'load' });
+  const state = await page.evaluate(() => {
+    const item = getComputedStyle(document.querySelector('.hero-peek-claude')!);
+    const img = getComputedStyle(document.querySelector('.hero-peek-claude .hero-peek-img')!);
+    const group = getComputedStyle(document.querySelector('.hero-peek-left')!);
+    return {
+      itemAnim: item.animationName,
+      imgAnim: img.animationName,
+      groupTransitionMs: parseFloat(group.transitionDuration) * 1000,
+      opacity: img.opacity,
+    };
+  });
+  expect(state.itemAnim).toBe('none');
+  expect(state.imgAnim).toBe('none');
+  expect(state.groupTransitionMs).toBeLessThanOrEqual(0.02);
+  expect(state.opacity).toBe('1');
+});
+
+test.describe('landing hero peeking characters without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('renders all four peeking sprites cleanly without JavaScript', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.goto(SITE_URL, { waitUntil: 'load' });
+    await expect(page.locator('.hero-peek-img')).toHaveCount(4);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLImageElement>('.hero-peek-img')].every((i) => i.complete && i.naturalWidth > 0),
+        ),
+      )
+      .toBe(true);
+  });
+});

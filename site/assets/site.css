@@ -833,7 +833,108 @@ html:not(.js) .theme-toggle {
   text-wrap: balance;
 }
 
+.hero-ask-stage {
+  --hero-peek-size: 92px;
+  --hero-peek-space: 56px;
+  --hero-peek-inset: 28px;
+  --hero-peek-overlap: -12px;
+  --hero-peek-left-overlap: -18px;
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 720px);
+  min-width: 0;
+  margin-top: 4px;
+  padding-top: var(--hero-peek-space);
+}
+
+.hero-peek {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--hero-peek-size);
+  z-index: 0;
+  pointer-events: none;
+  user-select: none;
+  contain: layout style;
+}
+
+.hero-peek-group {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+.hero-peek-left {
+  left: var(--hero-peek-inset);
+}
+
+.hero-peek-right {
+  right: var(--hero-peek-inset);
+}
+
+.hero-peek-item {
+  position: relative;
+  display: block;
+  width: var(--hero-peek-size);
+  height: var(--hero-peek-size);
+  flex: none;
+  transform-origin: 50% 88%;
+  transform: translate3d(0, var(--peek-y, 0px), 0) rotate(var(--peek-tilt, 0deg));
+}
+
+.hero-peek-group > .hero-peek-item + .hero-peek-item {
+  margin-left: var(--hero-peek-overlap);
+}
+
+.hero-peek-left > .hero-peek-item + .hero-peek-item {
+  margin-left: var(--hero-peek-left-overlap);
+}
+
+.hero-peek-claude {
+  --peek-tilt: -5deg;
+  --peek-y: 0px;
+  --peek-delay: 0.06s;
+  --peek-dur: 10.6s;
+  z-index: 2;
+}
+
+.hero-peek-grok {
+  --peek-tilt: 4deg;
+  --peek-y: 1px;
+  --peek-delay: 0.16s;
+  --peek-dur: 11.8s;
+  z-index: 1;
+}
+
+.hero-peek-codex {
+  --peek-tilt: -4deg;
+  --peek-y: 2px;
+  --peek-delay: 0.24s;
+  --peek-dur: 11.2s;
+  z-index: 1;
+}
+
+.hero-peek-antigravity {
+  --peek-tilt: 5deg;
+  --peek-y: 0px;
+  --peek-delay: 0.34s;
+  --peek-dur: 10.9s;
+  z-index: 2;
+}
+
+.hero-peek-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: 50% 85%;
+}
+
 .hero .ask {
+  position: relative;
+  z-index: 1;
   width: min(100%, 720px);
   margin-top: 20px;
   padding: clamp(20px, 3vw, 28px);
@@ -842,6 +943,11 @@ html:not(.js) .theme-toggle {
   background: var(--stage-bg);
   box-shadow: var(--card-shadow);
   text-align: left;
+}
+
+.hero-ask-stage > .ask {
+  width: 100%;
+  margin-top: 0;
 }
 
 .hero-preview {
@@ -903,8 +1009,118 @@ html:not(.js) .theme-toggle {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .hero-peek-group {
+    transition: transform 0.35s var(--ease);
+  }
+
+  .hero-ask-stage:is(:hover, :focus-within) .hero-peek-group {
+    transform: translate3d(0, -6px, 0);
+  }
+
+  .hero-peek-claude .hero-peek-img,
+  .hero-peek-codex .hero-peek-img {
+    animation: hero-peek-play-l var(--peek-dur, 11s) ease-in-out var(--peek-delay, 0s) 1 backwards;
+  }
+
+  .hero-peek-grok .hero-peek-img,
+  .hero-peek-antigravity .hero-peek-img {
+    animation: hero-peek-play-r var(--peek-dur, 11s) ease-in-out var(--peek-delay, 0s) 1 backwards;
+  }
+
+  .hero-ask-stage:has(.ask.is-sending) .hero-peek-img {
+    animation: hero-peek-hop 0.45s var(--ease) 1;
+  }
+
   .hero-preview.is-open {
     animation: preview-in 0.45s var(--ease);
+  }
+}
+
+@keyframes hero-peek-play-l {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 48px, 0) scale(0.86);
+  }
+  4.5% {
+    opacity: 1;
+    transform: translate3d(0, -7px, 0) scale(1.03);
+  }
+  7.5% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  23% {
+    opacity: 1;
+    transform: translate3d(0, -5px, 0) rotate(-2deg);
+  }
+  38.5% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  54% {
+    opacity: 1;
+    transform: translate3d(0, -5px, 0) rotate(-2deg);
+  }
+  69.5% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  85% {
+    opacity: 1;
+    transform: translate3d(0, -5px, 0) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes hero-peek-play-r {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 48px, 0) scale(0.86);
+  }
+  4.5% {
+    opacity: 1;
+    transform: translate3d(0, -7px, 0) scale(1.03);
+  }
+  7.5% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  23% {
+    opacity: 1;
+    transform: translate3d(0, -5px, 0) rotate(2deg);
+  }
+  38.5% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  54% {
+    opacity: 1;
+    transform: translate3d(0, -5px, 0) rotate(2deg);
+  }
+  69.5% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  85% {
+    opacity: 1;
+    transform: translate3d(0, -5px, 0) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes hero-peek-hop {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  45% {
+    transform: translate3d(0, -9px, 0) scale(1.04);
   }
 }
 
@@ -939,10 +1155,23 @@ html:not(.js) .theme-toggle {
     gap: 20px;
   }
 
+  .hero-ask-stage {
+    --hero-peek-size: 66px;
+    --hero-peek-space: 40px;
+    --hero-peek-inset: 20px;
+    --hero-peek-overlap: -10px;
+    --hero-peek-left-overlap: -14px;
+    margin-top: 2px;
+  }
+
   .hero .ask {
     margin-top: 12px;
     padding: 16px;
     border-radius: 22px;
+  }
+
+  .hero-ask-stage > .ask {
+    margin-top: 0;
   }
 
   .hero-preview {
@@ -975,6 +1204,16 @@ html:not(.js) .theme-toggle {
 
   .ask-input {
     min-height: 56px;
+  }
+}
+
+@media (max-width: 380px) {
+  .hero-ask-stage {
+    --hero-peek-size: 54px;
+    --hero-peek-space: 33px;
+    --hero-peek-inset: 14px;
+    --hero-peek-overlap: -10px;
+    --hero-peek-left-overlap: -12px;
   }
 }
 

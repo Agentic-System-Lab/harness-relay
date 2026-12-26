@@ -246,20 +246,40 @@
             <span class="phrase">AI-native user 打造的本機工作區：</span><span class="phrase">說出想完成的事，</span><span class="phrase">讓手上的</span>
             <span class="phrase">agent 組隊動手，</span><span class="phrase">重要的事等你點頭再送出。</span>
           </p>
-          <form class="ask" data-ask>
-            <div class="ask-box">
-              <label class="visually-hidden" for="ask-q">想請團隊幫你做什麼？</label>
-              <textarea class="ask-input" id="ask-q" rows="2" placeholder="想請團隊幫你做什麼？" data-ask-input></textarea>
-              <div class="ask-tools">
-                <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>送出問題</button>
+          <div class="hero-ask-stage">
+            <div class="hero-peek" aria-hidden="true">
+              <div class="hero-peek-group hero-peek-left">
+                <span class="hero-peek-item hero-peek-claude">
+                  <img class="hero-peek-img" src="../assets/avatars/claude/lead.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+                <span class="hero-peek-item hero-peek-grok">
+                  <img class="hero-peek-img" src="../assets/avatars/grok/researcher.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+              </div>
+              <div class="hero-peek-group hero-peek-right">
+                <span class="hero-peek-item hero-peek-codex">
+                  <img class="hero-peek-img" src="../assets/avatars/codex/builder.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
+                <span class="hero-peek-item hero-peek-antigravity">
+                  <img class="hero-peek-img" src="../assets/avatars/antigravity/designer.webp" alt="" width="92" height="92" decoding="async" fetchpriority="low" />
+                </span>
               </div>
             </div>
-            <ul class="ask-examples" aria-label="範例">
-                <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="幫我把這週的會議筆記整理成一頁摘要，寄給團隊">整理會議筆記</button></li>
-                <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="幫我比較這三份報價，用一頁說出差在哪裡">比較三家報價</button></li>
-                <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="幫我把這週做完的事寫成一頁週報">幫我寫週報</button></li>
-            </ul>
-          </form>
+            <form class="ask" data-ask>
+              <div class="ask-box">
+                <label class="visually-hidden" for="ask-q">想請團隊幫你做什麼？</label>
+                <textarea class="ask-input" id="ask-q" rows="2" placeholder="想請團隊幫你做什麼？" data-ask-input></textarea>
+                <div class="ask-tools">
+                  <button class="btn btn-primary ask-send" type="submit" disabled data-ask-send><svg class="mock-icon ask-ring" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-8-8" /></svg>送出問題</button>
+                </div>
+              </div>
+              <ul class="ask-examples" aria-label="範例">
+                  <li><button class="ask-example" type="button" data-ask-scenario="notes" data-ask-fill="幫我把這週的會議筆記整理成一頁摘要，寄給團隊">整理會議筆記</button></li>
+                  <li><button class="ask-example" type="button" data-ask-scenario="quotes" data-ask-fill="幫我比較這三份報價，用一頁說出差在哪裡">比較三家報價</button></li>
+                  <li><button class="ask-example" type="button" data-ask-scenario="report" data-ask-fill="幫我把這週做完的事寫成一頁週報">幫我寫週報</button></li>
+              </ul>
+            </form>
+          </div>
           <div class="hero-preview" role="region" aria-label="團隊交出成果的預覽" tabindex="-1" data-ask-preview data-working="正在工作…" data-done="已完成">
             <p class="hero-preview-note">這是預覽，不會真的送出。下面是 App 的樣子；在 App 裡，團隊用的是你自己的檔案和帳號。</p>
             <div class="app-mock" data-mock-root data-route-default="接下來由 @Claude 回答">

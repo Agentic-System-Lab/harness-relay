@@ -113,7 +113,7 @@ C App 對話：使用者訊息 → 成員狀態列（Claude 工作中→完成�
 | 對象（主標上方一行） | 專為 AI-native user 打造 | small 的大小、字重 600、色 text；不做成膠囊（官網的膠囊是按鈕）。只有這一行放在標題上方 |
 | 主標 | 指揮你的 AI 團隊 | display |
 | 一句說明 | Harness Relay 是專為 AI-native user 打造的本機工作區：說出想完成的事，讓手上的 agent 組隊動手，重要的事等你點頭再送出。 | body，色 muted。以名稱開頭，給搜尋結果與 AI 回答引擎引用；各行等長，中文只在標點與空白處換行。這一行、對象那一行、頁面標題和常見問題都寫 AI-native user 與 agent，不寫 coding agent：AI-native user 做的不只是寫程式 |
-| 提問框 | 想請團隊幫你做什麼？ | body；圓角 12 |
+| 提問框 | 想請團隊幫你做什麼？ | body；圓角 12。框的左上（Claude Code `lead`、Grok `researcher`）與右上（Codex `builder`、Antigravity `designer`）各兩隻不同服裝的角色從框後方探頭，以純 CSS `transform`/`opacity` 輕彈冒出、輕晃三次後靜止（WCAG 2.2.2），hover／focus 時微微探高；裝飾性 `aria-hidden="true"`，減少動態時直接靜止顯示 |
 | 框內送出鍵 | 送出問題 | 主要按鈕，高 ≥ 44 |
 | 頁面主按鈕 | 免費下載 | 主要按鈕。這一屏以這顆為主 |
 | 首屏最後 | 向下箭頭（螢幕閱讀器念「往下看使用情境」） | muted 色、44 的圓形點按區，連到「使用情境」。上下輕晃後停一下，循環；減少動態時不動 |
