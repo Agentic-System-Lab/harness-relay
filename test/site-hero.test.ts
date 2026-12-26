@@ -153,6 +153,192 @@ describe("the landing page's hero", () => {
   });
 });
 
+describe('extended peeking characters across the website', () => {
+  const heroCast = [
+    { species: 'claude', outfit: 'lead' },
+    { species: 'grok', outfit: 'researcher' },
+    { species: 'codex', outfit: 'builder' },
+    { species: 'antigravity', outfit: 'designer' },
+  ] as const;
+
+  const landingPlacements: readonly {
+    sectionId: string;
+    wrapper: string;
+    side: 'section-peek-left' | 'section-peek-right';
+    size: number;
+    chars: readonly { cls: string; species: string; outfit: string }[];
+  }[] = [
+    {
+      sectionId: 'kits',
+      wrapper: 'section-peek-stage section-peek-kits',
+      side: 'section-peek-left',
+      size: 84,
+      chars: [
+        { cls: 'section-peek-a', species: 'copilot', outfit: 'architect' },
+        { cls: 'section-peek-b', species: 'muse', outfit: 'writer' },
+      ],
+    },
+    {
+      sectionId: 'agents',
+      wrapper: 'section-peek-stage section-peek-backends',
+      side: 'section-peek-right',
+      size: 84,
+      chars: [
+        { cls: 'section-peek-a', species: 'cline', outfit: 'builder' },
+        { cls: 'section-peek-b', species: 'acp', outfit: 'default' },
+      ],
+    },
+    {
+      sectionId: 'teams',
+      wrapper: 'section-peek-stage section-peek-teams',
+      side: 'section-peek-right',
+      size: 84,
+      chars: [
+        { cls: 'section-peek-a', species: 'goose', outfit: 'reviewer' },
+        { cls: 'section-peek-b', species: 'pi', outfit: 'designer' },
+      ],
+    },
+    {
+      sectionId: 'start',
+      wrapper: 'section-peek-horizon',
+      side: 'section-peek-left',
+      size: 88,
+      chars: [
+        { cls: 'section-peek-a', species: 'opencode', outfit: 'security' },
+        { cls: 'section-peek-b', species: 'openhands', outfit: 'researcher' },
+      ],
+    },
+  ];
+
+  const useCaseCtaChars = [
+    { cls: 'section-peek-a', species: 'acp', outfit: 'lead' },
+    { cls: 'section-peek-b', species: 'muse', outfit: 'designer' },
+  ] as const;
+
+  it('showcases all 12 member species and all 9 outfits across the landing page in both languages, plus two fresh outfits on the use-cases CTA', () => {
+    const extendedChars = landingPlacements.flatMap((p) => p.chars);
+    const allLanding = [...heroCast, ...extendedChars];
+
+    // All 12 member species appear exactly once as peeking characters on the landing page.
+    expect(new Set(allLanding.map((c) => c.species)).size).toBe(12);
+    // All 8 newly placed landing characters wear 8 completely distinct outfits, and all 9 catalog outfits appear on the page.
+    expect(new Set(extendedChars.map((c) => c.outfit)).size).toBe(8);
+    expect(new Set(allLanding.map((c) => c.outfit)).size).toBe(9);
+    // Use-cases CTA pairs two distinct species/outfits not already paired on the landing page.
+    const landingPairs = new Set(allLanding.map((c) => `${c.species}/${c.outfit}`));
+    expect(new Set(useCaseCtaChars.map((c) => c.species)).size).toBe(2);
+    expect(new Set(useCaseCtaChars.map((c) => c.outfit)).size).toBe(2);
+    for (const c of useCaseCtaChars) {
+      expect(landingPairs.has(`${c.species}/${c.outfit}`), `${c.species}/${c.outfit}`).toBe(false);
+    }
+
+    for (const { species, outfit } of [...extendedChars, ...useCaseCtaChars]) {
+      expect(existsSync(new URL(`../site/assets/avatars/${species}/${outfit}.webp`, import.meta.url)), `${species}/${outfit}.webp`).toBe(
+        true,
+      );
+    }
+
+    // Verify landing pages (EN and zh-TW).
+    for (const { file } of PAGES) {
+      const prefix = file === 'site/index.html' ? '' : '../';
+      const html = read(file);
+      expect(html.match(/class="section-peek-img"/g), `${file} total section peeks`).toHaveLength(8);
+      for (const p of landingPlacements) {
+        const secStart = html.indexOf(`id="${p.sectionId}"`);
+        expect(secStart, `${file} #${p.sectionId}`).toBeGreaterThan(-1);
+        const secEnd = html.indexOf('</section>', secStart);
+        const sectionHtml = html.slice(secStart, secEnd);
+        expect(sectionHtml, `${file} #${p.sectionId} wrapper`).toContain(`class="${p.wrapper}"`);
+        expect(sectionHtml, `${file} #${p.sectionId} side`).toContain(`class="section-peek-group ${p.side}"`);
+        expect(sectionHtml, `${file} #${p.sectionId} aria-hidden`).toContain('aria-hidden="true"');
+        for (const c of p.chars) {
+          const src = `${prefix}assets/avatars/${c.species}/${c.outfit}.webp`;
+          expect(sectionHtml, `${file} #${p.sectionId} ${c.species}`).toContain(`class="section-peek-item ${c.cls}"`);
+          expect(sectionHtml, `${file} #${p.sectionId} ${c.species} img`).toContain(
+            `src="${src}" alt="" width="${p.size}" height="${p.size}" loading="lazy" decoding="async" fetchpriority="low"`,
+          );
+        }
+      }
+    }
+
+    // Verify use-cases pages (EN and zh-TW).
+    for (const { file, prefix } of [
+      { file: 'site/use-cases/index.html', prefix: '../' },
+      { file: 'site/zh-TW/use-cases/index.html', prefix: '../../' },
+    ]) {
+      const html = read(file);
+      const ctaMatch = html.match(/<section class="section start uc-cta"[\s\S]*?<\/section>/);
+      expect(ctaMatch, file).not.toBeNull();
+      const cta = ctaMatch![0];
+      expect(cta, file).toContain('<div class="section-peek-horizon" aria-hidden="true">');
+      expect(cta, file).toContain('class="section-peek-group section-peek-left"');
+      expect(cta.match(/class="section-peek-img"/g), file).toHaveLength(2);
+      for (const c of useCaseCtaChars) {
+        const src = `${prefix}assets/avatars/${c.species}/${c.outfit}.webp`;
+        expect(cta, `${file} ${c.species}`).toContain(`class="section-peek-item ${c.cls}"`);
+        expect(cta, `${file} ${c.species} img`).toContain(
+          `src="${src}" alt="" width="88" height="88" loading="lazy" decoding="async" fetchpriority="low"`,
+        );
+      }
+    }
+
+    // Docs pages and the share viewer stay still and do not include section peeking characters.
+    for (const untouched of [
+      'site/docs/index.html',
+      'site/zh-TW/docs/index.html',
+      'site/docs/first-chat/index.html',
+      'site/zh-TW/docs/first-chat/index.html',
+      'site/docs/agents/index.html',
+      'site/docs/teams/index.html',
+      'site/docs/tools/index.html',
+      'site/share/index.html',
+    ]) {
+      expect(read(untouched), untouched).not.toContain('section-peek');
+    }
+  });
+
+  it('reserves layout space, clips cleanly, uses zero offscreen idle animations, and gates motion behind prefers-reduced-motion and hover:hover', () => {
+    const stageRule = rule('.section-peek-stage');
+    expect(stageRule).toContain('isolation: isolate;');
+    expect(stageRule).toContain('padding-top: var(--section-peek-space);');
+
+    const peekRule = rule('.section-peek');
+    expect(peekRule).toContain('pointer-events: none;');
+    expect(peekRule).toContain('contain: layout style;');
+    expect(peekRule).toContain('z-index: 0;');
+
+    const horizonRule = rule('.section-peek-horizon');
+    expect(horizonRule).toContain('overflow: hidden;');
+    expect(horizonRule).toContain('pointer-events: none;');
+    expect(horizonRule).toContain('contain: layout style;');
+
+    const sectionBlockStart = css.indexOf('.section-peek-stage {');
+    expect(sectionBlockStart).toBeGreaterThan(-1);
+    const sectionCss = css.slice(sectionBlockStart, css.indexOf('/* Agents:', sectionBlockStart));
+
+    // Motion is strictly inside prefers-reduced-motion: no-preference, with hover guarded by hover:hover and zero infinite/idle loops.
+    const motionStart = sectionCss.indexOf('@media (prefers-reduced-motion: no-preference) {');
+    expect(motionStart).toBeGreaterThan(-1);
+    const motionBlock = sectionCss.slice(motionStart, sectionCss.indexOf('@media (max-width: 640px) {', motionStart));
+    expect(motionBlock).toContain('.section-peek-stage:focus-within .section-peek-group');
+    expect(motionBlock).toContain('.section.start:focus-within .section-peek-group');
+    expect(motionBlock).toContain('@media (hover: hover)');
+    expect(motionBlock).toContain('.section-peek-stage:hover .section-peek-group');
+    expect(motionBlock).toContain('.section.start:hover .section-peek-group');
+    expect(motionBlock).toContain('.section-peek-kits:has(.kit-panel.is-active.is-applied) .section-peek');
+    expect(motionBlock).toContain('hero-peek-hop 0.45s var(--ease) 1');
+    expect(motionBlock).not.toContain('infinite');
+    expect(motionBlock).not.toContain('.section-peek-img');
+
+    // Mobile (<=640px) and narrow-phone (<=380px) overrides scale down both card and horizon peeks cleanly.
+    expect(sectionCss).toContain('@media (max-width: 640px) {');
+    expect(sectionCss).toContain('--section-peek-size: 64px;');
+    expect(sectionCss).toContain('--section-peek-size: 66px;');
+    expect(sectionCss).toContain('@media (max-width: 380px) {');
+    expect(sectionCss).toContain('--section-peek-size: 54px;');
+  });
+});
+
 describe("the landing page's team design in its preview", () => {
   // Each scenario (the meeting notes in the page's own markup, the others in templates): the lead member's
   // card first, its members the scenario's (data-members), the one line it folds into naming them.
