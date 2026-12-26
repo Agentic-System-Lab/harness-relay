@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import { previewObserveTool } from './previewObserve';
@@ -60,6 +60,7 @@ import {
   protectedReads,
   relayTmpDir,
   voiceDirProblem,
+  workspaceAskAttachmentsRoot,
 } from './protect';
 import { prepareProjectInputs } from './projectInputs';
 import { CONFIG, CONFIG_PROBLEMS } from './config';
@@ -130,6 +131,15 @@ if (!lockDataDir(DATA_DIR)) {
 }
 
 prepareProjectInputs();
+// Kept in every sandbox's deny list from the first turn on (`protectedReads()`), except Ask-the-Lead runs with uploads.
+{
+  const wsUploads = workspaceAskAttachmentsRoot();
+  mkdirSync(wsUploads, { recursive: true, mode: 0o700 });
+  const st = lstatSync(wsUploads);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Invalid Ask-the-Lead attachments directory: ${wsUploads}`);
+  }
+}
 const db = openDatabase(DB_FILE);
 const auth = new AuthStore(db);
 // The OS credential store, else the database encrypted with the key file: refuse to start without

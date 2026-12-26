@@ -6939,29 +6939,72 @@ law workspace_ask_run_never_attaches_host_files:
   for has_cwds: Bool
   for has_proj: Bool
   for is_sub: Bool
-  {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub)) == False{} : Bool}
+  for has_att: Bool
+  {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att)) == False{} : Bool}
 
 law workspace_ask_run_always_read_only:
   for has_cwds: Bool
   for has_proj: Bool
   for is_sub: Bool
-  {Feat.workspace_ask_policy_perm(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub)) == Perm.ReadOnly{} : Perm.Permission}
+  for has_att: Bool
+  {Feat.workspace_ask_policy_perm(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att)) == Perm.ReadOnly{} : Perm.Permission}
 
 law workspace_ask_run_always_fresh_and_data_only:
   for has_cwds: Bool
   for has_proj: Bool
   for is_sub: Bool
-  {Bool.and(Feat.workspace_ask_policy_fresh(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub)), Feat.workspace_ask_policy_data_only(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub))) == True{} : Bool}
+  for has_att: Bool
+  {Bool.and(Feat.workspace_ask_policy_fresh(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att)), Feat.workspace_ask_policy_data_only(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att))) == True{} : Bool}
 
 law workspace_ask_run_toolless_on_sub_model_cli:
   for has_cwds: Bool
   for has_proj: Bool
-  {Feat.workspace_ask_policy_toolless(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, True{})) == True{} : Bool}
+  {Feat.workspace_ask_policy_toolless(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, True{}, False{})) == True{} : Bool}
+
+law workspace_ask_run_enables_readonly_tools_with_attachments:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  {Feat.workspace_ask_policy_toolless(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, True{})) == False{} : Bool}
+
+law workspace_ask_run_mounts_uploads_only_when_attached:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  for has_att: Bool
+  {Feat.workspace_ask_policy_attaches_uploads(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att)) == has_att : Bool}
+
+law non_workspace_draft_never_mounts_workspace_uploads:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  for has_att: Bool
+  {Feat.workspace_ask_policy_attaches_uploads(Feat.workspace_ask_run_policy(False{}, has_cwds, has_proj, is_sub, has_att)) == False{} : Bool}
 
 law non_workspace_draft_may_attach_project_files:
   for has_cwds: Bool
   for is_sub: Bool
-  {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(False{}, has_cwds, True{}, is_sub)) == True{} : Bool}
+  for has_att: Bool
+  {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(False{}, has_cwds, True{}, is_sub, has_att)) == True{} : Bool}
+
+law workspace_ask_empty_without_text_or_attachments:
+  {Feat.workspace_ask_has_content(False{}, False{}) == False{} : Bool}
+
+law workspace_ask_accepts_attachments_only:
+  {Feat.workspace_ask_has_content(False{}, True{}) == True{} : Bool}
+
+law workspace_ask_accepts_text_only:
+  {Feat.workspace_ask_has_content(True{}, False{}) == True{} : Bool}
+
+law workspace_ask_uploads_denied_to_other_runs:
+  for has_att: Bool
+  {Feat.workspace_ask_uploads_allowed(False{}, has_att) == False{} : Bool}
+
+law workspace_ask_uploads_denied_without_attachments:
+  {Feat.workspace_ask_uploads_allowed(True{}, False{}) == False{} : Bool}
+
+law workspace_ask_uploads_allowed_only_for_workspace_ask_with_attachments:
+  {Feat.workspace_ask_uploads_allowed(True{}, True{}) == True{} : Bool}
 
 # --- Voice output (TTS, spoken layering, secret scrubbing & oral briefings) -
 

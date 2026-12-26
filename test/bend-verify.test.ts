@@ -39,7 +39,9 @@ import {
   workspaceAskButtonStatus,
   workspaceAskCanSend,
   workspaceAskCommitAllowed,
+  workspaceAskHasContent,
   workspaceAskRunPolicy,
+  workspaceAskUploadsAllowed,
   workspaceRouteEffectWakes,
 } from '../src/shared/workspaceAsk';
 import { decideWorkspaceAsk } from '../src/server/workspaceAsk';
@@ -88,7 +90,14 @@ import { prepareProjectInputs, ProjectInputReaders } from '../src/server/project
 import { StartClaims } from '../src/server/durableRuns';
 import { shouldRunWinSigning, validateWinSigningConfig } from '../scripts/sign-win';
 import { verifyWindowsInstaller } from '../desktop/src/update';
-import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
+import {
+  projectInputsRoot,
+  protectedReads,
+  agentProtectedReads,
+  realPath,
+  signInFolders,
+  workspaceAskAttachmentsRoot,
+} from '../src/server/protect';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
 import { antigravityApprovalRequest, antigravityPermissionDecision, antigravitySandboxEnabled } from '../src/server/agents/antigravity';
@@ -9656,17 +9665,53 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const hasCwds of bools) {
         for (const hasProject of bools) {
           for (const isSubModelCli of bools) {
-            const bendPolicy = featMod.workspace_ask_run_policy!(isWorkspaceAsk, hasCwds, hasProject, isSubModelCli);
-            const tsPolicy = workspaceAskRunPolicy({ isWorkspaceAsk, hasCwds, hasProject, isSubModelCli });
-            const bendPerm = featMod.workspace_ask_policy_perm!(bendPolicy) as { $: string };
-            expect(tsPolicy.permission).toBe(bendPerm.$ === 'ReadOnly' ? 'read-only' : 'other');
-            expect(tsPolicy.attachesHostFiles).toBe(featMod.workspace_ask_policy_attaches_files!(bendPolicy));
-            expect(tsPolicy.freshState).toBe(featMod.workspace_ask_policy_fresh!(bendPolicy));
-            expect(tsPolicy.dataOnly).toBe(featMod.workspace_ask_policy_data_only!(bendPolicy));
-            expect(tsPolicy.toolless).toBe(featMod.workspace_ask_policy_toolless!(bendPolicy));
+            for (const hasAttachments of bools) {
+              const bendPolicy = featMod.workspace_ask_run_policy!(isWorkspaceAsk, hasCwds, hasProject, isSubModelCli, hasAttachments);
+              const tsPolicy = workspaceAskRunPolicy({
+                isWorkspaceAsk,
+                hasCwds,
+                hasProject,
+                isSubModelCli,
+                hasAttachments,
+              });
+              const bendPerm = featMod.workspace_ask_policy_perm!(bendPolicy) as { $: string };
+              expect(tsPolicy.permission).toBe(bendPerm.$ === 'ReadOnly' ? 'read-only' : 'other');
+              expect(tsPolicy.attachesHostFiles).toBe(featMod.workspace_ask_policy_attaches_files!(bendPolicy));
+              expect(tsPolicy.attachesUserUploads).toBe(featMod.workspace_ask_policy_attaches_uploads!(bendPolicy));
+              expect(tsPolicy.freshState).toBe(featMod.workspace_ask_policy_fresh!(bendPolicy));
+              expect(tsPolicy.dataOnly).toBe(featMod.workspace_ask_policy_data_only!(bendPolicy));
+              expect(tsPolicy.toolless).toBe(featMod.workspace_ask_policy_toolless!(bendPolicy));
+            }
           }
         }
       }
+    }
+
+    // Cross-check workspaceAskHasContent and workspaceAskUploadsAllowed exhaustively against Bend,
+    // and drive real `protectedReads()` to verify sandbox isolation matches the Bend gate.
+    const tmpUploadDir = mkdtempSync(join(tmpdir(), 'relay-bend-ws-ask-'));
+    try {
+      const uploadsDir = workspaceAskAttachmentsRoot(tmpUploadDir);
+      mkdirSync(uploadsDir, { recursive: true });
+      const resolvedUploadsDir = realPath(uploadsDir);
+      for (const a of bools) {
+        for (const b of bools) {
+          expect(workspaceAskHasContent(a, b)).toBe(featMod.workspace_ask_has_content!(a, b));
+          const bendAllowed = featMod.workspace_ask_uploads_allowed!(a, b);
+          expect(workspaceAskUploadsAllowed(a, b)).toBe(bendAllowed);
+          if (process.platform !== 'win32') {
+            const denied = protectedReads({
+              platform: process.platform,
+              home: tmpUploadDir,
+              dataDir: tmpUploadDir,
+              allowWorkspaceAskAttachments: workspaceAskUploadsAllowed(a, b),
+            });
+            expect(denied.includes(resolvedUploadsDir)).toBe(!bendAllowed);
+          }
+        }
+      }
+    } finally {
+      rmSync(tmpUploadDir, { recursive: true, force: true });
     }
 
     // Drive real `decideWorkspaceAsk()` and `resolveWorkspaceRoute()` to verify Bend models match production code.

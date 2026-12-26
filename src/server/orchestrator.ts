@@ -7,7 +7,7 @@ import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import { taskProgressDone } from '../shared/projectProgress';
 import { projectAskCanSend, projectAskCommitAllowed } from '../shared/projectAsk';
-import { workspaceAskCanSend, workspaceAskCommitAllowed } from '../shared/workspaceAsk';
+import { workspaceAskCanSend, workspaceAskCommitAllowed, workspaceAskHasContent } from '../shared/workspaceAsk';
 import { sanitizeAskHistory } from './projectAsk';
 import {
   canApplyPlanRecommendation,
@@ -357,10 +357,12 @@ import {
   removeAttachments,
   removeSideAttachments,
   removeSideGeneratedMedia,
+  removeWorkspaceAskAttachments,
   saveAttachments,
   sideAttachmentsDir,
   sideAttachmentsRoot,
   sideImageInputs,
+  workspaceAskAttachmentsDir,
   writeAttachments,
   writeAttachmentsIn,
   type AttachmentPart,
@@ -11707,7 +11709,12 @@ export class Orchestrator {
   startWorkspaceAsk(
     question: string,
     voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+    attachments?: AttachmentUpload[],
   ): WorkspaceAskThread {
+    const decoded = decodeAttachments(attachments);
+    if (!workspaceAskHasContent(Boolean(question.trim()), decoded.length > 0)) {
+      throw new HttpError(400, t().workspaceAskEmpty);
+    }
     const lead = this.settings.lead;
     const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
     const leadPaused = this.settings.isProviderPaused(lead.provider);
@@ -11717,14 +11724,31 @@ export class Orchestrator {
       if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
       throw new HttpError(409, t().workspaceAskBusy);
     }
-    const appended = this.store.appendWorkspaceAskTurn({ question, leadProvider: lead.provider, leadName });
-    if (!appended.ok) throw new HttpError(409, t().workspaceAskBusy);
-    return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice);
+    // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
+    const savedFiles = decoded.length ? writeAttachmentsIn(workspaceAskAttachmentsDir(), decoded) : [];
+    let appended: ReturnType<Store['appendWorkspaceAskTurn']>;
+    try {
+      appended = this.store.appendWorkspaceAskTurn({
+        question,
+        ...(savedFiles.length ? { attachments: savedFiles } : {}),
+        leadProvider: lead.provider,
+        leadName,
+      });
+    } catch (err) {
+      if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
+      throw err;
+    }
+    if (!appended.ok) {
+      if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
+      throw new HttpError(409, t().workspaceAskBusy);
+    }
+    return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice, savedFiles);
   }
 
   /**
    * Edits a previous user question in the global Ask-the-Lead thread, drops its answer and any later turns,
-   * and starts a fresh background read-only run (`PUT /api/workspace/ask/messages/:messageId`).
+   * keeps any attachments on the edited message, removes dropped turns' attachments from disk, and starts a
+   * fresh background read-only run (`PUT /api/workspace/ask/messages/:messageId`).
    */
   editWorkspaceAsk(
     messageId: string,
@@ -11743,9 +11767,11 @@ export class Orchestrator {
     const edited = this.store.editWorkspaceAskTurn({ messageId, question, leadProvider: lead.provider, leadName });
     if (!edited.ok) {
       if (edited.reason === 'notFound') throw new HttpError(404, t().messageNotFound);
+      if (edited.reason === 'empty') throw new HttpError(400, t().workspaceAskEmpty);
       throw new HttpError(409, t().workspaceAskBusy);
     }
-    return this.runWorkspaceAskTurn(question, edited.thread, edited.agentMessageId, leadName, voice);
+    if (edited.droppedAttachments.length) removeWorkspaceAskAttachments(edited.droppedAttachments);
+    return this.runWorkspaceAskTurn(question, edited.thread, edited.agentMessageId, leadName, voice, edited.keptAttachments);
   }
 
   private runWorkspaceAskTurn(
@@ -11754,6 +11780,7 @@ export class Orchestrator {
     agentMessageId: string,
     leadName: string,
     voice: { mode: 'local' | 'cloud'; ready: boolean },
+    attachments: readonly AttachmentPart[] = [],
   ): WorkspaceAskThread {
     const controller = new AbortController();
     const runState = { messageId: agentMessageId, abort: controller, streamingText: '' };
@@ -11794,7 +11821,7 @@ export class Orchestrator {
         if (!mine()) return;
         const rawHistory = this.store.workspaceAskHistory(agentMessageId);
         const history = sanitizeWorkspaceAskHistory(rawHistory);
-        const reply = await this.askWorkspace(question, history, voice, controller.signal, emitDelta);
+        const reply = await this.askWorkspace(question, history, voice, controller.signal, emitDelta, attachments);
         clearTimeout(flushTimer);
         flushTimer = undefined;
         if (!mine()) return;
@@ -11879,10 +11906,11 @@ export class Orchestrator {
     return thread;
   }
 
-  /** Clears persisted global Ask-the-Lead history unless a run is currently streaming (`DELETE /api/workspace/ask`). */
+  /** Clears persisted global Ask-the-Lead history (and its uploaded attachments) unless a run is currently streaming (`DELETE /api/workspace/ask`). */
   clearWorkspaceAsk(): WorkspaceAskThread {
     const res = this.store.clearWorkspaceAsk(this.workspaceAskFallbackLead());
     if (!res.ok) throw new HttpError(409, t().workspaceAskBusy);
+    removeWorkspaceAskAttachments();
     this.emitWorkspaceAsk({ type: 'thread', thread: res.thread });
     return res.thread;
   }
@@ -11904,6 +11932,7 @@ export class Orchestrator {
     voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
     signal?: AbortSignal,
     onPartialAnswer?: (text: string) => void,
+    attachments?: readonly AttachmentPart[],
   ): Promise<WorkspaceAskReply> {
     const conversations = this.store.list(
       (id) => this.isRunning(id),
@@ -12016,7 +12045,11 @@ export class Orchestrator {
     const known =
       secretFolders.size || savedSecrets.length ? await knownSecrets({ folders: [...secretFolders], env: {}, saved: savedSecrets }) : [];
     const cleanedHistory = known.length
-      ? history.map((h) => ({ question: redactValues(h.question, known).text, answer: redactValues(h.answer, known).text }))
+      ? history.map((h) => ({
+          question: redactValues(h.question, known).text,
+          answer: redactValues(h.answer, known).text,
+          ...(h.attachments?.length ? { attachments: h.attachments } : {}),
+        }))
       : history;
 
     const customList = this.settings.customAcp.list();
@@ -12058,6 +12091,7 @@ export class Orchestrator {
       cleanedHistory,
       signal,
       onPartialAnswer,
+      attachments,
     );
     return { ...reply, provider: lead.provider };
   }

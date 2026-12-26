@@ -5993,6 +5993,7 @@ export type WorkspaceAskActionTarget = 'new' | 'schedule' | 'new-project' | 'inb
 export interface WorkspaceAskHistoryEntry {
   question: string;
   answer: string;
+  attachments?: Extract<MessagePart, { type: 'attachment' }>[];
 }
 
 /** A server-verified in-app destination the lead member recommends for more detail or next steps. */
@@ -6026,6 +6027,7 @@ export interface WorkspaceAskMessage {
   seq: number;
   role: 'user' | 'agent';
   text: string;
+  attachments?: Extract<MessagePart, { type: 'attachment' }>[];
   status: WorkspaceAskMessageStatus;
   error?: string;
   routes?: WorkspaceAskRoute[];

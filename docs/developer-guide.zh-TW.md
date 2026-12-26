@@ -42,7 +42,7 @@ src/
   shared/projectProgress.ts 階層式專案進度模型（以執行任務為主骨架、未完成任務的卡片採有界子進度，嚴格避免假 100%，對應 `bend/projects.bend`）
   shared/projectDiscovery.ts 專案需求釐清純邏輯不變量：使用者須先於首席成員回覆後作答（`isDiscoveryUserAnswer`、`hasUserAnsweredDiscoveryLead`）、規格整理與提示列關卡（`discoveryCanStartSynthesis`、`discoveryBarActionAllowed`）、專案規劃任務關卡（`projectClarificationBlocksPlan`），以及單一首席成員需求釐清對話省略追問切換列（`discoveryShowsFollowUpRoute`，對應 `bend/projects.bend`）
   shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
-  shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機檔案與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
+  shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機工作目錄執行政策（`workspaceAskRunPolicy`）、內容與隔離上傳附件沙箱守衛（`workspaceAskHasContent`、`workspaceAskUploadsAllowed`）、背景送出／提交／狀態守衛與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
   shared/authAlert.ts      登入失效主動提醒規則（伺服器，在 bend/budget_auth.bend 中證明）：依（provider, account）冷卻去重（`AuthAlertTracker`、`authAlertDecision`、`authStateAfterEvent`）
@@ -105,7 +105,7 @@ src/
     projectPlan.ts         首席成員為專案規劃的對話：它讀什麼（目標附件、完整規格、專案資料夾、現有對話的節錄）、假設與待釐清問題，每個規劃的對話可以手動編輯（editPlannedThread）
     adjustmentReviews.ts projectAdjustments.ts  首席成員對專案任務的調整建議：有版本、只套用使用者勾選的、在同一個交易裡完成
     projectAsk.ts          「詢問整個專案」首席成員唯讀問答（`POST /api/groups/:id/task/ask`）：有界遮罩專案脈絡、提示詞、接續問答歷史清理與驗證後的執行任務推薦
-    workspaceAsk.ts        全工作區「快速問首席成員」背景唯讀問答（`GET/POST/DELETE /api/workspace/ask`、`GET /api/workspace/ask/events`）：有界且已遮罩機密的工作區快照（對話、自動任務、專案、收件匣、功能設定）、中英文查詢斷詞、含遮罩保護的串流 JSON 回答解析（`extractStreamingJsonAnswer`）、提示詞與即時伺服器驗證導向過濾
+    workspaceAsk.ts        全工作區「快速問首席成員」背景唯讀問答（`GET/POST/DELETE /api/workspace/ask`、`PUT /api/workspace/ask/messages/:messageId`、`GET /api/workspace/ask/attachments/:attachmentId`、`GET /api/workspace/ask/events`）：有界且已遮罩機密的工作區快照（對話、自動任務、專案、收件匣、功能設定）、中英文查詢斷詞、使用者上傳檔案／資料夾格式化與歷史清理、含遮罩保護的串流 JSON 回答解析（`extractStreamingJsonAnswer`）、提示詞與即時伺服器驗證導向過濾
     projectSecrets.ts redact.ts  專案訊息與卡片要遮掉的：各家格式的金鑰（redactKeyFormats），以及對話知道是密鑰的值（knownSecrets）
     projectFolders.ts      專案資料夾：讓專案資料夾成為 repository 的頂層（projectRoot）、過濾機密檔案後的快照（projectHead）、移進來的對話把檔案複製到團隊的 worktree，失敗時復原
     projectInputs.ts       附在專案目標上的檔案，為一次執行複製到它自己的資料夾，放在成員自己的位置（伺服器執行期間不變），沙箱裡不讓它讀其他成員與其他執行的；啟動時移除之前伺服器留下的副本
@@ -747,12 +747,13 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄與串流中的即時文字、狀態、用量統計、最多 3 個經伺服器驗證的非需求釐清執行任務推薦，以及選填的 `suggestedAdjustment` 專案調整建議），供右側回答面板顯示（不屬此專案時回 404） |
 | `GET /api/groups/:id/task/asks/:askId/events` | Server-Sent Events 串流（`ProjectAskStreamEvent`），推送初始 `ProjectAskThread` 快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止更新（不屬此專案回 404，非專案回 409） |
 | `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`（保留已串流的部分回答文字），回傳更新後的 `ProjectAskThread` |
-| `GET /api/workspace/ask` | `WorkspaceAskThread`：已持久化的全工作區「快速問首席成員」問答紀錄（含串流中的即時文字） |
+| `GET /api/workspace/ask` | `WorkspaceAskThread`：已持久化的全工作區「快速問首席成員」問答紀錄（含串流中的即時文字與附加檔案／資料夾） |
 | `GET /api/workspace/ask/events` | Server-Sent Events 串流（`WorkspaceAskStreamEvent`），推送初始紀錄快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止／清除更新 |
-| `POST /api/workspace/ask` | `{ question }` → `WorkspaceAskThread`。立即寫入使用者提問與串流中回覆並在伺服器背景以嚴格唯讀、無工具且不掛載本機檔案模式（`dataOnly: true`）綜覽有界且遮罩機密的工作區快照，絕不修改狀態或喚醒任何對話與任務；完成或失敗時寫入最多 5 張經伺服器白名單驗證的站內導向卡（`chat`、`automation`、`project`、`settings`、`action`）並發送 `workspaceAsk`／`workspaceAskError` 收件匣與推播通知 |
-| `PUT /api/workspace/ask/messages/:messageId` | `{ question }` → `WorkspaceAskThread`。編輯「快速問首席成員」中較早的使用者問題，刪除該題原回覆與其後所有對話輪次，並啟動新一輪背景唯讀回答（串流中回 409，非使用者訊息回 404） |
+| `POST /api/workspace/ask` | `{ question?, attachments? }` → `WorkspaceAskThread`。立即寫入使用者提問（文字與／或隔離存於 `data/attachments/workspace-ask/` 的檔案與資料夾）與串流中回覆，在伺服器背景以嚴格唯讀且不掛載本機工作目錄模式（`dataOnly: true`）綜覽有界且遮罩機密的工作區快照（無附件時於 sub-model CLI 啟用 `toolless`，有附件時僅唯讀掛載 `workspaceAskAttachmentsDir()` 並開放唯讀檔案工具與內嵌圖片），絕不修改狀態或喚醒任何對話與任務；完成或失敗時寫入最多 5 張經伺服器白名單驗證的站內導向卡（`chat`、`automation`、`project`、`settings`、`action`）並發送 `workspaceAsk`／`workspaceAskError` 收件匣與推播通知 |
+| `PUT /api/workspace/ask/messages/:messageId` | `{ question? }` → `WorkspaceAskThread`。編輯「快速問首席成員」中較早的使用者問題，保留該題附加檔案（有附件時允許清空文字），刪除該題原回覆、其後所有對話輪次與被截斷輪次的磁碟附件，並啟動新一輪背景唯讀回答（無文字且無附件回 400、串流中回 409、非使用者訊息回 404） |
+| `GET /api/workspace/ask/attachments/:attachmentId` | 讀取快速問首席成員上傳的檔案或資料夾（列入 `BROWSER_LOADS` 以供 `<img>` 與下載）：安全圖片類型以內嵌顯示、其他檔案強制下載、資料夾即時打包 `.zip` 下載，並加上 `X-Content-Type-Options: nosniff` 與 `Content-Security-Policy: default-src 'none'; sandbox`（找不到回 404） |
 | `POST /api/workspace/ask/stop` | 停止背景進行中的快速問首席成員並回傳更新後的 `WorkspaceAskThread` |
-| `DELETE /api/workspace/ask` | 清除已保存的快速問首席成員紀錄（進行中回傳 409）並回傳空的 `WorkspaceAskThread` |
+| `DELETE /api/workspace/ask` | 清除已保存的快速問首席成員紀錄並清理磁碟上的上傳附件（進行中回傳 409），回傳空的 `WorkspaceAskThread` |
 | `PATCH /api/groups/:id/task/messages/:messageId` | `{ handled: true }` → `{ ok: true }`。將本專案一則傳給使用者的訊息標為已處理，重試保留原處理時間。找不到該訊息時回 404 |
 | `GET /api/groups/:id/files…` | 看板上的專案資料夾，讀法和對話的檔案一樣（`…/files`、`…/files/preview`、`…/files/raw`、`…/files/download`、`…/files/zip/check`、`…/files/zip`，`root=cwd`，專案資料夾是唯一的根）：只能讀（`writable: false`，`readOnly` 說明要從專案的對話修改檔案）；沒有資料夾的專案回 404，一般群組回 409 |
 | `POST /api/conversations/:id/task-review` | `{}` → `{ ok: true }`：使用者確認專案任務完成的結果（它的 `task-review` 交還）：說明改寫成已確認，保留給其他任務的訊息送出（指名的會讓那個任務開始），等它的任務開始。沒有這個對話回 404，沒在等審核或正在執行時回 409 |

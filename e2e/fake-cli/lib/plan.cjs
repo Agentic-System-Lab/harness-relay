@@ -476,6 +476,14 @@ function workspaceAskReply(prompt) {
       /* ignore */
     }
   }
+  const attachmentsBlock = tag(prompt, 'attachments');
+  const attachedNames = [];
+  if (attachmentsBlock) {
+    for (const line of attachmentsBlock.split('\n')) {
+      const m = /^- ([^(\n]+?)(?:\s*\(|:)/.exec(line.trim());
+      if (m) attachedNames.push(m[1].trim());
+    }
+  }
   const d = directivesIn(question);
   const slow = slowMs(d.slowask);
   if (d.askfail) return { text: 'Not valid JSON for workspace ask.', slow };
@@ -493,6 +501,7 @@ function workspaceAskReply(prompt) {
         `- **對話數**：${counts.conversations} 個（${counts.needsAttention} 個需要你留意）`,
         `- **專案數**：${counts.projects} 個${firstProject ? `（包含「${firstProject.name}」）` : ''}`,
         `- **自動任務**：${counts.automations} 個${firstAuto ? `（包含「${firstAuto.title}」）` : ''}`,
+        ...(attachedNames.length > 0 ? [`- **附加檔案**：${attachedNames.join('、')}`] : []),
         ...(prevCount > 0 ? [`- **接續對話**：已參考先前 ${prevCount} 輪問答`] : []),
         '',
         `針對你的問題「${cleanQ}」，以上為唯讀彙整，沒有喚醒任何任務或對話；可以直接點下方入口查看細節。`,
@@ -503,6 +512,7 @@ function workspaceAskReply(prompt) {
         `- **Conversations**: ${counts.conversations} (${counts.needsAttention} needing attention)`,
         `- **Projects**: ${counts.projects}${firstProject ? ` (including “${firstProject.name}”)` : ''}`,
         `- **Automations**: ${counts.automations}${firstAuto ? ` (including “${firstAuto.title}”)` : ''}`,
+        ...(attachedNames.length > 0 ? [`- **Attached files**: ${attachedNames.join(', ')}`] : []),
         ...(prevCount > 0 ? [`- **Follow-up context**: built on ${prevCount} prior Q&A turn(s)`] : []),
         '',
         `Answered “${cleanQ}” in read-only mode without waking any chat or task. Jump straight to the destinations below for full details.`,

@@ -4,6 +4,7 @@ import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
+import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, canTargetAdjustmentMessage, type AdjustmentBoard } from './projectAdjustments';
@@ -5620,7 +5621,7 @@ export class Store {
       { lead_provider: Provider; lead_name: string; updated_at: number } | undefined;
     const msgs = this.db
       .prepare(
-        `SELECT id, seq, role, text, status, error, routes_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+        `SELECT id, seq, role, text, attachments_json, status, error, routes_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
          FROM workspace_ask_messages
          ORDER BY seq ASC`,
       )
@@ -5629,6 +5630,7 @@ export class Store {
       seq: number;
       role: 'user' | 'agent';
       text: string;
+      attachments_json: string | null;
       status: WorkspaceAskMessageStatus;
       error: string | null;
       routes_json: string | null;
@@ -5639,6 +5641,7 @@ export class Store {
       output_tokens: number | null;
     }[];
     const messages: WorkspaceAskMessage[] = msgs.map((m) => {
+      const attachments = m.attachments_json ? parseJson<AttachmentPart[] | undefined>(m.attachments_json, undefined) : undefined;
       const routes = m.routes_json ? parseJson<WorkspaceAskRoute[] | undefined>(m.routes_json, undefined) : undefined;
       const hasMeta = m.duration_ms !== null || m.cost_usd !== null || m.input_tokens !== null || m.output_tokens !== null;
       const meta: MessageMeta | undefined = hasMeta
@@ -5654,6 +5657,7 @@ export class Store {
         seq: m.seq,
         role: m.role,
         text: m.text,
+        ...(attachments?.length ? { attachments } : {}),
         status: m.status,
         ...(m.error !== null ? { error: m.error } : {}),
         ...(routes?.length ? { routes } : {}),
@@ -5681,22 +5685,44 @@ export class Store {
     return row?.status;
   }
 
+  /** Finds a single persisted attachment descriptor by ID in global Ask-the-Lead messages. */
+  workspaceAskAttachment(attachmentId: string): AttachmentPart | undefined {
+    const rows = this.db.prepare('SELECT attachments_json FROM workspace_ask_messages WHERE attachments_json IS NOT NULL').all() as {
+      attachments_json: string;
+    }[];
+    for (const row of rows) {
+      const parts = parseJson<AttachmentPart[] | undefined>(row.attachments_json, undefined);
+      const hit = parts?.find((p) => p.type === 'attachment' && p.id === attachmentId);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
   /** Returns completed (question, answer) pairs in global Ask-the-Lead prior to `beforeAgentMessageId`. */
   workspaceAskHistory(beforeAgentMessageId?: string): WorkspaceAskHistoryEntry[] {
-    const msgs = this.db.prepare('SELECT id, role, text, status FROM workspace_ask_messages ORDER BY seq ASC').all() as {
+    const msgs = this.db.prepare('SELECT id, role, text, attachments_json, status FROM workspace_ask_messages ORDER BY seq ASC').all() as {
       id: string;
       role: 'user' | 'agent';
       text: string;
+      attachments_json: string | null;
       status: WorkspaceAskMessageStatus;
     }[];
     const out: WorkspaceAskHistoryEntry[] = [];
-    let pendingQ: string | undefined;
+    let pendingQ: { question: string; attachments?: AttachmentPart[] } | undefined;
     for (const m of msgs) {
       if (beforeAgentMessageId && m.id === beforeAgentMessageId) break;
       if (m.role === 'user') {
-        pendingQ = m.text.trim();
+        const attachments = m.attachments_json ? parseJson<AttachmentPart[] | undefined>(m.attachments_json, undefined) : undefined;
+        const text = m.text.trim();
+        pendingQ = workspaceAskHasContent(Boolean(text), Boolean(attachments?.length))
+          ? { question: text, ...(attachments?.length ? { attachments } : {}) }
+          : undefined;
       } else if (m.role === 'agent' && m.status === 'done' && m.text.trim() && pendingQ) {
-        out.push({ question: pendingQ, answer: m.text.trim() });
+        out.push({
+          question: pendingQ.question,
+          answer: m.text.trim(),
+          ...(pendingQ.attachments?.length ? { attachments: pendingQ.attachments } : {}),
+        });
         pendingQ = undefined;
       } else if (m.role === 'agent') {
         pendingQ = undefined;
@@ -5711,6 +5737,7 @@ export class Store {
    */
   appendWorkspaceAskTurn(opts: {
     question: string;
+    attachments?: AttachmentPart[];
     leadProvider: Provider;
     leadName: string;
     now?: number;
@@ -5735,14 +5762,14 @@ export class Store {
         .run(opts.leadProvider, opts.leadName, now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, status, error, routes_json, created_at)
-           VALUES (?, ?, 'user', ?, 'done', NULL, NULL, ?)`,
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, created_at)
+           VALUES (?, ?, 'user', ?, ?, 'done', NULL, NULL, ?)`,
         )
-        .run(userMsgId, nextSeq + 1, opts.question, now);
+        .run(userMsgId, nextSeq + 1, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, status, error, routes_json, created_at)
-           VALUES (?, ?, 'agent', '', 'streaming', NULL, NULL, ?)`,
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, created_at)
+           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, ?)`,
         )
         .run(agentMsgId, nextSeq + 2, now);
       const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
@@ -5752,23 +5779,39 @@ export class Store {
 
   /**
    * Edits an earlier user question in the persisted global Ask-the-Lead thread, drops its previous answer
-   * and any subsequent turns, and appends a fresh streaming lead placeholder.
+   * and any subsequent turns, preserves any attachments kept on the edited message, and appends a fresh
+   * streaming lead placeholder.
    */
-  editWorkspaceAskTurn(opts: {
-    messageId: string;
-    question: string;
-    leadProvider: Provider;
-    leadName: string;
-    now?: number;
-  }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' | 'notFound' } {
+  editWorkspaceAskTurn(opts: { messageId: string; question: string; leadProvider: Provider; leadName: string; now?: number }):
+    | {
+        ok: true;
+        thread: WorkspaceAskThread;
+        agentMessageId: string;
+        keptAttachments: AttachmentPart[];
+        droppedAttachments: AttachmentPart[];
+      }
+    | { ok: false; reason: 'busy' | 'notFound' | 'empty' } {
     const now = opts.now ?? Date.now();
     return transaction(this.db, () => {
       const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
       if (streaming) return { ok: false as const, reason: 'busy' as const };
-      const target = this.db.prepare('SELECT seq, role FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
-        { seq: number; role: string } | undefined;
+      const target = this.db.prepare('SELECT seq, role, attachments_json FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
+        { seq: number; role: string; attachments_json: string | null } | undefined;
       if (!target || target.role !== 'user') return { ok: false as const, reason: 'notFound' as const };
+      const keptAttachments = target.attachments_json
+        ? (parseJson<AttachmentPart[] | undefined>(target.attachments_json, undefined) ?? [])
+        : [];
+      if (!workspaceAskHasContent(Boolean(opts.question.trim()), keptAttachments.length > 0)) {
+        return { ok: false as const, reason: 'empty' as const };
+      }
       const seq = Number(target.seq);
+      const droppedRows = this.db
+        .prepare('SELECT attachments_json FROM workspace_ask_messages WHERE seq > ? AND attachments_json IS NOT NULL')
+        .all(seq) as { attachments_json: string }[];
+      const keptIds = new Set(keptAttachments.map((a) => a.id));
+      const droppedAttachments = droppedRows
+        .flatMap((r) => parseJson<AttachmentPart[] | undefined>(r.attachments_json, undefined) ?? [])
+        .filter((a) => !keptIds.has(a.id));
       const agentMsgId = randomUUID();
       this.db.prepare('DELETE FROM workspace_ask_messages WHERE seq > ?').run(seq);
       this.db.prepare('UPDATE workspace_ask_messages SET text = ?, created_at = ? WHERE id = ?').run(opts.question, now, opts.messageId);
@@ -5790,12 +5833,12 @@ export class Store {
         .run(now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, status, error, routes_json, created_at)
-           VALUES (?, ?, 'agent', '', 'streaming', NULL, NULL, ?)`,
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, created_at)
+           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, ?)`,
         )
         .run(agentMsgId, seq + 1, now);
       const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
-      return { ok: true as const, thread, agentMessageId: agentMsgId };
+      return { ok: true as const, thread, agentMessageId: agentMsgId, keptAttachments, droppedAttachments };
     });
   }
 

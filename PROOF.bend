@@ -9244,24 +9244,67 @@ def Laws.workspace_ask_no_route_effect_wakes(kind, allowed, is_modal):
     case Feat.WRouteAction{} True{} False{}:
       {==}
 
-def Laws.workspace_ask_run_never_attaches_host_files(has_cwds, has_proj, is_sub):
-  {==}
+def Laws.workspace_ask_run_never_attaches_host_files(has_cwds, has_proj, is_sub, has_att):
+  match has_att:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
-def Laws.workspace_ask_run_always_read_only(has_cwds, has_proj, is_sub):
-  {==}
+def Laws.workspace_ask_run_always_read_only(has_cwds, has_proj, is_sub, has_att):
+  match has_att:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
-def Laws.workspace_ask_run_always_fresh_and_data_only(has_cwds, has_proj, is_sub):
-  {==}
+def Laws.workspace_ask_run_always_fresh_and_data_only(has_cwds, has_proj, is_sub, has_att):
+  match has_att:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 def Laws.workspace_ask_run_toolless_on_sub_model_cli(has_cwds, has_proj):
   {==}
 
-def Laws.non_workspace_draft_may_attach_project_files(has_cwds, is_sub):
+def Laws.workspace_ask_run_enables_readonly_tools_with_attachments(has_cwds, has_proj, is_sub):
+  {==}
+
+def Laws.workspace_ask_run_mounts_uploads_only_when_attached(has_cwds, has_proj, is_sub, has_att):
+  match has_att:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.non_workspace_draft_never_mounts_workspace_uploads(has_cwds, has_proj, is_sub, has_att):
+  {==}
+
+def Laws.non_workspace_draft_may_attach_project_files(has_cwds, is_sub, has_att):
   match has_cwds:
     case True{}:
       {==}
     case False{}:
       {==}
+
+def Laws.workspace_ask_empty_without_text_or_attachments():
+  {==}
+
+def Laws.workspace_ask_accepts_attachments_only():
+  {==}
+
+def Laws.workspace_ask_accepts_text_only():
+  {==}
+
+def Laws.workspace_ask_uploads_denied_to_other_runs(has_att):
+  {==}
+
+def Laws.workspace_ask_uploads_denied_without_attachments():
+  {==}
+
+def Laws.workspace_ask_uploads_allowed_only_for_workspace_ask_with_attachments():
+  {==}
 
 # --- Voice output (TTS, spoken layering, secret scrubbing & oral briefings) -
 

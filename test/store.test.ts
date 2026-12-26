@@ -49,8 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 94 takes away: its column, which cannot be added twice. */
-const UNDO_SCHEMA_94 = 'ALTER TABLE messages DROP COLUMN compaction;';
+/** What a rewind to before schema 96 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_96 = 'ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;';
+/** What a rewind to before schema 94 takes away: its column, and what came after (96), which cannot be added twice. */
+const UNDO_SCHEMA_94 = `${UNDO_SCHEMA_96} ALTER TABLE messages DROP COLUMN compaction;`;
 /** What a rewind to before schema 93 takes away: its columns, indexes, and tables, and what came after (94), which cannot be added twice. */
 const UNDO_SCHEMA_93 = `${UNDO_SCHEMA_94} DROP INDEX IF EXISTS task_messages_ask; ALTER TABLE task_messages DROP COLUMN to_lead; ALTER TABLE task_messages DROP COLUMN ask_id; DROP INDEX IF EXISTS project_ask_messages_by_thread; DROP INDEX IF EXISTS project_ask_messages_by_group; DROP TABLE IF EXISTS project_ask_messages; DROP INDEX IF EXISTS project_ask_threads_by_group; DROP INDEX IF EXISTS project_ask_threads_by_message; DROP TABLE IF EXISTS project_ask_threads;`;
 /** What a rewind to before schema 92 takes away: its indexes, and what came after (93), dropped before earlier columns are dropped. */

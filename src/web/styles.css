@@ -16323,7 +16323,13 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .side-follow-up-bubble .msg-attachments {
+  max-width: 100%;
+  width: 100%;
   margin-bottom: 6px;
+}
+
+.side-follow-up-bubble .msg-images > a {
+  max-width: min(320px, 100%);
 }
 
 .side-follow-up-bubble .msg-attachments:last-child {
