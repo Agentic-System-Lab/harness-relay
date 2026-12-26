@@ -58,15 +58,19 @@ import {
   hasForbiddenDebugArg,
   HIDDEN_ARG,
   guardContents,
+  ie4uinitExe,
   launchCommand,
   needsRestartFor,
   permissionAllowed,
   permissionChecked,
+  planWindowsShortcutRepair,
   reopenAction,
+  resolveWindowsShortcutIcon,
   startedAtLogin,
   tailnetName,
   trayIconPath,
   windowIconPath,
+  windowsShortcutCandidates,
 } from './lifecycle';
 import { ServerLog } from './log';
 import { loadPrefs, savePrefs, withLang, type DesktopPrefs } from './prefs';
@@ -235,12 +239,60 @@ function wslHost(env: NodeJS.ProcessEnv): WslHost {
   };
 }
 
-/** Electron's path for `name` (`appData`, `documents`), or undefined where this system has none. */
-function appPath(name: 'appData' | 'documents'): string | undefined {
+/** Electron's path for `name` (`appData`, `desktop`, `documents`), or undefined where this system has none. */
+function appPath(name: 'appData' | 'desktop' | 'documents'): string | undefined {
   try {
     return app.getPath(name);
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * Self-heals existing Windows shortcuts (Desktop, Start Menu, Taskbar pin) on packaged startup if
+ * an older upgrade, OneDrive sync conflict, or stale Shell cache left them pointing at
+ * `Harness Relay.exe,0` or a deleted `%TEMP%\ns*.tmp\old-install\` target. Never creates shortcuts
+ * the user deleted and never touches shortcuts that do not belong to Harness Relay.
+ */
+function repairWindowsShortcuts(): void {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  // Use app.getVersion() (semver from package.json) so it matches NSIS's ${VERSION} in icon-${VERSION}-<tick>.ico.
+  const expectedIcon = resolveWindowsShortcutIcon({ resourcesPath: process.resourcesPath, version: app.getVersion() });
+  if (!expectedIcon) return;
+  const candidates = windowsShortcutCandidates({
+    desktopDir: appPath('desktop'),
+    profileDir: process.env.USERPROFILE || homedir(),
+    appDataDir: appPath('appData'),
+  });
+  let repaired = false;
+  for (const lnk of candidates) {
+    const exists = existsSync(lnk);
+    if (!exists) continue;
+    let details;
+    try {
+      details = shell.readShortcutLink(lnk);
+    } catch {
+      continue;
+    }
+    const plan = planWindowsShortcutRepair({
+      exists,
+      details,
+      expectedExe: process.execPath,
+      expectedIcon,
+      expectedAppId: APP_ID,
+    });
+    if (plan.action !== 'repair' || !plan.update) continue;
+    try {
+      if (shell.writeShortcutLink(lnk, 'update', plan.update)) repaired = true;
+    } catch {
+      /* best effort: never block app startup */
+    }
+  }
+  if (repaired) {
+    const ie4uinit = ie4uinitExe(process.env);
+    if (existsSync(ie4uinit)) {
+      void capture(ie4uinit, ['-show'], process.env, { timeoutMs: 5_000 }).catch(() => undefined);
+    }
   }
 }
 
@@ -2445,6 +2497,7 @@ function run(): void {
       app.quit();
     });
     removeUpdateLeftovers();
+    repairWindowsShortcuts();
     refreshAutostart();
     createTray();
     setKeepAwake(prefs.keepAwake);

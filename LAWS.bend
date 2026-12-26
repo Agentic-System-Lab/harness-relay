@@ -7494,6 +7494,47 @@ law desktop_linux_packaged_icons_require_desktop_name:
   for has_plat: Bool
   {DeskIcons.packaged_icons_valid(DeskIcons.PlatLinux{}, has_rt, has_plat, False{}) == False{} : Bool}
 
+law desktop_win_shortcut_prefers_versioned_ico:
+  {DeskIcons.shortcut_icon_source(True{}, True{}) == DeskIcons.IconVersionedIco{} : DeskIcons.ShortcutIconSource}
+
+law desktop_win_shortcut_falls_back_to_static_ico_on_copy_error:
+  {DeskIcons.shortcut_icon_source(True{}, False{}) == DeskIcons.IconStaticIco{} : DeskIcons.ShortcutIconSource}
+
+law desktop_win_shortcut_uses_exe_only_without_ico:
+  for copy_ok: Bool
+  {DeskIcons.shortcut_icon_source(False{}, copy_ok) == DeskIcons.IconAppExe{} : DeskIcons.ShortcutIconSource}
+
+law desktop_win_shortcut_never_creates_missing:
+  for owned: Bool
+  for tm: Bool
+  for fresh: Bool
+  for aumi: Bool
+  {DeskIcons.shortcut_repair_action(False{}, owned, tm, fresh, aumi) == DeskIcons.ShortcutSkip{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_never_modifies_unowned:
+  for tm: Bool
+  for fresh: Bool
+  for aumi: Bool
+  {DeskIcons.shortcut_repair_action(True{}, False{}, tm, fresh, aumi) == DeskIcons.ShortcutSkip{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_idempotent_when_healthy:
+  {DeskIcons.shortcut_repair_action(True{}, True{}, True{}, True{}, True{}) == DeskIcons.ShortcutOk{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_repairs_stale_icon:
+  for tm: Bool
+  for aumi: Bool
+  {DeskIcons.shortcut_repair_action(True{}, True{}, tm, False{}, aumi) == DeskIcons.ShortcutRepair{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_repairs_retargeted_exe:
+  for fresh: Bool
+  for aumi: Bool
+  {DeskIcons.shortcut_repair_action(True{}, True{}, False{}, fresh, aumi) == DeskIcons.ShortcutRepair{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_repairs_mismatched_aumi:
+  for tm: Bool
+  for fresh: Bool
+  {DeskIcons.shortcut_repair_action(True{}, True{}, tm, fresh, False{}) == DeskIcons.ShortcutRepair{} : DeskIcons.ShortcutRepairAction}
+
 law wsl_install_never_exceeds_max_attempts:
   for prob: Wsl.WslProblemKind
   for trans: Bool

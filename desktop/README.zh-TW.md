@@ -26,7 +26,7 @@ npm install --prefix desktop     # Electron、electron-builder 與 esbuild，一
 | `npm run desktop:typecheck` | 檢查 app 的型別（`desktop/tsconfig.json`） |
 | `npm --prefix desktop run format` | 用 Prettier 排版 app 的程式碼，設定和 repository 相同（`.prettierrc.json`；`desktop/.prettierignore`：它不動的檔案）；`format:check` 只檢查。根目錄的 `npm run format` 也會排版它 |
 | `npx tsx desktop/scripts/smoke.ts` | 用 app 的方式執行打包好的伺服器（以一般的 Node 代替 Electron），檢查 app 需要它做到的事，包括由 e2e 的假 CLI 回答一個問題 |
-| `npx tsx desktop/scripts/check-package.ts` | 照發佈時的方式檢查 `desktop/release/` 裡打包好的 app：它的 fuse、資源、各平台圖示（`app.asar` 裡的執行期 PNG、macOS 的 `icon.icns` 與 `Info.plist`、Windows 的 `resources/icon.ico` 與嵌入的 PE `RT_GROUP_ICON`（小於 256 為 DIB、256 為 PNG）、Linux 的 hicolor 圖示組與 `desktopName`）、伺服器的檔案裡沒有 `github_pat_` token、app 的檔案裡也沒有 token 的文字、它自己的環境變數 `RELAY_UPDATES_REPO` 與 `RELAY_UPDATES_TOKEN` 指定的 repository 與（編碼後的）token（請給它建置時的值），以及它自己的 `--smoke-test`（其中 e2e 的假 CLI 會回答一個問題；Linux 上要在 `xvfb-run` 下執行）；在 Windows 上設定 `RELAY_CHECK_WSL=1` 時，還會跑 `--smoke-test-wsl`，讓伺服器在 WSL2 中執行（用檢查自己的發行版，下載 Ubuntu 與 Node.js，結束後移除；也檢查以小寫與短檔名拼寫的 Windows AppData 都會拒絕編輯模式，以及那裡關掉了 interop、`cmd.exe` 啟動不了）。兩者都要寫出報告才算通過 |
+| `npx tsx desktop/scripts/check-package.ts` | 照發佈時的方式檢查 `desktop/release/` 裡打包好的 app：它的 fuse、資源、各平台圖示（`app.asar` 裡的執行期 PNG、macOS 的 `icon.icns` 與 `Info.plist`、Windows 的 `resources/icon.ico`、嵌入的 PE `RT_GROUP_ICON`（小於 256 為 DIB、256 為 PNG）與實機 Win32 `LoadImageW`/`PrivateExtractIconsW` 繪製驗證、Linux 的 hicolor 圖示組與 `desktopName`）、伺服器的檔案裡沒有 `github_pat_` token、app 的檔案裡也沒有 token 的文字、它自己的環境變數 `RELAY_UPDATES_REPO` 與 `RELAY_UPDATES_TOKEN` 指定的 repository 與（編碼後的）token（請給它建置時的值），以及它自己的 `--smoke-test`（其中 e2e 的假 CLI 會回答一個問題；Linux 上要在 `xvfb-run` 下執行）；在 Windows 上設定 `RELAY_CHECK_WSL=1` 時，還會跑 `--smoke-test-wsl`，讓伺服器在 WSL2 中執行（用檢查自己的發行版，下載 Ubuntu 與 Node.js，結束後移除；也檢查以小寫與短檔名拼寫的 Windows AppData 都會拒絕編輯模式，以及那裡關掉了 interop、`cmd.exe` 啟動不了）。兩者都要寫出報告才算通過 |
 
 有 Harness Relay 從 `desktop/release/` 執行時，`npm run desktop:dist` 會拒絕開始：請先結束它，或用 `-- --output <資料夾>` 建置。要和自己的資料分開試用建置結果，見[開發者說明](../docs/developer-guide.zh-TW.md#桌面-app)中「和自己的資料分開試用」的說明。
 
@@ -65,7 +65,7 @@ scripts/dist.ts      npm run desktop:dist（electron-builder）
 scripts/smoke.ts     以 app 的方式執行打包好的伺服器；parent-port.mjs 代替 Electron 的 parentPort
 scripts/check-package.ts、scripts/packaged.ts   打包好的 app 的檢查
 electron-builder.yml 安裝檔；entitlements.mac.plist 與 macos/（各語言的麥克風使用說明）；
-                     nsis/installer.nsh（更新時重新整理現有的 Windows 捷徑並清除 Shell 圖示快取）
+                     nsis/installer.nsh（複製每次安裝專屬的版本化 icon.ico、重新整理現有的 Windows 捷徑——桌面、OneDrive 分流後的本機桌面、開始功能表、工作列釘選——與應用程式清單的 DisplayIcon 以繞過 Shell 圖示快取，並透過 SHChangeNotify 與 ie4uinit -show 強制刷新 Explorer）
 ```
 
 伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息，在 WSL2 中則透過伺服器的 stdin 與 stdout：開始監聽、登入連結、忙碌狀態、關閉、更新、Windows WSL2 狀態與設定要求、即時 Tailscale 手機網址查詢，以及在 WSL2 中 Windows 的選擇資料夾對話框）、`src/server/updates.ts`（聊天中的更新）與 `src/server/desktopWsl.ts`（設定頁與新對話裡的 Windows WSL2 引導設定）。

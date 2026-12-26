@@ -52,10 +52,78 @@ import {
 } from '../src/icons';
 import { withoutOwnSettings } from '../src/selftest';
 import { encodeUpdateSource, updateSourceFrom } from '../src/updateSource';
+import { powershellExe } from '../src/wsl';
 import { packagedApps } from './packaged';
 
 const DESKTOP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(DESKTOP, '..');
+
+/** Fixed PowerShell script that verifies real Win32 LoadImageW + PrivateExtractIconsW render visible icons. */
+const WIN32_ICON_PROBE_PS = [
+  '$ErrorActionPreference = "Stop"',
+  'Add-Type -AssemblyName System.Drawing',
+  'Add-Type -TypeDefinition @"',
+  'using System;',
+  'using System.Runtime.InteropServices;',
+  'public static class RelayIconCheck {',
+  '  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]',
+  '  public static extern IntPtr LoadImageW(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);',
+  '  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]',
+  '  public static extern uint PrivateExtractIconsW(string lpszFile, int nIconIndex, int cxIcon, int cyIcon, IntPtr[] phicon, uint[] piconid, uint nIcons, uint flags);',
+  '  [DllImport("user32.dll", SetLastError = true)]',
+  '  public static extern bool DestroyIcon(IntPtr hIcon);',
+  '}',
+  '"@',
+  'function Assert-IconVisible([IntPtr]$hIcon, [int]$size, [string]$label) {',
+  '  if ($hIcon -eq [IntPtr]::Zero) { throw "$label (${size}px): null HICON" }',
+  '  $icon = $null',
+  '  $bmp = $null',
+  '  try {',
+  '    $icon = [System.Drawing.Icon]::FromHandle($hIcon)',
+  '    $bmp = $icon.ToBitmap()',
+  '    if ($bmp.Width -ne $size -or $bmp.Height -ne $size) {',
+  '      throw "$label (${size}px): got $($bmp.Width)x$($bmp.Height)"',
+  '    }',
+  '    $visible = ($bmp.GetPixel([int]($size / 2), [int]($size / 2)).A -gt 0)',
+  '    for ($y = 0; $y -lt $bmp.Height -and -not $visible; $y++) {',
+  '      for ($x = 0; $x -lt $bmp.Width; $x++) {',
+  '        if ($bmp.GetPixel($x, $y).A -gt 0) { $visible = $true; break }',
+  '      }',
+  '    }',
+  '    if (-not $visible) { throw "$label (${size}px): bitmap is completely transparent" }',
+  '  } finally {',
+  '    if ($null -ne $bmp) { $bmp.Dispose() }',
+  '    if ($null -ne $icon) { $icon.Dispose() }',
+  '    [void][RelayIconCheck]::DestroyIcon($hIcon)',
+  '  }',
+  '}',
+  'foreach ($s in @(16, 32, 48, 256)) {',
+  '  $hIco = [RelayIconCheck]::LoadImageW([IntPtr]::Zero, $env:RELAY_CHECK_ICO, 1, $s, $s, 0x00000010)',
+  '  Assert-IconVisible $hIco $s "resources/icon.ico"',
+  '  $ph = New-Object IntPtr[] 1',
+  '  $iconIds = New-Object uint32[] 1',
+  '  $n = [RelayIconCheck]::PrivateExtractIconsW($env:RELAY_CHECK_EXE, 0, $s, $s, $ph, $iconIds, 1, 0)',
+  '  if ($n -ne 1) { throw "Harness Relay.exe (${s}px): PrivateExtractIconsW returned $n" }',
+  '  Assert-IconVisible $ph[0] $s "Harness Relay.exe"',
+  '}',
+  'Write-Output "OK"',
+].join('\n');
+
+function verifyWin32IconsLive(icoPath: string, exePath: string): { ok: boolean; error?: string } {
+  try {
+    const out = execFileSync(powershellExe(process.env), ['-NoProfile', '-NonInteractive', '-Command', WIN32_ICON_PROBE_PS], {
+      env: { ...process.env, RELAY_CHECK_ICO: icoPath, RELAY_CHECK_EXE: exePath },
+      encoding: 'utf8',
+      timeout: 60_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    return out === 'OK' ? { ok: true } : { ok: false, error: `unexpected probe output: ${out}` };
+  } catch (err) {
+    const e = err as { stderr?: string | Buffer; message?: string };
+    const detail = (typeof e.stderr === 'string' ? e.stderr : e.stderr?.toString('utf8'))?.trim() || e.message || String(err);
+    return { ok: false, error: detail };
+  }
+}
 
 /** The file `name` in the asar archive at `archive`, or undefined when it is not there. */
 function fromArchive(archive: string, name: string): Buffer | undefined {
@@ -214,8 +282,18 @@ async function main(): Promise<number> {
         peOk,
         `Windows executable primary RT_GROUP_ICON embeds valid DIB (<256) and PNG (256) frames${pe.error ? ` (${pe.error})` : ''}`,
       );
+      const win32Live = verifyWin32IconsLive(icoPath, app.exe);
       check(
-        packagedIconsValid({ platform: 'win32', hasRuntimePngs: runtimeIconsOk, hasPlatformIcon: icoOk && peOk, hasDesktopName: true }),
+        win32Live.ok,
+        `Windows Win32 LoadImageW / PrivateExtractIconsW render visible 16–256 px icons${win32Live.error ? ` (${win32Live.error})` : ''}`,
+      );
+      check(
+        packagedIconsValid({
+          platform: 'win32',
+          hasRuntimePngs: runtimeIconsOk,
+          hasPlatformIcon: icoOk && peOk && win32Live.ok,
+          hasDesktopName: true,
+        }),
         'Windows packaged icon completeness gate passes',
       );
     } else if (process.platform === 'linux') {
