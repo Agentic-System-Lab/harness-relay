@@ -10,6 +10,7 @@ import {
   defaultInboxTab,
   inboxHref,
   inboxLine,
+  inboxShowsNotificationActions,
   inboxTone,
   markedRead,
   nextInboxTab,
@@ -200,18 +201,23 @@ describe('the notification inbox in the page', () => {
     ).toBe(false);
   });
 
-  it('orders single-row inbox tabs, picks default tab deterministically, and navigates with keyboard arrows', () => {
-    expect(INBOX_TABS).toEqual(['notifications', 'attention', 'suggestions']);
-    expect(defaultInboxTab({ notifications: 2, attention: 5, suggestions: 1 })).toBe('notifications');
-    expect(defaultInboxTab({ notifications: 0, attention: 5, suggestions: 1 })).toBe('attention');
+  it('orders single-row inbox tabs, picks default tab deterministically, shows footer actions only on notifications, and navigates with keyboard arrows', () => {
+    expect(INBOX_TABS).toEqual(['attention', 'notifications', 'suggestions']);
+    expect(defaultInboxTab({ notifications: 2, attention: 5, suggestions: 1 })).toBe('attention');
+    expect(defaultInboxTab({ notifications: 2, attention: 0, suggestions: 1 })).toBe('notifications');
     expect(defaultInboxTab({ notifications: 0, attention: 0, suggestions: 1 })).toBe('suggestions');
-    expect(defaultInboxTab({ notifications: 0, attention: 0, suggestions: 0 })).toBe('notifications');
+    expect(defaultInboxTab({ notifications: 0, attention: 0, suggestions: 0 })).toBe('attention');
 
-    expect(nextInboxTab('notifications', 'ArrowRight')).toBe('attention');
-    expect(nextInboxTab('suggestions', 'ArrowRight')).toBe('notifications');
-    expect(nextInboxTab('notifications', 'ArrowLeft')).toBe('suggestions');
-    expect(nextInboxTab('attention', 'Home')).toBe('notifications');
-    expect(nextInboxTab('notifications', 'End')).toBe('suggestions');
+    expect(inboxShowsNotificationActions('attention')).toBe(false);
+    expect(inboxShowsNotificationActions('notifications')).toBe(true);
+    expect(inboxShowsNotificationActions('suggestions')).toBe(false);
+
+    expect(nextInboxTab('attention', 'ArrowRight')).toBe('notifications');
+    expect(nextInboxTab('notifications', 'ArrowRight')).toBe('suggestions');
+    expect(nextInboxTab('suggestions', 'ArrowRight')).toBe('attention');
+    expect(nextInboxTab('attention', 'ArrowLeft')).toBe('suggestions');
+    expect(nextInboxTab('notifications', 'Home')).toBe('attention');
+    expect(nextInboxTab('attention', 'End')).toBe('suggestions');
   });
 
   it('routes inbox to-user attention items to the project pending section with highlight seq and localizes every AttentionKind', () => {

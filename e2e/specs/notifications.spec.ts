@@ -395,6 +395,17 @@ test.describe('the notification inbox', () => {
     const tablist = dialog.getByRole('tablist');
     const tabs = tablist.getByRole('tab');
     await expect(tabs).toHaveCount(3);
+    // Tab order: Needs attention -> Notifications -> Suggestions, defaulting to Needs attention when items exist.
+    await expect(tabs.nth(0)).toContainText('Needs attention');
+    await expect(tabs.nth(1)).toContainText('Notifications');
+    await expect(tabs.nth(2)).toContainText('Suggestions');
+    const attnTab = tabs.nth(0);
+    const notifTab = tabs.nth(1);
+    const suggTab = tabs.nth(2);
+    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    // Footer actions ("Clear all" / "Mark all as read") do not apply on Needs attention or Suggestions, so they are hidden there.
+    await expect(dialog.locator('.inbox-foot')).toHaveCount(0);
+
     for (const width of [320, 390, 768, 1280]) {
       await page.setViewportSize({ width, height: 740 });
       const check = await tablist.evaluate((el) => {
@@ -419,28 +430,32 @@ test.describe('the notification inbox', () => {
     }
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // Keyboard ArrowRight / ArrowLeft / End / Home move between category tabs.
-    const notifTab = tablist.getByRole('tab', { name: /Notifications/ });
-    const attnTab = tablist.getByRole('tab', { name: /Needs attention/ });
-    const suggTab = tablist.getByRole('tab', { name: /Suggestions/ });
-    await notifTab.focus();
+    // Keyboard ArrowRight / End / Home move across [Needs attention, Notifications, Suggestions],
+    // and footer actions appear ONLY on the Notifications tab.
+    await attnTab.focus();
     await page.keyboard.press('ArrowRight');
-    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('.inbox-foot')).toBeVisible();
     await page.keyboard.press('End');
     await expect(suggTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('.inbox-foot')).toHaveCount(0);
     await page.keyboard.press('Home');
-    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
+    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('.inbox-foot')).toHaveCount(0);
 
     // Clearing notifications stays on the Notifications tab instead of teleporting to Needs attention.
+    await notifTab.click();
+    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
     await expect(dialog.getByRole('button', { name: 'Clear all' })).toBeEnabled();
     page.once('dialog', (d) => void d.accept());
     await dialog.getByRole('button', { name: 'Clear all' }).click();
     await expect(notifTab).toHaveAttribute('aria-selected', 'true');
     await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
 
-    // Switch to the Needs attention tab and confirm localized label ("Project message", never raw "to-user").
+    // Switch back to Needs attention and confirm localized label ("Project message", never raw "to-user").
     await attnTab.click();
     await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('.inbox-foot')).toHaveCount(0);
     const targetItem = dialog.locator('.attention-item.attention-to-user').filter({ hasText: 'Decision needed 4' });
     await expect(targetItem).toBeVisible();
     await expect(targetItem.locator('.attention-kind-pill')).toHaveText('Project message');
@@ -462,7 +477,7 @@ test.describe('the notification inbox', () => {
     // and the item remains visible even after the 4s transient highlight fades.
     await bell(page).click();
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('tab', { name: /Needs attention/ }).click();
+    await expect(dialog.getByRole('tab', { name: /Needs attention/ })).toHaveAttribute('aria-selected', 'true');
     await dialog.locator('.attention-item.attention-to-user').filter({ hasText: 'Decision needed 4' }).locator('a.attention-title').click();
     await expect(dialog).toBeHidden();
     await expect(highlighted).toBeVisible({ timeout: TURN_MS });

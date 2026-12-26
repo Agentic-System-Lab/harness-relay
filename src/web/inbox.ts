@@ -202,19 +202,28 @@ export function markedRead(
 }
 
 /** The notification inbox's top-level category tabs, kept in a single horizontally scrollable row. */
-export const INBOX_TABS = ['notifications', 'attention', 'suggestions'] as const;
+export const INBOX_TABS = ['attention', 'notifications', 'suggestions'] as const;
 export type InboxTab = (typeof INBOX_TABS)[number];
 
 /**
  * Initial active tab when the notification inbox opens before the user picks one manually:
- * notifications first when present, then Needs attention, then Suggestions to explore, falling back
- * to notifications when all three are empty. Mirrors `default_inbox_tab` in `bend/features.bend`.
+ * Needs attention first when present, then Notifications, then Suggestions to explore, falling back
+ * to Needs attention when all three are empty. Mirrors `default_inbox_tab` in `bend/features.bend`.
  */
 export function defaultInboxTab(counts: { notifications: number; attention: number; suggestions: number }): InboxTab {
-  if (counts.notifications > 0) return 'notifications';
   if (counts.attention > 0) return 'attention';
+  if (counts.notifications > 0) return 'notifications';
   if (counts.suggestions > 0) return 'suggestions';
-  return 'notifications';
+  return 'attention';
+}
+
+/**
+ * Whether the inbox footer actions ("Clear all" and "Mark all as read") apply to the active tab:
+ * shown ONLY on the Notifications tab, hidden on Needs attention and Suggestions.
+ * Mirrors `inbox_shows_notification_actions` in `bend/features.bend`.
+ */
+export function inboxShowsNotificationActions(tab: InboxTab): boolean {
+  return tab === 'notifications';
 }
 
 /** Keyboard roving-tab navigation across `INBOX_TABS` (`ArrowLeft`, `ArrowRight`, `Home`, `End`). */

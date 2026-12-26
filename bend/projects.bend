@@ -1890,6 +1890,25 @@ def discovery_clarify_action(
     case True{} _ _:
       ClarifyReuseOnly{}
 
+# Composer visibility for completed discovery chats (`discoveryShowsComposer` in `src/shared/projectDiscovery.ts`):
+# Once a project requirements-clarification (`discovery`) chat reaches `BarWithTasks` (execution tasks exist)
+# and has no active turn or held workspace (`active == False`), the chat composer and re-run controls are omitted.
+# Non-discovery chats, non-completed discovery modes, and active turns keep the composer visible.
+def discovery_shows_composer(
+  is_discovery: Bool,
+  mode: DiscoveryBarMode,
+  active: Bool
+) -> Bool:
+  match is_discovery:
+    case False{}:
+      True{}
+    case True{}:
+      match mode:
+        case BarWithTasks{}:
+          active
+        case _:
+          True{}
+
 # Mirrors `adjustmentJumpAlign()` in `src/web/taskGroups.ts`:
 # Jumping to `#<id>-adjustments` centers the panel in the visible scrollport whenever its height is
 # positive and fits within the positive scrollport height, falling back to `JumpStart` only when

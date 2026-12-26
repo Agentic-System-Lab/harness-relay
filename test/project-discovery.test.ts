@@ -27,6 +27,7 @@ import {
 import {
   discoveryBarActionAllowed,
   discoveryCanStartSynthesis,
+  discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasDiscoveryLeadReply,
   hasUserAnsweredDiscoveryLead,
@@ -254,6 +255,11 @@ describe('project discovery pure helpers', () => {
     expect(discoveryShowsFollowUpRoute(true, 1)).toBe(false);
     expect(discoveryShowsFollowUpRoute(true, 2)).toBe(true);
     expect(discoveryShowsFollowUpRoute(false, 1)).toBe(true);
+    expect(discoveryShowsComposer(true, 'with-tasks', false)).toBe(false);
+    expect(discoveryShowsComposer(true, 'with-tasks', true)).toBe(true);
+    expect(discoveryShowsComposer(true, 'initial', false)).toBe(true);
+    expect(discoveryShowsComposer(true, 'plan-proposed', false)).toBe(true);
+    expect(discoveryShowsComposer(false, 'with-tasks', false)).toBe(true);
   });
 });
 

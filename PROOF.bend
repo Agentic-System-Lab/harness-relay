@@ -10853,6 +10853,21 @@ def Laws.discovery_clarify_reuses_without_followup_when_plan_empty(fp):
     case True{}:
       {==}
 
+def Laws.discovery_composer_hidden_when_completed_idle():
+  {==}
+
+def Laws.discovery_composer_kept_when_completed_active():
+  {==}
+
+def Laws.discovery_composer_shown_for_non_discovery(mode, active):
+  {==}
+
+def Laws.discovery_composer_shown_before_tasks(active):
+  {==}
+
+def Laws.discovery_composer_shown_while_plan_proposed(active):
+  {==}
+
 def Laws.turn_recalled_disabled_never_leaks(is_fresh, has_pinned, has_recalled):
   {==}
 
@@ -10937,16 +10952,29 @@ def Laws.chat_delete_branched_uses_branched_confirm():
 def Laws.chat_delete_unbranched_uses_plain_confirm():
   {==}
 
-def Laws.inbox_tab_prefers_notifications_when_present(attn, sugg):
-  {==}
+def Laws.inbox_tab_prefers_attention_when_present(notif, sugg):
+  match notif:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
-def Laws.inbox_tab_falls_back_to_attention_when_no_notifications(sugg):
+def Laws.inbox_tab_falls_back_to_notifications_when_no_attention(sugg):
   {==}
 
 def Laws.inbox_tab_falls_back_to_suggestions_when_only_suggestions():
   {==}
 
-def Laws.inbox_tab_empty_defaults_to_notifications():
+def Laws.inbox_tab_empty_defaults_to_attention():
+  {==}
+
+def Laws.inbox_actions_shown_on_notifications_tab():
+  {==}
+
+def Laws.inbox_actions_hidden_on_attention_tab():
+  {==}
+
+def Laws.inbox_actions_hidden_on_suggestions_tab():
   {==}
 
 def Laws.attention_to_user_with_seq_always_targets_pending_highlight(has_conv):

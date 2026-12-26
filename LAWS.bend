@@ -8170,6 +8170,27 @@ law discovery_clarify_reuses_without_followup_when_plan_empty:
   for fp: Bool
   {Proj.discovery_clarify_action(True{}, fp, False{}) == Proj.ClarifyReuseOnly{} : Proj.DiscoveryClarifyAction}
 
+# Completed discovery chat composer visibility: once execution tasks exist and the discovery chat is idle,
+# the composer is hidden; active turns, non-discovery chats, and earlier discovery phases keep it shown.
+law discovery_composer_hidden_when_completed_idle:
+  {Proj.discovery_shows_composer(True{}, Proj.BarWithTasks{}, False{}) == False{} : Bool}
+
+law discovery_composer_kept_when_completed_active:
+  {Proj.discovery_shows_composer(True{}, Proj.BarWithTasks{}, True{}) == True{} : Bool}
+
+law discovery_composer_shown_for_non_discovery:
+  for mode: Proj.DiscoveryBarMode
+  for active: Bool
+  {Proj.discovery_shows_composer(False{}, mode, active) == True{} : Bool}
+
+law discovery_composer_shown_before_tasks:
+  for active: Bool
+  {Proj.discovery_shows_composer(True{}, Proj.BarInitial{}, active) == True{} : Bool}
+
+law discovery_composer_shown_while_plan_proposed:
+  for active: Bool
+  {Proj.discovery_shows_composer(True{}, Proj.BarPlanProposed{}, active) == True{} : Bool}
+
 # Turn recalled-memory disclosure: never leaks when memory is off, never repeats pinned notes on resumed sessions,
 # and includes both budgeted pinned notes and turn-recalled notes on fresh sessions.
 law turn_recalled_disabled_never_leaks:
@@ -8251,21 +8272,30 @@ law chat_delete_branched_uses_branched_confirm:
 law chat_delete_unbranched_uses_plain_confirm:
   {Feat.chat_delete_confirm_kind(False{}) == Feat.ConfirmPlain{} : Feat.ChatDeleteConfirm}
 
-# Inbox tabs & `to-user` pending-section deep-link highlight (`defaultInboxTab`, `attentionHref`, `pendingMessagesExpanded`):
-law inbox_tab_prefers_notifications_when_present:
-  for attn: Bool
+# Inbox tabs, footer action visibility & `to-user` pending-section deep-link highlight:
+law inbox_tab_prefers_attention_when_present:
+  for notif: Bool
   for sugg: Bool
-  {Feat.default_inbox_tab(True{}, attn, sugg) == Feat.TabNotifications{} : Feat.InboxTabKind}
+  {Feat.default_inbox_tab(notif, True{}, sugg) == Feat.TabAttention{} : Feat.InboxTabKind}
 
-law inbox_tab_falls_back_to_attention_when_no_notifications:
+law inbox_tab_falls_back_to_notifications_when_no_attention:
   for sugg: Bool
-  {Feat.default_inbox_tab(False{}, True{}, sugg) == Feat.TabAttention{} : Feat.InboxTabKind}
+  {Feat.default_inbox_tab(True{}, False{}, sugg) == Feat.TabNotifications{} : Feat.InboxTabKind}
 
 law inbox_tab_falls_back_to_suggestions_when_only_suggestions:
   {Feat.default_inbox_tab(False{}, False{}, True{}) == Feat.TabSuggestions{} : Feat.InboxTabKind}
 
-law inbox_tab_empty_defaults_to_notifications:
-  {Feat.default_inbox_tab(False{}, False{}, False{}) == Feat.TabNotifications{} : Feat.InboxTabKind}
+law inbox_tab_empty_defaults_to_attention:
+  {Feat.default_inbox_tab(False{}, False{}, False{}) == Feat.TabAttention{} : Feat.InboxTabKind}
+
+law inbox_actions_shown_on_notifications_tab:
+  {Feat.inbox_shows_notification_actions(Feat.TabNotifications{}) == True{} : Bool}
+
+law inbox_actions_hidden_on_attention_tab:
+  {Feat.inbox_shows_notification_actions(Feat.TabAttention{}) == False{} : Bool}
+
+law inbox_actions_hidden_on_suggestions_tab:
+  {Feat.inbox_shows_notification_actions(Feat.TabSuggestions{}) == False{} : Bool}
 
 law attention_to_user_with_seq_always_targets_pending_highlight:
   for has_conv: Bool

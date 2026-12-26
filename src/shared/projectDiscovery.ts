@@ -158,3 +158,17 @@ export function discoveryClarifyAction(o: {
   if (!o.hasExistingDiscovery) return 'create-new';
   return o.fromPlan && o.hasPlanContext ? 'reuse-follow-up' : 'reuse-only';
 }
+
+/**
+ * Whether the chat composer and reply-triggering message actions (retry / edit-and-resend / use-step)
+ * are shown for a conversation. Once a project requirements-clarification (`discovery`) chat reaches
+ * `'with-tasks'` (execution tasks already exist) and has no active turn or held workspace (`!active`),
+ * the chat is a completed read-only record whose follow-up changes belong in Project adjustments, so
+ * the composer and re-run controls are omitted.
+ * Mirrors `discovery_shows_composer` in `bend/projects.bend`.
+ */
+export function discoveryShowsComposer(isDiscovery: boolean, mode: DiscoveryBarMode, active: boolean): boolean {
+  if (!isDiscovery) return true;
+  if (mode !== 'with-tasks') return true;
+  return active;
+}

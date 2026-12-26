@@ -263,6 +263,13 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
     body: {},
   });
 
+  await page.goto(`${relay.base}/#/c/${conversationId}`);
+  await finishedReply(page, 'Lead member');
+  // Before execution tasks exist, the discovery chat composer is visible so the user can answer the lead member.
+  await expect(page.locator('.composer')).toHaveCount(1);
+  await send(page, 'Focus on APAC and EU launch channels first.');
+  await finishedReply(page, 'Lead member');
+
   // Add an active execution task inside the same project.
   const execTask = await relay.api<{ id: string }>('/api/conversations', {
     body: {
@@ -276,17 +283,19 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
     body: { groupId: group.id, confirmTask: true },
   });
 
-  await page.goto(`${relay.base}/#/c/${conversationId}`);
-  await finishedReply(page, 'Lead member');
-  await send(page, 'Focus on APAC and EU launch channels first.');
-  await finishedReply(page, 'Lead member');
-
-  // Once execution tasks exist, the discovery bar switches to the completed state and routes straight to Project adjustments (no duplicate update button).
+  // Once execution tasks exist and the discovery chat is idle, the bar switches to the completed state,
+  // routes straight to Project adjustments (primary CTA, no duplicate update button), and hides the chat composer and re-run actions.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
-  await expect(bar).toContainText(en.taskGroup.discovery.barCompletedTitle);
+  await expect(bar).toContainText(en.taskGroup.discovery.barCompletedTitle, { timeout: TURN_MS });
   await expect(bar).toContainText(en.taskGroup.discovery.barCompletedHint);
   await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toHaveCount(0);
   await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalizeWithTasks })).toHaveCount(0);
+  await expect(bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments })).toHaveClass(/\bprimary\b/);
+  await expect(page.locator('.composer')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: en.message.retry, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: en.message.edit, exact: true })).toHaveCount(0);
+  // Read-only and extension actions (copy, branch) remain available on the completed record.
+  await expect(page.getByRole('button', { name: en.message.branch, exact: true }).first()).toBeVisible();
 
   // Clicking "Go to Project adjustments" centers the Project adjustments panel in the visible screen across all device sizes.
   const viewports = [
@@ -430,6 +439,7 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
     .click();
   const inbox = page.getByRole('dialog', { name: en.inbox.title });
   await expect(inbox).toBeVisible();
+  await inbox.getByRole('tab', { name: new RegExp(en.inbox.tabNotifications) }).click();
   const briefNotice = inbox.locator(`a.inbox-item[href="#/c/${conversationId}/brief"]`);
   await expect(briefNotice).toContainText('Background Brief App');
   await expect(briefNotice).toContainText(en.notifications.alert.brief());
