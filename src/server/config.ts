@@ -224,6 +224,11 @@ const RANGES = {
   RELAY_PAUSE_REMINDER_HOURS: [SERVER_LIMIT_SPECS.pauseReminderHours.min, SERVER_LIMIT_SPECS.pauseReminderHours.max],
   RELAY_AUTONOMOUS_BUDGET_USD: [SERVER_LIMIT_SPECS.autonomousBudgetUsd.min, SERVER_LIMIT_SPECS.autonomousBudgetUsd.max],
   RELAY_AUTONOMOUS_BUDGET_TOKENS: [SERVER_LIMIT_SPECS.autonomousBudgetTokens.min, SERVER_LIMIT_SPECS.autonomousBudgetTokens.max],
+  RELAY_EXPECT_REPLY_REMINDER_HOURS: [SERVER_LIMIT_SPECS.expectReplyReminderHours.min, SERVER_LIMIT_SPECS.expectReplyReminderHours.max],
+  RELAY_EXPECT_REPLY_TIMEOUT_HOURS: [SERVER_LIMIT_SPECS.expectReplyTimeoutHours.min, SERVER_LIMIT_SPECS.expectReplyTimeoutHours.max],
+  RELAY_TASK_WAKE_BATCH_SECONDS: [SERVER_LIMIT_SPECS.taskWakeBatchSeconds.min, SERVER_LIMIT_SPECS.taskWakeBatchSeconds.max],
+  RELAY_TASK_WAKE_WINDOW_MINUTES: [SERVER_LIMIT_SPECS.taskWakeWindowMinutes.min, SERVER_LIMIT_SPECS.taskWakeWindowMinutes.max],
+  RELAY_TASK_WAKES_PER_WINDOW: [SERVER_LIMIT_SPECS.taskWakesPerWindow.min, SERVER_LIMIT_SPECS.taskWakesPerWindow.max],
 } as const;
 
 /** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
@@ -451,6 +456,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   )
     problems.push('RELAY_PREVIEW_DOMAIN must be a DNS domain for the dedicated HTTPS preview hosts.');
 
+  const expectReplyReminderHours = whole('RELAY_EXPECT_REPLY_REMINDER_HOURS', DEFAULT_LIMITS.expectReplyReminderHours);
+  const expectReplyTimeoutHours = whole('RELAY_EXPECT_REPLY_TIMEOUT_HOURS', DEFAULT_LIMITS.expectReplyTimeoutHours);
+  if (expectReplyReminderHours > 0 && expectReplyTimeoutHours > 0 && expectReplyTimeoutHours <= expectReplyReminderHours) {
+    problems.push(
+      `RELAY_EXPECT_REPLY_TIMEOUT_HOURS=${expectReplyTimeoutHours} must be greater than RELAY_EXPECT_REPLY_REMINDER_HOURS=${expectReplyReminderHours} when both are enabled.`,
+    );
+  }
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
@@ -473,6 +485,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     pauseReminderHours: whole('RELAY_PAUSE_REMINDER_HOURS', DEFAULT_LIMITS.pauseReminderHours),
     autonomousBudgetUsd: whole('RELAY_AUTONOMOUS_BUDGET_USD', DEFAULT_LIMITS.autonomousBudgetUsd),
     autonomousBudgetTokens: whole('RELAY_AUTONOMOUS_BUDGET_TOKENS', DEFAULT_LIMITS.autonomousBudgetTokens),
+    expectReplyReminderHours,
+    expectReplyTimeoutHours,
+    taskWakeBatchSeconds: whole('RELAY_TASK_WAKE_BATCH_SECONDS', DEFAULT_LIMITS.taskWakeBatchSeconds),
+    taskWakeWindowMinutes: whole('RELAY_TASK_WAKE_WINDOW_MINUTES', DEFAULT_LIMITS.taskWakeWindowMinutes),
+    taskWakesPerWindow: whole('RELAY_TASK_WAKES_PER_WINDOW', DEFAULT_LIMITS.taskWakesPerWindow),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir,
@@ -533,6 +550,11 @@ export function limitsOf(c: ServerLimits): ServerLimits {
     pauseReminderHours: c.pauseReminderHours,
     autonomousBudgetUsd: c.autonomousBudgetUsd,
     autonomousBudgetTokens: c.autonomousBudgetTokens,
+    expectReplyReminderHours: c.expectReplyReminderHours,
+    expectReplyTimeoutHours: c.expectReplyTimeoutHours,
+    taskWakeBatchSeconds: c.taskWakeBatchSeconds,
+    taskWakeWindowMinutes: c.taskWakeWindowMinutes,
+    taskWakesPerWindow: c.taskWakesPerWindow,
   };
 }
 

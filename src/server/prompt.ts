@@ -1,5 +1,6 @@
 import { topicCutoff } from '../shared/followUp';
 import { estimateTokens, fitSection, within } from '../shared/memory';
+import type { TaskDeltaRow } from '../shared/taskWake';
 import {
   CHECK_LIMITS,
   CHECK_RESULT_LIMITS,
@@ -1298,7 +1299,12 @@ Messages from other threads come with your turn, in <task_messages>: other agent
 </task_group>`;
 }
 
-/** Said once to the agents of a chat that is no longer a thread of a task group. */
+/** Format an incremental `<task_delta>` section for a turn prompt (data-escaped via `dataBody`). */
+export function taskDeltaSection(rows: readonly TaskDeltaRow[]): string {
+  if (!rows.length) return '';
+  const body = rows.map((r) => `- ${dataBody(dataLine(r.text), TASK_TAGS)}`).join('\n');
+  return `<task_delta rows="${rows.length}">\n${body}\n</task_delta>`;
+}
 export const TASK_LEFT = `<task_group left="yes">
 This chat is no longer a thread of a task group: the task's goal, its board and its other threads are no longer shared with you, and task blocks (<task-message>, <task-card>, <task-purpose>) no longer do anything here. What you learned from the task before stays yours to use where it still helps the user.
 </task_group>`;
@@ -1324,12 +1330,13 @@ export function taskMessagesSection(messages: readonly TaskMessage[], omitted: n
     }
     const header = meta.length ? `[handoff] ${dataBody(meta.join(' | '), TASK_TAGS)}\n` : '';
     const replyTag = m.expectReply ? ' expect-reply="yes"' : '';
+    const reminderTag = m.reminderOf !== undefined ? ' reminder="yes"' : '';
     const replyNote = m.expectReply
       ? '[expects reply — send a <task-message> back to this thread once you have the answer]\n'
       : m.replyCycle
         ? '[reply-wait cycle — handed back to user to break circular waiting]\n'
         : '';
-    return `<task_message from="${from}" to="${m.to ? 'this thread' : 'every thread'}" at="${at} UTC"${replyTag}>\n${replyNote}${header}${dataBody(m.text, TASK_TAGS)}\n</task_message>`;
+    return `<task_message from="${from}" to="${m.to ? 'this thread' : 'every thread'}" at="${at} UTC"${replyTag}${reminderTag}>\n${replyNote}${header}${dataBody(m.text, TASK_TAGS)}\n</task_message>`;
   });
   const older =
     omitted > 0 ? `\n(${omitted} older message(s) for this thread were left out; the user can show them on the task board.)` : '';
@@ -1571,6 +1578,8 @@ export interface TurnInfo {
    * messages, which the turn does not send (`compactFreshHistory()`, Continue-As-New).
    */
   carryOver?: string;
+  /** Single-line English `<wake reasons="..."/>` header for system-triggered turns (absent for user turns). */
+  wakeHeader?: string;
 }
 
 /** Told to a member whose turn Harness Relay stopping cut off, when the run carries on (`TurnInfo.cutOff`). */
@@ -1680,7 +1689,8 @@ export function buildTurnPrompt(
   ];
   const notes = told.length ? `\n\n${told.map((n) => `Note from Harness Relay: ${n}`).join('\n')}` : '';
   const skill = turn.skill ? `\n\n${turn.skill}` : '';
-  return `${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${jobsTurnSection(turn.jobs)}${taskTurnSection(turn.task)}${turn.taskMessages ?? ''}${notes}${skill}\n\n${cue}`;
+  const wakePrefix = turn.wakeHeader ? `${turn.wakeHeader}\n` : '';
+  return `${wakePrefix}${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${jobsTurnSection(turn.jobs)}${taskTurnSection(turn.task)}${turn.taskMessages ?? ''}${notes}${skill}\n\n${cue}`;
 }
 
 /**

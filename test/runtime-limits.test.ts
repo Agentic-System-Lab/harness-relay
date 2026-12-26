@@ -289,6 +289,11 @@ describe('dynamic runtime consumers', () => {
       'pauseReminderHours',
       'autonomousBudgetUsd',
       'autonomousBudgetTokens',
+      'expectReplyReminderHours',
+      'expectReplyTimeoutHours',
+      'taskWakeBatchSeconds',
+      'taskWakeWindowMinutes',
+      'taskWakesPerWindow',
     ]);
   });
 

@@ -2330,6 +2330,7 @@ export const HAND_BACK_REASONS = [
   'task-wakes',
   'task-permission',
   'task-reply-cycle',
+  'task-reply-timeout',
   'task-review',
   'task-unshared',
   'budget',
@@ -5107,6 +5108,24 @@ export interface DurableCheckpoint {
 /** What a run in phase `planning` designs (`DurableCheckpoint.design`). */
 export type DurableDesign = 'message' | 'automation' | 'skills' | 'team_check';
 
+/** Why Harness Relay started a turn (not the user): plain enum tokens, universal across every CLI and ACP. */
+export const WAKE_REASONS = [
+  'task-message',
+  'reply-reminder',
+  'busy-end',
+  'restart',
+  'approved',
+  'schedule',
+  'manual-schedule',
+  'event',
+  'webhook',
+  'job-ended',
+  'auto-fix',
+  'usage-reset',
+  'resume',
+] as const;
+export type WakeReason = (typeof WAKE_REASONS)[number];
+
 /** One run (`durable_runs`). */
 export interface DurableRunRecord {
   id: string;
@@ -5114,6 +5133,8 @@ export interface DurableRunRecord {
   status: DurableRunStatus;
   phase: DurableRunPhase;
   origin: DurableRunOrigin;
+  /** Structured wake reasons for system-triggered runs (`durable_runs.wake_reasons`); absent for user runs. */
+  wakeReasons?: WakeReason[];
   checkpoint: DurableCheckpoint;
   /** How many times in a row it carried on after Harness Relay stopped: at most `ServerLimits.restartResumes`. */
   resumes: number;
@@ -5128,10 +5149,18 @@ export interface DurableRunRecord {
  * What a durable timer wakes (`durable_timers`): a member's turn that failed on its plan's usage limit, taken again once
  * the limit resets (`ChatMessage.limitRetryAt`), a model or account a
  * turn gave up on that later turns pass over until then, a reminder that an automation waits for the user, a signal
- * whose run failed tried again, and a job's end that waits in a held conversation's queue looked at again. An
- * automation's own times, its tracked retries included, are its `next_run_at`, which the same tick sends.
+ * whose run failed tried again, a job's end that waits in a held conversation's queue looked at again, a coalesced or
+ * rate-deferred cross-thread wake (`task_wake`), and `expect-reply` reminder/timeout clocks (`reply_reminder`, `reply_timeout`).
  */
-export type DurableTimerKind = 'usage_reset' | 'model_cooldown' | 'pause_reminder' | 'signal_retry' | 'queue_retry';
+export type DurableTimerKind =
+  | 'usage_reset'
+  | 'model_cooldown'
+  | 'pause_reminder'
+  | 'signal_retry'
+  | 'queue_retry'
+  | 'task_wake'
+  | 'reply_reminder'
+  | 'reply_timeout';
 
 /**
  * A timer's life: `pending` until it is due; `claimed` once the scheduler took it to act on, until what it starts holds
@@ -5773,6 +5802,12 @@ export interface TaskMessage {
   expectReply?: true;
   /** True when `expect-reply="yes"` would have closed a wait-for cycle, so the wake hands back to the user (`task-reply-cycle`). */
   replyCycle?: true;
+  /** When this message is a server-generated reminder for an open `expect-reply`, the `seq` of the original message. */
+  reminderOf?: number;
+  /** Timestamp set once when the `expect-reply` absolute deadline passed (`reply_timed_out_at`). */
+  replyTimedOutAt?: number;
+  /** Timestamp set once when the sender was handed back for `task-reply-timeout` (`reply_timeout_handed_at`). */
+  replyTimeoutHandedAt?: number;
   createdAt: number;
   /**
    * Sent by a task of a project whose tasks the user reviews (`TaskReview` `manual`): it goes out to the other tasks once
@@ -6869,6 +6904,16 @@ export interface ServerLimits {
    * conversation, project, or schedule soft budget is configured (`RELAY_AUTONOMOUS_BUDGET_TOKENS`; min 1,000, never unbounded).
    */
   autonomousBudgetTokens: number;
+  /** Hours after an open `expect-reply` message until its receiver is reminded once (`RELAY_EXPECT_REPLY_REMINDER_HOURS`; 0: off). */
+  expectReplyReminderHours: number;
+  /** Hours after an open `expect-reply` message until the sender is handed back (`RELAY_EXPECT_REPLY_TIMEOUT_HOURS`; 0: off). */
+  expectReplyTimeoutHours: number;
+  /** Seconds a thread's system wake waits to coalesce multiple messages (`RELAY_TASK_WAKE_BATCH_SECONDS`; 0: immediate). */
+  taskWakeBatchSeconds: number;
+  /** Rolling window (minutes) for a thread's system wake rate limit (`RELAY_TASK_WAKE_WINDOW_MINUTES`). */
+  taskWakeWindowMinutes: number;
+  /** Max system wakes a thread may start per rolling window before deferring (`RELAY_TASK_WAKES_PER_WINDOW`). */
+  taskWakesPerWindow: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -6894,6 +6939,11 @@ export const DEFAULT_LIMITS: ServerLimits = {
   pauseReminderHours: 4,
   autonomousBudgetUsd: 20,
   autonomousBudgetTokens: 20_000_000,
+  expectReplyReminderHours: 4,
+  expectReplyTimeoutHours: 24,
+  taskWakeBatchSeconds: 3,
+  taskWakeWindowMinutes: 10,
+  taskWakesPerWindow: 3,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -6926,6 +6976,11 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'pauseReminderHours',
   'autonomousBudgetUsd',
   'autonomousBudgetTokens',
+  'expectReplyReminderHours',
+  'expectReplyTimeoutHours',
+  'taskWakeBatchSeconds',
+  'taskWakeWindowMinutes',
+  'taskWakesPerWindow',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -7062,6 +7117,41 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: BUDGET_LIMITS.minTokens,
     max: BUDGET_LIMITS.maxTokens,
     defaultValue: DEFAULT_LIMITS.autonomousBudgetTokens,
+  },
+  expectReplyReminderHours: {
+    key: 'expectReplyReminderHours',
+    env: 'RELAY_EXPECT_REPLY_REMINDER_HOURS',
+    min: 0,
+    max: 168,
+    defaultValue: DEFAULT_LIMITS.expectReplyReminderHours,
+  },
+  expectReplyTimeoutHours: {
+    key: 'expectReplyTimeoutHours',
+    env: 'RELAY_EXPECT_REPLY_TIMEOUT_HOURS',
+    min: 0,
+    max: 720,
+    defaultValue: DEFAULT_LIMITS.expectReplyTimeoutHours,
+  },
+  taskWakeBatchSeconds: {
+    key: 'taskWakeBatchSeconds',
+    env: 'RELAY_TASK_WAKE_BATCH_SECONDS',
+    min: 0,
+    max: 60,
+    defaultValue: DEFAULT_LIMITS.taskWakeBatchSeconds,
+  },
+  taskWakeWindowMinutes: {
+    key: 'taskWakeWindowMinutes',
+    env: 'RELAY_TASK_WAKE_WINDOW_MINUTES',
+    min: 1,
+    max: 120,
+    defaultValue: DEFAULT_LIMITS.taskWakeWindowMinutes,
+  },
+  taskWakesPerWindow: {
+    key: 'taskWakesPerWindow',
+    env: 'RELAY_TASK_WAKES_PER_WINDOW',
+    min: 1,
+    max: 20,
+    defaultValue: DEFAULT_LIMITS.taskWakesPerWindow,
   },
 };
 

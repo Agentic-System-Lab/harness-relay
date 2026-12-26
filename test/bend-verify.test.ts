@@ -1846,10 +1846,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source.match(/\bwakeRecipients\(conv, msg\)/g)).toHaveLength(1);
     // What goes out wakes the chats it names, whatever reply lets it go (`release_wakes`), as a review's release does.
     expect(source).toContain(
-      'const named = this.store.releaseSending(sending);\n    if (wake) this.wakeRecipients(conv, msg);\n    for (const id of named) if (id !== conv.id) this.wakeThread(id);',
+      "const named = this.store.releaseSending(sending);\n    const group = this.store.taskGroupOf(conv.id);\n    if (group) this.armReplyClocksForGroup(group.id);\n    if (wake) this.wakeRecipients(conv, msg);\n    for (const id of named) if (id !== conv.id) this.requestTaskWake(id, { kind: 'task-message' });",
     );
     expect(source).toContain('const released = this.store.releaseTaskMessages(groupId, from) > 0;');
-    expect(source).toContain('if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);');
+    expect(source).toContain("if (approved.includes(thread.id)) this.requestTaskWake(thread.id, { kind: 'approved' });");
+    expect(source).toContain("else if (released && thread.id !== from) this.requestTaskWake(thread.id, { kind: 'task-message' });");
     expect(source.match(/\bthis\.doneSending\(/g)).toHaveLength(4);
     expect(source).toContain(
       'sending = this.store.holdSending(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true, 0, turnProvenance);',

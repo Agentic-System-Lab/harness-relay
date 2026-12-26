@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 98 takes away: RFC-002 reply clock columns, wake_reasons, and agent_task_views. */
+const UNDO_SCHEMA_98 =
+  'DROP TABLE IF EXISTS agent_task_views; DROP INDEX IF EXISTS durable_runs_wakes; ALTER TABLE durable_runs DROP COLUMN wake_reasons; ALTER TABLE task_messages DROP COLUMN reminder_of; ALTER TABLE task_messages DROP COLUMN reply_timeout_handed_at; ALTER TABLE task_messages DROP COLUMN reply_timed_out_at;';
 /** What a rewind to before schema 97 takes away: RFC-001 memory columns, indexes, and derived FTS table. */
-const UNDO_SCHEMA_97 =
-  'DROP TABLE IF EXISTS memories_fts; DROP INDEX IF EXISTS memories_proposed; DROP INDEX IF EXISTS memories_archived; DROP INDEX IF EXISTS memories_live; DROP INDEX IF EXISTS memories_seq; ALTER TABLE memories DROP COLUMN proposed_at; ALTER TABLE memories DROP COLUMN proposed_reason; ALTER TABLE memories DROP COLUMN proposed_by; ALTER TABLE memories DROP COLUMN proposed_op; ALTER TABLE memories DROP COLUMN archived_at; ALTER TABLE memories DROP COLUMN terms_len; ALTER TABLE memories DROP COLUMN seq;';
+const UNDO_SCHEMA_97 = `${UNDO_SCHEMA_98} DROP TABLE IF EXISTS memories_fts; DROP INDEX IF EXISTS memories_proposed; DROP INDEX IF EXISTS memories_archived; DROP INDEX IF EXISTS memories_live; DROP INDEX IF EXISTS memories_seq; ALTER TABLE memories DROP COLUMN proposed_at; ALTER TABLE memories DROP COLUMN proposed_reason; ALTER TABLE memories DROP COLUMN proposed_by; ALTER TABLE memories DROP COLUMN proposed_op; ALTER TABLE memories DROP COLUMN archived_at; ALTER TABLE memories DROP COLUMN terms_len; ALTER TABLE memories DROP COLUMN seq;`;
 /** What a rewind to before schema 96 takes away: its column, which cannot be added twice. */
 const UNDO_SCHEMA_96 = `${UNDO_SCHEMA_97} ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;`;
 /** What a rewind to before schema 94 takes away: its column, and what came after (96), which cannot be added twice. */

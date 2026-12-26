@@ -20,9 +20,10 @@ import {
 } from '../shared/types';
 import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp } from '../shared/task';
 import { closesLoop } from '../shared/taskDepends';
+import { taskDelta, type TaskBoardView } from '../shared/taskWake';
 import { HttpError } from './errors';
 import { isApprovedTaskNote, t } from './i18n';
-import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
+import { TASK_LEFT, taskContext, taskDeltaSection, taskMessagesSection } from './prompt';
 import { redactKeyFormats, redactValues } from './redact';
 import { notesKept, type Store } from './store';
 
@@ -784,25 +785,29 @@ export const TASK_READ_SEEN = 'task-read:';
 export interface TaskNow {
   task?: string;
   taskMessages?: string;
+  /** Number of project messages delivered in this turn (for `<wake messages="N"/>`). */
+  messageCount?: number;
   /** The member's `seen` without its older task keys, and with these. */
   keys: string[];
   /** The newest message given: the thread's agents took the task's messages up to it, once the turn ends well. */
   readSeq?: number;
+  /** Snapshot to commit into `agent_task_views` once the turn succeeds (never on failure). */
+  viewCommit?: { groupId: string; digest: string; view: TaskBoardView };
   /** Active sender threads whose delivered messages in this turn requested a reply (`expect-reply="yes"`) and remain unanswered. */
   expectingReplies?: { threadId: string; title: string }[];
 }
 
 /**
  * What a member of `conv` is told of its task group in this turn, given what its session last heard
- * (`seen`): the task as it is now when it changed since (or that the chat left its task), and the task's
- * messages for this thread that came since it last took them (at most `TASK_LIMITS.messagesPerTurn`, the
- * newest). Undefined when there is nothing to tell.
+ * (`seen`): the task as it is now when it changed since (or an incremental `<task_delta>` when the
+ * session already saw an earlier digest and <= 10 board rows changed), and the task's messages for this
+ * thread that came since it last took them (at most `TASK_LIMITS.messagesPerTurn`, the newest).
  */
 export function taskNow(
   store: Store,
   conv: Conversation,
   seen: ReadonlySet<string>,
-  member?: Pick<AgentConfig, 'permission'>,
+  member?: Pick<AgentConfig, 'permission'> & { id?: string },
 ): TaskNow | undefined {
   const group = store.taskGroupOf(conv.id);
   const ours = [...seen].filter((k) => k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN));
@@ -811,6 +816,7 @@ export function taskNow(
     return ours.some((k) => k.startsWith(TASK_SEEN)) ? { task: TASK_LEFT, keys: [] } : undefined;
   }
   const threads = store.taskThreads(group.id);
+  const cards = store.taskCards(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   const root = group.task.root;
   const inIt = projectFolderOf(store, conv) !== undefined;
@@ -822,11 +828,35 @@ export function taskNow(
     goal: group.task.goal,
     self,
     threads,
-    cards: store.taskCards(group.id),
+    cards,
     ...(folders ? { folders } : {}),
     review: group.task.review,
   });
-  const key = `${TASK_SEEN}${group.id}:${createHash('sha256').update(context).digest('hex').slice(0, 16)}`;
+  const digest = createHash('sha256').update(context).digest('hex').slice(0, 16);
+  const key = `${TASK_SEEN}${group.id}:${digest}`;
+  const goalDigest = createHash('sha256')
+    .update(JSON.stringify({ name: group.name, goal: group.task.goal, folders, review: group.task.review }))
+    .digest('hex')
+    .slice(0, 16);
+  const nextView: TaskBoardView = {
+    goalDigest,
+    cards: Object.fromEntries(
+      cards.map((c) => [c.id, { status: c.status, title: c.title, ...(c.threadId ? { thread: c.threadId } : {}), v: c.updatedAt }]),
+    ),
+    threads: Object.fromEntries(
+      threads.map((th) => [
+        th.id,
+        {
+          title: th.title,
+          ...(th.stalled ? { stalled: th.stalled } : {}),
+          ...(th.finished ? { finished: true } : {}),
+          ...(th.dependsOn?.length ? { dependsOn: [...th.dependsOn] } : {}),
+        },
+      ]),
+    ),
+    pendingForUser: store.hasPendingUserMessages(group.id) ? 1 : 0,
+  };
+
   const readPrefix = `${TASK_READ_SEEN}${group.id}:`;
   const readKey = ours.find((k) => k.startsWith(readPrefix));
   const cursor = store.taskCursor(conv.id);
@@ -835,6 +865,21 @@ export function taskNow(
   const { messages, total } = store.taskMessagesFor(group.id, conv.id, after, TASK_LIMITS.messagesPerTurn);
   const fresh = !seen.has(key);
   if (!fresh && !messages.length) return undefined;
+
+  let taskBlock: string | undefined;
+  if (fresh) {
+    taskBlock = context;
+    if (member?.id) {
+      const prev = store.agentTaskView(conv.id, member.id);
+      if (prev && prev.groupId === group.id && seen.has(`${TASK_SEEN}${group.id}:${prev.digest}`)) {
+        const diff = taskDelta(prev.view, nextView, conv.id, 10);
+        if (diff !== 'full' && diff.length > 0) {
+          taskBlock = taskDeltaSection(diff);
+        }
+      }
+    }
+  }
+
   const readSeq = messages.length ? messages[messages.length - 1]!.seq : after;
   const openSenders = store.openReplyExpectationsFor(group.id).get(conv.id) ?? [];
   const expectingSeen = new Set<string>();
@@ -860,9 +905,10 @@ export function taskNow(
     }
   }
   return {
-    ...(fresh ? { task: context } : {}),
-    ...(messages.length ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq } : {}),
+    ...(taskBlock ? { task: taskBlock } : {}),
+    ...(messages.length ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq, messageCount: messages.length } : {}),
     ...(expectingReplies.length ? { expectingReplies } : {}),
+    ...(fresh ? { viewCommit: { groupId: group.id, digest, view: nextView } } : {}),
     keys: [key, `${readPrefix}${readSeq}`],
   };
 }

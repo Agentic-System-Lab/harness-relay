@@ -1283,6 +1283,21 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS memories_live ON memories(state, pinned, cwd);
   CREATE INDEX IF NOT EXISTS memories_archived ON memories(archived_at) WHERE state = 'archived';
   CREATE INDEX IF NOT EXISTS memories_proposed ON memories(proposed_at) WHERE proposed_op IS NOT NULL;`,
+  // 98: reply clocks, wake reasons, and per-session task board snapshots for `<task_delta>` (RFC-002).
+  `ALTER TABLE task_messages ADD COLUMN reply_timed_out_at INTEGER;
+  ALTER TABLE task_messages ADD COLUMN reply_timeout_handed_at INTEGER;
+  ALTER TABLE task_messages ADD COLUMN reminder_of INTEGER;
+  ALTER TABLE durable_runs ADD COLUMN wake_reasons TEXT;
+  CREATE INDEX IF NOT EXISTS durable_runs_wakes ON durable_runs(conversation_id, origin, started_at);
+  CREATE TABLE IF NOT EXISTS agent_task_views (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    agent_id        TEXT NOT NULL,
+    group_id        TEXT NOT NULL,
+    digest          TEXT NOT NULL,
+    view            TEXT NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    PRIMARY KEY (conversation_id, agent_id)
+  );`,
 ];
 
 /**

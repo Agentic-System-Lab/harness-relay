@@ -25,7 +25,18 @@ export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLim
   },
   {
     id: 'automations',
-    keys: ['eventRetries', 'eventRetryMinutes', 'pauseReminderHours', 'autonomousBudgetUsd', 'autonomousBudgetTokens'],
+    keys: [
+      'eventRetries',
+      'eventRetryMinutes',
+      'pauseReminderHours',
+      'autonomousBudgetUsd',
+      'autonomousBudgetTokens',
+      'expectReplyReminderHours',
+      'expectReplyTimeoutHours',
+      'taskWakeBatchSeconds',
+      'taskWakeWindowMinutes',
+      'taskWakesPerWindow',
+    ],
   },
   {
     id: 'jobs',

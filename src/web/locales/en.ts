@@ -1310,6 +1310,7 @@ export const en: Messages = {
       'task-wakes': 'Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.',
       'task-permission': 'Back to you: a lower-permission task messaged this task; paused for your confirmation.',
       'task-reply-cycle': 'Back to you: a message expecting a reply would form a circular wait; paused for you to break the loop.',
+      'task-reply-timeout': 'Back to you: waiting for another task to reply timed out.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
@@ -6978,6 +6979,36 @@ export const en: Messages = {
         description:
           'Cumulative input + output token soft limit across all members applied automatically to autonomous or scheduled runs when no explicit conversation, project, or schedule budget is set (tracked per schedule across its runs, or per conversation for other autonomous wakes). Never unbounded.',
         unit: 'tokens',
+      },
+      expectReplyReminderHours: {
+        label: 'Reminder while waiting for a task reply',
+        description:
+          'Hours after an open expect-reply project message before Harness Relay posts a zero-model reminder to the receiving task. 0 turns reminders off.',
+        unit: 'hours',
+      },
+      expectReplyTimeoutHours: {
+        label: 'Hand-back timeout while waiting for a task reply',
+        description:
+          'Absolute hours after an open expect-reply project message before the sending task is handed back to you. 0 turns timeout hand-backs off.',
+        unit: 'hours',
+      },
+      taskWakeBatchSeconds: {
+        label: 'Cross-task wake coalescing window',
+        description:
+          'Seconds a system wake waits to batch multiple incoming project messages for the same task into a single run. 0 wakes immediately.',
+        unit: 'sec',
+      },
+      taskWakeWindowMinutes: {
+        label: 'Cross-task wake rate-limit window',
+        description:
+          'Rolling window length (minutes) used to throttle repeated system wakes on the same task; excess wakes defer without dropping messages.',
+        unit: 'min',
+      },
+      taskWakesPerWindow: {
+        label: 'Max cross-task wakes per window',
+        description:
+          'Maximum system-triggered wakes a single task may start inside the rolling window before subsequent wakes defer to the next open slot.',
+        unit: 'wakes',
       },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,

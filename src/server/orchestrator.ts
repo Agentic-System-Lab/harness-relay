@@ -151,7 +151,18 @@ import type {
   SideFollowUpKind,
   SideFollowUpMessage,
   SideFollowUpThread,
+  WakeReason,
 } from '../shared/types';
+import {
+  decideTaskWake,
+  formatWakeHeader,
+  mergeWakePayload,
+  reasonsForCauses,
+  TASK_WAKE_RETRY_DELAYS,
+  wakeReasonsOf,
+  type TaskWakeTimerPayload,
+  type WakeCause,
+} from '../shared/taskWake';
 import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
@@ -1002,6 +1013,10 @@ interface Run {
   meetingPromptedSeq?: number;
   /** The run's record (`durable_runs`, `DurableRunStore`): what a restart carries on, and its log. */
   durableRunId: string;
+  /** Durable run origin (`DurableRunOrigin`), used by RFC-002 `<wake>` headers and RFC-003 `quietOutcome()`. */
+  origin: DurableRunOrigin;
+  /** Structured wake reasons for system-triggered runs (`<wake reasons="..."/>`). */
+  wakeReasons?: WakeReason[];
   /** The signal that started it (`durable_signals`): settled, or tried again, once the run ends. */
   signalId?: string;
   /**
@@ -1123,6 +1138,10 @@ interface StartOptions {
   signalId?: string;
   /** What started it, when the options alone do not say (`DurableRunOrigin`). */
   origin?: DurableRunOrigin;
+  /** Structured wake reasons from `requestTaskWake()` (RFC-002). */
+  wakeReasons?: readonly WakeReason[];
+  /** Current retry attempt when re-trying a transient `startInBackground()` failure for `project_wake`. */
+  wakeRetryAttempt?: number;
   /**
    * A member's turn taken again once its plan's usage limit reset (`makeUpTurn()`, `Run.madeUp`), with the message its
    * failed reply answered (`question`, none when it answered none): the run posts nothing of its own, so it answers that
@@ -2014,6 +2033,30 @@ export class Orchestrator {
    */
   private reserved = new Map<string, Promise<void>>();
   /** Runs started without waiting for them (`startInBackground()`), until each is set up or fails. */
+  private wakeTimers = new Map<string, NodeJS.Timeout>();
+  /** In-process fast-wake timer for `task_wake` coalescing/deferral; `durable_timers` remains the source of truth. */
+  private armSoon(dedupeKey: string, wakeAt: number): void {
+    const prev = this.wakeTimers.get(dedupeKey);
+    if (prev) clearTimeout(prev);
+    if (this.closing) return;
+    const delay = Math.max(0, Math.min(2_147_000_000, wakeAt - Date.now()));
+    const handle = setTimeout(() => {
+      this.wakeTimers.delete(dedupeKey);
+      if (this.closing) return;
+      const pending = this.store.durable.timerByKey(dedupeKey);
+      if (!pending || pending.wakeAt > Date.now()) return;
+      const claimed = this.store.durable.claimTimer(pending.id, Date.now());
+      if (claimed) void this.handleDurableTimer(claimed);
+    }, delay);
+    handle.unref?.();
+    this.wakeTimers.set(dedupeKey, handle);
+  }
+
+  private clearWakeTimers(): void {
+    for (const handle of this.wakeTimers.values()) clearTimeout(handle);
+    this.wakeTimers.clear();
+  }
+
   private starting = new Map<string, Promise<void>>();
   /**
    * Conversations whose run is being set up, by what holds each meanwhile (a message sent then waits in the queue):
@@ -3474,7 +3517,10 @@ export class Orchestrator {
         job.automation || job.unattended
           ? { unattended: job.automation ?? conv.id, ...(job.unattended ? { refuseApprovals: true } : {}) }
           : undefined;
-      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) this.taskRunEnded(conv, jobUnattended);
+      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) {
+        // RFC-002 F3(a): silent job end checks pending cross-thread wakes (still respects Stop gate in wakeThread).
+        if (!this.requestTaskWake(conv.id, { kind: 'busy-end' })) this.taskRunEnded(conv, jobUnattended);
+      }
       return;
     }
     const limit = this.jobs.limits.jobWakesInARow;
@@ -7624,7 +7670,14 @@ export class Orchestrator {
         if (this.closing) return;
         // Not found (deleted meanwhile), held back by the user's Stop, or already handed back at a soft budget cap: no failure to tell.
         const quiet = err instanceof HttpError && (err.status === 404 || err.code === STOP_HELD || err.code === BUDGET_EXCEEDED);
-        if (!quiet) this.systemNote(conv, t().runFailed((err as Error).message));
+        // RFC-002 F3(b): transient start failures on a system project wake schedule up to 3 durable retries (30s, 2m, 10m).
+        const isTransient = !quiet && !(err instanceof HttpError && err.status >= 400 && err.status < 500);
+        const attempt = (opts.wakeRetryAttempt ?? 0) + 1;
+        if (opts.taskWake && !('byUser' in opts.taskWake) && isTransient && attempt <= TASK_WAKE_RETRY_DELAYS.length) {
+          this.requestTaskWake(conv.id, { kind: 'retry', attempt });
+        } else if (!quiet) {
+          this.systemNote(conv, t().runFailed((err as Error).message));
+        }
         if (!this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
         this.emitStatus(conv.id);
       })
@@ -8975,10 +9028,18 @@ export class Orchestrator {
             }
           : {}),
         durableRunId: opts.restart?.runId ?? '',
+        origin: origin!,
+        ...(opts.wakeReasons?.length ? { wakeReasons: [...opts.wakeReasons] } : {}),
         ...(signalId ? { signalId } : {}),
         ...(origin === 'usage_reset' ? { madeUp: true } : {}),
         done: Promise.resolve(),
       };
+      const runWakeReasons = wakeReasonsOf({
+        origin: origin!,
+        causes: opts.wakeReasons,
+        cutOff: Boolean(opts.restart),
+      });
+      if (runWakeReasons.length) builtRun.wakeReasons = runWakeReasons;
       // Precompute the starting turn schedule and initial `resume` checkpoint synchronously so `createRun()`
       // writes the run record, starting checkpoint, unattended provenance, and Stop release in ONE SQLite
       // transaction — closing the SIGKILL window between `createRun()` and `execute()`'s starting checkpoint.
@@ -8996,6 +9057,7 @@ export class Orchestrator {
         this.store.durable.createRun({
           conversationId: convId,
           origin: origin!,
+          ...(runWakeReasons.length ? { wakeReasons: runWakeReasons } : {}),
           phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
           // What it designs, for a restart that cuts it off to say what to press (`cutOffKind()`).
           checkpoint: {
@@ -9073,7 +9135,10 @@ export class Orchestrator {
       this.claims.unclaim(convId, claim);
       release();
       // No run after all: a hand-back that came meanwhile is written now (the run's end would have).
-      if (!this.runs.has(convId)) this.takeHandBack(conv, false);
+      if (!this.runs.has(convId)) {
+        this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
+      }
     }
     this.emitStatus(conv.id);
 
@@ -9092,6 +9157,8 @@ export class Orchestrator {
           if (activeRun.abort.signal.aborted && !activeRun.reviewing && !activeRun.reviewOnly) this.systemNote(conv, t().stoppedNote);
           // A hand-back that came while the team worked: now, before anything that waits may start.
           this.takeHandBack(conv, activeRun.abort.signal.aborted);
+          // RFC-002: absolute expect-reply timeout hand-back runs BEFORE store.flush() and endRunRecord().
+          this.replyTimeoutStep(conv);
           if (activeRun.meetingPromptedSeq !== undefined && activeRun.meetingPromptedSeq >= 0) {
             this.meetings?.markPrompted(conv.id, activeRun.meetingPromptedSeq);
           }
@@ -9207,7 +9274,7 @@ export class Orchestrator {
    * then a project's messages. Whether something started; a run it starts takes over `claims`.
    */
   private startNext(conv: Conversation, act: Act | undefined, claims?: readonly TimerClaimToken[]): boolean {
-    return this.startQueued(conv, act, claims) || this.takeMadeUpTurn(conv) || this.wakeThread(conv.id);
+    return this.startQueued(conv, act, claims) || this.takeMadeUpTurn(conv) || this.requestTaskWake(conv.id, { kind: 'busy-end' });
   }
 
   /**
@@ -9674,6 +9741,7 @@ export class Orchestrator {
     this.projectAsks.clear();
     this.workspaceAskRun?.abort.abort();
     this.workspaceAskRun = undefined;
+    this.clearWakeTimers();
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
@@ -12616,6 +12684,7 @@ export class Orchestrator {
    */
   private goOn(groupId: string, approved: readonly string[], from?: string): void {
     const released = this.store.releaseTaskMessages(groupId, from) > 0;
+    if (released) this.armReplyClocksForGroup(groupId);
     for (const thread of this.store.taskThreads(groupId)) {
       if (released && (!from || thread.id === from)) this.clearHeldTags(thread.id);
     }
@@ -12623,7 +12692,8 @@ export class Orchestrator {
     // they would not count as finished (`waitsForDepends()` decides at once, `sendOpening()` sends later).
     this.releaseOpenings(groupId);
     for (const thread of this.store.taskThreads(groupId)) {
-      if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);
+      if (approved.includes(thread.id)) this.requestTaskWake(thread.id, { kind: 'approved' });
+      else if (released && thread.id !== from) this.requestTaskWake(thread.id, { kind: 'task-message' });
     }
   }
 
@@ -12779,7 +12849,128 @@ export class Orchestrator {
    * goes on when they say so. Messages to every chat never start one: they wait for each chat's next turn.
    * Whether it started.
    */
-  wakeThread(convId: string): boolean {
+  /** Single system entry point for waking a project thread (RFC-002): decides when (`decideTaskWake`), then `wakeThread()` checks gates. */
+  requestTaskWake(convId: string, cause: WakeCause): boolean {
+    if (this.closing || this.deleting.has(convId)) return false;
+    const pending = this.store.pendingTaskWake(convId);
+    if (!pending) return false;
+    const now = this.clock();
+    const limits = this.settings.limits();
+    const batchMs = limits.taskWakeBatchSeconds * 1000;
+    const windowMs = limits.taskWakeWindowMinutes * 60_000;
+    const perWindow = limits.taskWakesPerWindow;
+    const key = `task-wake:${convId}`;
+    const existingTimer = this.store.durable.timerByKey(key);
+    const d = decideTaskWake({
+      now,
+      cause,
+      byUser: Boolean(pending.request),
+      batchMs,
+      windowMs,
+      perWindow,
+      recentStarts: this.store.durable.recentWakeStarts(convId, now - windowMs),
+      pendingAt: existingTimer?.status === 'pending' ? existingTimer.wakeAt : undefined,
+    });
+    if (d.do === 'now') {
+      return this.wakeThread(convId, {
+        reasons: reasonsForCauses([cause]),
+        ...(cause.kind === 'retry' ? { retryAttempt: cause.attempt } : {}),
+      });
+    }
+    this.store.durable.coalesceTimer({
+      kind: 'task_wake',
+      conversationId: convId,
+      dedupeKey: key,
+      wakeAt: d.wakeAt,
+      merge: (prev) => mergeWakePayload(prev, cause, now) as unknown as Record<string, unknown>,
+    });
+    this.armSoon(key, d.wakeAt);
+    return false;
+  }
+
+  /** Arm `reply_reminder` and `reply_timeout` durable timers for open `expect-reply` messages in `groupId` (or all groups). */
+  armReplyClocksForGroup(groupId?: string, now = this.clock()): void {
+    if (this.closing) return;
+    const limits = this.settings.limits();
+    const remindH = limits.expectReplyReminderHours;
+    const timeoutH = limits.expectReplyTimeoutHours;
+    if (remindH <= 0 && timeoutH <= 0) return;
+    const upgradeAt = this.store.replyClockUpgradeAt(now);
+    const open = this.store.openReplyExpectations(groupId);
+    for (const exp of open) {
+      const originAt = Math.max(exp.createdAt, upgradeAt);
+      const timeoutAt = timeoutH > 0 ? originAt + timeoutH * 3_600_000 : undefined;
+      const remindAt = remindH > 0 && (!timeoutAt || remindH < timeoutH) ? originAt + remindH * 3_600_000 : undefined;
+      if (remindAt !== undefined) {
+        const rk = `reply-remind:${exp.groupId}:${exp.seq}`;
+        if (!this.store.durable.timerByKey(rk)) {
+          this.store.durable.scheduleTimer({
+            kind: 'reply_reminder',
+            conversationId: exp.from,
+            dedupeKey: rk,
+            wakeAt: remindAt,
+            payload: { groupId: exp.groupId, seq: exp.seq, hours: remindH },
+          });
+        }
+      }
+      if (timeoutAt !== undefined) {
+        const tk = `reply-timeout:${exp.groupId}:${exp.seq}`;
+        if (!this.store.durable.timerByKey(tk)) {
+          this.store.durable.scheduleTimer({
+            kind: 'reply_timeout',
+            conversationId: exp.from,
+            dedupeKey: tk,
+            wakeAt: timeoutAt,
+            payload: { groupId: exp.groupId, seq: exp.seq, hours: timeoutH },
+          });
+        }
+      }
+    }
+  }
+
+  /** Startup reconciliation: schedule clocks for pre-existing open expectations (never for already timed-out rows). */
+  reconcileReplyTimers(now = this.clock()): void {
+    this.armReplyClocksForGroup(undefined, now);
+  }
+
+  /** Startup reconciliation: hand back senders whose `expect-reply` timed out before a crash (`reply_timeout_handed_at IS NULL`). */
+  reconcileReplyTimeouts(now = this.clock()): void {
+    if (this.closing) return;
+    const seen = new Set<string>();
+    for (const item of this.store.pendingReplyTimeouts()) {
+      if (seen.has(item.from)) continue;
+      seen.add(item.from);
+      const conv = this.store.get(item.from);
+      if (!conv || this.deleting.has(conv.id)) continue;
+      // If a durable run is still `running` for this sender, its recovery or run-end hook handles the hand-back.
+      if (this.store.durable.activeRun(conv.id)?.status === 'running' || this.runs.has(conv.id)) continue;
+      this.replyTimeoutStep(conv, now);
+    }
+  }
+
+  /**
+   * Idempotent absolute-deadline timeout hand-back for `conv` (RFC-002 §3.3.4):
+   * called right after `takeHandBack()` (before `store.flush()` and `endRunRecord()`), and immediately when idle.
+   */
+  replyTimeoutStep(conv: Conversation, now = this.clock()): void {
+    if (this.deleting.has(conv.id)) return;
+    const due = this.store.pendingReplyTimeouts(conv.id);
+    if (!due.length) return;
+    const limits = this.settings.limits();
+    for (const item of due) {
+      if (!handedBack(conv.messages)) {
+        const hours = Math.max(1, Math.round((item.timedOutAt - item.sentAt) / 3_600_000) || limits.expectReplyTimeoutHours || 1);
+        this.handBack(conv, 'task-reply-timeout', t().taskReplyTimeout(item.toTitle || item.to, hours));
+        this.emitStatus(conv.id);
+      }
+      this.store.markReplyTimeoutHanded(item.groupId, item.seq, now);
+    }
+  }
+
+  wakeThread(
+    convId: string,
+    opts?: { claims?: readonly TimerClaimToken[]; reasons?: readonly WakeReason[]; retryAttempt?: number },
+  ): boolean {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId) || this.isRunning(convId)) return false;
     const group = this.store.taskGroupOf(convId);
@@ -12837,6 +13028,9 @@ export class Orchestrator {
         taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
         ...(wakeUnattended ? { unattended: wakeUnattended } : {}),
         ...(wakeRefuseApprovals ? { refuseApprovals: true } : {}),
+        ...(opts?.claims ? { claims: opts.claims } : {}),
+        ...(opts?.reasons?.length ? { wakeReasons: opts.reasons } : {}),
+        ...(opts?.retryAttempt ? { wakeRetryAttempt: opts.retryAttempt } : {}),
       },
       t().taskWakeMessage(group.name),
     );
@@ -12851,15 +13045,19 @@ export class Orchestrator {
    */
   private doneSending(conv: Conversation, msg: ChatMessage, sending: SendingHold, wake: boolean): void {
     const named = this.store.releaseSending(sending);
+    const group = this.store.taskGroupOf(conv.id);
+    if (group) this.armReplyClocksForGroup(group.id);
     if (wake) this.wakeRecipients(conv, msg);
-    for (const id of named) if (id !== conv.id) this.wakeThread(id);
+    for (const id of named) if (id !== conv.id) this.requestTaskWake(id, { kind: 'task-message' });
   }
 
-  /** The chats a finished reply sent project messages to by name take them up now (`wakeThread()`). */
+  /** The chats a finished reply sent project messages to by name take them up now (`requestTaskWake()`). */
   private wakeRecipients(conv: Conversation, msg: ChatMessage): void {
     const part = msg.parts.find((p) => p.type === 'task');
     if (part?.type !== 'task' || !part.actions.some((a) => a.kind === 'message' && a.status === 'sent' && a.to)) return;
-    for (const thread of this.store.taskThreads(part.groupId)) if (thread.id !== conv.id) this.wakeThread(thread.id);
+    for (const thread of this.store.taskThreads(part.groupId)) {
+      if (thread.id !== conv.id) this.requestTaskWake(thread.id, { kind: 'task-message' });
+    }
   }
 
   /**
@@ -14360,12 +14558,15 @@ export class Orchestrator {
     );
     // A first message that waited, whose tasks finished before the stop (or whose send failed), goes now.
     this.releaseAllOpenings();
+    // Reconcile open expect-reply clocks and any timed-out waits whose hand-back was interrupted by a crash.
+    this.reconcileReplyTimers();
+    this.reconcileReplyTimeouts();
     // And a chat sent project messages by name that Harness Relay stopping kept from waking takes them up.
     this.wakePending();
   }
 
   /**
-   * At startup: the project chats a project message sent by name waits for take it up (`wakeThread()`, with all it
+   * At startup: the project chats a project message sent by name waits for take it up (`requestTaskWake()`, with all it
    * refuses: a run, a question or the user's messages waiting, a hand-back, the wakes in a row). Harness Relay stopping
    * keeps a wake from starting, after the reply that sent the messages is done (a reply whose turn asked again).
    */
@@ -14376,8 +14577,8 @@ export class Orchestrator {
       const written = from ? this.store.get(from)?.messages.findLast((m) => m.parts.some((p) => p.type === 'task')) : undefined;
       const card = written?.parts.find((p) => p.type === 'task');
       const lang = card?.type === 'task' ? card.lang : undefined;
-      if (lang) withLang(lang, () => this.wakeThread(id));
-      else this.wakeThread(id);
+      if (lang) withLang(lang, () => this.requestTaskWake(id, { kind: 'restart' }));
+      else this.requestTaskWake(id, { kind: 'restart' });
     }
   }
 
@@ -14439,6 +14640,7 @@ export class Orchestrator {
     const end = (reason: string) => {
       durable.transition(runId, handedOver ?? 'aborted', { detail: { reason, step } });
       this.takeHandBack(conv, false);
+      this.replyTimeoutStep(conv);
     };
     const recoveredUnattended =
       cp.unattendedEnd ??
@@ -14465,6 +14667,7 @@ export class Orchestrator {
       case 'wait_user':
         durable.transition(runId, 'waiting_user', { patch: { resume: null }, detail: { step } });
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'stopped':
@@ -14474,6 +14677,7 @@ export class Orchestrator {
         // else (the user went on, a message of theirs waiting) now (`startNext()`, `stopGate()`).
         durable.transition(runId, 'aborted', { detail: { reason: 'stopped', step } });
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         if (!this.startNext(conv, undefined)) this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'retry_tracked': {
@@ -14494,6 +14698,7 @@ export class Orchestrator {
         const note = restart || !next ? t().notResumedAfterRestart(shown) : t().stepNotTakenAfterRestart(next, shown);
         this.systemNote(conv, note, [], project);
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         return undefined;
       }
       // The step its end was about to take, as the run's end takes it (`afterRunEnd()`), handed over as there: the record
@@ -14503,6 +14708,7 @@ export class Orchestrator {
       case 'auto_fix':
       case 'drain_queue': {
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         // Counted as a restart the run carried on, in the write that hands it over: a start that never gets past it
         // (a crash each time) ends at the restart limit, handed back (`recoveryStep()`).
         durable.takeRecoveryStep(runId, step);
@@ -14680,6 +14886,75 @@ export class Orchestrator {
           return false;
         case 'model_cooldown':
           return false;
+        case 'task_wake': {
+          const pending = this.store.pendingTaskWake(conv.id);
+          if (!pending) return false;
+          const now = this.clock();
+          const limits = this.settings.limits();
+          const windowMs = limits.taskWakeWindowMinutes * 60_000;
+          const payload = timer.payload as Partial<TaskWakeTimerPayload>;
+          const again = decideTaskWake({
+            now,
+            cause: { kind: 'task-message' },
+            byUser: Boolean(pending.request),
+            batchMs: 0,
+            windowMs,
+            perWindow: limits.taskWakesPerWindow,
+            recentStarts: this.store.durable.recentWakeStarts(conv.id, now - windowMs),
+          });
+          if (again.do !== 'now') {
+            // Re-arm BEFORE returning false so this row moves from `claimed` -> `pending` with `generation + 1`
+            // and `fireClaims()` never marks the deferred wake as fired.
+            const key = timer.dedupeKey ?? `task-wake:${conv.id}`;
+            this.store.durable.coalesceTimer({
+              kind: 'task_wake',
+              conversationId: conv.id,
+              dedupeKey: key,
+              wakeAt: again.wakeAt,
+              merge: (p) => p ?? timer.payload,
+            });
+            this.armSoon(key, again.wakeAt);
+            return false;
+          }
+          const reasons = Array.isArray(payload.reasons) ? (payload.reasons as WakeReason[]) : undefined;
+          const retryAttempt = typeof payload.attempt === 'number' ? payload.attempt : undefined;
+          return this.wakeThread(conv.id, { claims, reasons, retryAttempt });
+        }
+        case 'reply_reminder': {
+          const groupId = typeof timer.payload.groupId === 'string' ? timer.payload.groupId : undefined;
+          const seq = typeof timer.payload.seq === 'number' ? timer.payload.seq : undefined;
+          if (!groupId || seq === undefined) return false;
+          const orig = this.store.taskMessageRow(groupId, seq);
+          if (
+            !orig ||
+            orig.expect_reply !== 1 ||
+            orig.reply_resolved_at !== null ||
+            orig.held !== null ||
+            orig.reply_timed_out_at != null
+          ) {
+            return false;
+          }
+          const now = this.clock();
+          const hours = Math.max(
+            1,
+            typeof timer.payload.hours === 'number' ? timer.payload.hours : Math.round((now - orig.created_at) / 3_600_000) || 1,
+          );
+          const posted = this.store.postReplyReminder(groupId, seq, t().taskReplyReminder(orig.from_title ?? '', hours, seq), now);
+          if (posted) this.requestTaskWake(posted.to, { kind: 'reply-reminder', seq });
+          return false;
+        }
+        case 'reply_timeout': {
+          const groupId = typeof timer.payload.groupId === 'string' ? timer.payload.groupId : undefined;
+          const seq = typeof timer.payload.seq === 'number' ? timer.payload.seq : undefined;
+          if (!groupId || seq === undefined) return false;
+          const now = this.clock();
+          if (!this.store.markReplyTimedOut(groupId, seq, now)) return false;
+          // One-shot timer: never reschedules. If sender is idle, hand back now; if running, `replyTimeoutStep()` handles it at run end.
+          if (!this.runs.has(conv.id) && !this.claims.has(conv.id)) {
+            this.replyTimeoutStep(conv, now);
+          }
+          return false;
+        }
       }
     });
   }
@@ -15944,6 +16219,7 @@ export class Orchestrator {
     const subModel: SubModelTokens = { inputTokens: 0, outputTokens: 0 };
     /** The newest of the task's messages this turn's prompt gave (`taskNow()`): taken once the turn ends well. */
     let taskReadSeq: number | undefined;
+    let taskViewCommit: { groupId: string; digest: string; view: import('../shared/taskWake').TaskBoardView } | undefined;
     /** Active project threads whose `expect-reply="yes"` messages were delivered in this turn. */
     let taskExpectingReplies: { threadId: string; title: string }[] = [];
     let spent: ReportedUsage = {};
@@ -16009,6 +16285,7 @@ export class Orchestrator {
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
         const tasked = taskNow(this.store, conv, seen, agent);
         taskReadSeq = tasked?.readSeq;
+        taskViewCommit = tasked?.viewCommit;
         taskExpectingReplies = tasked?.expectingReplies ?? [];
         // Its background jobs still running, told each turn: their ends come as messages of their own.
         const jobsRunning = this.jobs.running(conv.id);
@@ -16038,9 +16315,14 @@ export class Orchestrator {
         if (fresh.omitted) {
           compactedEvent = { agent: agent.name, omitted: fresh.omitted, kept: fresh.kept.length };
         }
+        const wakeHeader = formatWakeHeader(
+          wakeReasonsOf({ origin: run.origin, causes: run.wakeReasons, cutOff: Boolean(info.cutOff) }),
+          tasked?.messageCount ?? 0,
+        );
         const turnBase: TurnInfo = {
           ...info,
           ...recovery,
+          ...(wakeHeader ? { wakeHeader } : {}),
           notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
           ...(handoffs ? { handoffs: handoffs.text } : {}),
           ...(scheduled ? { schedule: scheduled.text } : {}),
@@ -17090,6 +17372,9 @@ export class Orchestrator {
       if (!state.seen.includes(msg.id)) state.seen.push(msg.id);
       // The task's messages this turn was given were taken: they no longer wait for this thread.
       if (taskReadSeq) this.store.markTaskRead(conv.id, taskReadSeq);
+      if (taskViewCommit) {
+        this.store.saveAgentTaskView(conv.id, agent.id, taskViewCommit.groupId, taskViewCommit.digest, taskViewCommit.view);
+      }
     } catch (err) {
       outcome = 'failed';
       const aborted = err instanceof AgentRunError && err.aborted;

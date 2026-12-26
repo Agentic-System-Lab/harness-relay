@@ -1142,6 +1142,10 @@ const zhTW = {
     `權限較低的任務（${zhTW.permission[sender]}）傳來了專案訊息，因此不會自動啟動這個「${zhTW.permission[receiver]}」任務，已交還給你確認。確認訊息無誤後，可按「立即處理待讀訊息」或直接回覆讓團隊處理。`,
   taskWakeReplyCycle:
     '其他任務傳來了要求回覆的訊息，但會與目前等待中的回覆形成循環等待，已先暫停自動喚醒並交還給你。確認內容後可按「立即處理待讀訊息」或直接回覆打破僵局。',
+  taskReplyReminder: (fromTitle: string, hours: number, seq: number) =>
+    `Harness Relay 提醒：「${fromTitle}」仍在等你回覆它 ${hours} 小時前的訊息（#${seq}）。`,
+  taskReplyTimeout: (toTitle: string, hours: number) =>
+    `等待「${toTitle}」回覆已超過 ${hours} 小時仍未收到回覆，已先交還給你決定下一步。`,
   taskReplyAsked: (agent: string, titles: readonly string[]) =>
     `有其他任務（${titles.map((title) => `「${title}」`).join('、')}）正在等待回覆，但這則回覆沒有送出 <task-message>；Harness Relay 已請 @${agent} 補回。`,
   // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
@@ -3293,6 +3297,10 @@ const en: ServerMessages = {
     `A lower-permission task (${en.permission[sender]}) sent project messages to this "${en.permission[receiver]}" task, so Relay did not wake it automatically. Review the messages, then press "Process pending messages now" or reply to continue.`,
   taskWakeReplyCycle:
     'Another task sent a message expecting a reply that would close a circular wait-for loop, so Relay paused auto-wake and handed this chat back to you. Review the messages, then press "Process pending messages now" or reply to break the cycle.',
+  taskReplyReminder: (fromTitle, hours, seq) =>
+    `Harness Relay reminder: "${fromTitle}" is still waiting for your reply to its message from ${hours} hour(s) ago (#${seq}).`,
+  taskReplyTimeout: (toTitle, hours) =>
+    `Waiting for a reply from "${toTitle}" exceeded ${hours} hour(s) with no response; handed back to you to decide the next step.`,
   taskReplyAsked: (agent, titles) =>
     titles.length === 1
       ? `Task "${titles[0]}" is waiting for a reply, and this reply did not send a <task-message> back, so Harness Relay asked @${agent} to reply.`

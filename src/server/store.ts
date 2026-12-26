@@ -5,6 +5,7 @@ import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcer
 import { redactSecrets } from './redact';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { ftsToken, memoryTerms } from '../shared/memory';
+import type { TaskBoardView } from '../shared/taskWake';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
@@ -602,6 +603,9 @@ interface TaskMessageRow {
   expect_reply: number;
   reply_cycle: number;
   reply_resolved_at: number | null;
+  reminder_of?: number | null;
+  reply_timed_out_at?: number | null;
+  reply_timeout_handed_at?: number | null;
   created_at: number;
 }
 
@@ -624,6 +628,9 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(handoff ? { handoff } : {}),
     ...(r.expect_reply ? { expectReply: true as const } : {}),
     ...(r.reply_cycle ? { replyCycle: true as const } : {}),
+    ...(r.reminder_of != null ? { reminderOf: r.reminder_of } : {}),
+    ...(r.reply_timed_out_at != null ? { replyTimedOutAt: r.reply_timed_out_at } : {}),
+    ...(r.reply_timeout_handed_at != null ? { replyTimeoutHandedAt: r.reply_timeout_handed_at } : {}),
     createdAt: r.created_at,
     // Waiting for the user's review; one waiting for its reply to be done is shown as any (it goes out in moments).
     ...(r.held === HELD_REVIEW ? { held: true as const } : {}),
@@ -5037,9 +5044,9 @@ export class Store {
     return [...named];
   }
 
-  /** Marks open `expect-reply` requests sent from `fromConvId` to `toConvId` as answered/resolved. */
+  /** Marks open `expect-reply` requests sent from `fromConvId` to `toConvId` as answered/resolved and cancels their timers. */
   private markExpectRepliesResolved(groupId: string, fromConvId: string, toConvId: string, now = Date.now()): void {
-    this.db
+    const resolved = this.db
       .prepare(
         `UPDATE task_messages
          SET reply_resolved_at = ?
@@ -5048,9 +5055,14 @@ export class Store {
            AND to_conversation_id = ?
            AND expect_reply = 1
            AND reply_resolved_at IS NULL
-           AND held IS NULL`,
+           AND held IS NULL
+         RETURNING seq`,
       )
-      .run(now, groupId, fromConvId, toConvId);
+      .all(now, groupId, fromConvId, toConvId) as { seq: number }[];
+    for (const r of resolved) {
+      this.durable.cancelTimerByKey(`reply-remind:${groupId}:${r.seq}`);
+      this.durable.cancelTimerByKey(`reply-timeout:${groupId}:${r.seq}`);
+    }
   }
 
   /** Explicitly resolves open `expect-reply` requests from `fromConvId` to `toConvId` (e.g. `[PASS]` on repair). */
@@ -5060,7 +5072,7 @@ export class Store {
 
   /** Resolves all open, already-released outgoing `expect-reply` requests from `convId` in `groupId` (when the user steps in). */
   resolveExpectRepliesFrom(groupId: string, convId: string, now = Date.now()): void {
-    this.db
+    const resolved = this.db
       .prepare(
         `UPDATE task_messages
          SET reply_resolved_at = ?
@@ -5068,9 +5080,292 @@ export class Store {
            AND from_conversation_id = ?
            AND expect_reply = 1
            AND reply_resolved_at IS NULL
-           AND held IS NULL`,
+           AND held IS NULL
+         RETURNING seq`,
       )
-      .run(now, groupId, convId);
+      .all(now, groupId, convId) as { seq: number }[];
+    for (const r of resolved) {
+      this.durable.cancelTimerByKey(`reply-remind:${groupId}:${r.seq}`);
+      this.durable.cancelTimerByKey(`reply-timeout:${groupId}:${r.seq}`);
+    }
+  }
+
+  /** Open `expect-reply` rows eligible for reminder/timeout clocks (sent, unresolved, non-cycle, not yet timed out). */
+  openReplyExpectations(groupId?: string): {
+    groupId: string;
+    seq: number;
+    from: string;
+    fromTitle: string;
+    to: string;
+    toTitle: string;
+    createdAt: number;
+  }[] {
+    const rows = (
+      groupId
+        ? this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, from_title, to_conversation_id, to_title, created_at
+               FROM task_messages
+               WHERE group_id = ? AND expect_reply = 1 AND reply_cycle = 0 AND held IS NULL
+                 AND reply_resolved_at IS NULL AND reply_timed_out_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY seq ASC`,
+            )
+            .all(groupId)
+        : this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, from_title, to_conversation_id, to_title, created_at
+               FROM task_messages
+               WHERE expect_reply = 1 AND reply_cycle = 0 AND held IS NULL
+                 AND reply_resolved_at IS NULL AND reply_timed_out_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY seq ASC`,
+            )
+            .all()
+    ) as {
+      group_id: string;
+      seq: number;
+      from_conversation_id: string;
+      from_title: string | null;
+      to_conversation_id: string;
+      to_title: string | null;
+      created_at: number;
+    }[];
+    return rows.map((r) => ({
+      groupId: r.group_id,
+      seq: r.seq,
+      from: r.from_conversation_id,
+      fromTitle: r.from_title ?? '',
+      to: r.to_conversation_id,
+      toTitle: r.to_title ?? '',
+      createdAt: r.created_at,
+    }));
+  }
+
+  /** Timed-out `expect-reply` rows whose sender has not yet been handed back (`reply_timeout_handed_at IS NULL`). */
+  pendingReplyTimeouts(senderConvId?: string): {
+    groupId: string;
+    seq: number;
+    from: string;
+    to: string;
+    toTitle: string;
+    sentAt: number;
+    timedOutAt: number;
+  }[] {
+    const rows = (
+      senderConvId
+        ? this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, to_conversation_id, to_title, created_at, reply_timed_out_at
+               FROM task_messages
+               WHERE from_conversation_id = ? AND reply_timed_out_at IS NOT NULL
+                 AND reply_timeout_handed_at IS NULL AND reply_resolved_at IS NULL
+               ORDER BY reply_timed_out_at ASC, seq ASC`,
+            )
+            .all(senderConvId)
+        : this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, to_conversation_id, to_title, created_at, reply_timed_out_at
+               FROM task_messages
+               WHERE reply_timed_out_at IS NOT NULL AND reply_timeout_handed_at IS NULL AND reply_resolved_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY reply_timed_out_at ASC, seq ASC`,
+            )
+            .all()
+    ) as {
+      group_id: string;
+      seq: number;
+      from_conversation_id: string;
+      to_conversation_id: string;
+      to_title: string | null;
+      created_at: number;
+      reply_timed_out_at: number;
+    }[];
+    return rows.map((r) => ({
+      groupId: r.group_id,
+      seq: r.seq,
+      from: r.from_conversation_id,
+      to: r.to_conversation_id,
+      toTitle: r.to_title ?? '',
+      sentAt: r.created_at,
+      timedOutAt: r.reply_timed_out_at,
+    }));
+  }
+
+  /** Timed-out open `expect-reply` rows for a group (or all groups), for RFC-003's attention digest. */
+  timedOutReplyEvents(groupId?: string): {
+    groupId: string;
+    seq: number;
+    from: string;
+    to: string;
+    toTitle: string;
+    sentAt: number;
+    timedOutAt: number;
+  }[] {
+    const rows = (
+      groupId
+        ? this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, to_conversation_id, to_title, created_at, reply_timed_out_at
+               FROM task_messages
+               WHERE group_id = ? AND reply_timed_out_at IS NOT NULL AND reply_resolved_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY reply_timed_out_at ASC, seq ASC`,
+            )
+            .all(groupId)
+        : this.db
+            .prepare(
+              `SELECT group_id, seq, from_conversation_id, to_conversation_id, to_title, created_at, reply_timed_out_at
+               FROM task_messages
+               WHERE reply_timed_out_at IS NOT NULL AND reply_resolved_at IS NULL
+                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
+               ORDER BY reply_timed_out_at ASC, seq ASC`,
+            )
+            .all()
+    ) as {
+      group_id: string;
+      seq: number;
+      from_conversation_id: string;
+      to_conversation_id: string;
+      to_title: string | null;
+      created_at: number;
+      reply_timed_out_at: number;
+    }[];
+    return rows.map((r) => ({
+      groupId: r.group_id,
+      seq: r.seq,
+      from: r.from_conversation_id,
+      to: r.to_conversation_id,
+      toTitle: r.to_title ?? '',
+      sentAt: r.created_at,
+      timedOutAt: r.reply_timed_out_at,
+    }));
+  }
+
+  /** Fetch one raw `task_messages` row by `(groupId, seq)` to re-verify open reply expectation before acting on a timer. */
+  taskMessageRow(groupId: string, seq: number): TaskMessageRow | undefined {
+    return this.db
+      .prepare('SELECT * FROM task_messages WHERE group_id = ? AND seq = ?')
+      .get(groupId, seq) as unknown as TaskMessageRow | undefined;
+  }
+
+  /**
+   * Insert a zero-model server reminder message for an open `expect-reply` (RFC-002 §3.3.3):
+   * - Copies ONLY the three permission/provenance columns (`from_permission`, `from_unattended`, `from_refuse_approvals`),
+   *   keeping NULL as NULL (fail-closed in `pendingTaskWake()`).
+   * - Sets `expect_reply = 0`, `reply_cycle = 0`, `held = NULL`, `reminder_of = origSeq`.
+   * - NEVER calls `markExpectRepliesResolved()` (a reminder is not a reply and cannot close a reverse expectation).
+   */
+  postReplyReminder(groupId: string, origSeq: number, text: string, now = Date.now()): { seq: number; to: string } | undefined {
+    const orig = this.taskMessageRow(groupId, origSeq);
+    if (
+      !orig ||
+      orig.expect_reply !== 1 ||
+      orig.reply_resolved_at !== null ||
+      orig.held !== null ||
+      orig.reply_timed_out_at != null ||
+      !orig.from_conversation_id ||
+      !orig.to_conversation_id
+    ) {
+      return undefined;
+    }
+    const id = `tm_${randomBytes(6).toString('hex')}`;
+    return transaction(this.db, () => {
+      const historyOrder = this.nextTaskHistoryOrder(groupId);
+      const res = this.db
+        .prepare(
+          `INSERT INTO task_messages (
+             id, group_id, from_conversation_id, from_title, from_name,
+             from_permission, from_unattended, from_refuse_approvals,
+             to_conversation_id, to_title, to_user, text, handoff,
+             expect_reply, reply_cycle, reply_resolved_at, reminder_of,
+             created_at, history_order, held
+           )
+           VALUES (?, ?, ?, ?, 'Harness Relay', ?, ?, ?, ?, ?, 0, ?, NULL, 0, 0, NULL, ?, ?, ?, NULL)`,
+        )
+        .run(
+          id,
+          groupId,
+          orig.from_conversation_id,
+          orig.from_title,
+          orig.from_permission,
+          orig.from_unattended,
+          orig.from_refuse_approvals ?? 0,
+          orig.to_conversation_id,
+          orig.to_title,
+          text,
+          origSeq,
+          now,
+          historyOrder,
+        );
+      this.trimTaskHistory(groupId);
+      return { seq: Number(res.lastInsertRowid), to: orig.to_conversation_id! };
+    });
+  }
+
+  /** Idempotently mark an open `expect-reply` as timed out (`reply_timed_out_at`). Returns true on first transition. */
+  markReplyTimedOut(groupId: string, seq: number, now = Date.now()): boolean {
+    return (
+      Number(
+        this.db
+          .prepare(
+            `UPDATE task_messages
+             SET reply_timed_out_at = ?
+             WHERE group_id = ? AND seq = ? AND expect_reply = 1 AND reply_resolved_at IS NULL AND held IS NULL AND reply_timed_out_at IS NULL`,
+          )
+          .run(now, groupId, seq).changes,
+      ) > 0
+    );
+  }
+
+  /** Idempotently record that the sender was handed back for this timed-out `expect-reply`. */
+  markReplyTimeoutHanded(groupId: string, seq: number, now = Date.now()): boolean {
+    return (
+      Number(
+        this.db
+          .prepare(
+            `UPDATE task_messages
+             SET reply_timeout_handed_at = ?
+             WHERE group_id = ? AND seq = ? AND reply_timed_out_at IS NOT NULL AND reply_timeout_handed_at IS NULL`,
+          )
+          .run(now, groupId, seq).changes,
+      ) > 0
+    );
+  }
+
+  /** Persisted baseline timestamp when reply clocks were first enabled on this database (avoids instant mass timeouts on upgrade). */
+  replyClockUpgradeAt(now = Date.now()): number {
+    const row = this.db.prepare("SELECT value FROM app_settings WHERE key = 'reply_clock_upgrade_at'").get() as
+      | { value: string }
+      | undefined;
+    const parsed = row ? Number(row.value) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    this.db
+      .prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('reply_clock_upgrade_at', ?)")
+      .run(String(now));
+    return now;
+  }
+
+  /** Last task board view shown to `(convId, agentId)` for `<task_delta>` diffs. */
+  agentTaskView(convId: string, agentId: string): { groupId: string; digest: string; view: TaskBoardView } | undefined {
+    const row = this.db
+      .prepare('SELECT group_id, digest, view FROM agent_task_views WHERE conversation_id = ? AND agent_id = ?')
+      .get(convId, agentId) as { group_id: string; digest: string; view: string } | undefined;
+    if (!row) return undefined;
+    const parsed = parseJson<TaskBoardView | undefined>(row.view, undefined);
+    return parsed ? { groupId: row.group_id, digest: row.digest, view: parsed } : undefined;
+  }
+
+  /** Save the task board view shown to `(convId, agentId)` (committed alongside `agent_seen` on turn success). */
+  saveAgentTaskView(convId: string, agentId: string, groupId: string, digest: string, view: TaskBoardView, now = Date.now()): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_task_views (conversation_id, agent_id, group_id, digest, view, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id, agent_id) DO UPDATE SET
+           group_id = excluded.group_id, digest = excluded.digest, view = excluded.view, updated_at = excluded.updated_at`,
+      )
+      .run(convId, agentId, groupId, digest, JSON.stringify(view), now);
   }
 
   /** Whether a reply from `fromConvId` to `toConvId` is currently buffered in `HELD_SENDING` (e.g. parallel teammate). */

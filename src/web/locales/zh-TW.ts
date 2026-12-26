@@ -1356,6 +1356,7 @@ export const zhTW = {
       'task-wakes': '交還給你：其他任務已連續自動觸發多次，為避免無限循環先暫停。',
       'task-permission': '交還給你：權限較低的任務傳來訊息，需你確認後才處理。',
       'task-reply-cycle': '交還給你：要求回覆的訊息會與等待中的任務形成循環等待，先暫停等你介入。',
+      'task-reply-timeout': '交還給你：等待對方任務回覆已逾時，請確認下一步。',
       relay: '交還給你：接力已達交棒上限，先暫停等你確認。',
       'job-wakes': '交還給你：背景工作連續自動觸發多次，先暫停等你確認。',
       checks: '交還給你：團隊檢查自動修正多次仍未通過，等你決定修正或略過。',
@@ -6827,6 +6828,31 @@ export const zhTW = {
         description:
           '當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計 Token（輸入＋輸出）軟上限（排程觸發時跨該排程所有執行累計；其他自主喚醒則以該對話所有成員累計）。無法關閉為無上限。',
         unit: 'tokens',
+      },
+      expectReplyReminderHours: {
+        label: '跨任務等待回覆提醒時間',
+        description: '要求回覆（expect-reply）的專案訊息過了這麼久還沒收到回覆，系統會自動發一則零模型提醒給收件任務。設為 0 關閉提醒。',
+        unit: '小時',
+      },
+      expectReplyTimeoutHours: {
+        label: '跨任務等待回覆逾時交還時間',
+        description: '要求回覆的專案訊息超過此絕對時間仍未收到回覆時，會自動將寄件任務交還給你處理。設為 0 關閉逾時交還。',
+        unit: '小時',
+      },
+      taskWakeBatchSeconds: {
+        label: '跨任務喚醒合批視窗',
+        description: '系統自動喚醒同一任務前先等待這麼久，把短時間內多則來訊合併成一次執行。設為 0 則立即喚醒。',
+        unit: '秒',
+      },
+      taskWakeWindowMinutes: {
+        label: '跨任務喚醒限流視窗',
+        description: '計算單一任務系統自動喚醒頻率上限的滾動時間視窗長度；超限的喚醒會延後執行，不會遺失訊息。',
+        unit: '分鐘',
+      },
+      taskWakesPerWindow: {
+        label: '視窗內跨任務喚醒上限',
+        description: '單一任務在限流視窗內最多可由系統自動喚醒的次數；超過時會自動排到視窗解除後執行。',
+        unit: '次',
       },
     },
     rangeDefault: (min: number, max: number, def: number) => `範圍 ${min}–${max} · 預設 ${def}`,
