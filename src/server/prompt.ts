@@ -255,7 +255,7 @@ function workspaceAccess(
   const described =
     perm === 'full'
       ? ''
-      : " A tool call that needs the user's approval may show them the description you give it (a command's description or justification): write it in the user's language, in plain words someone who does not program understands, saying what the call does and why.";
+      : " A tool call that needs the user's approval may show them the description you give it (a command's description or justification): write it in the user's language, in plain words someone who does not program understands, saying what the call does and why. Stay inside the sandbox whenever possible: if a tool or package manager hits a sandbox write error on a cache or temporary path, redirect its cache into the working directory or TMPDIR (such as NPM_CONFIG_CACHE, PIP_CACHE_DIR, UV_CACHE_DIR or XDG_CACHE_HOME) instead of asking to run outside the sandbox. Only ask to run outside the sandbox when no sandboxed alternative can finish the user's task, and explain in plain non-technical words what it does, why it cannot run inside this folder's sandbox, and what it affects.";
   const access = `- File access: ${cwds.length > 1 && perm === 'edit' ? text.replace('the working directory', 'the working directories') : text}${capped}${reviewed}${described}`;
   if (ws.kind === 'shared') {
     const where =

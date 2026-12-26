@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { mergeCompactionUsage } from '../shared/compaction';
@@ -115,6 +116,7 @@ import {
   FIXED_COMMAND_NEWS,
   HANDOFF_LIMITS,
   INTERACTIVE_LIMITS,
+  MAX_CWDS,
   STOP_HELD,
   attachmentLabel,
   applyConvPermissionToAgents,
@@ -124,8 +126,12 @@ import {
   effectiveTurnPermission,
   isAutonomousBudgetRun,
   isEffortAllowed,
+  isSubModelCli,
   isUnattendedRun,
   levelSettings,
+  mayAddAllowRule,
+  mayExplainApproval,
+  mayGrantBlockedFolder,
   memberInheritsConvAllowRules,
   normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
@@ -241,7 +247,7 @@ import type { TraceSink } from './agentsview';
 import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
-import { LeadDrafts } from './leadDrafts';
+import { draftsDir, LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
 import type { ProjectBriefAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
@@ -457,15 +463,20 @@ import {
   type FirstQuestionExample,
 } from './decisionModel';
 import {
+  APPROVAL_EXPLAINER_BRIEFING,
+  APPROVAL_EXPLAIN_SCHEMA,
   APPROVAL_REVIEWER_BRIEFING,
   APPROVAL_REVIEW_LIMITS,
   APPROVAL_SCHEMA,
   NoDecision,
+  buildApprovalExplainPrompt,
   buildApprovalPrompt,
   neverReviewed,
   nothingToReview,
+  parseApprovalExplainReply,
   parseApprovalReply,
   reviewKey,
+  type ApprovalExplainVerdict,
   type ApprovalVerdict,
 } from './approvalReview';
 import {
@@ -509,7 +520,8 @@ import {
   type CheckCommandPlace,
 } from './checkCommands';
 import { privateRoots } from './agents/open';
-import { agentProtectedReads, isOutsideRel, protectedReads } from './protect';
+import { agentProtectedReads, copilotPolicyCwdDir, isOutsideRel, protectedReads, relaySandboxDirs } from './protect';
+import { questionDir } from './cliSubModel';
 import {
   importChatFiles,
   type ChatFileImport,
@@ -556,12 +568,138 @@ import {
 } from './workspace';
 import { currentLang, isBranchTitle, isDefaultTitle, runForAgent, t, withLang } from './i18n';
 import { foldCase, sameFolder, validateAgents, validateSettings } from './validate';
-import { agentFolderOptions, relayFolderRefusal } from './protect';
+import { agentFolderOptions, relayFolderRefusal, tempFolders } from './protect';
 import { scheduleTime } from './scheduler';
 import { guardByName, realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
 import { costOf, coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
 import { turnHooks, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
+
+/** Sensitive directory names never offered as one-click blocked-folder grants. */
+const BLOCKED_FOLDER_DENY_NAMES = new Set([
+  '.git',
+  '.ssh',
+  '.gnupg',
+  '.aws',
+  '.kube',
+  '.docker',
+  '.config',
+  '.claude',
+  '.codex',
+  '.grok',
+  '.gemini',
+  '.copilot',
+  '.cursor',
+  '.agents',
+  '.opencode',
+  '.goose',
+  '.cline',
+  '.openhands',
+  '.pi',
+]);
+
+/** Top-level OS subtrees never offered as one-click blocked-folder grants (blocks descendants too). */
+const BLOCKED_FOLDER_SYSTEM_TREES = new Set([
+  '/etc',
+  '/private/etc',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/root',
+  '/boot',
+  '/run',
+  '/System',
+  '/Library',
+  '/Applications',
+  '/proc',
+  '/sys',
+  '/dev',
+]);
+
+/** Exact OS root paths never offered as grants (without blocking temp folders inside `/private/var/folders`). */
+const BLOCKED_FOLDER_EXACT_ROOTS = new Set(['/var', '/private/var']);
+
+/** Windows OS / user-profile trees never offered as one-click blocked-folder grants. */
+function windowsBlockedTrees(): string[] {
+  if (process.platform !== 'win32') return [];
+  return [
+    process.env.SystemRoot || 'C:\\Windows',
+    process.env.ProgramFiles || 'C:\\Program Files',
+    process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    process.env.ProgramData || 'C:\\ProgramData',
+    process.env.APPDATA,
+    process.env.LOCALAPPDATA,
+  ].filter((p): p is string => Boolean(p && p.trim()));
+}
+
+/**
+ * Resolves a sandbox-blocked path into a safe, existing directory candidate that may be added to
+ * `conv.settings.extraCwds` instead of running outside the sandbox. Returns undefined whenever the
+ * path is missing, already covered by or enclosing `cwds`, a filesystem/temp/OS root, a sensitive
+ * dot-folder, refused by `relayFolderRefusal()`, or overlapping any protected path.
+ */
+export function resolveBlockedFolderCandidate(
+  blockedPath: string | undefined,
+  cwds: readonly string[],
+  protectedList: readonly string[],
+  refusalFn: (dir: string) => string | undefined,
+): string | undefined {
+  const raw = blockedPath?.trim();
+  if (!raw || !isAbsolute(raw)) return undefined;
+  let target: string | undefined;
+  try {
+    if (statSync(raw).isDirectory()) target = raw;
+  } catch {
+    // Non-existent path: try its parent directory below.
+  }
+  if (!target) {
+    const parent = dirname(raw);
+    if (!parent || parent === raw) return undefined;
+    try {
+      if (statSync(parent).isDirectory()) target = parent;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!target) return undefined;
+  const canonical = realPath(target);
+  const canFolded = foldCase(canonical);
+  // Never grant a filesystem root (e.g. `/` or `C:\`).
+  if (dirname(canonical) === canonical) return undefined;
+  // Never grant a shared temp root, top-level OS directory, ~/Library, ~/.local, or Windows OS/AppData trees.
+  if (tempFolders().some((tf) => sameFolder(canonical, tf))) return undefined;
+  for (const exactRoot of BLOCKED_FOLDER_EXACT_ROOTS) {
+    if (sameFolder(canonical, exactRoot)) return undefined;
+  }
+  for (const sysTree of [...BLOCKED_FOLDER_SYSTEM_TREES, ...windowsBlockedTrees()]) {
+    if (!isOutsideRel(relative(foldCase(realPath(sysTree)), canFolded))) return undefined;
+  }
+  for (const homeSensitive of [join(homedir(), 'Library'), join(homedir(), '.local')]) {
+    if (!isOutsideRel(relative(foldCase(realPath(homeSensitive)), canFolded))) return undefined;
+  }
+  // Never grant a path inside sensitive dot-directories (.git, .ssh, .aws, agent configs, etc.).
+  const segments = canonical.split(/[\\/]+/).filter(Boolean);
+  if (segments.some((seg) => BLOCKED_FOLDER_DENY_NAMES.has(seg.toLowerCase()))) return undefined;
+  // Reject both paths already covered by `cwds` AND ancestors enclosing any `cwd` (which would widen to sibling projects).
+  if (
+    cwds.some((c) => {
+      const rc = foldCase(realPath(c));
+      return !isOutsideRel(relative(rc, canFolded)) || !isOutsideRel(relative(canFolded, rc));
+    })
+  )
+    return undefined;
+  // Must pass Relay/home/agent-config folder protection.
+  if (refusalFn(canonical) !== undefined) return undefined;
+  // Must not lie inside OR enclose any protected path (DATA_DIR, ~/.claude, sign-in homes, sandbox run dirs).
+  for (const prot of protectedList) {
+    if (!prot) continue;
+    const rp = foldCase(realPath(prot));
+    if (!isOutsideRel(relative(rp, canFolded)) || !isOutsideRel(relative(canFolded, rp))) {
+      return undefined;
+    }
+  }
+  return canonical;
+}
 
 /** Folders as the user knows them: relative to the first of `bases` that holds each, else as they are. */
 export function shownIn(paths: readonly string[], bases: readonly string[]): string[] {
@@ -1898,7 +2036,14 @@ export class Orchestrator {
    */
   private approvals = new Map<
     string,
-    { convId: string; reviewing?: boolean; resolve: (a: ApprovalAnswer & { expired?: boolean; unattended?: boolean }) => void }
+    {
+      convId: string;
+      reviewing?: boolean;
+      done: boolean;
+      resolve: (a: ApprovalAnswer & { expired?: boolean; unattended?: boolean }) => void;
+      explain?: () => void;
+      grantFolder?: () => string;
+    }
   >();
   /** Hand-overs of the chat's browser waiting for the user or in their hands (`browser_hand_over`), by card id: their conversation. */
   private handovers = new Map<string, string>();
@@ -4326,12 +4471,33 @@ export class Orchestrator {
   /** The user's answer to an approval request shown in the chat. */
   answerApproval(convId: string, approvalId: string, answer: ApprovalAnswer): void {
     const pending = this.approvals.get(approvalId);
-    if (!pending || pending.convId !== convId) throw new HttpError(404, t().approvalNotFound);
+    if (!pending || pending.convId !== convId || pending.done) throw new HttpError(404, t().approvalNotFound);
+    if (answer.grantFolder) {
+      if (!pending.grantFolder) throw new HttpError(409, t().approvalGrantFolderUnavailable);
+      const folder = pending.grantFolder();
+      pending.resolve({
+        allow: false,
+        grantFolder: true,
+        note: `The user declined running outside the sandbox and instead added ${folder} to this conversation's allowed folders. Your current turn's sandbox cannot see the new folder yet; do not retry outside the sandbox — briefly tell the user you can now work with ${folder} on the next turn.`,
+      });
+      return;
+    }
     pending.resolve({
       allow: Boolean(answer.allow),
       always: Boolean(answer.always),
       note: answer.note ? String(answer.note).slice(0, 2000) : undefined,
     });
+  }
+
+  /**
+   * Starts an on-demand plain-language explanation of a pending approval request using the read-only
+   * lead member. Never approves or executes the request; idempotent while already explaining or done.
+   */
+  explainApproval(convId: string, approvalId: string): void {
+    const pending = this.approvals.get(approvalId);
+    if (!pending || pending.convId !== convId || pending.done) throw new HttpError(404, t().approvalNotFound);
+    if (!pending.explain) throw new HttpError(400, t().approvalExplainUnsupported);
+    pending.explain();
   }
 
   /**
@@ -4363,7 +4529,13 @@ export class Orchestrator {
     const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg, readRoot).then((v): ApprovalReview => {
       if ('failed' in v) return { status: 'failed', reason: v.failed };
       if (v.approve && key !== undefined) (run.reviewed ??= new Map()).set(key, v.reason);
-      return { status: v.approve ? 'approved' : 'flagged', ...(v.reason ? { reason: v.reason } : {}) };
+      return {
+        status: v.approve ? 'approved' : 'flagged',
+        ...(v.reason ? { reason: v.reason } : {}),
+        ...(!v.approve && v.summary ? { summary: v.summary } : {}),
+        ...(!v.approve && v.risk ? { risk: v.risk } : {}),
+        ...(!v.approve && v.suggestion ? { suggestion: v.suggestion } : {}),
+      };
     });
     return { first: { status: 'reviewing' }, verdict, stop: () => stop.abort() };
   }
@@ -4492,6 +4664,115 @@ export class Orchestrator {
     } finally {
       release();
     }
+  }
+
+  /**
+   * Read-only, toolless lead-agent explanation of a pending approval request for non-technical users.
+   * Mirrors `reviewApproval()`'s isolation and concurrency slot, and NEVER approves or modifies anything.
+   */
+  private async runApprovalExplain(
+    conv: Conversation,
+    agent: AgentConfig,
+    req: ApprovalRequest,
+    dirs: string[],
+    signal: AbortSignal,
+    readRoot?: string,
+  ): Promise<ApprovalExplainVerdict | { failed: string }> {
+    const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
+    const both = AbortSignal.any([signal, timeout]);
+    const group = this.store.taskGroupOf(conv.id);
+    const input = {
+      request: req,
+      messages: conv.messages,
+      agent: { name: agent.name, provider: agent.provider },
+      permission: effectiveMemberPermission(conv.settings.permission, agent.permission),
+      cwds: dirs,
+      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
+    };
+    let release: () => void;
+    try {
+      release = await this.reviewSlot(both);
+    } catch {
+      return { failed: timeout.aborted && !signal.aborted ? t().approvalExplainTimeout : t().approvalExplainFailed('stopped') };
+    }
+    const lead = this.settings.lead;
+    if (this.isPaused(lead.provider)) {
+      release();
+      return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
+    }
+    const own = questionDir(draftsDir());
+    const toolless = isSubModelCli(lead.provider);
+    try {
+      let reply = '';
+      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
+      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await leadRunner.run({
+        bin: this.settings.bin(lead.provider),
+        env: this.settings.env(lead.provider, lead.account),
+        backends: this.settings.backendsFor(lead.provider),
+        ...this.settings.leadRunNative(lead, 'approve'),
+        sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+        prompt: buildApprovalExplainPrompt(input),
+        systemPrompt: APPROVAL_EXPLAINER_BRIEFING,
+        ...(toolless ? { toolless: true } : { outputSchema: APPROVAL_EXPLAIN_SCHEMA }),
+        cwd: own.cwd,
+        permission: 'read-only',
+        timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+        model: leadModel,
+        effort: leadEffort,
+        signal: both,
+        onEvent: (e) => {
+          if (e.type === 'text') reply += e.text;
+          else if (e.type === 'text_end') reply += '\n';
+        },
+      });
+      if (both.aborted) throw new Error('stopped');
+      if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
+      return parseApprovalExplainReply(reply, result.structured);
+    } catch (err) {
+      if (!signal.aborted) console.warn('[orchestrator] approval explain failed:', (err as Error).message);
+      if (timeout.aborted && !signal.aborted) return { failed: t().approvalExplainTimeout };
+      if (err instanceof NoDecision) return { failed: t().approvalExplainNoReply };
+      return { failed: t().approvalExplainFailed((err as Error).message.trim().slice(0, 300)) };
+    } finally {
+      own.remove();
+      release();
+    }
+  }
+
+  /**
+   * Computes a safe blocked-folder grant candidate for an outside-sandbox approval request, applying
+   * `mayGrantBlockedFolder()` and full path/protection validation. Called both when creating the card
+   * and again when the user clicks "Add folder & stay protected".
+   */
+  private blockedFolderForGrant(
+    conv: Conversation,
+    run: Run,
+    agent: AgentConfig,
+    req: ApprovalRequest,
+    unattendedRun: boolean,
+  ): string | undefined {
+    const effPerm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const isProjectFolder = Boolean(this.store.taskGroupOf(conv.id)?.task.root);
+    const currentCwds = cwdsOf(conv.settings);
+    const candidate = resolveBlockedFolderCandidate(
+      req.blockedPath,
+      currentCwds,
+      [DATA_DIR, ...agentProtectedReads(), ...relaySandboxDirs(), copilotPolicyCwdDir(), ...this.settings.signInHomes()],
+      (dir) => relayFolderRefusal({ permission: 'edit', cwd: dir }, agentFolderOptions(this.settings)),
+    );
+    const allowed = mayGrantBlockedFolder({
+      outsideSandbox: Boolean(req.outsideSandbox),
+      effectivePermission: effPerm,
+      unattended: unattendedRun,
+      forcedReadOnly: Boolean(run.forcedReadOnly),
+      isProjectFolder,
+      folderSafe: candidate !== undefined,
+      underLimit: currentCwds.length < MAX_CWDS,
+    });
+    return allowed ? candidate : undefined;
   }
 
   /**
@@ -15056,8 +15337,8 @@ export class Orchestrator {
     const roots = rootsOf(run.ws);
     /** Its worktree of each repository, in parallel mode (or the team's, which it works in). */
     const wts: AgentWorktree[] = [];
-    let cwd = conv.settings.cwd;
-    let addDirs = conv.settings.extraCwds ?? [];
+    let cwd = run.ws.folders?.[0]?.cwd ?? conv.settings.cwd;
+    let addDirs = run.ws.folders ? run.ws.folders.slice(1).map((f) => f.cwd) : (conv.settings.extraCwds ?? []);
     let workspace: BriefingWorkspace = { kind: 'shared' };
     let before: Map<string, { commit: string; tree?: string }> | undefined;
     let setupError: unknown = notEmptied;
@@ -15288,8 +15569,8 @@ export class Orchestrator {
     const generatedMedia: SavedGeneratedMedia[] = [];
     /** Active attempt's working directories and environment, for validating file-backed generated media (`savedPath`). */
     let activeMediaContext: { cwd: string; addDirs?: readonly string[]; env?: NodeJS.ProcessEnv } = {
-      cwd: conv.settings.cwd,
-      addDirs: conv.settings.extraCwds,
+      cwd,
+      addDirs,
     };
     const takeEvent = (e: AgentEvent) => {
       activeHeartbeat?.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
@@ -15384,7 +15665,16 @@ export class Orchestrator {
             // Keys come from the command as it will run; `detail` may be tidied up for display.
             // A request nothing tells apart gets no keys: no "always allow" (it would allow every such request).
             // A member capped stricter than the conversation (or a forced read-only turn) neither inherits nor writes conversation-wide allow rules.
-            const keys = req.noRule || !inheritsConvRules ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
+            // Commands running outside the sandbox NEVER inherit or persist conversation-wide allow rules.
+            const outsideSandbox = Boolean(req.outsideSandbox);
+            const keys =
+              req.noRule || !inheritsConvRules || outsideSandbox ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
+            const blockedFolder = this.blockedFolderForGrant(conv, run, agent, req, unattendedRun);
+            const canExplain = mayExplainApproval({
+              isPending: true,
+              unattended: unattendedRun,
+              hasDetails: !nothingToReview(req),
+            });
             const part: Extract<MessagePart, { type: 'approval' }> = {
               type: 'approval',
               id: randomUUID(),
@@ -15394,13 +15684,21 @@ export class Orchestrator {
               reason: req.reason,
               ruleLabel: keys.join(', ') || undefined,
               ...(req.kind === 'command' && keys.length && exactLineRule(req.command ?? req.detail ?? '') ? { ruleExact: true } : {}),
-              ...(req.outsideSandbox ? { outsideSandbox: true } : {}),
+              ...(outsideSandbox ? { outsideSandbox: true } : {}),
+              ...(blockedFolder ? { blockedFolder } : {}),
+              ...(!canExplain ? { noExplain: true } : {}),
               ...(req.readOnlySandbox ? { readOnlySandbox: true } : {}),
               status: 'pending',
             };
             textOpen = false;
             msg.parts.push(part);
-            const allowRuleOk = allowRuleApplies(conv.settings.permission, agent.permission, unattendedRun, Boolean(run.forcedReadOnly));
+            const allowRuleOk = allowRuleApplies(
+              conv.settings.permission,
+              agent.permission,
+              unattendedRun,
+              Boolean(run.forcedReadOnly),
+              outsideSandbox,
+            );
             if (allowRuleOk && isAllowed(conv.allowRules, req.kind, keys)) {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });
@@ -15430,21 +15728,70 @@ export class Orchestrator {
             // On the watchdog of the attempt that asks: an answer never ends a wait on another attempt's.
             const endWait = activeHeartbeat?.waitStarted();
             type Answer = ApprovalAnswer & { expired?: boolean; withdrawn?: boolean };
+            let explainStop: AbortController | undefined;
+            let grantedFolder: string | undefined;
             let answer: Answer;
             try {
               answer = await new Promise<Answer>((resolve) => {
-                const onAbort = () => resolve({ allow: false, expired: true });
+                const onAbort = () => pending.resolve({ allow: false, expired: true });
                 const onWithdrawn = () => pending.resolve({ allow: false, withdrawn: true });
                 run.abort.signal.addEventListener('abort', onAbort, { once: true });
                 withdrawn?.addEventListener('abort', onWithdrawn, { once: true });
+                const startExplain = canExplain
+                  ? () => {
+                      if (pending.done || this.approvals.get(part.id) !== pending) return;
+                      if (part.explain?.status === 'explaining' || part.explain?.status === 'done') return;
+                      explainStop?.abort();
+                      explainStop = new AbortController();
+                      const explainSignal = AbortSignal.any([run.abort.signal, explainStop.signal]);
+                      part.explain = { status: 'explaining' };
+                      this.hub.emit(conv.id, { type: 'message', message: msg });
+                      saveReply(true);
+                      const lang = currentLang();
+                      void withLang(lang, () => this.runApprovalExplain(conv, agent, req, [cwd, ...addDirs], explainSignal, readRoot)).then(
+                        (res) => {
+                          if (pending.done || this.approvals.get(part.id) !== pending || explainSignal.aborted) return;
+                          part.explain =
+                            'failed' in res
+                              ? { status: 'failed', error: res.failed }
+                              : {
+                                  status: 'done',
+                                  ...(res.summary ? { summary: res.summary } : {}),
+                                  ...(res.whyOutside ? { whyOutside: res.whyOutside } : {}),
+                                  ...(res.risk ? { risk: res.risk } : {}),
+                                  ...(res.suggestion ? { suggestion: res.suggestion } : {}),
+                                };
+                          this.hub.emit(conv.id, { type: 'message', message: msg });
+                          saveReply(true);
+                        },
+                      );
+                    }
+                  : undefined;
+                const grantFolder = blockedFolder
+                  ? () => {
+                      // Re-check all safety gates at answer time (state may have changed while waiting).
+                      const verified = this.blockedFolderForGrant(conv, run, agent, req, unattendedRun);
+                      if (!verified) throw new HttpError(409, t().approvalGrantFolderUnavailable);
+                      const nextExtra = [...(conv.settings.extraCwds ?? []), verified];
+                      conv.settings = { ...conv.settings, extraCwds: nextExtra };
+                      this.store.saveMeta(conv);
+                      this.emitConversation(conv);
+                      this.warmTracking(conv);
+                      grantedFolder = verified;
+                      return verified;
+                    }
+                  : undefined;
                 const pending = {
                   convId: conv.id,
                   reviewing,
+                  explain: startExplain,
+                  grantFolder,
                   /** Answered: a verdict that lands in the same moment changes nothing. */
                   done: false,
                   resolve: (a: Answer) => {
                     if (pending.done) return;
                     pending.done = true;
+                    this.approvals.delete(part.id);
                     run.abort.signal.removeEventListener('abort', onAbort);
                     withdrawn?.removeEventListener('abort', onWithdrawn);
                     resolve(a);
@@ -15473,8 +15820,10 @@ export class Orchestrator {
               endWait?.();
             }
             review?.stop();
+            explainStop?.abort();
             // The user answered before the lead agent did.
             if (part.review?.status === 'reviewing') delete part.review;
+            if (part.explain?.status === 'explaining') delete part.explain;
             waiting.delete(part.id);
             this.approvals.delete(part.id);
             const busy = answer.allow && !req.noLock ? this.lockForApproval(conv, run) : undefined;
@@ -15482,21 +15831,35 @@ export class Orchestrator {
             // What the reviewer would have approved, the lock refused: not approved after all.
             if (busy && part.review?.status === 'approved') delete part.review;
             part.status = answer.expired ? 'expired' : answer.withdrawn ? 'withdrawn' : answer.allow ? 'allowed' : 'denied';
-            // One the lead agent flagged is allowed this once only: a rule would let every request like it
-            // through from now on, unreviewed, which is what it warned about. A member capped stricter than
-            // the conversation never persists conversation-wide allow rules either.
-            if (inheritsConvRules && answer.allow && answer.always && part.review?.status !== 'flagged') {
+            // One the lead agent flagged, or one running outside the sandbox, is allowed this once only:
+            // a rule would let every request like it through from now on, unreviewed. A member capped
+            // stricter than the conversation never persists conversation-wide allow rules either.
+            if (
+              answer.allow &&
+              mayAddAllowRule({
+                userClickedAlways: Boolean(answer.always),
+                wasAutoReviewed: part.review?.status === 'approved',
+                wasFlagged: part.review?.status === 'flagged',
+                isOpaque: keys.length === 0,
+                outsideSandbox,
+                inheritsConvRules,
+              })
+            ) {
               part.always = true;
               const rules = conv.allowRules ?? [];
               for (const key of keys) if (!isAllowed(rules, req.kind, [key])) rules.push({ kind: req.kind, key });
               conv.allowRules = rules;
               this.store.saveMeta(conv);
             }
-            if (!answer.allow && answer.note?.trim()) part.note = answer.note.trim();
+            if (grantedFolder) {
+              part.grantedFolder = grantedFolder;
+            } else if (!answer.allow && answer.note?.trim()) {
+              part.note = answer.note.trim();
+            }
             this.hub.emit(conv.id, { type: 'message', message: msg });
             saveReply(true);
             this.emitStatus(conv.id);
-            return { allow: answer.allow, note: part.note };
+            return { allow: answer.allow, note: answer.note?.trim() || part.note };
           };
 
     // Harness Relay's own tools, in a turn that has them: a CLI's own question about one (its name exactly

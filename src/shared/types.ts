@@ -325,6 +325,8 @@ export function projectOpeningUnattended(byUser: boolean, anyDepUnattended: bool
  *   interactive always-allow rules cannot silently bypass unattended refusal or human-in-the-loop ask.
  * - NEVER applies during a turn with `forcedReadOnly === true`, so conversation-wide edit/full allow
  *   rules cannot bypass a turn-level forced read-only pass (even after member caps were cleared).
+ * - NEVER applies to commands running outside the sandbox (`outsideSandbox === true`), so an earlier
+ *   in-sandbox rule (e.g. `python3`) can never silently auto-approve a sandbox escape.
  * - Otherwise follows `memberInheritsConvAllowRules()` (capped members never inherit conv rules).
  * Mirrors `allow_rule_applies` in `bend/permissions.bend`.
  */
@@ -333,9 +335,61 @@ export function allowRuleApplies(
   memberPermission: Permission | undefined,
   unattended: boolean,
   forcedReadOnly = false,
+  outsideSandbox = false,
 ): boolean {
-  if (unattended || forcedReadOnly) return false;
+  if (unattended || forcedReadOnly || outsideSandbox) return false;
   return memberInheritsConvAllowRules(convPermission, memberPermission);
+}
+
+/**
+ * Whether resolving an approval request may persist a conversation-wide `conv.allowRules` entry.
+ * Mirrors `may_add_allow_rule` in `bend/permissions.bend`: auto-reviewed, lead-flagged, opaque,
+ * non-inheriting, and outside-sandbox requests NEVER persist conversation-wide allow rules.
+ */
+export function mayAddAllowRule(opts: {
+  userClickedAlways: boolean;
+  wasAutoReviewed: boolean;
+  wasFlagged: boolean;
+  isOpaque: boolean;
+  outsideSandbox: boolean;
+  inheritsConvRules: boolean;
+}): boolean {
+  return (
+    opts.userClickedAlways && !opts.wasAutoReviewed && !opts.wasFlagged && !opts.isOpaque && !opts.outsideSandbox && opts.inheritsConvRules
+  );
+}
+
+/**
+ * Whether the user may request an on-demand plain-language explanation from the read-only lead member
+ * for a pending approval card. Mirrors `may_explain_approval` in `bend/permissions.bend`.
+ */
+export function mayExplainApproval(opts: { isPending: boolean; unattended: boolean; hasDetails: boolean }): boolean {
+  return opts.isPending && !opts.unattended && opts.hasDetails;
+}
+
+/**
+ * Whether a sandbox-blocked folder may be offered and granted as an additional protected working
+ * directory (`extraCwds`) instead of running a command outside the sandbox.
+ * Mirrors `may_grant_blocked_folder` in `bend/permissions.bend`.
+ */
+export function mayGrantBlockedFolder(opts: {
+  outsideSandbox: boolean;
+  effectivePermission: Permission;
+  unattended: boolean;
+  forcedReadOnly: boolean;
+  isProjectFolder: boolean;
+  folderSafe: boolean;
+  underLimit: boolean;
+}): boolean {
+  return (
+    opts.outsideSandbox &&
+    opts.effectivePermission === 'edit' &&
+    !opts.unattended &&
+    !opts.forcedReadOnly &&
+    !opts.isProjectFolder &&
+    opts.folderSafe &&
+    opts.underLimit
+  );
 }
 
 /**
@@ -3443,6 +3497,30 @@ export interface ApprovalReview {
   status: 'reviewing' | 'approved' | 'flagged' | 'failed' | 'skipped';
   /** The lead agent's reason, in the user's language; or Harness Relay's, when it failed or was skipped. */
   reason?: string;
+  /** Plain-language summary of what the requested action does, for non-technical users. */
+  summary?: string;
+  /** Concrete impact or risk in plain words (what could go wrong / whether it can be undone). */
+  risk?: string;
+  /** Practical recommendation for the user (e.g. allow once vs stay in the protected folder). */
+  suggestion?: string;
+}
+
+/**
+ * On-demand plain-language explanation of a pending approval request, written by the read-only lead
+ * member without ever approving or executing the request.
+ */
+export interface ApprovalExplain {
+  status: 'explaining' | 'done' | 'failed';
+  /** Plain-language summary of what the command/action does. */
+  summary?: string;
+  /** Why it asks to leave the protected folder boundary, when applicable. */
+  whyOutside?: string;
+  /** Concrete impact and whether it can be undone. */
+  risk?: string;
+  /** Practical recommendation for the user. */
+  suggestion?: string;
+  /** Error message when status is `failed`. */
+  error?: string;
 }
 
 /*
@@ -3778,6 +3856,14 @@ export type MessagePart =
       ruleExact?: boolean;
       /** Allowing it runs the command outside the CLI's sandbox. */
       outsideSandbox?: boolean;
+      /**
+       * A safe directory outside the conversation's working directories that the sandbox blocked
+       * (`blocked_path`), which the user may add to the conversation's protected folders instead of
+       * running outside the sandbox.
+       */
+      blockedFolder?: string;
+      /** Folder added to the conversation's protected working directories when declining outside-sandbox execution. */
+      grantedFolder?: string;
       /** Read-only is a boundary here: Harness Relay's sandbox keeps the agent from writing even when allowed. */
       readOnlySandbox?: boolean;
       status: ApprovalStatus;
@@ -3787,6 +3873,10 @@ export type MessagePart =
       auto?: boolean;
       /** "Approve for me": the lead agent's review of it (`ApprovalReview`). */
       review?: ApprovalReview;
+      /** On-demand plain-language explanation requested by the user (`ApprovalExplain`). */
+      explain?: ApprovalExplain;
+      /** True when the server cannot run on-demand plain-language explanation for this card (opaque or unattended). */
+      noExplain?: boolean;
       /** The user's message to the agent when declining. */
       note?: string;
     }
@@ -4253,6 +4343,11 @@ export interface ApprovalAnswer {
   allow: boolean;
   /** Allow requests like this for the rest of the conversation. */
   always?: boolean;
+  /**
+   * Decline running outside the sandbox and instead add the request's safe `blockedFolder` to the
+   * conversation's protected working directories (`extraCwds`) for sandboxed access on the next turn.
+   */
+  grantFolder?: boolean;
   /** Message to the agent when declining. */
   note?: string;
 }

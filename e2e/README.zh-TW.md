@@ -57,7 +57,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
 | [太複雜而無法排版的回答](#太複雜而無法排版的回答) | [`markdown-limits.spec.ts`](specs/markdown-limits.spec.ts) | 2 | [架構 → 顯示 Markdown](../docs/architecture.zh-TW.md#顯示-markdown) |
 | [捲動對話](#捲動對話) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [使用手冊 → 對話](../docs/user-guide.zh-TW.md#4-對話) |
-| [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 46 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
+| [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 47 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
 | [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [使用說明 → 背景工作](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 34 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
@@ -417,6 +417,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 背景子代理在這一輪回答時提出的請求，回覆出來之後仍然可以回答 | Claude Code | 在唯讀對話中，假的 Claude Code 開了一個背景子代理，它在這一輪回答時要求執行 `env echo e2e-approval`（`e2e:bgask`）。回覆出來、又過了一下之後，卡片仍顯示 **需要你決定**；按 **允許** 後回答送到子代理，它執行了指令，Claude Code 之後自己的一輪（「The background job's command ran: e2e-approval.」）也接在同一則回覆裡，那一行顯示 **已允許**。 |
 | 首席 agent 審查期間 CLI 就不再等待的請求會立即標明，回覆照樣繼續 | Claude Code | 在 **替我核准** 的對話中，假的首席 agent 還在審查（`e2e:slowapprove`）時，假的 Claude Code 撤回了它的請求（`e2e:withdraw=2`）：卡片立即消失，那一行顯示 **已撤回**（它的 CLI 不再等使用者回答）和它自己的標記，絕不顯示 **首席成員已替你核准**，對話也不會顯示 **需要你決定**，回覆照樣繼續（指令執行了）。 |
 | 在唯讀、允許修改檔案與替我核准模式下，純讀檔 shell 指令不詢問直接執行 | Claude Code | 在唯讀、允許修改檔案與 **替我核准** 對話中，`echo e2e-approval`（`e2e:approve=readonly`）直接完成執行，沒有核准卡片，回覆裡也沒有核准列。Windows 上略過（該平台停用 POSIX 純讀檔指令自動放行）。 |
+| 沙盒外指令顯示白話影響標籤、按需首席白話解說、一鍵留在保護範圍內處理，且不提供「本對話都允許」 | Claude Code | 沙盒外指令（`e2e:approve=outside`）顯示白話保護範圍提醒與影響膠囊（超出保護範圍、網路、系統或套件）、不提供**本對話都允許**、寫明僅允許這一次並附「替我核准」提示；按**幫我白話解說**可由唯讀首席成員產出結構化白話說明且不自動核准；在 1280、820、390、320px 皆無水平捲動；按**改在保護範圍內處理**即送出引導式拒絕。 |
+| 沙盒外多行腳本預設收合預覽並可展開；安全被擋資料夾可一鍵加入保護資料夾而不離開沙箱 | Claude Code | 6 行沙盒外腳本（`e2e:approve=outside-long`）預設預覽 2 行，點**查看完整指令**可展開核對，按**允許**照常執行；被擋在安全外部資料夾的指令（`e2e:approve=blocked`）顯示該資料夾標籤與**開放「other」並留在保護範圍內**按鈕，點選後將該資料夾加入 `extraCwds`（下一輪生效）並拒絕沙盒外執行。 |
 
 ## 使用者自己執行的指令
 

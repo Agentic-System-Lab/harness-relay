@@ -5698,7 +5698,19 @@ export function createApp({
   // Answer an agent's request to do something its permission does not cover.
   app.post('/api/conversations/:id/approvals/:approvalId', async (c) => {
     const b = await body<ApprovalAnswer>(c);
+    if (b.grantFolder !== undefined && typeof b.grantFolder !== 'boolean') {
+      throw new HttpError(400, t().invalidField('grantFolder'));
+    }
+    if (b.grantFolder && b.allow) {
+      throw new HttpError(400, t().invalidField('grantFolder'));
+    }
     orchestrator.answerApproval(c.req.param('id'), c.req.param('approvalId'), b);
+    return c.json({ ok: true });
+  });
+
+  // Ask the read-only lead member for a plain-language explanation of a pending approval request.
+  app.post('/api/conversations/:id/approvals/:approvalId/explain', (c) => {
+    orchestrator.explainApproval(c.req.param('id'), c.req.param('approvalId'));
     return c.json({ ok: true });
   });
 

@@ -240,6 +240,9 @@ import {
   isAutonomousBudgetRun,
   isUnattendedRun,
   levelSettings,
+  mayAddAllowRule,
+  mayExplainApproval,
+  mayGrantBlockedFolder,
   memberInheritsConvAllowRules,
   memberPermissionOnConvChange,
   normalizeAutoTeamMemberPermission,
@@ -7035,13 +7038,108 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     for (const unattended of bools)
       for (const forcedReadOnly of bools)
-        for (const convPerm of perms)
-          for (const memPerm of [undefined, ...perms] as (Permission | undefined)[]) {
-            const tsAllow = allowRuleApplies(convPerm, memPerm, unattended, forcedReadOnly);
-            const bendAllow = perm.allow_rule_applies!(unattended, forcedReadOnly, toPerm(convPerm), toMemberPerm(memPerm));
-            expect(tsAllow, JSON.stringify({ unattended, forcedReadOnly, convPerm, memPerm })).toBe(bendAllow);
-            if (unattended || forcedReadOnly) expect(tsAllow).toBe(false);
-          }
+        for (const outsideSandbox of bools)
+          for (const convPerm of perms)
+            for (const memPerm of [undefined, ...perms] as (Permission | undefined)[]) {
+              const tsAllow = allowRuleApplies(convPerm, memPerm, unattended, forcedReadOnly, outsideSandbox);
+              const bendAllow = perm.allow_rule_applies!(
+                unattended,
+                forcedReadOnly,
+                outsideSandbox,
+                toPerm(convPerm),
+                toMemberPerm(memPerm),
+              );
+              expect(tsAllow, JSON.stringify({ unattended, forcedReadOnly, outsideSandbox, convPerm, memPerm })).toBe(bendAllow);
+              if (unattended || forcedReadOnly || outsideSandbox) expect(tsAllow).toBe(false);
+            }
+
+    for (const userClickedAlways of bools)
+      for (const wasAutoReviewed of bools)
+        for (const wasFlagged of bools)
+          for (const isOpaque of bools)
+            for (const outsideSandbox of bools)
+              for (const inheritsConvRules of bools) {
+                const tsAdd = mayAddAllowRule({
+                  userClickedAlways,
+                  wasAutoReviewed,
+                  wasFlagged,
+                  isOpaque,
+                  outsideSandbox,
+                  inheritsConvRules,
+                });
+                const bendAdd = perm.may_add_allow_rule!(
+                  userClickedAlways,
+                  wasAutoReviewed,
+                  wasFlagged,
+                  isOpaque,
+                  outsideSandbox,
+                  inheritsConvRules,
+                );
+                expect(
+                  tsAdd,
+                  JSON.stringify({ userClickedAlways, wasAutoReviewed, wasFlagged, isOpaque, outsideSandbox, inheritsConvRules }),
+                ).toBe(bendAdd);
+                if (outsideSandbox || wasFlagged || wasAutoReviewed || isOpaque || !inheritsConvRules) expect(tsAdd).toBe(false);
+              }
+
+    for (const isPending of bools)
+      for (const unattended of bools)
+        for (const hasDetails of bools) {
+          const tsExplain = mayExplainApproval({ isPending, unattended, hasDetails });
+          const bendExplain = perm.may_explain_approval!(isPending, unattended, hasDetails);
+          expect(tsExplain, JSON.stringify({ isPending, unattended, hasDetails })).toBe(bendExplain);
+          if (!isPending || unattended || !hasDetails) expect(tsExplain).toBe(false);
+        }
+
+    for (const outsideSandbox of bools)
+      for (const effectivePermission of perms)
+        for (const unattended of bools)
+          for (const forcedReadOnly of bools)
+            for (const isProjectFolder of bools)
+              for (const folderSafe of bools)
+                for (const underLimit of bools) {
+                  const tsGrant = mayGrantBlockedFolder({
+                    outsideSandbox,
+                    effectivePermission,
+                    unattended,
+                    forcedReadOnly,
+                    isProjectFolder,
+                    folderSafe,
+                    underLimit,
+                  });
+                  const bendGrant = perm.may_grant_blocked_folder!(
+                    outsideSandbox,
+                    toPerm(effectivePermission),
+                    unattended,
+                    forcedReadOnly,
+                    isProjectFolder,
+                    folderSafe,
+                    underLimit,
+                  );
+                  expect(
+                    tsGrant,
+                    JSON.stringify({
+                      outsideSandbox,
+                      effectivePermission,
+                      unattended,
+                      forcedReadOnly,
+                      isProjectFolder,
+                      folderSafe,
+                      underLimit,
+                    }),
+                  ).toBe(bendGrant);
+                  if (
+                    !outsideSandbox ||
+                    effectivePermission !== 'edit' ||
+                    unattended ||
+                    forcedReadOnly ||
+                    isProjectFolder ||
+                    !folderSafe ||
+                    !underLimit
+                  ) {
+                    expect(tsGrant).toBe(false);
+                  }
+                }
 
     // 2. budget_auth.bend: scope_exceeded_metrics (including unmeteredTurns when cost=0 and tokens=0)
     for (const hasLimit of bools)

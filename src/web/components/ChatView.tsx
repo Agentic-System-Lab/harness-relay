@@ -1692,6 +1692,20 @@ export function ChatView({
     }
   }, []);
 
+  const onExplainApproval = useCallback(async (approvalId: string) => {
+    const c = convRef.current;
+    if (!c) return;
+    try {
+      await api.explainApproval(c.id, approvalId);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        window.dispatchEvent(new Event('relay:refresh-chat'));
+        return;
+      }
+      setError((e as Error).message);
+    }
+  }, []);
+
   // Only each agent's (or the team's) latest result from its current worktree can be applied.
   const messages = state.conv?.messages;
   const worktrees = state.conv?.worktrees;
@@ -2571,6 +2585,8 @@ export function ChatView({
                 onSavePlan={onSavePlan}
                 onAdjustTeam={onAdjustTeam}
                 onApproval={connected ? onApproval : undefined}
+                onExplainApproval={connected ? onExplainApproval : undefined}
+                showApproveForMeTip={conv.settings.permission === 'edit' && (conv.settings.approvals ?? 'ask') === 'ask'}
                 onRetry={onRetry}
                 waitingAnswer={askIds.has(m.id)}
                 othersWaiting={askIds.has(m.id) ? othersWaiting(m.id) : undefined}

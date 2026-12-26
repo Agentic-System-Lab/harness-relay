@@ -564,9 +564,9 @@ async function claudeTurn(steps, o) {
     return a && a.decision === 'block' && a.reason ? `The team's after hook said: ${String(a.reason).split('\n').slice(-1)[0]} ` : '';
   };
   /** Asks (or not) to use a tool beyond what it may do by itself: { ok, note, withdrawn }. */
-  const permission = async (tool_name, input, withdrawMs) => {
+  const permission = async (tool_name, input, withdrawMs, extra = {}) => {
     if (!o.asks) return { ok: false, message: `Permission to use ${tool_name} has been denied.` };
-    const answer = await o.ask({ tool_name, input, tool_use_id: `toolu_ask_${++n}_${process.pid}` }, withdrawMs);
+    const answer = await o.ask({ tool_name, input, tool_use_id: `toolu_ask_${++n}_${process.pid}`, ...extra }, withdrawMs);
     return {
       ok: answer.behavior === 'allow',
       withdrawn: Boolean(answer.withdrawn),
@@ -741,14 +741,19 @@ async function claudeTurn(steps, o) {
       full += 'Started a background job. ';
     }
     if (step.type === 'approve') {
-      const input = { command: step.command, description: 'Print a line (an e2e check)' };
+      const input = {
+        command: step.command,
+        description: 'Print a line (an e2e check)',
+        ...(step.outsideSandbox ? { dangerouslyDisableSandbox: true } : {}),
+      };
+      const extra = step.blockedPath ? { blocked_path: path.resolve(process.cwd(), step.blockedPath) } : {};
       const refused = await hookBefore('Bash', input);
       if (refused) {
         await tool('Bash', input, async () => ({ content: refused, isError: true }));
         full += `The team's hook refused the command: ${refused.split('\n').slice(-1)[0]} `;
         continue;
       }
-      const p = o.mode === 'bypassPermissions' ? { ok: true } : await permission('Bash', input, step.withdrawMs);
+      const p = o.mode === 'bypassPermissions' ? { ok: true } : await permission('Bash', input, step.withdrawMs, extra);
       await tool('Bash', input, async () => (p.ok ? { content: 'e2e-approval', isError: false } : { content: p.message, isError: true }));
       if (p.withdrawn) full += 'It stopped waiting for an answer and decided by its own rule. ';
       full += p.ok ? 'The command ran: e2e-approval. ' : declined('command', noteIn(p.message));

@@ -136,7 +136,7 @@ def Laws.auto_fix_never_authorizes():
 def Laws.job_wake_never_authorizes():
   {==}
 
-def Laws.flagged_never_adds_allow_rule(c, a, o):
+def Laws.flagged_never_adds_allow_rule(c, a, o, os, inh):
   match c a:
     case False{} _:
       {==}
@@ -145,11 +145,39 @@ def Laws.flagged_never_adds_allow_rule(c, a, o):
     case True{} True{}:
       {==}
 
-def Laws.auto_reviewed_never_adds_allow_rule(c, f, o):
+def Laws.auto_reviewed_never_adds_allow_rule(c, f, o, os, inh):
   match c:
     case False{}:
       {==}
     case True{}:
+      {==}
+
+def Laws.outside_sandbox_never_adds_allow_rule(c, a, f, o, inh):
+  match c a f o:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+
+def Laws.non_inheriting_never_adds_allow_rule(c, a, f, o, os):
+  match c a f o os:
+    case False{} _ _ _ _:
+      {==}
+    case True{} True{} _ _ _:
+      {==}
+    case True{} False{} True{} _ _:
+      {==}
+    case True{} False{} False{} True{} _:
+      {==}
+    case True{} False{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{} False{}:
       {==}
 
 def Laws.sandbox_required_in_edit(fx):
@@ -6354,14 +6382,125 @@ def Laws.forced_read_only_always_read_only(p, u, e):
     case Perm.Full{} False{} _:
       {==}
 
-def Laws.unattended_always_allow_never_applies(fr, cp, mp):
+def Laws.unattended_always_allow_never_applies(fr, os, cp, mp):
   {==}
 
-def Laws.forced_read_only_always_allow_never_applies(u, cp, mp):
+def Laws.forced_read_only_always_allow_never_applies(u, os, cp, mp):
   match u:
     case True{}:
       {==}
     case False{}:
+      {==}
+
+def Laws.outside_sandbox_always_allow_never_applies(u, fr, cp, mp):
+  match u fr:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.explain_approval_never_unattended(p, d):
+  match p:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.explain_approval_requires_pending(u, d):
+  {==}
+
+def Laws.blocked_folder_grant_requires_edit(os, u, fr, pf, fs, ul):
+  match os:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.blocked_folder_grant_never_full(os, u, fr, pf, fs, ul):
+  match os:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.blocked_folder_grant_requires_outside_sandbox(p, u, fr, pf, fs, ul):
+  {==}
+
+def Laws.blocked_folder_grant_never_forced_read_only(os, p, u, pf, fs, ul):
+  match os p u:
+    case False{} _ _:
+      {==}
+    case True{} Perm.ReadOnly{} _:
+      {==}
+    case True{} Perm.Full{} _:
+      {==}
+    case True{} Perm.Edit{} True{}:
+      {==}
+    case True{} Perm.Edit{} False{}:
+      {==}
+
+def Laws.blocked_folder_grant_requires_under_limit(os, p, u, fr, pf, fs):
+  match os p u fr pf fs:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} Perm.ReadOnly{} _ _ _ _:
+      {==}
+    case True{} Perm.Full{} _ _ _ _:
+      {==}
+    case True{} Perm.Edit{} True{} _ _ _:
+      {==}
+    case True{} Perm.Edit{} False{} True{} _ _:
+      {==}
+    case True{} Perm.Edit{} False{} False{} True{} _:
+      {==}
+    case True{} Perm.Edit{} False{} False{} False{} False{}:
+      {==}
+    case True{} Perm.Edit{} False{} False{} False{} True{}:
+      {==}
+
+def Laws.blocked_folder_grant_never_project_folder(os, p, u, fr, fs, ul):
+  match os p u fr:
+    case False{} _ _ _:
+      {==}
+    case True{} Perm.ReadOnly{} _ _:
+      {==}
+    case True{} Perm.Full{} _ _:
+      {==}
+    case True{} Perm.Edit{} True{} _:
+      {==}
+    case True{} Perm.Edit{} False{} True{}:
+      {==}
+    case True{} Perm.Edit{} False{} False{}:
+      {==}
+
+def Laws.blocked_folder_grant_never_unsafe_folder(os, p, u, fr, pf, ul):
+  match os p u fr pf:
+    case False{} _ _ _ _:
+      {==}
+    case True{} Perm.ReadOnly{} _ _ _:
+      {==}
+    case True{} Perm.Full{} _ _ _:
+      {==}
+    case True{} Perm.Edit{} True{} _ _:
+      {==}
+    case True{} Perm.Edit{} False{} True{} _:
+      {==}
+    case True{} Perm.Edit{} False{} False{} True{}:
+      {==}
+    case True{} Perm.Edit{} False{} False{} False{}:
+      {==}
+
+def Laws.blocked_folder_grant_never_unattended(os, p, fr, pf, fs, ul):
+  match os p:
+    case False{} _:
+      {==}
+    case True{} Perm.ReadOnly{}:
+      {==}
+    case True{} Perm.Full{}:
+      {==}
+    case True{} Perm.Edit{}:
       {==}
 
 def Laws.schedule_run_always_unattended(a, r, f, pw, wj):

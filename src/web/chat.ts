@@ -455,7 +455,15 @@ export interface GroupedApproval {
 /** Deduplication key for resolved approvals: every field shown on a resolved line. */
 function approvalDedupeKey(part: ApprovalPart, outcome: ApprovalOutcome): string {
   const why = outcome === 'reviewApproved' && part.review?.reason ? part.review.reason : '';
-  return JSON.stringify([part.kind, part.kind === 'other' ? (part.tool ?? '') : '', part.detail ?? '', outcome, why, part.note ?? '']);
+  return JSON.stringify([
+    part.kind,
+    part.kind === 'other' ? (part.tool ?? '') : '',
+    part.detail ?? '',
+    outcome,
+    why,
+    part.note ?? '',
+    part.grantedFolder ?? '',
+  ]);
 }
 
 /** Deduplicate identical resolved approvals in a stretch, preserving first-appearance order. */

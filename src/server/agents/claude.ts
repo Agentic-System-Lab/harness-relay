@@ -1678,6 +1678,8 @@ export function claudeApprovalRequest(
   description?: string,
   /** Allowing it runs the command outside Claude Code's sandbox (`claudeOutsideSandbox`). */
   outsideSandbox = false,
+  /** Path outside the sandbox that caused Claude Code to ask (`request.blocked_path`), if any. */
+  blockedPath?: string,
 ): ApprovalRequest {
   const reason = (typeof input.description === 'string' && input.description) || description || undefined;
   // A command in the sandbox wants to reach a host: allowing it lets the sandbox connect there.
@@ -1685,7 +1687,14 @@ export function claudeApprovalRequest(
     return { kind: 'fetch', detail: String(input.host ?? ''), reason: t().sandboxHost, connection: true };
   // A command: its Bash tool, or on Windows its PowerShell tool (seen with Claude Code 2.1.322).
   if (tool === 'Bash' || tool === 'PowerShell') {
-    return { kind: 'command', detail: String(input.command ?? ''), reason, ...(outsideSandbox ? { outsideSandbox: true } : {}) };
+    const cleanBlocked = typeof blockedPath === 'string' && blockedPath.trim() ? blockedPath.trim() : undefined;
+    return {
+      kind: 'command',
+      detail: String(input.command ?? ''),
+      reason,
+      ...(outsideSandbox ? { outsideSandbox: true } : {}),
+      ...(cleanBlocked ? { blockedPath: cleanBlocked } : {}),
+    };
   }
   if (['Edit', 'MultiEdit', 'Write', 'NotebookEdit'].includes(tool)) {
     return { kind: 'edit', detail: String(input.file_path ?? input.notebook_path ?? ''), reason };
@@ -2460,7 +2469,8 @@ async function runClaudeTurn(
     }
     // Withdrawn by Claude Code meanwhile (`control_cancel_request`): no answer goes.
     const withdrawn = hold.ask(req.requestId);
-    void ask(claudeApprovalRequest(tool, input, req.request.description, outside), withdrawn).then(
+    const blockedPath = typeof req.request.blocked_path === 'string' ? req.request.blocked_path : undefined;
+    void ask(claudeApprovalRequest(tool, input, req.request.description, outside, blockedPath), withdrawn).then(
       (answer) => {
         if (!withdrawn.aborted)
           respond(

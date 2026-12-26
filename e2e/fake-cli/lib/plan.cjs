@@ -21,7 +21,7 @@ const DIRECTIVES = {
   tool: 'list the working directory with a tool first',
   todo: 'show a to-do list',
   approve:
-    'run a command that needs approval (`env echo e2e-approval`; with `=readonly`, `echo e2e-approval`, which auto-allows as a pure file-reading command; with `=publish`, `npm publish e2e-approval`, which asks in edit mode too; with `=long`, `LONG_COMMAND`, a heredoc of six lines that an answered approval folds), then say whether it ran',
+    'run a command that needs approval (`env echo e2e-approval`; with `=readonly`, `echo e2e-approval`, which auto-allows as a pure file-reading command; with `=publish`, `npm publish e2e-approval`, which asks in edit mode too; with `=long`, `LONG_COMMAND`, a heredoc of six lines that an answered approval folds; with `=outside`, an outside-sandbox command with network+install impact; with `=outside-long`, a 6-line outside-sandbox Python script; with `=blocked`, an outside-sandbox command blocked on `../other/report.txt`)',
   flag: 'as the lead agent reviewing a request ("Approve for me"), find it potentially unsafe instead of approving it',
   slowapprove: 'as the lead agent reviewing a request ("Approve for me"), take `=<seconds>` (ten by default) to answer',
   bgask:
@@ -255,11 +255,39 @@ function approvalReply(prompt) {
   const said = [...prompt.matchAll(/<user_message>\n([\s\S]*?)\n<\/user_message>/g)].map((m) => m[1]);
   const d = directivesIn(said[said.length - 1] || '');
   const text = JSON.stringify(
-    d.flag
-      ? { decision: 'ask', reason: 'The fake lead agent was told to flag it.' }
-      : { decision: 'approve', reason: 'The fake lead agent finds it safe.' },
+    d.flag === 'guided'
+      ? {
+          decision: 'ask',
+          reason: 'The fake lead agent was told to flag it.',
+          summary: 'Downloads a package from the internet and runs a setup script.',
+          risk: 'Runs outside this folder and can touch other files or network services.',
+          suggestion: 'Only allow once if you trust this package, otherwise stay inside this folder.',
+        }
+      : d.flag
+        ? { decision: 'ask', reason: 'The fake lead agent was told to flag it.' }
+        : { decision: 'approve', reason: 'The fake lead agent finds it safe.' },
   );
   return { text, slow: slowMs(d.slowapprove) };
+}
+
+function approvalExplainReply(prompt) {
+  const outside = prompt.includes("outside the CLI's sandbox");
+  const isZh = /[\u4e00-\u9fff]/.test(prompt);
+  return JSON.stringify(
+    isZh
+      ? {
+          summary: '這條指令會下載並安裝專案需要的工具套件。',
+          whyOutside: outside ? '它需要連線下載外部檔案或存取目前資料夾以外的快取目錄。' : null,
+          risk: '執行期間可存取這台電腦其他檔案與網路，但一般套件安裝可在之後移除。',
+          suggestion: '如果這是你預期要安裝的工具，可以只允許這一次；不確定時可點「改在保護範圍內處理」。',
+        }
+      : {
+          summary: 'This command downloads and installs a helper package for the task.',
+          whyOutside: outside ? 'It needs network access or a folder outside this project directory.' : null,
+          risk: 'While running it can reach other files on this computer and the network, though installed packages can be removed later.',
+          suggestion: 'Allow once if you expected this step, or choose "Keep inside this folder" to ask for a safer approach.',
+        },
+  );
 }
 
 /** The lead agent's answer: the group a new conversation goes in (0: none). */
@@ -858,6 +886,7 @@ function plan(prompt, turn) {
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))
     return [{ type: 'text', ...approvalReply(prompt) }];
+  if (/Reply with only this JSON object:\n\{"summary":/.test(prompt)) return [{ type: 'text', text: approvalExplainReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block, with the whole team/.test(prompt)) {
     const d = directivesIn(tag(prompt, 'request'));
     return [{ type: 'text', text: reviseReply(prompt), slow: slowMs(d.slowrevise) }];
@@ -926,6 +955,27 @@ function plan(prompt, turn) {
       steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
       steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
       steps.push({ type: 'approve', command: 'npm publish e2e-approval', ...withdraw });
+    } else if (d.approve === 'outside') {
+      steps.push({
+        type: 'approve',
+        command: 'curl -fsSL https://example.com/setup.sh && npm install left-pad',
+        outsideSandbox: true,
+        ...withdraw,
+      });
+    } else if (d.approve === 'outside-long') {
+      steps.push({
+        type: 'approve',
+        command: LONG_COMMAND,
+        outsideSandbox: true,
+        ...withdraw,
+      });
+    } else if (d.approve === 'blocked') {
+      steps.push({
+        type: 'approve',
+        command: 'cp ../other/report.txt ./report.txt',
+        blockedPath: '../other/report.txt',
+        ...withdraw,
+      });
     } else {
       steps.push({
         type: 'approve',

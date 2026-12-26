@@ -922,7 +922,9 @@ export const api = {
       `/api/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/branch?kind=${kind}`,
     ),
   answerApproval: (id: string, approvalId: string, answer: ApprovalAnswer) =>
-    request<{ ok: true }>('POST', `/api/conversations/${id}/approvals/${approvalId}`, answer),
+    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}`, answer),
+  explainApproval: (id: string, approvalId: string) =>
+    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}/explain`, {}),
   /** The user's answer to a hand-over of the chat's browser: start it, decline it, hand it back or cancel it. */
   answerHandover: (id: string, handoverId: string, answer: HandoverAnswer) =>
     request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/handovers/${encodeURIComponent(handoverId)}`, answer),
