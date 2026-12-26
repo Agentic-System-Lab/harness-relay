@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from '../src/server/db';
+import { Hub } from '../src/server/hub';
+import { Orchestrator } from '../src/server/orchestrator';
+import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
 import { ATTENTION_KINDS, ATTENTION_MAX_ITEMS, ATTENTION_PRIORITY, buildAttention, type AttentionSources } from '../src/shared/attention';
 import {
@@ -165,9 +168,9 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
     ...over,
   });
 
-  it('orders all 15 attention kinds strictly by ATTENTION_PRIORITY and dedupes stalled behind reply-timeout', () => {
-    expect(ATTENTION_KINDS.length).toBe(15);
-    expect(Object.values(ATTENTION_PRIORITY)).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+  it('orders all 16 attention kinds strictly by ATTENTION_PRIORITY and dedupes stalled behind reply-timeout', () => {
+    expect(ATTENTION_KINDS.length).toBe(16);
+    expect(Object.values(ATTENTION_PRIORITY)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
 
     const board: TaskBoard = {
       groupId: 'g1',
@@ -214,6 +217,17 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       replyTimeouts: [{ groupId: 'g1', seq: 9, from: 'c_timeout', to: 'c_other', toTitle: 'Beta', sentAt: 10, timedOutAt: 240 }],
       outbox: [{ id: 'ob1', conversationId: 'c_hb', title: 'Thread c_hb', summary: 'Send email', createdAt: 150 }],
       briefs: [{ id: 'n1', groupId: 'g1', title: 'Proj', detail: 'Brief ready', createdAt: 160 }],
+      ledgerPending: [
+        {
+          id: 'pl_1',
+          groupId: 'g1',
+          groupName: 'Proj',
+          category: 'decision',
+          text: 'Deploy on GitHub Pages only',
+          createdAt: 140,
+          conversationId: 'c_stalled',
+        },
+      ],
       memoryReview: { count: 3, oldestAt: 90 },
     };
 
@@ -228,11 +242,19 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       'handback',
       'blocked',
       'outbox',
+      'ledger-review',
       'memory-review',
       'brief',
       'opening-error',
       'stalled',
     ]);
+    const ledgerItem = d.items.find((x) => x.kind === 'ledger-review');
+    expect(ledgerItem).toMatchObject({
+      key: 'ledger-review:g1:pl_1',
+      title: 'Proj',
+      detail: 'Deploy on GitHub Pages only',
+      ref: { groupId: 'g1', ledgerEntryId: 'pl_1', conversationId: 'c_stalled' },
+    });
     // c_timeout must NOT appear twice (stalled deduped behind reply-timeout)
     expect(d.items.filter((x) => x.ref.conversationId === 'c_timeout').map((x) => x.kind)).toEqual(['reply-timeout']);
     // Quiet conversation produces zero attention items
@@ -286,6 +308,61 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
     expect(store.alertDedupe('c_s', 'run')).toEqual({ key: '0123456789abcdef', firstAt: 10, lastAt: 20, count: 2 });
     store.saveAlertDedupe('c_s', 'run', undefined);
     expect(store.alertDedupe('c_s', 'run')).toBeUndefined();
+    db.close();
+  });
+
+  it('surfaces pending project_ledger entries in Orchestrator.attentionDigest() across global and project scopes and clears once approved', () => {
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    const hub = new Hub();
+    const orch = new Orchestrator(store, hub, settings);
+    const groupId = 'g_demo';
+    store.createGroup({ id: groupId, name: 'Deploy Demo' });
+    store.setTaskGroup(groupId, true, 'Ship static site', 50);
+
+    store.saveProjectLedgerEntry({
+      id: 'pl_pend',
+      groupId,
+      category: 'decision',
+      text: 'Deploy exclusively on GitHub Pages',
+      state: 'pending',
+      author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+      createdAt: 100,
+      updatedAt: 100,
+    });
+    store.saveProjectLedgerEntry({
+      id: 'pl_act',
+      groupId,
+      category: 'constraint',
+      text: 'Already approved constraint',
+      state: 'active',
+      author: { kind: 'user' },
+      createdAt: 90,
+      updatedAt: 90,
+    });
+
+    const globalDigest = orch.attentionDigest({ kind: 'all' });
+    expect(globalDigest.items.filter((i) => i.kind === 'ledger-review')).toEqual([
+      expect.objectContaining({
+        key: `ledger-review:${groupId}:pl_pend`,
+        kind: 'ledger-review',
+        title: 'Deploy Demo',
+        detail: 'Deploy exclusively on GitHub Pages',
+        ref: { groupId, ledgerEntryId: 'pl_pend' },
+      }),
+    ]);
+
+    const projectDigest = orch.attentionDigest({ kind: 'project', groupId });
+    expect(projectDigest.items.map((i) => i.key)).toEqual([`ledger-review:${groupId}:pl_pend`]);
+
+    // Approving transitions state to active and immediately clears it from attentionDigest.
+    store.saveProjectLedgerEntry({
+      ...store.projectLedgerEntry('pl_pend')!,
+      state: 'active',
+      updatedAt: 200,
+    });
+    expect(orch.attentionDigest({ kind: 'all' }).items.filter((i) => i.kind === 'ledger-review')).toHaveLength(0);
     db.close();
   });
 });

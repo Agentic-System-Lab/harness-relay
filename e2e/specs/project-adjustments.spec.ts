@@ -219,6 +219,7 @@ test('suggested project adjustments appear in notifications and For me to handle
   await bell.click();
   const inbox = page.getByRole('dialog', { name: en.inbox.title });
   await expect(inbox).toBeVisible();
+  await inbox.getByRole('tab', { name: new RegExp(en.inbox.tabNotifications) }).click();
   const notice = inbox.locator('.inbox-item').filter({ hasText: 'Weekly summary' });
   await expect(notice).toBeVisible();
   await expect(notice).toHaveClass(/unread/);
@@ -237,6 +238,7 @@ test('suggested project adjustments appear in notifications and For me to handle
   await expect(review).toBeHidden();
   await page.getByRole('button', { name: en.inbox.open(0), exact: true }).click();
   await expect(inbox).toBeVisible();
+  await inbox.getByRole('tab', { name: new RegExp(en.inbox.tabNotifications) }).click();
   await inbox.locator('.inbox-item').filter({ hasText: 'Weekly summary' }).click();
   await expect(review).toBeVisible();
 

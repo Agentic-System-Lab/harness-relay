@@ -2140,6 +2140,15 @@ export class Store {
       list.push({ name: a.name, provider: a.provider });
       byConv.set(a.conversation_id, list);
     }
+    const taskGroupIds = new Set(
+      (this.db.prepare('SELECT id FROM conversation_groups WHERE task_since IS NOT NULL').all() as { id: string }[]).map((g) => g.id),
+    );
+    const groupsWithExecTasks = new Set<string>();
+    for (const r of rows) {
+      if (r.group_id && taskGroupIds.has(r.group_id) && parseTaskRole(r.task_role) !== 'discovery') {
+        groupsWithExecTasks.add(r.group_id);
+      }
+    }
     return rows
       .map((r) => {
         const live = this.cache.get(r.id);
@@ -2153,24 +2162,30 @@ export class Store {
           backReason === 'task-review' && backPart && 'undone' in backPart && isCount(backPart.undone) ? backPart.undone : 0;
         const reviewUnshared =
           backReason === 'task-review' && backPart && 'unshared' in backPart && (backPart.unshared === true || backPart.unshared === 1);
+        const isRunning = running(r.id);
+        const isWaiting = waiting(r.id);
+        const hasQueued = Boolean(live ? live.queue?.length : r.queued);
+        const taskRole = parseTaskRole(r.task_role);
+        const completedDiscovery =
+          taskRole === 'discovery' && Boolean(r.group_id && groupsWithExecTasks.has(r.group_id)) && !isRunning && !isWaiting && !hasQueued;
         return {
           id: r.id,
           title: live?.title ?? r.title,
           createdAt: r.created_at,
           updatedAt: live?.updatedAt ?? r.updated_at,
           agents: byConv.get(r.id) ?? [],
-          running: running(r.id),
-          ...((live ? live.queue?.length : r.queued) ? { hasQueuedMessages: true } : {}),
-          ...(waiting(r.id) ? { waiting: true } : {}),
+          running: isRunning,
+          ...(hasQueued ? { hasQueuedMessages: true } : {}),
+          ...(isWaiting ? { waiting: true } : {}),
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
-          ...((live ? live.pause : r.asking) ? { asking: true } : {}),
+          ...(!completedDiscovery && (live ? live.pause : r.asking) ? { asking: true } : {}),
           ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
           ...(reviewUndone ? { reviewUndone } : {}),
           ...(reviewUnshared ? { reviewUnshared: true } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
-          ...(parseTaskRole(r.task_role) ? { taskRole: parseTaskRole(r.task_role) } : {}),
+          ...(taskRole ? { taskRole } : {}),
           ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
           ...(r.has_meeting ? { hasMeeting: true } : {}),
           ...(sorting(r.id) ? { sorting: true } : {}),

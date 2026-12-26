@@ -48,6 +48,7 @@ import { followUpSources, topicCutoff } from '../../shared/followUp';
 import {
   discoveryBarActionAllowed,
   discoveryBarMode,
+  discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasDiscoveryLeadReply,
   hasUserAnsweredDiscoveryLead,
@@ -465,7 +466,7 @@ function TeamStatus({
 }: {
   states: { agent: AgentConfig; state: MemberState; messageId?: string }[];
   running: boolean;
-  onRetry: (messageId: string) => void;
+  onRetry?: (messageId: string) => void;
 }) {
   const { t, lang } = useI18n();
   const row = useRef<HTMLUListElement>(null);
@@ -531,7 +532,7 @@ function TeamStatus({
           />
           <span className="member-state-text">{t.chat.memberState[state]}</span>
           {/* Failed: Retry, once the rest of the team is done (9.3). */}
-          {state === 'error' && messageId && !running && (
+          {state === 'error' && messageId && !running && onRetry && (
             <button type="button" className="link-button member-retry" onClick={() => onRetry(messageId)}>
               {t.message.retry}
             </button>
@@ -1992,6 +1993,16 @@ export function ChatView({
   const hasUserMessage = conv.messages.some((m) => m.author.kind === 'user');
   const waitingForTeam = autoTeam && conv.agents.length === 0;
   const task = taskGroup ? { group: taskGroup, purpose: listed?.taskPurpose } : undefined;
+  const isDiscovery = Boolean(taskGroup && conv.taskRole === 'discovery');
+  const hasExecutionTasks = Boolean(taskGroup && conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
+  const discoveryMode = isDiscovery
+    ? discoveryBarMode({
+        synthState: conv.briefSynthesis?.state,
+        planState: taskGroup?.task?.planState,
+        hasExecutionTasks,
+      })
+    : 'initial';
+  const showComposer = discoveryShowsComposer(isDiscovery, discoveryMode, running || held || command || Boolean(conv.queue?.length));
   // The lead agent's team design waits for the user: once they confirm it, the team answers.
   const awaitingConfirm = Boolean(pendingPlan(conv.messages));
   // An active hand-back note whose pending project messages can be processed directly from the chat.
@@ -2043,7 +2054,7 @@ export function ChatView({
   const leadText = leadLabel(lead ?? { provider: 'claude' });
   // An agent asked the user something and the team waits: its latest questions, and who asked.
   const lastUser = conv.messages.findLastIndex((m) => m.author.kind === 'user');
-  const questions = running ? [] : askingReplies(conv.messages, conv.pause);
+  const questions = running || !showComposer ? [] : askingReplies(conv.messages, conv.pause);
   // Still waited for while the team replies to another card's answer: answered once that is over.
   const answerLaterIds = new Set(running ? askingReplies(conv.messages, conv.pause).map((m) => m.id) : []);
   // Each of them gave the user steps to take (a steps card), and asked nothing else.
@@ -2633,14 +2644,14 @@ export function ChatView({
                 sharesTeam={Boolean(projectFolder)}
                 running={running}
                 onPreview={openReplyPreview}
-                onPrefill={onUseStep}
+                onPrefill={showComposer ? onUseStep : undefined}
                 onExpandArtifact={openArtifact}
                 artifactVersions={artifactVersionsByMsg.get(m.id)}
                 onDiff={onDiff}
                 onApply={onApply}
                 onOpenFile={openFileInPanel}
                 worktreesKey={resultWorktrees}
-                onResend={onResend}
+                onResend={showComposer ? onResend : undefined}
                 onConfirmPlan={onConfirmPlan}
                 onApplyPlanRec={onApplyPlanRec}
                 onDismissPlanRec={onDismissPlanRec}
@@ -2654,11 +2665,11 @@ export function ChatView({
                 onApproval={connected ? onApproval : undefined}
                 onExplainApproval={connected ? onExplainApproval : undefined}
                 showApproveForMeTip={conv.settings.permission === 'edit' && (conv.settings.approvals ?? 'ask') === 'ask'}
-                onRetry={onRetry}
+                onRetry={showComposer ? onRetry : undefined}
                 waitingAnswer={askIds.has(m.id)}
                 othersWaiting={askIds.has(m.id) ? othersWaiting(m.id) : undefined}
                 answerLater={answerLaterIds.has(m.id)}
-                onSkipQuestion={onSkipQuestion}
+                onSkipQuestion={showComposer ? onSkipQuestion : undefined}
                 onSideFollowUp={openSideFollowUp}
                 canSideFollowUp={
                   i > cutoff &&
@@ -2674,10 +2685,11 @@ export function ChatView({
                 onBranch={onBranch}
                 marks={marks.get(m.id)}
                 focus={focusOn}
-                onUseStep={onUseStep}
+                onUseStep={showComposer ? onUseStep : undefined}
                 leadReview={m.plan || m.review ? Boolean(conv.settings.leadReview) : undefined}
                 readNext={m.review && m.review.status !== 'ready' ? i > nextReview : undefined}
                 onReviewAgain={
+                  showComposer &&
                   connected &&
                   mayReviewAgain({
                     busy: running,
@@ -2733,13 +2745,15 @@ export function ChatView({
                 <strong>{t.appPreview.notReadyTitle}</strong>
                 <span className="muted small">{notReady.problem}</span>
               </div>
-              <button
-                type="button"
-                className="ghost preview-fix"
-                onClick={() => onUseStep(`@${notReady.agentName} ${t.appPreview.notReadyDraft(notReady.problem)}`)}
-              >
-                {t.appPreview.askFix(notReady.agentName)}
-              </button>
+              {showComposer && (
+                <button
+                  type="button"
+                  className="ghost preview-fix"
+                  onClick={() => onUseStep(`@${notReady.agentName} ${t.appPreview.notReadyDraft(notReady.problem)}`)}
+                >
+                  {t.appPreview.askFix(notReady.agentName)}
+                </button>
+              )}
             </section>
           )}
           {readyCard && ready && (
@@ -2815,9 +2829,15 @@ export function ChatView({
             lead ? { provider: lead.provider, name: t.settings.lead } : undefined,
           );
           if (running && !designing && !reviewing && states.length)
-            return <TeamStatus states={states} running onRetry={(id) => void onRetry(id)} />;
+            return <TeamStatus states={states} running onRetry={showComposer ? (id) => void onRetry(id) : undefined} />;
           if (!running && !designing && failedRound(states))
-            return <TeamStatus states={states.filter((s) => s.state !== 'wait')} running={false} onRetry={(id) => void onRetry(id)} />;
+            return (
+              <TeamStatus
+                states={states.filter((s) => s.state !== 'wait')}
+                running={false}
+                onRetry={showComposer ? (id) => void onRetry(id) : undefined}
+              />
+            );
           return null;
         })()}
         {/* Not while a card waits for the user: then it is the user the team waits for. */}
@@ -2900,15 +2920,13 @@ export function ChatView({
             </div>
           </div>
         )}
-        {taskGroup &&
-          conv.taskRole === 'discovery' &&
+        {isDiscovery &&
+          taskGroup &&
           (() => {
             const d = t.taskGroup.discovery;
-            const hasExecutionTasks = Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
             const synth = conv.briefSynthesis;
             const synthState = synth?.state;
-            const planState = taskGroup.task?.planState;
-            const mode = discoveryBarMode({ synthState, planState, hasExecutionTasks });
+            const mode = discoveryMode;
             const hasLeadReply = hasDiscoveryLeadReply(conv.messages);
             const answeredLead = hasUserAnsweredDiscoveryLead(conv.messages);
             const canAct = discoveryBarActionAllowed(true, connected, running, answeredLead, Boolean(synthState));
@@ -3002,7 +3020,7 @@ export function ChatView({
                     </>
                   )}
                   {mode === 'with-tasks' && (
-                    <a className="ghost small-button" href={hashFor({ page: 'task', id: taskGroup.id, adjustments: true })}>
+                    <a className="primary small-button" href={hashFor({ page: 'task', id: taskGroup.id, adjustments: true })}>
                       {d.barOpenAdjustments}
                     </a>
                   )}
@@ -3021,62 +3039,64 @@ export function ChatView({
               </div>
             );
           })()}
-        <Composer
-          sources={sources}
-          followUpChoice={allowsFollowUpRoute ? followUpChoice : undefined}
-          selectedName={allowsFollowUpRoute ? selectedMember?.name : undefined}
-          selectedAgentId={allowsFollowUpRoute ? selectedMember?.id : undefined}
-          onChooseFollowUp={chooseFollowUp}
-          autoFocus={focusComposer}
-          agents={conv.agents}
-          leadKey={lead ? `${lead.provider}:${lead.account ?? ''}` : ''}
-          running={running}
-          commandRunning={command}
-          held={held}
-          canContinue={hasUserMessage}
-          locked={awaitingConfirm || designing}
-          reviewing={reviewing}
-          steering={Boolean(conv.settings.steer)}
-          skipQuestion={questions.length > 0}
-          queued={Boolean(conv.queue?.length)}
-          autoTeam={autoTeam}
-          decisions={decisions.length}
-          decisionInView={decisionInView}
-          onDecisions={toDecision}
-          placeholder={
-            // Nothing can be sent while its folder is held: say why, and how it ends.
-            held
-              ? command
-                ? t.chat.placeholderCommand
-                : t.chat.placeholderHeld
-              : designing
-                ? t.chat.placeholderDesigning
-                : awaitingConfirm
-                  ? t.chat.placeholderConfirm
-                  : questions.length > 0
-                    ? t.chat.placeholderAnswer(askers)
-                    : reviewing
-                      ? t.chat.placeholderReviewing
-                      : running
-                        ? conv.settings.steer
-                          ? t.chat.placeholderSteer
-                          : t.chat.placeholderBusy
-                        : waitingForTeam
-                          ? t.chat.placeholderAuto
-                          : autoTeam
-                            ? t.chat.placeholderNext
-                            : conv.settings.mode === 'relay' && conv.agents[0]
-                              ? t.chat.placeholderRelay(conv.agents[0].name)
-                              : t.chat.placeholder
-          }
-          onSend={send}
-          loadSkills={loadSkills}
-          onStop={() => api.stop(conv.id).catch((e: Error) => setError(e.message))}
-          chatId={conv.id}
-          onContinue={() => send('', [])}
-          restore={restore}
-          attachFile={attachFile}
-        />
+        {showComposer && (
+          <Composer
+            sources={sources}
+            followUpChoice={allowsFollowUpRoute ? followUpChoice : undefined}
+            selectedName={allowsFollowUpRoute ? selectedMember?.name : undefined}
+            selectedAgentId={allowsFollowUpRoute ? selectedMember?.id : undefined}
+            onChooseFollowUp={chooseFollowUp}
+            autoFocus={focusComposer}
+            agents={conv.agents}
+            leadKey={lead ? `${lead.provider}:${lead.account ?? ''}` : ''}
+            running={running}
+            commandRunning={command}
+            held={held}
+            canContinue={hasUserMessage}
+            locked={awaitingConfirm || designing}
+            reviewing={reviewing}
+            steering={Boolean(conv.settings.steer)}
+            skipQuestion={questions.length > 0}
+            queued={Boolean(conv.queue?.length)}
+            autoTeam={autoTeam}
+            decisions={decisions.length}
+            decisionInView={decisionInView}
+            onDecisions={toDecision}
+            placeholder={
+              // Nothing can be sent while its folder is held: say why, and how it ends.
+              held
+                ? command
+                  ? t.chat.placeholderCommand
+                  : t.chat.placeholderHeld
+                : designing
+                  ? t.chat.placeholderDesigning
+                  : awaitingConfirm
+                    ? t.chat.placeholderConfirm
+                    : questions.length > 0
+                      ? t.chat.placeholderAnswer(askers)
+                      : reviewing
+                        ? t.chat.placeholderReviewing
+                        : running
+                          ? conv.settings.steer
+                            ? t.chat.placeholderSteer
+                            : t.chat.placeholderBusy
+                          : waitingForTeam
+                            ? t.chat.placeholderAuto
+                            : autoTeam
+                              ? t.chat.placeholderNext
+                              : conv.settings.mode === 'relay' && conv.agents[0]
+                                ? t.chat.placeholderRelay(conv.agents[0].name)
+                                : t.chat.placeholder
+            }
+            onSend={send}
+            loadSkills={loadSkills}
+            onStop={() => api.stop(conv.id).catch((e: Error) => setError(e.message))}
+            chatId={conv.id}
+            onContinue={() => send('', [])}
+            restore={restore}
+            attachFile={attachFile}
+          />
+        )}
         <p className="cwd-line muted small" title={cwdsOf(conv.settings).join('\n')}>
           📁 {cwdsOf(conv.settings).join(' · ')}
         </p>
@@ -3204,8 +3224,8 @@ export function ChatView({
           agents={conv.agents}
           latestReplyId={latestFinishedReply?.id}
           onSelectKey={(key) => selectArtifact(key)}
-          onPrefill={onUseStep}
-          onSendMessage={connected ? (text) => send(text, []) : undefined}
+          onPrefill={showComposer ? onUseStep : undefined}
+          onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
           onMemberRequested={(kind, afterKey) => setPendingArtifactUpdate({ kind, afterKey })}
           onPreviewFile={(messageId, path) => {
             const msg = conv.messages.find((m) => m.id === messageId);
@@ -3257,8 +3277,8 @@ export function ChatView({
               setAppPreview(null);
               setPreviewHidden(false);
             }}
-            onFeedback={onUseStep}
-            onSendMessage={connected ? (text) => send(text, []) : undefined}
+            onFeedback={showComposer ? onUseStep : undefined}
+            onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
           />
         </Deferred>
       )}

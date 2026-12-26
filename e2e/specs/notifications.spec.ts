@@ -395,6 +395,17 @@ test.describe('the notification inbox', () => {
     const tablist = dialog.getByRole('tablist');
     const tabs = tablist.getByRole('tab');
     await expect(tabs).toHaveCount(3);
+    // Tab order: Needs attention -> Notifications -> Suggestions, defaulting to Needs attention when items exist.
+    await expect(tabs.nth(0)).toContainText('Needs attention');
+    await expect(tabs.nth(1)).toContainText('Notifications');
+    await expect(tabs.nth(2)).toContainText('Suggestions');
+    const attnTab = tabs.nth(0);
+    const notifTab = tabs.nth(1);
+    const suggTab = tabs.nth(2);
+    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    // Footer actions ("Clear all" / "Mark all as read") do not apply on Needs attention or Suggestions, so they are hidden there.
+    await expect(dialog.locator('.inbox-foot')).toHaveCount(0);
+
     for (const width of [320, 390, 768, 1280]) {
       await page.setViewportSize({ width, height: 740 });
       const check = await tablist.evaluate((el) => {
@@ -419,28 +430,32 @@ test.describe('the notification inbox', () => {
     }
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // Keyboard ArrowRight / ArrowLeft / End / Home move between category tabs.
-    const notifTab = tablist.getByRole('tab', { name: /Notifications/ });
-    const attnTab = tablist.getByRole('tab', { name: /Needs attention/ });
-    const suggTab = tablist.getByRole('tab', { name: /Suggestions/ });
-    await notifTab.focus();
+    // Keyboard ArrowRight / End / Home move across [Needs attention, Notifications, Suggestions],
+    // and footer actions appear ONLY on the Notifications tab.
+    await attnTab.focus();
     await page.keyboard.press('ArrowRight');
-    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('.inbox-foot')).toBeVisible();
     await page.keyboard.press('End');
     await expect(suggTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('.inbox-foot')).toHaveCount(0);
     await page.keyboard.press('Home');
-    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
+    await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('.inbox-foot')).toHaveCount(0);
 
     // Clearing notifications stays on the Notifications tab instead of teleporting to Needs attention.
+    await notifTab.click();
+    await expect(notifTab).toHaveAttribute('aria-selected', 'true');
     await expect(dialog.getByRole('button', { name: 'Clear all' })).toBeEnabled();
     page.once('dialog', (d) => void d.accept());
     await dialog.getByRole('button', { name: 'Clear all' }).click();
     await expect(notifTab).toHaveAttribute('aria-selected', 'true');
     await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
 
-    // Switch to the Needs attention tab and confirm localized label ("Project message", never raw "to-user").
+    // Switch back to Needs attention and confirm localized label ("Project message", never raw "to-user").
     await attnTab.click();
     await expect(attnTab).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('.inbox-foot')).toHaveCount(0);
     const targetItem = dialog.locator('.attention-item.attention-to-user').filter({ hasText: 'Decision needed 4' });
     await expect(targetItem).toBeVisible();
     await expect(targetItem.locator('.attention-kind-pill')).toHaveText('Project message');
@@ -462,12 +477,70 @@ test.describe('the notification inbox', () => {
     // and the item remains visible even after the 4s transient highlight fades.
     await bell(page).click();
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('tab', { name: /Needs attention/ }).click();
+    await expect(dialog.getByRole('tab', { name: /Needs attention/ })).toHaveAttribute('aria-selected', 'true');
     await dialog.locator('.attention-item.attention-to-user').filter({ hasText: 'Decision needed 4' }).locator('a.attention-title').click();
     await expect(dialog).toBeHidden();
     await expect(highlighted).toBeVisible({ timeout: TURN_MS });
     await expect(highlighted).toHaveClass(/project-pending-highlight/);
     await expect(highlighted).not.toHaveClass(/project-pending-highlight/, { timeout: 6500 });
     await expect(highlighted).toBeVisible();
+  });
+
+  test('pending project working state ledger entries appear in Needs attention and For me to handle with click-to-highlight and in-place approval', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 3);
+    const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Ledger Project' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Ship static site via GitHub Pages', start: 'manual' },
+    });
+    const conv = await relay.api<{ id: string }>('/api/conversations', {
+      body: {
+        title: 'Deploy worker',
+        agents: [{ name: 'Claude', provider: 'claude', role: 'Engineer' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    await relay.api(`/api/conversations/${conv.id}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+
+    await page.goto(`${relay.base}/#/c/${conv.id}`);
+    await send(page, 'Deploy exclusively to GitHub Pages via Actions e2e:ledger=decision');
+    await finishedReply(page, 'Claude');
+
+    const ledgerRes = await relay.api<{ entries: { id: string; state: string; text: string }[] }>(`/api/groups/${group.id}/task/ledger`);
+    expect(ledgerRes.entries).toHaveLength(1);
+    const pendingEntry = ledgerRes.entries[0]!;
+    expect(pendingEntry.state).toBe('pending');
+
+    // Open Notification Inbox from Home: Needs attention is active first with localized "Ledger pending" pill.
+    await page.goto(`${relay.base}/#/`);
+    await bell(page).click();
+    const dialog = page.getByRole('dialog', { name: 'Notifications' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('tab', { name: /Needs attention/ })).toHaveAttribute('aria-selected', 'true');
+    const attnLedger = dialog.locator('.attention-item.attention-ledger-review').filter({ hasText: 'Deploy exclusively to GitHub Pages' });
+    await expect(attnLedger).toBeVisible({ timeout: TURN_MS });
+    await expect(attnLedger.locator('.attention-kind-pill')).toHaveText('Ledger pending');
+
+    // Clicking the inbox item navigates to #/task/<id>/pending/ledger/<entryId> and highlights it inside For me to handle.
+    await attnLedger.locator('a.attention-title').click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/pending/ledger/${pendingEntry.id}$`));
+    const highlighted = page.locator(`[id="${group.id}-pending-ledger-${pendingEntry.id}"]`);
+    await expect(highlighted).toBeVisible({ timeout: TURN_MS });
+    await expect(highlighted).toHaveClass(/project-pending-highlight/);
+    await expect(highlighted).toContainText('Deploy exclusively to GitHub Pages');
+
+    // Approving right inside For me to handle activates the ledger entry and clears it from both For me to handle and Needs attention.
+    await highlighted.getByRole('button', { name: 'Approve' }).click();
+    await expect(highlighted).toHaveCount(0, { timeout: TURN_MS });
+    const afterLedger = await relay.api<{ entries: { id: string; state: string }[] }>(`/api/groups/${group.id}/task/ledger`);
+    expect(afterLedger.entries[0]?.state).toBe('active');
+
+    await bell(page).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.attention-item.attention-ledger-review')).toHaveCount(0);
   });
 });

@@ -94,6 +94,8 @@ const DIRECTIVES = {
     "in a task group's thread, end the reply with a <task-message> block too long to send (what the user said, then about 5,600 characters) to the thread named `=<title>`, with _ for a space (every thread by default); asked again, it sends a short one instead",
   taskcard:
     'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread (on the thread named `=<title>`, with _ for a space), titled with what the user said',
+  ledger:
+    'in a task group\'s thread, end the reply with a <ledger category="decision|constraint|open_question|correction"> block proposing what the user said (category defaults to `decision`)',
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
   adjustments:
     'in a project review request or goal: propose weekly-summary changes for available targets; =all also adds a message nudge; =fail returns an invalid reply',
@@ -1104,6 +1106,7 @@ function plan(prompt, turn) {
     text += `\n\n<task-message to="${typeof d.tasklong === 'string' ? d.tasklong.replace(/_/g, ' ') : 'all'}">${said}\n${'The full summary, line by line. '.repeat(176)}</task-message>`;
   if (d.taskcard)
     text += `\n\n<task-card status="doing"${typeof d.taskcard === 'string' ? ` thread="${d.taskcard.replace(/_/g, ' ')}"` : ''}>${said}</task-card>`;
+  if (d.ledger) text += `\n\n<ledger category="${typeof d.ledger === 'string' ? d.ledger : 'decision'}">${said}</ledger>`;
   if (d.share) text += `\n\n<task-share>${said}</task-share>`;
   if (d.secret) {
     const name = typeof d.secret === 'string' ? d.secret : 'E2E_TOKEN';

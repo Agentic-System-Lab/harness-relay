@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { AttentionDigest, AttentionItem } from '../../shared/attention';
 import type { InboxItem, InboxSummary, Suggestion } from '../../shared/types';
 import { api } from '../api';
-import { OPEN_ADJUSTMENTS, OPEN_BRIEF, OPEN_LEAD_ASK, OPEN_PENDING_MESSAGE } from '../alerts';
+import { OPEN_ADJUSTMENTS, OPEN_BRIEF, OPEN_LEAD_ASK, OPEN_PENDING_LEDGER, OPEN_PENDING_MESSAGE } from '../alerts';
 import { useT } from '../i18n';
 import {
   INBOX_TABS,
@@ -11,6 +11,7 @@ import {
   defaultInboxTab,
   inboxHref,
   inboxLine,
+  inboxShowsNotificationActions,
   inboxTone,
   markedRead,
   nextInboxTab,
@@ -37,8 +38,8 @@ interface Props {
 }
 
 /**
- * The notification inbox (the bell beside the sidebar's collapse button): organizes Notifications,
- * Needs attention, and Suggestions to explore into a single-row horizontally scrollable tablist.
+ * The notification inbox (the bell beside the sidebar's collapse button): organizes Needs attention,
+ * Notifications, and Suggestions to explore into a single-row horizontally scrollable tablist.
  * Rendered on the page's body, as the sidebar is moved on a phone (a transform), which would carry
  * a fixed dialog with it.
  */
@@ -51,7 +52,8 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const tabButtonRefs = useRef<Partial<Record<InboxTab, HTMLButtonElement | null>>>({});
   const userPickedTab = useRef(false);
   const initialTabApplied = useRef(false);
-  const [activeTab, setActiveTab] = useState<InboxTab>('notifications');
+  const [tabReady, setTabReady] = useState(false);
+  const [activeTab, setActiveTab] = useState<InboxTab>('attention');
   const [items, setItems] = useState<InboxItem[]>();
   const [attention, setAttention] = useState<AttentionDigest>();
   const [suggestions, setSuggestions] = useState<{ list: Suggestion[]; chats: Record<string, string> }>();
@@ -97,6 +99,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
         suggestions: suggestions.list.length,
       }),
     );
+    setTabReady(true);
   }, [items, attention, suggestions]);
 
   /** The suggestions waiting for the user: those not seen yet are marked seen, as they are shown now. */
@@ -198,6 +201,8 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     if (!opensElsewhere && location.hash === href) {
       if (ai.kind === 'to-user' && ai.ref.groupId && ai.ref.taskSeq !== undefined) {
         window.dispatchEvent(new CustomEvent(OPEN_PENDING_MESSAGE, { detail: { groupId: ai.ref.groupId, seq: ai.ref.taskSeq } }));
+      } else if (ai.kind === 'ledger-review' && ai.ref.groupId && ai.ref.ledgerEntryId) {
+        window.dispatchEvent(new CustomEvent(OPEN_PENDING_LEDGER, { detail: { groupId: ai.ref.groupId, entryId: ai.ref.ledgerEntryId } }));
       } else if (ai.kind === 'adjustments' && ai.ref.groupId) {
         window.dispatchEvent(new CustomEvent(OPEN_ADJUSTMENTS, { detail: ai.ref.groupId }));
       } else if (ai.kind === 'brief' && ai.ref.conversationId) {
@@ -211,6 +216,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const selectTab = (tab: InboxTab, focus = false) => {
     userPickedTab.current = true;
     initialTabApplied.current = true;
+    setTabReady(true);
     setActiveTab(tab);
     const btn = tabButtonRefs.current[tab];
     if (btn) {
@@ -230,6 +236,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     attention: { label: m.tabAttention, count: attention?.items.length ?? 0 },
     suggestions: { label: m.tabSuggestions, count: suggestions?.list.length ?? 0 },
   };
+  const initialLoading = !error && !tabReady;
 
   return createPortal(
     <div className="modal-scrim" onClick={onClose}>
@@ -293,140 +300,148 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
           })}
         </div>
         <div className="inbox-body" role="tabpanel" id={`${tabsId}-panel-${activeTab}`} aria-labelledby={`${tabsId}-tab-${activeTab}`}>
-          {activeTab === 'attention' && (
-            <section className="inbox-attention">
-              {attention === undefined ? (
-                <Loading label={m.loading} />
-              ) : attention.items.length === 0 ? (
-                <p className="inbox-empty muted">{m.attentionEmpty}</p>
-              ) : (
-                <ul className="attention-list">
-                  {attention.items.map((ai: AttentionItem) => (
-                    <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
-                      <div className="attention-main">
-                        <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
-                        <a className="attention-title" href={attentionHref(ai)} onClick={(e) => openAttention(ai, e)}>
-                          {ai.title}
-                        </a>
-                        {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
-                      </div>
-                      {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
-                        <div className="button-row">
-                          <button
-                            type="button"
-                            className="primary small-button"
-                            disabled={busy}
-                            onClick={async () => {
-                              setBusy(true);
-                              try {
-                                await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
-                                setAttention(await api.attention());
-                                onChanged();
-                              } catch (e) {
-                                setError((e as Error).message);
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                          >
-                            {t.longTerm.attentionRerun}
-                          </button>
-                          <button
-                            type="button"
-                            className="ghost small-button"
-                            disabled={busy}
-                            onClick={async () => {
-                              setBusy(true);
-                              try {
-                                await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
-                                setAttention(await api.attention());
-                                onChanged();
-                              } catch (e) {
-                                setError((e as Error).message);
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                          >
-                            {t.longTerm.attentionDismiss}
-                          </button>
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+          {initialLoading ? (
+            <Loading label={m.loading} />
+          ) : (
+            <>
+              {activeTab === 'attention' && (
+                <section className="inbox-attention">
+                  {attention === undefined ? (
+                    <Loading label={m.loading} />
+                  ) : attention.items.length === 0 ? (
+                    <p className="inbox-empty muted">{m.attentionEmpty}</p>
+                  ) : (
+                    <ul className="attention-list">
+                      {attention.items.map((ai: AttentionItem) => (
+                        <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
+                          <div className="attention-main">
+                            <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
+                            <a className="attention-title" href={attentionHref(ai)} onClick={(e) => openAttention(ai, e)}>
+                              {ai.title}
+                            </a>
+                            {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
+                          </div>
+                          {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
+                            <div className="button-row">
+                              <button
+                                type="button"
+                                className="primary small-button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                                    setAttention(await api.attention());
+                                    onChanged();
+                                  } catch (e) {
+                                    setError((e as Error).message);
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                {t.longTerm.attentionRerun}
+                              </button>
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                                    setAttention(await api.attention());
+                                    onChanged();
+                                  } catch (e) {
+                                    setError((e as Error).message);
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                {t.longTerm.attentionDismiss}
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
               )}
-            </section>
-          )}
-          {activeTab === 'suggestions' && (
-            <section className="inbox-suggestions">
-              {suggestions === undefined ? (
-                <Loading label={m.loading} />
-              ) : suggestions.list.length === 0 ? (
-                <p className="inbox-empty muted">{m.suggestionsEmpty}</p>
-              ) : (
-                suggestions.list.map((s) => (
-                  <SuggestionCard
-                    key={s.id}
-                    s={s}
-                    chats={suggestions.chats}
-                    place="inbox"
-                    busy={busy}
-                    onExplore={(id) => void explore(id)}
-                    onDecline={(id, reason) => void decline(id, reason)}
-                    onOpened={() => {
-                      onClose();
-                      onOpened();
-                    }}
-                  />
-                ))
+              {activeTab === 'suggestions' && (
+                <section className="inbox-suggestions">
+                  {suggestions === undefined ? (
+                    <Loading label={m.loading} />
+                  ) : suggestions.list.length === 0 ? (
+                    <p className="inbox-empty muted">{m.suggestionsEmpty}</p>
+                  ) : (
+                    suggestions.list.map((s) => (
+                      <SuggestionCard
+                        key={s.id}
+                        s={s}
+                        chats={suggestions.chats}
+                        place="inbox"
+                        busy={busy}
+                        onExplore={(id) => void explore(id)}
+                        onDecline={(id, reason) => void decline(id, reason)}
+                        onOpened={() => {
+                          onClose();
+                          onOpened();
+                        }}
+                      />
+                    ))
+                  )}
+                </section>
               )}
-            </section>
-          )}
-          {activeTab === 'notifications' &&
-            (items === undefined ? (
-              !error && <Loading label={m.loading} />
-            ) : items.length === 0 ? (
-              <p className="inbox-empty muted">{m.empty}</p>
-            ) : (
-              <ul className="inbox-list">
-                {items.map((i) => (
-                  <li key={i.id}>
-                    <a className={`inbox-item ${i.read ? '' : 'unread'}`} href={inboxHref(i)} onClick={(e) => open(i, e)}>
-                      <span className={`inbox-tone ${inboxTone(i.kind)}`} aria-hidden />
-                      <span className="inbox-main">
-                        <span className="inbox-top">
-                          <span className="inbox-title">
-                            {i.title || (i.kind === 'workspaceAsk' || i.kind === 'workspaceAskError' ? t.sidebar.askLeadTitle : '')}
+              {activeTab === 'notifications' &&
+                (items === undefined ? (
+                  !error && <Loading label={m.loading} />
+                ) : items.length === 0 ? (
+                  <p className="inbox-empty muted">{m.empty}</p>
+                ) : (
+                  <ul className="inbox-list">
+                    {items.map((i) => (
+                      <li key={i.id}>
+                        <a className={`inbox-item ${i.read ? '' : 'unread'}`} href={inboxHref(i)} onClick={(e) => open(i, e)}>
+                          <span className={`inbox-tone ${inboxTone(i.kind)}`} aria-hidden />
+                          <span className="inbox-main">
+                            <span className="inbox-top">
+                              <span className="inbox-title">
+                                {i.title || (i.kind === 'workspaceAsk' || i.kind === 'workspaceAskError' ? t.sidebar.askLeadTitle : '')}
+                              </span>
+                              <time
+                                className="inbox-time"
+                                dateTime={new Date(i.createdAt).toISOString()}
+                                title={new Date(i.createdAt).toLocaleString()}
+                              >
+                                {relativeTime(i.createdAt, t)}
+                              </time>
+                            </span>
+                            <span className="inbox-line">
+                              {!i.read && <span className="visually-hidden">{m.unreadMark}: </span>}
+                              {inboxLine(i, t.notifications)}
+                            </span>
+                            {i.text && <span className="inbox-text">{i.text}</span>}
                           </span>
-                          <time
-                            className="inbox-time"
-                            dateTime={new Date(i.createdAt).toISOString()}
-                            title={new Date(i.createdAt).toLocaleString()}
-                          >
-                            {relativeTime(i.createdAt, t)}
-                          </time>
-                        </span>
-                        <span className="inbox-line">
-                          {!i.read && <span className="visually-hidden">{m.unreadMark}: </span>}
-                          {inboxLine(i, t.notifications)}
-                        </span>
-                        {i.text && <span className="inbox-text">{i.text}</span>}
-                      </span>
-                    </a>
-                  </li>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
                 ))}
-              </ul>
-            ))}
+            </>
+          )}
         </div>
-        <footer className="inbox-foot">
-          <button type="button" className="ghost small-button" disabled={busy || !items?.length} onClick={() => void clear()}>
-            {m.clear}
-          </button>
-          <button type="button" className="primary small-button" disabled={busy || unread === 0} onClick={() => void markAll()}>
-            {m.markAllRead}
-          </button>
-        </footer>
+        {!initialLoading && inboxShowsNotificationActions(activeTab) && (
+          <footer className="inbox-foot">
+            <button type="button" className="ghost small-button" disabled={busy || !items?.length} onClick={() => void clear()}>
+              {m.clear}
+            </button>
+            <button type="button" className="primary small-button" disabled={busy || unread === 0} onClick={() => void markAll()}>
+              {m.markAllRead}
+            </button>
+          </footer>
+        )}
       </div>
     </div>,
     document.body,

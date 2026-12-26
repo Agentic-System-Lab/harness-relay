@@ -1,7 +1,14 @@
 import { useId, useRef, useState } from 'react';
 import { suggestedAdjustments } from '../../shared/notify';
 import { proposalUpdate } from '../../shared/scheduleProposal';
-import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskScheduleProposal, TaskThread } from '../../shared/types';
+import type {
+  ConversationSummary,
+  ProjectAdjustmentPlan,
+  ProjectLedgerEntry,
+  TaskMessage,
+  TaskScheduleProposal,
+  TaskThread,
+} from '../../shared/types';
 import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
@@ -14,8 +21,8 @@ const PREVIEW = 3;
  * The board's For me to handle: suggested project task adjustments (when the lead proposed changes waiting for
  * review), the tasks that wait for the user's decision (an approval, a team to confirm, a question, a goal
  * held up, or a team handed back at one of Relay's limits), proposed automations waiting to be created or
- * dismissed, each linking straight to its task (and proposal message), and the messages members addressed to
- * the user, the oldest three first, each marked as handled here.
+ * dismissed, pending project working state ledger entries awaiting user approval, and the messages members
+ * addressed to the user, the oldest three first, each marked as handled here.
  */
 export function PendingProjectMessages({
   heading,
@@ -25,6 +32,8 @@ export function PendingProjectMessages({
   openingFailed = [],
   stalledBlockers = [],
   scheduleProposals = [],
+  pendingLedger = [],
+  highlightedLedgerId,
   waiting,
   messages,
   targetSeq,
@@ -33,6 +42,8 @@ export function PendingProjectMessages({
   threads,
   formatTime,
   onHandle,
+  onApproveLedger,
+  onDeleteLedger,
   onReadNow,
   onApprove,
   onShare,
@@ -47,6 +58,10 @@ export function PendingProjectMessages({
   /** Idle upstream tasks blocking waiting downstream tasks without an existing user decision (`TaskThread.stalled`). */
   stalledBlockers?: TaskThread[];
   scheduleProposals?: TaskScheduleProposal[];
+  /** Pending project working state ledger proposals waiting for user approval. */
+  pendingLedger?: ProjectLedgerEntry[];
+  /** Transient highlight entry id for a jumped pending ledger proposal. */
+  highlightedLedgerId?: string;
   waiting: Record<string, number>;
   messages: TaskMessage[];
   /** Pending `to-user` message seq targeted by an inbox jump (keeps the list expanded even after the highlight fades). */
@@ -58,6 +73,10 @@ export function PendingProjectMessages({
   threads: TaskThread[];
   formatTime: (ms: number) => string;
   onHandle: (messageId: string) => Promise<boolean>;
+  /** Approves a pending project working state ledger entry directly from For me to handle. */
+  onApproveLedger?: (entryId: string) => Promise<boolean>;
+  /** Deletes/rejects a pending project working state ledger entry directly from For me to handle. */
+  onDeleteLedger?: (entryId: string) => Promise<boolean>;
   onReadNow: (convId: string) => Promise<boolean>;
   /** The user approves a finished task's work (`task-review`) from here: the project goes on. */
   onApprove?: (convId: string) => Promise<boolean>;
@@ -84,6 +103,7 @@ export function PendingProjectMessages({
     openingFailed.length +
     stalledBlockers.length +
     scheduleProposals.length +
+    pendingLedger.length +
     messages.length;
   return (
     <section className="project-pending" aria-labelledby={heading}>
@@ -307,6 +327,76 @@ export function PendingProjectMessages({
                       <ArrowUpRightIcon size={13} />
                     </span>
                   </a>
+                </div>
+              </li>
+            );
+          })}
+          {pendingLedger.map((entry) => {
+            const chat = entry.conversationId ? threads.find((thread) => thread.id === entry.conversationId) : undefined;
+            const authorLabel = entry.author.kind === 'agent' ? ` · @${entry.author.name}` : '';
+            const highlighted = highlightedLedgerId === entry.id;
+            return (
+              <li
+                key={`ledger-${entry.id}`}
+                id={`${heading}-ledger-${entry.id}`}
+                data-pending-ledger={entry.id}
+                className={`project-pending-ledger${highlighted ? ' project-pending-highlight' : ''}`}
+              >
+                <div className="project-pending-meta muted small">
+                  <span className="project-pending-ledger-head">
+                    <span>{`${t.longTerm.ledgerTitle}${authorLabel}`}</span>
+                    <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>{t.longTerm.ledgerCategories[entry.category]}</span>
+                  </span>
+                  <time dateTime={new Date(entry.createdAt).toISOString()}>{formatTime(entry.createdAt)}</time>
+                </div>
+                <p className="task-message-text">{entry.text}</p>
+                <div className="project-pending-actions">
+                  {chat && (
+                    <a className="task-inline-link" href={hashFor({ page: 'chat', id: chat.id })}>
+                      <span className="task-link-text">{k.sourceTask}</span>
+                      <span className="task-link-icon" aria-hidden="true">
+                        <ArrowUpRightIcon size={13} />
+                      </span>
+                    </a>
+                  )}
+                  {onDeleteLedger && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={saving !== undefined}
+                      onClick={async () => {
+                        setSaving(entry.id);
+                        const ok = await onDeleteLedger(entry.id);
+                        setSaving(undefined);
+                        if (ok) {
+                          requestAnimationFrame(() => {
+                            if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                          });
+                        }
+                      }}
+                    >
+                      {t.longTerm.delete}
+                    </button>
+                  )}
+                  {onApproveLedger && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={saving !== undefined}
+                      onClick={async () => {
+                        setSaving(entry.id);
+                        const ok = await onApproveLedger(entry.id);
+                        setSaving(undefined);
+                        if (ok) {
+                          requestAnimationFrame(() => {
+                            if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                          });
+                        }
+                      }}
+                    >
+                      {t.longTerm.ledgerApprove}
+                    </button>
+                  )}
                 </div>
               </li>
             );

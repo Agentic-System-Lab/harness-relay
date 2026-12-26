@@ -202,19 +202,28 @@ export function markedRead(
 }
 
 /** The notification inbox's top-level category tabs, kept in a single horizontally scrollable row. */
-export const INBOX_TABS = ['notifications', 'attention', 'suggestions'] as const;
+export const INBOX_TABS = ['attention', 'notifications', 'suggestions'] as const;
 export type InboxTab = (typeof INBOX_TABS)[number];
 
 /**
  * Initial active tab when the notification inbox opens before the user picks one manually:
- * notifications first when present, then Needs attention, then Suggestions to explore, falling back
- * to notifications when all three are empty. Mirrors `default_inbox_tab` in `bend/features.bend`.
+ * Needs attention first when present, then Notifications, then Suggestions to explore, falling back
+ * to Needs attention when all three are empty. Mirrors `default_inbox_tab` in `bend/features.bend`.
  */
 export function defaultInboxTab(counts: { notifications: number; attention: number; suggestions: number }): InboxTab {
-  if (counts.notifications > 0) return 'notifications';
   if (counts.attention > 0) return 'attention';
+  if (counts.notifications > 0) return 'notifications';
   if (counts.suggestions > 0) return 'suggestions';
-  return 'notifications';
+  return 'attention';
+}
+
+/**
+ * Whether the inbox footer actions ("Clear all" and "Mark all as read") apply to the active tab:
+ * shown ONLY on the Notifications tab, hidden on Needs attention and Suggestions.
+ * Mirrors `inbox_shows_notification_actions` in `bend/features.bend`.
+ */
+export function inboxShowsNotificationActions(tab: InboxTab): boolean {
+  return tab === 'notifications';
 }
 
 /** Keyboard roving-tab navigation across `INBOX_TABS` (`ArrowLeft`, `ArrowRight`, `Home`, `End`). */
@@ -230,6 +239,8 @@ export function nextInboxTab(current: InboxTab, key: 'ArrowLeft' | 'ArrowRight' 
  * Where clicking a Needs-attention item in the notification inbox opens:
  * - `to-user`: ALWAYS the project's For me to handle section (`#/task/<groupId>/pending/<seq>`) so the user sees
  *   and handles the highlighted item in place, even when `ref.conversationId` names the source task.
+ * - `ledger-review`: ALWAYS the project's For me to handle section (`#/task/<groupId>/pending/ledger/<entryId>`)
+ *   so the user sees and approves or removes the highlighted pending ledger entry in place.
  * - `adjustments`: the project's adjustments panel (`#/task/<groupId>/adjustments`).
  * - `brief`: the discovery chat's brief dialog (`#/c/<conversationId>/brief`).
  * - Otherwise its conversation, its project page, or Settings → Lead member.
@@ -242,6 +253,14 @@ export function attentionHref(item: Pick<AttentionItem, 'kind' | 'ref'>): string
       id: item.ref.groupId,
       section: 'pending',
       ...(item.ref.taskSeq !== undefined ? { pendingSeq: item.ref.taskSeq } : {}),
+    });
+  }
+  if (item.kind === 'ledger-review' && item.ref.groupId) {
+    return hashFor({
+      page: 'task',
+      id: item.ref.groupId,
+      section: 'pending',
+      ...(item.ref.ledgerEntryId ? { pendingLedgerId: item.ref.ledgerEntryId } : {}),
     });
   }
   if (item.kind === 'adjustments' && item.ref.groupId) {

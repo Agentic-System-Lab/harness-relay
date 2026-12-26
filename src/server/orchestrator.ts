@@ -12040,6 +12040,20 @@ export class Orchestrator {
       scope.kind === 'project' ? { groupId: scope.groupId, convIds: convIds ?? [] } : undefined,
     );
     const memoryReview = scope.kind === 'all' ? this.store.pendingMemoryReviewSummary() : undefined;
+    const ledgerPending = boards.flatMap(({ groupId, groupName }) =>
+      this.store
+        .projectLedger(groupId)
+        .filter((e) => e.state === 'pending')
+        .map((e) => ({
+          id: e.id,
+          groupId,
+          groupName,
+          category: e.category,
+          text: e.text,
+          createdAt: e.createdAt,
+          ...(e.conversationId ? { conversationId: e.conversationId } : {}),
+        })),
+    );
     const titleById = new Map(allConvs.map((c) => [c.id, c.title]));
     const expiredApprovals = this.store.expiredApprovals(convIds).map((e) => ({
       id: e.id,
@@ -12057,6 +12071,7 @@ export class Orchestrator {
         replyTimeouts,
         outbox,
         briefs,
+        ledgerPending,
         expiredApprovals,
         ...(memoryReview ? { memoryReview } : {}),
       },

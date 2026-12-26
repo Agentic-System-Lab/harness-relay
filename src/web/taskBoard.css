@@ -529,6 +529,14 @@ a.group-board {
   overflow-wrap: anywhere;
 }
 
+.project-pending-ledger-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .project-pending-items {
   margin: 0;
   overflow-wrap: anywhere;

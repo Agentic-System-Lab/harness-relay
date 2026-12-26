@@ -1890,6 +1890,25 @@ def discovery_clarify_action(
     case True{} _ _:
       ClarifyReuseOnly{}
 
+# Composer visibility for completed discovery chats (`discoveryShowsComposer` in `src/shared/projectDiscovery.ts`):
+# Once a project requirements-clarification (`discovery`) chat reaches `BarWithTasks` (execution tasks exist)
+# and has no active turn or held workspace (`active == False`), the chat composer and re-run controls are omitted.
+# Non-discovery chats, non-completed discovery modes, and active turns keep the composer visible.
+def discovery_shows_composer(
+  is_discovery: Bool,
+  mode: DiscoveryBarMode,
+  active: Bool
+) -> Bool:
+  match is_discovery:
+    case False{}:
+      True{}
+    case True{}:
+      match mode:
+        case BarWithTasks{}:
+          active
+        case _:
+          True{}
+
 # Mirrors `adjustmentJumpAlign()` in `src/web/taskGroups.ts`:
 # Jumping to `#<id>-adjustments` centers the panel in the visible scrollport whenever its height is
 # positive and fits within the positive scrollport height, falling back to `JumpStart` only when
@@ -1935,16 +1954,19 @@ def pending_messages_expanded(
       False{}
 
 # Mirrors `attentionHref()` in `src/web/inbox.ts`:
-# Clicking a `to-user` item in the notification inbox ALWAYS routes to the project's For me to handle
-# section (with its seq when present), NEVER the source conversation even when `has_conv == True`.
+# Clicking a `to-user` or `ledger-review` item in the notification inbox ALWAYS routes to the project's
+# For me to handle section (with its seq or ledger entry id when present), NEVER the source conversation
+# even when `has_conv == True`.
 type AttentionRouteKind is Data:
   AttnToUser{}
+  AttnLedgerReview{}
   AttnAdjustments{}
   AttnBrief{}
   AttnOther{}
 
 type AttentionTarget is Data:
   TargetPendingWithSeq{}
+  TargetPendingWithLedger{}
   TargetPending{}
   TargetAdjustments{}
   TargetBrief{}
@@ -1956,12 +1978,16 @@ def attention_target(
   kind: AttentionRouteKind,
   has_group: Bool,
   has_conv: Bool,
-  has_seq: Bool
+  has_item_id: Bool
 ) -> AttentionTarget:
-  match kind has_group has_conv has_seq:
+  match kind has_group has_conv has_item_id:
     case AttnToUser{} True{} _ True{}:
       TargetPendingWithSeq{}
     case AttnToUser{} True{} _ False{}:
+      TargetPending{}
+    case AttnLedgerReview{} True{} _ True{}:
+      TargetPendingWithLedger{}
+    case AttnLedgerReview{} True{} _ False{}:
       TargetPending{}
     case AttnAdjustments{} True{} _ _:
       TargetAdjustments{}

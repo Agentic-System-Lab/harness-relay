@@ -1406,8 +1406,8 @@ interface Props {
   onOpenFile?: (place: FilePlace) => void;
   /** The conversation's worktrees, as one string (`worktreesKey()`): where a result card looks for its file. */
   worktreesKey?: string;
-  /** Replace a user message and run the team again from it; resolves true once sent. */
-  onResend: (messageId: string, text: string) => Promise<boolean>;
+  /** Replace a user message and run the team again from it; resolves true once sent. Omitted when the conversation is read-only. */
+  onResend?: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
   onConfirmPlan: (messageId: string, applyRecommendations?: string[]) => Promise<void>;
   /** Apply recommended tools from an already-confirmed (or auto-confirmed) plan card. */
@@ -1441,8 +1441,8 @@ interface Props {
   onApproval: ((approvalId: string, answer: ApprovalAnswer) => Promise<void>) | undefined;
   onExplainApproval?: (approvalId: string) => Promise<void>;
   showApproveForMeTip?: boolean;
-  /** Let the agent answer again (drops this reply and what follows). */
-  onRetry: (messageId: string) => Promise<void>;
+  /** Let the agent answer again (drops this reply and what follows). Omitted when the conversation is read-only. */
+  onRetry?: (messageId: string) => Promise<void>;
   /** Have the replies reviewed again (a failed or skipped review's card that ends the chat, the team not working). */
   onReviewAgain?: (messageId: string) => void;
   /** Process waiting project messages directly from an active `task-wakes`, `task-permission`, or `task-reply-cycle` hand-back note. */
@@ -2437,7 +2437,7 @@ function UserMessage({
   const ready = (draft.trim().length > 0 || hasFiles) && canEdit && !sending;
   const submit = async () => {
     // A ref, not state: a quick double Enter comes before the re-render that disables sending.
-    if (!ready || sendingRef.current) return;
+    if (!ready || !onResend || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     try {
@@ -2670,7 +2670,16 @@ export const MessageItem = memo(function MessageItem({
   }
 
   if (msg.author.kind === 'user') {
-    return <UserMessage msg={msg} convId={convId} mentionNames={mentionNames} agents={agents} canEdit={!running} onResend={onResend} />;
+    return (
+      <UserMessage
+        msg={msg}
+        convId={convId}
+        mentionNames={mentionNames}
+        agents={agents}
+        canEdit={!running && Boolean(onResend)}
+        onResend={onResend}
+      />
+    );
   }
   return (
     <AgentMessage
@@ -2958,7 +2967,7 @@ function AgentMessage({
     [onPrefill, t.generativeUi, name],
   );
   const handleRetryUi = useCallback(() => {
-    void onRetry(msg.id);
+    void onRetry?.(msg.id);
   }, [onRetry, msg.id]);
   const handleExpandInlineArtifact = useCallback(
     (kind: 'svg' | 'mermaid', code: string) => {
@@ -3119,7 +3128,7 @@ function AgentMessage({
                         downloadBase={api.downloadBase(convId, msg.id)}
                         onPreview={previewFile}
                         onFixUi={onPrefill && !live ? handleFixUi : undefined}
-                        onRetryUi={!running && !live ? handleRetryUi : undefined}
+                        onRetryUi={!running && !live && onRetry ? handleRetryUi : undefined}
                         sideFollowUpHighlights={sideFollowUpHighlights}
                         onOpenSideFollowUp={openSelectionThread}
                         onExpandArtifact={onExpandArtifact && !live ? handleExpandInlineArtifact : undefined}
@@ -3333,7 +3342,7 @@ function AgentMessage({
                 {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
               </button>
             )}
-            {!running && (
+            {!running && onRetry && (
               <button
                 type="button"
                 className="msg-action icon-action"

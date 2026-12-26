@@ -315,6 +315,7 @@ import {
   discoveryBarMode,
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
+  discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasUserAnsweredDiscoveryLead,
   projectClarificationBlocksPlan,
@@ -479,7 +480,7 @@ import {
   segments,
   type Segment,
 } from '../src/web/chat';
-import { attentionHref, defaultInboxTab } from '../src/web/inbox';
+import { attentionHref, defaultInboxTab, inboxShowsNotificationActions } from '../src/web/inbox';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
@@ -6399,6 +6400,27 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    // 4b. discovery_shows_composer across all 2 x 8 x 2 = 32 combinations.
+    const modePairs = [
+      ['synthesizing', { $: 'BarSynthesizing' }],
+      ['ready', { $: 'BarReady' }],
+      ['failed', { $: 'BarFailed' }],
+      ['plan-planning', { $: 'BarPlanPlanning' }],
+      ['plan-starting', { $: 'BarPlanStarting' }],
+      ['plan-proposed', { $: 'BarPlanProposed' }],
+      ['with-tasks', { $: 'BarWithTasks' }],
+      ['initial', { $: 'BarInitial' }],
+    ] as const;
+    for (const isDiscovery of bools) {
+      for (const [tsMode, bendMode] of modePairs) {
+        for (const active of bools) {
+          expect(discoveryShowsComposer(isDiscovery, tsMode, active), JSON.stringify({ isDiscovery, tsMode, active })).toBe(
+            projects.discovery_shows_composer!(isDiscovery, bendMode, active),
+          );
+        }
+      }
+    }
+
     // 5. Runtime HTTP + Orchestrator cross-check for project_clarification_blocks_plan across all 16 combinations.
     const gateDb = openDatabase(':memory:');
     const gateDir = mkdtempSync(join(tmpdir(), 'relay-bend-clarify-gate-'));
@@ -11020,15 +11042,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // Attention item routing cross-checks (especially `to-user` -> project pending highlight).
+    // Attention item routing cross-checks (`to-user` & `ledger-review` -> project pending highlight).
     const attnKinds = [
       { ts: 'to-user' as const, bend: { $: 'AttnToUser' } },
+      { ts: 'ledger-review' as const, bend: { $: 'AttnLedgerReview' } },
       { ts: 'adjustments' as const, bend: { $: 'AttnAdjustments' } },
       { ts: 'brief' as const, bend: { $: 'AttnBrief' } },
       { ts: 'answer' as const, bend: { $: 'AttnOther' } },
     ];
     const classifyHref = (href: string): string => {
       if (href === '#/task/g1/pending/7') return 'TargetPendingWithSeq';
+      if (href === '#/task/g1/pending/ledger/pl_7') return 'TargetPendingWithLedger';
       if (href === '#/task/g1/pending') return 'TargetPending';
       if (href === '#/task/g1/adjustments') return 'TargetAdjustments';
       if (href === '#/c/c1/brief') return 'TargetBrief';
@@ -11039,16 +11063,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const k of attnKinds) {
       for (const hasGroup of [false, true]) {
         for (const hasConv of [false, true]) {
-          for (const hasSeq of [false, true]) {
+          for (const hasItemId of [false, true]) {
             const href = attentionHref({
               kind: k.ts,
               ref: {
                 ...(hasGroup ? { groupId: 'g1' } : {}),
                 ...(hasConv ? { conversationId: 'c1' } : {}),
-                ...(hasSeq ? { taskSeq: 7 } : {}),
+                ...(hasItemId && k.ts === 'to-user' ? { taskSeq: 7 } : {}),
+                ...(hasItemId && k.ts === 'ledger-review' ? { ledgerEntryId: 'pl_7' } : {}),
               },
             });
-            const bend = proj.attention_target!(k.bend, hasGroup, hasConv, hasSeq) as { $: string };
+            const bend = proj.attention_target!(k.bend, hasGroup, hasConv, hasItemId) as { $: string };
             expect(classifyHref(href)).toBe(bend.$);
           }
         }
@@ -11074,7 +11099,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(ts === 'branched' ? 'ConfirmBranched' : 'ConfirmPlain').toBe(bend.$);
     }
 
-    // Default inbox category tab cross-checks.
+    // Default inbox category tab & notification footer visibility cross-checks.
     for (const hasNotif of [false, true]) {
       for (const hasAttn of [false, true]) {
         for (const hasSugg of [false, true]) {
@@ -11087,6 +11112,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(ts === 'notifications' ? 'TabNotifications' : ts === 'attention' ? 'TabAttention' : 'TabSuggestions').toBe(bend.$);
         }
       }
+    }
+    const inboxTabs: { ts: 'attention' | 'notifications' | 'suggestions'; bend: { $: string } }[] = [
+      { ts: 'attention', bend: { $: 'TabAttention' } },
+      { ts: 'notifications', bend: { $: 'TabNotifications' } },
+      { ts: 'suggestions', bend: { $: 'TabSuggestions' } },
+    ];
+    for (const tab of inboxTabs) {
+      expect(inboxShowsNotificationActions(tab.ts)).toBe(Boolean(feat.inbox_shows_notification_actions!(tab.bend)));
     }
   });
 });

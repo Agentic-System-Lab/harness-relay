@@ -10,6 +10,7 @@ import {
   defaultInboxTab,
   inboxHref,
   inboxLine,
+  inboxShowsNotificationActions,
   inboxTone,
   markedRead,
   nextInboxTab,
@@ -200,24 +201,33 @@ describe('the notification inbox in the page', () => {
     ).toBe(false);
   });
 
-  it('orders single-row inbox tabs, picks default tab deterministically, and navigates with keyboard arrows', () => {
-    expect(INBOX_TABS).toEqual(['notifications', 'attention', 'suggestions']);
-    expect(defaultInboxTab({ notifications: 2, attention: 5, suggestions: 1 })).toBe('notifications');
-    expect(defaultInboxTab({ notifications: 0, attention: 5, suggestions: 1 })).toBe('attention');
+  it('orders single-row inbox tabs, picks default tab deterministically, shows footer actions only on notifications, and navigates with keyboard arrows', () => {
+    expect(INBOX_TABS).toEqual(['attention', 'notifications', 'suggestions']);
+    expect(defaultInboxTab({ notifications: 2, attention: 5, suggestions: 1 })).toBe('attention');
+    expect(defaultInboxTab({ notifications: 2, attention: 0, suggestions: 1 })).toBe('notifications');
     expect(defaultInboxTab({ notifications: 0, attention: 0, suggestions: 1 })).toBe('suggestions');
-    expect(defaultInboxTab({ notifications: 0, attention: 0, suggestions: 0 })).toBe('notifications');
+    expect(defaultInboxTab({ notifications: 0, attention: 0, suggestions: 0 })).toBe('attention');
 
-    expect(nextInboxTab('notifications', 'ArrowRight')).toBe('attention');
-    expect(nextInboxTab('suggestions', 'ArrowRight')).toBe('notifications');
-    expect(nextInboxTab('notifications', 'ArrowLeft')).toBe('suggestions');
-    expect(nextInboxTab('attention', 'Home')).toBe('notifications');
-    expect(nextInboxTab('notifications', 'End')).toBe('suggestions');
+    expect(inboxShowsNotificationActions('attention')).toBe(false);
+    expect(inboxShowsNotificationActions('notifications')).toBe(true);
+    expect(inboxShowsNotificationActions('suggestions')).toBe(false);
+
+    expect(nextInboxTab('attention', 'ArrowRight')).toBe('notifications');
+    expect(nextInboxTab('notifications', 'ArrowRight')).toBe('suggestions');
+    expect(nextInboxTab('suggestions', 'ArrowRight')).toBe('attention');
+    expect(nextInboxTab('attention', 'ArrowLeft')).toBe('suggestions');
+    expect(nextInboxTab('notifications', 'Home')).toBe('attention');
+    expect(nextInboxTab('attention', 'End')).toBe('suggestions');
   });
 
-  it('routes inbox to-user attention items to the project pending section with highlight seq and localizes every AttentionKind', () => {
-    // Even when `conversationId` names the source task, `to-user` opens the project's For me to handle section.
+  it('routes inbox to-user and ledger-review attention items to the project pending section with highlight target and localizes every AttentionKind', () => {
+    // Even when `conversationId` names the source task, `to-user` and `ledger-review` open the project's For me to handle section.
     expect(attentionHref({ kind: 'to-user', ref: { groupId: 'g/1', taskSeq: 19, conversationId: 'c1' } })).toBe('#/task/g%2F1/pending/19');
     expect(attentionHref({ kind: 'to-user', ref: { groupId: 'g1', conversationId: 'c1' } })).toBe('#/task/g1/pending');
+    expect(attentionHref({ kind: 'ledger-review', ref: { groupId: 'g/1', ledgerEntryId: 'pl_abc', conversationId: 'c1' } })).toBe(
+      '#/task/g%2F1/pending/ledger/pl_abc',
+    );
+    expect(attentionHref({ kind: 'ledger-review', ref: { groupId: 'g1', conversationId: 'c1' } })).toBe('#/task/g1/pending');
     expect(attentionHref({ kind: 'adjustments', ref: { groupId: 'g1' } })).toBe('#/task/g1/adjustments');
     expect(attentionHref({ kind: 'brief', ref: { groupId: 'g1', conversationId: 'c1' } })).toBe('#/c/c1/brief');
     expect(attentionHref({ kind: 'answer', ref: { conversationId: 'c2' } })).toBe('#/c/c2');
@@ -231,5 +241,7 @@ describe('the notification inbox in the page', () => {
     }
     expect(en.longTerm.attentionKindLabels['to-user']).toBe('Project message');
     expect(zhTW.longTerm.attentionKindLabels['to-user']).toBe('專案訊息');
+    expect(en.longTerm.attentionKindLabels['ledger-review']).toBe('Ledger pending');
+    expect(zhTW.longTerm.attentionKindLabels['ledger-review']).toBe('帳本待確認');
   });
 });

@@ -1140,6 +1140,7 @@ function RelayApp() {
                   section={route.section}
                   adjustments={route.adjustments}
                   pendingSeq={route.pendingSeq}
+                  pendingLedgerId={route.pendingLedgerId}
                   conversations={conversations}
                   seen={seen ?? {}}
                   onChanged={refreshConversations}
