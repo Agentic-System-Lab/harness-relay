@@ -64,6 +64,14 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
       method: 'POST',
       body: { category: 'decision', text: 'Use FTS5 with automatic scan fallback on node:sqlite.' },
     });
+    const taskConv = await relay.api<{ id: string }>('/api/conversations', {
+      body: {
+        title: 'Voice Composer Check',
+        groupId: group.id,
+        agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
 
     // Helper: capture all target viewports for a given page state
     const captureViewports = async (prefix: string, afterResize?: () => Promise<void>) => {
@@ -178,6 +186,18 @@ test.describe('harness-improvements-v2 Settings, Memory, Attention & Project Led
       await ledgerSection.scrollIntoViewIfNeeded();
     });
 
+    // D2. Project Messages composer voice button works for Ask-the-Project, All tasks, and a specific task
+    const taskComposer = page.locator('.task-composer');
+    await taskComposer.scrollIntoViewIfNeeded();
+    await expect(taskComposer.locator('.mic-button')).toBeVisible();
+    await taskComposer.locator('.task-composer-to select').selectOption('');
+    await expect(taskComposer.locator('.mic-button')).toBeVisible();
+    await taskComposer.locator('.task-composer-to select').selectOption(taskConv.id);
+    await expect(taskComposer.locator('.mic-button')).toBeVisible();
+    await captureViewports('project-messages-voice', async () => {
+      await taskComposer.scrollIntoViewIfNeeded();
+    });
+
     // E. Notification Inbox -> Attention Digest (check dialog opens cleanly on desktop & mobile)
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${relay.base}/#/`);
@@ -226,6 +246,14 @@ test.describe('harness-improvements-v2 UI (zh-TW 繁體中文)', () => {
     await relay.api(`/api/groups/${group.id}/task/ledger`, {
       method: 'POST',
       body: { category: 'decision', text: '使用 FTS5 索引並在 node:sqlite 不支援時自動回退掃描。' },
+    });
+    const taskConv = await relay.api<{ id: string }>('/api/conversations', {
+      body: {
+        title: '語音訊息測試任務',
+        groupId: group.id,
+        agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+      },
     });
 
     const captureViewports = async (prefix: string, afterResize?: () => Promise<void>) => {
@@ -321,6 +349,18 @@ test.describe('harness-improvements-v2 UI (zh-TW 繁體中文)', () => {
     await expect(ledgerSection).toContainText('重啟後一律不自動執行待核准工具。');
     await captureViewports('zh-TW-project-ledger', async () => {
       await ledgerSection.scrollIntoViewIfNeeded();
+    });
+
+    // D2. 專案訊息區語音輸入（詢問整個專案、所有任務、指定任務皆可用）
+    const taskComposer = page.locator('.task-composer');
+    await taskComposer.scrollIntoViewIfNeeded();
+    await expect(taskComposer.locator('.mic-button')).toBeVisible();
+    await taskComposer.locator('.task-composer-to select').selectOption('');
+    await expect(taskComposer.locator('.mic-button')).toBeVisible();
+    await taskComposer.locator('.task-composer-to select').selectOption(taskConv.id);
+    await expect(taskComposer.locator('.mic-button')).toBeVisible();
+    await captureViewports('zh-TW-project-messages-voice', async () => {
+      await taskComposer.scrollIntoViewIfNeeded();
     });
 
     // E. 通知收件匣 -> 需要你處理的重點摘要

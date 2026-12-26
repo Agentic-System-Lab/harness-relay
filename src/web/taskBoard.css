@@ -625,6 +625,17 @@ a.group-board {
   justify-content: space-between;
 }
 
+.task-composer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.task-composer .mic-button {
+  position: relative;
+}
+
 .task-message-attachments {
   margin-top: 2px;
 }
