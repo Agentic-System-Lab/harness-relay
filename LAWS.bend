@@ -89,21 +89,32 @@ law flagged_never_adds_allow_rule:
   for a: Bool
   for o: Bool
   for os: Bool
-  {Perm.may_add_allow_rule(c, a, True{}, o, os) == False{} : Bool}
+  for inh: Bool
+  {Perm.may_add_allow_rule(c, a, True{}, o, os, inh) == False{} : Bool}
 
 law auto_reviewed_never_adds_allow_rule:
   for c: Bool
   for f: Bool
   for o: Bool
   for os: Bool
-  {Perm.may_add_allow_rule(c, True{}, f, o, os) == False{} : Bool}
+  for inh: Bool
+  {Perm.may_add_allow_rule(c, True{}, f, o, os, inh) == False{} : Bool}
 
 law outside_sandbox_never_adds_allow_rule:
   for c: Bool
   for a: Bool
   for f: Bool
   for o: Bool
-  {Perm.may_add_allow_rule(c, a, f, o, True{}) == False{} : Bool}
+  for inh: Bool
+  {Perm.may_add_allow_rule(c, a, f, o, True{}, inh) == False{} : Bool}
+
+law non_inheriting_never_adds_allow_rule:
+  for c: Bool
+  for a: Bool
+  for f: Bool
+  for o: Bool
+  for os: Bool
+  {Perm.may_add_allow_rule(c, a, f, o, os, False{}) == False{} : Bool}
 
 law sandbox_required_in_edit:
   for fx: Bool
@@ -4877,6 +4888,42 @@ law blocked_folder_grant_requires_edit:
   for fs: Bool
   for ul: Bool
   {Perm.may_grant_blocked_folder(os, Perm.ReadOnly{}, u, fr, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_full:
+  for os: Bool
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, Perm.Full{}, u, fr, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_requires_outside_sandbox:
+  for p: Perm.Permission
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(False{}, p, u, fr, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_forced_read_only:
+  for os: Bool
+  for p: Perm.Permission
+  for u: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, p, u, True{}, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_requires_under_limit:
+  for os: Bool
+  for p: Perm.Permission
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  {Perm.may_grant_blocked_folder(os, p, u, fr, pf, fs, False{}) == False{} : Bool}
 
 law blocked_folder_grant_never_project_folder:
   for os: Bool

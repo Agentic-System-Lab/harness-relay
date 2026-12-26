@@ -1125,7 +1125,7 @@ function ApprovalCard({
             suggestion: part.review.suggestion,
           }
         : undefined;
-  const canAskExplain = Boolean(!reviewing && onExplain && part.detail?.trim() && !guide);
+  const canAskExplain = Boolean(!reviewing && !part.noExplain && onExplain && part.detail?.trim() && !guide);
   const blockedFolderName = part.blockedFolder ? folderShortName(part.blockedFolder) : undefined;
 
   // "Approve for me" still reviewing it: nothing waits for the user yet, so the card does not look as if

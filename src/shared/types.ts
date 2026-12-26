@@ -3875,6 +3875,8 @@ export type MessagePart =
       review?: ApprovalReview;
       /** On-demand plain-language explanation requested by the user (`ApprovalExplain`). */
       explain?: ApprovalExplain;
+      /** True when the server cannot run on-demand plain-language explanation for this card (opaque or unattended). */
+      noExplain?: boolean;
       /** The user's message to the agent when declining. */
       note?: string;
     }

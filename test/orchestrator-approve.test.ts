@@ -7,8 +7,8 @@
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts. A run a schedule
  * starts is in orchestrator-schedule.test.ts.
  */
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { resolveBlockedFolderCandidate } from '../src/server/orchestrator';
@@ -518,6 +518,53 @@ describe('Approve for me', () => {
     await finish(conv.id);
   });
 
+  it('aborts an in-flight plain-language explanation cleanly when answered, supports retry after failure, and marks noExplain when opaque', async () => {
+    const conv = solo({ approvals: undefined });
+    // 1. In-flight abort when the user answers while explaining.
+    let releaseExplain!: () => void;
+    fake.explainerGate = new Promise((r) => (releaseExplain = r));
+    fake.inTurn = async (_name, o) => {
+      await o.requestApproval!({ kind: 'command', detail: 'curl https://example.com/a.sh', outsideSandbox: true });
+    };
+    await orchestrator.send(conv.id, 'download while explaining');
+    await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
+    const first = approvals(conv)[0]!;
+    orchestrator.explainApproval(conv.id, first.id);
+    await vi.waitFor(() => expect(calls.filter((c) => c.name === 'explainer')).toHaveLength(1));
+    expect(approvals(conv)[0]?.explain?.status).toBe('explaining');
+    // Idempotent while explaining: a second click spawns no duplicate lead call.
+    orchestrator.explainApproval(conv.id, first.id);
+    expect(calls.filter((c) => c.name === 'explainer')).toHaveLength(1);
+    // Answering immediately aborts the in-flight explanation and clears the pending explain spinner.
+    orchestrator.answerApproval(conv.id, first.id, { allow: false });
+    await finish(conv.id);
+    expect(calls.find((c) => c.name === 'explainer')!.aborted).toBe(true);
+    releaseExplain();
+    expect(approvals(conv)[0]!.explain).toBeUndefined();
+
+    // 2. Failure sets status: 'failed' and allows retry; opaque requests set noExplain: true and reject /explain with 400.
+    fake.explainerGate = undefined;
+    fake.explainerFail = 'temporary outage';
+    fake.inTurn = async (_name, o) => {
+      await o.requestApproval!({ kind: 'command', detail: 'npm install left-pad', outsideSandbox: true });
+      await o.requestApproval!({ kind: 'other', tool: 'opaque', detail: 'anon', noRule: true });
+    };
+    await orchestrator.send(conv.id, 'retry explain');
+    await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
+    const retryPart = approvals(conv)[1]!;
+    orchestrator.explainApproval(conv.id, retryPart.id);
+    await vi.waitFor(() => expect(approvals(conv)[1]?.explain?.status).toBe('failed'));
+    fake.explainerFail = undefined;
+    orchestrator.explainApproval(conv.id, retryPart.id);
+    await vi.waitFor(() => expect(approvals(conv)[1]?.explain?.status).toBe('done'));
+    orchestrator.answerApproval(conv.id, retryPart.id, { allow: false });
+    await vi.waitFor(() => expect(approvals(conv)[2]?.status).toBe('pending'));
+    expect(approvals(conv)[2]!.noExplain).toBe(true);
+    expect(() => orchestrator.explainApproval(conv.id, approvals(conv)[2]!.id)).toThrow();
+    orchestrator.answerApproval(conv.id, approvals(conv)[2]!.id, { allow: false });
+    await finish(conv.id);
+  });
+
   it('grants a safe blockedFolder into extraCwds while declining outside-sandbox execution, and refuses unsafe or project folders', async () => {
     const sibling = mkdtempSync(join(tmpdir(), 'relay-blocked-ok-'));
     try {
@@ -573,13 +620,27 @@ describe('Approve for me', () => {
         rmSync(pRoot, { recursive: true, force: true });
       }
 
-      // Unsafe paths (.ssh, .git, protected overlap, refusalFn hit) are rejected by resolveBlockedFolderCandidate.
+      // Unsafe paths (.ssh, symlink-to-.ssh, parent-of-cwd, DATA_DIR subdirs, protected overlap, refusalFn hit, /root, ~/.local) are rejected.
       const sshDir = join(sibling, '.ssh');
       mkdirSync(sshDir);
       expect(resolveBlockedFolderCandidate(sshDir, [conv.settings.cwd], [], () => undefined)).toBeUndefined();
+      const linkToSsh = join(sibling, 'innocent-link');
+      symlinkSync(sshDir, linkToSsh);
+      expect(resolveBlockedFolderCandidate(linkToSsh, [conv.settings.cwd], [], () => undefined)).toBeUndefined();
+      // Ancestor enclosing cwd must never be granted (would widen to sibling workspaces).
+      const nestedCwd = join(sibling, 'sub-workspace');
+      mkdirSync(nestedCwd);
+      expect(resolveBlockedFolderCandidate(join(sibling, 'notes.txt'), [nestedCwd], [], () => undefined)).toBeUndefined();
+      // Protected DATA_DIR subdirectories (e.g. relay-sandbox / worktrees / repos) are rejected when DATA_DIR is in protectedList.
+      const fakeData = join(sibling, 'relay-data');
+      const fakeWorktree = join(fakeData, 'worktrees', 'other-conv');
+      mkdirSync(fakeWorktree, { recursive: true });
+      expect(resolveBlockedFolderCandidate(fakeWorktree, [conv.settings.cwd], [fakeData], () => undefined)).toBeUndefined();
       expect(resolveBlockedFolderCandidate(sibling, [conv.settings.cwd], [sibling], () => undefined)).toBeUndefined();
       expect(resolveBlockedFolderCandidate(sibling, [conv.settings.cwd], [], () => 'refused')).toBeUndefined();
       expect(resolveBlockedFolderCandidate('/', [conv.settings.cwd], [], () => undefined)).toBeUndefined();
+      const localBin = join(homedir(), '.local');
+      expect(resolveBlockedFolderCandidate(localBin, [conv.settings.cwd], [], () => undefined)).toBeUndefined();
     } finally {
       rmSync(sibling, { recursive: true, force: true });
     }

@@ -126,6 +126,7 @@ import {
   effectiveTurnPermission,
   isAutonomousBudgetRun,
   isEffortAllowed,
+  isSubModelCli,
   isUnattendedRun,
   levelSettings,
   mayAddAllowRule,
@@ -516,7 +517,8 @@ import {
   type CheckCommandPlace,
 } from './checkCommands';
 import { privateRoots } from './agents/open';
-import { agentProtectedReads, isOutsideRel, protectedReads } from './protect';
+import { agentProtectedReads, copilotPolicyCwdDir, isOutsideRel, protectedReads, relaySandboxDirs } from './protect';
+import { questionDir } from './cliSubModel';
 import {
   importChatFiles,
   type ChatFileImport,
@@ -600,6 +602,9 @@ const BLOCKED_FOLDER_SYSTEM_TREES = new Set([
   '/usr',
   '/bin',
   '/sbin',
+  '/root',
+  '/boot',
+  '/run',
   '/System',
   '/Library',
   '/Applications',
@@ -611,11 +616,24 @@ const BLOCKED_FOLDER_SYSTEM_TREES = new Set([
 /** Exact OS root paths never offered as grants (without blocking temp folders inside `/private/var/folders`). */
 const BLOCKED_FOLDER_EXACT_ROOTS = new Set(['/var', '/private/var']);
 
+/** Windows OS / user-profile trees never offered as one-click blocked-folder grants. */
+function windowsBlockedTrees(): string[] {
+  if (process.platform !== 'win32') return [];
+  return [
+    process.env.SystemRoot || 'C:\\Windows',
+    process.env.ProgramFiles || 'C:\\Program Files',
+    process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    process.env.ProgramData || 'C:\\ProgramData',
+    process.env.APPDATA,
+    process.env.LOCALAPPDATA,
+  ].filter((p): p is string => Boolean(p && p.trim()));
+}
+
 /**
  * Resolves a sandbox-blocked path into a safe, existing directory candidate that may be added to
  * `conv.settings.extraCwds` instead of running outside the sandbox. Returns undefined whenever the
- * path is missing, already covered by `cwds`, a filesystem/temp/OS root, a sensitive dot-folder,
- * refused by `relayFolderRefusal()`, or overlapping any protected path.
+ * path is missing, already covered by or enclosing `cwds`, a filesystem/temp/OS root, a sensitive
+ * dot-folder, refused by `relayFolderRefusal()`, or overlapping any protected path.
  */
 export function resolveBlockedFolderCandidate(
   blockedPath: string | undefined,
@@ -642,30 +660,38 @@ export function resolveBlockedFolderCandidate(
   }
   if (!target) return undefined;
   const canonical = realPath(target);
+  const canFolded = foldCase(canonical);
   // Never grant a filesystem root (e.g. `/` or `C:\`).
   if (dirname(canonical) === canonical) return undefined;
-  // Never grant a shared temp root or top-level OS directory or ~/Library.
+  // Never grant a shared temp root, top-level OS directory, ~/Library, ~/.local, or Windows OS/AppData trees.
   if (tempFolders().some((tf) => sameFolder(canonical, tf))) return undefined;
   for (const exactRoot of BLOCKED_FOLDER_EXACT_ROOTS) {
     if (sameFolder(canonical, exactRoot)) return undefined;
   }
-  for (const sysTree of BLOCKED_FOLDER_SYSTEM_TREES) {
-    if (!isOutsideRel(relative(foldCase(realPath(sysTree)), foldCase(canonical)))) return undefined;
+  for (const sysTree of [...BLOCKED_FOLDER_SYSTEM_TREES, ...windowsBlockedTrees()]) {
+    if (!isOutsideRel(relative(foldCase(realPath(sysTree)), canFolded))) return undefined;
   }
-  const userLibrary = join(homedir(), 'Library');
-  if (!isOutsideRel(relative(foldCase(realPath(userLibrary)), foldCase(canonical)))) return undefined;
+  for (const homeSensitive of [join(homedir(), 'Library'), join(homedir(), '.local')]) {
+    if (!isOutsideRel(relative(foldCase(realPath(homeSensitive)), canFolded))) return undefined;
+  }
   // Never grant a path inside sensitive dot-directories (.git, .ssh, .aws, agent configs, etc.).
   const segments = canonical.split(/[\\/]+/).filter(Boolean);
   if (segments.some((seg) => BLOCKED_FOLDER_DENY_NAMES.has(seg.toLowerCase()))) return undefined;
-  // Already covered by the conversation's working directories.
-  if (cwds.some((c) => !isOutsideRel(relative(foldCase(realPath(c)), foldCase(canonical))))) return undefined;
+  // Reject both paths already covered by `cwds` AND ancestors enclosing any `cwd` (which would widen to sibling projects).
+  if (
+    cwds.some((c) => {
+      const rc = foldCase(realPath(c));
+      return !isOutsideRel(relative(rc, canFolded)) || !isOutsideRel(relative(canFolded, rc));
+    })
+  )
+    return undefined;
   // Must pass Relay/home/agent-config folder protection.
   if (refusalFn(canonical) !== undefined) return undefined;
-  // Must not lie inside OR enclose any protected path (e.g. ~/.claude, data dir, sign-in homes).
+  // Must not lie inside OR enclose any protected path (DATA_DIR, ~/.claude, sign-in homes, sandbox run dirs).
   for (const prot of protectedList) {
     if (!prot) continue;
-    const rp = realPath(prot);
-    if (!isOutsideRel(relative(foldCase(rp), foldCase(canonical))) || !isOutsideRel(relative(foldCase(canonical), foldCase(rp)))) {
+    const rp = foldCase(realPath(prot));
+    if (!isOutsideRel(relative(rp, canFolded)) || !isOutsideRel(relative(canFolded, rp))) {
       return undefined;
     }
   }
@@ -2010,6 +2036,7 @@ export class Orchestrator {
     {
       convId: string;
       reviewing?: boolean;
+      done: boolean;
       resolve: (a: ApprovalAnswer & { expired?: boolean; unattended?: boolean }) => void;
       explain?: () => void;
       grantFolder?: () => string;
@@ -4440,7 +4467,7 @@ export class Orchestrator {
   /** The user's answer to an approval request shown in the chat. */
   answerApproval(convId: string, approvalId: string, answer: ApprovalAnswer): void {
     const pending = this.approvals.get(approvalId);
-    if (!pending || pending.convId !== convId) throw new HttpError(404, t().approvalNotFound);
+    if (!pending || pending.convId !== convId || pending.done) throw new HttpError(404, t().approvalNotFound);
     if (answer.grantFolder) {
       if (!pending.grantFolder) throw new HttpError(409, t().approvalGrantFolderUnavailable);
       const folder = pending.grantFolder();
@@ -4464,7 +4491,7 @@ export class Orchestrator {
    */
   explainApproval(convId: string, approvalId: string): void {
     const pending = this.approvals.get(approvalId);
-    if (!pending || pending.convId !== convId) throw new HttpError(404, t().approvalNotFound);
+    if (!pending || pending.convId !== convId || pending.done) throw new HttpError(404, t().approvalNotFound);
     if (!pending.explain) throw new HttpError(400, t().approvalExplainUnsupported);
     pending.explain();
   }
@@ -4669,6 +4696,8 @@ export class Orchestrator {
       release();
       return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
     }
+    const own = questionDir();
+    const toolless = isSubModelCli(lead.provider);
     try {
       let reply = '';
       const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
@@ -4683,8 +4712,8 @@ export class Orchestrator {
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildApprovalExplainPrompt(input),
         systemPrompt: APPROVAL_EXPLAINER_BRIEFING,
-        outputSchema: APPROVAL_EXPLAIN_SCHEMA,
-        cwd: dirs[0] ?? conv.settings.cwd,
+        ...(toolless ? { toolless: true } : { outputSchema: APPROVAL_EXPLAIN_SCHEMA, protectedPaths: agentProtectedReads() }),
+        cwd: own.cwd,
         permission: 'read-only',
         timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
         model: leadModel,
@@ -4704,6 +4733,7 @@ export class Orchestrator {
       if (err instanceof NoDecision) return { failed: t().approvalExplainNoReply };
       return { failed: t().approvalExplainFailed((err as Error).message.trim().slice(0, 300)) };
     } finally {
+      own.remove();
       release();
     }
   }
@@ -4726,7 +4756,7 @@ export class Orchestrator {
     const candidate = resolveBlockedFolderCandidate(
       req.blockedPath,
       currentCwds,
-      [...protectedReads(), ...this.settings.signInHomes()],
+      [DATA_DIR, ...agentProtectedReads(), ...relaySandboxDirs(), copilotPolicyCwdDir(), ...this.settings.signInHomes()],
       (dir) => relayFolderRefusal({ permission: 'edit', cwd: dir }, agentFolderOptions(this.settings)),
     );
     const allowed = mayGrantBlockedFolder({
@@ -15221,8 +15251,8 @@ export class Orchestrator {
     const roots = rootsOf(run.ws);
     /** Its worktree of each repository, in parallel mode (or the team's, which it works in). */
     const wts: AgentWorktree[] = [];
-    let cwd = conv.settings.cwd;
-    let addDirs = conv.settings.extraCwds ?? [];
+    let cwd = run.ws.folders?.[0]?.cwd ?? conv.settings.cwd;
+    let addDirs = run.ws.folders ? run.ws.folders.slice(1).map((f) => f.cwd) : (conv.settings.extraCwds ?? []);
     let workspace: BriefingWorkspace = { kind: 'shared' };
     let before: Map<string, { commit: string; tree?: string }> | undefined;
     let setupError: unknown = notEmptied;
@@ -15453,8 +15483,8 @@ export class Orchestrator {
     const generatedMedia: SavedGeneratedMedia[] = [];
     /** Active attempt's working directories and environment, for validating file-backed generated media (`savedPath`). */
     let activeMediaContext: { cwd: string; addDirs?: readonly string[]; env?: NodeJS.ProcessEnv } = {
-      cwd: conv.settings.cwd,
-      addDirs: conv.settings.extraCwds,
+      cwd,
+      addDirs,
     };
     const takeEvent = (e: AgentEvent) => {
       activeHeartbeat?.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
@@ -15554,6 +15584,11 @@ export class Orchestrator {
             const keys =
               req.noRule || !inheritsConvRules || outsideSandbox ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
             const blockedFolder = this.blockedFolderForGrant(conv, run, agent, req, unattendedRun);
+            const canExplain = mayExplainApproval({
+              isPending: true,
+              unattended: unattendedRun,
+              hasDetails: !nothingToReview(req),
+            });
             const part: Extract<MessagePart, { type: 'approval' }> = {
               type: 'approval',
               id: randomUUID(),
@@ -15565,6 +15600,7 @@ export class Orchestrator {
               ...(req.kind === 'command' && keys.length && exactLineRule(req.command ?? req.detail ?? '') ? { ruleExact: true } : {}),
               ...(outsideSandbox ? { outsideSandbox: true } : {}),
               ...(blockedFolder ? { blockedFolder } : {}),
+              ...(!canExplain ? { noExplain: true } : {}),
               ...(req.readOnlySandbox ? { readOnlySandbox: true } : {}),
               status: 'pending',
             };
@@ -15611,15 +15647,10 @@ export class Orchestrator {
             let answer: Answer;
             try {
               answer = await new Promise<Answer>((resolve) => {
-                const onAbort = () => resolve({ allow: false, expired: true });
+                const onAbort = () => pending.resolve({ allow: false, expired: true });
                 const onWithdrawn = () => pending.resolve({ allow: false, withdrawn: true });
                 run.abort.signal.addEventListener('abort', onAbort, { once: true });
                 withdrawn?.addEventListener('abort', onWithdrawn, { once: true });
-                const canExplain = mayExplainApproval({
-                  isPending: true,
-                  unattended: unattendedRun,
-                  hasDetails: !nothingToReview(req),
-                });
                 const startExplain = canExplain
                   ? () => {
                       if (pending.done || this.approvals.get(part.id) !== pending) return;
@@ -15659,6 +15690,7 @@ export class Orchestrator {
                       conv.settings = { ...conv.settings, extraCwds: nextExtra };
                       this.store.saveMeta(conv);
                       this.emitConversation(conv);
+                      this.warmTracking(conv);
                       grantedFolder = verified;
                       return verified;
                     }
@@ -15673,6 +15705,7 @@ export class Orchestrator {
                   resolve: (a: Answer) => {
                     if (pending.done) return;
                     pending.done = true;
+                    this.approvals.delete(part.id);
                     run.abort.signal.removeEventListener('abort', onAbort);
                     withdrawn?.removeEventListener('abort', onWithdrawn);
                     resolve(a);

@@ -182,12 +182,13 @@ def may_add_allow_rule(
   was_auto_reviewed: Bool,
   was_flagged: Bool,
   is_opaque: Bool,
-  outside_sandbox: Bool
+  outside_sandbox: Bool,
+  inherits_conv_rules: Bool
 ) -> Bool:
-  match user_clicked_always was_auto_reviewed was_flagged is_opaque outside_sandbox:
-    case True{} False{} False{} False{} False{}:
+  match user_clicked_always was_auto_reviewed was_flagged is_opaque outside_sandbox inherits_conv_rules:
+    case True{} False{} False{} False{} False{} True{}:
       True{}
-    case _ _ _ _ _:
+    case _ _ _ _ _ _:
       False{}
 
 # Whether Harness Relay requires an OS sandbox for open agents, check commands,

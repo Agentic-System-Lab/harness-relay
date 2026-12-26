@@ -6807,19 +6807,30 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const wasAutoReviewed of bools)
         for (const wasFlagged of bools)
           for (const isOpaque of bools)
-            for (const outsideSandbox of bools) {
-              const tsAdd = mayAddAllowRule({
-                userClickedAlways,
-                wasAutoReviewed,
-                wasFlagged,
-                isOpaque,
-                outsideSandbox,
-                inheritsConvRules: true,
-              });
-              const bendAdd = perm.may_add_allow_rule!(userClickedAlways, wasAutoReviewed, wasFlagged, isOpaque, outsideSandbox);
-              expect(tsAdd, JSON.stringify({ userClickedAlways, wasAutoReviewed, wasFlagged, isOpaque, outsideSandbox })).toBe(bendAdd);
-              if (outsideSandbox || wasFlagged || wasAutoReviewed || isOpaque) expect(tsAdd).toBe(false);
-            }
+            for (const outsideSandbox of bools)
+              for (const inheritsConvRules of bools) {
+                const tsAdd = mayAddAllowRule({
+                  userClickedAlways,
+                  wasAutoReviewed,
+                  wasFlagged,
+                  isOpaque,
+                  outsideSandbox,
+                  inheritsConvRules,
+                });
+                const bendAdd = perm.may_add_allow_rule!(
+                  userClickedAlways,
+                  wasAutoReviewed,
+                  wasFlagged,
+                  isOpaque,
+                  outsideSandbox,
+                  inheritsConvRules,
+                );
+                expect(
+                  tsAdd,
+                  JSON.stringify({ userClickedAlways, wasAutoReviewed, wasFlagged, isOpaque, outsideSandbox, inheritsConvRules }),
+                ).toBe(bendAdd);
+                if (outsideSandbox || wasFlagged || wasAutoReviewed || isOpaque || !inheritsConvRules) expect(tsAdd).toBe(false);
+              }
 
     for (const isPending of bools)
       for (const unattended of bools)
