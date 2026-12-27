@@ -15,16 +15,34 @@ import {
   mergeProjectAskThread,
   messageTargetKind,
   projectAskApplyDelta,
+  projectAskAutoOpensPanel,
+  projectAskButtonStatus,
   projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskEntryWakesTask,
   projectAskHasContent,
+  projectAskHeaderOpenTarget,
+  projectAskIsUnread,
   projectAskMergeMessage,
+  projectAskScenario,
+  projectAskSeenAdvances,
+  projectAskShowsDiagnose,
   projectAskToolless,
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
+  summarizeProjectAsks,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
+import {
+  buildProjectDiagnosePrompt,
+  buildProjectPrioritizePrompt,
+  markProjectAskSeenValue,
+  parseProjectAskSeen,
+  projectAskStarters,
+} from '../src/web/projectAsk';
+import { en } from '../src/web/locales/en';
+import { zhTW } from '../src/web/locales/zh-TW';
 import {
   FOLDER_MIME_TYPE,
   NATIVE_OFF_SUPPORT,
@@ -1597,5 +1615,121 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
 
     expect(store.projectAskThread('p-prune', askId)).toBeUndefined();
     expect(existsSync(oldDiskPath)).toBe(false);
+  });
+
+  it('computes header button status, open target, auto-open gate, dynamic starter scenarios, contextual diagnose/prioritize prompts, and cross-reload seen persistence', async () => {
+    // Pure invariants & header summary across streaming, unread done/error, aborted, and viewing states.
+    expect(projectAskButtonStatus(true, 'done', true, false)).toBe('streaming');
+    expect(projectAskButtonStatus(false, 'done', true, false)).toBe('unread-done');
+    expect(projectAskButtonStatus(false, 'error', true, false)).toBe('unread-error');
+    expect(projectAskButtonStatus(false, 'aborted', true, false)).toBe('idle');
+    expect(projectAskButtonStatus(false, 'done', true, true)).toBe('idle');
+    expect(projectAskButtonStatus(false, 'done', false, false)).toBe('idle');
+
+    expect(projectAskHeaderOpenTarget(true, false)).toBe('streaming');
+    expect(projectAskHeaderOpenTarget(false, true)).toBe('latest');
+    expect(projectAskHeaderOpenTarget(false, false)).toBe('new');
+
+    expect(projectAskAutoOpensPanel('ask-lead', true, true)).toBe(true);
+    expect(projectAskAutoOpensPanel('ask-lead', false, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', true, false)).toBe(false);
+    expect(projectAskAutoOpensPanel('all-tasks', true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('named-task', true, true)).toBe(false);
+
+    expect(projectAskScenario('clarifying', true, false)).toBe('clarifying');
+    expect(projectAskScenario('planning', false, false)).toBe('planning');
+    expect(projectAskScenario('plan-review', false, false)).toBe('planning');
+    expect(projectAskScenario('no-tasks', false, false)).toBe('planning');
+    expect(projectAskScenario('active', true, true)).toBe('trouble');
+    expect(projectAskScenario('active', false, true)).toBe('complete');
+    expect(projectAskScenario('active', false, false)).toBe('active');
+
+    expect(projectAskShowsDiagnose('active', true)).toBe(true);
+    expect(projectAskShowsDiagnose('active', false)).toBe(false);
+    expect(projectAskShowsDiagnose('clarifying', true)).toBe(false);
+    expect(projectAskShowsDiagnose('no-tasks', true)).toBe(false);
+
+    for (const entry of ['header', 'quick-bar', 'starter-chip', 'diagnose', 'composer-ask'] as const) {
+      expect(projectAskEntryWakesTask(entry)).toBe(false);
+    }
+
+    expect(projectAskIsUnread(true, true, false)).toBe(true);
+    expect(projectAskIsUnread(true, true, true)).toBe(false);
+    expect(projectAskIsUnread(true, false, false)).toBe(false);
+    expect(projectAskSeenAdvances(200, 100)).toBe(true);
+    expect(projectAskSeenAdvances(100, 100)).toBe(false);
+    expect(projectAskSeenAdvances(50, 100)).toBe(false);
+
+    // Cross-reload seen parser & monotonic updater (bounded to 200 entries).
+    expect(parseProjectAskSeen(null)).toEqual({});
+    expect(parseProjectAskSeen('not json')).toEqual({});
+    expect(parseProjectAskSeen('[]')).toEqual({});
+    expect(parseProjectAskSeen(JSON.stringify({ g1: 123, bad: -1, str: 'x' }))).toEqual({ g1: 123 });
+    const afterAdvance = markProjectAskSeenValue({ g1: 100 }, 'g1', 250);
+    expect(afterAdvance).toEqual({ g1: 250 });
+    expect(markProjectAskSeenValue(afterAdvance, 'g1', 200)).toEqual({ g1: 250 });
+
+    // Starter chips & contextual diagnosis/prioritization prompts in both locales.
+    for (const locale of [en, zhTW]) {
+      for (const scenario of ['clarifying', 'planning', 'trouble', 'complete', 'active'] as const) {
+        const chips = projectAskStarters(scenario, locale.taskGroup.askProject);
+        expect(chips).toHaveLength(3);
+        for (const c of chips) {
+          expect(c.label.trim().length).toBeGreaterThan(0);
+          expect(c.prompt.trim().length).toBeGreaterThan(0);
+        }
+      }
+      const diag = buildProjectDiagnosePrompt(
+        { blockedCards: 2, stalledTasks: ['API'], failedTasks: ['UI'], attentionTasks: 1 },
+        locale.taskGroup.askProject,
+      );
+      expect(diag).toContain('API');
+      expect(diag).toContain('UI');
+      const prio = buildProjectPrioritizePrompt(3, locale.taskGroup.askProject);
+      expect(prio).toContain('3');
+    }
+
+    // Store hydrates `ProjectAskSummary.updatedAt` onto TaskBoard messages and summarizeProjectAsks orders newest first.
+    const origRunner = runners.claude;
+    runners.claude = {
+      ...origRunner,
+      async run() {
+        return {
+          text: '{"answer":"All good.","suggestedTasks":[],"suggestedAdjustment":null}',
+          structured: { answer: 'All good.', suggestedTasks: [], suggestedAdjustment: null },
+        };
+      },
+    };
+    try {
+      store.createGroup({ id: 'p-meta', name: 'Meta Project' });
+      store.setTaskGroup('p-meta', true, 'Verify updatedAt hydration');
+      const first = orchestrator.startProjectAsk('p-meta', 'First question');
+      await orchestrator.projectAsksSettled();
+      const second = orchestrator.startProjectAsk('p-meta', 'Second question');
+      await orchestrator.projectAsksSettled();
+
+      const board = store.taskBoard('p-meta')!;
+      const askMsgs = board.messages.filter((m) => m.toLead && m.ask);
+      expect(askMsgs).toHaveLength(2);
+      expect(askMsgs[0]!.ask!.updatedAt).toBeGreaterThan(0);
+      expect(askMsgs[1]!.ask!.updatedAt).toBeGreaterThanOrEqual(askMsgs[0]!.ask!.updatedAt!);
+
+      const unreadSummary = summarizeProjectAsks(board.messages, 0, null);
+      expect(unreadSummary.threads.map((th) => th.threadId)).toEqual([second.thread.id, first.thread.id]);
+      expect(unreadSummary.buttonStatus).toBe('unread-done');
+      expect(unreadSummary.headerOpenTarget).toBe('latest');
+      expect(unreadSummary.headerTargetId).toBe(second.thread.id);
+
+      // Viewing the latest thread clears the unread button status.
+      const viewingSummary = summarizeProjectAsks(board.messages, 0, second.thread.id);
+      expect(viewingSummary.buttonStatus).toBe('idle');
+
+      // Marking seen up to latestTerminalUpdatedAt keeps it idle even after closing the panel.
+      const seenSummary = summarizeProjectAsks(board.messages, unreadSummary.latestTerminalUpdatedAt!, null);
+      expect(seenSummary.buttonStatus).toBe('idle');
+      expect(seenSummary.threads.every((th) => !th.unread)).toBe(true);
+    } finally {
+      runners.claude = origRunner;
+    }
   });
 });

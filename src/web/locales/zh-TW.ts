@@ -1505,6 +1505,71 @@ export const zhTW = {
       requestAdjustment: '請首席成員提出調整建議',
       adjustmentRequested: '已啟動調整檢視',
       adjustmentBusy: '目前正在檢視或套用專案調整，請稍後再試。',
+      headerBtn: '問首席成員',
+      headerBtnTitle: '向首席成員詢問整個專案（唯讀，不會喚醒任務）',
+      headerBtnStreaming: '首席成員正在回答專案問題…',
+      headerBtnUnread: '首席成員已有新的專案回答',
+      headerBtnError: '首席成員的專案回答未完成',
+      quickLabel: '快速詢問首席成員',
+      quickPlaceholder: '問首席成員關於這個專案的任何事（唯讀，不會喚醒任務）…',
+      newQuestion: '新問題',
+      newQuestionTitle: '向首席成員提出新的專案問題',
+      historyLabel: '先前的專案問答',
+      panelWelcome:
+        '向首席成員詢問整個專案的進度、卡點、風險或檔案內容；全程唯讀、在背景回答、不會喚醒任務，需要時也能一鍵轉交給特定任務或提出調整建議。',
+      diagnoseBtn: '請首席成員診斷卡關',
+      diagnoseTitle: '請首席成員唯讀診斷目前的卡關與阻礙',
+      prioritizeBtn: '請首席成員整理優先順序',
+      prioritizeTitle: '請首席成員唯讀整理待我處理事項的優先順序',
+      diagnosePrompt: (opts: {
+        blockedCards: number;
+        stalledTasks: readonly string[];
+        failedTasks: readonly string[];
+        attentionTasks: number;
+      }) => {
+        const parts: string[] = [];
+        if (opts.blockedCards > 0) parts.push(`${opts.blockedCards} 張卡住的看板卡片`);
+        if (opts.stalledTasks.length > 0) parts.push(`阻擋下游的任務（${opts.stalledTasks.join('、')}）`);
+        if (opts.failedTasks.length > 0) parts.push(`自動啟動失敗的任務（${opts.failedTasks.join('、')}）`);
+        if (opts.attentionTasks > 0) parts.push(`${opts.attentionTasks} 個待處理任務`);
+        const detail = parts.length ? `目前有 ${parts.join('、')}。` : '';
+        return `${detail}請幫我診斷這個專案現在卡在哪裡、根本原因是什麼，以及我最應該先採取哪一步。`;
+      },
+      prioritizePrompt: (count: number) =>
+        `目前「待我處理」有 ${count} 個項目。請幫我整理優先順序，說明哪一項影響最大、應該先處理，以及建議的處理方式。`,
+      starters: {
+        clarifying: [
+          { label: '評估目標還缺哪些細節', prompt: '請檢視目前的專案目標、附件與專案資料夾，評估還缺哪些關鍵細節、限制或驗收標準。' },
+          { label: '列出主要風險與假設', prompt: '在開始拆解任務之前，這個專案有哪些最需要注意的風險、隱藏假設或依賴？' },
+          { label: '建議怎麼拆成執行任務', prompt: '以目前的目標與資料夾內容，你建議這個專案應該怎麼拆分成幾個清楚的執行任務？' },
+        ],
+        planning: [
+          { label: '檢視目前的規劃與假設', prompt: '請幫我檢視這個專案目前的目標、規劃與假設，有沒有容易遺漏或前後矛盾的地方？' },
+          { label: '哪些任務最容易卡關？', prompt: '依目前的目標與分工方向，哪幾個環節最容易卡住或需要我提前確認？' },
+          { label: '確認目標與資料夾是否對齊', prompt: '請對照專案目標與專案資料夾現有檔案，說明目前已經具備什麼、還缺少什麼。' },
+        ],
+        trouble: [
+          { label: '現在卡在哪裡？', prompt: '請幫我診斷這個專案目前卡在哪裡，列出所有卡住的任務、卡片或待決事項與原因。' },
+          { label: '我最該先處理哪一項？', prompt: '在目前所有待處理與卡關項目裡，哪一項影響最大、我最應該先處理？請給我具體建議。' },
+          { label: '怎麼調整分工比較順？', prompt: '考量目前的卡點與各任務進度，是否需要新增任務、調整分工或重排依賴？' },
+        ],
+        complete: [
+          { label: '檢查目標還缺什麼沒完成', prompt: '請對照專案目標、需求規格與各任務成果，檢查是否還有遺漏或未完成的地方。' },
+          { label: '總結目前成果與待確認事項', prompt: '請幫我整理這個專案目前完成的重點成果、產出檔案，以及最後還需要我確認的事項。' },
+          {
+            label: '有沒有遺漏的風險或收尾工作？',
+            prompt: '在正式結案前，請檢查各任務與專案資料夾裡是否還有殘留風險、未分享修改或收尾工作。',
+          },
+        ],
+        active: [
+          { label: '整理目前進度與風險', prompt: '請幫我整理這個專案目前的整體進度、各任務完成狀況，以及最需要注意的風險。' },
+          { label: '接下來該先推哪個任務？', prompt: '依目前的依賴關係與進度，接下來最應該優先推進哪個任務？有沒有需要我介入的地方？' },
+          {
+            label: '檢查各任務有沒有缺漏或衝突',
+            prompt: '請檢查各任務目前的產出、看板卡片與專案訊息，有沒有重複工作、介面衝突或漏掉的項目。',
+          },
+        ],
+      },
     },
     turnBack: '改回一般群組',
     newTask: '新任務',
@@ -7132,7 +7197,7 @@ export const zhTW = {
       },
       {
         title: '專案',
-        body: '從「新對話」或群組 ⋯ 建立專案。先在唯讀對話釐清規格（重釐清會回到原對話），用專案帳本同步決策與約束；專案訊息支援語音輸入，預設由首席成員背景回答並可傳訊給各任務。',
+        body: '從「新對話」或群組 ⋯ 建立專案。先釐清規格並用帳本同步約束；頁首與進度下方的「問首席成員」提供情境範例與卡關診斷，發問即展開右側唯讀面板，不喚醒任務。',
       },
       {
         title: '其他裝置直連',

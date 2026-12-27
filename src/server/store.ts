@@ -5740,11 +5740,11 @@ export class Store {
     const placeholders = askIds.map(() => '?').join(', ');
     const threads = this.db
       .prepare(
-        `SELECT id, lead_provider, lead_name
+        `SELECT id, lead_provider, lead_name, updated_at
          FROM project_ask_threads
          WHERE group_id = ? AND id IN (${placeholders})`,
       )
-      .all(groupId, ...askIds) as { id: string; lead_provider: Provider; lead_name: string }[];
+      .all(groupId, ...askIds) as { id: string; lead_provider: Provider; lead_name: string; updated_at: number }[];
     if (!threads.length) return messages;
     const stats = this.db
       .prepare(
@@ -5779,6 +5779,7 @@ export class Store {
         turns: Number(st?.turns ?? 1),
         leadProvider: th.lead_provider,
         leadName: th.lead_name,
+        updatedAt: Number(th.updated_at),
         ...(attachments?.length ? { attachments } : {}),
       });
     }

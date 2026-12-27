@@ -8326,3 +8326,105 @@ law pending_messages_stay_collapsed_within_preview_unless_expanded:
   for has_target: Bool
   {Proj.pending_messages_expanded(False{}, has_target, False{}) == False{} : Bool}
 
+# Project-page Ask-the-Lead discovery, auto-open, contextual diagnosis & cross-reload unread:
+law project_ask_btn_streaming_always_wins:
+  for term: Proj.ProjectAskTerminal
+  for unread: Bool
+  for viewing: Bool
+  {Proj.project_ask_button_status(True{}, term, unread, viewing) == Proj.PAskBtnStreaming{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_unread_done_when_not_viewing:
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermDone{}, True{}, False{}) == Proj.PAskBtnUnreadDone{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_unread_error_when_not_viewing:
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermError{}, True{}, False{}) == Proj.PAskBtnUnreadError{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_viewing_clears_unread:
+  for term: Proj.ProjectAskTerminal
+  for unread: Bool
+  {Proj.project_ask_button_status(False{}, term, unread, True{}) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_aborted_never_unread:
+  for unread: Bool
+  for viewing: Bool
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermAborted{}, unread, viewing) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_seen_is_idle:
+  for term: Proj.ProjectAskTerminal
+  for viewing: Bool
+  {Proj.project_ask_button_status(False{}, term, False{}, viewing) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_header_prefers_streaming:
+  for has_hist: Bool
+  {Proj.project_ask_header_open_target(True{}, has_hist) == Proj.PAskOpenStreaming{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_header_falls_back_to_latest:
+  {Proj.project_ask_header_open_target(False{}, True{}) == Proj.PAskOpenLatest{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_header_opens_new_when_empty:
+  {Proj.project_ask_header_open_target(False{}, False{}) == Proj.PAskOpenNew{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_auto_opens_only_on_successful_lead_ask:
+  {Proj.project_ask_auto_opens_panel(Proj.TargetAskLead{}, True{}, True{}) == True{} : Bool}
+
+law project_ask_auto_open_never_on_broadcast:
+  for ok: Bool
+  for has_id: Bool
+  {Proj.project_ask_auto_opens_panel(Proj.TargetAllTasks{}, ok, has_id) == False{} : Bool}
+
+law project_ask_auto_open_never_on_named_task:
+  for ok: Bool
+  for has_id: Bool
+  {Proj.project_ask_auto_opens_panel(Proj.TargetNamedTask{}, ok, has_id) == False{} : Bool}
+
+law project_ask_auto_open_never_on_failure:
+  for target: Proj.MessageRecipientKind
+  for has_id: Bool
+  {Proj.project_ask_auto_opens_panel(target, False{}, has_id) == False{} : Bool}
+
+law project_ask_scenario_clarifying_always_clarifying:
+  for trouble: Bool
+  for complete: Bool
+  {Proj.project_ask_scenario(Proj.PAskPhaseClarifying{}, trouble, complete) == Proj.PAskScenClarifying{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_trouble_overrides_complete:
+  for complete: Bool
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, True{}, complete) == Proj.PAskScenTrouble{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_complete_without_trouble:
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, False{}, True{}) == Proj.PAskScenComplete{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_in_progress:
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, False{}, False{}) == Proj.PAskScenActive{} : Proj.ProjectAskScenario}
+
+law project_ask_diagnose_shown_only_on_active_trouble:
+  {Proj.project_ask_shows_diagnose(Proj.PAskPhaseActive{}, True{}) == True{} : Bool}
+
+law project_ask_diagnose_hidden_without_trouble:
+  for phase: Proj.ProjectAskPhase
+  {Proj.project_ask_shows_diagnose(phase, False{}) == False{} : Bool}
+
+law project_ask_diagnose_hidden_when_clarifying:
+  for trouble: Bool
+  {Proj.project_ask_shows_diagnose(Proj.PAskPhaseClarifying{}, trouble) == False{} : Bool}
+
+law project_ask_no_entry_ever_wakes_task:
+  for entry: Proj.ProjectAskEntry
+  {Proj.project_ask_entry_wakes_task(entry) == False{} : Bool}
+
+law project_ask_unread_requires_unseen_terminal_not_viewing:
+  {Proj.project_ask_is_unread(True{}, True{}, False{}) == True{} : Bool}
+
+law project_ask_unread_cleared_when_viewing:
+  for has_term: Bool
+  for after_seen: Bool
+  {Proj.project_ask_is_unread(has_term, after_seen, True{}) == False{} : Bool}
+
+law project_ask_unread_false_when_not_newer:
+  for has_term: Bool
+  for viewing: Bool
+  {Proj.project_ask_is_unread(has_term, False{}, viewing) == False{} : Bool}
+
+law project_ask_seen_never_regresses:
+  {Proj.project_ask_seen_advances(False{}) == False{} : Bool}
+

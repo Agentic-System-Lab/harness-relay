@@ -88,6 +88,11 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     await composer.getByRole('textbox').fill('What was delivered for auth? e2e:askbadroute');
     await composer.getByRole('button', { name: 'Ask', exact: true }).click();
 
+    // Submitting an Ask-the-Project question automatically opens the right-hand side panel.
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel).toHaveClass(/side-follow-up-panel/);
+
     // Sent question appears directly in Project messages as "You → Lead member" with a link to view the answer.
     const askRow = page.locator('.task-message').filter({ hasText: 'What was delivered for auth?' });
     await expect(askRow).toBeVisible({ timeout: TURN_MS });
@@ -96,6 +101,10 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
 
     const viewLink = askRow.getByRole('button', { name: /View lead member answer/ });
     await expect(viewLink).toBeVisible({ timeout: TURN_MS });
+
+    // Close the auto-opened panel to verify reopening it from Project messages works seamlessly too.
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(panel).toHaveCount(0);
 
     // Verify strictly read-only isolation: task_messages holds the You → Lead member row,
     // zero tasks have waiting messages, zero tasks were woken, and project stays 100% complete.
@@ -120,9 +129,7 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
 
     // Click the link in Project messages -> right-hand side panel (reusing .side-follow-up-panel) slides out.
     await viewLink.click();
-    const panel = page.locator('.project-ask-side-panel');
     await expect(panel).toBeVisible();
-    await expect(panel).toHaveClass(/side-follow-up-panel/);
     await expect(panel).toContainText('Overview for “Launch v2”');
     await expect(panel).toContainText('Read-only');
 
@@ -349,24 +356,6 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       await expect(composer.getByRole('combobox')).toHaveValue('__lead__');
       await composer.getByRole('textbox').fill(question);
       await composer.getByRole('button', { name: lang === 'zh-TW' ? '詢問' : 'Ask', exact: true }).click();
-      const row = page.locator('.task-message').filter({ hasText: question });
-      const link = row.getByRole('button', { name: new RegExp(viewLabel) });
-      await expect(link).toBeVisible({ timeout: TURN_MS });
-
-      for (const vp of [
-        { width: 1280, height: 800 },
-        { width: 768, height: 1024 },
-        { width: 390, height: 844 },
-        { width: 320, height: 568 },
-      ]) {
-        await page.setViewportSize(vp);
-        const overflowClosed = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-        expect(overflowClosed, `${lang} closed at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
-      }
-
-      // Open the right-hand side panel and verify zero horizontal overflow across all widths too.
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await link.click();
       const panel = page.locator('.project-ask-side-panel');
       await expect(panel).toBeVisible();
       await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(1, { timeout: TURN_MS });
@@ -381,7 +370,24 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
         const overflowOpen = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflowOpen, `${lang} open panel at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
       }
+
+      await page.setViewportSize({ width: 1280, height: 800 });
       await panel.getByRole('button', { name: lang === 'zh-TW' ? '關閉' : 'Close', exact: true }).click();
+      await expect(panel).toHaveCount(0);
+
+      const row = page.locator('.task-message').filter({ hasText: question });
+      await expect(row.getByRole('button', { name: new RegExp(viewLabel) })).toBeVisible({ timeout: TURN_MS });
+
+      for (const vp of [
+        { width: 1280, height: 800 },
+        { width: 768, height: 1024 },
+        { width: 390, height: 844 },
+        { width: 320, height: 568 },
+      ]) {
+        await page.setViewportSize(vp);
+        const overflowClosed = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflowClosed, `${lang} closed at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+      }
     }
   });
 
@@ -530,18 +536,182 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       rmSync(folderRoot, { recursive: true, force: true });
     }
   });
+
+  test('supports header Ask lead blank mode, first-screen Quick Ask bar & single-row dynamic starter chips, and in-panel New question & history switcher', async ({
+    page,
+    relay,
+  }) => {
+    const { groupId } = await createCompletedProject(relay);
+    await page.goto(`${relay.base}/#/task/${groupId}`);
+
+    // Header "Ask lead" button opens blank new-question mode when no ask history exists yet.
+    const headerAskBtn = page.locator('.task-ask-lead-btn');
+    await expect(headerAskBtn).toBeVisible();
+    await expect(headerAskBtn).toHaveAttribute('aria-expanded', 'false');
+    await headerAskBtn.click();
+
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    await expect(headerAskBtn).toHaveAttribute('aria-expanded', 'true');
+    await expect(panel.locator('.project-ask-welcome')).toBeVisible();
+    await expect(panel.locator('.project-ask-welcome .lead-ask-starter')).toHaveCount(3);
+
+    // Click a starter prompt directly inside blank mode -> starts a persisted read-only Q&A without waking tasks.
+    await panel.locator('.project-ask-welcome .lead-ask-starter').first().click();
+    await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(1, { timeout: TURN_MS });
+    await expect(panel.locator('.project-ask-new-btn')).toBeVisible();
+
+    // Create a second Q&A via in-panel "+ New question", then switch between both via history pills.
+    await panel.locator('.project-ask-new-btn').click();
+    await expect(panel.locator('.project-ask-welcome')).toBeVisible();
+    await expect(panel.locator('.project-ask-history-pill')).toHaveCount(1);
+    await panel.locator('.side-follow-up-input-row textarea').fill('Second question from side panel e2e:asknoroute');
+    await panel.locator('.side-follow-up-send.primary').click();
+    await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(1, { timeout: TURN_MS });
+    await expect(panel.locator('.project-ask-history-pill')).toHaveCount(2);
+
+    // Switch back to the first Q&A thread via the history pill bar, then toggle panel closed via header button.
+    await panel.locator('.project-ask-history-pill').nth(1).click();
+    await expect(panel.locator('.project-ask-history-pill').nth(1)).toHaveAttribute('aria-current', 'true');
+    await headerAskBtn.click();
+    await expect(panel).toHaveCount(0);
+
+    // First-screen Quick Ask strip sits right under Project progress with single-row non-wrapping starter chips.
+    const quickAsk = page.locator('.project-quick-ask');
+    await expect(quickAsk).toBeVisible();
+    const chips = quickAsk.locator('.project-quick-ask-chip');
+    await expect(chips).toHaveCount(3);
+    const sameRow = await chips.evaluateAll((els) => {
+      const tops = els.map((e) => Math.round(e.getBoundingClientRect().top));
+      return tops.every((t) => Math.abs(t - tops[0]!) <= 2);
+    });
+    expect(sameRow).toBe(true);
+
+    // Submitting a question from Quick Ask bar auto-opens the side panel and adds a 3rd history pill (still 0 woken tasks).
+    await quickAsk.locator('.project-quick-ask-input').fill('Quick bar status check e2e:asknoroute');
+    await quickAsk.locator('.project-quick-ask-submit').click();
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(1, { timeout: TURN_MS });
+    await expect(panel.locator('.project-ask-history-pill')).toHaveCount(3);
+
+    const board = await relay.api<TaskBoard>(`/api/groups/${groupId}/task`);
+    expect(board.waiting).toEqual({});
+  });
+
+  test('shows contextual Ask lead to diagnose & Ask lead to prioritize shortcuts only when trouble/pending items exist and never wakes tasks', async ({
+    page,
+    relay,
+  }) => {
+    const { groupId, ids } = await createCompletedProject(relay);
+    await page.goto(`${relay.base}/#/task/${groupId}`);
+
+    // Clean 100% project without trouble hides both diagnose and prioritize shortcuts.
+    await expect(page.locator('.project-progress-diagnose')).toHaveCount(0);
+    await expect(page.locator('.project-pending-prioritize')).toHaveCount(0);
+
+    // Add a blocked board card -> Project progress surfaces "Ask lead to diagnose" and starter chips switch to trouble scenario.
+    await relay.api(`/api/groups/${groupId}/task/cards`, {
+      body: { title: 'OAuth callback failing', status: 'blocked', threadId: ids['Auth API']! },
+    });
+    await page.reload();
+
+    const diagnoseBtn = page.locator('.project-progress-diagnose');
+    await expect(diagnoseBtn).toBeVisible();
+    await expect(page.locator('.project-quick-ask-chip').first()).toContainText('What is blocked right now?');
+
+    // Clicking "Ask lead to diagnose" sends a read-only diagnosis prompt and auto-opens the side panel.
+    await diagnoseBtn.click();
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('blocked board card');
+    await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('Overview for “Launch v2”', {
+      timeout: TURN_MS,
+    });
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Trigger a proposed project adjustment so For me to handle has count > 0 -> "Ask lead to prioritize" appears.
+    await relay.api(`/api/groups/${groupId}/task/adjustments`, {
+      body: { version: null, request: 'Scope updated. e2e:adjustments' },
+    });
+    await expect
+      .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${groupId}/task`)).adjustmentPlan?.state, {
+        timeout: TURN_MS,
+      })
+      .toBe('proposed');
+    await page.reload();
+    const prioritizeBtn = page.locator('.project-pending-prioritize');
+    await expect(prioritizeBtn).toBeVisible();
+    await prioritizeBtn.click();
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('For me to handle');
+    await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('Overview for “Launch v2”', {
+      timeout: TURN_MS,
+    });
+
+    const board = await relay.api<TaskBoard>(`/api/groups/${groupId}/task`);
+    expect(board.waiting).toEqual({});
+  });
+
+  test('persists header Ask lead unread indicator across page reloads until the user opens the answer', async ({ page, relay }) => {
+    const { groupId } = await createCompletedProject(relay, {
+      tasks: [{ title: 'Auth API', purpose: 'Implement OAuth login' }],
+    });
+    await page.goto(`${relay.base}/#/task/${groupId}`);
+
+    // Submit a slow ask from Quick Ask, then immediately close the auto-opened panel before it completes.
+    await page.locator('.project-quick-ask-input').fill('Slow background check e2e:slowask=2 e2e:asknoroute');
+    await page.locator('.project-quick-ask-submit').click();
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(panel).toHaveCount(0);
+
+    // Wait for background completion -> header button surfaces unread green dot, and keeps it after a full reload.
+    await expect
+      .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${groupId}/task`)).messages[0]?.ask?.status, {
+        timeout: TURN_MS,
+      })
+      .toBe('done');
+    const headerBtn = page.locator('.task-ask-lead-btn');
+    await expect(headerBtn).toHaveClass(/unread/, { timeout: TURN_MS });
+    await expect(headerBtn.locator('.task-ask-btn-dot.unread')).toBeVisible();
+
+    await page.reload();
+    await expect(headerBtn).toHaveClass(/unread/, { timeout: TURN_MS });
+    await expect(headerBtn.locator('.task-ask-btn-dot.unread')).toBeVisible();
+
+    // Clicking the header button opens the completed answer and clears the unread badge permanently across reload.
+    await headerBtn.click();
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('Overview for “Launch v2”', {
+      timeout: TURN_MS,
+    });
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(headerBtn).not.toHaveClass(/unread/);
+    await expect(headerBtn.locator('.task-ask-btn-dot')).toHaveCount(0);
+
+    await page.reload();
+    await expect(headerBtn).not.toHaveClass(/unread/);
+    await expect(headerBtn.locator('.task-ask-btn-dot')).toHaveCount(0);
+  });
 });
 
 test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
   const { defaultBrowserType: _unused, ...pixel7 } = devices['Pixel 7'];
   test.use(pixel7);
 
-  test('keeps select, attach, message link, and side panel controls at >= 44px touch height with desktop-consistent context spacing', async ({
+  test('keeps select, attach, message link, first-screen Quick Ask, header Ask lead, and side panel controls at >= 44px touch height with desktop-consistent context spacing', async ({
     page,
     relay,
   }) => {
     const { groupId } = await createCompletedProject(relay);
     await page.goto(`${relay.base}/#/task/${groupId}`);
+
+    // Header Ask lead & Quick Ask controls all satisfy >= 44px touch height on mobile.
+    expect((await page.locator('.task-ask-lead-btn').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect((await page.locator('.project-quick-ask-input').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect((await page.locator('.project-quick-ask-submit').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect((await page.locator('.project-quick-ask-chip').first().boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
 
     const composer = page.locator('.task-composer');
     const selectBox = await composer.getByRole('combobox').boundingBox();
@@ -557,15 +727,10 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     expect(submitBox?.height ?? 0).toBeGreaterThanOrEqual(44);
     await submitBtn.click();
 
-    const askLink = page.locator('.task-message-ask-link').first();
-    await expect(askLink).toBeVisible({ timeout: TURN_MS });
-    await expect(askLink).toContainText('View lead member answer', { timeout: TURN_MS });
-    const askLinkBox = await askLink.boundingBox();
-    expect(askLinkBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-    await askLink.click();
-
+    // Auto-opens the full-screen side panel on mobile.
     const panel = page.locator('.project-ask-side-panel');
     await expect(panel).toBeVisible();
+    expect((await panel.locator('.project-ask-new-btn').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
 
     const assertContextSpacing = async () => {
       const jumpBtn = panel.locator('.side-follow-up-jump');
@@ -617,5 +782,13 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     await assertContextSpacing();
     const tabletOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(tabletOverflow).toBeLessThanOrEqual(1);
+
+    // Close panel and verify the Project Messages link also keeps >= 44px touch height.
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    const askLink = page.locator('.task-message-ask-link').first();
+    await expect(askLink).toBeVisible({ timeout: TURN_MS });
+    await expect(askLink).toContainText('View lead member answer', { timeout: TURN_MS });
+    expect((await askLink.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
   });
 });

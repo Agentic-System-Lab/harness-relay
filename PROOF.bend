@@ -11030,3 +11030,194 @@ def Laws.pending_messages_stay_collapsed_within_preview_unless_expanded(has_targ
     case False{}:
       {==}
 
+def Laws.project_ask_btn_streaming_always_wins(term, unread, viewing):
+  {==}
+
+def Laws.project_ask_btn_unread_done_when_not_viewing():
+  {==}
+
+def Laws.project_ask_btn_unread_error_when_not_viewing():
+  {==}
+
+def Laws.project_ask_btn_viewing_clears_unread(term, unread):
+  match term unread:
+    case Proj.PAskTermNone{} True{}:
+      {==}
+    case Proj.PAskTermNone{} False{}:
+      {==}
+    case Proj.PAskTermDone{} True{}:
+      {==}
+    case Proj.PAskTermDone{} False{}:
+      {==}
+    case Proj.PAskTermError{} True{}:
+      {==}
+    case Proj.PAskTermError{} False{}:
+      {==}
+    case Proj.PAskTermAborted{} True{}:
+      {==}
+    case Proj.PAskTermAborted{} False{}:
+      {==}
+
+def Laws.project_ask_btn_aborted_never_unread(unread, viewing):
+  match unread viewing:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_ask_btn_seen_is_idle(term, viewing):
+  match term viewing:
+    case Proj.PAskTermNone{} True{}:
+      {==}
+    case Proj.PAskTermNone{} False{}:
+      {==}
+    case Proj.PAskTermDone{} True{}:
+      {==}
+    case Proj.PAskTermDone{} False{}:
+      {==}
+    case Proj.PAskTermError{} True{}:
+      {==}
+    case Proj.PAskTermError{} False{}:
+      {==}
+    case Proj.PAskTermAborted{} True{}:
+      {==}
+    case Proj.PAskTermAborted{} False{}:
+      {==}
+
+def Laws.project_ask_header_prefers_streaming(has_hist):
+  match has_hist:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_header_falls_back_to_latest():
+  {==}
+
+def Laws.project_ask_header_opens_new_when_empty():
+  {==}
+
+def Laws.project_ask_auto_opens_only_on_successful_lead_ask():
+  {==}
+
+def Laws.project_ask_auto_open_never_on_broadcast(ok, has_id):
+  match ok has_id:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_ask_auto_open_never_on_named_task(ok, has_id):
+  match ok has_id:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_ask_auto_open_never_on_failure(target, has_id):
+  match target has_id:
+    case Proj.TargetAskLead{} True{}:
+      {==}
+    case Proj.TargetAskLead{} False{}:
+      {==}
+    case Proj.TargetAllTasks{} True{}:
+      {==}
+    case Proj.TargetAllTasks{} False{}:
+      {==}
+    case Proj.TargetNamedTask{} True{}:
+      {==}
+    case Proj.TargetNamedTask{} False{}:
+      {==}
+
+def Laws.project_ask_scenario_clarifying_always_clarifying(trouble, complete):
+  {==}
+
+def Laws.project_ask_scenario_active_trouble_overrides_complete(complete):
+  match complete:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_scenario_active_complete_without_trouble():
+  {==}
+
+def Laws.project_ask_scenario_active_in_progress():
+  {==}
+
+def Laws.project_ask_diagnose_shown_only_on_active_trouble():
+  {==}
+
+def Laws.project_ask_diagnose_hidden_without_trouble(phase):
+  match phase:
+    case Proj.PAskPhaseClarifying{}:
+      {==}
+    case Proj.PAskPhasePlanning{}:
+      {==}
+    case Proj.PAskPhasePlanReview{}:
+      {==}
+    case Proj.PAskPhaseEmpty{}:
+      {==}
+    case Proj.PAskPhaseActive{}:
+      {==}
+
+def Laws.project_ask_diagnose_hidden_when_clarifying(trouble):
+  match trouble:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_ask_no_entry_ever_wakes_task(entry):
+  match entry:
+    case Proj.PAskEntryHeader{}:
+      {==}
+    case Proj.PAskEntryQuickBar{}:
+      {==}
+    case Proj.PAskEntryStarterChip{}:
+      {==}
+    case Proj.PAskEntryDiagnose{}:
+      {==}
+    case Proj.PAskEntryComposerAsk{}:
+      {==}
+
+def Laws.project_ask_unread_requires_unseen_terminal_not_viewing():
+  {==}
+
+def Laws.project_ask_unread_cleared_when_viewing(has_term, after_seen):
+  match has_term after_seen:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_ask_unread_false_when_not_newer(has_term, viewing):
+  match has_term viewing:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_ask_seen_never_regresses():
+  {==}
+

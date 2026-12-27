@@ -25,11 +25,19 @@ import {
   defaultProjectMessageTarget,
   mergeProjectAskThread,
   projectAskApplyDelta,
+  projectAskAutoOpensPanel,
+  projectAskButtonStatus,
   projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskEntryWakesTask,
   projectAskHasContent,
+  projectAskHeaderOpenTarget,
+  projectAskIsUnread,
   projectAskMergeMessage,
+  projectAskScenario,
+  projectAskSeenAdvances,
+  projectAskShowsDiagnose,
   projectAskToolless,
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
@@ -11120,6 +11128,110 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ];
     for (const tab of inboxTabs) {
       expect(inboxShowsNotificationActions(tab.ts)).toBe(Boolean(feat.inbox_shows_notification_actions!(tab.bend)));
+    }
+
+    // Project-page Ask-the-Lead discovery, auto-open, contextual diagnosis & cross-reload unread cross-checks.
+    const termKinds: { ts: 'none' | 'done' | 'error' | 'aborted'; bend: { $: string } }[] = [
+      { ts: 'none', bend: { $: 'PAskTermNone' } },
+      { ts: 'done', bend: { $: 'PAskTermDone' } },
+      { ts: 'error', bend: { $: 'PAskTermError' } },
+      { ts: 'aborted', bend: { $: 'PAskTermAborted' } },
+    ];
+    const btnTag: Record<string, string> = {
+      idle: 'PAskBtnIdle',
+      streaming: 'PAskBtnStreaming',
+      'unread-done': 'PAskBtnUnreadDone',
+      'unread-error': 'PAskBtnUnreadError',
+    };
+    for (const hasStreaming of [false, true]) {
+      for (const term of termKinds) {
+        for (const unread of [false, true]) {
+          for (const viewing of [false, true]) {
+            const ts = projectAskButtonStatus(hasStreaming, term.ts, unread, viewing);
+            const bend = proj.project_ask_button_status!(hasStreaming, term.bend, unread, viewing) as { $: string };
+            expect(btnTag[ts]).toBe(bend.$);
+          }
+        }
+      }
+    }
+
+    const openTag: Record<string, string> = {
+      streaming: 'PAskOpenStreaming',
+      latest: 'PAskOpenLatest',
+      new: 'PAskOpenNew',
+    };
+    for (const hasStreaming of [false, true]) {
+      for (const hasHistory of [false, true]) {
+        const ts = projectAskHeaderOpenTarget(hasStreaming, hasHistory);
+        const bend = proj.project_ask_header_open_target!(hasStreaming, hasHistory) as { $: string };
+        expect(openTag[ts]).toBe(bend.$);
+      }
+    }
+
+    const msgTargets: { ts: 'ask-lead' | 'all-tasks' | 'named-task'; bend: { $: string } }[] = [
+      { ts: 'ask-lead', bend: { $: 'TargetAskLead' } },
+      { ts: 'all-tasks', bend: { $: 'TargetAllTasks' } },
+      { ts: 'named-task', bend: { $: 'TargetNamedTask' } },
+    ];
+    for (const target of msgTargets) {
+      for (const ok of [false, true]) {
+        for (const hasId of [false, true]) {
+          const ts = projectAskAutoOpensPanel(target.ts, ok, hasId);
+          const bend = Boolean(proj.project_ask_auto_opens_panel!(target.bend, ok, hasId));
+          expect(ts).toBe(bend);
+        }
+      }
+    }
+
+    const phases: {
+      ts: 'clarifying' | 'planning' | 'plan-review' | 'no-tasks' | 'active';
+      bend: { $: string };
+    }[] = [
+      { ts: 'clarifying', bend: { $: 'PAskPhaseClarifying' } },
+      { ts: 'planning', bend: { $: 'PAskPhasePlanning' } },
+      { ts: 'plan-review', bend: { $: 'PAskPhasePlanReview' } },
+      { ts: 'no-tasks', bend: { $: 'PAskPhaseEmpty' } },
+      { ts: 'active', bend: { $: 'PAskPhaseActive' } },
+    ];
+    const scenTag: Record<string, string> = {
+      clarifying: 'PAskScenClarifying',
+      planning: 'PAskScenPlanning',
+      trouble: 'PAskScenTrouble',
+      complete: 'PAskScenComplete',
+      active: 'PAskScenActive',
+    };
+    for (const phase of phases) {
+      for (const hasTrouble of [false, true]) {
+        expect(projectAskShowsDiagnose(phase.ts, hasTrouble)).toBe(Boolean(proj.project_ask_shows_diagnose!(phase.bend, hasTrouble)));
+        for (const isComplete of [false, true]) {
+          const ts = projectAskScenario(phase.ts, hasTrouble, isComplete);
+          const bend = proj.project_ask_scenario!(phase.bend, hasTrouble, isComplete) as { $: string };
+          expect(scenTag[ts]).toBe(bend.$);
+        }
+      }
+    }
+
+    const entryKinds: { ts: 'header' | 'quick-bar' | 'starter-chip' | 'diagnose' | 'composer-ask'; bend: { $: string } }[] = [
+      { ts: 'header', bend: { $: 'PAskEntryHeader' } },
+      { ts: 'quick-bar', bend: { $: 'PAskEntryQuickBar' } },
+      { ts: 'starter-chip', bend: { $: 'PAskEntryStarterChip' } },
+      { ts: 'diagnose', bend: { $: 'PAskEntryDiagnose' } },
+      { ts: 'composer-ask', bend: { $: 'PAskEntryComposerAsk' } },
+    ];
+    for (const entry of entryKinds) {
+      expect(projectAskEntryWakesTask(entry.ts)).toBe(Boolean(proj.project_ask_entry_wakes_task!(entry.bend)));
+      expect(projectAskEntryWakesTask(entry.ts)).toBe(false);
+    }
+
+    for (const hasTerm of [false, true]) {
+      for (const afterSeen of [false, true]) {
+        for (const viewing of [false, true]) {
+          expect(projectAskIsUnread(hasTerm, afterSeen, viewing)).toBe(Boolean(proj.project_ask_is_unread!(hasTerm, afterSeen, viewing)));
+        }
+      }
+    }
+    for (const nextGt of [false, true]) {
+      expect(projectAskSeenAdvances(nextGt ? 200 : 100, 100)).toBe(Boolean(proj.project_ask_seen_advances!(nextGt)));
     }
   });
 });

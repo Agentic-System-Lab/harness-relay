@@ -2000,3 +2000,158 @@ def attention_target(
     case _ False{} False{} _:
       TargetLeadSettings{}
 
+# --- Project-page Ask-the-Lead discovery, auto-open, contextual diagnosis & cross-reload unread ---
+# Mirrors `projectAskButtonStatus`, `projectAskHeaderOpenTarget`, `projectAskAutoOpensPanel`,
+# `projectAskScenario`, `projectAskShowsDiagnose`, `projectAskEntryWakesTask`,
+# `projectAskIsUnread`, and `projectAskSeenAdvances` in `src/shared/projectAsk.ts`.
+
+type ProjectAskTerminal is Data:
+  PAskTermNone{}
+  PAskTermDone{}
+  PAskTermError{}
+  PAskTermAborted{}
+
+type ProjectAskBtnStatus is Data:
+  PAskBtnIdle{}
+  PAskBtnStreaming{}
+  PAskBtnUnreadDone{}
+  PAskBtnUnreadError{}
+
+# Header Ask-the-Lead button status:
+# - Any live streaming ask takes priority (`PAskBtnStreaming`).
+# - Otherwise, an unread terminal answer while the panel is not viewing it surfaces `PAskBtnUnreadDone`
+#   (for `done`) or `PAskBtnUnreadError` (for `error`), never for `aborted` or `none`.
+def project_ask_button_status(
+  has_streaming: Bool,
+  latest_terminal: ProjectAskTerminal,
+  unread: Bool,
+  viewing_latest: Bool
+) -> ProjectAskBtnStatus:
+  match has_streaming:
+    case True{}:
+      PAskBtnStreaming{}
+    case False{}:
+      match latest_terminal unread viewing_latest:
+        case PAskTermDone{} True{} False{}:
+          PAskBtnUnreadDone{}
+        case PAskTermError{} True{} False{}:
+          PAskBtnUnreadError{}
+        case _ _ _:
+          PAskBtnIdle{}
+
+type ProjectAskOpenTarget is Data:
+  PAskOpenStreaming{}
+  PAskOpenLatest{}
+  PAskOpenNew{}
+
+# Clicking the project header "Ask lead" button opens the active streaming thread first, else the most
+# recently updated thread, else blank new-question mode when the project has no ask history yet.
+def project_ask_header_open_target(has_streaming: Bool, has_history: Bool) -> ProjectAskOpenTarget:
+  match has_streaming has_history:
+    case True{} _:
+      PAskOpenStreaming{}
+    case False{} True{}:
+      PAskOpenLatest{}
+    case False{} False{}:
+      PAskOpenNew{}
+
+# Submitting a project message auto-opens the right-hand Ask-the-Project side panel ONLY when the
+# recipient is `TargetAskLead`, the request succeeded, and a thread id was returned. Messages to
+# `TargetAllTasks` or `TargetNamedTask` NEVER auto-open the Ask side panel.
+def project_ask_auto_opens_panel(
+  target: MessageRecipientKind,
+  succeeded: Bool,
+  has_thread_id: Bool
+) -> Bool:
+  match target succeeded has_thread_id:
+    case TargetAskLead{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+type ProjectAskPhase is Data:
+  PAskPhaseClarifying{}
+  PAskPhasePlanning{}
+  PAskPhasePlanReview{}
+  PAskPhaseEmpty{}
+  PAskPhaseActive{}
+
+type ProjectAskScenario is Data:
+  PAskScenClarifying{}
+  PAskScenPlanning{}
+  PAskScenTrouble{}
+  PAskScenComplete{}
+  PAskScenActive{}
+
+# Context-aware starter chip scenario classifier on the project page.
+def project_ask_scenario(
+  phase: ProjectAskPhase,
+  has_trouble: Bool,
+  is_complete: Bool
+) -> ProjectAskScenario:
+  match phase:
+    case PAskPhaseClarifying{}:
+      PAskScenClarifying{}
+    case PAskPhasePlanning{}:
+      PAskScenPlanning{}
+    case PAskPhasePlanReview{}:
+      PAskScenPlanning{}
+    case PAskPhaseEmpty{}:
+      PAskScenPlanning{}
+    case PAskPhaseActive{}:
+      match has_trouble is_complete:
+        case True{} _:
+          PAskScenTrouble{}
+        case False{} True{}:
+          PAskScenComplete{}
+        case False{} False{}:
+          PAskScenActive{}
+
+# Contextual "Ask lead to diagnose blockers" shortcut in Project Progress appears ONLY when the project
+# has active execution tasks (`PAskPhaseActive`) AND a concrete blocker/stall/failure signal (`has_trouble`).
+def project_ask_shows_diagnose(phase: ProjectAskPhase, has_trouble: Bool) -> Bool:
+  match phase has_trouble:
+    case PAskPhaseActive{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+type ProjectAskEntry is Data:
+  PAskEntryHeader{}
+  PAskEntryQuickBar{}
+  PAskEntryStarterChip{}
+  PAskEntryDiagnose{}
+  PAskEntryComposerAsk{}
+
+# Every Ask-the-Project entry point is strictly read-only and NEVER wakes execution tasks.
+def project_ask_entry_wakes_task(entry: ProjectAskEntry) -> Bool:
+  match entry:
+    case PAskEntryHeader{}:
+      False{}
+    case PAskEntryQuickBar{}:
+      False{}
+    case PAskEntryStarterChip{}:
+      False{}
+    case PAskEntryDiagnose{}:
+      False{}
+    case PAskEntryComposerAsk{}:
+      False{}
+
+# Cross-reload unread state for a project's Ask-the-Lead history: unread iff a terminal ask exists,
+# its `updatedAt` is strictly newer than the browser's stored seen timestamp, and the user is not
+# currently viewing it in the open side panel.
+def project_ask_is_unread(
+  has_terminal: Bool,
+  updated_after_seen: Bool,
+  viewing_now: Bool
+) -> Bool:
+  match has_terminal updated_after_seen viewing_now:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Monotonic persisted seen timestamp update: seen[groupId] advances only when the incoming timestamp is strictly newer.
+def project_ask_seen_advances(next_gt_prev: Bool) -> Bool:
+  next_gt_prev
+

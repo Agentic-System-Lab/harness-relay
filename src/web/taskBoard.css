@@ -484,7 +484,28 @@ a.group-board {
   min-width: 0;
 }
 
-.project-pending-head,
+.project-pending-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.project-pending-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.project-pending-prioritize {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
 .project-pending-meta,
 .project-pending-actions {
   display: flex;
@@ -2195,25 +2216,290 @@ a.task-badge span {
   }
 }
 
-/* The board's head: its kind on the left, the project's Files at the right. */
+/* The board's head: its kind on the left, Ask lead / Files / Project settings at the right. */
 .task-head-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
 }
 
 .task-head-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
+.task-ask-lead-btn,
 .task-files,
 .task-adjust {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+}
+
+.task-ask-lead-btn.active {
+  border-color: color-mix(in srgb, var(--text) 32%, var(--border));
+  background: var(--surface-2);
+}
+
+.task-ask-lead-btn.unread {
+  font-weight: 600;
+}
+
+.task-ask-btn-dot {
+  flex: none;
+}
+
+/* First-screen Quick Ask strip beneath Project Progress (design §4, §10.8). */
+.project-quick-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: min(100%, 42rem);
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.project-quick-ask-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-quick-ask-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--muted);
+}
+
+.project-quick-ask-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--composer-control, 38px);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.project-quick-ask-input:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 1px;
+}
+
+.project-quick-ask-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.project-quick-ask-actions .mic-button {
+  width: var(--composer-control, 38px);
+  height: var(--composer-control, 38px);
+}
+
+.project-quick-ask-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--composer-control, 38px);
+  padding: 0 14px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
+.project-quick-ask-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  padding: 2px 16px 2px 2px;
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+
+.project-quick-ask-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.project-quick-ask-chip {
+  flex: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .project-quick-ask-chip:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--text) 30%, var(--border));
+    background: var(--surface-2);
+  }
+}
+
+.project-quick-ask-chip:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.project-quick-ask-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.project-progress-ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-progress-diagnose {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+
+/* Right-hand Ask-the-Project side panel header actions & history switcher bar. */
+.project-ask-side-panel {
+  container-type: inline-size;
+}
+
+.project-ask-side-panel .side-follow-up-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.project-ask-side-panel .side-follow-up-identity {
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.project-ask-head-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+@container (max-width: 380px) {
+  .project-ask-side-panel .side-follow-up-identity {
+    flex: 1 1 100%;
+  }
+
+  .project-ask-head-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+.project-ask-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.project-ask-history {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  flex-shrink: 0;
+}
+
+.project-ask-history::-webkit-scrollbar {
+  display: none;
+}
+
+.project-ask-history-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 5px;
+  max-width: 13rem;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.project-ask-history-pill.active {
+  border-color: color-mix(in srgb, var(--text) 38%, var(--border));
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.project-ask-history-pill.unread {
+  font-weight: 600;
+}
+
+.project-ask-pill-dot {
+  flex: none;
+}
+
+.project-ask-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.project-ask-pill-turns {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.project-ask-welcome {
+  padding: 4px 2px;
 }
 
 /* The project's folder, under its goal: a path breaks anywhere rather than run off. */
@@ -2225,10 +2511,46 @@ a.task-badge span {
   overflow-wrap: anywhere;
 }
 
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
+  .task-ask-lead-btn,
   .task-files,
-  .task-adjust {
+  .task-adjust,
+  .project-pending-prioritize,
+  .project-progress-diagnose,
+  .project-quick-ask-chip,
+  .project-ask-history-pill,
+  .project-ask-new-btn {
     min-height: 44px;
+  }
+
+  .project-quick-ask-input,
+  .project-quick-ask-submit,
+  .project-quick-ask-actions .mic-button {
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .project-quick-ask-actions .mic-button {
+    width: 44px;
+  }
+}
+
+@media (max-width: 360px) {
+  .project-quick-ask-row {
+    flex-wrap: wrap;
+  }
+
+  .project-quick-ask-icon {
+    display: none;
+  }
+
+  .project-quick-ask-input {
+    flex: 1 1 100%;
+  }
+
+  .project-quick-ask-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }
 
