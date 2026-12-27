@@ -12,6 +12,7 @@ import {
   type ConversationSummary,
   type LedgerCategory,
   type PlannedThread,
+  type ProjectAskThread,
   type ProjectLedgerEntry,
   type ProjectPlan,
   type TaskAutomation,
@@ -21,7 +22,12 @@ import {
   type TaskCardStatus,
   type TaskThread,
 } from '../../shared/types';
-import { composerShowsIdleBroadcastHint, defaultProjectMessageTarget, messageTargetKind } from '../../shared/projectAsk';
+import {
+  composerShowsIdleBroadcastHint,
+  defaultProjectMessageTarget,
+  messageTargetKind,
+  resolveAutoOpenProjectAsk,
+} from '../../shared/projectAsk';
 import { api, projectFilesId, type AttachmentUpload } from '../api';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
@@ -353,6 +359,13 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   const [files, setFiles] = useState(false);
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
   const [openAskId, setOpenAskId] = useState<string | null>(null);
+  const [openAskSeed, setOpenAskSeed] = useState<ProjectAskThread | null>(null);
+  const projectSessionRef = useRef(0);
+  const openAsk = useCallback((askId: string, seed: ProjectAskThread | null = null) => {
+    setAppPreview(null);
+    setOpenAskSeed(seed);
+    setOpenAskId(askId);
+  }, []);
   const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
@@ -412,6 +425,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
+    projectSessionRef.current += 1;
     clearTimeout(highlightTimer.current);
     clearTimeout(pendingHighlightTimer.current);
     clearTimeout(ledgerHighlightTimer.current);
@@ -420,10 +434,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     setViewingBriefId(null);
     setAppPreview(null);
     setOpenAskId(null);
+    setOpenAskSeed(null);
     setRoutedAskKeys(new Set());
     setRequestedAdjustmentKeys(new Set());
     setJumpMessage(null);
     return () => {
+      projectSessionRef.current += 1;
       clearTimeout(highlightTimer.current);
       clearTimeout(pendingHighlightTimer.current);
       clearTimeout(ledgerHighlightTimer.current);
@@ -1396,10 +1412,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             updatedAt={board.updatedAt}
             titleOf={titleOf}
             openAskId={openAskId}
-            onOpenAsk={(askId) => {
-              setAppPreview(null);
-              setOpenAskId(askId);
-            }}
+            onOpenAsk={(askId) => openAsk(askId)}
             jumpMessage={jumpMessage}
           >
             <MessageComposer
@@ -1407,7 +1420,14 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
               threads={board.threads}
               anyTaskActive={threads.some((c) => c.running || c.hasQueuedMessages)}
               onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))}
-              onAsk={(question, attachments) => act(() => api.askProject(id, question, undefined, attachments))}
+              onAsk={(question, attachments) => {
+                const session = projectSessionRef.current;
+                return act(async () => {
+                  const res = await api.askProject(id, question, undefined, attachments);
+                  const autoOpen = resolveAutoOpenProjectAsk('ask-lead', res, session === projectSessionRef.current, id);
+                  if (autoOpen) openAsk(autoOpen.id, autoOpen);
+                });
+              }}
             />
           </ProjectMessages>
         </div>
@@ -1416,6 +1436,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             groupId={id}
             projectName={board.name}
             askId={openAskId}
+            initialThread={openAskSeed}
             threads={board.threads}
             adjustmentPlan={board.adjustmentPlan}
             clarificationPending={Boolean(board.clarificationPending)}
@@ -1444,7 +1465,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             onJumpMessage={(messageId) => setJumpMessage((was) => ({ id: messageId, seq: (was?.seq ?? 0) + 1 }))}
             onUpdated={load}
             onResize={resizePreview}
-            onClose={() => setOpenAskId(null)}
+            onClose={() => {
+              setOpenAskId(null);
+              setOpenAskSeed(null);
+            }}
           />
         ) : appPreview && board.root ? (
           <Deferred onClose={() => setAppPreview(null)}>

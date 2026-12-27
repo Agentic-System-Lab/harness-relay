@@ -25,6 +25,7 @@ import {
   defaultProjectMessageTarget,
   mergeProjectAskThread,
   projectAskApplyDelta,
+  projectAskAutoOpensPanel,
   projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
@@ -33,6 +34,7 @@ import {
   projectAskToolless,
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
+  resolveAutoOpenProjectAsk,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
 import { messageRows } from '../src/web/projectMessages';
@@ -9580,6 +9582,36 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(composerSubmitWakesTask(target, recipientExists)).toBe(
           projMod.composer_submit_wakes_task!({ $: targetToTag[target] }, recipientExists),
         );
+      }
+      for (const succeeded of bools) {
+        for (const sameSession of bools) {
+          for (const sameProject of bools) {
+            for (const hasAskId of bools) {
+              const expected = projMod.project_ask_auto_opens_panel!(
+                { $: targetToTag[target] },
+                succeeded,
+                sameSession,
+                sameProject,
+                hasAskId,
+              );
+              expect(projectAskAutoOpensPanel(target, succeeded, sameSession, sameProject, hasAskId)).toBe(expected);
+              const fakeThread = succeeded
+                ? {
+                    id: hasAskId ? 'ask-1' : '   ',
+                    groupId: sameProject ? 'p1' : 'p2',
+                    messageId: 'm1',
+                    leadProvider: 'claude' as const,
+                    leadName: 'Claude Code',
+                    createdAt: 1,
+                    updatedAt: 1,
+                    messages: [],
+                  }
+                : undefined;
+              const resolved = resolveAutoOpenProjectAsk(target, fakeThread ? { thread: fakeThread } : null, sameSession, 'p1');
+              expect(Boolean(resolved)).toBe(expected);
+            }
+          }
+        }
       }
     }
     for (const exists of bools) {

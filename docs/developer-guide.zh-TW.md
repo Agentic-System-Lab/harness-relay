@@ -41,7 +41,7 @@ src/
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   shared/projectProgress.ts 階層式專案進度模型（以執行任務為主骨架、未完成任務的卡片採有界子進度，嚴格避免假 100%，對應 `bend/projects.bend`）
   shared/projectDiscovery.ts 專案需求釐清純邏輯不變量：使用者須先於首席成員回覆後作答（`isDiscoveryUserAnswer`、`hasUserAnsweredDiscoveryLead`）、規格整理與提示列關卡（`discoveryCanStartSynthesis`、`discoveryBarActionAllowed`）、專案規劃任務關卡（`projectClarificationBlocksPlan`），以及單一首席成員需求釐清對話省略追問切換列（`discoveryShowsFollowUpRoute`，對應 `bend/projects.bend`）
-  shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、`toLead` 任務隔離、內容／編輯／上傳隔離／無工具守衛（`projectAskHasContent`、`projectAskCanEdit`、`projectAskUploadsAllowed`、`projectAskToolless`）、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
+  shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、送出後自動展開回答面板守衛（`projectAskAutoOpensPanel`、`resolveAutoOpenProjectAsk`）、`toLead` 任務隔離、內容／編輯／上傳隔離／無工具守衛（`projectAskHasContent`、`projectAskCanEdit`、`projectAskUploadsAllowed`、`projectAskToolless`）、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
   shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機工作目錄執行政策（`workspaceAskRunPolicy`）、內容與隔離上傳附件沙箱守衛（`workspaceAskHasContent`、`workspaceAskUploadsAllowed`）、背景送出／提交／狀態守衛與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭

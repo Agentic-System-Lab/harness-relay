@@ -43,6 +43,8 @@ interface Props {
   groupId: string;
   projectName: string;
   askId: string;
+  /** Optional initial thread snapshot returned when auto-opening immediately after submitting an ask. */
+  initialThread?: ProjectAskThread | null;
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   adjustmentPlan?: ProjectAdjustmentPlan;
   clarificationPending?: boolean;
@@ -69,6 +71,7 @@ export function ProjectAskPanel({
   groupId,
   projectName,
   askId,
+  initialThread,
   threads,
   adjustmentPlan,
   clarificationPending = false,
@@ -100,7 +103,12 @@ export function ProjectAskPanel({
   }, []);
   useDialog(panelRef, onClose, narrow);
 
-  const [thread, setThread] = useState<ProjectAskThread | null | undefined>(undefined);
+  const initialThreadRef = useRef(initialThread);
+  initialThreadRef.current = initialThread;
+
+  const [thread, setThread] = useState<ProjectAskThread | null | undefined>(() =>
+    initialThread && initialThread.id === askId && initialThread.groupId === groupId ? initialThread : undefined,
+  );
   const [loadError, setLoadError] = useState('');
   const [retrySeq, setRetrySeq] = useState(0);
   const [draft, setDraft] = useState('');
@@ -112,7 +120,7 @@ export function ProjectAskPanel({
   const [sendingRouteKey, setSendingRouteKey] = useState<string | null>(null);
   const [sendingAdjustKey, setSendingAdjustKey] = useState<string | null>(null);
   const sendingRef = useRef(false);
-  const hasThreadRef = useRef(false);
+  const hasThreadRef = useRef(Boolean(thread));
   const reqGenRef = useRef(0);
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
@@ -123,14 +131,18 @@ export function ProjectAskPanel({
 
   const messages = thread?.messages ?? [];
   const streaming = messages.some((m) => m.status === 'streaming');
-  const wasStreamingRef = useRef(false);
+  const wasStreamingRef = useRef(streaming);
 
   // Reset transient state when switching to another project or Ask-the-Project thread.
   useEffect(() => {
+    const seeded =
+      initialThreadRef.current && initialThreadRef.current.id === askId && initialThreadRef.current.groupId === groupId
+        ? initialThreadRef.current
+        : undefined;
     reqGenRef.current += 1;
     sendingRef.current = false;
-    hasThreadRef.current = false;
-    setThread(undefined);
+    hasThreadRef.current = Boolean(seeded);
+    setThread(seeded);
     setLoadError('');
     setError('');
     setDraft('');
@@ -139,7 +151,7 @@ export function ProjectAskPanel({
     setStopping(false);
     setSendingRouteKey(null);
     setSendingAdjustKey(null);
-    wasStreamingRef.current = false;
+    wasStreamingRef.current = Boolean(seeded?.messages.some((m) => m.status === 'streaming'));
     if (!narrowRef.current) {
       requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
     }
