@@ -3135,11 +3135,16 @@ export function createApp({
 
   app.post('/api/groups/:id/task/adjustments', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ request?: unknown; version?: unknown; initial?: unknown }>(c);
+    const b = await body<{ request?: unknown; version?: unknown; initial?: unknown; briefUpdated?: unknown }>(c);
     if (b.version !== null && (typeof b.version !== 'string' || !b.version)) throw new HttpError(400, t().invalidField('version'));
     if (b.initial !== undefined && typeof b.initial !== 'boolean') throw new HttpError(400, t().invalidField('initial'));
+    if (b.briefUpdated !== undefined && typeof b.briefUpdated !== 'boolean') {
+      throw new HttpError(400, t().invalidField('briefUpdated'));
+    }
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
-    orchestrator.adjustments.request(group.id, request, b.version, b.initial === true);
+    orchestrator.adjustments.request(group.id, request, b.version, b.initial === true, {
+      briefUpdated: b.briefUpdated === true,
+    });
     return c.json(orchestrator.taskBoard(group.id));
   });
 

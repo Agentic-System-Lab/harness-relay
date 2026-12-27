@@ -1186,7 +1186,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   type="button"
                   className={`ghost small-button task-ask-lead-btn${askPanel.open ? ' active' : ''}${askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error' ? ' unread' : ''}`}
                   aria-expanded={askPanel.open}
-                  aria-label={k.askProject.headerBtn}
+                  aria-label={
+                    askOverview.buttonStatus !== 'idle' ? `${k.askProject.headerBtn} · ${askHeaderTitle}` : k.askProject.headerBtn
+                  }
                   title={askHeaderTitle}
                   onClick={toggleAskPanel}
                 >
@@ -1198,7 +1200,6 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                       aria-hidden="true"
                     />
                   )}
-                  {askOverview.buttonStatus !== 'idle' && <span className="visually-hidden"> · {askHeaderTitle}</span>}
                 </button>
                 {board.root && (
                   <button

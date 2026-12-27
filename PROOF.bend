@@ -11432,3 +11432,201 @@ def Laws.project_ask_seen_succ_advances(n):
     case 1n+p:
       Laws.project_ask_seen_succ_advances(p)
 
+def Laws.adjustment_timeout_missing_uses_default():
+  {==}
+
+def Laws.adjustment_timeout_non_positive_uses_default():
+  {==}
+
+def Laws.adjustment_timeout_within_limit_uses_configured():
+  {==}
+
+def Laws.adjustment_timeout_over_limit_clamps_to_max():
+  {==}
+
+def Laws.adjustment_request_blocked_by_clarification(state, has_launch):
+  match state has_launch:
+    case Proj.AdjNone{} True{}:
+      {==}
+    case Proj.AdjNone{} False{}:
+      {==}
+    case Proj.AdjPlanning{} True{}:
+      {==}
+    case Proj.AdjPlanning{} False{}:
+      {==}
+    case Proj.AdjProposed{} True{}:
+      {==}
+    case Proj.AdjProposed{} False{}:
+      {==}
+    case Proj.AdjApplying{} True{}:
+      {==}
+    case Proj.AdjApplying{} False{}:
+      {==}
+    case Proj.AdjFailed{} True{}:
+      {==}
+    case Proj.AdjFailed{} False{}:
+      {==}
+
+def Laws.adjustment_request_blocked_by_reserved_launch(state, clarify):
+  match state clarify:
+    case Proj.AdjNone{} True{}:
+      {==}
+    case Proj.AdjNone{} False{}:
+      {==}
+    case Proj.AdjPlanning{} True{}:
+      {==}
+    case Proj.AdjPlanning{} False{}:
+      {==}
+    case Proj.AdjProposed{} True{}:
+      {==}
+    case Proj.AdjProposed{} False{}:
+      {==}
+    case Proj.AdjApplying{} True{}:
+      {==}
+    case Proj.AdjApplying{} False{}:
+      {==}
+    case Proj.AdjFailed{} True{}:
+      {==}
+    case Proj.AdjFailed{} False{}:
+      {==}
+
+def Laws.adjustment_request_allowed_when_none():
+  {==}
+
+def Laws.adjustment_request_allowed_when_failed():
+  {==}
+
+def Laws.adjustment_request_allowed_when_unreserved_proposed():
+  {==}
+
+def Laws.adjustment_request_blocked_while_planning(has_launch, clarify):
+  match has_launch clarify:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.adjustment_request_blocked_while_applying(has_launch, clarify):
+  match has_launch clarify:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.automatic_adjustment_never_persists_request(has_request):
+  match has_request:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.empty_adjustment_never_persists_request(automatic):
+  match automatic:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.manual_adjustment_with_request_persists_it():
+  {==}
+
+def Laws.adjustment_restore_never_overwrites_typed_input(state, has_saved):
+  match state has_saved:
+    case Proj.AdjNone{} True{}:
+      {==}
+    case Proj.AdjNone{} False{}:
+      {==}
+    case Proj.AdjPlanning{} True{}:
+      {==}
+    case Proj.AdjPlanning{} False{}:
+      {==}
+    case Proj.AdjProposed{} True{}:
+      {==}
+    case Proj.AdjProposed{} False{}:
+      {==}
+    case Proj.AdjApplying{} True{}:
+      {==}
+    case Proj.AdjApplying{} False{}:
+      {==}
+    case Proj.AdjFailed{} True{}:
+      {==}
+    case Proj.AdjFailed{} False{}:
+      {==}
+
+def Laws.adjustment_restore_requires_saved_request(state, has_text):
+  match state has_text:
+    case Proj.AdjNone{} True{}:
+      {==}
+    case Proj.AdjNone{} False{}:
+      {==}
+    case Proj.AdjPlanning{} True{}:
+      {==}
+    case Proj.AdjPlanning{} False{}:
+      {==}
+    case Proj.AdjProposed{} True{}:
+      {==}
+    case Proj.AdjProposed{} False{}:
+      {==}
+    case Proj.AdjApplying{} True{}:
+      {==}
+    case Proj.AdjApplying{} False{}:
+      {==}
+    case Proj.AdjFailed{} True{}:
+      {==}
+    case Proj.AdjFailed{} False{}:
+      {==}
+
+def Laws.adjustment_restore_recovers_failed_manual_request():
+  {==}
+
+def Laws.adjustment_restore_never_on_none(has_saved, has_text):
+  match has_saved has_text:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.adjustment_restore_never_on_planning(has_saved, has_text):
+  match has_saved has_text:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.adjustment_restore_never_on_proposed(has_saved, has_text):
+  match has_saved has_text:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.adjustment_restore_never_on_applying(has_saved, has_text):
+  match has_saved has_text:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}

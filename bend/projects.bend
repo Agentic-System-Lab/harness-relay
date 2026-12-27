@@ -2170,3 +2170,80 @@ def project_ask_seen_advances(next: Nat, prev: Nat) -> Bool:
     case 1n+next_p 1n+prev_p:
       project_ask_seen_advances(next_p, prev_p)
 
+# Mirrors `adjustmentReviewTimeoutMs()` in `src/server/projectAdjustments.ts`:
+# a project adjustment review follows the configured turn timeout (`turnTimeoutMinutes * 60_000`)
+# rather than a short hardcoded cutoff, falls back to the default turn timeout when missing or
+# invalid (non-positive / non-finite), and clamps values above Node's 32-bit signed `setTimeout`
+# limit (`MAX_ADJUSTMENT_TIMEOUT_MS = 2_147_483_647`) so timers can never overflow into 1 ms.
+type AdjustmentTimeoutInput is Data:
+  AdjTimeoutMissing{}
+  AdjTimeoutNonPositive{}
+  AdjTimeoutWithinLimit{}
+  AdjTimeoutOverLimit{}
+
+type AdjustmentTimeoutOutcome is Data:
+  AdjTimeoutUseDefault{}
+  AdjTimeoutUseConfigured{}
+  AdjTimeoutClampMax{}
+
+def adjustment_review_timeout(input: AdjustmentTimeoutInput) -> AdjustmentTimeoutOutcome:
+  match input:
+    case AdjTimeoutMissing{}:
+      AdjTimeoutUseDefault{}
+    case AdjTimeoutNonPositive{}:
+      AdjTimeoutUseDefault{}
+    case AdjTimeoutWithinLimit{}:
+      AdjTimeoutUseConfigured{}
+    case AdjTimeoutOverLimit{}:
+      AdjTimeoutClampMax{}
+
+# Mirrors `adjustmentCanRequest()` in `src/web/adjustmentEdit.ts`:
+# the user can request, retry, or refine a project adjustment whenever there is no active plan
+# (`AdjNone`), a previous review failed (`AdjFailed`), or a proposal is unreserved (`AdjProposed`
+# with `has_launch = False`), and NEVER while clarification awaits an answer, while a reserved
+# batch has pending/retryable openings (`has_launch = True`), or while a review/apply is active.
+def adjustment_can_request(
+  state: AdjustmentState,
+  has_launch: Bool,
+  clarification_pending: Bool
+) -> Bool:
+  match state has_launch clarification_pending:
+    case _ _ True{}:
+      False{}
+    case _ True{} False{}:
+      False{}
+    case AdjNone{} False{} False{}:
+      True{}
+    case AdjFailed{} False{} False{}:
+      True{}
+    case AdjProposed{} False{} False{}:
+      True{}
+    case AdjPlanning{} False{} False{}:
+      False{}
+    case AdjApplying{} False{} False{}:
+      False{}
+
+# Mirrors `persistedAdjustmentRequest()` in `src/server/projectAdjustments.ts`:
+# only a non-empty user-entered request on a manual review (`automatic = False`) is persisted on
+# `ProjectAdjustmentPlan` for reload/retry recovery; automatic background reviews never persist
+# their internal prompts.
+def adjustment_persists_request(automatic: Bool, has_request: Bool) -> Bool:
+  match automatic has_request:
+    case False{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `adjustmentRestoredRequest()` in `src/web/adjustmentEdit.ts`:
+# restores the persisted manual request into the input box ONLY when the plan is `AdjFailed`,
+# carries a saved request, and the user has not already typed text in the current tab.
+def adjustment_restores_request(
+  state: AdjustmentState,
+  has_saved_request: Bool,
+  input_has_text: Bool
+) -> Bool:
+  match state has_saved_request input_has_text:
+    case AdjFailed{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}

@@ -8567,3 +8567,89 @@ law project_ask_seen_succ_advances:
   for n: Nat
   {Proj.project_ask_seen_advances(1n+n, n) == True{} : Bool}
 
+# Project adjustment review timeout, request availability, and manual request persistence/restoration:
+
+law adjustment_timeout_missing_uses_default:
+  {Proj.adjustment_review_timeout(Proj.AdjTimeoutMissing{}) == Proj.AdjTimeoutUseDefault{} : Proj.AdjustmentTimeoutOutcome}
+
+law adjustment_timeout_non_positive_uses_default:
+  {Proj.adjustment_review_timeout(Proj.AdjTimeoutNonPositive{}) == Proj.AdjTimeoutUseDefault{} : Proj.AdjustmentTimeoutOutcome}
+
+law adjustment_timeout_within_limit_uses_configured:
+  {Proj.adjustment_review_timeout(Proj.AdjTimeoutWithinLimit{}) == Proj.AdjTimeoutUseConfigured{} : Proj.AdjustmentTimeoutOutcome}
+
+law adjustment_timeout_over_limit_clamps_to_max:
+  {Proj.adjustment_review_timeout(Proj.AdjTimeoutOverLimit{}) == Proj.AdjTimeoutClampMax{} : Proj.AdjustmentTimeoutOutcome}
+
+law adjustment_request_blocked_by_clarification:
+  for state: Proj.AdjustmentState
+  for has_launch: Bool
+  {Proj.adjustment_can_request(state, has_launch, True{}) == False{} : Bool}
+
+law adjustment_request_blocked_by_reserved_launch:
+  for state: Proj.AdjustmentState
+  for clarify: Bool
+  {Proj.adjustment_can_request(state, True{}, clarify) == False{} : Bool}
+
+law adjustment_request_allowed_when_none:
+  {Proj.adjustment_can_request(Proj.AdjNone{}, False{}, False{}) == True{} : Bool}
+
+law adjustment_request_allowed_when_failed:
+  {Proj.adjustment_can_request(Proj.AdjFailed{}, False{}, False{}) == True{} : Bool}
+
+law adjustment_request_allowed_when_unreserved_proposed:
+  {Proj.adjustment_can_request(Proj.AdjProposed{}, False{}, False{}) == True{} : Bool}
+
+law adjustment_request_blocked_while_planning:
+  for has_launch: Bool
+  for clarify: Bool
+  {Proj.adjustment_can_request(Proj.AdjPlanning{}, has_launch, clarify) == False{} : Bool}
+
+law adjustment_request_blocked_while_applying:
+  for has_launch: Bool
+  for clarify: Bool
+  {Proj.adjustment_can_request(Proj.AdjApplying{}, has_launch, clarify) == False{} : Bool}
+
+law automatic_adjustment_never_persists_request:
+  for has_request: Bool
+  {Proj.adjustment_persists_request(True{}, has_request) == False{} : Bool}
+
+law empty_adjustment_never_persists_request:
+  for automatic: Bool
+  {Proj.adjustment_persists_request(automatic, False{}) == False{} : Bool}
+
+law manual_adjustment_with_request_persists_it:
+  {Proj.adjustment_persists_request(False{}, True{}) == True{} : Bool}
+
+law adjustment_restore_never_overwrites_typed_input:
+  for state: Proj.AdjustmentState
+  for has_saved: Bool
+  {Proj.adjustment_restores_request(state, has_saved, True{}) == False{} : Bool}
+
+law adjustment_restore_requires_saved_request:
+  for state: Proj.AdjustmentState
+  for has_text: Bool
+  {Proj.adjustment_restores_request(state, False{}, has_text) == False{} : Bool}
+
+law adjustment_restore_recovers_failed_manual_request:
+  {Proj.adjustment_restores_request(Proj.AdjFailed{}, True{}, False{}) == True{} : Bool}
+
+law adjustment_restore_never_on_none:
+  for has_saved: Bool
+  for has_text: Bool
+  {Proj.adjustment_restores_request(Proj.AdjNone{}, has_saved, has_text) == False{} : Bool}
+
+law adjustment_restore_never_on_planning:
+  for has_saved: Bool
+  for has_text: Bool
+  {Proj.adjustment_restores_request(Proj.AdjPlanning{}, has_saved, has_text) == False{} : Bool}
+
+law adjustment_restore_never_on_proposed:
+  for has_saved: Bool
+  for has_text: Bool
+  {Proj.adjustment_restores_request(Proj.AdjProposed{}, has_saved, has_text) == False{} : Bool}
+
+law adjustment_restore_never_on_applying:
+  for has_saved: Bool
+  for has_text: Bool
+  {Proj.adjustment_restores_request(Proj.AdjApplying{}, has_saved, has_text) == False{} : Bool}

@@ -2434,6 +2434,7 @@ export class Orchestrator {
       },
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
       maxDepends: () => this.settings.limits().projectMaxDependsOn,
+      timeoutMs: () => this.settings.limits().turnTimeoutMinutes * 60_000,
     });
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
