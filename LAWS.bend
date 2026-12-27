@@ -9185,3 +9185,18 @@ law external_bot_project_readonly_clamps_to_readonly:
   for cap: ExtBots.BotPermCap
   {ExtBots.clamp_project_permission(req, cap, ExtBots.PermReadOnly{}) == ExtBots.PermReadOnly{} : ExtBots.BotPerm}
 
+law external_bot_mcp_app_unknown_uri_denied:
+  for en: Bool
+  for tv: Bool
+  for tr: Bool
+  for te: Bool
+  {ExtBots.mcp_app_resource_allowed(en, tv, tr, te, False{}) == False{} : Bool}
+
+law external_bot_mcp_app_disabled_denied:
+  for tv: Bool
+  for tr: Bool
+  for te: Bool
+  for ku: Bool
+  {ExtBots.mcp_app_resource_allowed(False{}, tv, tr, te, ku) == False{} : Bool}
+
+

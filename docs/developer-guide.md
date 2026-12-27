@@ -91,6 +91,7 @@ src/
     externalBotsStore.ts   External Bots persistence (`external_bot_*`, schema 104): hashed Bearer tokens, OAuth 2.1 DCR clients, single-use PKCE S256 codes & consent requests, and SecretStore webhook HMAC secrets
     externalBotWebhooks.ts signed HTTPS outbound webhook delivery for External Bots with SSRF DNS-pinning (`oauth/net.ts`), secret redaction, and browser-in-front quiet suppression
     externalMcp.ts         opt-in External Bot Streamable HTTP MCP (`/mcp/external`) and OAuth 2.1 discovery/DCR/authorize/token endpoints for Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse
+    externalBotApps.ts     self-contained SEP-1865 MCP Apps (`ui://harness-relay/*.html`) interactive HTML cards served to external bots over `resources/list` and `resources/read`
     push.ts                push notifications: browsers' subscriptions, VAPID keys (RFC 8292), message encryption (RFC 8291), sending to push services
     alerts.ts              tells subscribed browsers when agents finish or need the user, holding them while the browser's page is in front
     inbox.ts               the notification inbox (the sidebar's bell): every alert the team gives kept in the database (notifications), read by the rule push follows

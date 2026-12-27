@@ -263,3 +263,15 @@ def clamp_project_permission(requested: BotPerm, cap: BotPermCap, project_perm: 
     case PermFullAccess{}:
       clamp_permission(requested, cap)
 
+# MCP Apps (`io.modelcontextprotocol/ui`) resource read gate (`externalBotAppResourceAllowed`).
+# Requires enabled feature, valid non-revoked non-expired token, AND a known registered ui:// resource URI.
+def mcp_app_resource_allowed(
+  enabled: Bool,
+  token_valid: Bool,
+  token_revoked: Bool,
+  token_expired: Bool,
+  known_uri: Bool
+) -> Bool:
+  Bool.and(request_allowed(enabled, token_valid, token_revoked, token_expired, True{}), known_uri)
+
+

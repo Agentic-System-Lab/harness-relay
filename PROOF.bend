@@ -12488,3 +12488,20 @@ def Laws.external_bot_project_perm_never_full_access(req, cap, pp):
 def Laws.external_bot_project_readonly_clamps_to_readonly(req, cap):
   {==}
 
+def Laws.external_bot_mcp_app_unknown_uri_denied(en, tv, tr, te):
+  match en tv tr te:
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.external_bot_mcp_app_disabled_denied(tv, tr, te, ku):
+  {==}
+
+

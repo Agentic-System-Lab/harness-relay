@@ -11844,11 +11844,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   it('cross-checks Bend external_bots.bend across all request, tool, permission, admission, OAuth, webhook, and ownership states', async () => {
     const ext = await load('external_bots');
     const {
+      EXTERNAL_BOT_APP_URIS,
       EXTERNAL_BOT_FORBIDDEN_TOOLS,
       EXTERNAL_BOT_READ_TOOLS,
       EXTERNAL_BOT_WRITE_TOOLS,
       clampExternalBotPermission,
       clampExternalBotProjectPermission,
+      externalBotAppResourceAllowed,
       externalBotConvActionAllowed,
       externalBotOAuthExchangeAllowed,
       externalBotProjectActionAllowed,
@@ -12074,6 +12076,22 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const bend = ext.clamp_project_permission!(req.bend, cap.bend, projPerm.bend) as { $: string };
           expect(permToTag[ts]).toBe(bend.$);
           expect(ts).not.toBe('full');
+        }
+      }
+    }
+
+    // 12. mcp_app_resource_allowed (all 32 states: enabled × tokenValid × tokenRevoked × tokenExpired × knownUri)
+    for (const enabled of bools) {
+      for (const tokenValid of bools) {
+        for (const tokenRevoked of bools) {
+          for (const tokenExpired of bools) {
+            for (const knownUri of bools) {
+              const uri = knownUri ? EXTERNAL_BOT_APP_URIS.project : 'ui://harness-relay/evil.html';
+              const ts = externalBotAppResourceAllowed({ enabled, tokenValid, tokenRevoked, tokenExpired, uri });
+              const bend = Boolean(ext.mcp_app_resource_allowed!(enabled, tokenValid, tokenRevoked, tokenExpired, knownUri));
+              expect(ts).toBe(bend);
+            }
+          }
         }
       }
     }

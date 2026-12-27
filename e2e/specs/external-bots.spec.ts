@@ -198,5 +198,78 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
     await expect(page.locator('.sidebar').getByText('Bot Audit Sprint')).toBeVisible();
     await expect(page.locator('.sidebar .conv-group.is-project .conv-bot-tag')).toContainText('Claude Duet');
     await expect(page.getByText('Verify error states')).toBeVisible();
+
+    // Verify SEP-1865 MCP Apps resources/list, resources/read, and live iframe hydration across desktop + 320px phone
+    const resList = await fetch(`${relay.base}/mcp/external`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'resources/list', params: {} }),
+    });
+    expect(resList.status).toBe(200);
+    const listBody = (await resList.json()) as { result?: { resources?: Array<{ uri: string; mimeType: string }> } };
+    const uris = (listBody.result?.resources ?? []).map((r) => r.uri);
+    expect(uris).toEqual(['ui://harness-relay/attention.html', 'ui://harness-relay/project.html', 'ui://harness-relay/task.html']);
+
+    const resRead = await fetch(`${relay.base}/mcp/external`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'resources/read',
+        params: { uri: 'ui://harness-relay/project.html' },
+      }),
+    });
+    expect(resRead.status).toBe(200);
+    const readBody = (await resRead.json()) as {
+      result?: { contents?: Array<{ mimeType: string; text: string; _meta?: { ui?: { csp?: Record<string, unknown> } } }> };
+    };
+    const appContent = readBody.result?.contents?.[0];
+    expect(appContent?.mimeType).toBe('text/html;profile=mcp-app');
+    expect(appContent?._meta?.ui?.csp).toEqual({});
+
+    const projDetailRes = await fetch(`${relay.base}/mcp/external`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'relay_get_project', arguments: { groupId: createdProj.groupId } },
+      }),
+    });
+    const projDetailBody = (await projDetailRes.json()) as { result?: { structuredContent?: Record<string, unknown> } };
+    expect(projDetailBody.result?.structuredContent).toBeTruthy();
+
+    const safeHtml = JSON.stringify(appContent!.text).replace(/<\/script/gi, '<\\/script');
+    const safePayload = JSON.stringify(projDetailBody.result!.structuredContent).replace(/<\/script/gi, '<\\/script');
+    await page.goto('about:blank');
+    await page.setContent(`<!doctype html><html><body style="margin:0"><iframe id="app" sandbox="allow-scripts" style="width:100%;height:700px;border:0"></iframe><script>
+      const f = document.getElementById('app');
+      const payload = ${safePayload};
+      window.addEventListener('message', (ev) => {
+        const m = ev.data;
+        if (!m || typeof m !== 'object') return;
+        if (m.method === 'ui/initialize' && m.id) {
+          f.contentWindow.postMessage({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2026-01-26', hostContext: { theme: 'light' } } }, '*');
+          f.contentWindow.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: payload } }, '*');
+        }
+      });
+      f.srcdoc = ${safeHtml};
+    </script></body></html>`);
+
+    const frame = page.frameLocator('#app');
+    await expect(frame.getByText('Bot Audit Sprint')).toBeVisible();
+    await frame.getByRole('tab', { name: /Cards/i }).click();
+    await expect(frame.getByText('Verify error states')).toBeVisible();
+
+    for (const vp of [
+      { width: 1280, height: 800 },
+      { width: 320, height: 568 },
+    ]) {
+      await page.setViewportSize(vp);
+      const iframeOverflow = await frame.locator('html').evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(iframeOverflow, `MCP App iframe overflow at ${vp.width}px`).toBeLessThanOrEqual(1);
+    }
   });
 });

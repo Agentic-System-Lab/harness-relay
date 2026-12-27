@@ -4,6 +4,7 @@ import {
   EXTERNAL_BOT_LIMITS,
   clampExternalBotPermission,
   clampExternalBotProjectPermission,
+  externalBotAppResourceAllowed,
   externalBotConvActionAllowed,
   externalBotProjectActionAllowed,
   externalBotRunAdmission,
@@ -29,6 +30,13 @@ import {
 } from '../shared/types';
 import { handedBack } from '../shared/handBack';
 import { needsOf } from '../shared/notify';
+import {
+  EXTERNAL_BOT_APP_RESOURCES,
+  EXTERNAL_BOT_TOOL_APP_URI,
+  MCP_APP_EXTENSION_ID,
+  MCP_APP_MIME_TYPE,
+  renderExternalBotAppHtml,
+} from './externalBotApps';
 import type { ExternalBotsStore, VerifiedBotToken } from './externalBotsStore';
 import type { Orchestrator } from './orchestrator';
 import { projectRoot } from './projectFolders';
@@ -338,6 +346,7 @@ function extractBearer(header: string | undefined): string | undefined {
 function mcpResult(data: unknown, isError = false) {
   return {
     content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data, null, 2) }],
+    ...(!isError && data && typeof data === 'object' && !Array.isArray(data) ? { structuredContent: data } : {}),
     ...(isError ? { isError: true } : {}),
   };
 }
@@ -710,10 +719,16 @@ export function mountExternalBotRoutes(app: Hono, deps: ExternalMcpDeps): void {
       return c.json(
         rpcResult(msg.id, {
           protocolVersion: version,
-          capabilities: { tools: {} },
+          capabilities: {
+            tools: {},
+            resources: {},
+            extensions: {
+              [MCP_APP_EXTENSION_ID]: { mimeTypes: [MCP_APP_MIME_TYPE] },
+            },
+          },
           serverInfo: { name: 'harness-relay-external-bots', version: '1.0.0' },
           instructions:
-            'Harness Relay External Bots MCP. Use async start/status tools for team tasks. Human approvals, outbox sends, secrets, and full-access commands always stay inside Harness Relay UI.',
+            'Harness Relay External Bots MCP. Use async start/status tools for team tasks and Projects tools for boards. Human approvals, outbox sends, secrets, project-folder sharing, and full-access commands always stay inside Harness Relay UI.',
         }),
       );
     }
@@ -723,8 +738,54 @@ export function mountExternalBotRoutes(app: Hono, deps: ExternalMcpDeps): void {
     }
 
     if (msg.method === 'tools/list') {
-      const tools = auth.scope === 'write' ? [...READ_TOOL_DEFS, ...WRITE_TOOL_DEFS] : [...READ_TOOL_DEFS];
+      const rawTools = auth.scope === 'write' ? [...READ_TOOL_DEFS, ...WRITE_TOOL_DEFS] : [...READ_TOOL_DEFS];
+      const tools = rawTools.map((tool) => {
+        const resourceUri = EXTERNAL_BOT_TOOL_APP_URI[tool.name];
+        return resourceUri
+          ? {
+              ...tool,
+              _meta: {
+                ui: { resourceUri },
+                'ui/resourceUri': resourceUri,
+              },
+            }
+          : tool;
+      });
       return c.json(rpcResult(msg.id, { tools }));
+    }
+
+    if (msg.method === 'resources/list') {
+      return c.json(rpcResult(msg.id, { resources: EXTERNAL_BOT_APP_RESOURCES }));
+    }
+
+    if (msg.method === 'resources/read') {
+      const params = (msg.params && typeof msg.params === 'object' ? msg.params : {}) as { uri?: unknown };
+      const uri = typeof params.uri === 'string' ? params.uri.trim() : '';
+      if (
+        !externalBotAppResourceAllowed({
+          enabled: cfg.enabled,
+          tokenValid: true,
+          tokenRevoked: false,
+          tokenExpired: false,
+          uri,
+        })
+      ) {
+        return c.json(rpcError(msg.id, -32602, `Unknown UI resource: ${uri || '(empty)'}`), 200);
+      }
+      const html = renderExternalBotAppHtml(uri);
+      if (!html) return c.json(rpcError(msg.id, -32602, `Unknown UI resource: ${uri}`), 200);
+      return c.json(
+        rpcResult(msg.id, {
+          contents: [
+            {
+              uri,
+              mimeType: MCP_APP_MIME_TYPE,
+              text: html,
+              _meta: { ui: { csp: {}, prefersBorder: true } },
+            },
+          ],
+        }),
+      );
     }
 
     if (msg.method === 'tools/call') {

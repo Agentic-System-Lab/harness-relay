@@ -245,6 +245,36 @@ export function clampExternalBotProjectPermission(
   return clampExternalBotPermission(requested, cap);
 }
 
+/** Registered MCP Apps (`io.modelcontextprotocol/ui`) self-contained HTML resource URIs. */
+export const EXTERNAL_BOT_APP_URIS = {
+  attention: 'ui://harness-relay/attention.html',
+  project: 'ui://harness-relay/project.html',
+  task: 'ui://harness-relay/task.html',
+} as const;
+
+export type ExternalBotAppUri = (typeof EXTERNAL_BOT_APP_URIS)[keyof typeof EXTERNAL_BOT_APP_URIS];
+
+const KNOWN_APP_URI_SET = new Set<string>(Object.values(EXTERNAL_BOT_APP_URIS));
+
+/** Mirrors `mcp_app_resource_allowed` in `bend/external_bots.bend`. */
+export function externalBotAppResourceAllowed(input: {
+  enabled: boolean;
+  tokenValid: boolean;
+  tokenRevoked: boolean;
+  tokenExpired: boolean;
+  uri: string;
+}): boolean {
+  return (
+    externalBotRequestAllowed({
+      enabled: input.enabled,
+      tokenValid: input.tokenValid,
+      tokenRevoked: input.tokenRevoked,
+      tokenExpired: input.tokenExpired,
+      scopeOk: true,
+    }) && KNOWN_APP_URI_SET.has(input.uri)
+  );
+}
+
 /**
  * Validates an optional public HTTPS origin (e.g. `https://relay.example.com` or
  * `https://my-mac.tail1234.ts.net`). Rejects non-HTTPS, credentials, paths, query, and fragments.

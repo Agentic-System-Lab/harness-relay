@@ -91,6 +91,7 @@ src/
     externalBotsStore.ts   外部 Bot 持久層（`external_bot_*`，schema 104）：雜湊儲存的 Bearer 權杖、OAuth 2.1 DCR 客戶端、一次性 PKCE S256 授權碼與同意請求，以及存於 SecretStore 的 Webhook HMAC 簽章密鑰
     externalBotWebhooks.ts 外部 Bot 主動回推 HTTPS Webhook 派送器：強制 SSRF DNS 鎖定（`oauth/net.ts`）、機密遮蔽、HMAC-SHA256 簽章與瀏覽器在前景時靜音非緊急推播
     externalMcp.ts         預設關閉的外部 Bot Streamable HTTP MCP（`/mcp/external`）與 OAuth 2.1 探索／註冊／授權／換證端點，供 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse 串接
+    externalBotApps.ts     提供給外部 Bot 的自包含 SEP-1865 MCP Apps（`ui://harness-relay/*.html`）互動式 HTML 卡片，透過 `resources/list` 與 `resources/read` 傳送
     push.ts                推播通知：瀏覽器的訂閱、VAPID 金鑰（RFC 8292）、訊息加密（RFC 8291）、送到推播服務
     alerts.ts              在 agent 回覆完或需要使用者時通知已訂閱的瀏覽器，瀏覽器的頁面在前景時先保留
     inbox.ts               通知收件匣（側邊欄的鈴鐺）：團隊給的每一則通知都記在資料庫（notifications），依推播的同一條規則判斷

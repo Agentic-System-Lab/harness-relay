@@ -1061,4 +1061,89 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
     expect(mineOnly.count).toBe(1);
     expect(mineOnly.projects[0]!.groupId).toBe(createdProj.groupId);
   });
+
+  it('serves SEP-1865 MCP Apps (io.modelcontextprotocol/ui) UI resources, _meta.ui links, and structuredContent safely', async () => {
+    settings.setExternalBotsSettings({ enabled: true, maxPermission: 'read-only' });
+    const bot = externalBots.createClientWithToken({ name: 'Claude Duet', preset: 'claude-duet', scope: 'read' });
+
+    // initialize advertises resources + io.modelcontextprotocol/ui extension
+    const initRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2026-01-26' },
+    });
+    const initJson = (await initRes.json()) as {
+      result: { capabilities: { resources?: unknown; extensions?: Record<string, { mimeTypes?: string[] }> } };
+    };
+    expect(initJson.result.capabilities.resources).toBeDefined();
+    expect(initJson.result.capabilities.extensions?.['io.modelcontextprotocol/ui']?.mimeTypes).toContain('text/html;profile=mcp-app');
+
+    // tools/list attaches _meta.ui.resourceUri and legacy ui/resourceUri to every tool
+    const listRes = await mcpCall(bot.token, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const listJson = (await listRes.json()) as {
+      result: { tools: Array<{ name: string; _meta?: { ui?: { resourceUri?: string }; 'ui/resourceUri'?: string } }> };
+    };
+    expect(listJson.result.tools.length).toBeGreaterThan(0);
+    for (const tool of listJson.result.tools) {
+      expect(tool._meta?.ui?.resourceUri).toMatch(/^ui:\/\/harness-relay\/(attention|project|task)\.html$/);
+      expect(tool._meta?.['ui/resourceUri']).toBe(tool._meta?.ui?.resourceUri);
+    }
+
+    // resources/list exposes all 3 UI apps with text/html;profile=mcp-app and strict empty CSP
+    const resList = await mcpCall(bot.token, { jsonrpc: '2.0', id: 3, method: 'resources/list' });
+    const resListJson = (await resList.json()) as {
+      result: { resources: Array<{ uri: string; mimeType: string; _meta: { ui: { csp: Record<string, unknown> } } }> };
+    };
+    expect(resListJson.result.resources.map((r) => r.uri).sort()).toEqual([
+      'ui://harness-relay/attention.html',
+      'ui://harness-relay/project.html',
+      'ui://harness-relay/task.html',
+    ]);
+    for (const r of resListJson.result.resources) {
+      expect(r.mimeType).toBe('text/html;profile=mcp-app');
+      expect(r._meta.ui.csp).toEqual({});
+    }
+
+    // resources/read returns complete self-contained HTML for each known URI (zero external scripts/stylesheets, zero innerHTML)
+    for (const uri of ['ui://harness-relay/attention.html', 'ui://harness-relay/project.html', 'ui://harness-relay/task.html']) {
+      const readRes = await mcpCall(bot.token, { jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri } });
+      const readJson = (await readRes.json()) as {
+        result: { contents: Array<{ uri: string; mimeType: string; text: string; _meta: { ui: { csp: Record<string, unknown> } } }> };
+      };
+      const item = readJson.result.contents[0]!;
+      expect(item.uri).toBe(uri);
+      expect(item.mimeType).toBe('text/html;profile=mcp-app');
+      expect(item._meta.ui.csp).toEqual({});
+      expect(item.text).toContain('<!doctype html>');
+      expect(item.text).toContain('ui/initialize');
+      expect(item.text).toContain('ui/notifications/tool-result');
+      expect(item.text).not.toContain('innerHTML');
+      expect(item.text).not.toMatch(/https?:\/\//i);
+    }
+
+    // Unknown URI is refused cleanly via JSON-RPC error
+    const badRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'resources/read',
+      params: { uri: 'ui://harness-relay/../../../etc/passwd' },
+    });
+    const badJson = (await badRes.json()) as { error?: { code: number } };
+    expect(badJson.error?.code).toBe(-32602);
+
+    // tools/call includes structuredContent alongside text fallback
+    const attnRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'relay_get_attention', arguments: {} },
+    });
+    const attnJson = (await attnRes.json()) as {
+      result: { content: Array<{ text: string }>; structuredContent?: { total: number; items: unknown[] } };
+    };
+    expect(attnJson.result.structuredContent).toBeDefined();
+    expect(typeof attnJson.result.structuredContent!.total).toBe('number');
+    expect(JSON.parse(attnJson.result.content[0]!.text)).toEqual(attnJson.result.structuredContent);
+  });
 });
