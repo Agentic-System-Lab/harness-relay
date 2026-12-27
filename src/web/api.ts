@@ -823,6 +823,8 @@ export const api = {
   },
   stopProjectAsk: (id: string, askId: string) =>
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
+  deleteProjectAsk: (id: string, askId: string) =>
+    request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`),
   workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
   /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
   workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {

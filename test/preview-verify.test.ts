@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,51 @@ import {
   type PreviewBrowserCheckResult,
   type PreviewVerifyBrowserOptions,
 } from '../src/server/previewVerify';
+
+/**
+ * Sends a real HTTP request over 127.0.0.1 while preserving the `*.localhost:<port>` Host header,
+ * so tests work identically on Windows where OS DNS does not resolve `*.localhost` subdomains.
+ */
+function loopbackFetch(
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<{ status: number; headers: Headers; text: () => Promise<string>; json: () => Promise<unknown> }> {
+  const parsed = new URL(url);
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: Number(parsed.port || 80),
+        path: `${parsed.pathname}${parsed.search}`,
+        method: init.method ?? 'GET',
+        headers: { ...init.headers, host: parsed.host },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          const buf = Buffer.concat(chunks);
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v === undefined) continue;
+            if (Array.isArray(v)) for (const item of v) headers.append(k, item);
+            else headers.set(k, v);
+          }
+          resolve({
+            status: res.statusCode ?? 0,
+            headers,
+            text: async () => buf.toString('utf8'),
+            json: async () => JSON.parse(buf.toString('utf8')) as unknown,
+          });
+        });
+        res.on('error', reject);
+      },
+    );
+    req.on('error', reject);
+    if (init.body !== undefined) req.write(init.body);
+    req.end();
+  });
+}
 
 function makeConv(id: string, cwd: string, permission: Conversation['settings']['permission'] = 'edit'): Conversation {
   return {
@@ -186,10 +232,10 @@ describe('preview verification tool (preview_verify)', () => {
     let fetchedFromRealPreview = '';
     const runBrowserCheck = vi.fn(async (opts: PreviewVerifyBrowserOptions): Promise<PreviewBrowserCheckResult> => {
       // Actually hit the ephemeral loopback preview server over HTTP to verify ticket redemption + CSP!
-      const openRes = await fetch(opts.ticketUrl);
+      const openRes = await loopbackFetch(opts.ticketUrl);
       expect(openRes.status).toBe(200);
       const cookie = openRes.headers.get('set-cookie')?.split(';')[0] ?? '';
-      const pageRes = await fetch(opts.targetUrl, {
+      const pageRes = await loopbackFetch(opts.targetUrl, {
         headers: { cookie, 'sec-fetch-site': 'same-origin' },
       });
       expect(pageRes.status).toBe(200);
@@ -336,9 +382,9 @@ describe('preview verification tool (preview_verify)', () => {
       getConversation: (id) => (id === 'conv-wt' ? conv : undefined),
       findBrowserBin: () => '/usr/bin/chromium',
       runBrowserCheck: async (opts) => {
-        const open = await fetch(opts.ticketUrl);
+        const open = await loopbackFetch(opts.ticketUrl);
         const cookie = open.headers.get('set-cookie')?.split(';')[0] ?? '';
-        const res = await fetch(opts.targetUrl, { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
+        const res = await loopbackFetch(opts.targetUrl, { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
         seenHtml = await res.text();
         return { httpStatus: res.status, consoleErrors: [], failedRequests: [], dom: healthyDom('Fresh Worktree') };
       },
@@ -426,10 +472,10 @@ describe('preview verification tool (preview_verify)', () => {
         `http://127.0.0.1:${srv.port}`,
         new AbortController().signal,
       );
-      const openRes = await fetch(started.url);
+      const openRes = await loopbackFetch(started.url);
       expect(openRes.status).toBe(200);
       const cookie = openRes.headers.get('set-cookie')?.split(';')[0] ?? '';
-      const postRes = await fetch(`http://${hostWithPort}/api/submit`, {
+      const postRes = await loopbackFetch(`http://${hostWithPort}/api/submit`, {
         method: 'POST',
         headers: {
           cookie,

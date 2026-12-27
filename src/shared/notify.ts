@@ -478,6 +478,16 @@ export function briefDialogShouldAutoStart(hasExisting: boolean, openedFromLink:
   return !hasExisting && !openedFromLink && userAnsweredLead;
 }
 
+/**
+ * Whether `ProjectBriefDialog` may be displayed for a given synthesis state.
+ * Synthesis always runs directly in the background without blocking the user behind a modal:
+ * returns `false` while `synthState === 'synthesizing'` and `true` for `'ready'`, `'failed'`, or absent (`undefined`).
+ * Mirrors `brief_dialog_visible` in `bend/projects.bend`.
+ */
+export function briefDialogVisible(synthState: 'synthesizing' | 'ready' | 'failed' | undefined): boolean {
+  return synthState !== 'synthesizing';
+}
+
 /** Where a sign-in expired notification opens: Settings -> Members, where CLI sign-ins live. */
 export const authAlertUrl = () => '/#/settings/members';
 

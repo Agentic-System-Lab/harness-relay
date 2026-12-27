@@ -3455,6 +3455,12 @@ export function createApp({
     return c.json(orchestrator.stopProjectAsk(group.id, c.req.param('askId')));
   });
 
+  app.delete('/api/groups/:id/task/asks/:askId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    orchestrator.deleteProjectAsk(group.id, c.req.param('askId'));
+    return c.json({ ok: true });
+  });
+
   app.patch('/api/groups/:id/task/messages/:messageId', async (c) => {
     const b = await body<{ handled?: unknown }>(c);
     const group = getTaskGroup(c.req.param('id'));

@@ -8474,6 +8474,99 @@ law preview_forward_queues_at_active_cap_under_queue_cap:
 law preview_forward_rejects_past_both_caps:
   {Sec.preview_forward_decision(False{}, False{}) == Sec.ForwardReject{} : Sec.PreviewForwardDecision}
 
+# Project-page Ask-the-Lead discovery, contextual diagnosis & cross-reload unread:
+law project_ask_btn_streaming_always_wins:
+  for term: Proj.ProjectAskTerminal
+  for unread: Bool
+  for viewing: Bool
+  {Proj.project_ask_button_status(True{}, term, unread, viewing) == Proj.PAskBtnStreaming{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_unread_done_when_not_viewing:
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermDone{}, True{}, False{}) == Proj.PAskBtnUnreadDone{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_unread_error_when_not_viewing:
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermError{}, True{}, False{}) == Proj.PAskBtnUnreadError{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_viewing_clears_unread:
+  for term: Proj.ProjectAskTerminal
+  for unread: Bool
+  {Proj.project_ask_button_status(False{}, term, unread, True{}) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_aborted_never_unread:
+  for unread: Bool
+  for viewing: Bool
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermAborted{}, unread, viewing) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_seen_is_idle:
+  for term: Proj.ProjectAskTerminal
+  for viewing: Bool
+  {Proj.project_ask_button_status(False{}, term, False{}, viewing) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_header_prefers_streaming:
+  for has_hist: Bool
+  {Proj.project_ask_header_open_target(True{}, has_hist) == Proj.PAskOpenStreaming{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_header_falls_back_to_latest:
+  {Proj.project_ask_header_open_target(False{}, True{}) == Proj.PAskOpenLatest{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_header_opens_new_when_empty:
+  {Proj.project_ask_header_open_target(False{}, False{}) == Proj.PAskOpenNew{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_scenario_clarifying_always_clarifying:
+  for trouble: Bool
+  for complete: Bool
+  {Proj.project_ask_scenario(Proj.PAskPhaseClarifying{}, trouble, complete) == Proj.PAskScenClarifying{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_trouble_overrides_complete:
+  for complete: Bool
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, True{}, complete) == Proj.PAskScenTrouble{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_complete_without_trouble:
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, False{}, True{}) == Proj.PAskScenComplete{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_in_progress:
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, False{}, False{}) == Proj.PAskScenActive{} : Proj.ProjectAskScenario}
+
+law project_ask_diagnose_shown_only_on_active_trouble:
+  {Proj.project_ask_shows_diagnose(Proj.PAskPhaseActive{}, True{}) == True{} : Bool}
+
+law project_ask_diagnose_hidden_without_trouble:
+  for phase: Proj.ProjectAskPhase
+  {Proj.project_ask_shows_diagnose(phase, False{}) == False{} : Bool}
+
+law project_ask_diagnose_hidden_when_clarifying:
+  for trouble: Bool
+  {Proj.project_ask_shows_diagnose(Proj.PAskPhaseClarifying{}, trouble) == False{} : Bool}
+
+law project_ask_no_entry_ever_wakes_task:
+  for entry: Proj.ProjectAskEntry
+  {Proj.project_ask_entry_wakes_task(entry) == False{} : Bool}
+
+law project_ask_unread_requires_unseen_terminal_not_viewing:
+  {Proj.project_ask_is_unread(True{}, True{}, False{}) == True{} : Bool}
+
+law project_ask_unread_cleared_when_viewing:
+  for has_term: Bool
+  for after_seen: Bool
+  {Proj.project_ask_is_unread(has_term, after_seen, True{}) == False{} : Bool}
+
+law project_ask_unread_false_when_not_newer:
+  for has_term: Bool
+  for viewing: Bool
+  {Proj.project_ask_is_unread(has_term, False{}, viewing) == False{} : Bool}
+
+law project_ask_seen_reflexive_false:
+  for n: Nat
+  {Proj.project_ask_seen_advances(n, n) == False{} : Bool}
+
+law project_ask_seen_zero_never_advances:
+  for prev: Nat
+  {Proj.project_ask_seen_advances(0n, prev) == False{} : Bool}
+
+law project_ask_seen_succ_advances:
+  for n: Nat
+  {Proj.project_ask_seen_advances(1n+n, n) == True{} : Bool}
+
 # Project adjustment review timeout, request availability, and manual request persistence/restoration:
 
 law adjustment_timeout_missing_uses_default:
@@ -8560,6 +8653,27 @@ law adjustment_restore_never_on_applying:
   for has_saved: Bool
   for has_text: Bool
   {Proj.adjustment_restores_request(Proj.AdjApplying{}, has_saved, has_text) == False{} : Bool}
+
+# Direct background brief synthesis & Ask-the-Project thread deletion:
+
+law brief_dialog_hidden_while_synthesizing:
+  {Proj.brief_dialog_visible(Proj.BriefSynthRunning{}) == False{} : Bool}
+
+law brief_dialog_visible_when_ready_or_failed:
+  {Bool.and(
+    Proj.brief_dialog_visible(Proj.BriefSynthReady{}),
+    Proj.brief_dialog_visible(Proj.BriefSynthFailed{})
+  ) == True{} : Bool}
+
+law project_ask_delete_requires_same_project_and_exists:
+  {Proj.project_ask_delete_allowed(True{}, True{}) == True{} : Bool}
+
+law project_ask_delete_refuses_missing_or_foreign:
+  for ex: Bool
+  {Bool.and(
+    Bool.not(Proj.project_ask_delete_allowed(False{}, ex)),
+    Bool.not(Proj.project_ask_delete_allowed(ex, False{}))
+  ) == True{} : Bool}
 
 # --- WSL2 Docker Engine setup gate & Cua container engine probe/UI -----------
 

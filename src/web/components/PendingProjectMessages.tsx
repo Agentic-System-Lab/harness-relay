@@ -13,7 +13,7 @@ import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
 import { awaitsReview, awaitsShare, offersReadNow, pendingMessagesExpanded, type TaskDecision } from '../taskGroups';
-import { ArrowUpRightIcon, ClockIcon } from './icons';
+import { ArrowUpRightIcon, ClockIcon, SparkleIcon } from './icons';
 
 const PREVIEW = 3;
 
@@ -48,6 +48,8 @@ export function PendingProjectMessages({
   onApprove,
   onShare,
   onStartNow,
+  onPrioritize,
+  prioritizing = false,
 }: {
   heading: string;
   adjustments?: ProjectAdjustmentPlan;
@@ -84,6 +86,9 @@ export function PendingProjectMessages({
   onShare?: (convId: string) => Promise<boolean>;
   /** Retries starting a held task whose automatic opening failed. */
   onStartNow?: (convId: string) => Promise<boolean>;
+  /** Asks the lead member (read-only) to prioritize pending items in For me to handle. */
+  onPrioritize?: (count: number) => void;
+  prioritizing?: boolean;
 }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
@@ -108,10 +113,23 @@ export function PendingProjectMessages({
   return (
     <section className="project-pending" aria-labelledby={heading}>
       <div className="project-pending-head">
-        <h2 id={heading} ref={title} tabIndex={-1}>
-          {k.forMe}
-        </h2>
-        {count > 0 ? <span className="group-count">{count}</span> : <span className="muted small">{k.noneForMe}</span>}
+        <div className="project-pending-head-title">
+          <h2 id={heading} ref={title} tabIndex={-1}>
+            {k.forMe}
+          </h2>
+          {count > 0 ? <span className="group-count">{count}</span> : <span className="muted small">{k.noneForMe}</span>}
+        </div>
+        {count > 0 && onPrioritize && (
+          <button
+            type="button"
+            className="ghost small-button project-pending-prioritize"
+            disabled={prioritizing}
+            title={k.askProject.prioritizeTitle}
+            onClick={() => onPrioritize(count)}
+          >
+            <SparkleIcon size={13} /> {k.askProject.prioritizeBtn}
+          </button>
+        )}
       </div>
       {count > 0 && (
         <ol id={list}>

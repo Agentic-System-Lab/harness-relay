@@ -6,6 +6,7 @@ import {
   isInlineImage,
   providerLabel,
   type ProjectAdjustmentPlan,
+  type ProjectAskListItem,
   type ProjectAskMessage,
   type ProjectAskStreamEvent,
   type ProjectAskSuggestedAdjustment,
@@ -18,6 +19,7 @@ import { sseMessages } from '../appPreview';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { useI18n, useT } from '../i18n';
 import { clip, plainLine } from '../plainText';
+import type { ProjectAskStarter } from '../projectAsk';
 import { hashFor } from '../route';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from '../sideFollowUp';
 import { ttsPlayer } from '../ttsPlayer';
@@ -26,7 +28,18 @@ import { formatBytes, providerColor } from '../util';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
-import { ArrowUpRightIcon, CopyIcon, FolderIcon, PaperclipIcon, PencilIcon, SpeakerIcon, StopSquareIcon } from './icons';
+import {
+  ArrowUpRightIcon,
+  CopyIcon,
+  FolderIcon,
+  PaperclipIcon,
+  PencilIcon,
+  PlusIcon,
+  SparkleIcon,
+  SpeakerIcon,
+  StopSquareIcon,
+  TrashIcon,
+} from './icons';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
@@ -42,9 +55,14 @@ const ASK_RECONNECT_MS = 900;
 interface Props {
   groupId: string;
   projectName: string;
-  askId: string;
+  /** Currently selected Ask-the-Project thread id, or `null` for blank new-question mode. */
+  askId: string | null;
   /** Optional initial thread snapshot returned when auto-opening immediately after submitting an ask. */
   initialThread?: ProjectAskThread | null;
+  /** Recent Ask-the-Project threads in this project (newest first) for in-panel history switching. */
+  askThreads?: readonly ProjectAskListItem[];
+  /** Context-aware starter prompts shown in blank new-question mode. */
+  starters?: readonly ProjectAskStarter[];
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   adjustmentPlan?: ProjectAdjustmentPlan;
   clarificationPending?: boolean;
@@ -54,6 +72,10 @@ interface Props {
   requestedAdjustmentKeys: ReadonlySet<string>;
   onMarkAdjustmentRequested: (key: string) => void;
   onRequestAdjustment: (request: string) => Promise<{ ok: true } | { ok: false; error?: string }>;
+  onSelectAsk?: (askId: string | null) => void;
+  onCreatedAsk?: (thread: ProjectAskThread) => void;
+  onDeletedAsk?: (askId: string) => void;
+  onMarkSeen?: (updatedAt: number) => void;
   onJumpMessage: (messageId: string) => void;
   onUpdated: () => void;
   onResize?: (width: number | undefined, final: boolean) => void;
@@ -63,15 +85,19 @@ interface Props {
 /**
  * Right-hand Ask-the-Project side panel sharing the `.app-preview` slot and reusing the `SideFollowUpPanel`
  * layout & controls (with `PanelDivider` on wide screens and full-screen modal dialog below 1100px).
- * Displays persisted background lead member answers opened from Project Messages, supports follow-up
- * questions (with isolated file/folder/paste/drag-drop uploads), inline edit-and-resend, Stop cancellation,
- * and explicit one-click routing to suggested tasks.
+ * Supports both blank new-question mode (`askId === null`, with dynamic context-aware starters) and
+ * persisted background lead member answers opened from the header or Project Messages,
+ * plus in-panel history switching, thread deletion, follow-ups (with isolated uploads), inline
+ * edit-and-resend, Stop cancellation, and explicit one-click routing to suggested tasks or project
+ * adjustments.
  */
 export function ProjectAskPanel({
   groupId,
   projectName,
   askId,
   initialThread,
+  askThreads = [],
+  starters = [],
   threads,
   adjustmentPlan,
   clarificationPending = false,
@@ -81,6 +107,10 @@ export function ProjectAskPanel({
   requestedAdjustmentKeys,
   onMarkAdjustmentRequested,
   onRequestAdjustment,
+  onSelectAsk,
+  onCreatedAsk,
+  onDeletedAsk,
+  onMarkSeen,
   onJumpMessage,
   onUpdated,
   onResize,
@@ -105,9 +135,10 @@ export function ProjectAskPanel({
 
   const initialThreadRef = useRef(initialThread);
   initialThreadRef.current = initialThread;
+  const seededThreadRef = useRef<ProjectAskThread | null>(null);
 
   const [thread, setThread] = useState<ProjectAskThread | null | undefined>(() =>
-    initialThread && initialThread.id === askId && initialThread.groupId === groupId ? initialThread : undefined,
+    askId === null ? null : initialThread && initialThread.id === askId && initialThread.groupId === groupId ? initialThread : undefined,
   );
   const [loadError, setLoadError] = useState('');
   const [retrySeq, setRetrySeq] = useState(0);
@@ -115,6 +146,7 @@ export function ProjectAskPanel({
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
   const [sendingRouteKey, setSendingRouteKey] = useState<string | null>(null);
@@ -124,21 +156,33 @@ export function ProjectAskPanel({
   const reqGenRef = useRef(0);
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
+  const onMarkSeenRef = useRef(onMarkSeen);
+  onMarkSeenRef.current = onMarkSeen;
+  const onCreatedAskRef = useRef(onCreatedAsk);
+  onCreatedAskRef.current = onCreatedAsk;
+  const onDeletedAskRef = useRef(onDeletedAsk);
+  onDeletedAskRef.current = onDeletedAsk;
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
 
-  const messages = thread?.messages ?? [];
+  const isNewMode = askId === null;
+  const messages = isNewMode ? [] : (thread?.messages ?? []);
   const streaming = messages.some((m) => m.status === 'streaming');
   const wasStreamingRef = useRef(streaming);
 
-  // Reset transient state when switching to another project or Ask-the-Project thread.
+  // Reset transient state when switching to another project or Ask-the-Project thread (or blank new mode).
   useEffect(() => {
     const seeded =
-      initialThreadRef.current && initialThreadRef.current.id === askId && initialThreadRef.current.groupId === groupId
-        ? initialThreadRef.current
-        : undefined;
+      askId === null
+        ? null
+        : seededThreadRef.current && seededThreadRef.current.id === askId && seededThreadRef.current.groupId === groupId
+          ? seededThreadRef.current
+          : initialThreadRef.current && initialThreadRef.current.id === askId && initialThreadRef.current.groupId === groupId
+            ? initialThreadRef.current
+            : undefined;
+    seededThreadRef.current = null;
     reqGenRef.current += 1;
     sendingRef.current = false;
     hasThreadRef.current = Boolean(seeded);
@@ -149,12 +193,10 @@ export function ProjectAskPanel({
     setFiles([]);
     setSending(false);
     setStopping(false);
+    setDeleting(false);
     setSendingRouteKey(null);
     setSendingAdjustKey(null);
     wasStreamingRef.current = Boolean(seeded?.messages.some((m) => m.status === 'streaming'));
-    if (!narrowRef.current) {
-      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-    }
   }, [groupId, askId]);
 
   // Notify the project board whenever a live streaming answer transitions to a terminal state
@@ -165,9 +207,15 @@ export function ProjectAskPanel({
     wasStreamingRef.current = streaming;
   }, [streaming]);
 
+  // Mark the viewed thread as seen once loaded in a terminal state so cross-reload unread dots clear immediately.
+  useEffect(() => {
+    if (!thread || streaming) return;
+    onMarkSeenRef.current?.(thread.updatedAt);
+  }, [thread?.id, thread?.updatedAt, streaming]);
+
   // Stop TTS if an edit-and-resend removes the message currently being read aloud.
   useEffect(() => {
-    if (!thread) return;
+    if (!thread || !askId) return;
     const prefix = `project-ask:${askId}:`;
     const activeSource = ttsPlayer.getSnapshot().current?.sourceId;
     if (activeSource?.startsWith(prefix)) {
@@ -177,8 +225,9 @@ export function ProjectAskPanel({
   }, [thread, askId]);
 
   // Stream live updates (initial snapshot, incremental answer text deltas, and completion/error/stop)
-  // over authenticated SSE while the panel is open, reconnecting with bounded backoff on transient drops.
+  // over authenticated SSE while viewing a persisted thread, reconnecting with bounded backoff on transient drops.
   useEffect(() => {
+    if (!askId) return;
     const gen = reqGenRef.current;
     let alive = true;
     const controller = new AbortController();
@@ -283,8 +332,16 @@ export function ProjectAskPanel({
     [leadProvider, leadName, k.leadRole],
   );
 
-  const busy = sending || stopping || streaming;
-  const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && Boolean(thread);
+  const busy = sending || stopping || deleting || streaming;
+  const composerAvailable = isNewMode || Boolean(thread);
+  const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && composerAvailable;
+
+  // Focus the composer on desktop once available (both in blank mode and after a persisted thread loads).
+  useEffect(() => {
+    if (!composerAvailable || narrowRef.current) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [groupId, askId, composerAvailable]);
 
   const insertVoice = (spoken: string) => {
     const el = inputRef.current;
@@ -301,21 +358,28 @@ export function ProjectAskPanel({
     });
   };
 
-  const submit = async () => {
-    const text = draft.trim();
-    if ((!text && !files.length) || busy || sendingRef.current || !thread) return;
+  const submit = async (overrideQuestion?: string) => {
+    const text = (overrideQuestion ?? draft).trim();
+    const useFiles = overrideQuestion === undefined ? files : [];
+    if ((!text && !useFiles.length) || busy || sendingRef.current || !composerAvailable) return;
     const gen = reqGenRef.current;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
-      const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
-      const res = await api.askProject(groupId, text, thread.id, uploads);
+      const uploads = useFiles.length ? await readUploads(useFiles, t.composer.readFailed) : undefined;
+      const res = await api.askProject(groupId, text, isNewMode ? undefined : thread?.id, uploads);
       if (reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
       setThread((prev) => mergeProjectAskThread(prev, res.thread));
-      setDraft('');
-      setFiles([]);
+      if (overrideQuestion === undefined) {
+        setDraft('');
+        setFiles([]);
+      }
+      if (isNewMode) {
+        seededThreadRef.current = res.thread;
+        onCreatedAskRef.current?.(res.thread);
+      }
       onUpdatedRef.current();
     } catch (e) {
       if (reqGenRef.current !== gen) return;
@@ -371,6 +435,27 @@ export function ProjectAskPanel({
       setError((e as Error).message);
     } finally {
       if (reqGenRef.current === gen) setStopping(false);
+    }
+  };
+
+  const deleteThread = async () => {
+    if (!thread || deleting) return;
+    if (!confirm(k.confirmDeleteThread)) return;
+    const targetId = thread.id;
+    const gen = reqGenRef.current;
+    setDeleting(true);
+    setError('');
+    if (ttsSnap.current?.sourceId?.startsWith(`project-ask:${targetId}:`)) ttsPlayer.stop();
+    try {
+      await api.deleteProjectAsk(groupId, targetId);
+      if (reqGenRef.current !== gen) return;
+      onDeletedAskRef.current?.(targetId);
+      onUpdatedRef.current();
+    } catch (e) {
+      if (reqGenRef.current !== gen) return;
+      setError((e as Error).message);
+    } finally {
+      if (reqGenRef.current === gen) setDeleting(false);
     }
   };
 
@@ -450,10 +535,64 @@ export function ProjectAskPanel({
               <span className="side-follow-up-privacy">{k.sideSubtitle(projectName)}</span>
             </div>
           </div>
-          <DialogClose onClick={onClose} />
+          <div className="project-ask-head-actions">
+            {!isNewMode && thread && (
+              <button
+                type="button"
+                className="icon-button danger project-ask-delete-btn"
+                aria-label={k.deleteThread}
+                title={k.deleteThread}
+                disabled={deleting}
+                onClick={() => void deleteThread()}
+              >
+                <TrashIcon size={15} />
+              </button>
+            )}
+            {!isNewMode && onSelectAsk && (
+              <button
+                type="button"
+                className="ghost small-button project-ask-new-btn"
+                title={k.newQuestionTitle}
+                onClick={() => onSelectAsk(null)}
+              >
+                <PlusIcon size={13} /> {k.newQuestion}
+              </button>
+            )}
+            <DialogClose onClick={onClose} />
+          </div>
         </header>
 
-        {thread && (
+        {onSelectAsk && (askThreads.length > 1 || (askThreads.length === 1 && isNewMode)) && (
+          <div className="project-ask-history" role="navigation" aria-label={k.historyLabel}>
+            {askThreads.map((item) => {
+              const active = !isNewMode && item.threadId === askId;
+              const label = clip(plainLine(item.question), 28) || k.panelTitle;
+              return (
+                <button
+                  key={item.threadId}
+                  type="button"
+                  className={`project-ask-history-pill${active ? ' active' : ''}${item.unread && !active ? ' unread' : ''}`}
+                  aria-current={active ? 'true' : undefined}
+                  title={item.question || label}
+                  onClick={() => onSelectAsk(item.threadId)}
+                >
+                  {item.status === 'streaming' ? (
+                    <LogoSpinner size={12} />
+                  ) : item.unread && !active ? (
+                    <span
+                      className={`status-dot ${item.status === 'error' ? 'error' : 'unread'} project-ask-pill-dot`}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  <span className="project-ask-pill-text">{label}</span>
+                  {item.turns > 1 && <span className="project-ask-pill-turns">· {item.turns}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {!isNewMode && thread && (
           <div className="side-follow-up-context message">
             <div className="side-follow-up-context-head">
               <span className="side-follow-up-context-label">{k.contextLabel}</span>
@@ -466,7 +605,27 @@ export function ProjectAskPanel({
         )}
 
         <div className="side-follow-up-messages" ref={listRef}>
-          {thread === undefined && loadError ? (
+          {isNewMode ? (
+            <div className="lead-ask-welcome project-ask-welcome">
+              <p className="lead-ask-intro-text muted small">{k.panelWelcome}</p>
+              {starters.length > 0 && (
+                <div className="lead-ask-starters">
+                  {starters.map((starter) => (
+                    <button
+                      key={starter.label}
+                      type="button"
+                      className="lead-ask-starter"
+                      disabled={busy}
+                      onClick={() => void submit(starter.prompt)}
+                    >
+                      <SparkleIcon size={15} />
+                      <span>{starter.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : thread === undefined && loadError ? (
             <div className="task-history-error">
               <span className="group-error" role="alert">
                 {loadError}
@@ -642,7 +801,7 @@ export function ProjectAskPanel({
           )}
         </div>
 
-        <footer className={`side-follow-up-composer${dragging ? ' dragging' : ''}`} {...(thread ? dropZone : {})}>
+        <footer className={`side-follow-up-composer${dragging ? ' dragging' : ''}`} {...(composerAvailable ? dropZone : {})}>
           {error && (
             <div className="error-line" role="alert">
               <span>{error}</span>
@@ -667,7 +826,7 @@ export function ProjectAskPanel({
               </button>
             </div>
           )}
-          {thread && (
+          {composerAvailable && (
             <div className={`side-follow-up-input-box${dragging ? ' dragging' : ''}`}>
               <AttachmentTray files={files} removeFile={removeFile} />
               <div className="side-follow-up-input-row">
@@ -678,8 +837,8 @@ export function ProjectAskPanel({
                   value={draft}
                   maxLength={PROJECT_ASK_LIMITS.questionChars}
                   readOnly={sending}
-                  placeholder={k.followUpPlaceholder}
-                  aria-label={k.followUpPlaceholder}
+                  placeholder={isNewMode ? k.placeholder : k.followUpPlaceholder}
+                  aria-label={isNewMode ? k.placeholder : k.followUpPlaceholder}
                   onChange={(e) => {
                     setError('');
                     setDraft(e.target.value);
