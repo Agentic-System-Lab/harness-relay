@@ -89,8 +89,10 @@ export interface VerifiedBotToken {
   scope: ExternalBotScope;
 }
 
+/** SHA-256 digest for 256-bit random Bearer tokens and authorization codes (not user passwords). */
 const sha256Hex = (value: string): string => createHash('sha256').update(value).digest('hex');
 
+/** RFC 7636 §4.2 PKCE S256 challenge derivation: `BASE64URL(SHA256(code_verifier))`. */
 const pkceS256 = (verifier: string): string => createHash('sha256').update(verifier).digest('base64url');
 
 function safeEqual(a: string, b: string): boolean {

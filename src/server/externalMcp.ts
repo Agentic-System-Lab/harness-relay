@@ -274,8 +274,8 @@ function summarizeConversation(conv: Conversation, deps: ExternalMcpDeps, baseUr
   };
 }
 
-/** Parses an OAuth token request body (form-urlencoded per RFC 6749, or JSON). */
-async function readOAuthParams(c: Context): Promise<Record<string, string>> {
+/** Parses an `application/x-www-form-urlencoded` or `application/json` request body into flat string parameters. */
+async function readFormOrJsonParams(c: Context): Promise<Record<string, string>> {
   const ct = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
   const raw = await c.req.text();
   if (raw.length > 32 * 1024) return {};
@@ -458,7 +458,7 @@ export function mountExternalBotRoutes(app: Hono, deps: ExternalMcpDeps): void {
   app.post('/mcp/external/oauth/token', async (c) => {
     const cfg = enabledCfg();
     if (!cfg) return c.json({ error: 'External bots are disabled' }, 404);
-    const params = await readOAuthParams(c);
+    const params = await readFormOrJsonParams(c);
     if (params.grant_type !== 'authorization_code') {
       return c.json({ error: 'unsupported_grant_type' }, 400);
     }
