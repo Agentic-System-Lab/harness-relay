@@ -1,0 +1,169 @@
+import Base
+
+# Formal model of Harness Relay's horizontal-overflow prevention and side-panel navbar invariants:
+#   - Vertical-only scroll containers: in CSS, setting `overflow-y: auto` while leaving `overflow-x`
+#     at its default `visible` computes `overflow-x` to `auto`, letting any wider descendant turn
+#     the message stream or panel body horizontally scrollable. Every vertical-only scroll pane
+#     MUST declare explicit `overflow-x: hidden` (or `clip`).
+#   - Dynamic-label buttons (task titles, member names, filenames, route/adjustment actions):
+#     MUST allow wrapping (`white-space: normal`) and use a half-single-line rounded-box radius
+#     (never `nowrap`, never `border-radius: 999px` which distorts wrapped buttons into ovals).
+#   - Unified side-panel header (`ProjectAskPanel`, `LeadAskPanel`, `SideFollowUpPanel`):
+#     1. Badges and subtitle always sit on a dedicated full-width meta row so they never crush
+#        the identity column beside action buttons.
+#     2. All header controls (`Close`, `+ New question`, `Clear`, `Delete`) keep uniform compact
+#        28px visual height on both fine and coarse pointers (matching `DialogClose`).
+#     3. On coarse pointers (`pointer: coarse`), every header control achieves >= 44px touch reach
+#        via non-overlapping `::after` geometry.
+# Mirrors:
+#   - `src/web/sideFollowUp.ts` (`effectiveOverflowX`, `scrollPaneHorizontalLocked`,
+#     `requiredOverflowX`, `buttonWrapValid`, `sidePanelHeaderPolicy`)
+#   - `src/web/styles.css`, `src/web/taskBoard.css`, `src/web/dialogs.css`, `src/web/meetings.css`
+
+type ScrollPaneAxis is Data:
+  AxisVerticalOnly{}
+  AxisHorizontal{}
+  AxisBoth{}
+
+type OverflowXPolicy is Data:
+  OverflowXHidden{}
+  OverflowXClip{}
+  OverflowXAuto{}
+  OverflowXVisible{}
+
+type ButtonLabelKind is Data:
+  LabelDynamic{}
+  LabelFixedShort{}
+
+type WrapPolicy is Data:
+  WrapNormal{}
+  WrapNowrap{}
+
+type RadiusPolicy is Data:
+  RadiusRoundedBox{}
+  RadiusPill999{}
+
+type ButtonStyleSpec is Data:
+  ButtonSpec{wrap: WrapPolicy, radius: RadiusPolicy}
+
+type SidePanelKind is Data:
+  PanelProjectAsk{}
+  PanelLeadAsk{}
+  PanelSideFollowUp{}
+
+type PointerKind is Data:
+  PointerFine{}
+  PointerCoarse{}
+
+type HeaderControlKind is Data:
+  CtrlClose{}
+  CtrlNewQuestion{}
+  CtrlClear{}
+  CtrlDelete{}
+
+type HeaderLayoutSpec is Data:
+  HeaderSpec{
+    meta_full_width: Bool,
+    visual_compact_28: Bool,
+    touch_reach_44: Bool,
+    no_adjacent_overlap: Bool
+  }
+
+# CSS Overflow Module promotion rule: when `overflow-y: auto` is set and `overflow-x` is `visible`,
+# browsers compute `overflow-x` to `auto`.
+def effective_overflow_x(y_auto: Bool, declared_x: OverflowXPolicy) -> OverflowXPolicy:
+  match y_auto declared_x:
+    case True{} OverflowXVisible{}:
+      OverflowXAuto{}
+    case _ x:
+      x
+
+def overflow_x_is_locked(x: OverflowXPolicy) -> Bool:
+  match x:
+    case OverflowXHidden{}:
+      True{}
+    case OverflowXClip{}:
+      True{}
+    case OverflowXAuto{}:
+      False{}
+    case OverflowXVisible{}:
+      False{}
+
+# Required declared `overflow-x` for each scroll pane axis.
+def required_overflow_x(axis: ScrollPaneAxis) -> OverflowXPolicy:
+  match axis:
+    case AxisVerticalOnly{}:
+      OverflowXHidden{}
+    case AxisHorizontal{}:
+      OverflowXAuto{}
+    case AxisBoth{}:
+      OverflowXAuto{}
+
+# Whether a scroll container upholds its horizontal-overflow contract.
+def scroll_pane_horizontal_locked(axis: ScrollPaneAxis, y_auto: Bool, declared_x: OverflowXPolicy) -> Bool:
+  match axis:
+    case AxisVerticalOnly{}:
+      overflow_x_is_locked(effective_overflow_x(y_auto, declared_x))
+    case AxisHorizontal{}:
+      True{}
+    case AxisBoth{}:
+      True{}
+
+# Canonical button wrap & radius policy by label kind.
+def button_policy(kind: ButtonLabelKind) -> ButtonStyleSpec:
+  match kind:
+    case LabelDynamic{}:
+      ButtonSpec{WrapNormal{}, RadiusRoundedBox{}}
+    case LabelFixedShort{}:
+      ButtonSpec{WrapNowrap{}, RadiusPill999{}}
+
+# Whether a button's wrap and radius settings uphold the design-language contract.
+def button_wrap_valid(kind: ButtonLabelKind, wrap: WrapPolicy, radius: RadiusPolicy) -> Bool:
+  match kind wrap radius:
+    case LabelDynamic{} WrapNormal{} RadiusRoundedBox{}:
+      True{}
+    case LabelDynamic{} _ _:
+      False{}
+    case LabelFixedShort{} WrapNowrap{} _:
+      True{}
+    case LabelFixedShort{} WrapNormal{} RadiusRoundedBox{}:
+      True{}
+    case LabelFixedShort{} WrapNormal{} RadiusPill999{}:
+      False{}
+
+def button_spec_valid(kind: ButtonLabelKind, spec: ButtonStyleSpec) -> Bool:
+  match spec:
+    case ButtonSpec{w, r}:
+      button_wrap_valid(kind, w, r)
+
+# Unified side-panel header policy across ProjectAskPanel, LeadAskPanel, and SideFollowUpPanel.
+def side_panel_header_policy(
+  panel: SidePanelKind,
+  pointer: PointerKind,
+  ctrl: HeaderControlKind
+) -> HeaderLayoutSpec:
+  match panel pointer ctrl:
+    case _ PointerFine{} _:
+      HeaderSpec{True{}, True{}, False{}, True{}}
+    case _ PointerCoarse{} _:
+      HeaderSpec{True{}, True{}, True{}, True{}}
+
+def header_meta_full_width(spec: HeaderLayoutSpec) -> Bool:
+  match spec:
+    case HeaderSpec{m, _, _, _}:
+      m
+
+def header_visual_compact(spec: HeaderLayoutSpec) -> Bool:
+  match spec:
+    case HeaderSpec{_, v, _, _}:
+      v
+
+def header_touch_reach_44(spec: HeaderLayoutSpec) -> Bool:
+  match spec:
+    case HeaderSpec{_, _, t, _}:
+      t
+
+def header_no_adjacent_overlap(spec: HeaderLayoutSpec) -> Bool:
+  match spec:
+    case HeaderSpec{_, _, _, n}:
+      n

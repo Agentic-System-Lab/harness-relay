@@ -494,22 +494,20 @@ export function LeadAskPanel({
         <header className="side-follow-up-head">
           <div className="side-follow-up-identity">
             <MemberAvatarButton target={profileTarget} className="side-follow-up-avatar-btn" avatarClassName="side-follow-up-avatar" />
-            <div className="side-follow-up-titles">
-              <div className="side-follow-up-title-row">
-                <MemberIdentity target={profileTarget} at={false} showAvatar={false} className="ellipsis side-followup-identity" />
-                {thread && <span className="provider-tag">{providerTag}</span>}
-                <span className="task-tag">{s.askLeadReadOnly}</span>
-              </div>
-              <span className="side-follow-up-privacy">{s.askLeadSubtitle}</span>
-            </div>
+            <MemberIdentity target={profileTarget} at={false} showAvatar={false} className="ellipsis side-followup-identity" />
           </div>
-          <div className="lead-ask-head-actions">
+          <div className="side-follow-up-head-actions lead-ask-head-actions">
             {canClear && (
               <button type="button" className="ghost small-button lead-ask-clear" disabled={clearing} onClick={() => void clear()}>
                 {s.askLeadClear}
               </button>
             )}
             <DialogClose onClick={onClose} />
+          </div>
+          <div className="side-follow-up-head-meta">
+            {thread && <span className="provider-tag">{providerTag}</span>}
+            <span className="task-tag">{s.askLeadReadOnly}</span>
+            <span className="side-follow-up-privacy">{s.askLeadSubtitle}</span>
           </div>
         </header>
 

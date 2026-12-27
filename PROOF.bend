@@ -19,6 +19,7 @@ import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
+import ./bend/ui_layout.bend as UiLayout
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -12042,4 +12043,70 @@ def Laws.linux_browser_auto_package_requires_admin(pkg_ok, has_build, has_tools,
     case False{} False{} False{} True{}:
       {==}
     case False{} False{} False{} False{}:
+      {==}
+
+# --- UI layout: vertical-only scroll panes, wrapping buttons & side-panel headers ---
+
+def Laws.vertical_scroll_with_visible_x_computes_to_auto():
+  {==}
+
+def Laws.vertical_scroll_visible_x_never_locked(y_auto):
+  match y_auto:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.vertical_scroll_required_x_always_locked(y_auto):
+  match y_auto:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.dynamic_button_nowrap_never_valid(radius):
+  match radius:
+    case UiLayout.RadiusRoundedBox{}:
+      {==}
+    case UiLayout.RadiusPill999{}:
+      {==}
+
+def Laws.dynamic_button_pill999_never_valid(wrap):
+  match wrap:
+    case UiLayout.WrapNormal{}:
+      {==}
+    case UiLayout.WrapNowrap{}:
+      {==}
+
+def Laws.dynamic_button_canonical_policy_valid(kind):
+  match kind:
+    case UiLayout.LabelDynamic{}:
+      {==}
+    case UiLayout.LabelFixedShort{}:
+      {==}
+
+def Laws.side_panel_meta_always_full_width(panel, pointer, ctrl):
+  match panel pointer ctrl:
+    case _ UiLayout.PointerFine{} _:
+      {==}
+    case _ UiLayout.PointerCoarse{} _:
+      {==}
+
+def Laws.side_panel_header_controls_always_uniform_compact(panel, pointer, ctrl):
+  match panel pointer ctrl:
+    case _ UiLayout.PointerFine{} _:
+      {==}
+    case _ UiLayout.PointerCoarse{} _:
+      {==}
+
+def Laws.side_panel_coarse_pointer_always_reaches_44(panel, ctrl):
+  match panel ctrl:
+    case _ _:
+      {==}
+
+def Laws.side_panel_header_never_overlaps_adjacent(panel, pointer, ctrl):
+  match panel pointer ctrl:
+    case _ UiLayout.PointerFine{} _:
+      {==}
+    case _ UiLayout.PointerCoarse{} _:
       {==}
