@@ -36,14 +36,12 @@ import {
 import { api, projectFilesId, type AttachmentUpload } from '../api';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
-import { isImeComposing } from '../chat';
 import {
   buildProjectDiagnosePrompt,
   buildProjectPrioritizePrompt,
   projectAskStarters,
   readProjectAskSeen,
   writeProjectAskSeen,
-  type ProjectAskStarter,
 } from '../projectAsk';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
@@ -338,145 +336,6 @@ function ProjectProgress({
             <SparkleIcon size={13} />
             <span className="task-link-text">{k.askProject.diagnoseBtn}</span>
           </button>
-        </div>
-      )}
-    </section>
-  );
-}
-
-/**
- * First-screen Grok-style Quick Ask strip directly below Project Progress: a single-row read-only
- * input with voice dictation and a single horizontally scrollable row of context-aware starter chips.
- * Submitting any question or clicking a chip asks the lead member in the background (never waking
- * tasks) and immediately opens the right-hand Ask-the-Project side panel.
- */
-function ProjectQuickAsk({
-  projectId,
-  starters,
-  busy,
-  onAsk,
-}: {
-  projectId: string;
-  starters: readonly ProjectAskStarter[];
-  busy: boolean;
-  onAsk: (question: string) => Promise<{ ok: true } | { ok: false; error?: string }>;
-}) {
-  const t = useT();
-  const k = t.taskGroup.askProject;
-  const [text, setText] = useState('');
-  const [notice, setNotice] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
-  const textRef = useRef(text);
-  textRef.current = text;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-
-  useEffect(() => {
-    setText('');
-    setNotice('');
-  }, [projectId]);
-
-  const submitQuestion = async (question: string, clearDraft: boolean) => {
-    const trimmed = question.trim();
-    if (!trimmed || busyRef.current) return;
-    setNotice('');
-    const res = await onAsk(trimmed);
-    if (res.ok) {
-      if (clearDraft) setText('');
-    } else if (res.error) {
-      setNotice(res.error);
-    }
-  };
-
-  const insertVoice = (spoken: string) => {
-    if (busyRef.current) return;
-    const el = inputRef.current;
-    const from = el?.selectionStart ?? textRef.current.length;
-    const end = el?.selectionEnd ?? from;
-    const next = insertTranscript(textRef.current, from, end, spoken);
-    const bounded = next.text.slice(0, PROJECT_ASK_LIMITS.questionChars);
-    setText(bounded);
-    setNotice('');
-    requestAnimationFrame(() => {
-      el?.focus({ preventScroll: true });
-      const pos = Math.min(next.caret, bounded.length);
-      el?.setSelectionRange(pos, pos);
-    });
-  };
-
-  return (
-    <section className="project-quick-ask" aria-label={k.quickLabel}>
-      <form
-        className="project-quick-ask-row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submitQuestion(text, true);
-        }}
-      >
-        <span className="project-quick-ask-icon" aria-hidden="true">
-          <SparkleIcon size={15} />
-        </span>
-        <input
-          ref={inputRef}
-          type="text"
-          className="project-quick-ask-input"
-          value={text}
-          disabled={busy}
-          maxLength={PROJECT_ASK_LIMITS.questionChars}
-          placeholder={k.quickPlaceholder}
-          aria-label={k.quickPlaceholder}
-          onChange={(e) => {
-            setText(e.target.value);
-            if (notice) setNotice('');
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && isImeComposing(e)) e.preventDefault();
-          }}
-        />
-        <div className="project-quick-ask-actions">
-          <VoiceButton onText={insertVoice} onError={setNotice} />
-          <button type="submit" className="primary small-button project-quick-ask-submit" disabled={busy || !text.trim()}>
-            {busy ? <LogoSpinner size={14} /> : k.ask}
-          </button>
-        </div>
-      </form>
-      {notice && (
-        <div className="error-line" role="alert">
-          <span>{notice}</span>
-          <button
-            type="button"
-            className="icon-button side-follow-up-alert-close"
-            onClick={() => setNotice('')}
-            aria-label={t.common.close}
-          >
-            <svg
-              width={14}
-              height={14}
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </button>
-        </div>
-      )}
-      {starters.length > 0 && (
-        <div className="project-quick-ask-chips" role="group" aria-label={k.startersLabel}>
-          {starters.map((starter) => (
-            <button
-              key={starter.label}
-              type="button"
-              className="project-quick-ask-chip"
-              disabled={busy}
-              onClick={() => void submitQuestion(starter.prompt, false)}
-            >
-              {starter.label}
-            </button>
-          ))}
         </div>
       )}
     </section>
@@ -1174,11 +1033,14 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
         className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${band === 'named' ? ' band-named' : ''}${sidePanelOpen ? ' previewing' : ''}`}
         style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
       >
-        {/* Sticky top bar: shows the project name (visual only, title is h1) plus pinned Ask lead, Files, and Project settings once scrolled past the header. */}
+        {/* Sticky top bar: shows the project icon + name (visual only, title is h1) plus pinned Ask lead, Files, and Project settings once scrolled past the header. */}
         <div ref={bandRef} className={`task-band ${band}`}>
           <div className="task-band-inner">
-            <span className="task-band-name" aria-hidden="true">
-              {board.name}
+            <span className="task-band-title" aria-hidden="true">
+              <span className="task-band-icon">
+                <BoardIcon size={15} />
+              </span>
+              <span className="task-band-name">{board.name}</span>
             </span>
             {band === 'named' && (
               <div className="task-band-actions">
@@ -1421,12 +1283,6 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   { entry: 'diagnose' },
                 )
               }
-            />
-            <ProjectQuickAsk
-              projectId={id}
-              starters={askStarters}
-              busy={quickAskBusy}
-              onAsk={(q) => submitQuickAsk(q, { silentError: true, entry: 'quick-bar' })}
             />
             <ProjectAutomations automations={board.automations} />
           </header>
@@ -1832,6 +1688,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             }}
             onSelectAsk={(nextId) => openAsk(nextId)}
             onCreatedAsk={(created) => openAsk(created.id, created)}
+            onDeletedAsk={(deletedId) => {
+              const nextRemaining = askOverview.threads.find((th) => th.threadId !== deletedId);
+              openAsk(nextRemaining ? nextRemaining.threadId : null);
+            }}
             onMarkSeen={markAskSeen}
             onJumpMessage={(messageId) => setJumpMessage((was) => ({ id: messageId, seq: (was?.seq ?? 0) + 1 }))}
             onUpdated={load}

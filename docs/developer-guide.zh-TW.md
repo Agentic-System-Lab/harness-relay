@@ -409,7 +409,7 @@ src/
                            AppPreview（對話或專案頁旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
                            ConnectorsSettings（設定 → 工具 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
                            MeetingPanel（對話旁的會議筆記：即時逐字稿、隨手筆記與錄音）、MeetingCard（對話裡的會議卡片）、GlobalMeetingStrip（在別的對話錄音中的會議）、
-                           ProjectMessages（看板的訊息、篩選與搜尋）、ProjectAskPanel（在專案頁詢問首席成員後自動開啟、亦可從專案訊息連結重開的右側首席成員回答面板，沿用 `SideFollowUpPanel` 介面，支援背景回答檢視、接續追問、單鍵轉交任務與單鍵啟動專案調整檢視）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、AdjustmentItemEditor（原地修改一項專案調整建議的 add／purpose／message 內容）、ProjectBriefDialog（預設以排版預覽檢視需求釐清背景整理出的目標與需求規格，支援預覽／編輯切換、友善排版工具列、在背景繼續、停止整理與捨棄草稿，另附專案頁唯讀檢視用的 ProjectBriefViewerDialog）、GlobalBriefStrip（離開需求釐清對話後顯示於全站頂端的規格整理進度與完成／失敗通知橫幅）、
+                           ProjectMessages（看板的訊息、篩選與搜尋）、ProjectAskPanel（在專案頁詢問首席成員後自動開啟、亦可從專案訊息連結重開的右側首席成員回答面板，沿用 `SideFollowUpPanel` 介面，支援背景回答檢視、接續追問、單鍵轉交任務與單鍵啟動專案調整檢視）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、AdjustmentItemEditor（原地修改一項專案調整建議的 add／purpose／message 內容）、ProjectBriefDialog（背景規格整理完成或失敗後才開啟的檢視與儲存視窗，預設以排版預覽檢視目標與需求規格，支援預覽／編輯切換、友善排版工具列、背景重新整理與捨棄草稿，另附專案頁唯讀檢視用的 ProjectBriefViewerDialog）、GlobalBriefStrip（離開需求釐清對話後顯示於全站頂端的規格整理進度與完成／失敗通知橫幅）、
                            Highlight（在文字裡標出搜尋的字）、ScheduleTracking（自動任務追蹤的目標進行到哪裡：ScheduleProgress；它的 webhook：ScheduleHookPanel）、
                            WithheldEnvDialog（伺服器環境裡某個 CLI 不再拿到的金鑰，在新對話打開時說一次）、
                            BudgetFields（軟預算的欄位：費用與 token 上限，用在對話、團隊、專案與自動任務；BudgetBadge：標題旁的花費）、FocusDigest（重點閱讀的一輪摘要，src/web/focus.ts）、LimitsSettings（設定 → 進階 → 執行上限與環境參數）、SeasonalBackdrop（節慶外觀的環境微光與輕量背景粒子，src/web/seasonal.ts）、
@@ -776,6 +776,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/groups/:id/task/asks/:askId` | 讀取已保存的 `ProjectAskThread`（含問答紀錄、每題附件與串流中的即時文字、狀態、用量統計、最多 3 個經伺服器驗證的非需求釐清執行任務推薦，以及選填的 `suggestedAdjustment` 專案調整建議），供右側回答面板顯示（不屬此專案時回 404） |
 | `GET /api/groups/:id/task/asks/:askId/events` | Server-Sent Events 串流（`ProjectAskStreamEvent`），推送初始 `ProjectAskThread` 快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止更新（不屬此專案回 404，非專案回 409） |
 | `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`（保留已串流的部分回答文字），回傳更新後的 `ProjectAskThread` |
+| `DELETE /api/groups/:id/task/asks/:askId` | 刪除指定的「詢問整個專案」問答串（中止任何進行中的回答、關閉 SSE 串流，並刪除其 `project_ask_messages`、對應的 `task_messages` 與磁碟附檔；不存在或跨專案時回 404） |
 | `GET /api/workspace/ask` | `WorkspaceAskThread`：已持久化的全工作區「快速問首席成員」問答紀錄（含串流中的即時文字與附加檔案／資料夾） |
 | `GET /api/workspace/ask/events` | Server-Sent Events 串流（`WorkspaceAskStreamEvent`），推送初始紀錄快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止／清除更新 |
 | `POST /api/workspace/ask` | `{ question?, attachments? }` → `WorkspaceAskThread`。立即寫入使用者提問（文字與／或隔離存於 `data/attachments/workspace-ask/` 的檔案與資料夾）與串流中回覆，在伺服器背景以嚴格唯讀且不掛載本機工作目錄模式（`dataOnly: true`）綜覽有界且遮罩機密的工作區快照（無附件時於 sub-model CLI 啟用 `toolless`，有附件時僅唯讀掛載 `workspaceAskAttachmentsDir()` 並開放唯讀檔案工具與內嵌圖片），絕不修改狀態或喚醒任何對話與任務；完成或失敗時寫入最多 5 張經伺服器白名單驗證的站內導向卡（`chat`、`automation`、`project`、`settings`、`action`）並發送 `workspaceAsk`／`workspaceAskError` 收件匣與推播通知 |

@@ -38,6 +38,7 @@ import {
   SparkleIcon,
   SpeakerIcon,
   StopSquareIcon,
+  TrashIcon,
 } from './icons';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
@@ -73,6 +74,7 @@ interface Props {
   onRequestAdjustment: (request: string) => Promise<{ ok: true } | { ok: false; error?: string }>;
   onSelectAsk?: (askId: string | null) => void;
   onCreatedAsk?: (thread: ProjectAskThread) => void;
+  onDeletedAsk?: (askId: string) => void;
   onMarkSeen?: (updatedAt: number) => void;
   onJumpMessage: (messageId: string) => void;
   onUpdated: () => void;
@@ -84,9 +86,10 @@ interface Props {
  * Right-hand Ask-the-Project side panel sharing the `.app-preview` slot and reusing the `SideFollowUpPanel`
  * layout & controls (with `PanelDivider` on wide screens and full-screen modal dialog below 1100px).
  * Supports both blank new-question mode (`askId === null`, with dynamic context-aware starters) and
- * persisted background lead member answers opened from the header, Quick Ask bar, or Project Messages,
- * plus in-panel history switching, follow-ups (with isolated uploads), inline edit-and-resend, Stop
- * cancellation, and explicit one-click routing to suggested tasks or project adjustments.
+ * persisted background lead member answers opened from the header or Project Messages,
+ * plus in-panel history switching, thread deletion, follow-ups (with isolated uploads), inline
+ * edit-and-resend, Stop cancellation, and explicit one-click routing to suggested tasks or project
+ * adjustments.
  */
 export function ProjectAskPanel({
   groupId,
@@ -106,6 +109,7 @@ export function ProjectAskPanel({
   onRequestAdjustment,
   onSelectAsk,
   onCreatedAsk,
+  onDeletedAsk,
   onMarkSeen,
   onJumpMessage,
   onUpdated,
@@ -142,6 +146,7 @@ export function ProjectAskPanel({
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
   const [sendingRouteKey, setSendingRouteKey] = useState<string | null>(null);
@@ -155,6 +160,8 @@ export function ProjectAskPanel({
   onMarkSeenRef.current = onMarkSeen;
   const onCreatedAskRef = useRef(onCreatedAsk);
   onCreatedAskRef.current = onCreatedAsk;
+  const onDeletedAskRef = useRef(onDeletedAsk);
+  onDeletedAskRef.current = onDeletedAsk;
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const narrowRef = useRef(narrow);
@@ -186,6 +193,7 @@ export function ProjectAskPanel({
     setFiles([]);
     setSending(false);
     setStopping(false);
+    setDeleting(false);
     setSendingRouteKey(null);
     setSendingAdjustKey(null);
     wasStreamingRef.current = Boolean(seeded?.messages.some((m) => m.status === 'streaming'));
@@ -324,7 +332,7 @@ export function ProjectAskPanel({
     [leadProvider, leadName, k.leadRole],
   );
 
-  const busy = sending || stopping || streaming;
+  const busy = sending || stopping || deleting || streaming;
   const composerAvailable = isNewMode || Boolean(thread);
   const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && composerAvailable;
 
@@ -430,6 +438,27 @@ export function ProjectAskPanel({
     }
   };
 
+  const deleteThread = async () => {
+    if (!thread || deleting) return;
+    if (!confirm(k.confirmDeleteThread)) return;
+    const targetId = thread.id;
+    const gen = reqGenRef.current;
+    setDeleting(true);
+    setError('');
+    if (ttsSnap.current?.sourceId?.startsWith(`project-ask:${targetId}:`)) ttsPlayer.stop();
+    try {
+      await api.deleteProjectAsk(groupId, targetId);
+      if (reqGenRef.current !== gen) return;
+      onDeletedAskRef.current?.(targetId);
+      onUpdatedRef.current();
+    } catch (e) {
+      if (reqGenRef.current !== gen) return;
+      setError((e as Error).message);
+    } finally {
+      if (reqGenRef.current === gen) setDeleting(false);
+    }
+  };
+
   const adjustmentBusyOrRetry = Boolean(
     adjustmentPlan && (adjustmentPlan.state === 'planning' || adjustmentPlan.state === 'applying' || Boolean(adjustmentPlan.retryIds)),
   );
@@ -507,6 +536,18 @@ export function ProjectAskPanel({
             </div>
           </div>
           <div className="project-ask-head-actions">
+            {!isNewMode && thread && (
+              <button
+                type="button"
+                className="icon-button danger project-ask-delete-btn"
+                aria-label={k.deleteThread}
+                title={k.deleteThread}
+                disabled={deleting}
+                onClick={() => void deleteThread()}
+              >
+                <TrashIcon size={15} />
+              </button>
+            )}
             {!isNewMode && onSelectAsk && (
               <button
                 type="button"

@@ -6251,6 +6251,24 @@ export class Store {
     });
   }
 
+  /**
+   * Deletes one persisted Ask-the-Project thread along with its messages, linked `You → Lead member`
+   * row in `task_messages`, and isolated attachment directory on disk.
+   */
+  deleteProjectAskThread(groupId: string, threadId: string): boolean {
+    const removed = transaction(this.db, () => {
+      const row = this.db.prepare('SELECT id, message_id FROM project_ask_threads WHERE id = ? AND group_id = ?').get(threadId, groupId) as
+        { id: string; message_id: string } | undefined;
+      if (!row) return false;
+      this.db.prepare('DELETE FROM project_ask_messages WHERE thread_id = ? AND group_id = ?').run(threadId, groupId);
+      this.db.prepare('DELETE FROM project_ask_threads WHERE id = ? AND group_id = ?').run(threadId, groupId);
+      this.db.prepare('DELETE FROM task_messages WHERE group_id = ? AND (ask_id = ? OR id = ?)').run(groupId, threadId, row.message_id);
+      return true;
+    });
+    if (removed) removeProjectAskAttachments(groupId, threadId);
+    return removed;
+  }
+
   // Global Ask-the-Lead background Q&A -------------------------------------------------------
 
   /** Reads the persisted global Ask-the-Lead thread and all its messages in sequence order. */

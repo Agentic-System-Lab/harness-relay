@@ -478,3 +478,11 @@ export function summarizeProjectAsks(
     headerTargetId,
   };
 }
+
+/**
+ * Whether deleting an Ask-the-Project thread is permitted: only when the thread exists and belongs to the
+ * requested project (`sameProject`). Mirrors `project_ask_delete_allowed` in `bend/projects.bend`.
+ */
+export function projectAskDeleteAllowed(exists: boolean, sameProject: boolean): boolean {
+  return exists && sameProject;
+}

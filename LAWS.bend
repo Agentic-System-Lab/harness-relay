@@ -8653,3 +8653,24 @@ law adjustment_restore_never_on_applying:
   for has_saved: Bool
   for has_text: Bool
   {Proj.adjustment_restores_request(Proj.AdjApplying{}, has_saved, has_text) == False{} : Bool}
+
+# Direct background brief synthesis & Ask-the-Project thread deletion:
+
+law brief_dialog_hidden_while_synthesizing:
+  {Proj.brief_dialog_visible(Proj.BriefSynthRunning{}) == False{} : Bool}
+
+law brief_dialog_visible_when_ready_or_failed:
+  {Bool.and(
+    Proj.brief_dialog_visible(Proj.BriefSynthReady{}),
+    Proj.brief_dialog_visible(Proj.BriefSynthFailed{})
+  ) == True{} : Bool}
+
+law project_ask_delete_requires_same_project_and_exists:
+  {Proj.project_ask_delete_allowed(True{}, True{}) == True{} : Bool}
+
+law project_ask_delete_refuses_missing_or_foreign:
+  for ex: Bool
+  {Bool.and(
+    Bool.not(Proj.project_ask_delete_allowed(False{}, ex)),
+    Bool.not(Proj.project_ask_delete_allowed(ex, False{}))
+  ) == True{} : Bool}

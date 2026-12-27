@@ -1470,6 +1470,8 @@ export const en: Messages = {
       quickPlaceholder: 'Ask the lead member anything about this project (read-only)…',
       newQuestion: 'New question',
       newQuestionTitle: 'Ask the lead member a new project question',
+      deleteThread: 'Delete this Q&A',
+      confirmDeleteThread: 'Delete this Q&A with the lead member and its attachments?',
       historyLabel: 'Previous project Q&As',
       panelWelcome:
         'Ask the lead member about project progress, blockers, risks, or files. Runs read-only in the background without waking tasks, with one-click handoff to tasks or project adjustments when needed.',
@@ -7397,7 +7399,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Clarify requirements in one chat, track verified cards and the ledger, and ask the lead from the header, quick bar, or blocker shortcuts—answers stream in a read-only side panel.',
+        body: 'Clarify requirements in one chat, track verified cards and the ledger, and ask the lead from the pinned header or blocker shortcuts—answers stream in a read-only side panel.',
       },
       {
         title: 'Connect other devices',

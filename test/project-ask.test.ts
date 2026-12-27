@@ -20,6 +20,7 @@ import {
   projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskDeleteAllowed,
   projectAskEntryWakesTask,
   projectAskHasContent,
   projectAskHeaderOpenTarget,
@@ -1803,6 +1804,115 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
       const busySummary = summarizeProjectAsks(busyBoard.messages, 0, null, busyBoard.asks);
       expect(busySummary.threads).toHaveLength(2);
       expect(busySummary.buttonStatus).toBe('unread-done');
+    } finally {
+      runners.claude = origRunner;
+    }
+  });
+
+  it('deletes a Project Ask thread (including attachments and linked Project messages row), refuses cross-project ids, and aborts in-flight streaming runs without resurrecting them', async () => {
+    expect(projectAskDeleteAllowed(true, true)).toBe(true);
+    expect(projectAskDeleteAllowed(false, true)).toBe(false);
+    expect(projectAskDeleteAllowed(true, false)).toBe(false);
+
+    const app = makeApp();
+    store.createGroup({ id: 'p-del', name: 'Delete Project' });
+    store.setTaskGroup('p-del', true, 'Verify thread deletion');
+    store.createGroup({ id: 'p-other', name: 'Other Project' });
+    store.setTaskGroup('p-other', true, 'Other project');
+
+    const origRunner = runners.claude;
+    let releaseSlow!: () => void;
+    let slowCount = 0;
+    runners.claude = {
+      ...origRunner,
+      async run(req) {
+        if (req.prompt.includes('HOLD_STREAM')) {
+          slowCount += 1;
+          await new Promise<void>((resolve) => {
+            releaseSlow = resolve;
+            req.signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return {
+            text: '{"answer":"Late answer that must never resurrect","suggestedTasks":[],"suggestedAdjustment":null}',
+            structured: { answer: 'Late answer that must never resurrect', suggestedTasks: [], suggestedAdjustment: null },
+          };
+        }
+        return {
+          text: '{"answer":"Done answer.","suggestedTasks":[],"suggestedAdjustment":null}',
+          structured: { answer: 'Done answer.', suggestedTasks: [], suggestedAdjustment: null },
+        };
+      },
+    };
+    try {
+      // Create a completed thread with an uploaded attachment.
+      const res1 = await app.request('/api/groups/p-del/task/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({
+          question: 'Review this note',
+          attachments: [{ name: 'note.txt', type: 'text/plain', data: Buffer.from('hello').toString('base64') }],
+        }),
+      });
+      expect(res1.status).toBe(200);
+      const started1 = (await res1.json()) as ProjectAskStartResponse;
+      await orchestrator.projectAsksSettled();
+      const attId = started1.thread.messages[0]!.attachments![0]!.id;
+
+      // Cross-project deletion is rejected with 404 and leaves the original thread intact.
+      const crossDel = await app.request(`/api/groups/p-other/task/asks/${started1.thread.id}`, {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      });
+      expect(crossDel.status).toBe(404);
+      expect(store.projectAskThread('p-del', started1.thread.id)).toBeDefined();
+
+      // Missing thread returns 404.
+      const missingDel = await app.request('/api/groups/p-del/task/asks/nonexistent', {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      });
+      expect(missingDel.status).toBe(404);
+
+      // Deleting the real thread removes DB rows, board.asks, linked task message, and attachment files.
+      const delRes = await app.request(`/api/groups/p-del/task/asks/${started1.thread.id}`, {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      });
+      expect(delRes.status).toBe(200);
+      expect(store.projectAskThread('p-del', started1.thread.id)).toBeUndefined();
+      const getAfter = await app.request(`/api/groups/p-del/task/asks/${started1.thread.id}`, {
+        method: 'GET',
+        headers: { ...HOST, 'x-relay-lang': 'en' },
+      });
+      expect(getAfter.status).toBe(404);
+      const attAfter = await app.request(`/api/groups/p-del/task/asks/${started1.thread.id}/attachments/${attId}`, {
+        method: 'GET',
+        headers: { ...HOST },
+      });
+      expect(attAfter.status).toBe(404);
+      const boardAfter = store.taskBoard('p-del')!;
+      expect(boardAfter.asks ?? []).toHaveLength(0);
+      expect(boardAfter.messages.some((m) => m.askId === started1.thread.id)).toBe(false);
+
+      // Deleting an in-flight streaming thread aborts the run and never resurrects after the runner settles.
+      const res2 = await app.request('/api/groups/p-del/task/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'HOLD_STREAM check' }),
+      });
+      expect(res2.status).toBe(200);
+      const started2 = (await res2.json()) as ProjectAskStartResponse;
+      expect(slowCount).toBe(1);
+
+      const delLive = await app.request(`/api/groups/p-del/task/asks/${started2.thread.id}`, {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      });
+      expect(delLive.status).toBe(200);
+      releaseSlow();
+      await orchestrator.projectAsksSettled();
+      expect(store.projectAskThread('p-del', started2.thread.id)).toBeUndefined();
+      expect(store.taskBoard('p-del')!.asks ?? []).toHaveLength(0);
     } finally {
       runners.claude = origRunner;
     }

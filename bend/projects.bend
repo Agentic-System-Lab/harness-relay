@@ -1342,6 +1342,20 @@ def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: B
     case _ _ _:
       False{}
 
+# Mirrors `briefDialogVisible()` in `src/shared/notify.ts`:
+# Brief synthesis always runs directly in the background without blocking the user in a modal, so
+# `ProjectBriefDialog` is NEVER visible while `BriefSynthRunning{}` is active.
+def brief_dialog_visible(state: BriefSynthState) -> Bool:
+  match state:
+    case BriefSynthRunning{}:
+      False{}
+    case BriefSynthIdle{}:
+      True{}
+    case BriefSynthReady{}:
+      True{}
+    case BriefSynthFailed{}:
+      True{}
+
 # Requirements clarification answer-before-plan invariants (`src/shared/projectDiscovery.ts`,
 # `Orchestrator.startProjectBriefSynthesis()`, `Orchestrator.planProject()`,
 # `Orchestrator.startPlannedThreads()`, `ChatView.tsx`, `ProjectBriefDialog.tsx`,
@@ -2230,6 +2244,15 @@ def adjustment_can_request(
 def adjustment_persists_request(automatic: Bool, has_request: Bool) -> Bool:
   match automatic has_request:
     case False{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `projectAskDeleteAllowed()` in `src/shared/projectAsk.ts`:
+# Deleting a persisted Ask-the-Project thread is permitted ONLY when it exists and belongs to the requested project.
+def project_ask_delete_allowed(exists: Bool, same_project: Bool) -> Bool:
+  match exists same_project:
+    case True{} True{}:
       True{}
     case _ _:
       False{}

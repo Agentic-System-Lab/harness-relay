@@ -30,6 +30,7 @@ import {
   projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskDeleteAllowed,
   projectAskEntryWakesTask,
   projectAskHasContent,
   projectAskHeaderOpenTarget,
@@ -338,6 +339,7 @@ import {
   AlertTracker,
   alertFor,
   briefDialogShouldAutoStart,
+  briefDialogVisible,
   briefHeldPushValid,
   commandOnlyAlertKind,
   needsOf,
@@ -6294,6 +6296,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+    for (const [state, tag] of synthStates) {
+      expect(briefDialogVisible(state), JSON.stringify({ state })).toBe(projects.brief_dialog_visible!({ $: tag }));
+    }
 
     // 4. Discovery clarification answer-before-plan & single-lead follow-up route vs Bend projects.bend
     for (const isDiscovery of bools) {
@@ -11262,6 +11267,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const next of [0, 1, 2, 5]) {
       for (const prev of [0, 1, 2, 5]) {
         expect(projectAskSeenAdvances(next, prev)).toBe(Boolean(proj.project_ask_seen_advances!(next, prev)));
+      }
+    }
+    for (const exists of [false, true]) {
+      for (const sameProject of [false, true]) {
+        expect(projectAskDeleteAllowed(exists, sameProject)).toBe(Boolean(proj.project_ask_delete_allowed!(exists, sameProject)));
       }
     }
   });

@@ -175,8 +175,22 @@ a.group-board {
   opacity: 1;
 }
 
-.task-band-name {
+.task-band-title {
   flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.task-band-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--info);
+}
+
+.task-band-name {
   min-width: 0;
   font-weight: 600;
   overflow: hidden;
@@ -2393,130 +2407,6 @@ a.task-badge span {
   flex: none;
 }
 
-/* First-screen Quick Ask strip beneath Project Progress (design §4, §10.8). */
-.project-quick-ask {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  width: min(100%, 42rem);
-  margin-top: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.project-quick-ask-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.project-quick-ask-icon {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  color: var(--info);
-}
-
-.project-quick-ask-input {
-  flex: 1 1 0;
-  min-width: 0;
-  height: var(--composer-control, 38px);
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  line-height: 1.4;
-}
-
-.project-quick-ask-input:focus-visible {
-  outline: 2px solid var(--info);
-  outline-offset: 1px;
-}
-
-.project-quick-ask-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.project-quick-ask-actions .mic-button {
-  width: var(--composer-control, 38px);
-  height: var(--composer-control, 38px);
-}
-
-.project-quick-ask-submit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: var(--composer-control, 38px);
-  padding: 0 14px;
-  border-radius: 10px;
-  white-space: nowrap;
-}
-
-.project-quick-ask-chips {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  overscroll-behavior-x: contain;
-  padding: 2px 16px 2px 2px;
-  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
-}
-
-.project-quick-ask-chips::-webkit-scrollbar {
-  display: none;
-}
-
-.project-quick-ask-chip {
-  flex: none;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    border-color 140ms ease,
-    background-color 140ms ease;
-}
-
-@media (hover: hover) {
-  .project-quick-ask-chip:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--text) 30%, var(--border));
-    background: var(--surface-2);
-  }
-}
-
-.project-quick-ask-chip:focus-visible {
-  outline: 2px solid var(--info);
-  outline-offset: 2px;
-}
-
-.project-quick-ask-chip:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 .project-progress-ask-row {
   display: flex;
   flex-wrap: wrap;
@@ -2675,21 +2565,16 @@ a.task-badge span {
   .task-adjust,
   .project-pending-prioritize,
   .project-progress-diagnose,
-  .project-quick-ask-chip,
   .project-ask-history-pill,
   .project-ask-new-btn {
     min-height: 44px;
   }
 
-  .project-quick-ask-input,
-  .project-quick-ask-submit,
-  .project-quick-ask-actions .mic-button {
-    height: 44px;
-    min-height: 44px;
-  }
-
-  .project-quick-ask-actions .mic-button {
+  .icon-button.project-ask-delete-btn {
     width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .task-band-actions .task-ask-lead-btn,
@@ -2709,23 +2594,6 @@ a.task-badge span {
     padding: 0 9px;
     gap: 4px;
     font-size: 12.5px;
-  }
-
-  .project-quick-ask-row {
-    flex-wrap: wrap;
-  }
-
-  .project-quick-ask-icon {
-    display: none;
-  }
-
-  .project-quick-ask-input {
-    flex: 1 1 100%;
-  }
-
-  .project-quick-ask-actions {
-    width: 100%;
-    justify-content: flex-end;
   }
 }
 

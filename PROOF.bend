@@ -11630,3 +11630,19 @@ def Laws.adjustment_restore_never_on_applying(has_saved, has_text):
       {==}
     case False{} False{}:
       {==}
+
+def Laws.brief_dialog_hidden_while_synthesizing():
+  {==}
+
+def Laws.brief_dialog_visible_when_ready_or_failed():
+  {==}
+
+def Laws.project_ask_delete_requires_same_project_and_exists():
+  {==}
+
+def Laws.project_ask_delete_refuses_missing_or_foreign(ex):
+  match ex:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
