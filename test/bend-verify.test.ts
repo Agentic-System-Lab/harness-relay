@@ -11139,6 +11139,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       { input: -60_000, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
       { input: Number.NaN, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
       { input: Number.POSITIVE_INFINITY, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: Number.NEGATIVE_INFINITY, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: 0.4, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 1 },
       { input: 60_000, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 60_000 },
       { input: 15 * 60_000, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 15 * 60_000 },
       { input: MAX_ADJUSTMENT_TIMEOUT_MS, bend: { $: 'AdjTimeoutWithinLimit' }, expected: MAX_ADJUSTMENT_TIMEOUT_MS },
@@ -11200,7 +11202,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
 
     // 2b. Drive real AdjustmentReviews on SQLite store to cross-check request acceptance/rejection
-    //     (including clarificationPending and reserved launch) and manual vs automatic request persistence.
+    //     across ALL 5 AdjustmentState constructors (including AdjPlanning and AdjApplying with/without launch,
+    //     clarificationPending, and reserved launch) and manual vs automatic request persistence.
     const db = openDatabase(':memory:');
     try {
       const store = new Store(db);
@@ -11243,10 +11246,28 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const serverCases = [
         { tag: 'AdjNone' as const, plan: null, version: null, hasLaunch: false },
         {
+          tag: 'AdjPlanning' as const,
+          plan: { version: 'vpl', state: 'planning' as const, at: 1 },
+          version: 'vpl',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjPlanning' as const,
+          plan: { version: 'vpl-l', state: 'planning' as const, at: 1, launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'vpl-l',
+          hasLaunch: true,
+        },
+        {
           tag: 'AdjFailed' as const,
           plan: { version: 'vf', state: 'failed' as const, at: 1, error: 'timeout' },
           version: 'vf',
           hasLaunch: false,
+        },
+        {
+          tag: 'AdjFailed' as const,
+          plan: { version: 'vf-l', state: 'failed' as const, at: 1, error: 'timeout', launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'vf-l',
+          hasLaunch: true,
         },
         {
           tag: 'AdjProposed' as const,
@@ -11259,6 +11280,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           plan: { version: 'vr', state: 'proposed' as const, at: 1, items: [], launch: { selected: ['x'], ids: ['c1'] } },
           version: 'vr',
           hasLaunch: true,
+        },
+        {
+          tag: 'AdjApplying' as const,
+          plan: { version: 'va-nol', state: 'applying' as const, at: 1, items: [] },
+          version: 'va-nol',
+          hasLaunch: false,
         },
         {
           tag: 'AdjApplying' as const,

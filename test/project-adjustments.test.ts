@@ -1936,6 +1936,26 @@ describe('adjusting an ongoing project', () => {
     expect(refined.version).not.toBe(emptyPlan.version);
     expect(refined.items).toHaveLength(1);
 
+    // Rejects manual request() while a review is already planning or applying even with a matching version.
+    store.setAdjustments('g', { version: 'v-plan', state: 'planning', at: Date.now() });
+    expect(() => orchestrator.adjustments.request('g', 'Another request', 'v-plan')).toThrow();
+    store.setAdjustments('g', { version: 'v-apply', state: 'applying', at: Date.now() });
+    expect(() => orchestrator.adjustments.request('g', 'Another request', 'v-apply')).toThrow();
+
+    // Clarification brief-update review supplies its internal prompt to the lead without persisting English text into plan.request.
+    store.setAdjustments('g', null);
+    let capturedBriefPrompt = '';
+    const adjSpy = vi.spyOn(orchestrator.drafts, 'adjustments').mockImplementationOnce(async (_board, req) => {
+      capturedBriefPrompt = req;
+      return [];
+    });
+    orchestrator.adjustments.request('g', '', null, false, { briefUpdated: true });
+    await orchestrator.adjustments.settled();
+    adjSpy.mockRestore();
+    expect(capturedBriefPrompt).toContain('updated the project goal and requirements brief');
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({ state: 'proposed', items: [] });
+    expect(store.taskBoard('g')?.adjustmentPlan?.request).toBeUndefined();
+
     // Automatic goal-change review never leaks internal prompt text into `plan.request`.
     store.setAdjustments('g', null);
     fake.draftReply = JSON.stringify({ items: [items[0]] });
@@ -1945,13 +1965,17 @@ describe('adjusting an ongoing project', () => {
     expect(store.taskBoard('g')?.adjustmentPlan?.state).toBe('proposed');
     expect(store.taskBoard('g')?.adjustmentPlan?.request).toBeUndefined();
 
-    // Both initial and ongoing prompts warn the lead against targeting handedBack or hasUnreadAgentWake threads with "message".
+    // Both initial and ongoing prompts warn the lead against invalid targets and duplicate/unchanged items.
     const board = store.adjustmentBoard('g')!;
     for (const initial of [false, true]) {
       const prompt = adjustmentPrompt(adjustmentContext(board), '遊戲也要能用手機玩', initial);
       expect(prompt).toContain('"handedBack": true');
       expect(prompt).toContain('"hasUnreadAgentWake": true');
       expect(prompt).toContain('only when the updated text actually differs');
+      expect(prompt).toContain('at most one purpose change per thread');
+      expect(prompt).toContain('at most one message per thread');
+      expect(prompt).toContain('"status": "done"');
+      expect(prompt).toContain('not already used by an existing task or another add');
     }
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addDepId,
   adjustmentCanRequest,
+  adjustmentClearedSubmittedRequest,
   adjustmentDependsGraph,
   adjustmentDependsTasks,
   adjustmentDependsTitles,
@@ -305,5 +306,13 @@ describe('project adjustment editing helpers', () => {
     expect(adjustmentRestoredRequest('', { state: 'failed', request: '   ' })).toBeUndefined();
     expect(adjustmentRestoredRequest('', { state: 'proposed', request: '遊戲也要能用手機玩' })).toBeUndefined();
     expect(adjustmentRestoredRequest('', undefined)).toBeUndefined();
+
+    expect(adjustmentClearedSubmittedRequest('遊戲也要能用手機玩', { state: 'proposed', request: '遊戲也要能用手機玩' })).toBe(true);
+    expect(adjustmentClearedSubmittedRequest('  遊戲也要能用手機玩  ', { state: 'proposed', request: '遊戲也要能用手機玩' })).toBe(true);
+    expect(adjustmentClearedSubmittedRequest('New draft text', { state: 'proposed', request: '遊戲也要能用手機玩' })).toBe(false);
+    expect(adjustmentClearedSubmittedRequest('遊戲也要能用手機玩', { state: 'failed', request: '遊戲也要能用手機玩' })).toBe(false);
+    expect(adjustmentClearedSubmittedRequest('遊戲也要能用手機玩', { state: 'planning', request: '遊戲也要能用手機玩' })).toBe(false);
+    expect(adjustmentClearedSubmittedRequest('', { state: 'proposed', request: '' })).toBe(false);
+    expect(adjustmentClearedSubmittedRequest('遊戲也要能用手機玩', undefined)).toBe(false);
   });
 });

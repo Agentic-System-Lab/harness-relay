@@ -376,11 +376,7 @@ export function ProjectBriefDialog({
     }
     if (nextAction === 'adjust') {
       try {
-        await api.reviewProject(
-          group.id,
-          board?.adjustmentPlan?.version ?? null,
-          'The user updated the project goal and requirements brief from the clarification chat. Compare current tasks with the updated goal and brief.',
-        );
+        await api.reviewProject(group.id, board?.adjustmentPlan?.version ?? null, '', false, { briefUpdated: true });
       } catch (e) {
         if (!mountedRef.current) return;
         setError(dRef.current.reviewFailed((e as Error).message));

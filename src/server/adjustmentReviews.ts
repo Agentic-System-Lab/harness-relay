@@ -27,6 +27,9 @@ export interface ProposedProjectAdjustments {
 const QUIESCENCE_REVIEW_REQUEST =
   'All execution tasks in this project are now idle with no pending user decisions, while a stall signal remains (a blocked card, an unanswered expect-reply wait, or cross-task messaging with an in-progress card). Check whether any task stalled or forgot a handoff, and propose concrete adjustments (such as messaging a task to continue, clarifying a purpose, or adding a missing step) only if warranted.';
 
+const BRIEF_UPDATE_REVIEW_REQUEST =
+  'The user updated the project goal and requirements brief from the clarification chat. Compare current tasks with the updated goal and brief.';
+
 interface ProjectChats {
   unavailable(groupId: string): HttpError | undefined;
   /** True while requirements clarification awaits the user's answer to the lead member before planning/adjusting tasks. */
@@ -119,16 +122,20 @@ export class AdjustmentReviews {
     if (refused) throw refused;
   }
 
-  request(id: string, request: string, version: string | null, initial = false): void {
+  request(id: string, request: string, version: string | null, initial = false, opts?: { briefUpdated?: boolean }): void {
     const current = this.store.storedAdjustments(id);
     const visible = current && !current.launch?.complete ? current.version : null;
     if (version !== visible) throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
+    if (current && !current.launch?.complete && (current.state === 'planning' || current.state === 'applying')) {
+      throw new HttpError(409, t().projectPlanStarting);
+    }
     // Retrying a failed initial group-to-project review keeps its initial planning & adjustment prompt.
     const keepInitial = initial || Boolean(current?.state === 'failed' && current.initial);
-    this.startReview(id, request, false, keepInitial);
+    const promptRequest = opts?.briefUpdated && !request.trim() ? BRIEF_UPDATE_REVIEW_REQUEST : request;
+    this.startReview(id, promptRequest, false, keepInitial, request);
   }
 
-  private startReview(id: string, request: string, automatic: boolean, initial = false): void {
+  private startReview(id: string, request: string, automatic: boolean, initial = false, userRequest = request): void {
     this.ensureAvailable(id);
     if (this.chats.clarificationPending?.(id)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const board = this.store.adjustmentBoard(id);
@@ -138,7 +145,7 @@ export class AdjustmentReviews {
     this.planning.get(id)?.abort();
     const controller = new AbortController();
     this.planning.set(id, controller);
-    const savedRequest = persistedAdjustmentRequest(automatic, request);
+    const savedRequest = persistedAdjustmentRequest(automatic, userRequest);
     const plan: ProjectAdjustmentPlan = {
       version: randomUUID(),
       state: 'planning',

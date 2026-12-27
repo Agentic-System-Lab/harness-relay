@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 
 import { REVISE_REQUEST_MAX, type ProjectAdjustment, type ProjectAdjustmentPlan, type TaskThread } from '../../shared/types';
 import {
   adjustmentCanRequest,
+  adjustmentClearedSubmittedRequest,
   adjustmentEditableKind,
   adjustmentProposalId,
   adjustmentRestoredRequest,
@@ -75,15 +76,31 @@ export function ProjectAdjustments({
   const working = plan?.state === 'planning' || plan?.state === 'applying';
   const canRequest = adjustmentCanRequest(plan, clarificationPending);
 
-  // Restore a failed manual review's saved request once per failed version (e.g. after page reload or server restart)
-  // without overwriting text the user has already typed in this tab.
+  // Restore a failed manual review's saved request once per failed version (e.g. after page reload or server restart),
+  // clear the fulfilled submitted request once per newly proposed version, and reset local input if reused across projects.
   const restoredRequestVersion = useRef<string | undefined>(undefined);
+  const clearedProposalVersion = useRef<string | undefined>(undefined);
+  const prevProjectId = useRef(id);
   useEffect(() => {
-    if (plan?.state !== 'failed') return;
-    if (restoredRequestVersion.current === plan.version) return;
-    restoredRequestVersion.current = plan.version;
-    setContext((prev) => adjustmentRestoredRequest(prev, plan) ?? prev);
-  }, [plan]);
+    if (prevProjectId.current !== id) {
+      prevProjectId.current = id;
+      restoredRequestVersion.current = undefined;
+      clearedProposalVersion.current = undefined;
+      setContext('');
+    }
+    if (!plan) return;
+    if (plan.state === 'failed') {
+      if (restoredRequestVersion.current === plan.version) return;
+      restoredRequestVersion.current = plan.version;
+      setContext((prev) => adjustmentRestoredRequest(prev, plan) ?? prev);
+      return;
+    }
+    if (plan.state === 'proposed') {
+      if (clearedProposalVersion.current === plan.version) return;
+      clearedProposalVersion.current = plan.version;
+      setContext((prev) => (adjustmentClearedSubmittedRequest(prev, plan) ? '' : prev));
+    }
+  }, [id, plan]);
 
   // Track whether any suggestion editor is open so that if the proposal is replaced, applied, or dismissed
   // from elsewhere, we inform the user that unsaved edits were not kept.
@@ -101,7 +118,7 @@ export function ProjectAdjustments({
     setError(new Error(k.editLost));
   }, [proposalKey, k.editLost]);
 
-  async function change(action: () => Promise<unknown>, success = '') {
+  async function change(action: () => Promise<unknown>, success = '', onError?: () => void) {
     if (busy) return;
     setBusy(true);
     setError(undefined);
@@ -113,6 +130,7 @@ export function ProjectAdjustments({
         setContext('');
       }
     } catch (e) {
+      onError?.();
       setError(e instanceof Error ? e : new Error(String(e)));
     } finally {
       await reload();
@@ -176,9 +194,14 @@ export function ProjectAdjustments({
           onSubmit={(e) => {
             e.preventDefault();
             if (!canRequest) return;
+            const wasEditing = editingRef.current;
             onEditing(false);
-            void change(() =>
-              api.reviewProject(id, plan?.version ?? null, context.trim(), Boolean(plan?.state === 'failed' && plan.initial)),
+            void change(
+              () => api.reviewProject(id, plan?.version ?? null, context.trim(), Boolean(plan?.state === 'failed' && plan.initial)),
+              '',
+              () => {
+                if (wasEditing) onEditing(true);
+              },
             );
           }}
         >
@@ -208,8 +231,15 @@ export function ProjectAdjustments({
           onEdit={saveEdit}
           apply={(ids) => change(() => api.applyProjectAdjustments(id, plan.version, ids), k.applied(ids.length))}
           discard={() => {
+            const wasEditing = editingRef.current;
             onEditing(false);
-            return change(() => api.discardProjectAdjustments(id, plan.version), k.dismissed);
+            return change(
+              () => api.discardProjectAdjustments(id, plan.version),
+              k.dismissed,
+              () => {
+                if (wasEditing) onEditing(true);
+              },
+            );
           }}
         />
       )}

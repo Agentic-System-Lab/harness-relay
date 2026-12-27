@@ -48,6 +48,16 @@ export function adjustmentRestoredRequest(
   return saved || undefined;
 }
 
+/**
+ * Whether the local input holds the already-fulfilled manual request of a newly proposed review and should be
+ * cleared so it is not silently re-sent on a subsequent click or blocking restoration of a later failed review.
+ */
+export function adjustmentClearedSubmittedRequest(currentInput: string, plan?: Pick<ProjectAdjustmentPlan, 'state' | 'request'>): boolean {
+  if (plan?.state !== 'proposed') return false;
+  const saved = plan.request?.trim();
+  return Boolean(saved) && currentInput.trim() === saved;
+}
+
 /** Whether an adjustment item has user-editable action fields (`reopen` has none). */
 export function adjustmentEditableKind(item: ProjectAdjustment): item is Exclude<ProjectAdjustment, { kind: 'reopen' }> {
   return item.kind === 'add' || item.kind === 'purpose' || item.kind === 'message' || item.kind === 'goal' || item.kind === 'brief';

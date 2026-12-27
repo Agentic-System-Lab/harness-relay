@@ -124,11 +124,14 @@ test('a failed project review restores its request across reload, can be retried
   await note.fill('Check the current plan');
   await review.getByRole('button', { name: en.dialogs.retry }).click();
   await expect(review.getByRole('status')).toHaveText(k.none);
+  // Once the review succeeds, the fulfilled request clears automatically so clicking Request again won't silently re-send it.
+  await expect(note).toHaveValue('');
 
   // Even on an empty or existing unreserved proposal, the user can immediately request a new adjustment without dismissing first.
   await note.fill('Need mobile support. e2e:adjustments');
   await review.getByRole('button', { name: k.again }).click();
   await expect(review.getByRole('checkbox')).toHaveCount(1);
+  await expect(note).toHaveValue('');
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
