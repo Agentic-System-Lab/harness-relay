@@ -7,8 +7,10 @@ import type { LeadDrafts } from './leadDrafts';
 import {
   ADJUSTMENT_COOLDOWN,
   adjustmentEditable,
+  adjustmentReviewTimeoutMs,
   adjustmentTarget,
   editAdjustmentItem,
+  persistedAdjustmentRequest,
   shouldTriggerQuiescenceReview,
   type AdjustmentItemEdit,
 } from './projectAdjustments';
@@ -37,6 +39,8 @@ interface ProjectChats {
   proposed?(proposal: ProposedProjectAdjustments): void;
   /** Current maximum dependencies per task (`projectMaxDependsOn`). */
   maxDepends?(): number;
+  /** Current turn timeout in milliseconds (`turnTimeoutMinutes * 60_000`). */
+  timeoutMs?(): number;
 }
 
 /** Planning never changes the board's work. Only apply() receives an explicit, versioned selection. */
@@ -134,7 +138,14 @@ export class AdjustmentReviews {
     this.planning.get(id)?.abort();
     const controller = new AbortController();
     this.planning.set(id, controller);
-    const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now(), ...(initial ? { initial: true } : {}) };
+    const savedRequest = persistedAdjustmentRequest(automatic, request);
+    const plan: ProjectAdjustmentPlan = {
+      version: randomUUID(),
+      state: 'planning',
+      at: Date.now(),
+      ...(savedRequest ? { request: savedRequest } : {}),
+      ...(initial ? { initial: true } : {}),
+    };
     this.store.setAdjustments(id, plan, true);
     this.store.readNotifications({ groupId: id });
     const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;
@@ -144,7 +155,7 @@ export class AdjustmentReviews {
         this.planning.delete(id);
       }
       controller.abort();
-    }, 3 * 60_000);
+    }, adjustmentReviewTimeoutMs(this.chats.timeoutMs?.()));
     timer.unref();
     const review = this.drafts
       .adjustments(board, request, controller.signal, initial)

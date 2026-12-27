@@ -6150,6 +6150,8 @@ export interface ProjectAdjustmentPlan {
   version: string;
   state: 'planning' | 'proposed' | 'applying' | 'failed';
   at: number;
+  /** User-entered adjustment instruction on a manual review, kept so reload or retry never loses it. */
+  request?: string;
   items?: ProjectAdjustment[];
   error?: string;
   /** Once accepted, only the outstanding openings for this exact selection may be retried. */

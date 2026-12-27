@@ -1,7 +1,15 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { REVISE_REQUEST_MAX, type ProjectAdjustment, type ProjectAdjustmentPlan, type TaskThread } from '../../shared/types';
-import { adjustmentEditableKind, adjustmentProposalId, allAdjustmentsSelected, toggleAllAdjustments } from '../adjustmentEdit';
-import { api, ApiError } from '../api';
+import {
+  adjustmentCanRequest,
+  adjustmentEditableKind,
+  adjustmentProposalId,
+  adjustmentRestoredRequest,
+  adjustmentShowsRequestForm,
+  allAdjustmentsSelected,
+  toggleAllAdjustments,
+} from '../adjustmentEdit';
+import { api } from '../api';
 import { useT } from '../i18n';
 import { AdjustmentItemEditor, type AdjustmentSavePayload } from './AdjustmentItemEditor';
 import { ChevronIcon, PencilIcon } from './icons';
@@ -63,9 +71,19 @@ export function ProjectAdjustments({
   const [context, setContext] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
-  const [staleTarget, setStaleTarget] = useState(false);
   const [notice, setNotice] = useState('');
   const working = plan?.state === 'planning' || plan?.state === 'applying';
+  const canRequest = adjustmentCanRequest(plan, clarificationPending);
+
+  // Restore a failed manual review's saved request once per failed version (e.g. after page reload or server restart)
+  // without overwriting text the user has already typed in this tab.
+  const restoredRequestVersion = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (plan?.state !== 'failed') return;
+    if (restoredRequestVersion.current === plan.version) return;
+    restoredRequestVersion.current = plan.version;
+    setContext((prev) => adjustmentRestoredRequest(prev, plan) ?? prev);
+  }, [plan]);
 
   // Track whether any suggestion editor is open so that if the proposal is replaced, applied, or dismissed
   // from elsewhere, we inform the user that unsaved edits were not kept.
@@ -78,7 +96,6 @@ export function ProjectAdjustments({
   useEffect(() => {
     if (proposalKey === shownProposal.current) return;
     shownProposal.current = proposalKey;
-    setStaleTarget(false);
     if (!editingRef.current) return;
     editingRef.current = false;
     setError(new Error(k.editLost));
@@ -88,7 +105,6 @@ export function ProjectAdjustments({
     if (busy) return;
     setBusy(true);
     setError(undefined);
-    setStaleTarget(false);
     setNotice('');
     try {
       await action();
@@ -111,12 +127,10 @@ export function ProjectAdjustments({
 
   async function saveEdit(itemId: string, edit: AdjustmentSavePayload, version: string): Promise<string | undefined> {
     setError(undefined);
-    setStaleTarget(false);
     try {
       await api.editProjectAdjustment(id, itemId, version, edit);
       return undefined;
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'adjustment-target-changed') setStaleTarget(true);
       return e instanceof Error ? e.message : String(e);
     } finally {
       await reload();
@@ -156,13 +170,12 @@ export function ProjectAdjustments({
           {error && error.message !== plan?.error && <p>{error.message}</p>}
         </div>
       )}
-      {(!plan ||
-        plan.state === 'failed' ||
-        (plan.state === 'proposed' && (staleTarget || (error instanceof ApiError && error.code === 'adjustment-target-changed')))) && (
+      {adjustmentShowsRequestForm(plan) && (
         <form
           className="project-adjustment-request"
           onSubmit={(e) => {
             e.preventDefault();
+            if (!canRequest) return;
             onEditing(false);
             void change(() =>
               api.reviewProject(id, plan?.version ?? null, context.trim(), Boolean(plan?.state === 'failed' && plan.initial)),
@@ -175,9 +188,9 @@ export function ProjectAdjustments({
             maxLength={REVISE_REQUEST_MAX}
             value={context}
             onChange={(e) => setContext(e.target.value)}
-            disabled={busy || clarificationPending}
+            disabled={busy || !canRequest}
           />
-          <button type="submit" className="ghost small-button" disabled={busy || clarificationPending}>
+          <button type="submit" className="ghost small-button" disabled={busy || !canRequest}>
             {plan?.state === 'failed' ? t.dialogs.retry : plan ? k.again : k.ask}
           </button>
         </form>

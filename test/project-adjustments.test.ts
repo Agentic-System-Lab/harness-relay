@@ -24,14 +24,19 @@ import {
   ADJUSTMENT_FILES_BRIEFING,
   ADJUSTMENT_REASON_CHARS,
   ADJUSTMENT_SCHEMA,
+  DEFAULT_ADJUSTMENT_TIMEOUT_MS,
+  MAX_ADJUSTMENT_TIMEOUT_MS,
   adjustmentContext,
   adjustmentEditable,
   adjustmentPrompt,
+  adjustmentReviewTimeoutMs,
   adjustmentTarget,
   bidirectionalTaskLinks,
   decideAdjustments,
   editAdjustmentItem,
+  persistedAdjustmentRequest,
 } from '../src/server/projectAdjustments';
+import { AdjustmentReviews } from '../src/server/adjustmentReviews';
 import { projectRoot } from '../src/server/projectFolders';
 import { PROJECT_FILES_PLAN_BRIEFING, THREAD_EXCERPT_LIMITS } from '../src/server/projectPlan';
 import { repoStore } from '../src/server/workspace';
@@ -1806,5 +1811,147 @@ describe('adjusting an ongoing project', () => {
     expect(() =>
       decideAdjustments({ items: [{ kind: 'add', title: 'Bad type', purpose: 123, message: 'Do work', reason: 'Wrong type' }] }, board),
     ).toThrow('Invalid adjustment field (purpose)');
+  });
+
+  it('follows configured turnTimeoutMinutes instead of a hardcoded 3-minute cutoff, clamps timer overflow, and recovers cleanly on actual timeout', async () => {
+    const { items } = setup();
+
+    // Pure timeout helper: missing/non-positive/non-finite -> default turn timeout; positive -> floored; > 32-bit max -> clamped.
+    expect(adjustmentReviewTimeoutMs()).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(0)).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(-5000)).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(Number.NaN)).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(Number.POSITIVE_INFINITY)).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(0.4)).toBe(1);
+    expect(adjustmentReviewTimeoutMs(10 * 60_000)).toBe(10 * 60_000);
+    expect(adjustmentReviewTimeoutMs(MAX_ADJUSTMENT_TIMEOUT_MS)).toBe(MAX_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(MAX_ADJUSTMENT_TIMEOUT_MS + 10_000)).toBe(MAX_ADJUSTMENT_TIMEOUT_MS);
+
+    // 1. Live Orchestrator wires settings.limits().turnTimeoutMinutes into AdjustmentReviews (never a hardcoded 3-minute cutoff).
+    settings.setLimits({ ...settings.limits(), turnTimeoutMinutes: 15 });
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    let releaseSlow!: () => void;
+    fake.draftGate = new Promise<void>((resolve) => (releaseSlow = resolve));
+    fake.draftReply = JSON.stringify({ items: [items[0]] });
+    try {
+      orchestrator.adjustments.request('g', '遊戲也要能用手機玩', null);
+      await vi.waitFor(() => expect(calls.some((c) => c.name === 'drafter')).toBe(true));
+      const adjustmentTimers = setTimeoutSpy.mock.calls.map((c) => c[1]).filter((ms): ms is number => typeof ms === 'number');
+      expect(adjustmentTimers).toContain(15 * 60_000);
+      expect(adjustmentTimers).not.toContain(3 * 60_000);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      fake.draftGate = undefined;
+      releaseSlow();
+    }
+    await orchestrator.adjustments.settled();
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({
+      state: 'proposed',
+      request: '遊戲也要能用手機玩',
+    });
+
+    // 2. When a review actually exceeds its configured timeout, it aborts the run, records a retryable timeout failure
+    //    preserving the manual request, and immediately succeeds on retry without needing a dismiss first.
+    store.setAdjustments('g', null);
+    let aborted = false;
+    let callsCount = 0;
+    const fakeDrafts = {
+      adjustments: vi.fn((_board: unknown, req: string, signal: AbortSignal) => {
+        callsCount++;
+        if (callsCount === 1) {
+          return new Promise<never>((_resolve, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                aborted = true;
+                reject(new Error('aborted'));
+              },
+              { once: true },
+            );
+          });
+        }
+        expect(req).toBe('遊戲也要能用手機玩');
+        return Promise.resolve([
+          {
+            id: 'added-mobile',
+            kind: 'add' as const,
+            title: 'Mobile controls',
+            purpose: 'Add touch controls and responsive layout',
+            message: 'Make the game playable on phones.',
+            reason: 'User asked for mobile playability.',
+          },
+        ]);
+      }),
+    };
+    const reviews = new AdjustmentReviews(store, fakeDrafts as never, {
+      unavailable: () => undefined,
+      create: () => [],
+      open: async () => undefined,
+      timeoutMs: () => 40,
+    });
+    reviews.request('g', '遊戲也要能用手機玩', null);
+    await vi.waitFor(() => expect(store.taskBoard('g')?.adjustmentPlan?.state).toBe('failed'));
+    await reviews.settled();
+    expect(aborted).toBe(true);
+    const timedOut = store.taskBoard('g')!.adjustmentPlan!;
+    expect(timedOut).toMatchObject({ state: 'failed', request: '遊戲也要能用手機玩' });
+    expect(timedOut.error).toBeTruthy();
+
+    // Retry immediately with the failed plan's version and preserved request: succeeds cleanly.
+    reviews.request('g', timedOut.request!, timedOut.version);
+    await reviews.settled();
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({
+      state: 'proposed',
+      request: '遊戲也要能用手機玩',
+      items: [expect.objectContaining({ title: 'Mobile controls' })],
+    });
+  });
+
+  it('persists manual adjustment requests across failures and restarts, omits automatic prompts, allows direct follow-up requests on unreserved proposals, and guides lead prompts away from handedBack/unread targets', async () => {
+    const { items } = setup();
+
+    expect(persistedAdjustmentRequest(false, '  遊戲也要能用手機玩  ')).toBe('遊戲也要能用手機玩');
+    expect(persistedAdjustmentRequest(false, '   ')).toBeUndefined();
+    expect(persistedAdjustmentRequest(true, 'Internal quiescence prompt')).toBeUndefined();
+
+    // Manual review persists trimmed request across failure and server restart recovery (`recoverTaskPlans`).
+    fake.draftReply = 'not valid json';
+    orchestrator.adjustments.request('g', '  遊戲也要能用手機玩  ', null);
+    await orchestrator.adjustments.settled();
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({ state: 'failed', request: '遊戲也要能用手機玩' });
+
+    const saved = store.storedAdjustments('g')!;
+    store.setAdjustments('g', { ...saved, state: 'planning', error: undefined });
+    store.recoverTaskPlans();
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({ state: 'failed', request: '遊戲也要能用手機玩' });
+
+    // Replacing an unreserved proposed plan (empty or non-empty) directly with a new manual request works without dismissing first.
+    const emptyPlan = await review([]);
+    expect(emptyPlan).toMatchObject({ state: 'proposed', items: [], request: 'Review the failure' });
+    fake.draftReply = JSON.stringify({ items: [items[0]] });
+    orchestrator.adjustments.request('g', 'Add phone touch controls', emptyPlan.version);
+    await orchestrator.adjustments.settled();
+    const refined = store.taskBoard('g')!.adjustmentPlan!;
+    expect(refined).toMatchObject({ state: 'proposed', request: 'Add phone touch controls' });
+    expect(refined.version).not.toBe(emptyPlan.version);
+    expect(refined.items).toHaveLength(1);
+
+    // Automatic goal-change review never leaks internal prompt text into `plan.request`.
+    store.setAdjustments('g', null);
+    fake.draftReply = JSON.stringify({ items: [items[0]] });
+    store.setTaskGoal('g', 'Release the application on desktop and mobile');
+    orchestrator.adjustments.changedGoal('g');
+    await orchestrator.adjustments.settled();
+    expect(store.taskBoard('g')?.adjustmentPlan?.state).toBe('proposed');
+    expect(store.taskBoard('g')?.adjustmentPlan?.request).toBeUndefined();
+
+    // Both initial and ongoing prompts warn the lead against targeting handedBack or hasUnreadAgentWake threads with "message".
+    const board = store.adjustmentBoard('g')!;
+    for (const initial of [false, true]) {
+      const prompt = adjustmentPrompt(adjustmentContext(board), '遊戲也要能用手機玩', initial);
+      expect(prompt).toContain('"handedBack": true');
+      expect(prompt).toContain('"hasUnreadAgentWake": true');
+      expect(prompt).toContain('only when the updated text actually differs');
+    }
   });
 });
