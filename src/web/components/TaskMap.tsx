@@ -110,6 +110,8 @@ interface Props {
   threads: ConversationSummary[];
   board: Pick<TaskBoard, 'links' | 'cards' | 'threads' | 'waiting'>;
   seen: Record<string, number>;
+  /** Optional Map/List view switch rendered inline on the top toolbar row to keep controls compact. */
+  viewSwitch?: ReactNode;
   /** The selected task's row, as the list shows it (its actions, what it handles, what waits for it). */
   renderTask: (conv: ConversationSummary, onJumpCard: () => void) => ReactNode;
 }
@@ -122,7 +124,7 @@ interface Props {
  * complex maps), zoom/fit-to-view with semantic compaction, drag-to-pan, full upstream/downstream lineage
  * highlighting with one-click chain isolation, and an expanded fullscreen canvas with a side-by-side details pane.
  */
-export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
+export function TaskMap({ name, threads, board, seen, viewSwitch, renderTask }: Props) {
   const { t } = useI18n();
   const k = t.taskGroup.map;
   const detailsId = useId();
@@ -728,9 +730,11 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const pct = zoomPercent(zoom);
   const canPan = edges.left || edges.right || edges.top || edges.bottom;
 
-  const toolbar = hasAnyLinks && (
-    <div className="task-map-toolbar">
-      <div className="task-map-toolbar-group">
+  const showViewSwitch = Boolean(!expanded && viewSwitch);
+  const toolbar = (showViewSwitch || hasAnyLinks) && (
+    <div className={`task-map-toolbar${hasAnyLinks ? '' : ' view-only'}${expanded ? ' in-fullscreen' : ''}`}>
+      {showViewSwitch && <div className="task-map-slot-views">{viewSwitch}</div>}
+      {hasAnyLinks && (
         <div className="segmented task-map-filter" role="radiogroup" aria-label={k.filterGroup}>
           {(
             [
@@ -755,8 +759,8 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
             </button>
           ))}
         </div>
-      </div>
-      <div className="task-map-toolbar-group task-map-toolbar-right">
+      )}
+      {hasAnyLinks && (
         <div className="segmented task-map-density" role="radiogroup" aria-label={k.densityGroup}>
           {(
             [
@@ -776,6 +780,8 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
             </button>
           ))}
         </div>
+      )}
+      {hasAnyLinks && (
         <div className="task-map-zoom" role="group" aria-label={k.zoomReset(pct)}>
           <button
             type="button"
@@ -817,19 +823,19 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
             <span>{k.fitView}</span>
           </button>
         </div>
-        {!expanded && (
-          <button
-            type="button"
-            className="ghost small-button task-map-expand-btn"
-            aria-label={k.expand}
-            title={k.expand}
-            onClick={() => setExpanded(true)}
-          >
-            <ExpandIcon size={14} />
-            <span className="task-map-expand-label">{k.expand}</span>
-          </button>
-        )}
-      </div>
+      )}
+      {hasAnyLinks && !expanded && (
+        <button
+          type="button"
+          className="ghost small-button task-map-expand-btn"
+          aria-label={k.expand}
+          title={k.expand}
+          onClick={() => setExpanded(true)}
+        >
+          <ExpandIcon size={14} />
+          <span className="task-map-expand-label">{k.expand}</span>
+        </button>
+      )}
     </div>
   );
 

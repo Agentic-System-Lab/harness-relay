@@ -1462,35 +1462,41 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                 await Promise.all([load(), onChanged?.()]);
               }}
             />
-            {threads.length > 0 && (
-              <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
-                {(['map', 'list'] as const).map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    role="radio"
-                    aria-checked={view === v}
-                    className={view === v ? 'on' : ''}
-                    onClick={() => setView(v)}
-                  >
-                    {v === 'map' ? k.viewMap : k.viewList}
-                  </button>
-                ))}
-              </div>
-            )}
-            {threads.length && view === 'map' ? (
-              <TaskMap
-                name={board.name}
-                threads={threads}
-                board={board}
-                seen={seen}
-                renderTask={(c: ConversationSummary, onJumpCard: () => void) => row(c, true, onJumpCard)}
-              />
-            ) : threads.length ? (
-              <ul className="task-threads">{threads.map((c) => row(c))}</ul>
-            ) : (
-              <p className="task-empty">{k.noThreads}</p>
-            )}
+            {(() => {
+              const viewSwitch = threads.length > 0 && (
+                <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
+                  {(['map', 'list'] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      role="radio"
+                      aria-checked={view === v}
+                      className={view === v ? 'on' : ''}
+                      onClick={() => setView(v)}
+                    >
+                      {v === 'map' ? k.viewMap : k.viewList}
+                    </button>
+                  ))}
+                </div>
+              );
+              return threads.length && view === 'map' ? (
+                <TaskMap
+                  name={board.name}
+                  threads={threads}
+                  board={board}
+                  seen={seen}
+                  viewSwitch={viewSwitch}
+                  renderTask={(c: ConversationSummary, onJumpCard: () => void) => row(c, true, onJumpCard)}
+                />
+              ) : threads.length ? (
+                <>
+                  {viewSwitch}
+                  <ul className="task-threads">{threads.map((c) => row(c))}</ul>
+                </>
+              ) : (
+                <p className="task-empty">{k.noThreads}</p>
+              );
+            })()}
           </section>
 
           <section className="task-section project-ledger-section" aria-labelledby={`${id}-ledger`}>
