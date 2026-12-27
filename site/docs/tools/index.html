@@ -597,7 +597,7 @@
 
         <section id="browser-mail-calendar" aria-labelledby="browser-mail-calendar-title">
           <h2 id="browser-mail-calendar-title">Browser</h2>
-          <p>If Relay cannot find a supported browser, select <b>Install a browser</b> in this row. Relay installs Google Chrome on macOS and Windows, or Chromium through the system package manager on Linux. Approve any system prompt on the computer running Relay. The row checks again after installation. You can also enter the path to an existing browser.</p>
+          <p>If Relay cannot find a supported browser, select <b>Install a browser</b> in this row. Relay installs Google Chrome on macOS and Windows, Chromium through the system package manager on Linux desktops, or a verified Chromium build in its own data folder on WSL2 and Linux hosts without Snap or administrator rights (when Chromium's runtime libraries are installed, as Relay's WSL2 distribution provides automatically). Approve any system prompt on the computer running Relay. The row checks again after installation. You can also enter the path to an existing browser.</p>
           <p id="browser"><b>Browser</b>: a browser of Harness Relay's own for each chat, with nothing signed in, deleted with the chat.
               Members open pages, read them, click and type, and take screenshots that show in their reply. It is never your
               own browser or its sign-ins, and it downloads and uploads nothing.</p>

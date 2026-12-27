@@ -51,9 +51,46 @@ export const WSL_DATA_DIR = `${WSL_ROOT}/data`;
 /** Where Node.js's build goes there. */
 export const WSL_NODE_DIR = '/opt/harness-relay/node';
 /** Bump when `PROVISION_SCRIPT` changes what it sets up: a distribution set up by an older one is set up again. */
-export const PROVISION_VERSION = '2';
+export const PROVISION_VERSION = '3';
 /** Marker written inside `HarnessRelay` once Docker Engine was set up so subsequent launches auto-start `dockerd`. */
 export const WSL_DOCKER_MARKER = '/etc/harness-relay-docker';
+
+/**
+ * Ubuntu 24.04 packages required for Chromium (Chrome for Testing and Playwright's Chromium) to run
+ * inside Harness Relay's WSL2 distribution: shared libraries, font rendering (Latin, CJK, emoji),
+ * and `unzip` for rootless browser archive installation.
+ */
+export const WSL_BROWSER_PACKAGES: readonly string[] = [
+  'unzip',
+  'libasound2t64',
+  'libatk-bridge2.0-0t64',
+  'libatk1.0-0t64',
+  'libatspi2.0-0t64',
+  'libcairo2',
+  'libcups2t64',
+  'libdbus-1-3',
+  'libdrm2',
+  'libexpat1',
+  'libgbm1',
+  'libglib2.0-0t64',
+  'libnspr4',
+  'libnss3',
+  'libpango-1.0-0',
+  'libx11-6',
+  'libx11-xcb1',
+  'libxcb1',
+  'libxcomposite1',
+  'libxdamage1',
+  'libxext6',
+  'libxfixes3',
+  'libxkbcommon0',
+  'libxrandr2',
+  'fontconfig',
+  'fonts-liberation',
+  'fonts-dejavu-core',
+  'fonts-wqy-zenhei',
+  'fonts-noto-color-emoji',
+];
 
 /**
  * The Node.js the server runs on there: the Node 24 LTS the server is built and tested on (as the
@@ -191,8 +228,9 @@ export function shouldRetryWslInstall(o: { attempt: number; maxAttempts?: number
  * distribution that runs as WSL1 (exit 4: no user namespaces for the sandboxes). Once per
  * `PROVISION_VERSION` (kept in /etc/harness-relay-provisioned): a package setup a stopped run left
  * half done finished and broken packages mended first (keeping configuration files as they are, never
- * asking), then the sandboxes' packages and what the server and the CLIs' installs take (git, curl,
- * bzip2, xz), and the app's user (the default one). At every start, whatever changed since: those
+ * asking), then the sandboxes' packages, the Chromium shared libraries and fonts (so rootless Chrome
+ * for Testing and Playwright's Chromium run out of the box), and what the server and the CLIs' installs
+ * take (git, curl, bzip2, xz, unzip), and the app's user (the default one). At every start, whatever changed since: those
  * packages put back when one is gone, and wsl.conf written again when it is not the app's (that user;
  * no interop, so that nothing in the distribution starts a Windows program outside its sandbox; no
  * Windows PATH; no systemd, which the server does not need). Then Node.js's build for this processor,
@@ -208,7 +246,7 @@ export const PROVISION_SCRIPT = [
   'esac',
   'export DEBIAN_FRONTEND=noninteractive',
   'apt_get() { apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold "$@"; }',
-  "packages='ca-certificates curl git bzip2 xz-utils bubblewrap socat ripgrep slirp4netns iproute2 iptables util-linux'",
+  `packages='ca-certificates curl git bzip2 xz-utils bubblewrap socat ripgrep slirp4netns iproute2 iptables util-linux ${WSL_BROWSER_PACKAGES.join(' ')}'`,
   'marker=/etc/harness-relay-provisioned',
   'changed=',
   'if [ "$(cat "$marker" 2>/dev/null)" != "$RELAY_PROVISION_VERSION" ]; then',

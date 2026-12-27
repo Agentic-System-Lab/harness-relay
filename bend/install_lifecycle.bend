@@ -407,3 +407,82 @@ def gh_help_settings_and_terminal_both(d: GhHelpDecision) -> Bool:
   match d:
     case GhHelpDec{_, r, _, t}:
       Bool.and(r, t)
+
+# --- 6. Linux browser installation strategy (`src/server/browser/install.ts`) ---
+
+type LinuxBrowserInstallMode is Data:
+  BrowserModePackage{}
+  BrowserModePortable{}
+  BrowserModeManualPackage{}
+  BrowserModeNone{}
+
+def linux_browser_package_supported(
+  has_pm: Bool,
+  is_ubuntu: Bool,
+  has_systemd: Bool
+) -> Bool:
+  match has_pm is_ubuntu has_systemd:
+    case False{} _ _:
+      False{}
+    case True{} True{} False{}:
+      False{}
+    case True{} _ _:
+      True{}
+
+def linux_browser_mode_from_support(
+  pkg_supported: Bool,
+  has_admin: Bool,
+  has_build: Bool,
+  has_tools: Bool,
+  has_libs: Bool
+) -> LinuxBrowserInstallMode:
+  match pkg_supported has_admin has_build has_tools has_libs:
+    case True{} True{} _ _ _:
+      BrowserModePackage{}
+    case _ _ True{} True{} True{}:
+      BrowserModePortable{}
+    case True{} False{} _ _ _:
+      BrowserModeManualPackage{}
+    case False{} _ _ _ _:
+      BrowserModeNone{}
+
+# Mirrors `linuxBrowserInstallMode()` in `src/shared/installLifecycle.ts`.
+def linux_browser_install_mode(
+  has_pm: Bool,
+  has_admin: Bool,
+  is_ubuntu: Bool,
+  has_systemd: Bool,
+  has_build: Bool,
+  has_tools: Bool,
+  has_libs: Bool
+) -> LinuxBrowserInstallMode:
+  linux_browser_mode_from_support(
+    linux_browser_package_supported(has_pm, is_ubuntu, has_systemd),
+    has_admin,
+    has_build,
+    has_tools,
+    has_libs
+  )
+
+def browser_mode_uses_package(m: LinuxBrowserInstallMode) -> Bool:
+  match m:
+    case BrowserModePackage{}:
+      True{}
+    case BrowserModeManualPackage{}:
+      True{}
+    case _:
+      False{}
+
+def browser_mode_is_portable(m: LinuxBrowserInstallMode) -> Bool:
+  match m:
+    case BrowserModePortable{}:
+      True{}
+    case _:
+      False{}
+
+def browser_mode_is_auto_package(m: LinuxBrowserInstallMode) -> Bool:
+  match m:
+    case BrowserModePackage{}:
+      True{}
+    case _:
+      False{}

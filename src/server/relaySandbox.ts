@@ -901,7 +901,7 @@ export function relaySandboxRefusal(
   ];
   const voice = ctx.voiceDir ?? voiceFolder(ctx.dataDir);
   const roots = { install: ctx.relayRoot, data: ctx.dataDir, voice };
-  const others = agentFolders({ home: ctx.home, clis: cliFolder(ctx.dataDir) });
+  const others = agentFolders({ home: ctx.home, dataDir: ctx.dataDir, clis: cliFolder(ctx.dataDir) });
   for (const w of writes) {
     const overlap = relayFolderOverlap(w, roots);
     // Named for what it overlaps: voice input's folder, else Harness Relay's.

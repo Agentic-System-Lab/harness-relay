@@ -693,8 +693,8 @@ describe.skipIf(process.platform === 'win32')('relaySandboxRefusal', () => {
     expect(relaySandboxRefusal(spec({ writable: [dir] }), ctx)).toBeDefined();
     expect(relaySandboxRefusal(spec({ writable: [join(ctx.relayRoot, 'node_modules')] }), ctx)).toBeDefined();
     // Claude Code's, Codex's and Grok's own folders (where their variables put them), and the CLIs
-    // installed from Settings, in this data folder.
-    for (const folder of agentFolders({ home, clis: cliFolder(data) })) {
+    // and managed runtimes installed from Settings, in this data folder.
+    for (const folder of agentFolders({ home, dataDir: data, clis: cliFolder(data) })) {
       expect(relaySandboxRefusal(spec({ writable: [folder] }), ctx)).toBeDefined();
       expect(relaySandboxRefusal(spec({ writable: [join(folder, 'sessions')] }), ctx)).toBeDefined();
     }

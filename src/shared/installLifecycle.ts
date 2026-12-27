@@ -133,3 +133,35 @@ export function portableSwapOutcome(hadPrevious: boolean, moveNewOk: boolean, ca
   if (moveNewOk && !cancelledAfterMove) return 'published';
   return hadPrevious ? 'restored_previous' : 'clean_abort';
 }
+
+export type LinuxBrowserInstallMode = 'package' | 'portable' | 'manual_package' | 'none';
+
+/**
+ * Chooses how Harness Relay installs a browser on Linux (`src/server/browser/install.ts`):
+ * - Ubuntu's `chromium-browser` package is a Snap wrapper that fails without systemd (such as in
+ *   Harness Relay's WSL2 distribution or containers), so package installs/commands are never offered
+ *   on Ubuntu without systemd.
+ * - When a working system package manager and admin rights are available, prefer the OS package
+ *   (kept up to date by the distro).
+ * - Otherwise, when a pinned Chrome for Testing build (`x64`/`arm64`), archive tools (`curl` +
+ *   `unzip`), and Chromium's runtime shared libraries are present, install rootlessly into Harness
+ *   Relay's managed folder.
+ * - Otherwise fall back to the manual package command if supported, or none.
+ *
+ * Formally modeled in `bend/install_lifecycle.bend` (`linux_browser_install_mode`).
+ */
+export function linuxBrowserInstallMode(
+  hasPackageManager: boolean,
+  hasAdmin: boolean,
+  isUbuntu: boolean,
+  hasSystemd: boolean,
+  hasPortableBuild: boolean,
+  hasPortableTools: boolean,
+  hasChromiumLibs: boolean,
+): LinuxBrowserInstallMode {
+  const packageSupported = hasPackageManager && (!isUbuntu || hasSystemd);
+  if (packageSupported && hasAdmin) return 'package';
+  if (hasPortableBuild && hasPortableTools && hasChromiumLibs) return 'portable';
+  if (packageSupported) return 'manual_package';
+  return 'none';
+}

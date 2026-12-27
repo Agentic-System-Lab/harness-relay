@@ -746,6 +746,28 @@ async function untilAnswered<T>(s: BrowserSession, signal: AbortSignal, ms: numb
   }
 }
 
+/**
+ * Summarizes Chromium's startup stderr when a browser process fails to start (for example, a missing
+ * shared library like `libnspr4.so` or a sandbox error), appending it to the launch error instead of
+ * returning an opaque `The browser closed`.
+ */
+export function formatBrowserLaunchError(err: unknown, stderr: string): Error {
+  const base = err instanceof Error ? err : new Error(String(err));
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return base;
+  const key = lines.filter((line) =>
+    /error while loading shared libraries|cannot open shared object file|FATAL:|No usable sandbox|Missing X server|Exec format error|Permission denied/i.test(
+      line,
+    ),
+  );
+  const picked = (key.length ? key : lines).slice(-3).join('; ').slice(0, 400);
+  if (!picked || base.message.includes(picked)) return base;
+  return new Error(`${base.message}: ${picked}`);
+}
+
 /** How soon a hand-over's window that is gone never reached the user (no display it could open on, say). */
 const WINDOW_QUICK_EXIT_MS = 5000;
 
@@ -908,6 +930,8 @@ export class BrowserService {
       person: Boolean(o.window),
       root: process.getuid?.() === 0,
     });
+    let starting = true;
+    const startupStderr: string[] = [];
     const exited = runProcess({
       bin,
       args,
@@ -915,6 +939,14 @@ export class BrowserService {
       // A hand-over's window shows on Windows (a child starts hidden there, and its windows with it).
       showWindow: Boolean(o.window && !this.o.windowHeadless),
       signal: abort.signal,
+      maxStderrCapture: 4096,
+      onStderrLine: (line) => {
+        if (!starting) return;
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        if (startupStderr.length >= 20) startupStderr.shift();
+        startupStderr.push(trimmed);
+      },
       pipes: (write, read) => (pipes = { write, read }),
     });
     if (!pipes) {
@@ -943,6 +975,8 @@ export class BrowserService {
       // A browser that never answers (one that cannot start here) fails the call now, not after each of the
       // calls below has had its own time.
       await cdp.send('Browser.getVersion', {}, undefined, BROWSER_START_MS);
+      starting = false;
+      startupStderr.length = 0;
       await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => undefined);
       // No site gets a device, the location, notifications or the clipboard's contents, whatever its profile says.
       for (const name of DENIED_PERMISSIONS)
@@ -1017,9 +1051,20 @@ export class BrowserService {
       s.touch();
       return s;
     } catch (err) {
+      let stderrText = startupStderr.join('\n');
+      if (starting && cdp.isClosed) {
+        let timer: NodeJS.Timeout | undefined;
+        const settled = await Promise.race([
+          exited.catch(() => undefined),
+          new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), 250))),
+        ]);
+        clearTimeout(timer);
+        if (settled?.stderr.trim()) stderrText = settled.stderr;
+      }
+      starting = false;
       stop();
       if (carry) this.carried.set(convId, carry);
-      throw err;
+      throw formatBrowserLaunchError(err, stderrText);
     }
   }
 

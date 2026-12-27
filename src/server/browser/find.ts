@@ -1,11 +1,13 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
+import { managedBrowserFolder } from '../protect';
 
 /*
  * Which browser the browser tools start: the one set in Settings (the tool library's `browser`), else the one
  * `RELAY_BROWSER` names, else Chrome, Chromium or Edge
- * where their installers put them (kept up to date by themselves or the system), else Playwright's own
+ * where their installers put them (kept up to date by themselves or the system), else Harness Relay's
+ * own managed Linux Chromium (`browser-runtime/chrome`), else Playwright's own
  * Chromium (the newest it downloaded, in `PLAYWRIGHT_BROWSERS_PATH` or its usual cache). Each starts
  * headless with a profile of its own (`session.ts`), never the user's.
  */
@@ -91,7 +93,14 @@ function systemBrowsers(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home:
 
 /** The browsers to try, in order. */
 export function browserCandidates(
-  o: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; home?: string; configured?: string; fs?: FindFs } = {},
+  o: {
+    platform?: NodeJS.Platform;
+    env?: NodeJS.ProcessEnv;
+    home?: string;
+    configured?: string;
+    managedDir?: string;
+    fs?: FindFs;
+  } = {},
 ): string[] {
   const platform = o.platform ?? process.platform;
   const env = o.env ?? process.env;
@@ -103,12 +112,14 @@ export function browserCandidates(
     .list(cache)
     .filter((d) => /^chromium-\d+$/.test(d))
     .sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)));
-  // The system's own browser before Playwright's: it is kept up to date (by itself, or with the
-  // system's packages), where Playwright's stays the version it was downloaded as, and it opens pages
-  // from anywhere.
+  const managed = platform === 'linux' ? [posix.join(o.managedDir ?? managedBrowserFolder(), 'chrome')] : [];
+  // The system's own browser before managed / Playwright's: it is kept up to date (by itself, or with
+  // the system's packages), where managed / Playwright's stays the version it was downloaded as, and it
+  // opens pages from anywhere.
   return [
     ...(o.configured ? [o.configured] : []),
     ...systemBrowsers(platform, env, home),
+    ...managed,
     ...versions.flatMap((d) => playwrightExecutables(pathFor(platform).join(cache, d), platform)),
   ];
 }

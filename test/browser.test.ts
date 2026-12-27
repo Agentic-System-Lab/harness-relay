@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
@@ -17,8 +17,17 @@ const userHome = join(root, 'user-home');
 
 const { CdpConnection, NulDecoder } = await import('../src/server/browser/cdp');
 const { browserCandidates, findBrowser } = await import('../src/server/browser/find');
-const { BrowserService, PAGE_ANSWER_MS, browserEnv, launchEnv, leadsNearby, navigationVerdict, refusalText, requestVerdict } =
-  await import('../src/server/browser/session');
+const {
+  BrowserService,
+  PAGE_ANSWER_MS,
+  browserEnv,
+  formatBrowserLaunchError,
+  launchEnv,
+  leadsNearby,
+  navigationVerdict,
+  refusalText,
+  requestVerdict,
+} = await import('../src/server/browser/session');
 const { browserTools, pageText } = await import('../src/server/browser/tools');
 const { removeTree } = await import('../src/server/fsRemove');
 const { withLang } = await import('../src/server/i18n');
@@ -142,6 +151,91 @@ describe('finding a browser', () => {
     expect(
       findBrowser({ platform: 'linux', env: { PLAYWRIGHT_BROWSERS_PATH: '/pw' }, home: '/h', fs: fs([arm], { '/pw': ['chromium-7'] }) }),
     ).toBe(arm);
+  });
+
+  it("finds Harness Relay's managed Linux Chromium after system browsers and before Playwright's cache", () => {
+    const cache = posix.join('/home/u', '.cache', 'ms-playwright');
+    const managedDir = '/home/relay/.harness-relay/data/browser-runtime';
+    const managedExe = posix.join(managedDir, 'chrome');
+    const pw = posix.join(cache, 'chromium-1260', 'chrome-linux64', 'chrome');
+    const list = browserCandidates({
+      platform: 'linux',
+      env: {},
+      home: '/home/u',
+      managedDir,
+      fs: fs([], { [cache]: ['chromium-1260'] }),
+    });
+    expect(list.indexOf(managedExe)).toBeGreaterThan(list.indexOf('/usr/bin/microsoft-edge'));
+    expect(list.indexOf(managedExe)).toBeLessThan(list.indexOf(pw));
+    expect(
+      findBrowser({ platform: 'linux', env: {}, home: '/home/u', managedDir, fs: fs([pw, managedExe], { [cache]: ['chromium-1260'] }) }),
+    ).toBe(managedExe);
+    expect(
+      findBrowser({
+        platform: 'linux',
+        env: {},
+        home: '/home/u',
+        managedDir,
+        fs: fs([pw, managedExe, '/usr/bin/chromium'], { [cache]: ['chromium-1260'] }),
+      }),
+    ).toBe('/usr/bin/chromium');
+    expect(browserCandidates({ platform: 'darwin', env: {}, home: '/Users/u', managedDir, fs: fs([]) })).not.toContain(managedExe);
+    expect(browserCandidates({ platform: 'win32', env: {}, home: 'C:\\Users\\u', managedDir, fs: fs([]) })).not.toContain(managedExe);
+  });
+});
+
+describe('browser startup diagnostics', () => {
+  it('surfaces dynamic linker / startup stderr instead of an opaque closed message', () => {
+    const base = new Error('The browser closed');
+    expect(formatBrowserLaunchError(base, '')).toBe(base);
+    expect(formatBrowserLaunchError(base, '   \n  ')).toBe(base);
+    const missingLib = formatBrowserLaunchError(
+      base,
+      '[warn] something noisy\n/home/relay/chrome: error while loading shared libraries: libnspr4.so: cannot open shared object file: No such file or directory\n',
+    );
+    expect(missingLib.message).toBe(
+      'The browser closed: /home/relay/chrome: error while loading shared libraries: libnspr4.so: cannot open shared object file: No such file or directory',
+    );
+    const generic = formatBrowserLaunchError(base, 'line 1\nline 2\nline 3\nline 4\n');
+    expect(generic.message).toBe('The browser closed: line 2; line 3; line 4');
+    // Truncates long stderr detail to 400 characters and avoids duplicating already-included text.
+    const longDetail = 'x'.repeat(500);
+    const truncated = formatBrowserLaunchError(base, longDetail);
+    expect(truncated.message).toBe(`The browser closed: ${'x'.repeat(400)}`);
+    expect(formatBrowserLaunchError(truncated, 'x'.repeat(400))).toBe(truncated);
+  });
+
+  it.skipIf(process.platform === 'win32')('includes stderr from a browser executable that crashes immediately on launch', async () => {
+    const fake = join(root, 'broken-chrome.sh');
+    writeFileSync(
+      fake,
+      '#!/bin/sh\necho "chrome: error while loading shared libraries: libnspr4.so: cannot open shared object file: No such file or directory" >&2\nexit 127\n',
+      { mode: 0o755 },
+    );
+    const svc = new BrowserService({
+      dataDir: join(root, 'data'),
+      executable: () => fake,
+      relayPorts: () => [],
+    });
+    try {
+      await expect(
+        svc.open(
+          {
+            convId: 'broken-conv',
+            agentId: 'a1',
+            agentName: 'Agent',
+            messageId: 'm1',
+            cwd: root,
+            permission: 'full',
+            unattended: false,
+            signal: new AbortController().signal,
+          },
+          'about:blank',
+        ),
+      ).rejects.toThrow(/The browser closed:.*libnspr4\.so/);
+    } finally {
+      svc.closeAll();
+    }
   });
 });
 
