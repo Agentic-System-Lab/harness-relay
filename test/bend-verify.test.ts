@@ -446,12 +446,18 @@ import {
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import {
+  DEFAULT_ADJUSTMENT_TIMEOUT_MS,
+  MAX_ADJUSTMENT_TIMEOUT_MS,
   adjustmentEditable,
+  adjustmentReviewTimeoutMs,
   adjustmentTarget,
   canTargetAdjustmentMessage,
+  persistedAdjustmentRequest,
   quiescenceHasSignal,
   shouldTriggerQuiescenceReview,
 } from '../src/server/projectAdjustments';
+import { AdjustmentReviews } from '../src/server/adjustmentReviews';
+import { adjustmentCanRequest, adjustmentRestoredRequest } from '../src/web/adjustmentEdit';
 import {
   buildMeetingSummaryPrompt,
   isMeetingSummaryRequest,
@@ -11221,6 +11227,215 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const actual = previewForwardDecision(active, queued);
       const bend = sec.preview_forward_decision!(underActive, underQueue) as { $: string };
       expect(decisionTag[actual]).toBe(bend.$);
+    }
+  });
+
+  it('cross-checks project adjustment timeout, request availability, manual request persistence, and failed-request restoration against Bend models (driving real AdjustmentReviews)', async () => {
+    const proj = await load('projects');
+
+    // 1. adjustmentReviewTimeoutMs vs Bend adjustment_review_timeout across every input class.
+    const timeoutCases: { input: number | undefined; bend: { $: string }; expected: number }[] = [
+      { input: undefined, bend: { $: 'AdjTimeoutMissing' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: 0, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: -60_000, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: Number.NaN, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: Number.POSITIVE_INFINITY, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: Number.NEGATIVE_INFINITY, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: 0.4, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 1 },
+      { input: 60_000, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 60_000 },
+      { input: 15 * 60_000, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 15 * 60_000 },
+      { input: MAX_ADJUSTMENT_TIMEOUT_MS, bend: { $: 'AdjTimeoutWithinLimit' }, expected: MAX_ADJUSTMENT_TIMEOUT_MS },
+      { input: MAX_ADJUSTMENT_TIMEOUT_MS + 1, bend: { $: 'AdjTimeoutOverLimit' }, expected: MAX_ADJUSTMENT_TIMEOUT_MS },
+      { input: 10_000_000_000, bend: { $: 'AdjTimeoutOverLimit' }, expected: MAX_ADJUSTMENT_TIMEOUT_MS },
+    ];
+    for (const c of timeoutCases) {
+      const actual = adjustmentReviewTimeoutMs(c.input);
+      expect(actual).toBe(c.expected);
+      const outcome = proj.adjustment_review_timeout!(c.bend) as { $: string };
+      const actualClass =
+        c.input === undefined || !Number.isFinite(c.input) || c.input <= 0
+          ? actual === DEFAULT_ADJUSTMENT_TIMEOUT_MS
+            ? 'AdjTimeoutUseDefault'
+            : 'Mismatch'
+          : c.input > MAX_ADJUSTMENT_TIMEOUT_MS
+            ? actual === MAX_ADJUSTMENT_TIMEOUT_MS
+              ? 'AdjTimeoutClampMax'
+              : 'Mismatch'
+            : actual === Math.max(1, Math.floor(c.input))
+              ? 'AdjTimeoutUseConfigured'
+              : 'Mismatch';
+      expect(actualClass).toBe(outcome.$);
+    }
+
+    // 2. adjustmentCanRequest vs Bend adjustment_can_request across all 5 × 2 × 2 = 20 states.
+    const states: {
+      tag: 'AdjNone' | 'AdjPlanning' | 'AdjProposed' | 'AdjApplying' | 'AdjFailed';
+      state?: 'planning' | 'proposed' | 'applying' | 'failed';
+    }[] = [
+      { tag: 'AdjNone', state: undefined },
+      { tag: 'AdjPlanning', state: 'planning' },
+      { tag: 'AdjProposed', state: 'proposed' },
+      { tag: 'AdjApplying', state: 'applying' },
+      { tag: 'AdjFailed', state: 'failed' },
+    ];
+    for (const s of states) {
+      for (const hasLaunch of [false, true]) {
+        for (const clarify of [false, true]) {
+          const plan = s.state
+            ? { state: s.state, ...(hasLaunch ? { retryIds: ['i1'] } : {}) }
+            : hasLaunch
+              ? { state: 'proposed' as const, retryIds: ['i1'] }
+              : undefined;
+          const expected = Boolean(proj.adjustment_can_request!({ $: s.tag }, hasLaunch, clarify));
+          if (s.state !== undefined || !hasLaunch) {
+            expect(adjustmentCanRequest(plan, clarify)).toBe(expected);
+          }
+        }
+      }
+    }
+
+    // 2a. persistedAdjustmentRequest vs Bend adjustment_persists_request (2 × 2 = 4 states).
+    for (const automatic of [false, true]) {
+      for (const hasRequest of [false, true]) {
+        const saved = persistedAdjustmentRequest(automatic, hasRequest ? '遊戲也要能用手機玩' : '   ');
+        expect(Boolean(saved)).toBe(Boolean(proj.adjustment_persists_request!(automatic, hasRequest)));
+      }
+    }
+
+    // 2b. Drive real AdjustmentReviews on SQLite store to cross-check request acceptance/rejection
+    //     across ALL 5 AdjustmentState constructors (including AdjPlanning and AdjApplying with/without launch,
+    //     clarificationPending, and reserved launch) and manual vs automatic request persistence.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const group = 'bend-adj-req';
+      store.createGroup({ id: group, name: 'Game' });
+      store.setTaskGroup(group, true, 'Build web game', 1);
+      const task: Conversation = {
+        id: 'bend-adj-task',
+        title: 'Core gameplay',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      store.create(task);
+      store.moveToGroup(task.id, group);
+
+      let clarifyPending = false;
+      const fakeDrafts = {
+        adjustments: (_board: unknown, _req: string, signal: AbortSignal) =>
+          new Promise<never[]>((resolve, reject) => {
+            if (signal.aborted) return reject(new Error('aborted'));
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+            queueMicrotask(() => {
+              if (!signal.aborted) resolve([]);
+            });
+          }),
+      };
+      const reviews = new AdjustmentReviews(store, fakeDrafts as never, {
+        unavailable: () => undefined,
+        clarificationPending: () => clarifyPending,
+        create: () => [],
+        open: async () => undefined,
+        timeoutMs: () => 10 * 60_000,
+      });
+
+      const serverCases = [
+        { tag: 'AdjNone' as const, plan: null, version: null, hasLaunch: false },
+        {
+          tag: 'AdjPlanning' as const,
+          plan: { version: 'vpl', state: 'planning' as const, at: 1 },
+          version: 'vpl',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjPlanning' as const,
+          plan: { version: 'vpl-l', state: 'planning' as const, at: 1, launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'vpl-l',
+          hasLaunch: true,
+        },
+        {
+          tag: 'AdjFailed' as const,
+          plan: { version: 'vf', state: 'failed' as const, at: 1, error: 'timeout' },
+          version: 'vf',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjFailed' as const,
+          plan: { version: 'vf-l', state: 'failed' as const, at: 1, error: 'timeout', launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'vf-l',
+          hasLaunch: true,
+        },
+        {
+          tag: 'AdjProposed' as const,
+          plan: { version: 'vp', state: 'proposed' as const, at: 1, items: [] },
+          version: 'vp',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjProposed' as const,
+          plan: { version: 'vr', state: 'proposed' as const, at: 1, items: [], launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'vr',
+          hasLaunch: true,
+        },
+        {
+          tag: 'AdjApplying' as const,
+          plan: { version: 'va-nol', state: 'applying' as const, at: 1, items: [] },
+          version: 'va-nol',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjApplying' as const,
+          plan: { version: 'va', state: 'applying' as const, at: 1, items: [], launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'va',
+          hasLaunch: true,
+        },
+      ];
+      for (const clarify of [false, true]) {
+        clarifyPending = clarify;
+        for (const sc of serverCases) {
+          store.setAdjustments(group, sc.plan);
+          let accepted = true;
+          try {
+            reviews.request(group, '遊戲也要能用手機玩', sc.version);
+          } catch {
+            accepted = false;
+          }
+          const bendAllowed = Boolean(proj.adjustment_can_request!({ $: sc.tag }, sc.hasLaunch, clarify));
+          expect(accepted).toBe(bendAllowed);
+          if (accepted) {
+            expect(store.storedAdjustments(group)?.request).toBe('遊戲也要能用手機玩');
+            reviews.cancel(group);
+            await reviews.settled();
+          }
+        }
+      }
+
+      // Automatic goal-change review never persists its internal prompt onto `plan.request`.
+      clarifyPending = false;
+      store.setAdjustments(group, null);
+      store.setTaskGoal(group, 'Build web & mobile game');
+      reviews.changedGoal(group);
+      expect(store.storedAdjustments(group)?.request).toBeUndefined();
+      reviews.cancel(group);
+      await reviews.settled();
+    } finally {
+      db.close();
+    }
+
+    // 3. adjustmentRestoredRequest vs Bend adjustment_restores_request across all 5 × 2 × 2 = 20 states.
+    for (const s of states) {
+      for (const hasSaved of [false, true]) {
+        for (const inputHasText of [false, true]) {
+          const plan = s.state ? { state: s.state, ...(hasSaved ? { request: '遊戲也要能用手機玩' } : {}) } : undefined;
+          const restored = adjustmentRestoredRequest(inputHasText ? 'Typed locally' : '', plan);
+          expect(Boolean(restored)).toBe(Boolean(proj.adjustment_restores_request!({ $: s.tag }, hasSaved, inputHasText)));
+        }
+      }
     }
   });
 });

@@ -98,7 +98,10 @@ test('reviews project changes from the lead and applies only the changes the use
   expect(after.threads.find((th) => th.title === 'Verify decision owners')?.dependsOn).toEqual([thread]);
 });
 
-test('a failed project review can be retried and an empty review can be dismissed', async ({ page, relay }) => {
+test('a failed project review restores its request across reload, can be retried, and unreserved proposals can request again directly or be dismissed', async ({
+  page,
+  relay,
+}) => {
   const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Review retry' } });
   const base = `/api/groups/${group.id}/task`;
   await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Review the meeting notes.' } });
@@ -111,9 +114,29 @@ test('a failed project review can be retried and an empty review can be dismisse
   await note.fill('e2e:adjustments=fail');
   await review.getByRole('button', { name: k.ask }).click();
   await expect(review.getByRole('alert')).toContainText(k.failed);
+
+  // Reloading keeps the failed manual request in the input box so the user can retry without re-typing.
+  await page.reload();
+  await page.getByRole('button', { name: k.state.failed }).click();
+  await expect(review).toBeVisible();
+  await expect(note).toHaveValue('e2e:adjustments=fail');
+
   await note.fill('Check the current plan');
   await review.getByRole('button', { name: en.dialogs.retry }).click();
   await expect(review.getByRole('status')).toHaveText(k.none);
+  // Once the review succeeds, the fulfilled request clears automatically so clicking Request again won't silently re-send it.
+  await expect(note).toHaveValue('');
+
+  // Even on an empty or existing unreserved proposal, the user can immediately request a new adjustment without dismissing first.
+  await note.fill('Need mobile support. e2e:adjustments');
+  await review.getByRole('button', { name: k.again }).click();
+  await expect(review.getByRole('checkbox')).toHaveCount(1);
+  await expect(note).toHaveValue('');
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
   await review.getByRole('button', { name: k.discard }).click();
   await expect(review.getByRole('status')).toHaveText(k.dismissed);
   expect((await relay.api<TaskBoard>(base)).adjustmentPlan).toBeUndefined();
