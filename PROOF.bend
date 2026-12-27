@@ -12346,3 +12346,27 @@ def Laws.external_bot_never_stops_other_bot_chat(bo):
       {==}
     case False{}:
       {==}
+
+def Laws.external_bot_send_never_full_access(cap):
+  match cap:
+    case ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.CapEdit{}:
+      {==}
+
+def Laws.external_bot_send_edit_refused_under_readonly_cap():
+  {==}
+
+def Laws.external_bot_send_readonly_always_allowed(cap):
+  match cap:
+    case ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.CapEdit{}:
+      {==}
+
+def Laws.external_bot_disabled_returns_404_before_host(ha):
+  match ha:
+    case True{}:
+      {==}
+    case False{}:
+      {==}

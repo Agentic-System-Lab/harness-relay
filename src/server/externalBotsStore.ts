@@ -117,13 +117,26 @@ function parseRedirectUris(json: string): string[] {
 }
 
 const TOUCH_INTERVAL_MS = 60_000;
+const PKCE_S256_CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
+const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 
 export class ExternalBotsStore {
+  private readonly dcrTimestamps: number[] = [];
+  private readonly authTimestamps: number[] = [];
+
   constructor(
     private readonly db: Database,
     private readonly secrets?: SecretStore,
     private readonly now: () => number = Date.now,
   ) {}
+
+  private checkRateWindow(bucket: number[], limit: number, windowMs: number): boolean {
+    const cutoff = this.now() - windowMs;
+    while (bucket.length > 0 && bucket[0]! <= cutoff) bucket.shift();
+    if (bucket.length >= limit) return false;
+    bucket.push(this.now());
+    return true;
+  }
 
   private webhookSecretSlot(clientId: string): string {
     return `external-bot-webhook-${clientId}`;
@@ -153,11 +166,15 @@ export class ExternalBotsStore {
     };
   }
 
-  /** Lists active (non-revoked) bot clients, newest first. */
+  /** Lists active (non-revoked) approved bot clients (personal tokens + OAuth clients that completed sign-in). */
   listClients(): ExternalBotClientView[] {
+    this.pruneExpiredOAuth();
     const rows = this.db
       .prepare(
-        'SELECT * FROM external_bot_clients WHERE revoked_at IS NULL ORDER BY COALESCE(last_used_at, created_at) DESC, created_at DESC',
+        `SELECT c.* FROM external_bot_clients c
+         WHERE c.revoked_at IS NULL
+           AND (c.id NOT LIKE 'oauth_%' OR EXISTS (SELECT 1 FROM external_bot_tokens t WHERE t.client_id = c.id))
+         ORDER BY COALESCE(c.last_used_at, c.created_at) DESC, c.created_at DESC`,
       )
       .all() as unknown as ClientRow[];
     return rows.map((r) => this.toView(r));
@@ -169,8 +186,27 @@ export class ExternalBotsStore {
     return row ? this.toView(row) : undefined;
   }
 
+  /** Counts approved clients (personal tokens + OAuth clients with issued tokens); unapproved DCR cannot exhaust this quota. */
   activeClientCount(): number {
-    const row = this.db.prepare('SELECT COUNT(*) AS n FROM external_bot_clients WHERE revoked_at IS NULL').get() as { n: number };
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM external_bot_clients c
+         WHERE c.revoked_at IS NULL
+           AND (c.id NOT LIKE 'oauth_%' OR EXISTS (SELECT 1 FROM external_bot_tokens t WHERE t.client_id = c.id))`,
+      )
+      .get() as { n: number };
+    return row.n;
+  }
+
+  private unapprovedDcrCount(): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM external_bot_clients c
+         WHERE c.revoked_at IS NULL
+           AND c.id LIKE 'oauth_%'
+           AND NOT EXISTS (SELECT 1 FROM external_bot_tokens t WHERE t.client_id = c.id)`,
+      )
+      .get() as { n: number };
     return row.n;
   }
 
@@ -194,6 +230,7 @@ export class ExternalBotsStore {
     scope: ExternalBotScope;
     webhookUrl?: string;
   }): ExternalBotCreatedToken {
+    this.pruneExpiredOAuth();
     const cleanName = input.name.trim().slice(0, EXTERNAL_BOT_LIMITS.maxClientName);
     if (!cleanName) throw new Error('Bot name is required');
     if (this.activeClientCount() >= EXTERNAL_BOT_LIMITS.maxClients) {
@@ -241,8 +278,12 @@ export class ExternalBotsStore {
     };
   }
 
-  /** OAuth 2.1 Dynamic Client Registration (RFC 7591). */
+  /** OAuth 2.1 Dynamic Client Registration (RFC 7591). Rate-limited and isolated from the approved client quota. */
   registerOAuthClient(input: { clientName: string; redirectUris: string[]; scope?: ExternalBotScope }): { client: ExternalBotClientView } {
+    this.pruneExpiredOAuth();
+    if (!this.checkRateWindow(this.dcrTimestamps, EXTERNAL_BOT_LIMITS.maxDcrPerWindow, EXTERNAL_BOT_LIMITS.dcrWindowMs)) {
+      throw new Error('rate_limit_exceeded');
+    }
     const cleanName = input.clientName.trim().slice(0, EXTERNAL_BOT_LIMITS.maxClientName);
     if (!cleanName) throw new Error('client_name is required');
     const uniqueUris = [...new Set(input.redirectUris.map((u) => u.trim()).filter(Boolean))];
@@ -255,9 +296,12 @@ export class ExternalBotsStore {
     if (this.activeClientCount() >= EXTERNAL_BOT_LIMITS.maxClients) {
       throw new Error(`Maximum of ${EXTERNAL_BOT_LIMITS.maxClients} connected external bots reached`);
     }
+    if (this.unapprovedDcrCount() >= EXTERNAL_BOT_LIMITS.maxUnapprovedDcrClients) {
+      throw new Error('rate_limit_exceeded');
+    }
     const now = this.now();
     const clientId = `oauth_${randomBytes(12).toString('base64url')}`;
-    const preset = inferExternalBotPreset(cleanName, uniqueUris);
+    const preset = inferExternalBotPreset(cleanName, uniqueUris, { fromDcr: true });
     const scope: ExternalBotScope = input.scope === 'write' ? 'write' : 'read';
     this.db
       .prepare(
@@ -318,9 +362,14 @@ export class ExternalBotsStore {
       this.db
         .prepare('UPDATE external_bot_clients SET name = ?, scope = ?, webhook_url = ?, webhook_secret_key = ? WHERE id = ?')
         .run(name, scope, webhookUrl, webhookSecretKey, clientId);
-      // Narrowing a client's scope immediately narrows active tokens too.
-      if (scope === 'read') {
-        this.db.prepare("UPDATE external_bot_tokens SET scope = 'read' WHERE client_id = ? AND revoked_at IS NULL").run(clientId);
+      if (patch.scope !== undefined) {
+        // Keep active tokens aligned with the client's updated scope.
+        this.db.prepare('UPDATE external_bot_tokens SET scope = ? WHERE client_id = ? AND revoked_at IS NULL').run(scope, clientId);
+        // Narrowing to read-only also narrows unredeemed OAuth codes and pending consent requests.
+        if (scope === 'read') {
+          this.db.prepare("UPDATE external_bot_oauth_codes SET scope = 'read' WHERE client_id = ? AND used_at IS NULL").run(clientId);
+          this.db.prepare("UPDATE external_bot_oauth_pending SET scope = 'read' WHERE client_id = ?").run(clientId);
+        }
       }
     });
 
@@ -405,7 +454,7 @@ export class ExternalBotsStore {
     };
   }
 
-  /** Creates a short-lived pending OAuth 2.1 consent request after validating client and redirect_uri. */
+  /** Creates a short-lived pending OAuth 2.1 consent request after validating client, redirect_uri, and PKCE S256 format. */
   createPendingConsent(input: {
     clientId: string;
     redirectUri: string;
@@ -414,10 +463,17 @@ export class ExternalBotsStore {
     codeChallenge: string;
   }): { requestId: string; expiresAt: number } | undefined {
     this.pruneExpiredOAuth();
+    if (!this.checkRateWindow(this.authTimestamps, EXTERNAL_BOT_LIMITS.maxAuthorizePerWindow, EXTERNAL_BOT_LIMITS.dcrWindowMs)) {
+      throw new Error('rate_limit_exceeded');
+    }
+    const pendingCount = (this.db.prepare('SELECT COUNT(*) AS n FROM external_bot_oauth_pending').get() as { n: number }).n;
+    if (pendingCount >= EXTERNAL_BOT_LIMITS.maxPendingOAuth) {
+      throw new Error('rate_limit_exceeded');
+    }
     const client = this.getClient(input.clientId);
     if (!client) return undefined;
     if (!client.redirectUris.includes(input.redirectUri) || !validExternalBotRedirectUri(input.redirectUri)) return undefined;
-    if (!input.codeChallenge || input.codeChallenge.length < 43 || input.codeChallenge.length > 128) return undefined;
+    if (!input.codeChallenge || !PKCE_S256_CHALLENGE_RE.test(input.codeChallenge)) return undefined;
 
     const now = this.now();
     const requestId = randomBytes(18).toString('base64url');
@@ -522,7 +578,8 @@ export class ExternalBotsStore {
       const codeValid = Boolean(row && row.client_id === input.clientId && safeEqual(codeHash, row.code_hash));
       const codeUsed = Boolean(row && row.used_at !== null);
       const codeExpired = Boolean(row && now >= row.expires_at);
-      const pkceOk = Boolean(row && input.codeVerifier && safeEqual(pkceS256(input.codeVerifier), row.code_challenge));
+      const verifierValid = Boolean(input.codeVerifier && PKCE_VERIFIER_RE.test(input.codeVerifier));
+      const pkceOk = Boolean(row && verifierValid && safeEqual(pkceS256(input.codeVerifier), row.code_challenge));
       const redirectOk = Boolean(row && row.redirect_uri === input.redirectUri);
 
       if (
@@ -535,7 +592,8 @@ export class ExternalBotsStore {
           pkceOk,
           redirectOk,
         }) ||
-        !row
+        !row ||
+        !client
       ) {
         return undefined;
       }
@@ -545,7 +603,8 @@ export class ExternalBotsStore {
         .run(now, row.code_hash).changes;
       if (!marked) return undefined;
 
-      const scope = parseScope(row.scope);
+      // Never exceed the client's current configured scope if downgraded while the auth code was in flight.
+      const scope: ExternalBotScope = client.scope === 'read' ? 'read' : parseScope(row.scope);
       const rawToken = `hrb_${randomBytes(32).toString('base64url')}`;
       const tokenId = randomBytes(12).toString('base64url');
       const expiresAt = now + EXTERNAL_BOT_LIMITS.oauthTokenTtlMs;
@@ -565,10 +624,21 @@ export class ExternalBotsStore {
     });
   }
 
-  /** Removes expired consent requests and old authorization codes. */
+  /** Removes expired consent requests, old authorization codes, and stale unapproved DCR registrations. */
   pruneExpiredOAuth(): void {
     const now = this.now();
     this.db.prepare('DELETE FROM external_bot_oauth_pending WHERE expires_at <= ?').run(now);
     this.db.prepare('DELETE FROM external_bot_oauth_codes WHERE expires_at <= ?').run(now - 60_000);
+    const staleBefore = now - EXTERNAL_BOT_LIMITS.unapprovedDcrTtlMs;
+    this.db
+      .prepare(
+        `DELETE FROM external_bot_clients
+         WHERE id LIKE 'oauth_%'
+           AND revoked_at IS NULL
+           AND created_at <= ?
+           AND NOT EXISTS (SELECT 1 FROM external_bot_tokens t WHERE t.client_id = external_bot_clients.id)
+           AND NOT EXISTS (SELECT 1 FROM external_bot_oauth_pending p WHERE p.client_id = external_bot_clients.id)`,
+      )
+      .run(staleBefore);
   }
 }

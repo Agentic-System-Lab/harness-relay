@@ -284,7 +284,7 @@ You can also let always-on personal AI bots connect to Harness Relay over standa
    - **Grok Bot**: **Settings → Plugins → Add custom remote MCP server** → complete OAuth 2.1 sign-in (or Bearer token). Optionally add Grok Bot's HTTPS Webhook Trigger URL on that bot's row in Harness Relay to wake Grok Bot automatically when a task finishes or needs you.
    - **OpenAI Dot**: ChatGPT **Plugins / Connectors** → add custom MCP connector → approve OAuth 2.1 in Harness Relay.
    - **Meta Muse**: **Settings → Connectors → Add custom connector** → approve OAuth 2.1 in Harness Relay.
-4. Approve the OAuth 2.1 consent prompt in your signed-in Harness Relay browser (`#/external-bot-consent/<id>`).
+4. Approve the OAuth 2.1 consent prompt in your signed-in Harness Relay browser (`#/external-bot-consent/<id>`). When `/` and `/api/*` are kept private on a split tunnel, `/mcp/external/oauth/authorize` serves a zero-script handoff page with a one-click link to open the approval screen in your private local or tailnet Harness Relay browser.
 
 ### Safety and UX isolation
 
@@ -292,3 +292,5 @@ You can also let always-on personal AI bots connect to Harness Relay over standa
 - **No full-access or approval bypass**: external bots are strictly capped at `read-only` or sandboxed `edit`, and can never approve tool calls, send Outbox drafts, read/write secrets, run fixed or interactive commands, or modify human-started chats.
 - **Resource protection**: external-bot runs share the global concurrency gate (`external-bot`), obey their own concurrent-run cap (`1–5`) and optional per-task soft USD budget, and suppress non-urgent webhooks when a Harness Relay browser tab is open in front.
 - **Secret redaction & SSRF protection**: all responses and outbound webhooks pass through `redactSecrets()`; webhooks require HTTPS with DNS-pinned SSRF checks (`checkedAddresses()` + `pinnedSend()`, no redirects) and HMAC-SHA256 signatures (`X-Relay-Signature`).
+
+[Settings on desktop](media/external-bots-desktop-en.png) · [Settings on tablet (768px)](media/external-bots-tablet-768-en.png) · [Settings on phone (390px)](media/external-bots-phone-390-en.png) · [Settings on 320px](media/external-bots-phone-320-en.png) · [External Bots sidebar group](media/external-bots-sidebar-en.png) · [OAuth 2.1 consent on phone](media/external-bots-consent-phone-390-en.png)

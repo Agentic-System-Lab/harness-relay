@@ -284,7 +284,7 @@ systemctl --user restart harness-relay
    - **Grok Bot**：開啟 **Settings → Plugins → Add custom remote MCP server**，完成 OAuth 2.1 授權（或貼入 Bearer 權杖）。若要在任務完成或需要核准時主動喚醒 Grok Bot，可在 Harness Relay 該筆 Bot 列設定 Grok Bot 的 HTTPS Webhook Trigger 位址。
    - **OpenAI Dot**：在 ChatGPT 的 **Plugins / Connectors** 新增自訂 MCP 連接器，並於本機瀏覽器確認 OAuth 2.1 授權。
    - **Meta Muse**：開啟 **Settings → Connectors → Add custom connector**，於 Harness Relay 授權頁確認權限範圍。
-4. 在已登入的 Harness Relay 瀏覽器頁面（`#/external-bot-consent/<id>`）確認權限並按下 **允許連線**。
+4. 在已登入的 Harness Relay 瀏覽器頁面（`#/external-bot-consent/<id>`）確認權限並按下 **允許連線**。若公開通道僅開放 `/mcp/external` 與 `/.well-known/oauth-*`（`/` 與 `/api/*` 維持私有），`/mcp/external/oauth/authorize` 會回傳零腳本的轉接頁，提供一鍵開啟本機或 tailnet 私有 Harness Relay 同意頁的連結。
 
 ### 安全邊界與體驗隔離
 
@@ -292,3 +292,5 @@ systemctl --user restart harness-relay
 - **絕不越權與不代核准**：外部 Bot 最高僅限 `read-only` 或沙盒內 `edit`（永不開放完全存取），也永遠無法代為核准工具請求、送出寄件匣、讀寫密鑰、執行固定／互動指令，或寫入／停止你手動建立的對話。
 - **資源與配額保護**：外部 Bot 執行一律通過全域並發閘門（`external-bot`）、獨立同時執行上限（`1–5`）與選填軟預算上限；當本機瀏覽器正開在前景時，非緊急 Webhook 預設靜音避免重複通知。
 - **機密遮蔽與 SSRF 防護**：所有回傳給外部 Bot 的文字與 Webhook 內容都會先經過 `redactSecrets()`；Outbound Webhook 僅允許 HTTPS、強制 DNS 鎖定防 SSRF（拒絕 loopback／私有／metadata IP 且不跟隨重導向）並附帶 HMAC-SHA256 簽章（`X-Relay-Signature`）。
+
+[桌面深色設定畫面](media/external-bots-desktop-dark-zh-TW.png) · [OAuth 2.1 深色同意頁](media/external-bots-consent-desktop-dark-zh-TW.png) · [平板（768px）](media/external-bots-tablet-768-en.png) · [手機（390px）](media/external-bots-phone-390-en.png) · [窄螢幕（320px）](media/external-bots-phone-320-en.png) · [側邊欄 External Bots 群組](media/external-bots-sidebar-en.png)

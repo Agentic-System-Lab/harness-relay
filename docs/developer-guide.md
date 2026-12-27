@@ -20,7 +20,7 @@ How the code is organized, how to run and test it, and how to extend it. Read [A
 ```text
 LAWS.bend                  formal Bend 2 invariant claims across all Harness Relay subsystems
 PROOF.bend                 mechanical Bend 2 proofs for every law in LAWS.bend (no @unsafe, no ?TODO)
-bend/                      modular Bend 2 models (permissions, projects, orchestrator, checks, security, automations, features, generative_ui, focus, durable, budget_auth, ollama, role_guides, install_lifecycle, custom_acp, cost_optimization, voice_output, external_bots)
+bend/                      modular Bend 2 models (permissions, projects, orchestrator, checks, security, automations, features, generative_ui, focus, durable, budget_auth, ollama, role_guides, install_lifecycle, custom_acp, cost_optimization, voice_output, ui_layout, external_bots)
 scripts/bend-check.ts      runs `bend PROOF.bend` (ALL PROOFS CHECK) and compiles every `bend/*.bend` module to `.mjs`
 src/
   shared/types.ts          types shared by server and client (+ PROVIDERS, effortsFor…)
@@ -1095,14 +1095,15 @@ Every request but `GET /api/auth`, `POST /api/auth/login`, `POST /api/oauth/call
 | `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`: imports pasted plain text, VTT or SRT transcript |
 | `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, instructions?, elapsedMs? }` → `{ meeting }`: stops an active meeting, resets prompt cursor and triggers a summary run (`runner: 'lead'` runs only the lead member, in a chat with no team yet a team of one on the lead agent's CLI, account, model and effort, named after its CLI, rather than a design: `Orchestrator.leadAlone()`, made the team as the run starts, `soleMember`; none while a design waits, the chat is busy or the lead agent could not run now, when the summary goes as for the team; `'team'` runs the full team; `template`: `auto`, the default (Auto-detect: the members choose the format), `onepage`, `decisions` or `client`; none or any other value is `auto`: `meetingSummaryTemplate()`; optional `instructions` string normalized and bounded to `MEETING_LIMITS.maxSummaryInstructionsChars` via `meetingSummaryInstructions()`) |
 | `DELETE /api/conversations/:id/meeting` | → `{ meeting }`: discards transcript segments and scratch notes, resetting to `'prep'` |
-| `GET /api/external-bots` | → `ExternalBotsView`: external bot settings, derived endpoints (`mcpUrl`, `oauthMetadataUrl`, `protectedResourceUrl`, `registerUrl`), connected clients, active bot runs |
-| `PUT /api/external-bots` | Partial `ExternalBotsSettings` → `{ settings }`: updates opt-in Remote MCP toggle, `publicOrigin`, `maxPermission` (never `'full-access'`), `maxConcurrentRuns`, `defaultBudgetUsd`, `groupName`, and quiet-when-in-front webhook flag |
+| `GET /api/external-bots` | → `ExternalBotsView`: external bot settings, derived endpoints (`localMcpUrl`, `mcpUrl`, `oauthMetadataUrl`), connected clients, active bot runs |
+| `PUT /api/external-bots` | Partial `ExternalBotsSettings` → `ExternalBotsView`: updates opt-in Remote MCP toggle, `publicOrigin`, `maxPermission` (never `'full'`), `maxConcurrentRuns`, `defaultBudgetUsd`, `groupName`, and quiet-when-in-front webhook flag |
 | `POST /api/external-bots/tokens` | `{ name, preset?, scope, webhookUrl? }` → `ExternalBotCreatedToken`: mints a personal Bearer token (`hrb_…`, SHA-256 hashed in SQLite) and optional webhook HMAC secret (in `SecretStore`), shown once |
-| `PUT /api/external-bots/clients/:id` | `{ name?, scope?, webhookUrl?, rotateWebhookSecret? }` → `{ client, webhookSecret? }`: updates or rotates webhook secret for an external bot client |
+| `PATCH /api/external-bots/clients/:id` | `{ name?, scope?, webhookUrl?, rotateWebhookSecret? }` → `{ client, webhookSecret? }`: updates or rotates webhook secret for an external bot client |
+| `POST /api/external-bots/clients/:id/webhook/test` | → `{ sent, status?, error?, skippedReason? }`: sends a signed test ping to the client's configured HTTPS webhook (ignoring quiet suppression) |
 | `DELETE /api/external-bots/clients/:id` | → `{ ok: true }`: revokes a connected external bot client and all its tokens immediately |
-| `GET /api/external-bots/consent/:requestId` | → `ExternalBotConsentView`: inspects a pending OAuth 2.1 authorization request for the signed-in browser consent view |
-| `POST /api/external-bots/consent/:requestId` | `{ decision: 'approve' \| 'deny', scope? }` → `{ redirectTo }`: approves (minting a single-use PKCE S256 auth code) or denies an OAuth 2.1 consent request |
-| `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server`, `POST /mcp/external/oauth/register`, `GET /mcp/external/oauth/authorize`, `POST /mcp/external/oauth/token`, `POST /mcp/external` | Opt-in OAuth 2.1 (RFC 9728 / 8414 / 7591 + PKCE S256) and Streamable HTTP Remote MCP endpoint (all return 404 when disabled; Host checked against loopback, `RELAY_ALLOWED_HOSTS`, and `publicOrigin`) |
+| `GET /api/external-bots/oauth/pending/:requestId` | → `ExternalBotConsentView`: inspects a pending OAuth 2.1 authorization request for the signed-in browser consent view |
+| `POST /api/external-bots/oauth/pending/:requestId/decision` | `{ approve: boolean, scope? }` → `{ redirectUrl }`: approves (minting a single-use PKCE S256 auth code) or denies an OAuth 2.1 consent request |
+| `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server`, `POST /mcp/external/oauth/register`, `GET /mcp/external/oauth/authorize`, `POST /mcp/external/oauth/token`, `POST /mcp/external` | Opt-in OAuth 2.1 (RFC 9728 / 8414 / 7591 + PKCE S256) and Streamable HTTP Remote MCP endpoint (all return 404 before Host checks when disabled; Host checked against loopback, `RELAY_ALLOWED_HOSTS`, and `publicOrigin`) |
 
 Create-chat and send-message requests accept an optional `requestId` (32 lowercase hex digits). Retrying the same payload and ID on the same route returns the same conversation or the original `queued` result. Reusing the ID with different content returns 409.
 

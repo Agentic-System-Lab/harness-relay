@@ -104,17 +104,6 @@ export class ExternalBotWebhooks {
       addresses = await checkedAddresses(parsed, this.net);
     } catch (err) {
       // DNS resolved to a private/loopback/link-local IP or failed lookup — fail closed.
-      externalBotWebhookAllowed({
-        enabled: cfg.enabled,
-        configured: true,
-        isHttps,
-        hostOk,
-        isPrivate: true,
-        hasCreds,
-        urgent: ev.urgent,
-        browserInFront,
-        quietWhenBrowserActive: cfg.quietWhenBrowserActive,
-      });
       return { sent: false, error: (err as Error).message };
     }
 

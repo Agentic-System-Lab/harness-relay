@@ -20,7 +20,7 @@
 ```text
 LAWS.bend                  涵蓋 Harness Relay 各子系統的 Bend 2 形式化不變量定律
 PROOF.bend                 對應 LAWS.bend 每一條定律的機械證明（不含 @unsafe 與 ?TODO）
-bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp、cost_optimization、voice_output、external_bots）
+bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp、cost_optimization、voice_output、ui_layout、external_bots）
 scripts/bend-check.ts      執行 `bend PROOF.bend`（ALL PROOFS CHECK）並將每個 `bend/*.bend` 模組編譯為 `.mjs`
 src/
   shared/types.ts          伺服器與前端共用的型別（以及 PROVIDERS、effortsFor…）
@@ -1092,14 +1092,15 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`：匯入貼上的純文字、VTT 或 SRT 逐字稿 |
 | `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, instructions?, elapsedMs? }` → `{ meeting }`：結束進行中錄音、重設提示游標並觸發摘要回合（`runner: 'lead'` 僅執行首席成員，對話還沒有團隊時給它一人的團隊：首席 agent 的 CLI、帳號、模型與推理強度，以它的 CLI 命名，不先設計團隊：`Orchestrator.leadAlone()`，執行開始時才成為團隊，`soleMember`；設計等待確認、對話忙碌或首席 agent 現在無法執行時不給，摘要照全團隊的方式送出；`'team'` 由全團隊協作；`template`：`auto`（預設，自動偵測：格式交給成員決定）、`onepage`、`decisions` 或 `client`，沒給或其他值都當成 `auto`：`meetingSummaryTemplate()`；選填的 `instructions` 字串由 `meetingSummaryInstructions()` 正規化並限制在 `MEETING_LIMITS.maxSummaryInstructionsChars` 字元內） |
 | `DELETE /api/conversations/:id/meeting` | → `{ meeting }`：清除逐字稿段落與速記並重設回 `'prep'` |
-| `GET /api/external-bots` | → `ExternalBotsView`：外部 Bot 設定、推導出的端點（`mcpUrl`、`oauthMetadataUrl`、`protectedResourceUrl`、`registerUrl`）、已連線客戶端與進行中的 bot 執行數 |
-| `PUT /api/external-bots` | 部分 `ExternalBotsSettings` → `{ settings }`：更新選用 Remote MCP 開關、`publicOrigin`、`maxPermission`（永不允許 `'full-access'`）、`maxConcurrentRuns`、`defaultBudgetUsd`、`groupName` 與瀏覽器在前景時靜默 webhook 的設定 |
+| `GET /api/external-bots` | → `ExternalBotsView`：外部 Bot 設定、推導出的端點（`localMcpUrl`、`mcpUrl`、`oauthMetadataUrl`）、已連線客戶端與進行中的 bot 執行數 |
+| `PUT /api/external-bots` | 部分 `ExternalBotsSettings` → `ExternalBotsView`：更新選用 Remote MCP 開關、`publicOrigin`、`maxPermission`（永不允許 `'full'`）、`maxConcurrentRuns`、`defaultBudgetUsd`、`groupName` 與瀏覽器在前景時靜默 webhook 的設定 |
 | `POST /api/external-bots/tokens` | `{ name, preset?, scope, webhookUrl? }` → `ExternalBotCreatedToken`：核發個人 Bearer 權杖（`hrb_…`，SQLite 僅存 SHA-256 雜湊）與選用的 webhook HMAC 密鑰（存於 `SecretStore`），僅顯示一次 |
-| `PUT /api/external-bots/clients/:id` | `{ name?, scope?, webhookUrl?, rotateWebhookSecret? }` → `{ client, webhookSecret? }`：更新外部 Bot 客戶端或輪替 webhook 密鑰 |
+| `PATCH /api/external-bots/clients/:id` | `{ name?, scope?, webhookUrl?, rotateWebhookSecret? }` → `{ client, webhookSecret? }`：更新外部 Bot 客戶端或輪替 webhook 密鑰 |
+| `POST /api/external-bots/clients/:id/webhook/test` | → `{ sent, status?, error?, skippedReason? }`：對該客戶端設定的 HTTPS webhook 送出簽章測試（忽略前景靜默設定） |
 | `DELETE /api/external-bots/clients/:id` | → `{ ok: true }`：立即撤銷已連線的外部 Bot 客戶端與其所有權杖 |
-| `GET /api/external-bots/consent/:requestId` | → `ExternalBotConsentView`：供已登入瀏覽器授權確認頁檢視待決的 OAuth 2.1 授權請求 |
-| `POST /api/external-bots/consent/:requestId` | `{ decision: 'approve' \| 'deny', scope? }` → `{ redirectTo }`：核准（核發單次使用 PKCE S256 授權碼）或拒絕 OAuth 2.1 授權請求 |
-| `GET /.well-known/oauth-protected-resource`、`GET /.well-known/oauth-authorization-server`、`POST /mcp/external/oauth/register`、`GET /mcp/external/oauth/authorize`、`POST /mcp/external/oauth/token`、`POST /mcp/external` | 選用的 OAuth 2.1（RFC 9728／8414／7591 與 PKCE S256）與 Streamable HTTP Remote MCP 端點（未啟用時一律回傳 404；Host 受 loopback、`RELAY_ALLOWED_HOSTS` 與 `publicOrigin` 白名單檢查） |
+| `GET /api/external-bots/oauth/pending/:requestId` | → `ExternalBotConsentView`：供已登入瀏覽器授權確認頁檢視待決的 OAuth 2.1 授權請求 |
+| `POST /api/external-bots/oauth/pending/:requestId/decision` | `{ approve: boolean, scope? }` → `{ redirectUrl }`：核准（核發單次使用 PKCE S256 授權碼）或拒絕 OAuth 2.1 授權請求 |
+| `GET /.well-known/oauth-protected-resource`、`GET /.well-known/oauth-authorization-server`、`POST /mcp/external/oauth/register`、`GET /mcp/external/oauth/authorize`、`POST /mcp/external/oauth/token`、`POST /mcp/external` | 選用的 OAuth 2.1（RFC 9728／8414／7591 與 PKCE S256）與 Streamable HTTP Remote MCP 端點（未啟用時在 Host 檢查前即一律回傳 404；Host 受 loopback、`RELAY_ALLOWED_HOSTS` 與 `publicOrigin` 白名單檢查） |
 
 建立對話與傳送訊息可附上 `requestId`（隨機 32 位小寫十六進位字元）。同一路徑用相同 ID 與內容重試，回傳原對話或原本的 `queued` 結果。不同內容使用同一 ID 會收到 409。
 

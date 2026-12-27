@@ -11,7 +11,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
 import { CODE_TTL_MS, HOST_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
-import { normalizeExternalBotPublicOrigin, normalizeExternalBotWebhookUrl } from '../shared/externalBots';
+import { externalBotRouteGate, normalizeExternalBotPublicOrigin, normalizeExternalBotWebhookUrl } from '../shared/externalBots';
 import {
   EXTERNAL_BOT_PRESETS,
   type ExternalBotPreset,
@@ -6331,7 +6331,13 @@ export function createApp({
   const externalBotBaseUrl = (c: Context, cfg: ExternalBotsSettings): string => {
     if (cfg.publicOrigin) return cfg.publicOrigin;
     const host = c.req.header('host') || `127.0.0.1:${servingPort()}`;
-    return `${isHttpsRequest(c) ? 'https' : 'http'}://${host}`;
+    const proto =
+      hostAllowed(host) && (c.req.header('x-forwarded-proto') ?? '').toLowerCase() === 'https'
+        ? 'https'
+        : c.req.url.startsWith('https://')
+          ? 'https'
+          : 'http';
+    return `${proto}://${host}`;
   };
 
   const externalBotHostAllowed = (host: string): boolean => {
@@ -6339,7 +6345,10 @@ export function createApp({
     const pub = settings.externalBotsSettings().publicOrigin;
     if (!pub) return false;
     try {
-      return new URL(pub).hostname.toLowerCase() === host.replace(/:\d+$/, '').toLowerCase();
+      const u = new URL(pub);
+      const reqHost = host.trim().toLowerCase();
+      if (u.port) return reqHost === u.host.toLowerCase();
+      return reqHost === u.hostname.toLowerCase() || reqHost === `${u.hostname.toLowerCase()}:443`;
     } catch {
       return false;
     }
@@ -6349,7 +6358,14 @@ export function createApp({
   orchestrator.onExternalBotEvent?.((ev) => {
     const cfg = settings.externalBotsSettings();
     const base = cfg.publicOrigin ?? `http://127.0.0.1:${servingPort()}`;
-    const eventName = ev.status === 'needs_user' ? 'task.needs_user' : ev.status === 'error' ? 'task.error' : 'task.done';
+    const eventName =
+      ev.status === 'budget_exceeded'
+        ? 'task.budget_exceeded'
+        : ev.status === 'needs_user'
+          ? 'task.needs_user'
+          : ev.status === 'error'
+            ? 'task.error'
+            : 'task.done';
     void botWebhooks
       .deliver({
         event: eventName,
@@ -6544,7 +6560,8 @@ export function createApp({
     return c.json(decided);
   });
 
-  // Host allowlist guard on External Bot OAuth 2.1 + Streamable HTTP MCP routes (blocks DNS rebinding).
+  // Opt-in + Host allowlist guard on External Bot OAuth 2.1 + Streamable HTTP MCP routes.
+  // Mirrors `route_gate` in `bend/external_bots.bend`: disabled returns 404 BEFORE Host checks.
   for (const prefix of [
     '/mcp/external',
     '/mcp/external/*',
@@ -6554,7 +6571,9 @@ export function createApp({
   ]) {
     app.use(prefix, async (c, next) => {
       const host = c.req.header('host') ?? '';
-      if (!externalBotHostAllowed(host)) return c.json({ error: 'Forbidden host' }, 403);
+      const decision = externalBotRouteGate(settings.externalBotsSettings().enabled, externalBotHostAllowed(host));
+      if (decision === 'not_found') return c.json({ error: 'External bots are disabled' }, 404);
+      if (decision === 'forbidden_host') return c.json({ error: 'Forbidden host' }, 403);
       await next();
     });
   }
@@ -6566,6 +6585,15 @@ export function createApp({
     orchestrator,
     defaultCwds,
     baseUrlFor: externalBotBaseUrl,
+    consentOriginFor: async (c) => {
+      const host = c.req.header('host') ?? '';
+      if (hostAllowed(host)) return { sameOrigin: true, uiBase: '' };
+      if (phoneAddress) {
+        const phone = await Promise.resolve(phoneAddress()).catch(() => undefined);
+        if (phone) return { sameOrigin: false, uiBase: phone.replace(/\/+$/, '') };
+      }
+      return { sameOrigin: false, uiBase: `http://127.0.0.1:${servingPort()}` };
+    },
   });
 
   return app;

@@ -183,3 +183,33 @@ def conv_action_allowed(is_bot_owned: Bool, same_client: Bool, action: BotConvAc
       True{}
     case _ _ _:
       False{}
+
+# Follow-up send permission gate (`externalBotSendPermissionAllowed`).
+# Re-validates an existing bot conversation's permission against the current cap:
+# full access is NEVER allowed, and edit is denied if the cap was lowered to read-only.
+def send_permission_allowed(conv_perm: BotPerm, cap: BotPermCap) -> Bool:
+  match conv_perm cap:
+    case PermReadOnly{} _:
+      True{}
+    case PermEdit{} CapEdit{}:
+      True{}
+    case PermEdit{} CapReadOnly{}:
+      False{}
+    case PermFullAccess{} _:
+      False{}
+
+# External route gate (`externalBotRouteGate`).
+# Default-OFF fails closed with 404 BEFORE Host allowlist checks so no 403 vs 404 oracle leaks.
+type BotRouteGate is Data:
+  RouteAllow{}
+  RouteNotFound{}
+  RouteForbiddenHost{}
+
+def route_gate(enabled: Bool, host_allowed: Bool) -> BotRouteGate:
+  match enabled host_allowed:
+    case False{} _:
+      RouteNotFound{}
+    case True{} False{}:
+      RouteForbiddenHost{}
+    case True{} True{}:
+      RouteAllow{}

@@ -1215,7 +1215,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- |
 | 預設關閉、修改設定、建立與撤銷權杖，並正確顯示 OAuth 授權確認頁 | 預設關閉並顯示 404 說明；開啟後顯示 `/mcp/external` 端點與四個平台分頁（Claude Duet、Grok Bot、OpenAI Dot、Meta Muse）；修改權限上限並儲存；建立個人權杖時一次性顯示 `hrb_…` 並出現在已連線清單；OAuth 2.1 動態註冊與 `/mcp/external/oauth/authorize` 導向 `#/external-bot-consent/<id>`，顯示客戶端名稱、重導來源與四條安全邊界；撤銷後清單列立即移除。 |
 | 在 320px、390px、768px 與 1280px 視窗寬度皆無水平捲動溢位 | 開啟外部 Bot 並展開一次性權杖顯示框時，在 `320×568`、`390×844`、`768×1024` 與 `1280×800` 下皆符合 `scrollWidth - clientWidth <= 1`。 |
-| 透過 Remote MCP 啟動 bot 任務並隔離在 External Bots 側邊欄群組與來源標籤中 | 對 `/mcp/external` 呼叫 `tools/call`（`relay_start_task`）並傳入 `permission: 'full-access'`；驗證伺服器將權限封頂於完全存取以下，並將產生的對話歸入 **External Bots** 側邊欄群組且顯示 `.conv-bot-tag` 來源標籤。 |
+| 透過 Remote MCP 啟動 bot 任務並隔離在 External Bots 側邊欄群組與來源標籤中 | 對 `/mcp/external` 呼叫 `tools/call`（`relay_start_task`）並傳入 `permission: 'full'`；驗證伺服器將權限封頂於完全存取以下，並將產生的對話歸入 **External Bots** 側邊欄群組且顯示 `.conv-bot-tag` 來源標籤。 |
 
 ## 在手機上
 

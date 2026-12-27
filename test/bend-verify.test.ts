@@ -11851,7 +11851,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       externalBotConvActionAllowed,
       externalBotOAuthExchangeAllowed,
       externalBotRequestAllowed,
+      externalBotRouteGate,
       externalBotRunAdmission,
+      externalBotSendPermissionAllowed,
       externalBotToolAllowed,
       externalBotWebhookAllowed,
     } = await import('../src/shared/externalBots');
@@ -12016,6 +12018,25 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const bend = Boolean(ext.conv_action_allowed!(isBotOwned, sameClient, action.bend));
           expect(ts).toBe(bend);
         }
+      }
+    }
+
+    // 8. send_permission_allowed (all 6 conv_perm × cap pairs)
+    for (const perm of perms) {
+      for (const cap of caps) {
+        const ts = externalBotSendPermissionAllowed(perm.ts, cap.ts);
+        const bend = Boolean(ext.send_permission_allowed!(perm.bend, cap.bend));
+        expect(ts).toBe(bend);
+      }
+    }
+
+    // 9. route_gate (all 4 enabled × hostAllowed pairs)
+    const routeToTag = { allow: 'RouteAllow', not_found: 'RouteNotFound', forbidden_host: 'RouteForbiddenHost' } as const;
+    for (const enabled of bools) {
+      for (const hostOk of bools) {
+        const ts = externalBotRouteGate(enabled, hostOk);
+        const bend = ext.route_gate!(enabled, hostOk) as { $: string };
+        expect(routeToTag[ts]).toBe(bend.$);
       }
     }
   });

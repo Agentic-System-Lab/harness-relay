@@ -1213,7 +1213,7 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | --- | --- |
 | Off by default, configures settings, creates and revokes a token, and renders OAuth consent cleanly | Starts off with the 404 note; enabling shows the `/mcp/external` endpoint and the four platform tabs (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse); changing max permission saves cleanly; creating a personal token reveals `hrb_…` once and lists the client; OAuth 2.1 DCR + `/mcp/external/oauth/authorize` redirects to `#/external-bot-consent/<id>` displaying client name, redirect origin, and the four security boundaries; revoking removes the client row immediately. |
 | Stays free of horizontal overflow across 320px, 390px, 768px, and 1280px viewports | With External bots enabled and a one-time token box open, `scrollWidth - clientWidth <= 1` at `320×568`, `390×844`, `768×1024`, and `1280×800`. |
-| Starts a bot task via Remote MCP and isolates it under the External Bots sidebar group with a source tag | Calls `tools/call` (`relay_start_task`) on `/mcp/external` with `permission: 'full-access'`; verifies the server clamps the permission below full access and places the resulting conversation under the **External Bots** sidebar group with its `.conv-bot-tag` source pill. |
+| Starts a bot task via Remote MCP and isolates it under the External Bots sidebar group with a source tag | Calls `tools/call` (`relay_start_task`) on `/mcp/external` with `permission: 'full'`; verifies the server clamps the permission below full access and places the resulting conversation under the **External Bots** sidebar group with its `.conv-bot-tag` source pill. |
 
 ## On a phone
 

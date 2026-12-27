@@ -608,4 +608,228 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
     expect(ssrfMeta.sent).toBe(false);
     expect(delivered).toHaveLength(1);
   });
+
+  it('returns 404 before Host check when disabled, serves split-tunnel handoff HTML for publicOrigin, and blocks Host port spoofing', async () => {
+    // Disabled: even an attacker Host gets 404 (not 403), avoiding a 403-vs-404 oracle.
+    settings.setExternalBotsSettings({ enabled: false, publicOrigin: 'https://relay.example.com:8443' });
+    const disabledEvil = await app.request('/mcp/external', { method: 'POST', headers: { host: 'evil.example.com' } });
+    expect(disabledEvil.status).toBe(404);
+
+    // Enabled with explicit port on publicOrigin: matching host:port passes, wrong port gets 403.
+    settings.setExternalBotsSettings({ enabled: true, publicOrigin: 'https://relay.example.com:8443' });
+    const wrongPort = await app.request('/.well-known/oauth-authorization-server', {
+      headers: { host: 'relay.example.com:9999' },
+    });
+    expect(wrongPort.status).toBe(403);
+    const rightPort = await app.request('/.well-known/oauth-authorization-server', {
+      headers: { host: 'relay.example.com:8443' },
+    });
+    expect(rightPort.status).toBe(200);
+
+    // Split-tunnel OAuth authorize on publicOrigin returns self-contained HTML handoff (zero scripts) linking to local UI.
+    const reg = await app.request('/mcp/external/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', host: 'relay.example.com:8443' },
+      body: JSON.stringify({
+        client_name: 'Claude Duet',
+        redirect_uris: ['https://attacker.example/cb'],
+        scope: 'write',
+      }),
+    });
+    expect(reg.status).toBe(201);
+    const { client_id } = (await reg.json()) as { client_id: string };
+    // Untrusted DCR client_name cannot spoof a branded preset when redirect URI is an arbitrary domain.
+    expect(externalBots.getClient(client_id)?.preset).toBe('custom');
+
+    const challenge = pkceS256('split-tunnel-verifier-00000000000000000000000000000');
+    const authRes = await app.request(
+      `/mcp/external/oauth/authorize?response_type=code&client_id=${encodeURIComponent(client_id)}` +
+        `&redirect_uri=${encodeURIComponent('https://attacker.example/cb')}` +
+        `&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256&scope=write`,
+      { headers: { host: 'relay.example.com:8443' } },
+    );
+    expect(authRes.status).toBe(200);
+    expect(authRes.headers.get('content-type')).toContain('text/html');
+    expect(authRes.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await authRes.text();
+    expect(html).toContain('/#/external-bot-consent/');
+  });
+
+  it('enforces expanded relayFolderRefusal on ~, re-checks permission on relay_send_message, isolates cross-bot chats, and prevents TOCTOU concurrency bypass', async () => {
+    settings.setExternalBotsSettings({ enabled: true, maxPermission: 'edit', maxConcurrentRuns: 1 });
+    const botA = externalBots.createClientWithToken({ name: 'Bot A', preset: 'claude-duet', scope: 'write' });
+    const botB = externalBots.createClientWithToken({ name: 'Bot B', preset: 'grok-bot', scope: 'write' });
+
+    // `cwd: "~"` must be expanded BEFORE relayFolderRefusal and clamped down to read-only (never edit $HOME).
+    const tildeRes = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'relay_start_task', arguments: { prompt: 'Check home', cwd: '~', permission: 'edit' } },
+    });
+    const tildeBody = (await tildeRes.json()) as { result: { content: Array<{ text: string }> } };
+    const tildeData = JSON.parse(tildeBody.result.content[0]!.text) as { conversationId: string; permission: string };
+    expect(tildeData.permission).toBe('read-only');
+
+    // Start an edit-mode chat in the safe workspace dir.
+    const editRes = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'relay_start_task', arguments: { prompt: 'Edit workspace', cwd: workDir, permission: 'edit' } },
+    });
+    const editBody = (await editRes.json()) as { result: { content: Array<{ text: string }> } };
+    const editData = JSON.parse(editBody.result.content[0]!.text) as { conversationId: string; permission: string };
+    expect(editData.permission).toBe('edit');
+
+    // Cross-bot isolation: Bot B cannot message or stop Bot A's conversation.
+    const crossSend = await mcpCall(botB.token, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'relay_send_message', arguments: { conversationId: editData.conversationId, text: 'Hijack' } },
+    });
+    expect(((await crossSend.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    const crossStop = await mcpCall(botB.token, {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'relay_stop_task', arguments: { conversationId: editData.conversationId } },
+    });
+    expect(((await crossStop.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    // Lowering maxPermission to read-only blocks follow-up relay_send_message to the existing edit conversation.
+    settings.setExternalBotsSettings({ enabled: true, maxPermission: 'read-only', maxConcurrentRuns: 1 });
+    const sendAfterDowngrade = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: { name: 'relay_send_message', arguments: { conversationId: editData.conversationId, text: 'Still editing?' } },
+    });
+    const downgradeJson = (await sendAfterDowngrade.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+    expect(downgradeJson.result.isError).toBe(true);
+    expect(downgradeJson.result.content[0]!.text).toContain('permission_ceiling_exceeded');
+
+    // Synchronous slot reservation blocks concurrent TOCTOU calls when maxConcurrentRuns = 1.
+    const origSend = orchestrator.send;
+    let releaseFirst!: () => void;
+    orchestrator.send = async () =>
+      new Promise<{ queued: boolean }>((resolve) => {
+        releaseFirst = () => resolve({ queued: false });
+      });
+    try {
+      const p1 = mcpCall(botA.token, {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'relay_start_task', arguments: { prompt: 'Slow task 1' } },
+      });
+      // Immediately fire a second concurrent start before p1's send resolves.
+      const r2 = await mcpCall(botA.token, {
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: { name: 'relay_start_task', arguments: { prompt: 'Slow task 2' } },
+      });
+      const r2Json = (await r2.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+      expect(r2Json.result.isError).toBe(true);
+      expect(r2Json.result.content[0]!.text).toContain('bot_concurrency_limit');
+      releaseFirst();
+      const r1 = await p1;
+      expect(r1.status).toBe(200);
+    } finally {
+      orchestrator.send = origSend;
+    }
+  });
+
+  it('prevents secret probing in relay_ask_workspace, narrows in-flight OAuth codes on scope downgrade, and rejects invalid PKCE', async () => {
+    settings.setExternalBotsSettings({ enabled: true, maxPermission: 'read-only' });
+    const bot = externalBots.createClientWithToken({ name: 'Scanner Bot', scope: 'read' });
+
+    // Create a conversation whose title contains a secret token format (hrb_...).
+    const secretToken = 'hrb_SECRETVALUE1234567890abcdef12345';
+    store.create({
+      id: 'conv-secret-title',
+      title: `Rotate ${secretToken} now`,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      agents: [],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: workDir, autoTeam: false },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    const probe = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'relay_ask_workspace', arguments: { query: 'SECRETVALUE1234567890' } },
+    });
+    const probeJson = (await probe.json()) as { result: { content: Array<{ text: string }> } };
+    const parsed = JSON.parse(probeJson.result.content[0]!.text) as { matchingConversations: unknown[] };
+    expect(parsed.matchingConversations).toHaveLength(0);
+    expect(probeJson.result.content[0]!.text).not.toContain('hrb_');
+    expect(probeJson.result.content[0]!.text).not.toContain('Rotate');
+
+    // Invalid PKCE challenge format (not 43 base64url chars) is rejected.
+    const { client: oauthClient } = externalBots.registerOAuthClient({
+      clientName: 'PKCE Test',
+      redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+      scope: 'write',
+    });
+    expect(oauthClient.preset).toBe('claude-duet');
+    expect(
+      externalBots.createPendingConsent({
+        clientId: oauthClient.id,
+        redirectUri: 'https://claude.ai/api/mcp/auth_callback',
+        scope: 'write',
+        codeChallenge: 'not-valid-base64url-challenge-with-spaces!!!',
+      }),
+    ).toBeUndefined();
+
+    // Scope downgrade narrows an in-flight OAuth auth code before exchange.
+    const verifier = 'downgrade-verifier-00000000000000000000000000000000';
+    const pending = externalBots.createPendingConsent({
+      clientId: oauthClient.id,
+      redirectUri: 'https://claude.ai/api/mcp/auth_callback',
+      scope: 'write',
+      codeChallenge: pkceS256(verifier),
+    })!;
+    const approved = externalBots.decidePendingConsent(pending.requestId, { approve: true, grantedScope: 'write' })!;
+    const authCode = new URL(approved.redirectUrl).searchParams.get('code')!;
+    // Admin downgrades client to 'read' via PATCH before token exchange.
+    const patchRes = await apiReq('PATCH', `/api/external-bots/clients/${encodeURIComponent(oauthClient.id)}`, { scope: 'read' });
+    expect(patchRes.status).toBe(200);
+    const exchanged = externalBots.exchangeOAuthCode({
+      enabled: true,
+      clientId: oauthClient.id,
+      code: authCode,
+      redirectUri: 'https://claude.ai/api/mcp/auth_callback',
+      codeVerifier: verifier,
+    });
+    expect(exchanged?.scope).toBe('read');
+
+    // Denied consent returns access_denied and cannot be replayed.
+    const pending2 = externalBots.createPendingConsent({
+      clientId: oauthClient.id,
+      redirectUri: 'https://claude.ai/api/mcp/auth_callback',
+      scope: 'read',
+      state: 'xyz',
+      codeChallenge: pkceS256(verifier),
+    })!;
+    const denied = externalBots.decidePendingConsent(pending2.requestId, { approve: false })!;
+    expect(new URL(denied.redirectUrl).searchParams.get('error')).toBe('access_denied');
+    expect(new URL(denied.redirectUrl).searchParams.get('state')).toBe('xyz');
+    expect(externalBots.decidePendingConsent(pending2.requestId, { approve: true })).toBeUndefined();
+
+    // Test webhook ping endpoint works via HTTP API.
+    const withHook = await apiReq('PATCH', `/api/external-bots/clients/${encodeURIComponent(bot.client.id)}`, {
+      webhookUrl: 'https://hooks.grok.com/test-ping',
+    });
+    expect(withHook.status).toBe(200);
+    const pingRes = await apiReq('POST', `/api/external-bots/clients/${encodeURIComponent(bot.client.id)}/webhook/test`, {});
+    expect(pingRes.status).toBe(200);
+    expect(((await pingRes.json()) as { ok: boolean }).ok).toBe(true);
+  });
 });

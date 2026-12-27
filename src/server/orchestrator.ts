@@ -2069,19 +2069,20 @@ export class Orchestrator {
       clientId: string;
       conversationId: string;
       title: string;
-      status: 'done' | 'needs_user' | 'error';
+      status: 'done' | 'needs_user' | 'error' | 'budget_exceeded';
       summary: string;
       urgent: boolean;
     }) => void
   >();
+  private readonly reservedExternalBotRuns = new Set<string>();
 
-  /** Subscribes to run completion / needs-user transitions on external-bot conversations (for outbound webhooks). */
+  /** Subscribes to run completion / needs-user / budget transitions on external-bot conversations (for outbound webhooks). */
   onExternalBotEvent(
     fn: (ev: {
       clientId: string;
       conversationId: string;
       title: string;
-      status: 'done' | 'needs_user' | 'error';
+      status: 'done' | 'needs_user' | 'error' | 'budget_exceeded';
       summary: string;
       urgent: boolean;
     }) => void,
@@ -2090,11 +2091,49 @@ export class Orchestrator {
     return () => this.externalBotListeners.delete(fn);
   }
 
-  /** Number of currently active runs started by external bots (used for dedicated bot concurrency capping). */
+  private emitExternalBotEvent(
+    conv: Conversation,
+    status: 'done' | 'needs_user' | 'error' | 'budget_exceeded',
+    summary: string,
+    urgent: boolean,
+  ): void {
+    if (!conv.botSource || this.externalBotListeners.size === 0 || this.closing || this.deleting.has(conv.id)) return;
+    const payload = {
+      clientId: conv.botSource.clientId,
+      conversationId: conv.id,
+      title: conv.title,
+      status,
+      summary: summary.slice(0, 600),
+      urgent,
+    };
+    for (const fn of this.externalBotListeners) {
+      try {
+        fn(payload);
+      } catch {
+        /* listener handles its own async errors */
+      }
+    }
+  }
+
+  /** Number of currently active or synchronously reserved runs started by external bots. */
   activeExternalBotRuns(): number {
-    let count = 0;
-    for (const r of this.runs.values()) if (r.externalBot) count++;
-    return count;
+    const ids = new Set<string>(this.reservedExternalBotRuns);
+    for (const [id, r] of this.runs) if (r.externalBot) ids.add(id);
+    return ids.size;
+  }
+
+  /** Synchronously reserves an external-bot concurrency slot before async `send()` setup to prevent TOCTOU races. */
+  reserveExternalBotSlot(convId: string, maxConcurrent: number): boolean {
+    if (this.reservedExternalBotRuns.has(convId)) return true;
+    const r = this.runs.get(convId);
+    if (r?.externalBot) return true;
+    if (this.activeExternalBotRuns() >= maxConcurrent) return false;
+    this.reservedExternalBotRuns.add(convId);
+    return true;
+  }
+
+  releaseExternalBotSlot(convId: string): void {
+    this.reservedExternalBotRuns.delete(convId);
   }
   /** Conversations in the post-run cleanup window (`afterRunEnd` + `trace`) after `runs.delete`, kept pinned in `Store.cache`. */
   private finishing = new Set<string>();
@@ -5053,7 +5092,7 @@ export class Orchestrator {
     // User-approved project plan/adjustment openings (`openPlannedChat()`) are interactive project work unless
     // released by an unattended upstream run; any other `by: 'relay'` call (e.g. `autoExplore`) fails closed as autonomous.
     const isProjectPlanOpening = Boolean(projectOpening && this.store.taskGroupOf(convId));
-    const autonomousSend = Boolean(unattended || refuseApprovals || (by === 'relay' && !isProjectPlanOpening));
+    const autonomousSend = Boolean(unattended || refuseApprovals || externalBot || (by === 'relay' && !isProjectPlanOpening));
     // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
     const preBudgetHit = this.checkBudgetHit(found, {
       ...(unattended ? { scheduleSourceId: unattended } : {}),
@@ -5065,7 +5104,8 @@ export class Orchestrator {
     }
     // The user's act, as their request reached the server, for their Stop (`stopGate()`), refused before anything of it
     // is done when a Stop they pressed came after it (`refuseOutdated()`): it stops nothing, then, and asks nothing.
-    let act = by === 'relay' ? undefined : (by ?? this.userAct(convId));
+    // External-bot sends never synthesize a human act, so they cannot clear a human's Stop hold.
+    let act = by === 'relay' || externalBot ? undefined : (by ?? this.userAct(convId));
     this.refuseOutdated(convId, act);
     // Stop and ask this instead (the tray's Stop and send now): a Stop the user pressed, counted as the chat's Stop is,
     // whether or not anything still goes, once for all the attempts of its request (`countStop()`), so that it calls off
@@ -9341,7 +9381,7 @@ export class Orchestrator {
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
       // Persist human interaction BEFORE registering `run` in `this.runs` so a DB write failure never
       // leaves a ghost run registered in `this.runs` that `execute()` will never run.
-      if (posted.some(byUser)) this.noteHumanInteraction(conv);
+      if (posted.some(byUser) && !opts.externalBot) this.noteHumanInteraction(conv);
       this.runs.set(convId, run);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
@@ -9452,7 +9492,8 @@ export class Orchestrator {
             const hasPendingPlan = Boolean(pendingPlan(conv.messages));
             const askingUser = Boolean(conv.pause);
             const isHandedBack = handedBack(conv.messages);
-            const needsUser = waitingApproval || hasPendingPlan || askingUser || isHandedBack;
+            const hasPendingOutbox = conv.messages.some((m) => m.parts.some((p) => p.type === 'outbox' && p.status === 'pending'));
+            const needsUser = waitingApproval || hasPendingPlan || askingUser || isHandedBack || hasPendingOutbox;
             const lastAgent = [...conv.messages].reverse().find((m) => m.author.kind === 'agent');
             const isError = Boolean(runThrew || lastAgent?.status === 'error');
             const summaryText =
@@ -9465,21 +9506,7 @@ export class Orchestrator {
               runThrew ||
               '';
             const status = needsUser ? 'needs_user' : isError ? 'error' : 'done';
-            const payload = {
-              clientId: conv.botSource.clientId,
-              conversationId: conv.id,
-              title: conv.title,
-              status,
-              summary: summaryText,
-              urgent: needsUser || isError,
-            } as const;
-            for (const fn of this.externalBotListeners) {
-              try {
-                fn(payload);
-              } catch {
-                /* listener handles its own async errors */
-              }
-            }
+            this.emitExternalBotEvent(conv, status, summaryText, needsUser || isError);
           }
           try {
             if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
@@ -16783,6 +16810,9 @@ export class Orchestrator {
                   // P2 B12: waiting on human approval yields the global execution seat immediately.
                   yieldedApprovalSeat = this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
                   this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
+                  if (!reviewing) {
+                    this.emitExternalBotEvent(conv, 'needs_user', `Approval needed: ${part.tool || part.detail || part.kind}`, true);
+                  }
                   if (reviewing)
                     void review!.verdict.then((v) => {
                       // Answered meanwhile (by the user, or the run ended): the review is moot.
@@ -16794,6 +16824,7 @@ export class Orchestrator {
                       this.hub.emit(conv.id, { type: 'message', message: msg });
                       saveReply(true);
                       this.emitStatus(conv.id);
+                      this.emitExternalBotEvent(conv, 'needs_user', `Approval needed: ${part.tool || part.detail || part.kind}`, true);
                     });
                 }
               });
@@ -18547,6 +18578,7 @@ export class Orchestrator {
         used: hit.used,
         limit: hit.limit,
       });
+      this.emitExternalBotEvent(conv, 'budget_exceeded', message, true);
     }
     this.emitConversation(conv);
     return message;

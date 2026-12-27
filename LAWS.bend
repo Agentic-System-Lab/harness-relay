@@ -9121,3 +9121,18 @@ law external_bot_never_writes_other_bot_chat:
 law external_bot_never_stops_other_bot_chat:
   for bo: Bool
   {ExtBots.conv_action_allowed(bo, False{}, ExtBots.BotActStop{}) == False{} : Bool}
+
+law external_bot_send_never_full_access:
+  for cap: ExtBots.BotPermCap
+  {ExtBots.send_permission_allowed(ExtBots.PermFullAccess{}, cap) == False{} : Bool}
+
+law external_bot_send_edit_refused_under_readonly_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermEdit{}, ExtBots.CapReadOnly{}) == False{} : Bool}
+
+law external_bot_send_readonly_always_allowed:
+  for cap: ExtBots.BotPermCap
+  {ExtBots.send_permission_allowed(ExtBots.PermReadOnly{}, cap) == True{} : Bool}
+
+law external_bot_disabled_returns_404_before_host:
+  for ha: Bool
+  {ExtBots.route_gate(False{}, ha) == ExtBots.RouteNotFound{} : ExtBots.BotRouteGate}

@@ -66,6 +66,12 @@ export const EXTERNAL_BOT_LIMITS = {
   oauthTokenTtlMs: 24 * 60 * 60_000,
   webhookTimeoutMs: 10_000,
   maxRedirectUris: 8,
+  maxPendingOAuth: 50,
+  maxUnapprovedDcrClients: 10,
+  unapprovedDcrTtlMs: 15 * 60_000,
+  dcrWindowMs: 15 * 60_000,
+  maxDcrPerWindow: 20,
+  maxAuthorizePerWindow: 30,
   defaultGroupName: 'External Bots',
 } as const;
 
@@ -264,9 +270,51 @@ export function parseExternalBotScope(raw: string | undefined): ExternalBotScope
   return 'read';
 }
 
-/** Infers a known bot preset from a client name / redirect URI during OAuth Dynamic Client Registration. */
-export function inferExternalBotPreset(name: string, redirectUris: readonly string[] = []): ExternalBotPreset {
-  const hay = `${name} ${redirectUris.join(' ')}`.toLowerCase();
+/**
+ * Mirrors `send_permission_allowed` in `bend/external_bots.bend`.
+ * Re-validates an existing bot conversation's permission before follow-up sends:
+ * full access is never permitted, and edit is denied when the cap was lowered to read-only.
+ */
+export function externalBotSendPermissionAllowed(convPerm: Permission, cap: ExternalBotMaxPermission): boolean {
+  if (convPerm === 'read-only') return true;
+  if (convPerm === 'edit') return cap === 'edit';
+  return false;
+}
+
+/**
+ * Mirrors `route_gate` in `bend/external_bots.bend`.
+ * Disabled endpoints fail closed with `not_found` (404) BEFORE any Host allowlist check.
+ */
+export function externalBotRouteGate(enabled: boolean, hostAllowed: boolean): 'allow' | 'not_found' | 'forbidden_host' {
+  if (!enabled) return 'not_found';
+  if (!hostAllowed) return 'forbidden_host';
+  return 'allow';
+}
+
+/**
+ * Infers a known bot preset from verified OAuth redirect URI hostnames (used by unauthenticated DCR
+ * so attackers cannot spoof platform badges via `client_name`), or falls back to name heuristics
+ * when called for user-created personal tokens.
+ */
+export function inferExternalBotPreset(
+  name: string,
+  redirectUris: readonly string[] = [],
+  opts: { fromDcr?: boolean } = {},
+): ExternalBotPreset {
+  const hostMatch = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
+  for (const raw of redirectUris) {
+    try {
+      const host = new URL(raw).hostname.toLowerCase();
+      if (hostMatch(host, 'claude.ai') || hostMatch(host, 'anthropic.com')) return 'claude-duet';
+      if (hostMatch(host, 'grok.com') || hostMatch(host, 'x.ai')) return 'grok-bot';
+      if (hostMatch(host, 'chatgpt.com') || hostMatch(host, 'openai.com')) return 'openai-dot';
+      if (hostMatch(host, 'meta.ai')) return 'meta-muse';
+    } catch {
+      /* ignore invalid URI */
+    }
+  }
+  if (opts.fromDcr) return 'custom';
+  const hay = name.toLowerCase();
   if (hay.includes('claude') || hay.includes('duet') || hay.includes('anthropic')) return 'claude-duet';
   if (hay.includes('grok') || hay.includes('x.ai')) return 'grok-bot';
   if (hay.includes('openai') || hay.includes('chatgpt') || hay.includes('dot')) return 'openai-dot';
