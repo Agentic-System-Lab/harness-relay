@@ -732,7 +732,9 @@ export function TaskMap({ name, threads, board, seen, viewSwitch, renderTask }: 
 
   const showViewSwitch = Boolean(!expanded && viewSwitch);
   const toolbar = (showViewSwitch || hasAnyLinks) && (
-    <div className={`task-map-toolbar${hasAnyLinks ? '' : ' view-only'}${expanded ? ' in-fullscreen' : ''}`}>
+    <div
+      className={`task-map-toolbar${hasAnyLinks ? '' : ' view-only'}${expanded ? ' in-fullscreen' : ''}${zoom !== 1 ? ' is-zoomed' : ''}`}
+    >
       {showViewSwitch && <div className="task-map-slot-views">{viewSwitch}</div>}
       {hasAnyLinks && (
         <div className="segmented task-map-filter" role="radiogroup" aria-label={k.filterGroup}>
@@ -795,7 +797,7 @@ export function TaskMap({ name, threads, board, seen, viewSwitch, renderTask }: 
           </button>
           <button
             type="button"
-            className="ghost small-button task-map-zoom-pct"
+            className={`ghost small-button task-map-zoom-pct${zoom !== 1 ? ' active' : ''}`}
             aria-label={k.zoomReset(pct)}
             title={k.zoomReset(pct)}
             onClick={() => applyZoom(1)}
@@ -815,12 +817,13 @@ export function TaskMap({ name, threads, board, seen, viewSwitch, renderTask }: 
           <button
             type="button"
             className="ghost small-button task-map-fit-btn"
+            aria-label={k.fitView}
             title={k.fitViewTitle}
             disabled={!linked}
             onClick={handleFit}
           >
             <FitViewIcon size={14} />
-            <span>{k.fitView}</span>
+            <span className="task-map-fit-label">{k.fitView}</span>
           </button>
         </div>
       )}

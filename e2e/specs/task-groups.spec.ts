@@ -2124,8 +2124,6 @@ test.describe('projects', () => {
         views.getByRole('radio', { name: '列表' }),
         page.getByRole('radiogroup', { name: '篩選任務狀態' }).getByRole('radio', { name: '全部' }),
         page.getByRole('radiogroup', { name: '節點顯示密度' }).getByRole('radio', { name: '詳細' }),
-        page.getByRole('button', { name: '縮小關聯圖' }),
-        page.getByRole('button', { name: '放大關聯圖' }),
         page.getByRole('button', { name: '全覽' }),
         page.getByRole('button', { name: '放大檢視' }),
         mapNode(page, '市場研究'),
@@ -2137,6 +2135,20 @@ test.describe('projects', () => {
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
+      // Phone inline toolbar stays strictly 2 rows: Row 1 holds views, density, Fit and Expand; Row 2 holds the status filter.
+      const row1Boxes = await Promise.all([
+        views.getByRole('radio', { name: '關聯圖' }).boundingBox(),
+        page.getByRole('radiogroup', { name: '節點顯示密度' }).getByRole('radio', { name: '詳細' }).boundingBox(),
+        page.getByRole('button', { name: '全覽' }).boundingBox(),
+        page.getByRole('button', { name: '放大檢視' }).boundingBox(),
+      ]);
+      const row2Box = (await page.getByRole('radiogroup', { name: '篩選任務狀態' }).boundingBox())!;
+      for (const box of row1Boxes) {
+        expect(Math.abs(box!.y + box!.height / 2 - (row1Boxes[0]!.y + row1Boxes[0]!.height / 2))).toBeLessThanOrEqual(4);
+      }
+      expect(row1Boxes[2]!.width).toBeGreaterThanOrEqual(44);
+      expect(row1Boxes[3]!.width).toBeGreaterThanOrEqual(44);
+      expect(row2Box.y).toBeGreaterThanOrEqual(row1Boxes[0]!.y + row1Boxes[0]!.height - 4);
       expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       // Its line runs from 市場研究's right edge to its arrow at 定位's left (its shape, without its stroke).
       const ends = await map.evaluate((el) => {
@@ -2166,6 +2178,7 @@ test.describe('projects', () => {
         )
         .toEqual({ bottom: expect.any(Number), overflowX: 0 });
       expect(await details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight))).toBeLessThanOrEqual(1);
+      expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       await expectLinkAffordance(details.getByRole('link', { name: '市場研究', exact: true }), '.conv-title-text');
       await expectLinkAffordance(details.getByRole('button', { name: '定位' }), '.task-map-goto-text');
       await page.setViewportSize({ width: 1024, height: 768 });
