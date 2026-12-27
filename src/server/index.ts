@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import { previewObserveTool } from './previewObserve';
+import { previewVerifyTool } from './previewVerify';
 import { memorySearchTool } from './memoryTools';
 import { startContainerPreview } from './previewContainer';
 import { cleanupPreviewRuntimes, startPreviewRuntime } from './previewRuntime';
@@ -525,6 +526,16 @@ gateway.register([
     getConversation: (id) => store.get(id),
     settings,
     secretValues: (conv) => orchestrator.secretValuesFor(conv),
+  }),
+  previewVerifyTool({
+    owner: previewOwner,
+    previews,
+    getConversation: (id) => store.get(id),
+    settings,
+    secretValues: (conv) => orchestrator.secretValuesFor(conv),
+    runtime: (options) => startPreviewRuntime({ ...options, beforeDocker: beforePreviewDocker(options.signal) }),
+    container: (options) => startContainerPreview({ ...options, beforeDocker: beforePreviewDocker(options.signal) }),
+    findBrowserBin: () => findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser }),
   }),
   memorySearchTool(orchestrator.memory, store),
 ]);

@@ -1169,6 +1169,14 @@ Relay 的瀏覽器工具刻意封鎖 Relay 自身連接埠（`src/server/browser
 - **快照綁定觀測。** 預覽執行中時，`AppPreviews.observe()` 回傳 `{ previewId, snapshotVersion, mode, targetPath, status, pageReady, urlPath, logs, consoleErrors, probe }`，其中 `snapshotVersion` 為該快照精確的 `previewDigest()`、`logs` 為去除 ANSI 控制碼且長度受限的容器終端機輸出、`consoleErrors` 包含由啟動預覽的瀏覽器經 `POST /api/conversations/:id/preview/:previewId/console` 回報的 iframe 錯誤與上游 5xx 錯誤，而 `probe` 則是直接對內部 `http://preview.invalid` 來源發出的唯讀 `GET` 健康探測（絕不繞過瀏覽器代理或存取主機 localhost 連接埠）。
 - **靜態診斷備援與資料消毒。** 若 `ctx.convId` 目前沒有執行中的預覽，`preview_observe` 會回傳由 `detectPreviewTarget()` 與 `appProblems()`（`src/server/previewTarget.ts`）產生的靜態入口診斷。所有觀測內容皆經 `maskValues()` 與 `redactKeyFormats()` 遮蔽密鑰，並以 `dataBody()` 跳脫標籤後包在 `<preview_observation …>` 中，明確標示為不受信任的執行期資料（絕非指令）。
 
+#### 端對端真實預覽驗證（`preview_verify`）與預覽代理相容性
+
+為讓代理在回報網站或網頁應用程式「已完成」前，先於 Harness Relay 真實預覽環境中驗證成品（避免留給使用者一開預覽就遇到空白頁、CSP 擋檔、資源失敗或建置錯誤），Relay 在 `preview_observe` 之外提供 `preview_verify`（`group: 'preview'`、`tier: 'read'`，`src/server/previewVerify.ts`）：
+
+- **權限與對話隔離（`previewVerifyAllowed`，`bend/security.bend`：`preview_verify_allowed`）。** 嚴格綁定 `ctx.convId` 與 `tier: 'read'`，並透過 `resolveVerifyRoot()` 對應當前回合的實際工作目錄或工作樹，使專案工作緒在 `<task-share>` 前即能驗證自己工作樹內的最新變更。驗證既有執行中預覽或啟動暫時性 `static` 預覽在任一權限皆允許；啟動暫時性離線 npm（`build`／`server`）預覽需 `edit` 或 `full`；啟動暫時性 `container` 預覽（`Dockerfile`／`compose.yaml`，建置期間會連線網路）僅於 `full` 允許（與 `startsByItself()` 一致）。
+- **暫時性真實預覽＋單一目標隔離無頭 Chromium（`previewVerifyProxyAllowed`，`bend/security.bend`：`preview_verify_proxy_allowed`）。** 在獨立的暫時性 `AppPreviews` 與本機 loopback HTTP 伺服器上啟動預覽（不干擾使用者面板中的預覽），並透過 `runProcess()`（沿用 `launchArgs`、`launchEnv` 與 `RUN_TMP_PREFIXES.previewVerify` 暫存設定檔）在單一目標 `BrowserProxy` 後啟動無頭 Chromium：僅允許純 HTTP 連線至該暫時性預覽主機與連接埠，拒絕所有外部主機、其他本機連接埠（含 Relay API）與 CONNECT 通道。DOM 健康檢查在獨立執行世界（`Page.createIsolatedWorld`）進行，回報 HTTP 狀態碼、JS 主控台錯誤、CSP 違規、失敗資源請求、損毀圖片、白畫面偵測與容器日誌；若本機未安裝 Chromium 則自動退回真實預覽 HTTP 驗證。所有輸出皆經密鑰遮蔽與 `dataBody()` 跳脫並以 `<preview_verification …>` 標示為不受信任資料。
+- **預覽代理相容性（`previewDockerWire.ts`、`previewRuntime.ts`、`appPreviews.ts`）。** `FORWARD_HTTP` 送出 `Host: localhost:<port>`（並將同源 `localhost`/`127.0.0.1` 轉址正規化回 `http://preview.invalid`，外部轉址維持原樣供 Relay 以 403 攔截），`AppPreviews.upgrade()` 送出 `Host: localhost`，避免 Vite、Webpack、Next.js、Django 等伺服器回 403。`previewForwarder()` 維持最多 8 個同時執行的 `docker exec`（`PREVIEW_FORWARD_ACTIVE`），但以最多 56 筆的先進先出有界佇列緩衝 HTTP/2 並發資源請求（`PREVIEW_FORWARD_QUEUE`，`bend/security.bend` 的 `preview_forward_decision`；`AppPreviews` 每個預覽上限為 `PREVIEW_MAX_INFLIGHT = 64`），不再因 HTTP/2 同時載入素材而立刻回 429。預覽 CSP 於 `script-src` 允許 `'wasm-unsafe-eval'`、於 `connect-src`/`media-src` 允許 `blob: data:`，讓 WebAssembly 與同文件 blob 讀取在維持零外部網路的前提下正常運作。
+
 #### 容器預覽
 
 有 compose 檔或 `Dockerfile`（compose 優先）的資料夾就是容器預覽，不論語言，而且優先於同一個資料夾的 npm 判斷。它的快照保留任何語言的檔案，加上只用來固定版本或決定建置內容的點開頭檔案（`.dockerignore`、`.python-version`、`.nvmrc`…），並略過建置產物與虛擬環境（`target/`、`venv/`），以及其他模式本來就略過的一切（`previewFiles.ts`）。

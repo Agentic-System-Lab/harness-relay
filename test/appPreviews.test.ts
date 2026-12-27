@@ -6,7 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { duplexPair, type Duplex } from 'node:stream';
 import { runInNewContext } from 'node:vm';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { AppPreviews } from '../src/server/appPreviews';
+import { AppPreviews, PREVIEW_MAX_INFLIGHT } from '../src/server/appPreviews';
 import { previewAddress, previewParent, type PreviewTarget } from '../src/server/previewTarget';
 import { readConfig } from '../src/server/config';
 import { PUBLISH_CHANGED } from '../src/shared/types';
@@ -263,7 +263,7 @@ describe('preview request and response boundaries', () => {
       const html = await diagnostic.text();
       expect(html).toContain('relay-preview-error');
       expect(html).not.toContain('internal detail');
-      const waiting = Array.from({ length: 12 }, () => view(service, url, '/wait', { headers }));
+      const waiting = Array.from({ length: PREVIEW_MAX_INFLIGHT }, () => view(service, url, '/wait', { headers }));
       expect((await view(service, url, '/wait', { headers })).status).toBe(429);
       held.resolve(new Response(null, { status: 204 }));
       expect((await Promise.all(waiting)).every((r) => r.status === 204)).toBe(true);
@@ -523,7 +523,7 @@ describe('WebSockets to the app', () => {
       // What the app got: Relay's handshake, without the browser's cookie, origin or anything else.
       expect(app.handshakes[0]!.split('\r\n')).toEqual([
         'GET /_stcore/stream?x=1 HTTP/1.1',
-        'Host: preview.invalid',
+        'Host: localhost',
         'Connection: Upgrade',
         'Upgrade: websocket',
         'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==',
@@ -641,14 +641,19 @@ describe('WebSockets to the app', () => {
     }
   });
 
-  it('names its own WebSocket origin in the page’s content security policy', async () => {
+  it('names its own WebSocket origin and allows WebAssembly and same-document blob/data fetches in CSP', async () => {
     const service = new AppPreviews('relay', async () => ({
       request: async () => new Response('<p>page</p>', { headers: { 'content-type': 'text/html' } }),
       stop: async () => {},
     }));
     const url = new URL((await service.start('chat', target, address(), parent, new AbortController().signal)).url);
     const entry = await view(service, url, url.pathname);
-    expect(entry.headers.get('content-security-policy')).toContain(`connect-src 'self' ws://${url.host};`);
+    const csp = entry.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';");
+    expect(csp).toContain(`connect-src 'self' blob: data: ws://${url.host};`);
+    expect(csp).toContain("media-src 'self' blob: data:;");
+    expect(csp).toContain("default-src 'none';");
+    expect(csp).toContain("worker-src 'none';");
     await service.close();
   });
 });

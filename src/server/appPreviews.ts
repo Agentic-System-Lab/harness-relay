@@ -53,6 +53,7 @@ interface Session {
   /** Bounded list of browser console / upstream runtime errors reported for this preview session. */
   consoleErrors: string[];
   unsubscribe?: () => void;
+  readyWaiters: Set<() => void>;
 }
 
 /** Read-only HTTP GET probe snapshot against a running preview's internal service. */
@@ -188,6 +189,9 @@ function workspaceIn(root: string, folder: string): string {
   return folder.slice(prefix.length);
 }
 
+/** Maximum concurrent in-flight HTTP requests accepted per preview session (bounded for HTTP/2 asset fan-outs). */
+export const PREVIEW_MAX_INFLIGHT = 64;
+
 const COOKIE = '__Host-relay-preview';
 const OPEN = '/.relay-preview/open/';
 const IDLE = 30 * 60_000;
@@ -210,7 +214,7 @@ function headersFor(parent: string, address?: URL) {
     'referrer-policy': 'no-referrer',
     'permissions-policy': 'camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()',
     'content-security-policy':
-      "sandbox allow-scripts allow-forms allow-same-origin; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'" +
+      "sandbox allow-scripts allow-forms allow-same-origin; default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob: data:" +
       // Its own WebSocket origin, spelled out for the browsers whose 'self' leaves ws: out.
       (address ? ' ' + (address.protocol === 'https:' ? 'wss://' : 'ws://') + address.host : '') +
       "; form-action 'self'; base-uri 'self'; worker-src 'none'; frame-ancestors " +
@@ -363,6 +367,7 @@ export class AppPreviews {
       phase: target.mode === 'container' ? 'building' : 'starting',
       logText: '',
       consoleErrors: [],
+      readyWaiters: new Set(),
     };
     this.sessions.set(id, session);
     if (!this.timer) this.timer = setInterval(() => this.expire(), 60_000).unref();
@@ -398,6 +403,7 @@ export class AppPreviews {
         session.unsubscribe = session.service.terminal?.subscribe((event) => {
           if (event.type === 'page') {
             session.pageSeen = true;
+            for (const wake of session.readyWaiters) wake();
           } else if (event.type === 'output') {
             const decoded = Buffer.from(event.data, 'base64').toString('utf8');
             session.logText = appendObservedLog(session.logText, decoded);
@@ -405,6 +411,9 @@ export class AppPreviews {
             session.phase = event.phase;
             if (event.code !== undefined) session.exitCode = event.code;
             if (event.error) session.phaseError = event.error.slice(0, 1000);
+            if (event.phase === 'failed' || event.phase === 'exited') {
+              for (const wake of session.readyWaiters) wake();
+            }
           }
         });
       } else {
@@ -457,6 +466,8 @@ export class AppPreviews {
           for (const tunnel of s.tunnels) tunnel.destroy();
           s.tunnels.clear();
           s.unsubscribe?.();
+          for (const wake of s.readyWaiters) wake();
+          s.readyWaiters.clear();
           s.closing = s.pending
             .catch(() => {})
             .then(() => (s.service ? s.service.stop() : s.retryCleanup?.()))
@@ -474,6 +485,57 @@ export class AppPreviews {
         return s.closing;
       }),
     );
+  }
+
+  /**
+   * Waits until `conversation`'s active preview session serves its page (`pageSeen`) or finishes
+   * unsuccessfully (`failed` / `exited` / aborted). Used by `preview_verify` so container previews
+   * wait cleanly for their image build and startup without polling.
+   */
+  async waitForReady(
+    conversation: string,
+    signal: AbortSignal,
+  ): Promise<{
+    ready: boolean;
+    status: Session['phase'] | 'closed';
+    exitCode?: number;
+    phaseError?: string;
+    logs: string;
+    snapshotVersion: string;
+    previewId?: string;
+  }> {
+    const find = () => [...this.sessions.entries()].find(([, s]) => s.conversation === conversation && !s.closing);
+    const entry = find();
+    if (!entry) return { ready: false, status: 'closed', logs: '', snapshotVersion: 'none' };
+    const [previewId, s] = entry;
+    const snap = () => ({
+      ready: s.pageSeen && !s.controller.signal.aborted && !s.closing,
+      status: s.controller.signal.aborted || s.closing ? ('closed' as const) : s.phase,
+      ...(s.exitCode !== undefined ? { exitCode: s.exitCode } : {}),
+      ...(s.phaseError ? { phaseError: s.phaseError } : {}),
+      logs: s.logText,
+      snapshotVersion: s.digest ?? 'pending',
+      previewId,
+    });
+    const settled = () =>
+      s.pageSeen || s.phase === 'failed' || s.phase === 'exited' || s.controller.signal.aborted || Boolean(s.closing) || signal.aborted;
+    if (settled()) return snap();
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        s.readyWaiters.delete(check);
+        signal.removeEventListener('abort', done);
+        s.controller.signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const check = () => {
+        if (settled()) done();
+      };
+      s.readyWaiters.add(check);
+      signal.addEventListener('abort', done, { once: true });
+      s.controller.signal.addEventListener('abort', done, { once: true });
+      if (settled()) done();
+    });
+    return snap();
   }
 
   /** Whether `conversation` currently has a live, active preview session. */
@@ -536,7 +598,7 @@ export class AppPreviews {
     const logs = s.logText.length > maxLogs ? s.logText.slice(s.logText.length - maxLogs) : s.logText;
     const targetPath = [s.target.folder, s.target.entry].filter(Boolean).join('/') || s.target.entry;
     let probe: PreviewProbeResult | undefined;
-    if (o.probe !== false && s.service && s.pageSeen && s.requests < 12) {
+    if (o.probe !== false && s.service && s.pageSeen && s.requests < PREVIEW_MAX_INFLIGHT) {
       s.requests++;
       try {
         const upstream = new URL(urlPath, 'http://preview.invalid');
@@ -712,7 +774,7 @@ export class AppPreviews {
     upstream.on('error', close);
     upstream.on('close', close);
     socket.on('close', close);
-    const lines = [`GET ${path} HTTP/1.1`, 'Host: preview.invalid', 'Connection: Upgrade', 'Upgrade: websocket'];
+    const lines = [`GET ${path} HTTP/1.1`, 'Host: localhost', 'Connection: Upgrade', 'Upgrade: websocket'];
     for (const name of ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol', 'sec-websocket-extensions']) {
       const value = header(name);
       if (value !== undefined && value.length <= 4096 && !/[\r\n]/.test(value)) lines.push(`${name}: ${value}`);
@@ -809,7 +871,7 @@ export class AppPreviews {
     if ((origin && origin !== s.address.origin) || (!['GET', 'HEAD'].includes(request.method) && origin !== s.address.origin))
       return new Response(null, { status: 403 });
     if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return new Response(null, { status: 405 });
-    if (s.requests >= 12) return new Response(null, { status: 429 });
+    if (s.requests >= PREVIEW_MAX_INFLIGHT) return new Response(null, { status: 429 });
     s.idle = this.now() + IDLE;
     s.requests++;
     try {

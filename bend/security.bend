@@ -560,3 +560,70 @@ def win_update_allowed(current: WinCurrentSig, installer_valid: Bool, signer_mat
       True{}
     case _ _ _:
       False{}
+
+# End-to-end real-preview verification (`preview_verify`, src/server/previewVerify.ts).
+# Strictly conversation-isolated and read-only (`TierRead`).
+# Verifying an existing session or static preview is allowed at any permission;
+# starting an ephemeral npm (`build`/`server`) preview requires edit or full;
+# starting an ephemeral container (`Dockerfile`/`compose`) preview requires full (networked build).
+type PreviewVerifyMode is Data:
+  PVModeStatic{}
+  PVModeBuild{}
+  PVModeServer{}
+  PVModeContainer{}
+
+type PreviewVerifyPerm is Data:
+  PVPermReadOnly{}
+  PVPermEdit{}
+  PVPermFull{}
+
+def preview_verify_allowed(
+  same_conversation: Bool,
+  tier: GatewayTier,
+  mode: PreviewVerifyMode,
+  perm: PreviewVerifyPerm,
+  uses_existing: Bool
+) -> Bool:
+  match same_conversation tier mode perm uses_existing:
+    case True{} TierRead{} _ _ True{}:
+      True{}
+    case True{} TierRead{} PVModeStatic{} _ False{}:
+      True{}
+    case True{} TierRead{} PVModeBuild{} PVPermEdit{} False{}:
+      True{}
+    case True{} TierRead{} PVModeBuild{} PVPermFull{} False{}:
+      True{}
+    case True{} TierRead{} PVModeServer{} PVPermEdit{} False{}:
+      True{}
+    case True{} TierRead{} PVModeServer{} PVPermFull{} False{}:
+      True{}
+    case True{} TierRead{} PVModeContainer{} PVPermFull{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Ephemeral verification Chromium proxy allowlist (`previewVerifyProxyAllowed()`, src/server/previewVerify.ts).
+# Only plain HTTP to the single ephemeral preview host and loopback port is permitted.
+def preview_verify_proxy_allowed(host_matches: Bool, port_matches: Bool, is_secure: Bool) -> Bool:
+  match host_matches port_matches is_secure:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Bounded concurrency queue for `previewForwarder()` (src/server/previewRuntime.ts).
+# Keeps active `docker exec` processes capped while queuing HTTP/2 bursts up to the queue cap,
+# rejecting with 429 once both active and queue slots are full.
+type PreviewForwardDecision is Data:
+  ForwardRun{}
+  ForwardQueue{}
+  ForwardReject{}
+
+def preview_forward_decision(under_active_cap: Bool, under_queue_cap: Bool) -> PreviewForwardDecision:
+  match under_active_cap under_queue_cap:
+    case True{} _:
+      ForwardRun{}
+    case False{} True{}:
+      ForwardQueue{}
+    case False{} False{}:
+      ForwardReject{}

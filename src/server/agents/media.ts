@@ -287,6 +287,7 @@ const GATEWAY_MEDIA_TOOLS = new Set([
   'computer_download',
   'computer_hand_over',
   'preview_observe',
+  'preview_verify',
   'meeting_transcript',
 ]);
 
