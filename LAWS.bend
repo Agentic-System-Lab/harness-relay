@@ -8560,3 +8560,78 @@ law adjustment_restore_never_on_applying:
   for has_saved: Bool
   for has_text: Bool
   {Proj.adjustment_restores_request(Proj.AdjApplying{}, has_saved, has_text) == False{} : Bool}
+
+# --- WSL2 Docker Engine setup gate & Cua container engine probe/UI -----------
+
+law wsl_docker_setup_requires_parent:
+  for is_wsl: Bool
+  for phase: Wsl.WslDockerPhaseKind
+  {Wsl.wsl_docker_setup_gate(False{}, is_wsl, phase) == Wsl.DockerSetupUnavailable{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_requires_wsl_runtime:
+  for phase: Wsl.WslDockerPhaseKind
+  {Wsl.wsl_docker_setup_gate(True{}, False{}, phase) == Wsl.DockerSetupNotWsl{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_refuses_while_installing:
+  {Wsl.wsl_docker_setup_gate(True{}, True{}, Wsl.DockerPhaseInstalling{}) == Wsl.DockerSetupBusy{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_refuses_while_restarting:
+  {Wsl.wsl_docker_setup_gate(True{}, True{}, Wsl.DockerPhaseRestarting{}) == Wsl.DockerSetupBusy{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_starts_when_idle:
+  {Wsl.wsl_docker_setup_gate(True{}, True{}, Wsl.DockerPhaseIdle{}) == Wsl.DockerSetupStarted{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_retries_after_failed:
+  {Wsl.wsl_docker_setup_gate(True{}, True{}, Wsl.DockerPhaseFailed{}) == Wsl.DockerSetupStarted{} : Wsl.WslDockerSetupOutcomeKind}
+
+law cua_engine_probe_none_on_builtin:
+  for podman: Bool
+  for docker: Wsl.DockerProbeKind
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(True{}, podman, docker, sock) == Wsl.EngineNone{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_ready_with_podman:
+  for docker: Wsl.DockerProbeKind
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(False{}, True{}, docker, sock) == Wsl.EngineReady{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_ready_with_docker:
+  for podman: Bool
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(False{}, podman, Wsl.DockerProbeReady{}, sock) == Wsl.EngineReady{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_ready_with_direct_sock:
+  for podman: Bool
+  {Wsl.cua_engine_probe_state(False{}, podman, Wsl.DockerProbeMissing{}, True{}) == Wsl.EngineReady{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_permission_without_podman:
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(False{}, False{}, Wsl.DockerProbePermission{}, sock) == Wsl.EnginePermission{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_stopped_without_podman:
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(False{}, False{}, Wsl.DockerProbeStopped{}, sock) == Wsl.EngineStopped{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_ui_hidden_when_builtin:
+  for phase: Wsl.WslDockerPhaseKind
+  for can_inst: Bool
+  {Wsl.cua_ui_show_setup(Wsl.cua_engine_ui_state(Wsl.EngineNone{}, phase, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_never_installs_while_installing:
+  for state: Wsl.CuaEngineStateKind
+  for can_inst: Bool
+  {Wsl.cua_ui_can_install(Wsl.cua_engine_ui_state(state, Wsl.DockerPhaseInstalling{}, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_never_installs_while_restarting:
+  for state: Wsl.CuaEngineStateKind
+  for can_inst: Bool
+  {Wsl.cua_ui_can_install(Wsl.cua_engine_ui_state(state, Wsl.DockerPhaseRestarting{}, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_hidden_when_ready_and_idle:
+  for can_inst: Bool
+  {Wsl.cua_ui_show_setup(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, Wsl.DockerPhaseIdle{}, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_never_installs_when_ready:
+  for phase: Wsl.WslDockerPhaseKind
+  for can_inst: Bool
+  {Wsl.cua_ui_can_install(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, phase, can_inst)) == False{} : Bool}

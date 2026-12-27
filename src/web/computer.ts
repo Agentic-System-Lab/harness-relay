@@ -216,3 +216,23 @@ export function cuaRollback(view: ComputerSettingsView | undefined): { offered: 
   const offered = Boolean(view?.previous && !view.updating && view.rollback?.state !== 'running' && view.removal?.state !== 'running');
   return { offered, ...(offered ? { version: view!.previous } : {}), on: computersOn(view) };
 }
+
+/**
+ * Container engine setup state derived from `ComputerSettingsView.engine` (present on Linux and WSL2, where
+ * Cua uses Docker or Podman instead of its own VM; absent on macOS, native Windows, and `RELAY_COMPUTER`).
+ */
+export function computerEngineState(view: ComputerSettingsView | undefined): {
+  isWsl: boolean;
+  isLinux: boolean;
+  showSetup: boolean;
+  settingUp: boolean;
+  canInstall: boolean;
+} {
+  const engine = view?.engine;
+  if (!engine) return { isWsl: false, isLinux: false, showSetup: false, settingUp: false, canInstall: false };
+  const isWsl = engine.environment === 'desktop-wsl' || engine.environment === 'wsl';
+  const settingUp = engine.phase === 'installing' || engine.phase === 'restarting';
+  const showSetup = engine.state !== 'ready' || settingUp || engine.phase === 'failed';
+  const canInstall = Boolean(engine.canInstall && engine.state !== 'ready' && !settingUp);
+  return { isWsl, isLinux: true, showSetup, settingUp, canInstall };
+}

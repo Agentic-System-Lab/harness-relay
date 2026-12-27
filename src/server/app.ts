@@ -5836,6 +5836,22 @@ export function createApp({
     return c.json(await computer.settingsView(false, () => store.folders()));
   });
 
+  // Settings' guided container engine setup for Cua on Linux / WSL2: inside the Windows desktop app's
+  // `HarnessRelay` WSL2 distro this asks the desktop app to install and start Docker Engine (`docker.io`)
+  // as root (no UAC needed); on native Linux / standalone WSL2 it delegates to `appDependencies.installDocker()`.
+  app.post('/api/computer/docker/setup', async (c) => {
+    computer.refuseDirectImage();
+    if (desktopWsl?.status()?.runtime === 'wsl') {
+      const outcome = desktopWsl.setupDocker();
+      if (outcome === 'busy') throw new HttpError(409, t().computer.dockerBusy);
+      if (outcome !== 'started') throw new HttpError(400, t().appInstallManual);
+      return c.json(await computer.settingsView(false, () => store.folders()));
+    }
+    if (!appDependencies) throw new HttpError(400, t().appInstallManual);
+    await appDependencies.installDocker();
+    return c.json(await computer.settingsView(false, () => store.folders()));
+  });
+
   // The desktop image's download alone, which Settings polls while it runs (the computers are not listed).
   app.get('/api/computer/image', (c) => c.json({ image: computer.imageState() ?? null }));
 

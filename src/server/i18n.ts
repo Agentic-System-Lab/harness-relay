@@ -1479,6 +1479,9 @@ const zhTW = {
     stepRemove: '無法刪除電腦',
     stepList: '無法列出電腦',
     stepView: '無法取得 Cua 檢視器的連結',
+    noEngine:
+      '找不到可用的容器引擎（Docker 或 Podman）：在 Linux 與 WSL2 中，Cua 需要 Docker 或 Podman 才能下載並執行桌面電腦。請先完成上方的容器引擎設定，再重試。',
+    dockerBusy: '正在設定 WSL2 的 Docker 引擎，請稍候完成。',
     notOn: '電腦還沒開機',
     unknown: '這個 Harness Relay 沒有這台電腦',
     direct: {
@@ -3665,6 +3668,9 @@ const en: ServerMessages = {
     stepRemove: 'Could not delete the computer',
     stepList: 'Could not list the computers',
     stepView: "Could not get a link to Cua's viewer",
+    noEngine:
+      'No container engine (Docker or Podman) is reachable: on Linux and WSL2, Cua requires Docker or Podman to download and run Linux desktops. Finish the container engine setup above, then retry.',
+    dockerBusy: 'Docker Engine setup in WSL2 is already in progress.',
     notOn: 'The computer is not on',
     unknown: 'This Harness Relay has no such computer',
     direct: {

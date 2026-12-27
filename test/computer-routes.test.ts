@@ -17,6 +17,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const { Handovers } = await import('../src/server/browser/handover');
 const { AppDependencies } = await import('../src/server/appDependencies');
+const { DesktopWsl } = await import('../src/server/desktopWsl');
 const { ComputerService, computerName, folderKey } = await import('../src/server/computer/session');
 const { AuthStore, CODE_TTL_MS } = await import('../src/server/auth');
 const { createApp } = await import('../src/server/app');
@@ -56,6 +57,7 @@ describe('the computer over the HTTP API', () => {
     kept?: { previous: () => { version: string } | undefined; rollback: () => Promise<string> },
     // The computer beside Harness Relay (RELAY_COMPUTER): running, Compose's.
     direct = false,
+    desktopWsl?: InstanceType<typeof DesktopWsl>,
   ) => {
     const db = openDatabase(':memory:');
     const settings = new SettingsStore(db);
@@ -137,6 +139,7 @@ describe('the computer over the HTTP API', () => {
       providers: new ProviderService(settings),
       handovers,
       computer,
+      ...(desktopWsl ? { desktopWsl } : {}),
       ...(appDependencies ? { appDependencies } : {}),
     });
     store.create(structuredClone(conversation));
@@ -421,6 +424,30 @@ describe('the computer over the HTTP API', () => {
     const woke = t.wait(10_000, new AbortController().signal);
     expect((await post(path, { action: 'start', mode: 'computer' })).status).toBe(200);
     expect(await woke).toEqual({ action: 'start', mode: 'computer' });
+    await computer.shutdown();
+  });
+
+  it('starts Docker Engine setup in HarnessRelay WSL2 through POST /api/computer/docker/setup', async () => {
+    const sent: unknown[] = [];
+    let listener: ((wsl: import('../src/shared/types').DesktopWslStatus) => void) | undefined;
+    const desktopWsl = new DesktopWsl({
+      send: (m) => sent.push(m),
+      onWsl: (fn) => {
+        listener = fn;
+      },
+    });
+    listener?.({ runtime: 'wsl', phase: 'idle', hasNativeData: false, hasWslData: true, nativeWorktrees: 0 });
+    const { app, computer, headers, post } = await setup(true, undefined, undefined, false, desktopWsl);
+    // Signed-in and JSON only.
+    expect((await post('/api/computer/docker/setup', {}, HOST)).status).toBe(401);
+    expect((await app.request('/api/computer/docker/setup', { method: 'POST', headers, body: 'x' })).status).toBe(415);
+    // Triggers wsl-docker-setup IPC on the desktop parent.
+    const started = await post('/api/computer/docker/setup', {});
+    expect(started.status).toBe(200);
+    expect(sent).toEqual([{ type: 'wsl-docker-setup' }]);
+    // Second request while already installing returns 409.
+    const busy = await post('/api/computer/docker/setup', {}, { ...headers, 'x-relay-lang': 'en' });
+    expect(busy.status).toBe(409);
     await computer.shutdown();
   });
 });

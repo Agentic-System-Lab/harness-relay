@@ -23,6 +23,7 @@ import {
   HANDOVER_LIMITS,
   type ComputerAction,
   type ComputerControl,
+  type ComputerEngineView,
   type ComputerInput,
   type ComputerScreenEvent,
   type ComputerSettingsView,
@@ -40,7 +41,17 @@ import { cuaGuardGate, cuaRollbackOffered } from '../../shared/installLifecycle'
 import { HttpError } from '../errors';
 import { hiddenNatively, isGit, within } from '../files';
 import { currentLang, t, withLang } from '../i18n';
-import { cuaFailure, cuaLogLine, DESKTOP_IMAGE, desktopImage, lastJson, PULL_LOG, PullProgress, type CuaRunner } from './cua';
+import {
+  cuaFailure,
+  cuaLogLine,
+  DESKTOP_IMAGE,
+  desktopImage,
+  lastJson,
+  NO_CONTAINER_ENGINE,
+  PULL_LOG,
+  PullProgress,
+  type CuaRunner,
+} from './cua';
 import type { InstallGuard } from '../appDependencies';
 import { CUA_VERSION, cuaOutdated, type findCua } from './install';
 import type { McpToolResult } from './mcp';
@@ -80,6 +91,8 @@ export interface ComputerDeps {
   found?: () => ReturnType<typeof findCua>;
   /** Where Linux computers run here (`linuxRuntime()`): `builtin` for Cua's own VM, else the container engine. */
   runtime?: () => string | undefined;
+  /** Container engine probe on Linux / WSL2 (`probeComputerEngine()`), undefined on macOS / native Windows. */
+  engine?: () => Promise<ComputerEngineView | undefined>;
   /** Starts `cua mcp` for sandbox `ref` (`local:<name>`). */
   startMcp: (ref: string, onExit: (why: string) => void) => Promise<ComputerMcp>;
   /** The data folder, which names this server's computers apart from another's on the same Cua home. */
@@ -503,6 +516,8 @@ export class ComputerService {
     const ms = this.deps.createMs ?? 45 * 60_000;
     const first = await this.deps.run(args([]), { signal, timeoutMs: ms });
     if (first.code === 0) return;
+    if (NO_CONTAINER_ENGINE.test(first.stderr || first.stdout) && this.deps.runtime?.() !== 'builtin')
+      throw new ComputerError(() => t().computer.noEngine);
     if (!GVISOR_FAILURE.test(first.stderr) || signal?.aborted) throw new ComputerError(() => cuaFailure(first, t().computer.stepCreate));
     // A failed create deletes what it made; one with runc instead.
     const again = await this.deps.run(args(['--runtime', 'runc']), { signal, timeoutMs: ms });
@@ -1004,6 +1019,7 @@ export class ComputerService {
     }
     const outdated = cuaOutdated(found);
     const previous = this.updating || this.removal?.state === 'running' ? undefined : this.rollbackTo(found);
+    const engine = direct ? undefined : await this.deps.engine?.().catch(() => undefined);
     return {
       ...(found && !found.tooOld
         ? { cua: { version: found.version, own: found.own, path: found.bin, ...(outdated ? { outdated } : {}) } }
@@ -1015,6 +1031,7 @@ export class ComputerService {
       ...(previous ? { previous: previous.version } : {}),
       ...(this.updating ? { updating: true } : {}),
       ...(found && !found.tooOld && !direct ? { image: this.imageView() } : {}),
+      ...(engine ? { engine } : {}),
       ...(direct ? { direct: { address: direct.address, status: this.computers.get(DIRECT_KEY)?.status ?? 'off' } } : {}),
       ...(this.runtime ? { runtime: this.runtime } : {}),
       ...(this.removal ? { removal: this.removal.view() } : {}),
@@ -1390,7 +1407,11 @@ export class ComputerService {
         },
       });
       signal.throwIfAborted();
-      if (pulled.code !== 0) throw new ComputerError(() => cuaFailure(pulled, t().computer.image.stepPull));
+      if (pulled.code !== 0) {
+        if (NO_CONTAINER_ENGINE.test(pulled.stderr || pulled.stdout) && this.deps.runtime?.() !== 'builtin')
+          throw new ComputerError(() => t().computer.noEngine);
+        throw new ComputerError(() => cuaFailure(pulled, t().computer.image.stepPull));
+      }
       const result = lastJson(pulled.stdout) as { reference?: unknown } | undefined;
       if (typeof result?.reference === 'string') job.append(dataLine(result.reference) + '\n');
       this.recordImage();

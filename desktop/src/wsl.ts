@@ -52,6 +52,8 @@ export const WSL_DATA_DIR = `${WSL_ROOT}/data`;
 export const WSL_NODE_DIR = '/opt/harness-relay/node';
 /** Bump when `PROVISION_SCRIPT` changes what it sets up: a distribution set up by an older one is set up again. */
 export const PROVISION_VERSION = '2';
+/** Marker written inside `HarnessRelay` once Docker Engine was set up so subsequent launches auto-start `dockerd`. */
+export const WSL_DOCKER_MARKER = '/etc/harness-relay-docker';
 
 /**
  * The Node.js the server runs on there: the Node 24 LTS the server is built and tested on (as the
@@ -253,7 +255,102 @@ export const PROVISION_SCRIPT = [
   '  mv "$RELAY_NODE_DIR.new" "$RELAY_NODE_DIR"',
   '  changed=1',
   'fi',
+  'if [ -f /etc/harness-relay-docker ]; then echo docker; fi',
   'if [ -n "$changed" ]; then echo provisioned; else echo ready; fi',
+].join('\n');
+
+/**
+ * Run as root in `HarnessRelay`, fixed text: ensures Docker Engine (`dockerd`) is running without
+ * systemd (used on startup when `WSL_DOCKER_MARKER` exists, and after `INSTALL_DOCKER_SCRIPT`).
+ * Never fights an already-working Docker socket (such as Docker Desktop's WSL integration). Switches
+ * iptables to `iptables-legacy` when `nf_tables` NAT chains are unavailable on the WSL2 kernel,
+ * starts `containerd` and `dockerd` fully detached (closing inherited stdio so `wsl.exe` never
+ * hangs), and waits up to 20 s for `docker info` to answer. Prints `running`, `not-installed`, or
+ * `started`.
+ */
+export const START_DOCKER_SCRIPT = [
+  'set -eu',
+  'if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then',
+  '  echo running',
+  '  exit 0',
+  'fi',
+  'if [ ! -x /usr/bin/dockerd ]; then',
+  '  echo not-installed',
+  '  exit 0',
+  'fi',
+  'if ! iptables -t nat -L >/dev/null 2>&1 && [ -x /usr/sbin/iptables-legacy ]; then',
+  '  update-alternatives --set iptables /usr/sbin/iptables-legacy >/dev/null 2>&1 || true',
+  '  if [ -x /usr/sbin/ip6tables-legacy ]; then',
+  '    update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy >/dev/null 2>&1 || true',
+  '  fi',
+  'fi',
+  'if [ -x /usr/bin/containerd ] && [ ! -S /run/containerd/containerd.sock ]; then',
+  '  setsid /usr/bin/containerd </dev/null >/var/log/harness-relay-containerd.log 2>&1 &',
+  '  i=0',
+  '  while [ "$i" -lt 20 ] && [ ! -S /run/containerd/containerd.sock ]; do',
+  '    sleep 0.5',
+  '    i=$((i + 1))',
+  '  done',
+  'fi',
+  'alive=',
+  'if [ -f /var/run/docker.pid ]; then',
+  '  pid=$(cat /var/run/docker.pid 2>/dev/null || true)',
+  '  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then',
+  '    alive=1',
+  '  else',
+  '    rm -f /var/run/docker.pid',
+  '  fi',
+  'fi',
+  'if [ -z "$alive" ]; then',
+  '  setsid /usr/bin/dockerd </dev/null >/var/log/harness-relay-dockerd.log 2>&1 &',
+  'fi',
+  'i=0',
+  'while [ "$i" -lt 40 ]; do',
+  '  if docker info >/dev/null 2>&1; then',
+  '    echo started',
+  '    exit 0',
+  '  fi',
+  '  sleep 0.5',
+  '  i=$((i + 1))',
+  'done',
+  'tail -n 30 /var/log/harness-relay-dockerd.log >&2 || true',
+  'exit 1',
+].join('\n');
+
+/**
+ * Run as root in `HarnessRelay`, fixed text: installs Ubuntu's `docker.io` package, adds
+ * `$RELAY_WSL_USER` to the `docker` group, and writes `WSL_DOCKER_MARKER` so future starts launch
+ * `dockerd` automatically. Skips installation (`external`) if Docker Desktop's WSL integration is
+ * already providing a working Docker socket without a local `dockerd`. Prints `external`,
+ * `installed:restart` (when group membership changed so the WSL server must restart to pick up the
+ * `docker` group), or `installed:ready`.
+ */
+export const INSTALL_DOCKER_SCRIPT = [
+  'set -eu',
+  'case "$(uname -r)" in',
+  '  *-microsoft-standard*|*WSL2*) ;;',
+  '  *) echo "This distribution runs as WSL1" >&2; exit 4 ;;',
+  'esac',
+  'if [ ! -x /usr/bin/dockerd ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then',
+  '  echo external',
+  '  exit 0',
+  'fi',
+  'export DEBIAN_FRONTEND=noninteractive',
+  'apt_get() { apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold "$@"; }',
+  'if [ ! -x /usr/bin/dockerd ] || ! command -v docker >/dev/null 2>&1; then',
+  '  dpkg --force-confold --configure -a || true',
+  '  apt_get update -q',
+  '  apt_get -f install -y -q',
+  '  apt_get install -y -q --no-install-recommends docker.io',
+  'fi',
+  'getent group docker >/dev/null 2>&1 || groupadd docker',
+  'restart=',
+  'if ! id -nG "$RELAY_WSL_USER" | tr " " "\\n" | grep -qx docker; then',
+  '  usermod -aG docker "$RELAY_WSL_USER"',
+  '  restart=1',
+  'fi',
+  'printf "1\\n" > /etc/harness-relay-docker',
+  'if [ -n "$restart" ]; then echo installed:restart; else echo installed:ready; fi',
 ].join('\n');
 
 /**
@@ -649,6 +746,10 @@ export async function prepareWsl(o: {
     log(`[app] WSL2: ${distro} set up; restarting it`);
     await o.host.run(['--terminate', distro], { timeoutMs: 60_000 });
   }
+  if (/\bdocker\b/.test(provision.stdout)) {
+    const docker = await ensureWslDocker({ host: o.host, distro, log });
+    if (!docker.ok) log(`[app] WSL2: Docker did not start on boot (${docker.detail})`);
+  }
   const src = wslPathOf(o.serverSrc, distro);
   if (!src) return fail('failed', undefined, `The app's server folder (${o.serverSrc}) is not on a drive WSL reaches. `);
   const dest = posix.join(WSL_ROOT, 'server', o.key);
@@ -758,6 +859,59 @@ export async function upgradeWsl(host: WslHost, distro = WSL_DISTRO): Promise<st
   const r = await host.run(['-d', distro, '-u', 'root', '--exec', '/bin/sh', '-c', UPGRADE_SCRIPT], { timeoutMs: 30 * 60_000 });
   const said = wslText(`${r.stdout}\n${r.stderr}`).trim();
   return r.code === 0 ? (said.split('\n').at(-1) ?? '') : `failed (${r.code}): ${said.slice(-600)}`;
+}
+
+/** Starts `dockerd` inside `distro` when installed and not already running (`START_DOCKER_SCRIPT`). */
+export async function ensureWslDocker(o: {
+  host: WslHost;
+  distro?: string;
+  log?: (line: string) => void;
+}): Promise<{ ok: true; state: 'running' | 'started' | 'not-installed' } | { ok: false; detail: string }> {
+  const distro = o.distro ?? WSL_DISTRO;
+  const r = await o.host.run(['-d', distro, '-u', 'root', '--exec', '/bin/sh', '-c', START_DOCKER_SCRIPT], { timeoutMs: 60_000 });
+  const out = wslText(r.stdout).trim();
+  if (r.code !== 0) {
+    const detail = wslText(`${r.stderr}\n${r.stdout}`).trim().slice(-800) || `exit code ${r.code ?? 'none'}`;
+    return { ok: false, detail };
+  }
+  const last = out.split(/\r?\n/).at(-1)?.trim();
+  const state = last === 'running' ? 'running' : last === 'not-installed' ? 'not-installed' : 'started';
+  o.log?.(`[app] WSL2: Docker ${state}`);
+  return { ok: true, state };
+}
+
+export type WslDockerSetupResult = { ok: true; needsRestart: boolean; source: 'external' | 'engine' } | { ok: false; detail: string };
+
+/**
+ * Installs and starts Docker Engine inside `HarnessRelay` WSL2 (`INSTALL_DOCKER_SCRIPT` followed by
+ * `START_DOCKER_SCRIPT`). Returns `needsRestart: true` when `relay` was just added to the `docker`
+ * group so the caller restarts the WSL server to pick up the new group membership.
+ */
+export async function setupWslDocker(o: { host: WslHost; distro?: string; log?: (line: string) => void }): Promise<WslDockerSetupResult> {
+  const distro = o.distro ?? WSL_DISTRO;
+  const log = o.log ?? (() => {});
+  log(`[app] WSL2: setting up Docker Engine in ${distro}`);
+  const install = await o.host.run(['-d', distro, '-u', 'root', '--exec', '/bin/sh', '-c', INSTALL_DOCKER_SCRIPT], {
+    vars: { RELAY_WSL_USER: WSL_USER },
+    timeoutMs: 20 * 60_000,
+  });
+  if (install.code !== 0) {
+    const detail = wslText(`${install.stderr}\n${install.stdout}`).trim().slice(-800) || `exit code ${install.code ?? 'none'}`;
+    log(`[app] WSL2: Docker install failed: ${detail}`);
+    return { ok: false, detail };
+  }
+  const out = wslText(install.stdout).trim();
+  const last = out.split(/\r?\n/).at(-1)?.trim();
+  if (last === 'external') {
+    log('[app] WSL2: using existing Docker socket (Docker Desktop integration)');
+    return { ok: true, needsRestart: false, source: 'external' };
+  }
+  const started = await ensureWslDocker({ host: o.host, distro, log });
+  if (!started.ok) {
+    log(`[app] WSL2: Docker daemon failed to start: ${started.detail}`);
+    return { ok: false, detail: started.detail };
+  }
+  return { ok: true, needsRestart: last === 'installed:restart', source: 'engine' };
 }
 
 // --- Guided WSL2 install / update & auto-apply -------------------------------------------------

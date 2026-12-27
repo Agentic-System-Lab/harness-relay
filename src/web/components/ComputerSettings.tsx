@@ -1,11 +1,13 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import type { ComputerSettingsView } from '../../shared/types';
+import type { ComputerEngineView, ComputerSettingsView } from '../../shared/types';
 import { api } from '../api';
 import { logTail } from '../clis';
-import { cuaRollback, cuaUpdate } from '../computer';
+import { computerEngineState, cuaRollback, cuaUpdate } from '../computer';
 import { useT } from '../i18n';
 import { AppDependencyInstall, DownloadProgress } from './AppDependencyInstall';
 import { AppRow } from './AppRow';
+import { CopyButton } from './CopyButton';
+import { LogoSpinner } from './Logo';
 
 /**
  * Settings → Common apps → Computer (Cua): installing Cua on its own (Harness Relay's copy, or the user's
@@ -22,17 +24,18 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
   const [removing, setRemoving] = useState<string>();
+  const [startingDocker, setStartingDocker] = useState(false);
   // Removed (or not completely) is said only in the page that asked: a later visit shows the row as it is.
   const [removedHere, setRemovedHere] = useState(false);
   // So is how a rollback ended.
   const [rolledBackHere, setRolledBackHere] = useState(false);
 
-  const load = useCallback(async (check = false) => {
+  const load = useCallback(async (check = false, silent = false) => {
     try {
       setView(await api.computerSettings(check));
       setError('');
     } catch (err) {
-      setError((err as Error).message);
+      if (!silent) setError((err as Error).message);
     }
   }, []);
   useEffect(() => {
@@ -48,6 +51,7 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
   // turned off), until the update ended.
   const uninstalling = view?.removal?.state === 'running';
   const updating = Boolean(view?.updating);
+  const engineState = computerEngineState(view);
   useEffect(() => {
     if (!updating) return;
     const timer = setInterval(() => void load(), 2000);
@@ -58,6 +62,26 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
     const timer = setInterval(() => void load(), 1500);
     return () => clearInterval(timer);
   }, [uninstalling, load]);
+  // While Docker Engine is being installed or the WSL server is restarting to pick up the docker group, poll
+  // silently so brief disconnects during the restart do not flash an error.
+  useEffect(() => {
+    if (!engineState.settingUp) return;
+    const timer = setInterval(() => void load(false, true), 2000);
+    return () => clearInterval(timer);
+  }, [engineState.settingUp, load]);
+  const setupDocker = async () => {
+    if (startingDocker || !engineState.canInstall) return;
+    if (view?.engine?.environment === 'desktop-wsl' && !confirm(r.engine.confirmDesktopWsl)) return;
+    setStartingDocker(true);
+    try {
+      setView(await api.setupComputerDocker());
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setStartingDocker(false);
+    }
+  };
   // While its desktop image downloads, how far it is: the download alone (the computers are not listed for
   // it), one request at a time; the whole row again once it ended.
   const downloading = view?.image?.job?.state === 'running';
@@ -145,7 +169,9 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
   // Harness Relay's own cua, older than the version it installs now (or too old): Update installs that one over
   // it, once the user said yes to turning off the computers that are on.
   const { offered: updatable } = cuaUpdate(view);
-  const about = [view && (!view.cua || updatable) ? r.installs(view.installs) : '', view && !view.direct ? r.where : '']
+  const whereText =
+    !view || view.direct ? '' : engineState.isWsl ? r.whereWsl(view.engine?.distro) : engineState.isLinux ? r.whereLinux : r.where;
+  const about = [view && (!view.cua || updatable) ? r.installs(view.installs) : '', whereText]
     .filter(Boolean)
     .join(t.filesEdit.sentenceGap);
   // Asked with the computers on as they are now, not as when the row was loaded.
@@ -213,8 +239,22 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
           )}
         </div>
       )}
+      {view?.engine && engineState.showSetup && !uninstalling && !updating && (
+        <ComputerEngine
+          engine={view.engine}
+          busy={startingDocker || engineState.settingUp}
+          canInstall={engineState.canInstall}
+          onSetup={() => void setupDocker()}
+          onRecheck={() => void load()}
+        />
+      )}
       {view?.cua && view.image && !uninstalling && !updating && (
-        <ComputerImage image={view.image} onDownload={() => void downloadImage()} onCancel={() => void cancelImage()} />
+        <ComputerImage
+          image={view.image}
+          isLinux={engineState.isLinux}
+          onDownload={() => void downloadImage()}
+          onCancel={() => void cancelImage()}
+        />
       )}
       {view?.direct && (
         // The computer beside Harness Relay (RELAY_COMPUTER): every chat's, which Compose starts and stops.
@@ -307,15 +347,96 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
 }
 
 /**
+ * Container engine (Docker / Podman) status & guided setup on Linux and WSL2, where Cua has no built-in VM.
+ * Inside the Windows desktop app's `HarnessRelay` WSL2 distro, offers a one-click Docker Engine setup plus
+ * Docker Desktop WSL integration instructions.
+ */
+function ComputerEngine({
+  engine,
+  busy,
+  canInstall,
+  onSetup,
+  onRecheck,
+}: {
+  engine: ComputerEngineView;
+  busy: boolean;
+  canInstall: boolean;
+  onSetup: () => void;
+  onRecheck: () => void;
+}) {
+  const t = useT();
+  const e = t.apps.computerRow.engine;
+  const isWsl = engine.environment === 'desktop-wsl' || engine.environment === 'wsl';
+  const summary =
+    engine.environment === 'desktop-wsl'
+      ? e.desktopWslIntro
+      : engine.environment === 'wsl'
+        ? engine.state === 'stopped'
+          ? e.wslStopped(engine.distro)
+          : engine.state === 'permission'
+            ? e.wslPermission(engine.distro)
+            : e.wslMissing(engine.distro)
+        : engine.state === 'stopped'
+          ? e.linuxStopped
+          : engine.state === 'permission'
+            ? e.linuxPermission
+            : e.linuxMissing;
+
+  return (
+    <div className="computer-engine">
+      <h5>{e.title}</h5>
+      <p className="small">{summary}</p>
+      {isWsl && <p className="small muted">{e.dockerDesktopHint(engine.distro ?? 'HarnessRelay')}</p>}
+      {busy && (
+        <div className="login-panel running" aria-live="polite">
+          <div className="login-state">
+            <LogoSpinner />
+            <strong>{engine.phase === 'restarting' ? e.restarting : e.installing}</strong>
+          </div>
+        </div>
+      )}
+      {engine.phase === 'failed' && engine.error && (
+        <p className="error-line" role="alert">
+          {e.failed} {engine.error}
+        </p>
+      )}
+      {!busy && (
+        <div className="computer-engine-actions">
+          {canInstall && (
+            <button type="button" className="primary small-button computer-engine-action" onClick={onSetup}>
+              {engine.environment === 'desktop-wsl' ? e.installDesktopWsl : e.installLinux}
+            </button>
+          )}
+          <button type="button" className="ghost small-button" onClick={onRecheck}>
+            {t.apps.checkAgain}
+          </button>
+        </div>
+      )}
+      {!busy && engine.command && (
+        <details className="sandbox-wsl-manual" open={!canInstall}>
+          <summary className="small muted">{engine.environment === 'desktop-wsl' ? e.manualDesktopWsl : e.manualCommand}</summary>
+          <div className="sandbox-by-hand">
+            <pre className="cli-install-log">{engine.command}</pre>
+            <CopyButton text={() => engine.command ?? ''} className="ghost small-button" />
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/**
  * The desktop image computers are made from: its download as it goes (bytes once Docker's pull says, else
  * that it is being prepared), downloaded, or a button to download it (again, after a failure: why, and its log).
  */
 function ComputerImage({
   image,
+  isLinux,
   onDownload,
   onCancel,
 }: {
   image: NonNullable<ComputerSettingsView['image']>;
+  isLinux: boolean;
   onDownload: () => void;
   onCancel: () => void;
 }) {
@@ -333,7 +454,7 @@ function ComputerImage({
             <DownloadProgress done={job.progress.done} total={job.progress.total} />
           ) : (
             <p className="small muted" role="status">
-              {r.imagePreparing}
+              {isLinux ? r.imagePreparingLinux : r.imagePreparing}
             </p>
           )}
           <button type="button" className="ghost small-button" onClick={onCancel}>
@@ -357,7 +478,7 @@ function ComputerImage({
               <pre className="cli-install-log">{logTail(job.log)}</pre>
             </details>
           )}
-          <p className="small muted">{r.imageMissing}</p>
+          <p className="small muted">{isLinux ? r.imageMissingLinux : r.imageMissing}</p>
           <button type="button" className="ghost small-button" onClick={onDownload}>
             {failed ? r.imageRetry : r.imageDownload}
           </button>

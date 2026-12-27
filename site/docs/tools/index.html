@@ -652,8 +652,8 @@
               directly. Cua is never updated by itself: when a newer Relay installs a newer Cua, this row offers <b>Update Cua</b>,
               which asks before it turns off the computers that are on (their files stay), and keeps the version you had if it fails.
               It also keeps that version beside the new one: if the new one gives trouble, the row offers <b>Roll back to Cua</b>,
-              which puts it back the same way. Cua needs, on macOS, nothing more (it runs its own Linux virtual machine); on Linux, Docker or Podman; on
-              Windows, WSL 2, which needs virtualization turned on (inside a virtual machine, nested virtualization, which
+              which puts it back the same way. Cua needs, on macOS, nothing more (it runs its own Linux virtual machine); on Linux and in WSL2 (including the Windows desktop app's default <code>HarnessRelay</code> WSL2 environment), Docker or Podman—in the Windows desktop app's WSL2 environment, this row offers <b>Install and start Docker in WSL2</b> to set up Docker Engine in one click without Docker Desktop, or you can enable Docker Desktop's WSL integration; on
+              native Windows, WSL 2, which needs virtualization turned on (inside a virtual machine, nested virtualization, which
               not every one passes on to Windows).</p>
           <p>The chats in one folder share one computer: its files, installed apps and sign-ins, and who has
               control of it. A chat in another folder gets its own. It starts the first time it is used. Once Relay has

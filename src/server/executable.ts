@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { accessSync, constants, createReadStream, readFileSync, statSync } from 'node:fs';
+import { release as osRelease } from 'node:os';
 import { posix, win32 } from 'node:path';
 
 /** Where Homebrew puts its commands when the server PATH does not include them. */
@@ -40,6 +41,19 @@ export function wslDrives(): string[] {
 /** Whether `dir` is one of the Windows drives WSL mounts (`wslDrives()`) or inside one. */
 export const onWindowsDrive = (dir: string, mounts: readonly string[] = wslDrives()): boolean =>
   mounts.some((d) => dir === d || dir.startsWith(d.endsWith('/') ? d : `${d}/`));
+
+/** Whether this process runs in Linux under Windows Subsystem for Linux (WSL). */
+export function isWsl(
+  platform: NodeJS.Platform = process.platform,
+  kernel: string = osRelease(),
+  env: NodeJS.ProcessEnv = process.env,
+  mounts?: readonly string[],
+): boolean {
+  if (platform !== 'linux') return false;
+  if (/microsoft|wsl/i.test(kernel)) return true;
+  if (env.WSL_DISTRO_NAME?.trim() || env.WSL_INTEROP?.trim()) return true;
+  return (mounts ?? wslDrives()).length > 0;
+}
 
 /**
  * The folders of a PATH that programs are looked for in on macOS and Linux. In WSL, not those on the
