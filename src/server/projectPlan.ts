@@ -176,6 +176,7 @@ How to plan:
       : ''
   }
 - For each chat: a short title (at most 60 characters) that says what it does; what it handles, in one sentence, which the other chats read; and its first message, what its team should do, as the user would ask it: self-contained, naming the other chats (by their titles) it needs something from or gives something to. A chat others wait for is told to send each of them a message by name once its part is done and shared; a chat that waits is told what it waits for, and to start once that message comes.
+- When the project produces a website or web app, instruct the integration or acceptance chat to verify the built app with Harness Relay's preview_verify tool (confirming it builds, starts, and renders cleanly inside Relay's real preview with zero console, CSP, failed-asset, or blank-page errors) before sharing or declaring the deliverable done.
 - For each chat, the titles of the other chats of this plan it depends on (needs a result from before it can do its part), in "dependsOn": none for a chat that can start at once. The user sees them on the project's map, and each chat's agents are told them. Never make chats depend on each other in a loop.
 - Write in the language the goal is written in.
 

@@ -18,10 +18,12 @@ import {
  * Pure invariants for Ask the Project (read-only lead member Q&A & task routing on the project board)
  * and Project Messages time sorting.
  * Mirrors `default_message_target`, `composer_broadcast_idle_hint`, `composer_submit_wakes_task`,
- * `ask_route_target_allowed`, `ask_route_wakes_task`, `ask_adjustment_starts_review`,
- * `task_message_visible_to_thread`, `project_ask_commit_allowed`, `project_ask_can_send`,
- * `default_message_sort`, `project_message_time_order`, `project_ask_apply_delta`, and
- * `project_ask_merge_message` in `bend/projects.bend`.
+ * `project_ask_auto_opens_panel`, `ask_route_target_allowed`, `ask_route_wakes_task`,
+ * `ask_adjustment_starts_review`, `task_message_visible_to_thread`, `project_ask_commit_allowed`,
+ * `project_ask_can_send`, `project_ask_has_content`, `project_ask_can_edit`,
+ * `project_ask_uploads_allowed`, `project_ask_toolless`, `default_message_sort`,
+ * `project_message_time_order`, `project_ask_apply_delta`, and `project_ask_merge_message`
+ * in `bend/projects.bend`.
  */
 
 export type MessageOrderCmp = 'lt' | 'eq' | 'gt';
@@ -95,6 +97,40 @@ export function composerShowsIdleBroadcastHint(target: ProjectMessageTargetKind,
  */
 export function composerSubmitWakesTask(target: ProjectMessageTargetKind, recipientExists: boolean): boolean {
   return target === 'named-task' && recipientExists;
+}
+
+/**
+ * Whether submitting the project page's message composer directly opens the lead member's answer
+ * panel (`project_ask_auto_opens_panel` in `bend/projects.bend`):
+ * opens immediately ONLY when asking the lead member (`'ask-lead'`) succeeded while still on the
+ * same project visit, for the same project, with a non-empty ask thread id.
+ */
+export function projectAskAutoOpensPanel(
+  target: ProjectMessageTargetKind,
+  succeeded: boolean,
+  sameSession: boolean,
+  sameProject: boolean,
+  hasAskId: boolean,
+): boolean {
+  return target === 'ask-lead' && succeeded && sameSession && sameProject && hasAskId;
+}
+
+/**
+ * Resolves the `ProjectAskThread` to auto-open in the lead answer panel right after submitting an
+ * Ask-the-Project question on the project page, returning `null` whenever `projectAskAutoOpensPanel()`
+ * does not hold.
+ */
+export function resolveAutoOpenProjectAsk(
+  target: ProjectMessageTargetKind,
+  response: { thread?: ProjectAskThread } | null | undefined,
+  sameSession: boolean,
+  currentGroupId: string,
+): ProjectAskThread | null {
+  const thread = response?.thread;
+  const askId = thread?.id?.trim() ?? '';
+  const sameProject = Boolean(thread && thread.groupId === currentGroupId);
+  if (!projectAskAutoOpensPanel(target, Boolean(thread), sameSession, sameProject, askId.length > 0)) return null;
+  return thread!;
 }
 
 /**
@@ -332,15 +368,6 @@ export function projectAskHeaderOpenTarget(hasStreaming: boolean, hasHistory: bo
 }
 
 /**
- * Whether submitting a project message auto-opens the right-hand Ask-the-Project side panel
- * (`project_ask_auto_opens_panel` in `bend/projects.bend`): true iff the recipient is `'ask-lead'`,
- * the request succeeded, and a thread id was returned.
- */
-export function projectAskAutoOpensPanel(target: ProjectMessageTargetKind, succeeded: boolean, hasThreadId: boolean): boolean {
-  return target === 'ask-lead' && succeeded && hasThreadId;
-}
-
-/**
  * Context-aware starter chip scenario classifier (`project_ask_scenario` in `bend/projects.bend`).
  */
 export function projectAskScenario(phase: ProjectProgressPhase, hasTrouble: boolean, isComplete: boolean): ProjectAskScenario {
@@ -431,9 +458,7 @@ export function summarizeProjectAsks(
     : threads.some((th) => th.status === 'aborted')
       ? 'aborted'
       : 'none';
-  const latestTerminalUnread = latestReadableTerminal
-    ? projectAskIsUnread(true, latestReadableTerminal.updatedAt > seenAt, false)
-    : false;
+  const latestTerminalUnread = latestReadableTerminal ? projectAskIsUnread(true, latestReadableTerminal.updatedAt > seenAt, false) : false;
   const viewingLatest = Boolean(latestReadableTerminal && openAskId === latestReadableTerminal.threadId);
   const buttonStatus = projectAskButtonStatus(Boolean(streamingItem), latestTerminalStatus, latestTerminalUnread, viewingLatest);
   const headerOpenTarget = projectAskHeaderOpenTarget(Boolean(streamingItem), threads.length > 0);

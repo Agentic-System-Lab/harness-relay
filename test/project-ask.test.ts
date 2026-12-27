@@ -31,6 +31,7 @@ import {
   projectAskToolless,
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
+  resolveAutoOpenProjectAsk,
   summarizeProjectAsks,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
@@ -104,6 +105,36 @@ describe('Ask the Project — pure logic & server validation', () => {
     expect(composerSubmitWakesTask('all-tasks', true)).toBe(false);
     expect(composerSubmitWakesTask('named-task', false)).toBe(false);
     expect(composerSubmitWakesTask('named-task', true)).toBe(true);
+
+    // Auto-opening the lead answer panel after submitting the project page's message composer.
+    expect(projectAskAutoOpensPanel('ask-lead', true, true, true, true)).toBe(true);
+    expect(projectAskAutoOpensPanel('all-tasks', true, true, true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('named-task', true, true, true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', false, true, true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', true, false, true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', true, true, false, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', true, true, true, false)).toBe(false);
+
+    const sampleAskThread: ProjectAskThread = {
+      id: 'ask-auto-1',
+      groupId: 'proj-1',
+      messageId: 'msg-1',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      createdAt: 100,
+      updatedAt: 100,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Progress?', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: '', status: 'streaming', createdAt: 100 },
+      ],
+    };
+    expect(resolveAutoOpenProjectAsk('ask-lead', { thread: sampleAskThread }, true, 'proj-1')).toBe(sampleAskThread);
+    expect(resolveAutoOpenProjectAsk('ask-lead', { thread: sampleAskThread }, false, 'proj-1')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('ask-lead', { thread: sampleAskThread }, true, 'proj-2')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('ask-lead', { thread: { ...sampleAskThread, id: '  ' } }, true, 'proj-1')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('ask-lead', null, true, 'proj-1')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('all-tasks', { thread: sampleAskThread }, true, 'proj-1')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('named-task', { thread: sampleAskThread }, true, 'proj-1')).toBeNull();
 
     expect(canRouteAskToTask(true, false)).toBe(true);
     expect(canRouteAskToTask(true, true)).toBe(false);
@@ -1630,12 +1661,6 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
     expect(projectAskHeaderOpenTarget(false, true)).toBe('latest');
     expect(projectAskHeaderOpenTarget(false, false)).toBe('new');
 
-    expect(projectAskAutoOpensPanel('ask-lead', true, true)).toBe(true);
-    expect(projectAskAutoOpensPanel('ask-lead', false, true)).toBe(false);
-    expect(projectAskAutoOpensPanel('ask-lead', true, false)).toBe(false);
-    expect(projectAskAutoOpensPanel('all-tasks', true, true)).toBe(false);
-    expect(projectAskAutoOpensPanel('named-task', true, true)).toBe(false);
-
     expect(projectAskScenario('clarifying', true, false)).toBe('clarifying');
     expect(projectAskScenario('planning', false, false)).toBe('planning');
     expect(projectAskScenario('plan-review', false, false)).toBe('planning');
@@ -1649,7 +1674,7 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
     expect(projectAskShowsDiagnose('clarifying', true)).toBe(false);
     expect(projectAskShowsDiagnose('no-tasks', true)).toBe(false);
 
-    for (const entry of ['header', 'quick-bar', 'starter-chip', 'diagnose', 'composer-ask'] as const) {
+    for (const entry of ['header', 'quick-bar', 'starter-chip', 'diagnose', 'prioritize', 'composer-ask'] as const) {
       expect(projectAskEntryWakesTask(entry)).toBe(false);
     }
 
@@ -1668,6 +1693,45 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
     const afterAdvance = markProjectAskSeenValue({ g1: 100 }, 'g1', 250);
     expect(afterAdvance).toEqual({ g1: 250 });
     expect(markProjectAskSeenValue(afterAdvance, 'g1', 200)).toEqual({ g1: 250 });
+    let manySeen: Record<string, number> = {};
+    for (let i = 1; i <= 210; i++) manySeen = markProjectAskSeenValue(manySeen, `proj-${i}`, i * 10);
+    expect(Object.keys(manySeen)).toHaveLength(200);
+    expect(manySeen['proj-210']).toBe(2100);
+    expect(manySeen['proj-1']).toBeUndefined();
+
+    // Empty, streaming, unread-error, and aborted-over-unread summary edge cases.
+    expect(summarizeProjectAsks([], 0, null)).toMatchObject({
+      threads: [],
+      buttonStatus: 'idle',
+      headerOpenTarget: 'new',
+      headerTargetId: null,
+    });
+    const streamingSummary = summarizeProjectAsks([], 0, null, [
+      { threadId: 'ask-s', messageId: 'm-s', question: 'Live?', status: 'streaming', turns: 1, updatedAt: 500 },
+    ]);
+    expect(streamingSummary.buttonStatus).toBe('streaming');
+    expect(streamingSummary.headerOpenTarget).toBe('streaming');
+    expect(streamingSummary.headerTargetId).toBe('ask-s');
+
+    const errorSummary = summarizeProjectAsks([], 0, null, [
+      { threadId: 'ask-e', messageId: 'm-e', question: 'Err?', status: 'error', turns: 1, updatedAt: 600 },
+    ]);
+    expect(errorSummary.buttonStatus).toBe('unread-error');
+    expect(errorSummary.threads[0]!.unread).toBe(true);
+
+    // A newer aborted ask stays idle by itself and never masks an older unread done/error answer.
+    const abortedOnly = summarizeProjectAsks([], 0, null, [
+      { threadId: 'ask-ab', messageId: 'm-ab', question: 'Stopped', status: 'aborted', turns: 1, updatedAt: 700 },
+    ]);
+    expect(abortedOnly.buttonStatus).toBe('idle');
+    const abortedOverDone = summarizeProjectAsks([], 0, null, [
+      { threadId: 'ask-ab', messageId: 'm-ab', question: 'Stopped', status: 'aborted', turns: 1, updatedAt: 700 },
+      { threadId: 'ask-ok', messageId: 'm-ok', question: 'Earlier answer', status: 'done', turns: 1, updatedAt: 600 },
+    ]);
+    expect(abortedOverDone.buttonStatus).toBe('unread-done');
+    expect(abortedOverDone.latestTerminalUpdatedAt).toBe(600);
+    expect(abortedOverDone.threads[0]!.unread).toBe(false);
+    expect(abortedOverDone.threads[1]!.unread).toBe(true);
 
     // Starter chips & contextual diagnosis/prioritization prompts in both locales.
     for (const locale of [en, zhTW]) {
@@ -1713,21 +1777,32 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
       expect(askMsgs).toHaveLength(2);
       expect(askMsgs[0]!.ask!.updatedAt).toBeGreaterThan(0);
       expect(askMsgs[1]!.ask!.updatedAt).toBeGreaterThanOrEqual(askMsgs[0]!.ask!.updatedAt!);
+      expect(board.asks?.map((a) => a.threadId)).toEqual([second.thread.id, first.thread.id]);
 
-      const unreadSummary = summarizeProjectAsks(board.messages, 0, null);
+      const unreadSummary = summarizeProjectAsks(board.messages, 0, null, board.asks);
       expect(unreadSummary.threads.map((th) => th.threadId)).toEqual([second.thread.id, first.thread.id]);
       expect(unreadSummary.buttonStatus).toBe('unread-done');
       expect(unreadSummary.headerOpenTarget).toBe('latest');
       expect(unreadSummary.headerTargetId).toBe(second.thread.id);
 
       // Viewing the latest thread clears the unread button status.
-      const viewingSummary = summarizeProjectAsks(board.messages, 0, second.thread.id);
+      const viewingSummary = summarizeProjectAsks(board.messages, 0, second.thread.id, board.asks);
       expect(viewingSummary.buttonStatus).toBe('idle');
 
       // Marking seen up to latestTerminalUpdatedAt keeps it idle even after closing the panel.
-      const seenSummary = summarizeProjectAsks(board.messages, unreadSummary.latestTerminalUpdatedAt!, null);
+      const seenSummary = summarizeProjectAsks(board.messages, unreadSummary.latestTerminalUpdatedAt!, null, board.asks);
       expect(seenSummary.buttonStatus).toBe('idle');
       expect(seenSummary.threads.every((th) => !th.unread)).toBe(true);
+
+      // Even after >100 newer project messages push the asks out of `board.messages` (capped at 100),
+      // `board.asks` still preserves full Q&A history and unread status.
+      for (let i = 0; i < 110; i++) store.addTaskMessage('p-meta', { text: `Status update ${i}` });
+      const busyBoard = store.taskBoard('p-meta')!;
+      expect(busyBoard.messages.some((m) => m.toLead)).toBe(false);
+      expect(busyBoard.asks?.map((a) => a.threadId)).toEqual([second.thread.id, first.thread.id]);
+      const busySummary = summarizeProjectAsks(busyBoard.messages, 0, null, busyBoard.asks);
+      expect(busySummary.threads).toHaveLength(2);
+      expect(busySummary.buttonStatus).toBe('unread-done');
     } finally {
       runners.claude = origRunner;
     }

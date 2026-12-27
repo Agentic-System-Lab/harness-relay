@@ -422,6 +422,7 @@ describe('tool filter & content media extraction (agents/media.ts)', () => {
     expect(isGatewayToolName('harness-relay:browser_screenshot')).toBe(true);
     expect(isGatewayToolName('mcp__harness-relay__computer_screenshot')).toBe(true);
     expect(isGatewayToolName('preview_observe')).toBe(true);
+    expect(isGatewayToolName('preview_verify')).toBe(true);
     expect(isGatewayToolName('meeting_transcript')).toBe(true);
     expect(isGatewayToolName('mcp__imagegen__generate_image')).toBe(false);
     expect(isGatewayToolName('mcp__tts__text_to_speech')).toBe(false);

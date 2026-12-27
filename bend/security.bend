@@ -560,3 +560,72 @@ def win_update_allowed(current: WinCurrentSig, installer_valid: Bool, signer_mat
       True{}
     case _ _ _:
       False{}
+
+# End-to-end real-preview verification (`preview_verify`, src/server/previewVerify.ts).
+# Strictly conversation-isolated and read-only (`TierRead`).
+# Verifying an existing session or static preview is allowed at any permission (including unattended);
+# starting an ephemeral npm (`build`/`server`) preview requires interactive (`unattended = False`) edit or full;
+# starting an ephemeral container (`Dockerfile`/`compose`) preview requires interactive (`unattended = False`) full.
+type PreviewVerifyMode is Data:
+  PVModeStatic{}
+  PVModeBuild{}
+  PVModeServer{}
+  PVModeContainer{}
+
+type PreviewVerifyPerm is Data:
+  PVPermReadOnly{}
+  PVPermEdit{}
+  PVPermFull{}
+
+def preview_verify_allowed(
+  same_conversation: Bool,
+  tier: GatewayTier,
+  mode: PreviewVerifyMode,
+  perm: PreviewVerifyPerm,
+  uses_existing: Bool,
+  unattended: Bool
+) -> Bool:
+  match same_conversation tier mode perm uses_existing unattended:
+    case True{} TierRead{} _ _ True{} _:
+      True{}
+    case True{} TierRead{} PVModeStatic{} _ False{} _:
+      True{}
+    case True{} TierRead{} PVModeBuild{} PVPermEdit{} False{} False{}:
+      True{}
+    case True{} TierRead{} PVModeBuild{} PVPermFull{} False{} False{}:
+      True{}
+    case True{} TierRead{} PVModeServer{} PVPermEdit{} False{} False{}:
+      True{}
+    case True{} TierRead{} PVModeServer{} PVPermFull{} False{} False{}:
+      True{}
+    case True{} TierRead{} PVModeContainer{} PVPermFull{} False{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+# Ephemeral verification Chromium proxy allowlist (`previewVerifyProxyAllowed()`, src/server/previewVerify.ts).
+# Only connections to the single ephemeral preview host and loopback port are permitted (covering
+# plain HTTP and same-target CONNECT tunnels Chromium uses for `ws://` WebSockets to that loopback port).
+def preview_verify_proxy_allowed(host_matches: Bool, port_matches: Bool, is_secure: Bool) -> Bool:
+  match host_matches port_matches is_secure:
+    case True{} True{} _:
+      True{}
+    case _ _ _:
+      False{}
+
+# Bounded concurrency queue for `previewForwarder()` (src/server/previewRuntime.ts).
+# Keeps active `docker exec` processes capped while queuing HTTP/2 bursts up to the queue cap,
+# rejecting with 429 once both active and queue slots are full.
+type PreviewForwardDecision is Data:
+  ForwardRun{}
+  ForwardQueue{}
+  ForwardReject{}
+
+def preview_forward_decision(under_active_cap: Bool, under_queue_cap: Bool) -> PreviewForwardDecision:
+  match under_active_cap under_queue_cap:
+    case True{} _:
+      ForwardRun{}
+    case False{} True{}:
+      ForwardQueue{}
+    case False{} False{}:
+      ForwardReject{}

@@ -1577,6 +1577,25 @@ def composer_submit_wakes_task(target: MessageRecipientKind, recipient_exists: B
     case _ _:
       False{}
 
+# Auto-opening the lead member's answer panel after submitting the project page's message composer
+# (`projectAskAutoOpensPanel` in `src/shared/projectAsk.ts`):
+# opens the answer progress panel directly ONLY when submitting an Ask-the-Project question
+# (`TargetAskLead`) that succeeded while still on the same project visit with a matching project
+# and non-empty ask thread id. Messages to tasks, failed submits, stale/switched-project responses,
+# and missing thread ids NEVER open the panel.
+def project_ask_auto_opens_panel(
+  target: MessageRecipientKind,
+  succeeded: Bool,
+  same_session: Bool,
+  same_project: Bool,
+  has_ask_id: Bool
+) -> Bool:
+  match target succeeded same_session same_project has_ask_id:
+    case TargetAskLead{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
 # Only an existing, non-discovery execution task in the same project may be suggested as a route target.
 def ask_route_target_allowed(exists: Bool, is_discovery: Bool) -> Bool:
   match exists is_discovery:
@@ -2054,20 +2073,6 @@ def project_ask_header_open_target(has_streaming: Bool, has_history: Bool) -> Pr
       PAskOpenLatest{}
     case False{} False{}:
       PAskOpenNew{}
-
-# Submitting a project message auto-opens the right-hand Ask-the-Project side panel ONLY when the
-# recipient is `TargetAskLead`, the request succeeded, and a thread id was returned. Messages to
-# `TargetAllTasks` or `TargetNamedTask` NEVER auto-open the Ask side panel.
-def project_ask_auto_opens_panel(
-  target: MessageRecipientKind,
-  succeeded: Bool,
-  has_thread_id: Bool
-) -> Bool:
-  match target succeeded has_thread_id:
-    case TargetAskLead{} True{} True{}:
-      True{}
-    case _ _ _:
-      False{}
 
 type ProjectAskPhase is Data:
   PAskPhaseClarifying{}

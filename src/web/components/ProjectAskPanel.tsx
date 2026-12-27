@@ -56,6 +56,8 @@ interface Props {
   projectName: string;
   /** Currently selected Ask-the-Project thread id, or `null` for blank new-question mode. */
   askId: string | null;
+  /** Optional initial thread snapshot returned when auto-opening immediately after submitting an ask. */
+  initialThread?: ProjectAskThread | null;
   /** Recent Ask-the-Project threads in this project (newest first) for in-panel history switching. */
   askThreads?: readonly ProjectAskListItem[];
   /** Context-aware starter prompts shown in blank new-question mode. */
@@ -90,6 +92,7 @@ export function ProjectAskPanel({
   groupId,
   projectName,
   askId,
+  initialThread,
   askThreads = [],
   starters = [],
   threads,
@@ -126,7 +129,13 @@ export function ProjectAskPanel({
   }, []);
   useDialog(panelRef, onClose, narrow);
 
-  const [thread, setThread] = useState<ProjectAskThread | null | undefined>(askId === null ? null : undefined);
+  const initialThreadRef = useRef(initialThread);
+  initialThreadRef.current = initialThread;
+  const seededThreadRef = useRef<ProjectAskThread | null>(null);
+
+  const [thread, setThread] = useState<ProjectAskThread | null | undefined>(() =>
+    askId === null ? null : initialThread && initialThread.id === askId && initialThread.groupId === groupId ? initialThread : undefined,
+  );
   const [loadError, setLoadError] = useState('');
   const [retrySeq, setRetrySeq] = useState(0);
   const [draft, setDraft] = useState('');
@@ -138,7 +147,7 @@ export function ProjectAskPanel({
   const [sendingRouteKey, setSendingRouteKey] = useState<string | null>(null);
   const [sendingAdjustKey, setSendingAdjustKey] = useState<string | null>(null);
   const sendingRef = useRef(false);
-  const hasThreadRef = useRef(false);
+  const hasThreadRef = useRef(Boolean(thread));
   const reqGenRef = useRef(0);
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
@@ -154,14 +163,23 @@ export function ProjectAskPanel({
   const isNewMode = askId === null;
   const messages = isNewMode ? [] : (thread?.messages ?? []);
   const streaming = messages.some((m) => m.status === 'streaming');
-  const wasStreamingRef = useRef(false);
+  const wasStreamingRef = useRef(streaming);
 
   // Reset transient state when switching to another project or Ask-the-Project thread (or blank new mode).
   useEffect(() => {
+    const seeded =
+      askId === null
+        ? null
+        : seededThreadRef.current && seededThreadRef.current.id === askId && seededThreadRef.current.groupId === groupId
+          ? seededThreadRef.current
+          : initialThreadRef.current && initialThreadRef.current.id === askId && initialThreadRef.current.groupId === groupId
+            ? initialThreadRef.current
+            : undefined;
+    seededThreadRef.current = null;
     reqGenRef.current += 1;
     sendingRef.current = false;
-    hasThreadRef.current = false;
-    setThread(askId === null ? null : undefined);
+    hasThreadRef.current = Boolean(seeded);
+    setThread(seeded);
     setLoadError('');
     setError('');
     setDraft('');
@@ -170,10 +188,7 @@ export function ProjectAskPanel({
     setStopping(false);
     setSendingRouteKey(null);
     setSendingAdjustKey(null);
-    wasStreamingRef.current = false;
-    if (!narrowRef.current) {
-      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-    }
+    wasStreamingRef.current = Boolean(seeded?.messages.some((m) => m.status === 'streaming'));
   }, [groupId, askId]);
 
   // Notify the project board whenever a live streaming answer transitions to a terminal state
@@ -313,6 +328,13 @@ export function ProjectAskPanel({
   const composerAvailable = isNewMode || Boolean(thread);
   const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && composerAvailable;
 
+  // Focus the composer on desktop once available (both in blank mode and after a persisted thread loads).
+  useEffect(() => {
+    if (!composerAvailable || narrowRef.current) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [groupId, askId, composerAvailable]);
+
   const insertVoice = (spoken: string) => {
     const el = inputRef.current;
     const from = el?.selectionStart ?? draftRef.current.length;
@@ -346,7 +368,10 @@ export function ProjectAskPanel({
         setDraft('');
         setFiles([]);
       }
-      if (isNewMode) onCreatedAskRef.current?.(res.thread);
+      if (isNewMode) {
+        seededThreadRef.current = res.thread;
+        onCreatedAskRef.current?.(res.thread);
+      }
       onUpdatedRef.current();
     } catch (e) {
       if (reqGenRef.current !== gen) return;

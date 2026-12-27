@@ -262,13 +262,13 @@ test.describe('projects', () => {
     await expect(page.locator('.task-map-node')).toHaveCount(5);
     expect(await below()).toBeGreaterThan(before + 200);
 
-    // Wider, with no band: 24 below the page's top edge, the page going on below it.
+    // Wider, with sticky top band: 8 below the 56px band (64 from the page's top edge), the page going on below it.
     await page.setViewportSize({ width: 1280, height: 640 });
     await open();
     listed();
     await expect(page.locator('.task-map-node')).toHaveCount(5);
     expect(await scroller.evaluate((el) => el.scrollTop + el.clientHeight < el.scrollHeight - 1)).toBe(true);
-    await expect.poll(off(24)).toBeLessThan(1.5);
+    await expect.poll(off(64)).toBeLessThan(1.5);
     await expect(heading).toBeFocused();
   });
 
@@ -2618,15 +2618,23 @@ test.describe('projects', () => {
       expect(topMetrics.noOverflow).toBe(true);
       if (vp.width <= 600) expect(topMetrics.btnHeight).toBeGreaterThanOrEqual(44);
 
-      // Scroll down past the header: the banner stays pinned at the top (below the 56px menu band on <= 820px).
+      // Scroll down past the header: the banner stays pinned cleanly beneath the 56px sticky top bar whenever the bar is visible (always on <= 820px, and once scrolled past h1 on desktop).
       await page.locator('.task-page').evaluate((el) => el.scrollTo({ top: 600, behavior: 'instant' }));
+      await page.waitForTimeout(50);
       const scrolled = await page.evaluate(() => {
         const sticky = document.querySelector('.task-plan-sticky')!.getBoundingClientRect();
-        const band = document.querySelector('.task-band')!.getBoundingClientRect();
+        const bandEl = document.querySelector('.task-band')!;
+        const band = bandEl.getBoundingClientRect();
         const card = document.querySelector('.task-plan.working')!.getBoundingClientRect();
-        return { stickyTop: sticky.top, bandBottom: band.height > 0 ? band.bottom : 0, cardTop: card.top, cardBottom: card.bottom };
+        return {
+          stickyTop: sticky.top,
+          bandBottom: band.height > 0 ? band.bottom : 0,
+          bandNamed: bandEl.classList.contains('named'),
+          cardTop: card.top,
+          cardBottom: card.bottom,
+        };
       });
-      if (vp.mobile) {
+      if (vp.mobile || scrolled.bandNamed) {
         expect(scrolled.stickyTop).toBeGreaterThanOrEqual(scrolled.bandBottom - 1);
         expect(scrolled.stickyTop).toBeLessThanOrEqual(scrolled.bandBottom + 2);
       } else {

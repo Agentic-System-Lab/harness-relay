@@ -41,6 +41,7 @@ import {
   projectAskToolless,
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
+  resolveAutoOpenProjectAsk,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
 import { messageRows } from '../src/web/projectMessages';
@@ -288,6 +289,7 @@ import {
   resolveRunEffort,
   inheritedEffort,
   isEffortAllowed,
+  type AppPreviewRequest,
   type ProviderModels,
 } from '../src/shared/types';
 import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents } from '../src/server/planner';
@@ -295,6 +297,8 @@ import { allowedPhoneOrigin, createApp, isLoopbackWebhookRequest } from '../src/
 import { phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
 import { ProviderService } from '../src/server/providers';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
+import { previewForwardDecision } from '../src/server/previewRuntime';
+import { previewVerifyAllowed, previewVerifyProxyAllowed } from '../src/server/previewVerify';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
@@ -9589,6 +9593,36 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           projMod.composer_submit_wakes_task!({ $: targetToTag[target] }, recipientExists),
         );
       }
+      for (const succeeded of bools) {
+        for (const sameSession of bools) {
+          for (const sameProject of bools) {
+            for (const hasAskId of bools) {
+              const expected = projMod.project_ask_auto_opens_panel!(
+                { $: targetToTag[target] },
+                succeeded,
+                sameSession,
+                sameProject,
+                hasAskId,
+              );
+              expect(projectAskAutoOpensPanel(target, succeeded, sameSession, sameProject, hasAskId)).toBe(expected);
+              const fakeThread = succeeded
+                ? {
+                    id: hasAskId ? 'ask-1' : '   ',
+                    groupId: sameProject ? 'p1' : 'p2',
+                    messageId: 'm1',
+                    leadProvider: 'claude' as const,
+                    leadName: 'Claude Code',
+                    createdAt: 1,
+                    updatedAt: 1,
+                    messages: [],
+                  }
+                : undefined;
+              const resolved = resolveAutoOpenProjectAsk(target, fakeThread ? { thread: fakeThread } : null, sameSession, 'p1');
+              expect(Boolean(resolved)).toBe(expected);
+            }
+          }
+        }
+      }
     }
     for (const exists of bools) {
       for (const isDiscovery of bools) {
@@ -11168,21 +11202,6 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    const msgTargets: { ts: 'ask-lead' | 'all-tasks' | 'named-task'; bend: { $: string } }[] = [
-      { ts: 'ask-lead', bend: { $: 'TargetAskLead' } },
-      { ts: 'all-tasks', bend: { $: 'TargetAllTasks' } },
-      { ts: 'named-task', bend: { $: 'TargetNamedTask' } },
-    ];
-    for (const target of msgTargets) {
-      for (const ok of [false, true]) {
-        for (const hasId of [false, true]) {
-          const ts = projectAskAutoOpensPanel(target.ts, ok, hasId);
-          const bend = Boolean(proj.project_ask_auto_opens_panel!(target.bend, ok, hasId));
-          expect(ts).toBe(bend);
-        }
-      }
-    }
-
     const phases: {
       ts: 'clarifying' | 'planning' | 'plan-review' | 'no-tasks' | 'active';
       bend: { $: string };
@@ -11211,11 +11230,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    const entryKinds: { ts: 'header' | 'quick-bar' | 'starter-chip' | 'diagnose' | 'composer-ask'; bend: { $: string } }[] = [
+    const entryKinds: {
+      ts: 'header' | 'quick-bar' | 'starter-chip' | 'diagnose' | 'prioritize' | 'composer-ask';
+      bend: { $: string };
+    }[] = [
       { ts: 'header', bend: { $: 'PAskEntryHeader' } },
       { ts: 'quick-bar', bend: { $: 'PAskEntryQuickBar' } },
       { ts: 'starter-chip', bend: { $: 'PAskEntryStarterChip' } },
       { ts: 'diagnose', bend: { $: 'PAskEntryDiagnose' } },
+      { ts: 'prioritize', bend: { $: 'PAskEntryPrioritize' } },
       { ts: 'composer-ask', bend: { $: 'PAskEntryComposerAsk' } },
     ];
     for (const entry of entryKinds) {
@@ -11230,8 +11253,76 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
-    for (const nextGt of [false, true]) {
-      expect(projectAskSeenAdvances(nextGt ? 200 : 100, 100)).toBe(Boolean(proj.project_ask_seen_advances!(nextGt)));
+    for (const next of [0, 1, 2, 5]) {
+      for (const prev of [0, 1, 2, 5]) {
+        expect(projectAskSeenAdvances(next, prev)).toBe(Boolean(proj.project_ask_seen_advances!(next, prev)));
+      }
+    }
+  });
+
+  it('cross-checks preview_verify access/proxy gates and previewForwardDecision against bend/security.bend', async () => {
+    const sec = await load('security');
+    const tiers: [GatewayTier, { $: string }][] = [
+      ['read', { $: 'TierRead' }],
+      ['act', { $: 'TierAct' }],
+      ['send', { $: 'TierSend' }],
+    ];
+    const modes: [AppPreviewRequest['mode'], { $: string }][] = [
+      ['static', { $: 'PVModeStatic' }],
+      ['build', { $: 'PVModeBuild' }],
+      ['server', { $: 'PVModeServer' }],
+      ['container', { $: 'PVModeContainer' }],
+    ];
+    const perms: [Permission, { $: string }][] = [
+      ['read-only', { $: 'PVPermReadOnly' }],
+      ['edit', { $: 'PVPermEdit' }],
+      ['full', { $: 'PVPermFull' }],
+    ];
+    for (const sameConv of [false, true]) {
+      for (const [tier, bendTier] of tiers) {
+        for (const [mode, bendMode] of modes) {
+          for (const [perm, bendPerm] of perms) {
+            for (const existing of [false, true]) {
+              for (const unattended of [false, true]) {
+                const expected = Boolean(sec.preview_verify_allowed!(sameConv, bendTier, bendMode, bendPerm, existing, unattended));
+                const actual = previewVerifyAllowed(sameConv ? 'conv-a' : 'conv-b', 'conv-a', tier, mode, perm, existing, unattended);
+                expect(actual, JSON.stringify({ sameConv, tier, mode, perm, existing, unattended })).toBe(expected);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(previewVerifyAllowed(undefined, 'conv-a', 'read', 'static', 'full', false, false)).toBe(false);
+
+    for (const hostMatches of [false, true]) {
+      for (const portMatches of [false, true]) {
+        for (const secure of [false, true]) {
+          const expected = Boolean(sec.preview_verify_proxy_allowed!(hostMatches, portMatches, secure));
+          const actual = previewVerifyProxyAllowed(
+            hostMatches ? 'p-abc.localhost' : 'evil.example',
+            portMatches ? 41234 : 8787,
+            'p-abc.localhost',
+            41234,
+            secure,
+          );
+          expect(actual, JSON.stringify({ hostMatches, portMatches, secure })).toBe(expected);
+        }
+      }
+    }
+
+    const decisionTag = { run: 'ForwardRun', queue: 'ForwardQueue', reject: 'ForwardReject' } as const;
+    for (const [active, queued, underActive, underQueue] of [
+      [0, 0, true, true],
+      [7, 0, true, true],
+      [7, 56, true, false],
+      [8, 0, false, true],
+      [8, 55, false, true],
+      [8, 56, false, false],
+    ] as const) {
+      const actual = previewForwardDecision(active, queued);
+      const bend = sec.preview_forward_decision!(underActive, underQueue) as { $: string };
+      expect(decisionTag[actual]).toBe(bend.$);
     }
   });
 });
