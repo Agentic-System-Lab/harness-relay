@@ -1,10 +1,10 @@
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import '../toolLibrary.css';
 import {
   type CheckList,
+  type CustomAcpHarnessView,
   type OAuthView,
   type ConnectorsView,
-  MEMORY_SCOPES,
   PROVIDERS,
   providerLabel,
   TOOL_LIMITS,
@@ -19,8 +19,9 @@ import {
 } from '../../shared/types';
 import { api } from '../api';
 import { checkProblems, hooksFromRows, sameChecks } from '../checks';
-import { useT, type Messages } from '../i18n';
+import { useT } from '../i18n';
 import { sameServerUrl } from '../oauth';
+import { givenToText, memoryScopeChoices, toolProviderChoices } from '../tools';
 import { providerColor } from '../util';
 import { RECOMMENDED_TOOLS_ANCHOR, itemId, revealAnchor, sectionId, settingsHref, type LibraryItem } from '../route';
 import { ChecksEditor, HooksEditor, useChecksEnvironment } from './ChecksEditor';
@@ -64,6 +65,16 @@ export function useToolLibrary() {
     const latest = await api.connectors();
     if (id === connectorRead.current) setConnectors(latest);
   }, []);
+  const toolsRead = useRef(0);
+  const reloadTools = useCallback(async () => {
+    const id = ++toolsRead.current;
+    try {
+      const latest = await api.tools();
+      if (id === toolsRead.current) setLib(latest);
+    } catch (e) {
+      if (id === toolsRead.current) setError((e as Error).message);
+    }
+  }, []);
   const refreshAccounts = async () => {
     setOauthError('');
     setConnectorError('');
@@ -75,8 +86,8 @@ export function useToolLibrary() {
 
   useEffect(() => {
     void refreshAccounts();
-    api.tools().then(setLib, (e: Error) => setError(e.message));
-  }, []);
+    void reloadTools();
+  }, [reloadTools]);
 
   // The endpoint returns a whole-library snapshot. Apply concurrent edits in the order requested.
   const pendingChange = useRef(Promise.resolve());
@@ -99,6 +110,7 @@ export function useToolLibrary() {
   return {
     lib,
     setLib,
+    reloadTools,
     error,
     appError,
     setAppError,
@@ -142,6 +154,8 @@ export function ToolsCard({
     refreshAccounts,
     change,
   } = tools;
+  const customHarnesses = useMemo(() => settings?.customAcp ?? [], [settings?.customAcp]);
+  const allProviders = useMemo(() => toolProviderChoices(customHarnesses), [customHarnesses]);
 
   if (part === 'apps') {
     return (
@@ -172,7 +186,23 @@ export function ToolsCard({
                   reloadOAuth={reloadOAuth}
                 />
               )}
-              relayAccess={(group) => <RelayAccess group={group} lib={lib} change={(call) => change(call, setAppError)} />}
+              relayAccess={(group) => (
+                <RelayAccess
+                  group={group}
+                  lib={lib}
+                  choices={allProviders}
+                  customHarnesses={customHarnesses}
+                  change={(call) => change(call, setAppError)}
+                />
+              )}
+              mcpAccess={(server) => (
+                <McpAppAccess
+                  server={server}
+                  choices={allProviders}
+                  customHarnesses={customHarnesses}
+                  change={(call) => change(call, setAppError)}
+                />
+              )}
               browserSettings={<BrowserPath lib={lib} change={(call) => change(call, setAppError)} />}
               change={(call, report = setAppError) => change(call, report)}
               refreshAccounts={refreshAccounts}
@@ -204,9 +234,9 @@ export function ToolsCard({
           !error && <Loading />
         ) : (
           <div className="library-categories">
-            <McpSection lib={lib} change={change} />
-            <SkillsSection lib={lib} change={change} />
-            <MemorySection lib={lib} change={change} />
+            <McpSection lib={lib} choices={allProviders} customHarnesses={customHarnesses} change={change} />
+            <SkillsSection lib={lib} choices={allProviders} customHarnesses={customHarnesses} change={change} />
+            <MemorySection lib={lib} customHarnesses={customHarnesses} change={change} />
             <JobsSection />
             <GenerativeUiSection />
             <CostOptimizationSection />
@@ -263,24 +293,19 @@ export function LibraryCategory({
   );
 }
 
-/** Who gets an item by default, in a few words (`all`: the CLIs that can get it). */
-function givenTo(providers: Provider[], t: Messages, all: readonly Provider[] = PROVIDERS, onDemand?: boolean): string {
-  if (providers.length === all.length) return t.tools.allMembers;
-  if (!providers.length) return onDemand ? t.tools.onDemand : t.tools.offByDefault;
-  return t.tools.onlyFor(providers.map((p) => providerLabel(p)).join(t.common.listSeparator));
-}
-
-/** One toggle per CLI: the CLIs whose agents get an item by default (of `choices`, every CLI unless given). */
-function ProviderPicks({
+/** One toggle per CLI: the CLIs whose agents get an item by default (built-ins + configured custom ACP CLIs). */
+export function ProviderPicks({
   value,
   onChange,
   label,
   choices = PROVIDERS,
+  customHarnesses,
 }: {
   value: Provider[];
   onChange: (v: Provider[]) => void;
   label: string;
   choices?: readonly Provider[];
+  customHarnesses?: readonly CustomAcpHarnessView[];
 }) {
   return (
     <div className="provider-picks" role="group" aria-label={label}>
@@ -293,9 +318,11 @@ function ProviderPicks({
             aria-pressed={on}
             className={on ? 'on' : ''}
             style={{ ['--accent' as string]: providerColor(p) }}
-            onClick={() => onChange(on ? value.filter((x) => x !== p) : choices.filter((x) => x === p || value.includes(x)))}
+            onClick={() =>
+              onChange(on ? value.filter((x) => x !== p && choices.includes(x)) : choices.filter((x) => x === p || value.includes(x)))
+            }
           >
-            {providerLabel(p)}
+            {providerLabel(p, customHarnesses)}
           </button>
         );
       })}
@@ -304,9 +331,22 @@ function ProviderPicks({
 }
 
 /** Harness Relay's own tool groups (through the gateway), and which CLIs' members get each. */
-function RelayAccess({ group, lib, change }: { group: RelayToolGroup; lib: ToolLibraryView; change: Change }) {
+function RelayAccess({
+  group,
+  lib,
+  choices,
+  customHarnesses,
+  change,
+}: {
+  group: RelayToolGroup;
+  lib: ToolLibraryView;
+  choices: readonly Provider[];
+  customHarnesses: readonly CustomAcpHarnessView[];
+  change: Change;
+}) {
   const t = useT();
-  const providers = lib.relayTools.find((g) => g.group === group)?.providers ?? [];
+  const rawProviders = lib.relayTools.find((g) => g.group === group)?.providers ?? [];
+  const providers = choices.filter((p) => rawProviders.includes(p));
   const [saving, setSaving] = useState(false);
   const setAccess = async (next: Provider[]) => {
     setSaving(true);
@@ -326,8 +366,67 @@ function RelayAccess({ group, lib, change }: { group: RelayToolGroup; lib: ToolL
         {(!lib.gateway.available || lib.gateway.reason) && (
           <p className="warn-line small">{t.tools.relay.unavailable[lib.gateway.reason ?? 'not-started']}</p>
         )}
-        <ProviderPicks value={providers} label={`${t.tools.relay.groups[group]} · ${t.tools.givenTo}`} onChange={setAccess} />
-        <button type="button" className="link-button" onClick={() => void setAccess(providers.length ? [] : [...PROVIDERS])}>
+        <ProviderPicks
+          value={providers}
+          choices={choices}
+          customHarnesses={customHarnesses}
+          label={`${t.tools.relay.groups[group]} · ${t.tools.givenTo}`}
+          onChange={setAccess}
+        />
+        <button type="button" className="link-button" onClick={() => void setAccess(providers.length ? [] : [...choices])}>
+          {providers.length ? t.apps.disable : t.apps.enable}
+        </button>
+      </fieldset>
+    </details>
+  );
+}
+
+/** Member access picker for a signed-in remote MCP app in Common apps (Notion, Heptabase). */
+function McpAppAccess({
+  server,
+  choices,
+  customHarnesses,
+  change,
+}: {
+  server: McpServerView;
+  choices: readonly Provider[];
+  customHarnesses: readonly CustomAcpHarnessView[];
+  change: Change;
+}) {
+  const t = useT();
+  const providers = choices.filter((p) => server.providers.includes(p));
+  const [saving, setSaving] = useState(false);
+  const setAccess = async (next: Provider[]) => {
+    setSaving(true);
+    try {
+      await change(() =>
+        api.saveMcpServer(server.name, {
+          transport: server.transport,
+          ...(server.transport === 'http'
+            ? { url: server.url, headers: server.headers.map((h) => ({ name: h.name })) }
+            : { command: server.command, args: server.args, env: server.env.map((e) => ({ name: e.name })) }),
+          providers: next,
+          ...(server.onDemand && !next.length ? { onDemand: true } : {}),
+          previousName: server.name,
+        }),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <details className="sub app-chat-access">
+      <summary>{t.apps.chatAccess(providers.length)}</summary>
+      <fieldset className="sub-body app-access-controls" disabled={saving} aria-label={t.tools.givenTo}>
+        <p className="small muted">{t.apps.grantHint}</p>
+        <ProviderPicks
+          value={providers}
+          choices={choices}
+          customHarnesses={customHarnesses}
+          label={`${server.name} · ${t.tools.givenTo}`}
+          onChange={setAccess}
+        />
+        <button type="button" className="link-button" onClick={() => void setAccess(providers.length ? [] : [...choices])}>
           {providers.length ? t.apps.disable : t.apps.enable}
         </button>
       </fieldset>
@@ -390,7 +489,17 @@ function BrowserPath({ lib, change }: { lib: ToolLibraryView; change: Change }) 
   );
 }
 
-function McpSection({ lib, change }: { lib: ToolLibraryView; change: Change }) {
+function McpSection({
+  lib,
+  choices,
+  customHarnesses,
+  change,
+}: {
+  lib: ToolLibraryView;
+  choices: readonly Provider[];
+  customHarnesses: readonly CustomAcpHarnessView[];
+  change: Change;
+}) {
   const t = useT();
   /** The server being edited ('' = a new one), or null. */
   const [editing, setEditing] = useState<string | null>(null);
@@ -406,7 +515,7 @@ function McpSection({ lib, change }: { lib: ToolLibraryView; change: Change }) {
         {lib.mcpServers.map((s) =>
           editing === s.name ? (
             <li key={s.name}>
-              <McpForm server={s} change={change} onDone={() => setEditing(null)} />
+              <McpForm server={s} choices={choices} customHarnesses={customHarnesses} change={change} onDone={() => setEditing(null)} />
             </li>
           ) : (
             <li key={s.name} className={`lib-row ${s.transport === 'http' ? 'mcp-http' : ''}`}>
@@ -414,7 +523,7 @@ function McpSection({ lib, change }: { lib: ToolLibraryView; change: Change }) {
                 <span className="lib-name">{s.name}</span>
                 <code className="lib-detail">{s.transport === 'http' ? s.url : [s.command, ...s.args].join(' ')}</code>
                 <span className={`tool-scope ${s.providers.length || s.onDemand ? '' : 'off'}`}>
-                  {givenTo(s.providers, t, PROVIDERS, s.onDemand)}
+                  {givenToText(s.providers, t, choices, s.onDemand, customHarnesses)}
                 </span>
                 {s.oauth && (
                   <span className={`badge ${s.oauth.status === 'reauth' ? 'warn' : ''}`}>
@@ -440,7 +549,7 @@ function McpSection({ lib, change }: { lib: ToolLibraryView; change: Change }) {
         )}
       </ul>
       {editing === '' ? (
-        <McpForm change={change} onDone={() => setEditing(null)} />
+        <McpForm choices={choices} customHarnesses={customHarnesses} change={change} onDone={() => setEditing(null)} />
       ) : (
         lib.mcpServers.length < TOOL_LIMITS.maxMcpServers && (
           <div className="button-row">
@@ -462,7 +571,19 @@ interface VarRow {
   stored?: string;
 }
 
-function McpForm({ server, change, onDone }: { server?: McpServerView; change: Change; onDone: () => void }) {
+function McpForm({
+  server,
+  choices,
+  customHarnesses,
+  change,
+  onDone,
+}: {
+  server?: McpServerView;
+  choices: readonly Provider[];
+  customHarnesses: readonly CustomAcpHarnessView[];
+  change: Change;
+  onDone: () => void;
+}) {
   const t = useT();
   const [name, setName] = useState(server?.name ?? '');
   const [transport, setTransport] = useState<McpTransport>(server?.transport ?? 'stdio');
@@ -473,10 +594,13 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
   const [headers, setHeaders] = useState<VarRow[]>(
     (server?.headers ?? []).map((v) => ({ name: v.name, value: '', masked: v.masked, stored: v.name })),
   );
-  const [providers, setProviders] = useState<Provider[]>(server?.providers ?? [...PROVIDERS]);
+  const [providers, setProviders] = useState<Provider[]>(() =>
+    server ? choices.filter((p) => server.providers.includes(p)) : [...choices],
+  );
   const [onDemand, setOnDemand] = useState<boolean>(Boolean(server?.onDemand && !server.providers.length));
   const [saving, setSaving] = useState(false);
 
+  const visibleProviders = choices.filter((p) => providers.includes(p));
   const http = transport === 'http';
   const rows = http ? headers : env;
   const setRows = http ? setHeaders : setEnv;
@@ -507,8 +631,8 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
                 .filter(Boolean),
               env: vars(env),
             }),
-        providers,
-        ...(onDemand && !providers.length ? { onDemand: true } : {}),
+        providers: visibleProviders,
+        ...(onDemand && !visibleProviders.length ? { onDemand: true } : {}),
         ...(server ? { previousName: server.name } : {}),
       }),
     );
@@ -607,15 +731,15 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
       <details className="sub library-access">
         <summary>
           {t.tools.givenTo} ·{' '}
-          {onDemand && !providers.length
+          {onDemand && !visibleProviders.length
             ? t.tools.recommendations.status['on-demand']
-            : t.tools.defaultAccess(providers.length, PROVIDERS.length)}
+            : t.tools.defaultAccess(visibleProviders.length, choices.length)}
         </summary>
         <div className="field">
           <label className="check-row small">
             <input
               type="checkbox"
-              checked={onDemand && !providers.length}
+              checked={onDemand && !visibleProviders.length}
               onChange={(e) => {
                 const next = e.target.checked;
                 setOnDemand(next);
@@ -625,14 +749,16 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
             <span>{t.tools.onDemandLabel}</span>
           </label>
           <ProviderPicks
-            value={providers}
+            value={visibleProviders}
+            choices={choices}
+            customHarnesses={customHarnesses}
             onChange={(next) => {
               setProviders(next);
               if (next.length) setOnDemand(false);
             }}
             label={t.tools.givenTo}
           />
-          <span className="muted small">{givenTo(providers, t, PROVIDERS, onDemand)}</span>
+          <span className="muted small">{givenToText(visibleProviders, t, choices, onDemand, customHarnesses)}</span>
         </div>
       </details>
       <div className="button-row">
@@ -652,7 +778,17 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
   );
 }
 
-function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }) {
+function SkillsSection({
+  lib,
+  choices,
+  customHarnesses,
+  change,
+}: {
+  lib: ToolLibraryView;
+  choices: readonly Provider[];
+  customHarnesses: readonly CustomAcpHarnessView[];
+  change: Change;
+}) {
   const t = useT();
   const [path, setPath] = useState('');
   const [busy, setBusy] = useState(false);
@@ -662,7 +798,7 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
   const list = lib.skills.map((s) => ({ path: s.path, providers: s.providers, ...(s.onDemand ? { onDemand: true } : {}) }));
 
   const addPaths = async (paths: string[]) =>
-    change(() => api.updateTools({ skills: [...list, ...paths.map((p) => ({ path: p, providers: [...PROVIDERS] }))] }));
+    change(() => api.updateTools({ skills: [...list, ...paths.map((p) => ({ path: p, providers: [...choices] }))] }));
 
   // Look first: one new skill is added right away; several are offered to pick from.
   const add = async () => {
@@ -687,74 +823,79 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
       <p className="muted small">{t.tools.skillsHint}</p>
       {lib.skills.length === 0 && <p className="muted small">{t.tools.noSkills}</p>}
       <ul className="lib-list">
-        {lib.skills.map((s, i) => (
-          <li key={s.path} className="lib-row">
-            <div className="lib-row-main">
-              <span className="lib-name">{s.name}</span>
-              {s.description && <span className="lib-description">{s.description}</span>}
-              <code className="lib-detail" title={s.path}>
-                {s.path}
-              </code>
-              {s.problem && <span className="warn-line">{s.problem}</span>}
-              <details className="sub library-access">
-                <summary>
-                  {t.tools.givenTo} ·{' '}
-                  {s.onDemand && !s.providers.length
-                    ? t.tools.recommendations.status['on-demand']
-                    : t.tools.defaultAccess(s.providers.length, PROVIDERS.length)}
-                </summary>
-                <label className="check-row small">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(s.onDemand && !s.providers.length)}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      void change(() =>
+        {lib.skills.map((s, i) => {
+          const activeProviders = choices.filter((p) => s.providers.includes(p));
+          return (
+            <li key={s.path} className="lib-row">
+              <div className="lib-row-main">
+                <span className="lib-name">{s.name}</span>
+                {s.description && <span className="lib-description">{s.description}</span>}
+                <code className="lib-detail" title={s.path}>
+                  {s.path}
+                </code>
+                {s.problem && <span className="warn-line">{s.problem}</span>}
+                <details className="sub library-access">
+                  <summary>
+                    {t.tools.givenTo} ·{' '}
+                    {s.onDemand && !activeProviders.length
+                      ? t.tools.recommendations.status['on-demand']
+                      : t.tools.defaultAccess(activeProviders.length, choices.length)}
+                  </summary>
+                  <label className="check-row small">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(s.onDemand && !activeProviders.length)}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        void change(() =>
+                          api.updateTools({
+                            skills: list.map((x, j) =>
+                              j === i ? { path: x.path, providers: next ? [] : x.providers, ...(next ? { onDemand: true } : {}) } : x,
+                            ),
+                          }),
+                        );
+                      }}
+                    />
+                    <span>{t.tools.onDemandLabel}</span>
+                  </label>
+                  <ProviderPicks
+                    value={activeProviders}
+                    choices={choices}
+                    customHarnesses={customHarnesses}
+                    label={`${s.name}: ${t.tools.givenTo}`}
+                    onChange={(providers) =>
+                      change(() =>
                         api.updateTools({
                           skills: list.map((x, j) =>
-                            j === i ? { path: x.path, providers: next ? [] : x.providers, ...(next ? { onDemand: true } : {}) } : x,
+                            j === i ? { path: x.path, providers, ...(providers.length ? {} : x.onDemand ? { onDemand: true } : {}) } : x,
                           ),
                         }),
-                      );
-                    }}
+                      )
+                    }
                   />
-                  <span>{t.tools.onDemandLabel}</span>
-                </label>
-                <ProviderPicks
-                  value={s.providers}
-                  label={`${s.name}: ${t.tools.givenTo}`}
-                  onChange={(providers) =>
-                    change(() =>
-                      api.updateTools({
-                        skills: list.map((x, j) =>
-                          j === i ? { path: x.path, providers, ...(providers.length ? {} : x.onDemand ? { onDemand: true } : {}) } : x,
-                        ),
-                      }),
-                    )
-                  }
-                />
-              </details>
-            </div>
-            <div className="lib-row-actions">
-              {!s.problem && (
+                </details>
+              </div>
+              <div className="lib-row-actions">
+                {!s.problem && (
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    onClick={() => setPreviewTarget({ kind: 'library', path: s.path, title: s.name })}
+                  >
+                    {t.tools.recommendations.actions.preview}
+                  </button>
+                )}
                 <button
-                  type="button"
-                  className="ghost small-button"
-                  onClick={() => setPreviewTarget({ kind: 'library', path: s.path, title: s.name })}
+                  className="icon-button danger"
+                  aria-label={t.common.remove}
+                  onClick={() => change(() => api.updateTools({ skills: list.filter((_, j) => j !== i) }))}
                 >
-                  {t.tools.recommendations.actions.preview}
+                  ×
                 </button>
-              )}
-              <button
-                className="icon-button danger"
-                aria-label={t.common.remove}
-                onClick={() => change(() => api.updateTools({ skills: list.filter((_, j) => j !== i) }))}
-              >
-                ×
-              </button>
-            </div>
-          </li>
-        ))}
+              </div>
+            </li>
+          );
+        })}
       </ul>
       <div className="input-row">
         <input
@@ -898,52 +1039,76 @@ function SkillPicker({
   );
 }
 
-function MemorySection({ lib, change }: { lib: ToolLibraryView; change: Change }) {
+function MemorySection({
+  lib,
+  customHarnesses,
+  change,
+}: {
+  lib: ToolLibraryView;
+  customHarnesses: readonly CustomAcpHarnessView[];
+  change: Change;
+}) {
   const t = useT();
-  const [memory, setMemory] = useState<Record<MemoryScope, string>>(lib.memory);
+  const scopes = useMemo(() => memoryScopeChoices(customHarnesses), [customHarnesses]);
+  const [memory, setMemory] = useState<Partial<Record<MemoryScope, string>>>(() => ({ ...lib.memory }));
   const [scope, setScope] = useState<MemoryScope>('all');
   const [saved, setSaved] = useState(false);
+  const prevLibMemory = useRef(lib.memory);
+  useEffect(() => {
+    const prev = prevLibMemory.current;
+    prevLibMemory.current = lib.memory;
+    setMemory((cur) => {
+      const next: Partial<Record<MemoryScope, string>> = {};
+      for (const s of scopes) {
+        const wasDirty = (cur[s] ?? '') !== (prev[s] ?? '');
+        next[s] = wasDirty ? (cur[s] ?? '') : (lib.memory[s] ?? '');
+      }
+      return next;
+    });
+  }, [lib.memory, scopes]);
+  const activeScope: MemoryScope = scopes.includes(scope) ? scope : 'all';
   const max = TOOL_LIMITS.maxMemoryChars;
-  const scopeName = (s: MemoryScope) => (s === 'all' ? t.tools.allMembers : providerLabel(s));
-  const changed = MEMORY_SCOPES.filter((s) => memory[s] !== lib.memory[s]);
+  const scopeName = (s: MemoryScope) => (s === 'all' ? t.tools.allMembers : providerLabel(s, customHarnesses));
+  const changed = scopes.filter((s) => (memory[s] ?? '') !== (lib.memory[s] ?? ''));
+  const currentText = memory[activeScope] ?? '';
 
   return (
     <LibraryCategory item="memory" title={t.tools.memory} hint={t.tools.categories.memory}>
       <p className="muted small">{t.tools.memoryHint}</p>
       <div className="segmented cli-picker memory-scopes" role="tablist" aria-label={t.tools.memory}>
-        {MEMORY_SCOPES.map((s) => (
+        {scopes.map((s) => (
           <button
             key={s}
             role="tab"
-            aria-selected={scope === s}
-            className={scope === s ? 'on' : ''}
+            aria-selected={activeScope === s}
+            className={activeScope === s ? 'on' : ''}
             style={s === 'all' ? undefined : { ['--accent' as string]: providerColor(s) }}
             onClick={() => setScope(s)}
           >
             {scopeName(s)}
-            {memory[s].trim() && <span className="scope-dot" aria-hidden="true" />}
+            {(memory[s] ?? '').trim() && <span className="scope-dot" aria-hidden="true" />}
           </button>
         ))}
       </div>
       <textarea
         className="memory-input"
-        value={memory[scope]}
+        value={currentText}
         rows={6}
         maxLength={max}
-        aria-label={t.tools.memoryFor(scopeName(scope))}
+        aria-label={t.tools.memoryFor(scopeName(activeScope))}
         placeholder={t.tools.memoryPlaceholder}
         onChange={(e) => {
-          setMemory({ ...memory, [scope]: e.target.value });
+          setMemory({ ...memory, [activeScope]: e.target.value });
           setSaved(false);
         }}
       />
       <div className="button-row">
-        <span className="muted small">{saved && !changed.length ? t.tools.saved : t.tools.chars(memory[scope].length, max)}</span>
+        <span className="muted small">{saved && !changed.length ? t.tools.saved : t.tools.chars(currentText.length, max)}</span>
         <button
           className="primary"
           disabled={!changed.length}
           onClick={async () =>
-            setSaved(await change(() => api.updateTools({ memory: Object.fromEntries(changed.map((s) => [s, memory[s]])) })))
+            setSaved(await change(() => api.updateTools({ memory: Object.fromEntries(changed.map((s) => [s, memory[s] ?? ''])) })))
           }
         >
           {t.common.save}

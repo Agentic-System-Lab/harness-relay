@@ -156,3 +156,48 @@ def custom_acp_permission_config_safe(perm: CustomPermission, cfg: PermConfigKin
       True{}
     case _ _:
       False{}
+
+# --- 8. Tool library provider admission & deletion pruning ------------------
+
+type ToolProviderKind is Data:
+  ToolProvBuiltin{}
+  ToolProvCustomAcp{}
+  ToolProvInvalid{}
+
+# Mirrors `customAcpToolProviderAllowed()` in src/shared/customAcp.ts,
+# `ToolLibrary` in src/server/tools.ts, and `assertKnownProviders` in src/server/app.ts:
+# - Built-in providers are always valid tool targets.
+# - Custom ACP providers are allowed iff currently configured in CustomAcpStore.
+# - Invalid, unconfigured, or deleted custom ACP harnesses are NEVER allowed.
+def custom_acp_tool_provider_allowed(kind: ToolProviderKind, configured: Bool) -> Bool:
+  match kind configured:
+    case ToolProvBuiltin{} _:
+      True{}
+    case ToolProvCustomAcp{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `ToolLibrary.pruneProvider()` called on `DELETE /api/custom-acp/:id`:
+# once a custom ACP harness is deleted (`pruned == True`) or unconfigured, its prior
+# tool grants (MCP servers, skills, Relay tool groups, per-CLI memory) are NEVER retained.
+def custom_acp_grant_retained(had_grant: Bool, still_configured: Bool, pruned: Bool) -> Bool:
+  match had_grant still_configured pruned:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# --- 9. Gateway (Relay tools) boundary for custom ACP harnesses -------------
+
+# Mirrors `customAcpGatewayAllowed()` in src/shared/customAcp.ts and
+# `isGatewayFullAccessOnly()` / `isGatewaySandboxedMcp()` in src/server/gateway.ts:
+# Custom ACP harnesses always run inside Harness Relay's OS sandbox below Full access
+# and are never in GATEWAY_OVER_HTTP, so Relay's own gateway tools are NEVER granted
+# in read-only or edit mode.
+def custom_acp_gateway_allowed(perm: CustomPermission, gateway_available: Bool, granted_by_tools: Bool) -> Bool:
+  match perm gateway_available granted_by_tools:
+    case PermFull{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}

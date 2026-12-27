@@ -5696,6 +5696,51 @@ law custom_acp_edit_never_auto_perm_config:
 law custom_acp_full_allows_bypass_perm_config:
   {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermFull{}, CustomAcp.PermCfgBypass{}) == True{} : Bool}
 
+# Tool library access: built-in providers always allowed; custom ACP allowed iff configured; invalid/unconfigured never allowed.
+law custom_acp_tool_builtin_always_allowed:
+  for c: Bool
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvBuiltin{}, c) == True{} : Bool}
+
+law custom_acp_tool_configured_allowed:
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvCustomAcp{}, True{}) == True{} : Bool}
+
+law custom_acp_tool_unconfigured_never_allowed:
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvCustomAcp{}, False{}) == False{} : Bool}
+
+law custom_acp_tool_invalid_never_allowed:
+  for c: Bool
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvInvalid{}, c) == False{} : Bool}
+
+# Deletion pruning: deleting or unconfiguring a custom ACP harness ALWAYS revokes its prior tool grants.
+law custom_acp_deleted_never_retains_grants:
+  for g: Bool
+  for c: Bool
+  {CustomAcp.custom_acp_grant_retained(g, c, True{}) == False{} : Bool}
+
+law custom_acp_unconfigured_never_retains_grants:
+  for g: Bool
+  for p: Bool
+  {CustomAcp.custom_acp_grant_retained(g, False{}, p) == False{} : Bool}
+
+# Gateway boundary: custom ACP harnesses NEVER receive Relay gateway tools below Full access or when gateway is unavailable.
+law custom_acp_gateway_never_readonly:
+  for gw: Bool
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermReadOnly{}, gw, gr) == False{} : Bool}
+
+law custom_acp_gateway_never_edit:
+  for gw: Bool
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermEdit{}, gw, gr) == False{} : Bool}
+
+law custom_acp_gateway_full_requires_both:
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermFull{}, True{}, True{}) == True{} : Bool}
+
+law custom_acp_gateway_unavailable_never_granted:
+  for perm: CustomAcp.CustomPermission
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(perm, False{}, gr) == False{} : Bool}
+
 # --- Delimited (CSV / TSV) file preview & Project-board HTML/App preview ----
 
 # Editing ALWAYS takes precedence over CSV/TSV table or source view, and hides the Preview/Source toggle.

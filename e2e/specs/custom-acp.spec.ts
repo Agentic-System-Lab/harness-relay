@@ -5,7 +5,7 @@ import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
 import { REPORT_EMAIL } from '../../src/web/report';
 import { expect, test } from '../fixtures';
-import { composer, finishedReply, TURN_MS } from '../support/app';
+import { composer, finishedReply, openToolCategory, TURN_MS } from '../support/app';
 
 /** Writes an offline fake ACP script inside the test's temporary folder, launched via `process.execPath`. */
 function writeScript(dir: string, name: string, source: string): string {
@@ -373,5 +373,284 @@ test.describe('custom ACP harnesses', () => {
         await page.screenshot({ path: join(shotsDir, `${vp.name}-dark-zhTW-member-card.png`), fullPage: false });
       }
     }
+  });
+
+  test('dynamically includes custom ACP CLIs in Recommended scenario kits, Common apps, and Tool library, wraps cleanly across viewports, and prunes on removal', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(120_000);
+    const minimal = writeScript(relay.root, 'tools-minimal', WARNINGS_ACP_SCRIPT);
+    const shotsDir = process.env.E2E_CUSTOM_ACP_TOOLS_SHOTS_DIR;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    // Connect two custom ACP CLIs: one short name and one long name to verify wrapping on 320px viewports.
+    const qwen = await relay.api<{ harness: { id: string; provider: string } }>('/api/custom-acp', {
+      method: 'POST',
+      body: {
+        name: 'Qwen Code',
+        bin: process.execPath,
+        args: [minimal],
+        authMode: 'own',
+        acknowledgeWarnings: true,
+      },
+    });
+    expect(qwen.harness.provider).toBe('acp:qwen-code');
+
+    const longHarness = await relay.api<{ harness: { id: string; provider: string } }>('/api/custom-acp', {
+      method: 'POST',
+      body: {
+        name: 'Enterprise ACP Coding Harness',
+        bin: process.execPath,
+        args: [minimal],
+        authMode: 'own',
+        acknowledgeWarnings: true,
+      },
+    });
+    expect(longHarness.harness.provider).toBe('acp:enterprise-acp-coding-harness');
+
+    // 1. Recommended scenario kits: apply a skill in Always mode, inspect & toggle custom ACP CLIs inline.
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const rec = page.locator('#recommended-tools');
+    await expect(rec).toBeVisible();
+    await expect(rec).toHaveAttribute('open', '');
+
+    const codeReviewRow = rec.locator('.rec-row', { hasText: 'code-review' });
+    await expect(codeReviewRow).toBeVisible();
+    await codeReviewRow.getByRole('button', { name: en.tools.recommendations.actions.applyAlways, exact: true }).click();
+    await expect(codeReviewRow.locator('.rec-status')).toHaveText(en.tools.recommendations.status.always);
+
+    const recAccess = codeReviewRow.locator('details.library-access');
+    await recAccess.locator(':scope > summary').click();
+    const recQwenBtn = recAccess.getByRole('button', { name: 'Qwen Code', exact: true });
+    const recLongBtn = recAccess.getByRole('button', { name: 'Enterprise ACP Coding Harness', exact: true });
+    await expect(recQwenBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(recLongBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Toggle the long-named custom ACP CLI off directly inside Recommended scenario kits and verify persistence.
+    await recLongBtn.click();
+    await expect(recLongBtn).toHaveAttribute('aria-pressed', 'false');
+    await expect(recQwenBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Also verify an on-demand recommended item can grant directly to a custom ACP CLI.
+    const debugRow = rec.locator('.rec-row', { hasText: 'root-cause-debug' });
+    await debugRow.getByRole('button', { name: en.tools.recommendations.actions.applyOnDemand, exact: true }).click();
+    await expect(debugRow.locator('.rec-status')).toHaveText(en.tools.recommendations.status['on-demand']);
+    const onDemandAccess = debugRow.locator('details.library-access');
+    await onDemandAccess.locator(':scope > summary').click();
+    await onDemandAccess.getByRole('button', { name: 'Qwen Code', exact: true }).click();
+    await expect(debugRow.locator('.rec-status')).toHaveText(en.tools.recommendations.status.always);
+    await expect(onDemandAccess.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+    // 2. Common apps: Browser and Mail member access pickers dynamically include both custom ACP CLIs.
+    const browserRow = page.locator('#settings-apps-browser');
+    await browserRow.locator('details.app-options > summary').click();
+    const browserAccess = browserRow.locator('details.app-chat-access');
+    await browserAccess.locator(':scope > summary').click();
+    const browserQwenBtn = browserAccess.getByRole('button', { name: 'Qwen Code', exact: true });
+    await expect(browserQwenBtn).toBeVisible();
+    await expect(browserQwenBtn).toHaveAttribute('aria-pressed', 'false');
+    await browserQwenBtn.click();
+    await expect(browserQwenBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const mailRow = page.locator('#settings-apps-mail');
+    await mailRow.locator('details.app-options > summary').click();
+    const mailAccess = mailRow.locator('details.app-chat-access');
+    await mailAccess.locator(':scope > summary').click();
+    await expect(mailAccess.getByRole('button', { name: 'Qwen Code', exact: true })).toBeVisible();
+
+    // Reload and confirm Recommended scenario kits + Common apps persisted the custom ACP toggles.
+    await page.reload();
+    await expect(page.locator('#recommended-tools')).toBeVisible();
+    if ((await page.locator('#recommended-tools').getAttribute('open')) === null) {
+      await page.locator('#recommended-tools > summary').click();
+    }
+    const reloadedCodeReview = page.locator('#recommended-tools .rec-row', { hasText: 'code-review' });
+    await reloadedCodeReview.locator('details.library-access > summary').click();
+    await expect(reloadedCodeReview.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(reloadedCodeReview.getByRole('button', { name: 'Enterprise ACP Coding Harness', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    const reloadedBrowser = page.locator('#settings-apps-browser');
+    await reloadedBrowser.locator('details.app-options > summary').click();
+    await reloadedBrowser.locator('details.app-chat-access > summary').click();
+    await expect(reloadedBrowser.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+    // 3. Tool library: MCP servers, Skills, and Memory all dynamically include custom ACP CLIs.
+    // Seed an MCP server granted solely to Qwen Code via API, then verify its display and editor picker in UI.
+    await relay.api('/api/tools/mcp/acp-only-mcp', {
+      method: 'PUT',
+      body: {
+        transport: 'http',
+        url: 'https://mcp.example.test/acp',
+        headers: [],
+        providers: ['acp:qwen-code'],
+      },
+    });
+
+    await page.goto(`${relay.base}/#/settings/tools`);
+    await page.reload();
+    const mcpCat = await openToolCategory(page, en.tools.mcp);
+    const mcpRow = mcpCat.locator('.lib-row', { hasText: 'acp-only-mcp' });
+    await expect(mcpRow).toBeVisible();
+    await expect(mcpRow).toContainText('Only Qwen Code');
+    await mcpRow.getByRole('button', { name: en.tools.edit, exact: true }).click();
+    const mcpAccess = mcpCat.locator('details.library-access');
+    await mcpAccess.locator(':scope > summary').click();
+    await expect(mcpAccess.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(mcpAccess.getByRole('button', { name: 'Enterprise ACP Coding Harness', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    await mcpCat.getByRole('button', { name: en.common.cancel }).click();
+
+    const skillsCat = await openToolCategory(page, en.tools.skills);
+    const skillRow = skillsCat.locator('.lib-row', { hasText: 'code-review' });
+    await skillRow.locator('details.library-access > summary').click();
+    await expect(skillRow.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(skillRow.getByRole('button', { name: 'Enterprise ACP Coding Harness', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+
+    const memoryCat = await openToolCategory(page, en.tools.memory);
+    const qwenTab = memoryCat.getByRole('tab', { name: 'Qwen Code', exact: true });
+    await expect(qwenTab).toBeVisible();
+    await qwenTab.click();
+    const memBox = memoryCat.locator('textarea');
+    await memBox.fill('Always output concise unified diffs for Qwen Code.');
+    await memoryCat.getByRole('button', { name: en.common.save }).click();
+    await page.reload();
+    const reloadedMemCat = await openToolCategory(page, en.tools.memory);
+    await reloadedMemCat.getByRole('tab', { name: 'Qwen Code', exact: true }).click();
+    await expect(reloadedMemCat.locator('textarea')).toHaveValue('Always output concise unified diffs for Qwen Code.');
+
+    // 4. Cross-device responsive check across 1280px, 768px, 390px, and 320px (en light + zh-TW dark).
+    const viewports = [
+      { name: 'desktop-1280', width: 1280, height: 800 },
+      { name: 'tablet-768', width: 768, height: 1024 },
+      { name: 'mobile-390', width: 390, height: 844 },
+      { name: 'narrow-320', width: 320, height: 640 },
+    ];
+
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto(`${relay.base}/#/settings/apps`);
+      await page.reload();
+      const vpRec = page.locator('#recommended-tools');
+      if ((await vpRec.getAttribute('open')) === null) await vpRec.locator(':scope > summary').click();
+      const vpCodeReview = vpRec.locator('.rec-row', { hasText: 'code-review' });
+      await vpCodeReview.locator('details.library-access > summary').click();
+      const vpBrowser = page.locator('#settings-apps-browser');
+      await vpBrowser.locator('details.app-options > summary').click();
+      await vpBrowser.locator('details.app-chat-access > summary').click();
+
+      const appsOverflow = await page.evaluate(() => ({
+        docScroll: document.documentElement.scrollWidth,
+        winInner: window.innerWidth,
+      }));
+      expect(appsOverflow.docScroll, `${vp.name} apps/kits horizontal overflow`).toBeLessThanOrEqual(appsOverflow.winInner + 1);
+
+      // Verify long custom ACP pill wraps within its container rather than overflowing horizontally.
+      const longBtnBox = await vpBrowser.getByRole('button', { name: 'Enterprise ACP Coding Harness', exact: true }).boundingBox();
+      expect(longBtnBox, `${vp.name} long custom ACP button bounding box`).toBeTruthy();
+      expect(longBtnBox!.x + longBtnBox!.width, `${vp.name} long custom ACP button right edge`).toBeLessThanOrEqual(vp.width + 1);
+
+      if (shotsDir) {
+        await vpCodeReview.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(shotsDir, `${vp.name}-kits-en-light.png`), fullPage: false });
+        await vpBrowser.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(shotsDir, `${vp.name}-apps-en-light.png`), fullPage: false });
+      }
+
+      await page.goto(`${relay.base}/#/settings/tools`);
+      const vpMem = await openToolCategory(page, en.tools.memory);
+      await vpMem.getByRole('tab', { name: 'Qwen Code', exact: true }).click();
+      const toolsOverflow = await page.evaluate(() => ({
+        docScroll: document.documentElement.scrollWidth,
+        winInner: window.innerWidth,
+      }));
+      expect(toolsOverflow.docScroll, `${vp.name} tool library horizontal overflow`).toBeLessThanOrEqual(toolsOverflow.winInner + 1);
+
+      if (shotsDir && (vp.name === 'desktop-1280' || vp.name === 'mobile-390')) {
+        await vpMem.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(shotsDir, `${vp.name}-memory-en-light.png`), fullPage: false });
+      }
+    }
+
+    // Also verify Traditional Chinese + Dark mode across desktop, tablet, mobile, and narrow mobile.
+    await page.evaluate(() => {
+      localStorage.setItem('relay:theme', 'dark');
+      localStorage.setItem('relay:lang', 'zh-TW');
+    });
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto(`${relay.base}/#/settings/apps`);
+      await page.reload();
+      const vpRec = page.locator('#recommended-tools');
+      if ((await vpRec.getAttribute('open')) === null) await vpRec.locator(':scope > summary').click();
+      const vpCodeReview = vpRec.locator('.rec-row', { hasText: 'code-review' });
+      await vpCodeReview.locator('details.library-access > summary').click();
+      const vpBrowser = page.locator('#settings-apps-browser');
+      await vpBrowser.locator('details.app-options > summary').click();
+      await vpBrowser.locator('details.app-chat-access > summary').click();
+
+      const overflow = await page.evaluate(() => ({
+        docScroll: document.documentElement.scrollWidth,
+        winInner: window.innerWidth,
+      }));
+      expect(overflow.docScroll, `${vp.name} dark zh-TW overflow`).toBeLessThanOrEqual(overflow.winInner + 1);
+
+      if (shotsDir) {
+        await vpCodeReview.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(shotsDir, `${vp.name}-kits-zhTW-dark.png`), fullPage: false });
+        await vpBrowser.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(shotsDir, `${vp.name}-apps-zhTW-dark.png`), fullPage: false });
+      }
+    }
+
+    // Switch back to English light for the live deletion pruning check.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => {
+      localStorage.setItem('relay:theme', 'light');
+      localStorage.setItem('relay:lang', 'en');
+    });
+    await page.goto(`${relay.base}/#/settings/acp:qwen-code`);
+    await page.reload();
+    const qwenCard = page.locator('#settings-acp-qwen-code');
+    await expect(qwenCard).toBeVisible();
+    const connDetails = qwenCard.locator('.custom-acp-conn-details');
+    await connDetails.locator('summary').click();
+    await connDetails.getByRole('button', { name: enAcp.removeLabel('Qwen Code') }).click();
+    const dialog = page.getByRole('dialog', { name: enAcp.removeTitle('Qwen Code') });
+    await dialog.getByRole('button', { name: enAcp.removeConfirm }).click();
+    await expect(qwenCard).toHaveCount(0);
+
+    // Navigate back to Tools WITHOUT reloading: Qwen Code must be dynamically pruned everywhere.
+    await page.evaluate(() => {
+      window.location.hash = '#/settings/apps';
+    });
+    const afterRec = page.locator('#recommended-tools');
+    if ((await afterRec.getAttribute('open')) === null) await afterRec.locator(':scope > summary').click();
+    const afterCodeReview = afterRec.locator('.rec-row', { hasText: 'code-review' });
+    await afterCodeReview.locator('details.library-access > summary').click();
+    await expect(afterCodeReview.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveCount(0);
+    await expect(afterCodeReview.getByRole('button', { name: 'Enterprise ACP Coding Harness', exact: true })).toBeVisible();
+
+    const afterBrowser = page.locator('#settings-apps-browser');
+    await afterBrowser.locator('details.app-options > summary').click();
+    await afterBrowser.locator('details.app-chat-access > summary').click();
+    await expect(afterBrowser.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveCount(0);
+
+    await page.evaluate(() => {
+      window.location.hash = '#/settings/tools';
+    });
+    const afterMcp = await openToolCategory(page, en.tools.mcp);
+    const afterMcpRow = afterMcp.locator('.lib-row', { hasText: 'acp-only-mcp' });
+    await expect(afterMcpRow).toContainText(en.tools.offByDefault);
+    const afterMem = await openToolCategory(page, en.tools.memory);
+    await expect(afterMem.getByRole('tab', { name: 'Qwen Code', exact: true })).toHaveCount(0);
+    await expect(afterMem.getByRole('tab', { name: 'Enterprise ACP Coding Harness', exact: true })).toBeVisible();
   });
 });

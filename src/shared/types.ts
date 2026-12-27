@@ -896,9 +896,10 @@ export function agentHasTool(agent: Pick<AgentConfig, 'tools'>, key: string, def
   return agent.tools?.[key] ?? defaultOn;
 }
 
-/** The shared memory has a part for everyone and a part for each CLI's agents. */
-export type MemoryScope = 'all' | BuiltinProvider;
-export const MEMORY_SCOPES: MemoryScope[] = ['all', ...PROVIDERS];
+/** The shared memory has a part for everyone and a part for each CLI's agents (including configured custom ACP CLIs). */
+export type BuiltinMemoryScope = 'all' | BuiltinProvider;
+export type MemoryScope = 'all' | Provider;
+export const MEMORY_SCOPES: BuiltinMemoryScope[] = ['all', ...PROVIDERS];
 
 /** MCP server names: they become part of tool names (`mcp__<name>__…`) and config keys. */
 export const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,40}$/;
@@ -1137,7 +1138,7 @@ export interface ToolLibraryView {
    * Notes agents get in their briefing, in every conversation: `all` for every agent, and a part for
    * each CLI's agents. Empty = none.
    */
-  memory: Record<MemoryScope, string>;
+  memory: Record<BuiltinMemoryScope, string> & Partial<Record<CustomAcpProvider, string>>;
   /** Where the MCP servers' variable and header values are kept. */
   secretStorage: KeyStorage;
 }

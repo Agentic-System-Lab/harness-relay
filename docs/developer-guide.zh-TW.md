@@ -73,7 +73,7 @@ src/
   shared/diff.ts           伺服器截斷 diff 時加在最後的說明（伺服器寫入，diff 對話框辨認）
   shared/fileNames.ts      「檔案」面板給新檔案或上傳檔案的名稱，伺服器和頁面用同樣的規則檢查
   shared/cliVersions.ts    Harness Relay 最近一次以哪個版本驗證過各個 agent CLI：唯一寫下的地方，供設定裡安裝開源 agent、使用指南與 scripts/cli-check.ts 使用
-  shared/customAcp.ts      自訂 ACP harness 的判定、伺服器驗證入駐閘門、失敗關閉沙箱、拒絕主機回呼與單次核准純規則（於 bend/custom_acp.bend 證明）
+  shared/customAcp.ts      自訂 ACP harness 的判定、伺服器驗證入駐閘門、失敗關閉沙箱、拒絕主機回呼、單次核准、動態工具成員驗證與閘道權限純規則（於 bend/custom_acp.bend 證明）
   shared/conversationTitle.ts  對話或自動任務從它的問題取的簡短名稱（titleFrom），以及把問題的第一行重新當成標題顯示（伺服器與 UI）
   shared/followUp.ts       追問可以接哪些回覆：最近一輪的，絕不接複製到新主題裡的回覆（伺服器與 UI）
   shared/sideFollowUp.ts   私下側邊追問（整則回覆或選取文字）：唯讀／拒絕核准限制、啟動條件、主對話隔離、分享頁範圍篩選與討論串比對（伺服器與 UI）
@@ -983,7 +983,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/custom-acp/probe` | `{ name?, bin, args?, authMode? }` → `{ probeId, report }`：執行離線自動 ACP 相容性與 OS 沙箱探測，並核發與 `(bin, args, authMode)` 綁定的短期伺服器驗證權杖 `probeId` |
 | `POST /api/custom-acp` | `{ id?, name, bin, args, authMode, defaultModel?, defaultEffort?, probeId?, acknowledgeWarnings? }` → `{ harness, harnesses }`（201）：依伺服器驗證結果執行 `canAdmitCustomAcp()`（不符合必要條件回 422、未確認警告回 409） |
 | `PUT /api/custom-acp/:id` | `{ name?, bin?, args?, authMode?, defaultModel?, defaultEffort?, probeId?, acknowledgeWarnings? }` → `{ harness, harnesses }`：更新自訂 ACP 成員（凡變更 `bin`/`args`/`authMode` 或提供 `probeId` 均重新走伺服器驗證閘門；團隊工作中回 409） |
-| `DELETE /api/custom-acp/:id` | → `{ harnesses }`：移除自訂 ACP 成員與其隔離工作資料夾（團隊工作中回 409） |
+| `DELETE /api/custom-acp/:id` | → `{ harnesses }`：移除自訂 ACP 成員與其隔離工作資料夾，並自 `ToolLibrary` 清除該 `acp:<slug>` 的所有工具授權與個別記憶（`pruneProvider()`；團隊工作中回 409） |
 | `POST /api/settings/providers/:provider/accounts` | `{ label }` → `{ id, settings: SettingsView }`：替 CLI 新增一個帳號，尚未登入也沒有金鑰（`label`：最多 40 個字、單行；可以是空的）；新的 Grok 帳號會複製一份預設帳號的資料夾信任。達到帳號上限（`RELAY_MAX_ACCOUNTS`，否則 10 個，含預設帳號）時回 409；開源 agent 沒有登入，也就沒有其他帳號，回 400 |
 | `PUT /api/settings/providers/:provider/accounts/:account` | `{ label?, apiKey?, defaultModel?, defaultEffort?, defaultLimits?, nativeOff?, nativeItems?, nativeOn? }` → `SettingsView`：重新命名帳號（`default` 表示預設帳號）、設定它的金鑰（`null` 表示移除；Codex 的金鑰會用 `codex login --with-api-key` 讓那個帳號登入，不會保存），或修改 Harness Relay 執行它的方式：預設模型與推理強度（空字串＝交給 CLI 在它家目錄裡的設定）；`defaultLimits`（`AgentLimits | null`：`AGENT_LIMITS` 支援的 CLI 帳號預設單輪／session 上限，成員未個別覆寫時沿用；超出範圍回 400，`null` 清除）；`nativeOff`：以這個帳號執行時整類不載入的 CLI 自己的項目，完整清單，可為 `skills`、`mcp`、`tools`、`instructions`、`memory`、`hooks`、`agents`、`plugins` 與 `subagents`（它整個 subagent 功能；CLI 不能關掉的項目會被丟掉）；`nativeItems`：逐項不載入的全部項目，`{ <種類>: [id…] }`，種類為 `skills`、`mcp`、`mcpTools`、`tools`、`instructions`、`hooks`、`agents`、`plugins`，id 來自 `NativeSetup`，每種最多 2,000 個（CLI 不能單獨略過的種類會被丟掉）；`nativeOn`：執行時打開的項目，完整清單，可為 `workflows` 與 `ultracode`（`NATIVE_ON_SUPPORT`；ultracode 需要 workflows；其他會被丟掉）。`SettingsView.providers[].accounts` 的每個帳號都帶有這些執行設定。CLI 沒有這個帳號時回 404 |
 | `DELETE /api/settings/providers/:provider/accounts/:account` | → `SettingsView`：先忘掉帳號與它的金鑰（之後指定它的 agent 與首席 agent 都用預設帳號），再讓它登出（在 15 秒內盡量讓 CLI 登出）並刪除它的資料夾。`default` 回 400，有對話正在執行時回 409 |
@@ -1300,7 +1300,7 @@ Harness Relay 在 `bend/` 用 Bend 2 建模十四個範圍：權限（包括誰�
 - 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門、推薦情境工具包與內嵌技能編輯閘門（`bend/features.bend` 的 `rec_*`）、CSV／TSV 檔案預覽檢視模式／截斷／複製不變量（`bend/features.bend` 的 `delimited_*`）、節慶外觀偏好／語言分流／閏月排除／重疊優先權不變量（`bend/features.bend` 的 `seasonal_*`），或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
 - 持久執行：執行紀錄的狀態或階段、重新啟動中斷的執行的恢復、下一次執行開始時還沒結束的執行變成怎樣、計時器何時觸發或再被取走、成員的一輪何時因用量上限延後與何時再輪、暫停提醒、回合的看門狗、訊號的重試，或全新 session 的歷史縮短（`bend/durable.bend`）。
 - 階層式軟預算與登入失效主動提醒：各層級阻擋、Claude `--max-budget-usd` 剩餘預算與重試收緊、`auth` 失敗不盲目重試、帳號故障轉移優先、去重冷卻與恢復清除（`bend/budget_auth.bend`）。
-- 本機受管 Ollama 安裝／移除與快速連線閘門（`bend/ollama.bend`）、模型層級角色指引解析優先序、`extend`/`replace` 組合、私人端點託管家族隔離與唯讀優先序（`bend/role_guides.bend`）、外部工具安裝／更新／回滾／啟動恢復、最低版本擋關、原子可攜壓縮檔發佈、桌面預設資料夾解析、GitHub CLI 缺失／未登入引導路由與 Linux 瀏覽器安裝策略不變量（`bend/install_lifecycle.bend`）、Windows WSL2 引導設定、UAC 提權邊界、重開機自動套用狀態轉換、重開機後失敗處理、暫時性發行版下載重試與原生資料遷移安全閘門（`bend/wsl_setup.bend`）、跨平台桌面圖示編碼、執行期選用、打包完整性與 Windows 捷徑圖示快取穿透／啟動自癒不變量（`bend/desktop_icons.bend`），以及直向捲動容器禁橫向捲動鎖定、動態文字按鈕換行圓角與統一側邊面板標題列排版與觸控範圍不變量（`bend/ui_layout.bend`）。
+- 本機受管 Ollama 安裝／移除與快速連線閘門（`bend/ollama.bend`）、模型層級角色指引解析優先序、`extend`/`replace` 組合、私人端點託管家族隔離與唯讀優先序（`bend/role_guides.bend`）、外部工具安裝／更新／回滾／啟動恢復、最低版本擋關、原子可攜壓縮檔發佈、桌面預設資料夾解析、GitHub CLI 缺失／未登入引導路由與 Linux 瀏覽器安裝策略不變量（`bend/install_lifecycle.bend`）、Windows WSL2 引導設定、UAC 提權邊界、重開機自動套用狀態轉換、重開機後失敗處理、暫時性發行版下載重試與原生資料遷移安全閘門（`bend/wsl_setup.bend`）、跨平台桌面圖示編碼、執行期選用、打包完整性與 Windows 捷徑圖示快取穿透／啟動自癒不變量（`bend/desktop_icons.bend`）、直向捲動容器禁橫向捲動鎖定、動態文字按鈕換行圓角與統一側邊面板標題列排版與觸控範圍不變量（`bend/ui_layout.bend`），以及自訂 ACP 成員准入、失敗關閉沙箱、拒絕主機回呼、單次核准、動態工具成員驗證、移除清除與完全存取工具閘道不變量（`bend/custom_acp.bend`）。
 
 **哪些改動不需要 Bend：** 純 UI 樣式與文案、翻譯、純文件修改、CLI 串流 parser 接線，或不涉及安全性或狀態機不變量的排版調整。
 

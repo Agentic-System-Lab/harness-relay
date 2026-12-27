@@ -11491,6 +11491,8 @@ mark.side-follow-up-mark.flash {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .provider-picks button {
@@ -11503,10 +11505,16 @@ mark.side-follow-up-mark.flash {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .provider-picks button::before {
   content: '';
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -11521,6 +11529,13 @@ mark.side-follow-up-mark.flash {
 
 .provider-picks button.on::before {
   background: var(--accent);
+}
+
+@media (pointer: coarse) {
+  .provider-picks button {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
 }
 
 .tool-scope {

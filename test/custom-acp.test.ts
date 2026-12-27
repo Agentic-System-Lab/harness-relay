@@ -758,6 +758,116 @@ describe('Custom ACP harness automated probe, store, HTTP API, and runtime runne
         rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    it('accepts configured custom ACP CLIs across all tool library endpoints, refuses unknown ones, and prunes grants on deletion', async () => {
+      const { dir, db, json, settings } = await setupApi();
+      try {
+        const skillDir = join(dir, 'my-skill');
+        mkdirSync(skillDir, { recursive: true });
+        writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: my-skill\ndescription: Custom ACP skill\n---\nUse it.');
+        settings.tools.browserStatus = () => ({ using: '/usr/bin/chromium' });
+
+        // 1. Table-driven check: BEFORE creating the custom ACP harness, EVERY tool endpoint MUST reject `acp:missing-cli` (HTTP 400) and save nothing.
+        const rejectedCases: Array<{ label: string; path: string; method: string; body: unknown }> = [
+          {
+            label: 'PUT /api/tools (relayTools)',
+            path: '/api/tools',
+            method: 'PUT',
+            body: { relayTools: { browser: ['acp:missing-cli'] } },
+          },
+          {
+            label: 'PUT /api/tools (skills)',
+            path: '/api/tools',
+            method: 'PUT',
+            body: { skills: [{ path: skillDir, providers: ['acp:missing-cli'] }] },
+          },
+          {
+            label: 'PUT /api/tools (memory)',
+            path: '/api/tools',
+            method: 'PUT',
+            body: { memory: { 'acp:missing-cli': 'Should fail' } },
+          },
+          {
+            label: 'PUT /api/tools/mcp/:name',
+            path: '/api/tools/mcp/demo',
+            method: 'PUT',
+            body: { transport: 'http', url: 'https://demo.example.test/mcp', providers: ['acp:missing-cli'] },
+          },
+          {
+            label: 'POST /api/tools/recommendations/apply',
+            path: '/api/tools/recommendations/apply',
+            method: 'POST',
+            body: { itemIds: ['skill:code-review'], mode: 'always', providers: ['acp:missing-cli'] },
+          },
+        ];
+        for (const tc of rejectedCases) {
+          const res = await json(tc.path, tc.method, tc.body);
+          expect(res.status, tc.label).toBe(400);
+        }
+        const emptyTools = (await (await json('/api/tools', 'GET')).json()) as import('../src/shared/types').ToolLibraryView;
+        expect(emptyTools.mcpServers).toEqual([]);
+        expect(emptyTools.skills).toEqual([]);
+        expect(emptyTools.relayTools.find((g) => g.group === 'browser')!.providers).toEqual([]);
+
+        // 2. Admit a real custom ACP harness (`acp:good-cli`).
+        const probeRes = await json('/api/custom-acp/probe', 'POST', {
+          bin: process.execPath,
+          args: [fullPassScript],
+          authMode: 'backend',
+        });
+        expect(probeRes.status).toBe(200);
+        const { probeId } = (await probeRes.json()) as { probeId: string };
+        const createRes = await json('/api/custom-acp', 'POST', {
+          id: 'good-cli',
+          name: 'Good CLI',
+          bin: process.execPath,
+          args: [fullPassScript],
+          authMode: 'backend',
+          probeId,
+          acknowledgeWarnings: true,
+        });
+        expect(createRes.status).toBe(201);
+
+        // 3. Grant MCP server, skill, relay tool, per-CLI memory, and recommended kit item to `acp:good-cli`.
+        const mcpRes = await json('/api/tools/mcp/demo', 'PUT', {
+          transport: 'http',
+          url: 'https://demo.example.test/mcp',
+          providers: ['claude', 'acp:good-cli'],
+        });
+        expect(mcpRes.status).toBe(200);
+        const toolsRes = await json('/api/tools', 'PUT', {
+          skills: [{ path: skillDir, providers: ['acp:good-cli'] }],
+          relayTools: { browser: ['acp:good-cli'] },
+          memory: { 'acp:good-cli': 'Always be concise.' },
+        });
+        expect(toolsRes.status).toBe(200);
+        const recRes = await json('/api/tools/recommendations/apply', 'POST', {
+          itemIds: ['skill:code-review'],
+          mode: 'always',
+        });
+        expect(recRes.status).toBe(200);
+
+        const view = (await (await json('/api/tools', 'GET')).json()) as import('../src/shared/types').ToolLibraryView;
+        expect(view.mcpServers.find((s) => s.name === 'demo')!.providers).toEqual(['claude', 'acp:good-cli']);
+        expect(view.skills.find((s) => s.name === 'my-skill')!.providers).toEqual(['acp:good-cli']);
+        expect(view.skills.find((s) => s.name === 'code-review')!.providers).toContain('acp:good-cli');
+        expect(view.relayTools.find((g) => g.group === 'browser')!.providers).toEqual(['acp:good-cli']);
+        expect(view.memory['acp:good-cli']).toBe('Always be concise.');
+
+        // 4. Deleting the custom ACP harness prunes it from every tool grant and deletes its per-CLI memory.
+        const delRes = await json('/api/custom-acp/good-cli', 'DELETE');
+        expect(delRes.status).toBe(200);
+        const afterDel = (await (await json('/api/tools', 'GET')).json()) as import('../src/shared/types').ToolLibraryView;
+        expect(afterDel.mcpServers.find((s) => s.name === 'demo')!.providers).toEqual(['claude']);
+        expect(afterDel.skills.find((s) => s.name === 'my-skill')!.providers).toEqual([]);
+        expect(afterDel.skills.find((s) => s.name === 'code-review')!.providers).not.toContain('acp:good-cli');
+        expect(afterDel.relayTools.find((g) => g.group === 'browser')!.providers).toEqual([]);
+        expect('acp:good-cli' in afterDel.memory).toBe(false);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('runtime runner (customAcpRunner)', () => {

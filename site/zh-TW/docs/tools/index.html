@@ -619,13 +619,13 @@
         <section id="per-member" aria-labelledby="per-member-title">
           <h2 id="per-member-title">給單一成員的工具</h2>
           <h3 id="default-tool-access">預設提供給</h3>
-          <p>在 MCP 伺服器的編輯表單或已加入的 skill 那一列展開這個選項。你可以選<b>所有成員</b>（預設）、其中幾位，或全部取消勾選，這時只有在團隊設定裡勾選的成員會拿到該項目。</p>
+          <p>在 MCP 伺服器的編輯表單、已加入的 skill 那一列，或<b>推薦情境工具包</b>內任一已套用項目展開這個選項。成員清單會動態包含所有內建成員與已連線的<a href="../agents/#custom-acp">自訂 ACP 成員</a>。你可以選<b>所有成員</b>（預設）、其中幾位，或全部取消勾選，這時只有在團隊設定裡勾選的成員會拿到該項目。新加入的自訂 ACP 成員預設不會自動取得既有工具的權限，需由你手動勾選；移除自訂 ACP 成員時，其授權與個別記憶會自動清除。</p>
           <p>
             在範本裡，或對話上方的<b>⋯ → 團隊設定</b>裡，每位成員的卡片會用標籤列出它從工具庫拿到的<b>工具</b>。按<b>調整</b>打開清單勾選：一開始照工具庫給那位成員所用程式的預設；只要你把
             Harness Relay 的瀏覽器、郵件與行事曆給了任何成員，它們也會在清單裡。所以你可以只讓一位成員使用你的郵件。
           </p>
           <p>
-            當該成員可使用 Harness Relay 的工具閘道時（Grok、Muse Code 與 OpenCode 以外的開源成員僅在<b>完全存取</b>時提供），也會自動取得內建的唯讀工具：<code>preview_verify</code> 會在成員回報完成前，於 Harness Relay 真實預覽環境與隔離的無頭瀏覽器中建置、啟動並端對端驗證這個對話的網頁應用程式（回報 HTTP 狀態、主控台錯誤、CSP 違規、資源載入失敗、損毀圖片、白畫面與容器日誌）；<code>preview_observe</code> 用於唯讀觀察執行中的<a href="../conversations/#app-preview">應用程式預覽</a>（包含啟動前的靜態入口診斷、執行中狀態、近期容器日誌、擷取到的主控台錯誤與僅限該預覽的唯讀 HTTP 探測，並自動遮罩密鑰）；<code>relay_guide</code> 則在需要時提供詳細的交接卡片語法（<code>"handoffs"</code>：密鑰、固定指令與互動卡片）與應用程式預覽規則（<code>"preview"</code>），讓一般回合的系統簡報維持精簡。
+            當該成員可使用 Harness Relay 的工具閘道時（Grok、Muse Code、OpenCode 以外的開源成員與自訂 ACP 成員僅在<b>完全存取</b>時提供），也會自動取得內建的唯讀工具：<code>preview_verify</code> 會在成員回報完成前，於 Harness Relay 真實預覽環境與隔離的無頭瀏覽器中建置、啟動並端對端驗證這個對話的網頁應用程式（回報 HTTP 狀態、主控台錯誤、CSP 違規、資源載入失敗、損毀圖片、白畫面與容器日誌）；<code>preview_observe</code> 用於唯讀觀察執行中的<a href="../conversations/#app-preview">應用程式預覽</a>（包含啟動前的靜態入口診斷、執行中狀態、近期容器日誌、擷取到的主控台錯誤與僅限該預覽的唯讀 HTTP 探測，並自動遮罩密鑰）；<code>relay_guide</code> 則在需要時提供詳細的交接卡片語法（<code>"handoffs"</code>：密鑰、固定指令與互動卡片）與應用程式預覽規則（<code>"preview"</code>），讓一般回合的系統簡報維持精簡。
           </p>
         </section>
 
@@ -720,7 +720,7 @@
 
           <section id="memory" aria-labelledby="memory-title">
             <h2 id="memory-title">記憶</h2>
-            <p>每位成員在每個對話裡都會拿到的筆記，例如你的偏好與專案慣例：可以給<b>所有成員</b>，或寫在各程式自己的分頁裡，只給用那個程式的成員。</p>
+            <p>每位成員在每個對話裡都會拿到的筆記，例如你的偏好與專案慣例：可以給<b>所有成員</b>，或寫在各程式自己的分頁裡（包含已連線的<a href="../agents/#custom-acp">自訂 ACP 成員</a>），只給用那個程式的成員。</p>
           </section>
 
           <section id="background-jobs" aria-labelledby="background-jobs-title">
@@ -1119,6 +1119,16 @@
       <div class="wrap footer-row">
         <a class="brand" href="../../" aria-label="Harness Relay 首頁">
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="頁尾">
+          <a href="../">文件</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
           <span>Harness Relay</span>
         </a>
         <nav class="footer-links" aria-label="頁尾">

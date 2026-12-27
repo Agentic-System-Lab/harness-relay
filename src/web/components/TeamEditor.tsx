@@ -344,7 +344,13 @@ export function TeamEditor({
           onChange={(permission) => updateAgent(a.id, { permission })}
         />
 
-        <AgentTools agent={a} items={tools} error={toolsError} onChange={(next) => updateAgent(a.id, { tools: next })} />
+        <AgentTools
+          agent={a}
+          providers={providers}
+          items={tools}
+          error={toolsError}
+          onChange={(next) => updateAgent(a.id, { tools: next })}
+        />
 
         {state !== 'ok' && status && (
           <p className="warn-line">
@@ -789,11 +795,13 @@ export function TeamEditor({
 /** The tool library items this agent gets, as chips; "Change" opens the list to tick them. */
 function AgentTools({
   agent,
+  providers,
   items: all,
   error,
   onChange,
 }: {
   agent: AgentConfig;
+  providers: readonly ProviderStatus[];
   /** Null while the library loads. */
   items: ToolItem[] | null;
   /** The library could not be loaded: say so rather than call it empty. */
@@ -811,7 +819,7 @@ function AgentTools({
         ? i.name
         : i.name === 'all'
           ? t.team.toolMemory
-          : t.team.toolProviderMemory(providerLabel(agent.provider));
+          : t.team.toolProviderMemory(providerLabel(agent.provider, providers));
   const kind = (i: ToolItem) => (i.kind === 'mcp' ? 'MCP' : i.kind === 'skill' ? 'Skill' : i.kind === 'relay' ? 'Relay' : '');
   return (
     <div className="field agent-tools">
@@ -821,7 +829,7 @@ function AgentTools({
       ) : !all ? null : items.length === 0 ? (
         <p className="muted small">
           {/* Not empty, but nothing for this CLI: only other CLIs' memory notes (itemsFor leaves them out). */}
-          {all.length ? noneForCliText(t, agent.provider) : emptyLibraryText(t, agent.provider)}{' '}
+          {all.length ? noneForCliText(t, agent.provider, providers) : emptyLibraryText(t, agent.provider, providers)}{' '}
           <a href={settingsHref('tools')}>{t.team.goToolLibrary}</a>
         </p>
       ) : (
@@ -843,7 +851,7 @@ function AgentTools({
           </div>
           {open && (
             <>
-              <p className="muted small">{toolsHintText(t, agent.provider)}</p>
+              <p className="muted small">{toolsHintText(t, agent.provider, providers)}</p>
               <ul>
                 {items.map((i) => (
                   <li key={i.key}>

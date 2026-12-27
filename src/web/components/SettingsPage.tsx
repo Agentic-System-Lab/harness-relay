@@ -655,9 +655,13 @@ export function SettingsPage({
                     catalog={catalog.find((x) => x.provider === h.provider)}
                     pauseBusy={pauseBusy === h.provider}
                     onTogglePause={(next) => togglePause(h.provider, next)}
-                    onHarnesses={(harnesses) => setSettings((prev) => (prev ? { ...prev, customAcp: harnesses } : prev))}
+                    onHarnesses={(harnesses) => {
+                      setSettings((prev) => (prev ? { ...prev, customAcp: harnesses } : prev));
+                      void tools.reloadTools();
+                    }}
                     onChanged={() => {
                       void api.getSettings().then(setSettings, () => undefined);
+                      void tools.reloadTools();
                       void cliChanged();
                     }}
                     onDefaults={() => refreshProviders()}
@@ -670,6 +674,7 @@ export function SettingsPage({
                   harnesses={settings?.customAcp ?? []}
                   onChanged={() => {
                     void api.getSettings().then(setSettings, () => undefined);
+                    void tools.reloadTools();
                     void cliChanged();
                   }}
                 />
@@ -693,6 +698,7 @@ export function SettingsPage({
               <AccountSignInProvider>
                 <RecommendedTools
                   lib={tools.lib}
+                  customHarnesses={settings?.customAcp ?? []}
                   onLibraryChanged={tools.setLib}
                   autoExpand={section === 'apps' && !item}
                   onboarding={offerKitSetup}
