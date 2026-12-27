@@ -14544,8 +14544,46 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
 }
 
 .computer-list h5,
-.computer-image h5 {
+.computer-image h5,
+.computer-engine h5 {
   margin: 12px 0 6px;
+}
+
+/* Container engine (Docker) status and guided setup for Cua on Linux / WSL2. */
+.computer-engine {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, var(--surface));
+  overflow-wrap: anywhere;
+}
+
+.computer-engine h5,
+.computer-engine p {
+  margin: 0;
+}
+
+.computer-engine-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.computer-engine-action {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+@media (pointer: coarse) {
+  .computer-engine .small-button {
+    min-height: 44px;
+  }
 }
 
 /* The desktop image: its download's progress, downloaded, or a button to download it. */

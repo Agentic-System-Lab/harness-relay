@@ -26,13 +26,18 @@ import {
   cuaHome,
   cuaLogLine,
   cuaRunner,
+  DESKTOP_WSL_DOCKER_COMMAND,
   desktopImage,
   lastJson,
   linuxRuntime,
+  NO_CONTAINER_ENGINE,
+  probeComputerEngine,
+  processInGroup,
   PULL_LOG,
   PullProgress,
   removeCuaRuntime,
 } from '../src/server/computer/cua';
+import { isWsl } from '../src/server/executable';
 import { ComputerTokenError } from '../src/server/computer/direct';
 import { checkComputerInputs } from '../src/server/computer/input';
 import {
@@ -2691,6 +2696,191 @@ describe('the computer beside Harness Relay (RELAY_COMPUTER)', () => {
     expect(runtimes).toBe(0);
     expect(uninstalled).toBe(1);
     expect(service.view('c1').status).toBe('off');
+    await service.shutdown();
+  });
+});
+
+describe('container engine detection for Cua on Linux and WSL2', () => {
+  it('returns undefined when Cua uses its built-in VM (macOS / native Windows)', async () => {
+    expect(await probeComputerEngine({ platform: 'darwin', env: {} })).toBeUndefined();
+    expect(await probeComputerEngine({ platform: 'win32', env: {} })).toBeUndefined();
+    expect(await probeComputerEngine({ platform: 'linux', env: { CUA_RUNTIME_LINUX: 'builtin' } })).toBeUndefined();
+  });
+
+  it('reports desktop-wsl setup options and live phase inside HarnessRelay WSL2', async () => {
+    const missing = await probeComputerEngine({
+      platform: 'linux',
+      env: {},
+      desktopWsl: { runtime: 'wsl', phase: 'idle', hasNativeData: false, hasWslData: true, nativeWorktrees: 0 },
+      dockerView: async () => ({ state: 'missing', detail: 'Docker missing' }),
+      socketAccessible: () => false,
+    });
+    expect(missing).toEqual({
+      state: 'missing',
+      environment: 'desktop-wsl',
+      distro: 'HarnessRelay',
+      canInstall: true,
+      command: DESKTOP_WSL_DOCKER_COMMAND,
+      detail: 'Docker missing',
+    });
+
+    const installing = await probeComputerEngine({
+      platform: 'linux',
+      env: {},
+      desktopWsl: {
+        runtime: 'wsl',
+        phase: 'idle',
+        hasNativeData: false,
+        hasWslData: true,
+        nativeWorktrees: 0,
+        dockerPhase: 'installing',
+      },
+      dockerView: async () => ({ state: 'missing' }),
+      socketAccessible: () => false,
+    });
+    expect(installing).toMatchObject({ state: 'missing', environment: 'desktop-wsl', phase: 'installing' });
+
+    const readyBySocket = await probeComputerEngine({
+      platform: 'linux',
+      env: {},
+      desktopWsl: { runtime: 'wsl', phase: 'idle', hasNativeData: false, hasWslData: true, nativeWorktrees: 0 },
+      dockerView: async () => ({ state: 'missing' }),
+      socketAccessible: (p) => p === '/var/run/docker.sock',
+    });
+    expect(readyBySocket).toEqual({ state: 'ready', environment: 'desktop-wsl', distro: 'HarnessRelay' });
+  });
+
+  it('distinguishes standalone WSL2 and native Linux states, and recognizes Podman sockets', async () => {
+    const wslStopped = await probeComputerEngine({
+      platform: 'linux',
+      wsl: true,
+      env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' },
+      dockerView: async () => ({ state: 'unavailable', detail: 'daemon stopped' }),
+      socketAccessible: () => false,
+    });
+    expect(wslStopped).toEqual({
+      state: 'stopped',
+      environment: 'wsl',
+      distro: 'Ubuntu-24.04',
+      command: 'sudo service docker start',
+      detail: 'daemon stopped',
+    });
+
+    const wslPerm = await probeComputerEngine({
+      platform: 'linux',
+      wsl: true,
+      env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' },
+      dockerView: async () => ({ state: 'unavailable', help: 'linux-access', detail: 'permission denied' }),
+      socketAccessible: () => false,
+    });
+    expect(wslPerm).toMatchObject({ state: 'permission', environment: 'wsl', command: 'sudo usermod -aG docker $USER' });
+
+    const linuxStopped = await probeComputerEngine({
+      platform: 'linux',
+      wsl: false,
+      env: {},
+      dockerView: async () => ({ state: 'unavailable' }),
+      socketAccessible: () => false,
+    });
+    expect(linuxStopped).toMatchObject({ state: 'stopped', environment: 'linux', command: 'sudo systemctl enable --now docker' });
+
+    const podmanReady = await probeComputerEngine({
+      platform: 'linux',
+      wsl: false,
+      env: { XDG_RUNTIME_DIR: '/run/user/1000' },
+      dockerView: async () => ({ state: 'missing' }),
+      socketAccessible: (p) => p === '/run/user/1000/podman/podman.sock',
+    });
+    expect(podmanReady).toEqual({ state: 'ready', environment: 'linux' });
+
+    // Direct DOCKER_HOST and rootless $XDG_RUNTIME_DIR/docker.sock work even without a docker CLI.
+    expect(
+      await probeComputerEngine({
+        platform: 'linux',
+        wsl: false,
+        env: { DOCKER_HOST: 'unix:///tmp/custom-docker.sock' },
+        dockerView: async () => ({ state: 'missing' }),
+        socketAccessible: (p) => p === '/tmp/custom-docker.sock',
+      }),
+    ).toEqual({ state: 'ready', environment: 'linux' });
+    expect(
+      await probeComputerEngine({
+        platform: 'linux',
+        wsl: false,
+        env: { XDG_RUNTIME_DIR: '/run/user/1000' },
+        dockerView: async () => ({ state: 'missing' }),
+        socketAccessible: (p) => p === '/run/user/1000/docker.sock',
+      }),
+    ).toEqual({ state: 'ready', environment: 'linux' });
+  });
+
+  it('detects WSL environments via kernel release, env vars, or drvfs mounts, and checks live process group membership', () => {
+    expect(isWsl('darwin', '24.0.0', { WSL_DISTRO_NAME: 'Ubuntu' }, ['/mnt/c'])).toBe(false);
+    expect(isWsl('win32', '10.0.22631', {}, [])).toBe(false);
+    expect(isWsl('linux', '6.6.87.2-microsoft-standard-WSL2', {}, [])).toBe(true);
+    expect(isWsl('linux', '6.8.0-generic', { WSL_DISTRO_NAME: 'Ubuntu' }, [])).toBe(true);
+    expect(isWsl('linux', '6.8.0-generic', {}, ['/mnt/c'])).toBe(true);
+    expect(isWsl('linux', '6.8.0-generic', {}, [])).toBe(false);
+
+    expect(processInGroup('docker', { platform: 'darwin', getgroups: () => [999], readGroupFile: () => 'docker:x:999:relay\n' })).toBe(
+      false,
+    );
+    expect(processInGroup('docker', { platform: 'linux', getgroups: () => [1000, 999], readGroupFile: () => 'docker:x:999:relay\n' })).toBe(
+      true,
+    );
+    expect(processInGroup('docker', { platform: 'linux', getgroups: () => [1000], readGroupFile: () => 'docker:x:999:relay\n' })).toBe(
+      false,
+    );
+  });
+
+  it('turns Cua’s raw missing-container-engine error into a clear localized message, clears stale noEngine once ready, and handles create()', async () => {
+    const raw =
+      'cua-spaces: provider not configured: a container engine is not available: no Docker-API socket found (DOCKER_HOST, /var/run/docker.sock)';
+    expect(NO_CONTAINER_ENGINE.test(raw)).toBe(true);
+    let engineReady = false;
+    const service = new ComputerService({
+      run: async (args, o) => {
+        if (args[1] === 'images') return ok(JSON.stringify({ ref: 'ghcr.io/trycua/linux:24.04' }));
+        if (args[1] === 'image') {
+          o.onStderrLine?.(raw);
+          return fail(raw);
+        }
+        if (args.includes('info')) return fail('not found');
+        if (args.includes('create')) return fail(raw);
+        return ok('[]');
+      },
+      available: () => true,
+      found: () => ({ bin: '/x/cua', version: CUA_VERSION, own: true }),
+      runtime: () => undefined,
+      engine: async () =>
+        engineReady
+          ? { state: 'ready', environment: 'desktop-wsl', distro: 'HarnessRelay' }
+          : { state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true },
+      startMcp: async () => new FakeMcp(),
+      dataDir: root,
+      imageRecord: join(root, 'shots-no-engine-img.json'),
+      handovers: new Handovers(),
+    });
+    await withLang('zh-TW', async () => {
+      service.startImage();
+      await vi.waitFor(async () => expect(service.imageState()?.job?.state).toBe('failed'));
+      const view = await service.settingsView(false, () => []);
+      expect(view.image?.job?.error).toContain('找不到可用的容器引擎');
+      expect(view.image?.job?.log).toContain('no Docker-API socket found');
+      expect(view.engine).toEqual({ state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true });
+
+      // Once Docker becomes ready (e.g. Docker Desktop WSL integration enabled without restarting the server),
+      // the stale `noEngine` image failure clears automatically.
+      engineReady = true;
+      const cleared = await service.settingsView(false, () => []);
+      expect(cleared.engine).toEqual({ state: 'ready', environment: 'desktop-wsl', distro: 'HarnessRelay' });
+      expect(cleared.image?.job).toBeUndefined();
+
+      // Starting a computer when Cua reports no Docker-API socket also surfaces the localized error.
+      service.turnOn('c-no-engine');
+      await vi.waitFor(() => expect(service.view('c-no-engine').status).toBe('failed'));
+      expect(service.view('c-no-engine').error).toContain('找不到可用的容器引擎');
+    });
     await service.shutdown();
   });
 });

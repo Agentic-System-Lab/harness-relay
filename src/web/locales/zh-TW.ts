@@ -4325,6 +4325,10 @@ export const zhTW = {
         `會把 Cua ${version}（官方發行版，檢查過校驗碼）安裝到 Harness Relay 自己的資料夾，不影響你的其他程式。`,
       where:
         '每個資料夾有一台 Linux 桌面電腦，同一個資料夾的對話共用它的檔案、安裝的軟體和登入的帳號。它在 macOS 和 Windows 上跑在 Cua 自己的虛擬機裡，在 Linux 上跑在這台電腦的 Docker 裡。從這裡安裝 Cua 後會接著下載桌面映像檔（約 1.4 GB；在 macOS 和 Windows 上還會準備 Cua 的虛擬機），之後每台電腦都在幾秒內開機，第一台也是。閒置 30 分鐘後會暫停；刪除對話不會刪除電腦，要刪除請在這裡操作。Harness Relay 啟動 Cua 時會關掉它的使用統計。',
+      whereWsl: (distro?: string) =>
+        `每個資料夾有一台 Linux 桌面電腦，同一個資料夾的對話共用它的檔案、安裝的軟體和登入的帳號。因為 Harness Relay 目前跑在 WSL2${distro ? `（${distro}）` : ''} 裡，Cua 會使用 WSL2 裡的 Docker 來執行桌面電腦，而不是 Cua 的 Windows 虛擬機。準備好 Docker 後，下載桌面映像檔（約 1.4 GB），之後每台電腦都在幾秒內開機，第一台也是。閒置 30 分鐘後會暫停；刪除對話不會刪除電腦，要刪除請在這裡操作。Harness Relay 啟動 Cua 時會關掉它的使用統計。`,
+      whereLinux:
+        '每個資料夾有一台 Linux 桌面電腦，同一個資料夾的對話共用它的檔案、安裝的軟體和登入的帳號。在 Linux 上跑在這台電腦的 Docker 或 Podman 裡。準備好 Docker 或 Podman 後，下載桌面映像檔（約 1.4 GB），之後每台電腦都在幾秒內開機，第一台也是。閒置 30 分鐘後會暫停；刪除對話不會刪除電腦，要刪除請在這裡操作。Harness Relay 啟動 Cua 時會關掉它的使用統計。',
       check: '檢查這台電腦能不能執行',
       checking: '檢查中…',
       ready: (detail: string) => `可以執行：${detail}`,
@@ -4354,11 +4358,40 @@ export const zhTW = {
       image: '桌面映像檔',
       imageReady: '已下載桌面映像檔：電腦在幾秒內開機，第一次開機也是。',
       imageMissing: '還沒下載：電腦第一次開機時才下載（約 1.4 GB；在 macOS 和 Windows 上還有 Cua 的虛擬機），要等幾分鐘。可以現在先下載。',
+      imageMissingLinux: '還沒下載：電腦第一次開機時才下載（約 1.4 GB），要等幾分鐘。準備好 Docker 或 Podman 後可以現在先下載。',
       imageDownload: '下載桌面映像檔',
       imageDownloading: '正在下載桌面映像檔…',
       imagePreparing: '準備中…（在 macOS 和 Windows 上可能要先準備 Cua 自己的虛擬機，需要幾分鐘）',
+      imagePreparingLinux: '準備中…',
       imageFailed: '無法下載桌面映像檔。',
       imageRetry: '重新下載',
+      engine: {
+        title: '容器引擎（Docker）',
+        desktopWslIntro:
+          'Harness Relay 目前跑在自己的 WSL2 Linux 環境（HarnessRelay）裡，Cua 在裡面需要 Docker 才能下載與執行 Linux 桌面電腦（這裡沒有啟用 systemctl）。你可以直接按下方按鈕在 HarnessRelay 裡一鍵安裝並啟動 Docker Engine，不需要安裝 Docker Desktop，也不需要 Windows 系統管理員權限。',
+        dockerDesktopHint: (distro: string) =>
+          `如果你在 Windows 上已經有安裝 Docker Desktop，也可以打開 Docker Desktop → Settings → Resources → WSL Integration，開啟「${distro}」後按 Apply & restart，再按「重新檢查」。`,
+        wslMissing: (distro?: string) =>
+          `Harness Relay 目前跑在 WSL2${distro ? `（${distro}）` : ''} 裡，Cua 需要 Docker 或 Podman 才能運作。請在 Docker Desktop 開啟這個發行版的 WSL 整合，或在 WSL2 裡安裝並啟動 Docker Engine。`,
+        wslStopped: (distro?: string) =>
+          `WSL2${distro ? `（${distro}）` : ''} 已安裝 Docker，但 Docker 服務尚未啟動（未開啟 systemd 的 WSL2 不會自動啟動它）。請執行下方指令啟動服務，或在 Docker Desktop 開啟 WSL 整合後按「重新檢查」。`,
+        wslPermission: (distro?: string) =>
+          `目前的使用者沒有權限存取 WSL2${distro ? `（${distro}）` : ''} 的 Docker socket。請將使用者加入 docker 群組後，在 PowerShell 執行 wsl --shutdown 並重新啟動 Harness Relay，再按「重新檢查」。`,
+        linuxMissing:
+          '在 Linux 上，Cua 需要 Docker Engine 或 Podman。請安裝並啟動 Docker（或啟用使用者的 Podman socket），再按「重新檢查」。',
+        linuxStopped: '已安裝 Docker，但 Docker 服務尚未啟動。請執行下方指令啟動 Docker 服務，再按「重新檢查」。',
+        linuxPermission:
+          '目前的使用者沒有權限存取 Docker socket。請將使用者加入 docker 群組，重新登入並重啟 Harness Relay 後按「重新檢查」。',
+        installDesktopWsl: '在 WSL2 中安裝並啟動 Docker',
+        installLinux: '安裝 Docker Engine',
+        confirmDesktopWsl:
+          '要在 Harness Relay 的 WSL2 環境裡安裝並啟動 Docker Engine 嗎？初次設定會把 relay 使用者加入 docker 群組，並短暫重新啟動 Harness Relay 伺服器（進行中的回覆會停止）。',
+        installing: '正在安裝並啟動 Docker Engine…',
+        restarting: '正在重新啟動 Harness Relay 伺服器以套用 Docker 權限…',
+        failed: '無法設定 Docker Engine：',
+        manualDesktopWsl: '或在 Windows 終端機手動執行指令',
+        manualCommand: '在終端機執行的指令',
+      },
       previousKept: (version: string) => `更新前的 Cua ${version} 保留在旁邊：現在這個版本有問題時，可以退回去。`,
       rollback: (version: string) => `退回 Cua ${version}`,
       confirmRollback: (version: string, current: string, on: number) =>

@@ -57,9 +57,17 @@ interface Request {
  */
 export type ServerRequest = Extract<
   ServerToDesktop,
-  { type: 'update-check' | 'update-install' | 'wsl-setup' | 'lang' | 'pick-folder' | 'phone-address' }
+  { type: 'update-check' | 'update-install' | 'wsl-setup' | 'wsl-docker-setup' | 'lang' | 'pick-folder' | 'phone-address' }
 >;
-const REQUESTS: ServerRequest['type'][] = ['update-check', 'update-install', 'wsl-setup', 'lang', 'pick-folder', 'phone-address'];
+const REQUESTS: ServerRequest['type'][] = [
+  'update-check',
+  'update-install',
+  'wsl-setup',
+  'wsl-docker-setup',
+  'lang',
+  'pick-folder',
+  'phone-address',
+];
 
 export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [string]; request: [ServerRequest] }> {
   state: ServerState = { kind: 'stopped' };

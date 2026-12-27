@@ -11646,3 +11646,119 @@ def Laws.project_ask_delete_refuses_missing_or_foreign(ex):
       {==}
     case False{}:
       {==}
+
+# --- WSL2 Docker Engine setup gate & Cua container engine probe/UI -----------
+
+def Laws.wsl_docker_setup_requires_parent(is_wsl, phase):
+  {==}
+
+def Laws.wsl_docker_setup_requires_wsl_runtime(phase):
+  {==}
+
+def Laws.wsl_docker_setup_refuses_while_installing():
+  {==}
+
+def Laws.wsl_docker_setup_refuses_while_restarting():
+  {==}
+
+def Laws.wsl_docker_setup_starts_when_idle():
+  {==}
+
+def Laws.wsl_docker_setup_retries_after_failed():
+  {==}
+
+def Laws.cua_engine_probe_none_on_builtin(podman, docker, sock):
+  {==}
+
+def Laws.cua_engine_probe_ready_with_podman(docker, sock):
+  {==}
+
+def Laws.cua_engine_probe_ready_with_docker(podman, sock):
+  match podman:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cua_engine_probe_ready_with_direct_sock(podman):
+  match podman:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cua_engine_probe_permission_without_podman(sock):
+  {==}
+
+def Laws.cua_engine_probe_stopped_without_podman(sock):
+  {==}
+
+def Laws.cua_engine_ui_hidden_when_builtin(phase, can_inst):
+  match phase:
+    case Wsl.DockerPhaseIdle{}:
+      {==}
+    case Wsl.DockerPhaseInstalling{}:
+      {==}
+    case Wsl.DockerPhaseRestarting{}:
+      {==}
+    case Wsl.DockerPhaseFailed{}:
+      {==}
+
+def Laws.cua_engine_ui_never_installs_while_installing(state, can_inst):
+  match state:
+    case Wsl.EngineNone{}:
+      {==}
+    case Wsl.EngineReady{}:
+      {==}
+    case Wsl.EngineMissing{}:
+      {==}
+    case Wsl.EnginePermission{}:
+      {==}
+    case Wsl.EngineStopped{}:
+      {==}
+
+def Laws.cua_engine_ui_never_installs_while_restarting(state, can_inst):
+  match state:
+    case Wsl.EngineNone{}:
+      {==}
+    case Wsl.EngineReady{}:
+      {==}
+    case Wsl.EngineMissing{}:
+      {==}
+    case Wsl.EnginePermission{}:
+      {==}
+    case Wsl.EngineStopped{}:
+      {==}
+
+def Laws.cua_engine_ui_hidden_when_ready_and_idle(can_inst):
+  {==}
+
+def Laws.cua_engine_ui_never_installs_when_ready(phase, can_inst):
+  match phase:
+    case Wsl.DockerPhaseIdle{}:
+      {==}
+    case Wsl.DockerPhaseInstalling{}:
+      {==}
+    case Wsl.DockerPhaseRestarting{}:
+      {==}
+    case Wsl.DockerPhaseFailed{}:
+      {==}
+
+def Laws.cua_engine_ui_shows_setup_while_installing(can_inst):
+  {==}
+
+def Laws.cua_engine_ui_shows_setup_while_restarting(can_inst):
+  {==}
+
+def Laws.wsl_docker_restarts_when_group_changed(server_in_group):
+  {==}
+
+def Laws.wsl_docker_restarts_when_server_lacks_group(group_changed):
+  match group_changed:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.wsl_docker_skips_restart_only_when_server_already_in_group():
+  {==}

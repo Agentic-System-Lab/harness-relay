@@ -3887,6 +3887,26 @@ export const COMPUTER_LIMITS = {
   outputMax: 20_000,
 } as const;
 
+/** Container engine status for Cua on Linux and WSL2 (where Cua has no built-in VM and uses Docker or Podman). */
+export interface ComputerEngineView {
+  /** Whether a container engine is ready, missing, stopped, or cannot be accessed by this user. */
+  state: 'ready' | 'missing' | 'stopped' | 'permission';
+  /** Where the server runs: Windows desktop app's HarnessRelay WSL2 distro, another WSL2 distro, or native Linux. */
+  environment: 'desktop-wsl' | 'wsl' | 'linux';
+  /** WSL distribution name when known (`HarnessRelay` for the Windows desktop app, or `WSL_DISTRO_NAME`). */
+  distro?: string;
+  /** Whether Settings can install/start Docker directly with one click (desktop WSL2 or root/sudo/pkexec on Linux). */
+  canInstall?: boolean;
+  /** Manual terminal command for installing or starting Docker when automatic setup is unavailable or fails. */
+  command?: string;
+  /** Live state of a Docker setup run from Settings (in `HarnessRelay` WSL2 or via Linux package manager). */
+  phase?: 'idle' | 'installing' | 'restarting' | 'failed';
+  /** Failure detail when `phase === 'failed'` or engine probe reported an error. */
+  error?: string;
+  /** Detail from the Docker engine probe (e.g. socket permission or daemon unreachable). */
+  detail?: string;
+}
+
 /** Settings → Common apps → Computer: Cua as found here, whether its computers can run, and the chats' computers. */
 export interface ComputerSettingsView {
   /**
@@ -3914,6 +3934,11 @@ export interface ComputerSettingsView {
    * Settings installed Cua), while it runs and once it ended.
    */
   image?: { downloadedAt?: number; job?: CliInstallJobView };
+  /**
+   * Container engine status on Linux and WSL2 (where Cua uses Docker or Podman rather than its own VM).
+   * Absent on macOS, native Windows, and when using `RELAY_COMPUTER`.
+   */
+  engine?: ComputerEngineView;
   /**
    * Whether a Linux computer can run here, in `cua runtime doctor`'s words; for the computer beside Harness Relay
    * (`direct`), whether it answers; undefined until checked.
@@ -6884,6 +6909,9 @@ export type WslSetupAction = 'install' | 'update' | 'upgrade-version' | 'switch'
 /** Live progress of a WSL2 setup, switch or data copy run by the Windows desktop app. */
 export type WslSetupPhase = 'idle' | 'elevating' | 'preparing' | 'migrating' | 'reboot-required' | 'failed';
 
+/** Live progress of installing and starting Docker Engine inside the Windows desktop app's `HarnessRelay` WSL2 distro. */
+export type WslDockerPhase = 'idle' | 'installing' | 'restarting' | 'failed';
+
 /**
  * Windows desktop app's WSL2 status, as the chat shows it (Settings → Advanced → Sandboxes and New
  * chat's dialog). Present only when the Windows desktop app runs the server.
@@ -6915,6 +6943,10 @@ export interface DesktopWslStatus {
   autoApplyPending?: boolean;
   /** Whether copying native Windows data is queued along with the pending switch. */
   migratePending?: boolean;
+  /** Live state of installing/starting Docker Engine inside the `HarnessRelay` WSL2 distro (when `runtime === 'wsl'`). */
+  dockerPhase?: WslDockerPhase;
+  /** Last failure detail when `dockerPhase === 'failed'`. */
+  dockerError?: string;
 }
 
 export interface SandboxSetupView {
@@ -9125,6 +9157,12 @@ export type ServerToDesktop =
    * install/update/enable WSL2 and switch to it, optionally copying native Windows data on first switch.
    */
   | { type: 'wsl-setup'; migrateData: boolean }
+  /**
+   * Windows (when running in `HarnessRelay` WSL2): the user asks from Settings → Common apps → Computer (Cua)
+   * to install and start Docker Engine inside the `HarnessRelay` WSL2 distribution. `serverInDockerGroup`:
+   * whether the currently running WSL server process already carries the `docker` supplementary group.
+   */
+  | { type: 'wsl-docker-setup'; serverInDockerGroup?: boolean }
   /**
    * The language the chat in the app's own window shows, as it opens and when the user picks another
    * there: the app's menus and dialogs follow it.

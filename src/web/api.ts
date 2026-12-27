@@ -984,6 +984,7 @@ export const api = {
   removeCua: () => request<ComputerSettingsView>('POST', '/api/computer/remove', {}),
   rollbackCua: () => request<ComputerSettingsView>('POST', '/api/computer/rollback', {}),
   downloadComputerImage: () => request<ComputerSettingsView>('POST', '/api/computer/image', {}),
+  setupComputerDocker: () => request<ComputerSettingsView>('POST', '/api/computer/docker/setup', {}),
   computerImage: () => request<{ image: ComputerSettingsView['image'] | null }>('GET', '/api/computer/image'),
   cancelComputerImage: () => request<{ image: ComputerSettingsView['image'] | null }>('DELETE', '/api/computer/image'),
   /** Delete one of this server's computers by its name (Settings' list). */
