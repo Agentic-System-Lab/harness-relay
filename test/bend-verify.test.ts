@@ -11943,6 +11943,34 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       taskBoard: readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8'),
       dialogs: readFileSync(join(process.cwd(), 'src/web/dialogs.css'), 'utf8'),
       meetings: readFileSync(join(process.cwd(), 'src/web/meetings.css'), 'utf8'),
+      generativeUi: readFileSync(join(process.cwd(), 'src/web/generativeUi.css'), 'utf8'),
+    };
+    const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '');
+    // Extract top-level rules (outside @media / @supports / @keyframes) so an @media declaration
+    // cannot mask a missing base declaration.
+    const topLevelCss = (css: string): string => {
+      const clean = stripComments(css);
+      let out = '';
+      let i = 0;
+      while (i < clean.length) {
+        if (clean[i] === '@') {
+          const rest = clean.slice(i);
+          const atMatch = /^@(?:media|supports|keyframes|container)\b[^{]*\{/.exec(rest);
+          if (atMatch) {
+            i += atMatch[0].length;
+            let depth = 1;
+            while (i < clean.length && depth > 0) {
+              if (clean[i] === '{') depth++;
+              else if (clean[i] === '}') depth--;
+              i++;
+            }
+            out += '\n';
+            continue;
+          }
+        }
+        out += clean[i++];
+      }
+      return out;
     };
     const ruleBody = (css: string, selector: string): string => {
       const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -11953,11 +11981,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       return bodies.join('\n');
     };
     const declaredOverflowX = (body: string): OverflowXPolicy => {
-      const m = /overflow-x:\s*(hidden|clip|auto|visible)\s*;/.exec(body);
-      return (m?.[1] as OverflowXPolicy | undefined) ?? 'visible';
+      let last: OverflowXPolicy = 'visible';
+      for (const m of body.matchAll(/overflow-x:\s*(hidden|clip|auto|visible)\s*;/g)) {
+        last = m[1] as OverflowXPolicy;
+      }
+      return last;
     };
+    const topLevelFiles = Object.fromEntries(Object.entries(cssFiles).map(([k, v]) => [k, topLevelCss(v)])) as Record<
+      keyof typeof cssFiles,
+      string
+    >;
 
-    // Every registered vertical-only scroll container must declare overflow-x: hidden (or clip).
+    // Every registered vertical-only scroll container must declare overflow-x: hidden (or clip)
+    // in its unconditional base rule, with no @media override reopening horizontal scroll.
     const verticalScrollPanes: [keyof typeof cssFiles, string][] = [
       ['styles', '.side-follow-up-messages'],
       ['styles', '.side-follow-up-quote'],
@@ -11980,16 +12016,24 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['styles', '.modal.publish-dialog'],
       ['styles', '.queue-tray ul'],
       ['styles', '.held-opening-preview p'],
+      ['styles', '.cwd-menu'],
+      ['styles', '.new-chat-page .page-head'],
+      ['styles', '.chat-head-actions'],
+      ['styles', '.menu-pop'],
       ['dialogs', '.relay-dialog-body'],
       ['dialogs', '.dialog-details > pre'],
       ['taskBoard', '.task-column-cards'],
       ['taskBoard', '.task-message-results'],
       ['meetings', '.meeting-panel-body'],
+      ['generativeUi', '.ui-widget-editor'],
     ];
     for (const [file, sel] of verticalScrollPanes) {
-      const body = ruleBody(cssFiles[file], sel);
-      const x = declaredOverflowX(body);
-      expect(scrollPaneHorizontalLocked('vertical-only', true, x), `${file} ${sel} overflow-x=${x}`).toBe(true);
+      const baseBody = ruleBody(topLevelFiles[file], sel);
+      const baseX = declaredOverflowX(baseBody);
+      expect(scrollPaneHorizontalLocked('vertical-only', true, baseX), `${file} ${sel} base overflow-x=${baseX}`).toBe(true);
+      const fullBody = ruleBody(cssFiles[file], sel);
+      const fullX = declaredOverflowX(fullBody);
+      expect(scrollPaneHorizontalLocked('vertical-only', true, fullX), `${file} ${sel} full overflow-x=${fullX}`).toBe(true);
     }
 
     // Dynamic-label buttons must allow wrapping with rounded-box radius (never nowrap / 999px pill).
@@ -12002,7 +12046,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['styles', '.changes-actions .changes-result'],
     ];
     for (const [file, sel] of dynamicButtons) {
-      const body = ruleBody(cssFiles[file], sel);
+      const body = ruleBody(topLevelFiles[file], sel);
       const wrap: WrapPolicy = /white-space:\s*normal\s*;/.test(body) ? 'normal' : 'nowrap';
       const radius: RadiusPolicy = /border-radius:\s*999px\s*;/.test(body)
         ? 'pill-999'
@@ -12013,20 +12057,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(body, `${file} ${sel} overflow-wrap`).toMatch(/overflow-wrap:\s*anywhere\s*;/);
     }
 
-    // Unified side-panel header: full-width meta row + uniform 28px controls + coarse ::after 44px touch reach.
-    const metaBody = ruleBody(cssFiles.styles, '.side-follow-up-head-meta');
+    // Unified side-panel header: full-width meta row + block-level ellipsis on title + uniform 28px controls
+    // + vertically centered coarse ::after 44px touch reach (never overlapping wrapped rows).
+    const metaBody = ruleBody(topLevelFiles.styles, '.side-follow-up-head-meta');
     expect(metaBody).toMatch(/flex:\s*1\s+0\s+100%\s*;/);
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-identity \.member-identity-btn \.member-identity-name,[\s\S]*?\.side-follow-up-identity \.member-identity-name\s*\{[^}]*display:\s*block\s*;[^}]*overflow:\s*hidden\s*;[^}]*text-overflow:\s*ellipsis\s*;[^}]*white-space:\s*nowrap\s*;/,
+    );
     expect(cssFiles.styles).toMatch(
       /\.side-follow-up-head > \.relay-dialog-close,\s*\.side-follow-up-head-actions > button\s*\{[^}]*height:\s*28px\s*;/,
     );
     expect(cssFiles.styles).toMatch(
-      /\.side-follow-up-head > \.relay-dialog-close::after,\s*\.side-follow-up-head-actions > \.small-button::after\s*\{[^}]*height:\s*44px\s*;/,
+      /\.side-follow-up-head > \.relay-dialog-close::after,\s*\.side-follow-up-head-actions > \.small-button::after\s*\{[^}]*top:\s*50%\s*;[^}]*transform:\s*translateY\(-50%\)\s*;[^}]*height:\s*44px\s*;/,
     );
-    expect(cssFiles.styles).toMatch(/\.side-follow-up-head-actions > \.icon-button::after\s*\{[^}]*height:\s*44px\s*;/);
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head-actions > \.icon-button::after\s*\{[^}]*top:\s*50%\s*;[^}]*transform:\s*translateY\(-50%\)\s*;[^}]*height:\s*44px\s*;/,
+    );
     // Regression guard: none of the side-panel header controls may be visually inflated to 44px height.
-    expect(cssFiles.styles).not.toMatch(/\.side-follow-up-head > button\s*\{[^}]*min-height:\s*44px/);
-    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn\s*\{[^}]*min-height:\s*44px/);
-    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn\s*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.styles).not.toMatch(/\.side-follow-up-head > button[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
   });
 });

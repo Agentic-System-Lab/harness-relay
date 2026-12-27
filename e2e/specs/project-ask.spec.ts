@@ -932,40 +932,90 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     const panel = page.locator('.project-ask-side-panel');
     await expect(panel).toBeVisible();
     // Header controls (Delete, + New question, Close) keep uniform compact visual height matching DialogClose
-    // while reaching >= 44px x 44px via ::after with zero horizontal overlap between adjacent controls.
-    const headerTouch = await panel.evaluate((el) => {
-      const btns = [...el.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => {
-        const r = b.getBoundingClientRect();
-        const after = getComputedStyle(b, '::after');
-        const leftOff = parseFloat(after.left) || 0;
-        const rightOff = parseFloat(after.right) || 0;
-        const reachHeight = parseFloat(after.height) || 0;
-        const reachLeft = r.left + leftOff;
-        const reachRight = r.right - rightOff;
+    // while reaching >= 44px x 44px via ::after with zero horizontal or vertical overlap (including wrapped 320px).
+    const assertHeaderTouch = async (label: string) => {
+      const headerTouch = await panel.evaluate((el) => {
+        const afterRect = (node: HTMLElement) => {
+          const r = node.getBoundingClientRect();
+          const s = getComputedStyle(node, '::after');
+          const h = parseFloat(s.height) || 0;
+          const leftOff = parseFloat(s.left) || 0;
+          const rightOff = parseFloat(s.right) || 0;
+          const m = s.transform && s.transform !== 'none' ? new DOMMatrixReadOnly(s.transform) : null;
+          const tx = m ? m.m41 : 0;
+          const ty = m ? m.m42 : 0;
+          const top = r.top + (parseFloat(s.top) || 0) + ty;
+          const left = r.left + leftOff + tx;
+          const right = r.right - rightOff + tx;
+          return { left, right, top, bottom: top + h, width: right - left, height: h };
+        };
+        const identity = el.querySelector<HTMLElement>('.side-follow-up-identity')!;
+        const identityRect = identity.getBoundingClientRect();
+        const identityBtn = identity.querySelector<HTMLElement>('.side-followup-identity');
+        const identityAfter = identityBtn ? afterRect(identityBtn) : null;
+        const metaRect = el.querySelector<HTMLElement>('.side-follow-up-head-meta')!.getBoundingClientRect();
+        const btns = [...el.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => {
+          const r = b.getBoundingClientRect();
+          const reach = afterRect(b);
+          return {
+            height: r.height,
+            top: r.top,
+            centerY: r.top + r.height / 2,
+            reachWidth: reach.width,
+            reachHeight: reach.height,
+            reachLeft: reach.left,
+            reachRight: reach.right,
+            reachTop: reach.top,
+            reachBottom: reach.bottom,
+          };
+        });
+        let overlaps = 0;
+        for (let i = 0; i + 1 < btns.length; i++) {
+          if (btns[i]!.reachRight > btns[i + 1]!.reachLeft + 0.5) overlaps++;
+        }
+        const wrapped = btns.length > 0 && btns[0]!.top >= identityRect.bottom - 1;
         return {
-          height: r.height,
-          centerY: r.top + r.height / 2,
-          reachWidth: reachRight - reachLeft,
-          reachHeight,
-          reachLeft,
-          reachRight,
+          btns,
+          overlaps,
+          wrapped,
+          identityBottom: identityRect.bottom,
+          identityAfter,
+          metaTop: metaRect.top,
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         };
       });
-      let overlaps = 0;
-      for (let i = 0; i + 1 < btns.length; i++) {
-        if (btns[i]!.reachRight > btns[i + 1]!.reachLeft + 0.5) overlaps++;
+      expect(headerTouch.btns, `${label} button count`).toHaveLength(3);
+      expect(headerTouch.overlaps, `${label} adjacent horizontal overlap`).toBe(0);
+      expect(headerTouch.docOverflow, `${label} doc overflow`).toBeLessThanOrEqual(1);
+      for (const b of headerTouch.btns) {
+        expect(b.height, `${label} compact visual height`).toBeLessThanOrEqual(30);
+        expect(Math.abs(b.height - headerTouch.btns[0]!.height), `${label} height uniformity`).toBeLessThanOrEqual(1);
+        expect(Math.abs(b.centerY - headerTouch.btns[0]!.centerY), `${label} baseline alignment`).toBeLessThanOrEqual(1);
+        expect(b.reachWidth, `${label} touch reach width`).toBeGreaterThanOrEqual(44);
+        expect(b.reachHeight, `${label} touch reach height`).toBeGreaterThanOrEqual(44);
+        expect(b.reachTop, `${label} no top viewport clip`).toBeGreaterThanOrEqual(-0.5);
+        expect(b.reachBottom, `${label} no overlap with meta row`).toBeLessThanOrEqual(headerTouch.metaTop + 0.5);
+        if (headerTouch.wrapped) {
+          expect(b.reachTop, `${label} wrapped buttons clear Row 1 identity`).toBeGreaterThanOrEqual(headerTouch.identityBottom - 0.5);
+          if (headerTouch.identityAfter) {
+            expect(b.reachTop, `${label} wrapped buttons clear Row 1 identity ::after`).toBeGreaterThanOrEqual(
+              headerTouch.identityAfter.bottom - 0.5,
+            );
+          }
+        }
       }
-      return { btns, overlaps };
-    });
-    expect(headerTouch.btns).toHaveLength(3);
-    expect(headerTouch.overlaps).toBe(0);
-    for (const b of headerTouch.btns) {
-      expect(b.height).toBeLessThanOrEqual(30);
-      expect(Math.abs(b.height - headerTouch.btns[0]!.height)).toBeLessThanOrEqual(1);
-      expect(Math.abs(b.centerY - headerTouch.btns[0]!.centerY)).toBeLessThanOrEqual(1);
-      expect(b.reachWidth).toBeGreaterThanOrEqual(44);
-      expect(b.reachHeight).toBeGreaterThanOrEqual(44);
-    }
+      if (headerTouch.identityAfter) {
+        expect(headerTouch.identityAfter.height, `${label} identity touch reach height`).toBeGreaterThanOrEqual(44);
+        expect(headerTouch.identityAfter.top, `${label} identity no top clip`).toBeGreaterThanOrEqual(-0.5);
+      }
+      return headerTouch;
+    };
+    await assertHeaderTouch('Pixel 7 412px');
+    // At 320px EN touch, the 3 action buttons wrap onto Row 2: verify zero vertical ::after overlap with Row 1 or meta.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const narrowTouch = await assertHeaderTouch('320px EN touch');
+    expect(narrowTouch.wrapped).toBe(true);
+    await page.setViewportSize({ width: 412, height: 915 });
     // Open blank mode so history pill is shown and verify >= 44px touch target on .project-ask-history-pill, then return.
     await panel.locator('.project-ask-new-btn').click();
     const historyPill = panel.locator('.project-ask-history-pill').first();

@@ -2864,6 +2864,7 @@ details.sub .model-picker {
   right: 0;
   max-height: min(300px, 50vh);
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -2929,6 +2930,7 @@ details.sub .model-picker {
   flex: none;
   max-height: 32dvh;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 .first-task {
   --task-pad: clamp(16px, 3vw, 28px);
@@ -3506,6 +3508,7 @@ details.sub .model-picker {
   min-width: 190px;
   max-height: calc(100dvh - 64px);
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   margin-left: 0;
   padding: 6px;
@@ -5471,6 +5474,7 @@ video.chat-media {
   max-width: min(300px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 6px;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -16374,13 +16378,18 @@ mark.side-follow-up-mark:focus-visible {
   line-height: 1.3;
   min-width: 0;
   max-width: 100%;
+  overflow: visible;
 }
 
+.side-follow-up-identity .member-identity-btn .member-identity-name,
+.side-follow-up-identity .member-identity-static .member-identity-name,
 .side-follow-up-identity .member-identity-name {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  max-width: 100%;
 }
 
 .side-follow-up-head-actions {
@@ -16490,11 +16499,21 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 @media (pointer: coarse) {
+  .side-follow-up-head {
+    row-gap: 10px;
+  }
+  .side-follow-up-identity .side-follow-up-avatar-btn::after {
+    inset: -6px;
+  }
+  .side-follow-up-identity .side-followup-identity::after {
+    inset: auto 0 -7px 0;
+    height: 44px;
+  }
   .side-follow-up-head-actions {
     gap: 6px;
   }
   /* Every header control keeps the compact 28px visual pill/icon matching DialogClose, with a >= 44px
-     touch reach via ::after that never overlaps adjacent buttons or content below (design §§3–4, 10.7). */
+     touch reach via ::after centered vertically so wrapped 320px rows never overlap (design §§3–4, 10.7). */
   .side-follow-up-head > .relay-dialog-close,
   .side-follow-up-head-actions > button {
     position: relative;
@@ -16509,7 +16528,9 @@ mark.side-follow-up-mark:focus-visible {
     position: absolute;
     left: 0;
     right: 0;
-    bottom: -6px;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
     height: 44px;
   }
   .side-follow-up-head-actions > .icon-button {
@@ -16520,7 +16541,9 @@ mark.side-follow-up-mark:focus-visible {
     position: absolute;
     left: -5px;
     right: -5px;
-    bottom: -6px;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
     height: 44px;
   }
   .side-follow-up-tab {
@@ -16862,7 +16885,7 @@ mark.side-follow-up-mark:focus-visible {
 
 @media (max-width: 560px) {
   .side-follow-up-head {
-    padding: 10px 12px;
+    padding: 12px 12px 10px;
     column-gap: 6px;
   }
   .side-follow-up-head > .relay-dialog-close,

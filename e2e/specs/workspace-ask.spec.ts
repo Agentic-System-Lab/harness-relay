@@ -319,6 +319,8 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
         const panel = document.querySelector<HTMLElement>('.lead-ask-panel');
         const msgs = panel?.querySelector<HTMLElement>('.side-follow-up-messages');
         const head = panel?.querySelector<HTMLElement>('.side-follow-up-head');
+        const titleName = head?.querySelector<HTMLElement>('.side-follow-up-identity .member-identity-name');
+        const titleStyle = titleName ? getComputedStyle(titleName) : null;
         const headBtns = head
           ? [...head.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => b.getBoundingClientRect())
           : [];
@@ -329,6 +331,10 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
           messagesOverflowX: msgs ? getComputedStyle(msgs).overflowX : 'hidden',
           head: head ? head.scrollWidth - head.clientWidth : 0,
           btnHeightDiff: headBtns.length ? Math.max(...headBtns.map((r) => r.height)) - Math.min(...headBtns.map((r) => r.height)) : 0,
+          titleDisplay: titleStyle?.display ?? '',
+          titleOverflowX: titleStyle?.overflowX ?? '',
+          titleTextOverflow: titleStyle?.textOverflow ?? '',
+          titleWhiteSpace: titleStyle?.whiteSpace ?? '',
         };
       });
       expect(overflow.doc, `${label} doc`).toBeLessThanOrEqual(1);
@@ -337,6 +343,10 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
       expect(overflow.messagesOverflowX, `${label} messages overflow-x`).toBe('hidden');
       expect(overflow.head, `${label} head`).toBeLessThanOrEqual(1);
       expect(overflow.btnHeightDiff, `${label} header button height diff`).toBeLessThanOrEqual(1);
+      expect(overflow.titleDisplay, `${label} title display`).toBe('block');
+      expect(overflow.titleOverflowX, `${label} title overflow-x`).toBe('hidden');
+      expect(overflow.titleTextOverflow, `${label} title text-overflow`).toBe('ellipsis');
+      expect(overflow.titleWhiteSpace, `${label} title white-space`).toBe('nowrap');
     };
 
     for (const [lang, theme] of [
