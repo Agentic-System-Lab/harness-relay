@@ -15,15 +15,25 @@ import {
   clampZoom,
   countMapFilters,
   defaultMapDensity,
+  effectiveMapCompact,
   filterMapTaskIds,
   fitZoom,
   hasUnshared,
   isSemanticCompact,
   isWaypoint,
+  mapDetailsMode,
   mapEdgeKey,
+  mapEdgeVisual,
+  mapFocusTarget,
+  mapFullscreenEscapeAction,
   mapLines,
+  mapNodeDimmed,
+  mapTaskVisible,
   moreToSee,
+  refineFitZoom,
   relationsOf,
+  resolveMapDensity,
+  resolveMapFocus,
   scrollToShow,
   taskLineage,
   taskMapLayout,
@@ -414,15 +424,29 @@ describe('density, zoom, and fit-to-view helpers', () => {
     expect(isSemanticCompact(0.69)).toBe(false);
   });
 
-  it('computes fitZoom so the entire canvas fits inside the viewport without scaling above 100%', () => {
-    // Already fits: stays at 100%.
+  it('computes fitZoom so the entire canvas fits inside the viewport without scaling above 100%, stays 100% when already fitting, and clamps semantic-compact refinements against hysteresis', () => {
+    // Already fits (including exact match): returns 100% with no spurious shrink.
     expect(fitZoom(400, 300, 800, 600)).toBe(1);
+    expect(fitZoom(800, 560, 800, 560)).toBe(1);
     // Wider than the viewport: floors to whole percent so it does not overflow by 1px.
     expect(fitZoom(1200, 400, 616, 560, 16)).toBe(0.5);
     // Very large graph: respects minimum zoom floor.
     expect(fitZoom(5000, 4000, 500, 400)).toBe(MAP_ZOOM.min);
     // Invalid sizes fall back to 1.
     expect(fitZoom(0, 400, 800, 600)).toBe(1);
+    // Second-pass refinement after crossing into semantic-compact never oscillates back above semanticCompact.
+    expect(refineFitZoom(0.64, 700, 300, 800, 350)).toBe(MAP_ZOOM.semanticCompact);
+    expect(refineFitZoom(0.64, 1200, 300, 616, 560)).toBe(0.5);
+    expect(refineFitZoom(0.85, 700, 300, 800, 350)).toBe(1);
+  });
+
+  it('resolves user density overrides and semantic zoom compaction', () => {
+    expect(resolveMapDensity(3, null)).toBe('detailed');
+    expect(resolveMapDensity(3, 'compact')).toBe('compact');
+    expect(resolveMapDensity(10, 'detailed')).toBe('detailed');
+    expect(effectiveMapCompact(3, 'detailed', 0.65)).toBe(true);
+    expect(effectiveMapCompact(3, 'detailed', 0.85)).toBe(false);
+    expect(effectiveMapCompact(10, null, 1)).toBe(true);
   });
 });
 
@@ -454,6 +478,20 @@ describe('full upstream and downstream lineage', () => {
     expect([...fromD.chainEdges].sort()).toEqual([mapEdgeKey('a', 'b'), mapEdgeKey('a', 'c'), mapEdgeKey('b', 'c')]);
   });
 
+  it('handles bidirectional/back-only edges, disconnected components, and cyclic raw inputs defensively without including focus in upstream/downstream', () => {
+    const edges: MapEdge[] = [
+      { from: 'a', to: 'b', back: rel('b', 'a', 1) },
+      { from: 'b', to: 'a', forward: rel('b', 'a', 2) },
+      { from: 'x', to: 'y', forward: rel('x', 'y', 3) },
+    ];
+    const fromA = taskLineage('a', edges);
+    expect(fromA.upstream.has('a')).toBe(false);
+    expect(fromA.downstream.has('a')).toBe(false);
+    expect(fromA.nodes.has('b')).toBe(true);
+    expect(fromA.nodes.has('x')).toBe(false);
+    expect(fromA.nodes.has('y')).toBe(false);
+  });
+
   it('returns only the focused task when it has no edges', () => {
     const solo = taskLineage('x', []);
     expect([...solo.nodes]).toEqual(['x']);
@@ -462,19 +500,48 @@ describe('full upstream and downstream lineage', () => {
     expect(solo.directEdges.size).toBe(0);
     expect(solo.chainEdges.size).toBe(0);
   });
+
+  it('maps edge roles, node roles, focus visibility, fullscreen details modes, and Escape actions accurately', () => {
+    expect(mapEdgeVisual('direct')).toBe('on');
+    expect(mapEdgeVisual('chain')).toBe('chain');
+    expect(mapEdgeVisual('shortcut-bypass')).toBe('off');
+    expect(mapEdgeVisual('unrelated')).toBe('off');
+    expect(mapNodeDimmed('focus')).toBe(false);
+    expect(mapNodeDimmed('direct')).toBe(false);
+    expect(mapNodeDimmed('extended')).toBe(false);
+    expect(mapNodeDimmed('unrelated')).toBe(true);
+
+    const visible = new Set(['b', 'c']);
+    expect(mapFocusTarget(true, false, false, false)).toBe('none');
+    expect(resolveMapFocus('a', null, visible)).toBeNull();
+    expect(resolveMapFocus('a', 'b', visible)).toBe('b');
+    expect(resolveMapFocus('b', 'c', visible)).toBe('b');
+
+    expect(mapDetailsMode(false, false, false)).toBe('hidden');
+    expect(mapDetailsMode(false, false, true)).toBe('modal-drawer');
+    expect(mapDetailsMode(true, false, true)).toBe('side-by-side');
+    expect(mapDetailsMode(true, true, true)).toBe('modal-sheet');
+    expect(mapFullscreenEscapeAction(false, true)).toBe('close-details');
+    expect(mapFullscreenEscapeAction(false, false)).toBe('close-fullscreen');
+    expect(mapFullscreenEscapeAction(true, true)).toBe('close-fullscreen');
+  });
 });
 
-describe('status quick filters', () => {
+describe('status quick filters and isolation precedence', () => {
   const states = [
     { id: 'done', finished: true, attention: false },
     { id: 'doing', finished: false, attention: false },
     { id: 'stuck', finished: false, attention: true },
   ];
 
-  it('filters all, active (unfinished), and needs-attention tasks with accurate counts', () => {
+  it('filters all, active (unfinished), and needs-attention tasks with accurate counts, and lets isolation override status filters', () => {
     expect(countMapFilters(states)).toEqual({ all: 3, active: 2, attention: 1 });
     expect([...filterMapTaskIds(states, 'all')]).toEqual(['done', 'doing', 'stuck']);
     expect([...filterMapTaskIds(states, 'active')]).toEqual(['doing', 'stuck']);
     expect([...filterMapTaskIds(states, 'attention')]).toEqual(['stuck']);
+    // Isolation overrides even the Attention filter so finished upstream tasks stay visible in the isolated chain.
+    expect([...filterMapTaskIds(states, 'attention', new Set(['done', 'doing']))]).toEqual(['done', 'doing']);
+    expect(mapTaskVisible('in-chain', 'attention', true, false)).toBe(true);
+    expect(mapTaskVisible('outside-chain', 'all', false, true)).toBe(false);
   });
 });

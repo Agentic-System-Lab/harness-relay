@@ -9009,3 +9009,12 @@ law task_map_inline_preserves_modal_drawer:
 
 law task_map_fullscreen_wide_escape_closes_details_first:
   {TaskMap.fullscreen_escape_action(TaskMap.ViewportWide{}, True{}) == TaskMap.EscCloseDetails{} : TaskMap.EscapeAction}
+
+law task_map_hidden_chosen_never_drives_focus:
+  for has_chosen: Bool
+  {TaskMap.resolve_focus(has_chosen, False{}, False{}, False{}) == TaskMap.FocusNone{} : TaskMap.FocusTarget}
+
+law task_map_visible_chosen_wins_over_hover:
+  for has_hovered: Bool
+  for hovered_visible: Bool
+  {TaskMap.resolve_focus(True{}, True{}, has_hovered, hovered_visible) == TaskMap.FocusChosen{} : TaskMap.FocusTarget}

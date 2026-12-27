@@ -1949,11 +1949,14 @@ test.describe('projects', () => {
     await page.getByRole('button', { name: 'Show all tasks' }).click();
     await expect(map.locator('.task-map-node')).toHaveCount(8);
 
-    // 5. Zoom controls & Fit to view: zoom icons stay uncrushed (>= 12px), zoom out drops below 100%, reset returns to 100%, Fit fits horizontally on narrow viewport.
+    // 5. Zoom controls & Fit to view: zoom icons stay uncrushed (>= 12px), zoom out drops below 100%, reset returns to 100%,
+    // Fit on an already-fitting map stays at 100%, Fit on a narrow viewport fits cleanly, and repeated Fit clicks are idempotent.
     for (const label of ['Zoom out', 'Zoom in']) {
       const iconBox = await page.getByRole('button', { name: label }).locator('svg').boundingBox();
       expect(iconBox?.width ?? 0, `${label} icon width`).toBeGreaterThanOrEqual(12);
     }
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await expect(page.locator('.task-map-zoom-pct')).toHaveText('100%');
     await page.getByRole('button', { name: 'Zoom out' }).click();
     await expect(page.locator('.task-map-zoom-pct')).toHaveText('85%');
     await page.locator('.task-map-zoom-pct').click();
@@ -1962,30 +1965,55 @@ test.describe('projects', () => {
     await page.setViewportSize({ width: 640, height: 800 });
     const view = page.locator('.task-map-view');
     await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+    // Drag-to-pan on empty canvas margin moves scrollLeft smoothly without selecting a node.
+    const viewBox = (await view.boundingBox())!;
+    await page.mouse.move(viewBox.x + viewBox.width - 20, viewBox.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(viewBox.x + 20, viewBox.y + 8, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => view.evaluate((el) => el.scrollLeft)).toBeGreaterThan(20);
     await page.getByRole('button', { name: 'Fit' }).click();
     await expect.poll(() => page.locator('.task-map-zoom-pct').textContent()).not.toBe('100%');
+    const fittedPct = await page.locator('.task-map-zoom-pct').textContent();
     await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(2);
+    // Clicking Fit repeatedly must stay idempotent (never progressively shrink toward 35%).
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await expect(page.locator('.task-map-zoom-pct')).toHaveText(fittedPct!);
     await page.locator('.task-map-zoom-pct').click();
 
     // 6. Fullscreen expanded canvas: desktop (> 820px) shows non-blocking side-by-side details without scrim;
-    // Escape closes details pane first, then closes fullscreen. Zero horizontal overflow at 1280px and 320px.
+    // filtering out the selected task clears selection (never dimming the remaining visible map);
+    // Escape closes details pane first, then closes fullscreen and restores focus to the Expand button.
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.getByRole('button', { name: 'Expand' }).click();
+    const expandBtn = page.getByRole('button', { name: 'Expand' });
+    await expandBtn.click();
     const fs = page.getByRole('dialog', { name: 'Task map · BigGame' });
     await expect(fs).toBeVisible();
-    await fs.locator('.task-map-node').filter({ hasText: 'Core' }).click();
+    await fs.locator('.task-map-node').filter({ hasText: 'Spec' }).click();
     const aside = fs.locator('.task-map-fs-aside');
     await expect(aside).toBeVisible();
     await expect(page.locator('.task-map-drawer-scrim')).toHaveCount(0);
+    // Filtering to Active hides finished Spec: selection clears automatically so zero visible nodes remain dimmed.
+    await fs
+      .getByRole('radiogroup', { name: 'Filter tasks by status' })
+      .getByRole('radio', { name: /Active/ })
+      .click();
+    await expect(aside).toHaveCount(0);
+    await expect(fs.locator('.task-map-node.dim')).toHaveCount(0);
+    await fs.getByRole('radiogroup', { name: 'Filter tasks by status' }).getByRole('radio', { name: 'All' }).click();
     // Navigating to a linked task inside the side-by-side details updates selection live on the left canvas.
+    await fs.locator('.task-map-node').filter({ hasText: 'Core' }).click();
+    await expect(aside).toBeVisible();
     await aside.getByRole('button', { name: 'UI' }).click();
     await expect(fs.locator('.task-map-node').filter({ hasText: 'UI' })).toHaveAttribute('aria-pressed', 'true');
-    // First Escape closes the side-by-side details pane; second Escape closes fullscreen.
+    // First Escape closes the side-by-side details pane; second Escape closes fullscreen and returns focus to Expand.
     await page.keyboard.press('Escape');
     await expect(aside).toHaveCount(0);
     await expect(fs).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(fs).toHaveCount(0);
+    await expect(expandBtn).toBeFocused();
 
     // Narrow phone (320px): toolbar wraps cleanly with zero page horizontal overflow, and fullscreen details use bottom sheet.
     await page.setViewportSize({ width: 320, height: 640 });
@@ -2157,6 +2185,18 @@ test.describe('projects', () => {
       expect(tabletSheet.overflowX).toBeLessThanOrEqual(0);
       await details.getByRole('button', { name: '關閉' }).tap();
       await expect(details).toHaveCount(0);
+      // At tablet touch width (1024x768), fullscreen opens a side-by-side details aside whose ⋯ button keeps >= 44x44 touch target.
+      await page.getByRole('button', { name: '放大檢視' }).tap();
+      const fsTablet = page.getByRole('dialog', { name: '任務關聯圖 · 產品化' });
+      await expect(fsTablet).toBeVisible();
+      await fsTablet.locator('.task-map-node').filter({ hasText: '定位' }).tap();
+      const tabletAside = fsTablet.locator('.task-map-fs-aside');
+      await expect(tabletAside).toBeVisible();
+      const moreBox = (await tabletAside.getByRole('button', { name: '「定位」的更多動作' }).boundingBox())!;
+      expect(moreBox.width).toBeGreaterThanOrEqual(44);
+      expect(moreBox.height).toBeGreaterThanOrEqual(44);
+      await fsTablet.locator('.task-map-fs-head').getByRole('button', { name: '關閉' }).tap();
+      await expect(fsTablet).toHaveCount(0);
       // On the narrowest phone, the same columns in the same box; on a tablet, where they fit, nothing to scroll.
       const board = page.locator('.task-page');
       for (const [width, height, scrolls] of [
@@ -2176,6 +2216,7 @@ test.describe('projects', () => {
       // A finger's swipe scrolls the map, not the page, and back the other way scrolls it back without opening the sidebar.
       if (browserName === 'chromium') {
         // The tablet had no overflow. Wait for the phone layout to expose the scrollable columns again.
+        await view.scrollIntoViewIfNeeded();
         await expect(page.locator('.task-map-more.right')).toBeVisible();
         await browserSwipe(page, ...(await middle(view, 0.5, 0.2)), -150);
         await expect.poll(() => view.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);

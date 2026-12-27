@@ -294,6 +294,9 @@ export type MapDetailsMode = 'hidden' | 'modal-drawer' | 'side-by-side' | 'modal
 /** Escape key action while the fullscreen map overlay is active (mirrors `bend/task_map.bend`). */
 export type MapFullscreenEscapeAction = 'close-details' | 'close-fullscreen';
 
+/** Which task drives lineage focus on the map (mirrors `bend/task_map.bend`). */
+export type MapFocusTarget = 'none' | 'chosen' | 'hovered';
+
 /** Default map density: detailed on small graphs, compact once there are enough linked tasks to crowd the box. */
 export function defaultMapDensity(linkedCount: number): TaskMapDensity {
   return linkedCount >= MAP_COMPACT_THRESHOLD ? 'compact' : 'detailed';
@@ -349,6 +352,29 @@ export function mapFullscreenEscapeAction(narrow: boolean, hasChosen: boolean): 
   return 'close-fullscreen';
 }
 
+/**
+ * Resolve which focus target drives map lineage highlighting (`bend/task_map.bend`):
+ * a hidden (filtered-out or outside-chain) task can never drive focus and dim the visible map.
+ */
+export function mapFocusTarget(hasChosen: boolean, chosenVisible: boolean, hasHovered: boolean, hoveredVisible: boolean): MapFocusTarget {
+  if (hasChosen && chosenVisible) return 'chosen';
+  if (hasHovered && hoveredVisible) return 'hovered';
+  return 'none';
+}
+
+/** Resolve the concrete visible task id driving lineage highlight on the map. */
+export function resolveMapFocus(chosen: string | null, hovered: string | null, visibleIds: ReadonlySet<string>): string | null {
+  const target = mapFocusTarget(
+    Boolean(chosen),
+    Boolean(chosen && visibleIds.has(chosen)),
+    Boolean(hovered),
+    Boolean(hovered && visibleIds.has(hovered)),
+  );
+  if (target === 'chosen') return chosen;
+  if (target === 'hovered') return hovered;
+  return null;
+}
+
 /** Clamp a zoom factor into the map's supported range, rounded to two decimal places. */
 export function clampZoom(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
@@ -358,14 +384,33 @@ export function clampZoom(scale: number): number {
 /**
  * Zoom factor that fits the full map canvas (`contentWidth` × `contentHeight`) inside the map viewport
  * (`viewWidth` × `viewHeight`) with breathing room, never scaling above 100%.
+ * Returns `1` immediately when the unscaled content already fits within the viewport.
  */
 export function fitZoom(contentWidth: number, contentHeight: number, viewWidth: number, viewHeight: number, padding = 16): number {
   if (contentWidth <= 0 || contentHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return 1;
+  if (contentWidth <= viewWidth && contentHeight <= viewHeight) return 1;
   const availW = Math.max(1, viewWidth - padding);
   const availH = Math.max(1, viewHeight - padding);
   const raw = Math.min(1, availW / contentWidth, availH / contentHeight);
   // Floor to the nearest percent so rounding never nudges the fitted map back into overflow.
   return clampZoom(Math.floor(raw * 100) / 100);
+}
+
+/**
+ * Second-pass fit refinement after crossing into semantic-compact zoom (`<= MAP_ZOOM.semanticCompact`):
+ * re-fits to the newly compacted dimensions while clamping to `MAP_ZOOM.semanticCompact` so the map
+ * never jumps back out of semantic-compact into a taller/wider layout that overflows again.
+ */
+export function refineFitZoom(
+  firstScale: number,
+  contentWidth: number,
+  contentHeight: number,
+  viewWidth: number,
+  viewHeight: number,
+  padding = 16,
+): number {
+  const next = fitZoom(contentWidth, contentHeight, viewWidth, viewHeight, padding);
+  return isSemanticCompact(firstScale) ? Math.min(next, MAP_ZOOM.semanticCompact) : next;
 }
 
 /** Whole-percent readout for a zoom scale (e.g. `0.75` -> `75`). */
@@ -425,12 +470,12 @@ export function taskLineage(focus: string, edges: readonly MapEdge[]): TaskLinea
     for (const edge of incoming.get(curr) ?? []) {
       const key = mapEdgeKey(edge.from, edge.to);
       if (curr === focus) {
-        direct.add(edge.from);
+        if (edge.from !== focus) direct.add(edge.from);
         directEdges.add(key);
       } else if (!directEdges.has(key)) {
         chainEdges.add(key);
       }
-      upstream.add(edge.from);
+      if (edge.from !== focus) upstream.add(edge.from);
       if (!upVisited.has(edge.from)) {
         upVisited.add(edge.from);
         upQueue.push(edge.from);
@@ -446,12 +491,12 @@ export function taskLineage(focus: string, edges: readonly MapEdge[]): TaskLinea
     for (const edge of outgoing.get(curr) ?? []) {
       const key = mapEdgeKey(edge.from, edge.to);
       if (curr === focus) {
-        direct.add(edge.to);
+        if (edge.to !== focus) direct.add(edge.to);
         directEdges.add(key);
       } else if (!directEdges.has(key)) {
         chainEdges.add(key);
       }
-      downstream.add(edge.to);
+      if (edge.to !== focus) downstream.add(edge.to);
       if (!downVisited.has(edge.to)) {
         downVisited.add(edge.to);
         downQueue.push(edge.to);
@@ -470,11 +515,21 @@ export interface MapTaskState {
   attention: boolean;
 }
 
-/** Ids of tasks matching the selected quick filter. */
-export function filterMapTaskIds(tasks: readonly MapTaskState[], filter: TaskMapFilter): Set<string> {
-  if (filter === 'all') return new Set(tasks.map((t) => t.id));
-  if (filter === 'active') return new Set(tasks.filter((t) => !t.finished).map((t) => t.id));
-  return new Set(tasks.filter((t) => t.attention).map((t) => t.id));
+/**
+ * Ids of tasks visible on the map under lineage isolation and the selected status filter,
+ * delegating every per-task decision directly to the Bend-verified `mapTaskVisible()` policy.
+ */
+export function filterMapTaskIds(
+  tasks: readonly MapTaskState[],
+  filter: TaskMapFilter,
+  isolatedNodes?: ReadonlySet<string> | null,
+): Set<string> {
+  const visible = new Set<string>();
+  for (const t of tasks) {
+    const isolation = !isolatedNodes ? 'off' : isolatedNodes.has(t.id) ? 'in-chain' : 'outside-chain';
+    if (mapTaskVisible(isolation, filter, t.finished, t.attention)) visible.add(t.id);
+  }
+  return visible;
 }
 
 /** Task counts for each quick-filter option. */

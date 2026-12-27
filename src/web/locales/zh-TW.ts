@@ -1375,8 +1375,6 @@ export const zhTW = {
       isolateChain: '只看相關任務',
       isolatingChain: (title: string) => `正只看「${title}」的關聯鏈`,
       viewDetails: '查看詳情',
-      lineageUp: '上游',
-      lineageDown: '下游',
     },
     depends: {
       legend: '依賴的任務（選填）',

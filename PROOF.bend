@@ -12173,3 +12173,21 @@ def Laws.task_map_inline_preserves_modal_drawer(width):
 
 def Laws.task_map_fullscreen_wide_escape_closes_details_first():
   {==}
+
+def Laws.task_map_hidden_chosen_never_drives_focus(has_chosen):
+  match has_chosen:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.task_map_visible_chosen_wins_over_hover(has_hovered, hovered_visible):
+  match has_hovered hovered_visible:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}

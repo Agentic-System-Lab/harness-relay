@@ -1322,8 +1322,6 @@ export const en: Messages = {
       isolateChain: 'Show only this chain',
       isolatingChain: (title) => `Showing only "${title}" and its chain`,
       viewDetails: 'Details',
-      lineageUp: 'Upstream',
-      lineageDown: 'Downstream',
     },
     depends: {
       legend: 'Depends on (optional)',

@@ -36,8 +36,10 @@ import {
   mapLines,
   mapNodeDimmed,
   moreToSee,
+  refineFitZoom,
   relationsOf,
   resolveMapDensity,
+  resolveMapFocus,
   scrollToShow,
   taskLineage,
   taskMapLayout,
@@ -69,6 +71,37 @@ const NOTHING_MORE = { left: false, right: false, top: false, bottom: false, bar
 
 /** Media query below which fullscreen map details use a modal bottom sheet instead of a side-by-side pane. */
 const FULLSCREEN_NARROW = '(max-width: 820px)';
+
+/**
+ * Measure the true unscaled content width of the laid-out task columns (excluding empty viewport stretching from
+ * `min-width: 100%`) so zooming and Fit-to-View never bake in empty side whitespace.
+ */
+function layersContentWidth(canvasEl: HTMLElement, scale: number): number {
+  const layers = canvasEl.querySelectorAll<HTMLElement>('.task-map-layer');
+  if (!layers.length) return canvasEl.offsetWidth;
+  let minLeft = Infinity;
+  let maxRight = -Infinity;
+  for (const layer of layers) {
+    const r = layer.getBoundingClientRect();
+    if (r.width === 0) continue;
+    if (r.left < minLeft) minLeft = r.left;
+    if (r.right > maxRight) maxRight = r.right;
+  }
+  if (!Number.isFinite(minLeft) || !Number.isFinite(maxRight)) return canvasEl.offsetWidth;
+  // Add 8px for `.task-map`'s 4px horizontal padding on both sides.
+  return Math.ceil((maxRight - minLeft) / (scale || 1) + 8);
+}
+
+/**
+ * Available vertical height for Fit-to-View: in fullscreen, the flex viewport's height; in inline mode,
+ * `--task-map-height` (`max-height`) rather than `clientHeight` (which shrinks with scaled content and would
+ * otherwise cause repeated Fit clicks to progressively shrink the map).
+ */
+function availableFitHeight(viewEl: HTMLElement, expanded: boolean): number {
+  if (expanded) return viewEl.clientHeight;
+  const maxH = parseFloat(getComputedStyle(viewEl).maxHeight);
+  return Number.isFinite(maxH) && maxH > 0 ? Math.max(viewEl.clientHeight, maxH) : viewEl.clientHeight;
+}
 
 interface Props {
   /** The project's name, for the map's label. */
@@ -116,6 +149,8 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   );
   /** Idle upstream tasks stalling downstream held tasks (`TaskThread.stalled`). */
   const stalled = useMemo(() => new Map(board.threads.filter((th) => th.stalled).map((th) => [th.id, th])), [board.threads]);
+  /** Board metadata per task (`finished`, `held`, `unshared`, `stalled`, etc.). */
+  const threadMeta = useMemo(() => new Map(board.threads.map((th) => [th.id, th])), [board.threads]);
   /** Cards assigned to each task, prioritized so blocked and in-progress cards surface first. */
   const assignedCards = useMemo(() => cardsByThread(board.cards), [board.cards]);
 
@@ -127,7 +162,16 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
       const waiting = board.waiting[conv.id] ?? 0;
       const doneCards = taskFinished(conv, cards, decision);
       const later = waiting > 0 && doneCards;
-      const finished = doneCards && !held.has(conv.id) && !stalled.has(conv.id) && !unshared.has(conv.id);
+      // Align with Project progress: also recognize server-reported `TaskThread.finished` for completed tasks without cards.
+      const doneByThread = Boolean(
+        threadMeta.get(conv.id)?.finished &&
+        cards.every((card) => card.status === 'done') &&
+        !conv.running &&
+        !conv.hasQueuedMessages &&
+        conv.lastStatus !== 'error' &&
+        !decision,
+      );
+      const finished = (doneCards || doneByThread) && !held.has(conv.id) && !stalled.has(conv.id) && !unshared.has(conv.id);
       const attention = Boolean(
         decision ||
         conv.lastStatus === 'error' ||
@@ -139,7 +183,7 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
       );
       return { id: conv.id, finished, attention };
     });
-  }, [threads, seen, assignedCards, board.waiting, held, stalled, unshared, openingErrors]);
+  }, [threads, seen, assignedCards, threadMeta, board.waiting, held, stalled, unshared, openingErrors]);
   const filterCounts = useMemo(() => countMapFilters(taskStates), [taskStates]);
 
   const [filter, setFilter] = useState<TaskMapFilter>('all');
@@ -169,13 +213,14 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
 
   const isolatedLineage = useMemo(() => (isolated ? taskLineage(isolated, baseLayout.edges) : null), [isolated, baseLayout.edges]);
 
+  const visibleIds = useMemo(() => filterMapTaskIds(taskStates, filter, isolatedLineage?.nodes), [taskStates, filter, isolatedLineage]);
+
   const layout = useMemo(() => {
     if (!isolatedLineage && filter === 'all') return baseLayout;
-    const keep = isolatedLineage ? isolatedLineage.nodes : filterMapTaskIds(taskStates, filter);
-    const visibleIds = threads.filter((c) => keep.has(c.id)).map((c) => c.id);
-    const visibleRelations = relations.filter((r) => keep.has(r.from) && keep.has(r.to));
-    return taskMapLayout(visibleIds, visibleRelations);
-  }, [baseLayout, isolatedLineage, filter, taskStates, threads, relations]);
+    const visibleOrder = threads.filter((c) => visibleIds.has(c.id)).map((c) => c.id);
+    const visibleRelations = relations.filter((r) => visibleIds.has(r.from) && visibleIds.has(r.to));
+    return taskMapLayout(visibleOrder, visibleRelations);
+  }, [baseLayout, isolatedLineage, filter, visibleIds, threads, relations]);
 
   const fullLinkedCount = useMemo(() => baseLayout.layers.flat().filter((id) => !isWaypoint(id)).length, [baseLayout]);
   const hasAnyLinks = fullLinkedCount > 0;
@@ -184,14 +229,14 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const renderCompact = effectiveMapCompact(fullLinkedCount, densityOverride, zoom);
   const colSizes = renderCompact ? MAP_COMPACT_SIZES : MAP_SIZES;
 
-  // A task that left the project (or was deleted) is no longer selected.
-  const chosen = selected && byId.has(selected) ? selected : null;
+  // A task that left the project, was deleted, or was hidden by the active filter/isolation is no longer selected.
+  const chosen = selected && byId.has(selected) && visibleIds.has(selected) ? selected : null;
   useEffect(() => {
     if (selected && !chosen) setSelected(null);
   }, [selected, chosen]);
 
-  // While the details drawer/pane is open, the selected task always drives the map highlight.
-  const focus = chosen ?? (hovered && byId.has(hovered) ? hovered : null);
+  // Only a visible task may drive map lineage highlight (never dim the visible map for a filtered-out task).
+  const focus = resolveMapFocus(chosen, hovered, visibleIds);
   const lineage = useMemo(() => (focus ? taskLineage(focus, layout.edges) : null), [focus, layout.edges]);
   const chosenBaseLineage = useMemo(() => (chosen ? taskLineage(chosen, baseLayout.edges) : null), [chosen, baseLayout.edges]);
 
@@ -293,8 +338,10 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     const el = canvas.current;
     if (clamped === 1) {
       setZoomBaseWidth(null);
-    } else if (zoomRef.current === 1 && el && el.offsetWidth > 0) {
-      setZoomBaseWidth(el.offsetWidth);
+    } else if (zoomRef.current === 1 && el) {
+      // Lock to true column content width (never viewport-stretched whitespace from min-width: 100%).
+      const contentW = layersContentWidth(el, 1);
+      if (contentW > 0) setZoomBaseWidth(contentW);
     }
     if (box && clamped !== zoomRef.current) {
       const ax = anchor ? anchor.x : box.clientWidth / 2;
@@ -330,25 +377,30 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     const box = view.current;
     const el = canvas.current;
     if (!box || !el) return;
-    const baseW = el.offsetWidth;
-    const first = fitZoom(baseW, el.offsetHeight, box.clientWidth, box.clientHeight);
+    const contentW = layersContentWidth(el, zoomRef.current);
+    const contentH = el.offsetHeight;
+    const availW = box.clientWidth;
+    const availH = availableFitHeight(box, expanded);
+    const first = fitZoom(contentW, contentH, availW, availH);
+    const enteringSemantic = !semanticCompact && isSemanticCompact(first);
     pendingZoomAnchor.current = null;
     if (first === 1) {
       setZoomBaseWidth(null);
-    } else if (baseW > 0) {
-      setZoomBaseWidth((was) => was ?? baseW);
+    } else if (contentW > 0) {
+      setZoomBaseWidth(contentW);
     }
     setZoom(first);
-    // If crossing into semantic-compact shrinks the canvas, re-fit once after layout so the map uses the freed room.
-    if (isSemanticCompact(first) && !renderCompact) {
+    // If crossing into semantic-compact shrinks the canvas (hiding card previews and/or node footers),
+    // re-fit once after layout while staying clamped at semanticCompact so it never oscillates back out.
+    if (enteringSemantic) {
       requestAnimationFrame(() => {
         if (!view.current || !canvas.current) return;
-        const refined = fitZoom(
-          canvas.current.offsetWidth,
-          canvas.current.offsetHeight,
-          view.current.clientWidth,
-          view.current.clientHeight,
-        );
+        const nextW = layersContentWidth(canvas.current, first);
+        const nextH = canvas.current.offsetHeight;
+        const nextAvailW = view.current.clientWidth;
+        const nextAvailH = availableFitHeight(view.current, expanded);
+        const refined = refineFitZoom(first, nextW, nextH, nextAvailW, nextAvailH);
+        if (nextW > 0) setZoomBaseWidth(nextW);
         setZoom(refined);
         view.current.scrollTo({ left: 0, top: 0, behavior: motion() });
       });
@@ -357,7 +409,7 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
         view.current?.scrollTo({ left: 0, top: 0, behavior: motion() });
       });
     }
-  }, [renderCompact]);
+  }, [expanded, semanticCompact]);
 
   // The map's own box scrolled to show a task whole, clear of its sides' fades: only that box, never the page.
   const reveal = useCallback((task: HTMLElement) => {
@@ -375,11 +427,19 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   // when another task is chosen from inside the drawer ('focus'), focus moves to its row's title link.
   const after = useRef<'focus' | 'open' | null>(null);
   const restoringFocus = useRef(false);
-  const select = useCallback((id: string | null, then: 'focus' | 'open' | null = null) => {
-    after.current = id ? then : null;
-    setHovered(null);
-    setSelected(id);
-  }, []);
+  const select = useCallback(
+    (id: string | null, then: 'focus' | 'open' | null = null) => {
+      // Navigating from Details to a task currently hidden by filter/isolation clears the filter so the target appears.
+      if (id && !visibleIds.has(id)) {
+        setFilter('all');
+        setIsolatedId(null);
+      }
+      after.current = id ? then : null;
+      setHovered(null);
+      setSelected(id);
+    },
+    [visibleIds],
+  );
   const closeDrawer = useCallback(
     (restoreFocus = true) => {
       const returnTo = chosen;
@@ -412,8 +472,14 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   }, [chosen, reveal]);
 
   // Escape in fullscreen closes the desktop side-by-side details pane first, then closes fullscreen.
+  // Because opening fullscreen unmounts the inline Expand button, we restore focus manually after closing.
   const detailsMode = mapDetailsMode(expanded, narrowFullscreen, Boolean(chosen));
-  const closeFullscreen = useCallback(() => {
+  const fsNoAutoRestore = useRef(false);
+  const restoreExpandFocus = useRef(false);
+  const closeFullscreen = useCallback((restoreFocus = true) => {
+    restoreExpandFocus.current = restoreFocus;
+    setHovered(null);
+    setSelected(null);
     setExpanded(false);
   }, []);
   const onFullscreenEscape = useCallback(() => {
@@ -421,17 +487,25 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
       closeDrawer(true);
       return;
     }
-    setExpanded(false);
-  }, [chosen, narrowFullscreen, closeDrawer]);
-  useDialog(fsDialog, onFullscreenEscape, expanded);
+    closeFullscreen(true);
+  }, [chosen, narrowFullscreen, closeDrawer, closeFullscreen]);
+  useDialog(fsDialog, onFullscreenEscape, expanded, fsNoAutoRestore);
+  useEffect(() => {
+    if (expanded || !restoreExpandFocus.current) return;
+    restoreExpandFocus.current = false;
+    wrap.current?.querySelector<HTMLElement>('.task-map-expand-btn')?.focus({ preventScroll: true });
+  }, [expanded]);
 
-  // Drag empty canvas background with a mouse to pan smoothly without interfering with node clicks or touch scroll.
+  // Drag empty canvas background with a mouse to pan smoothly without interfering with node clicks, scrollbars, or touch scroll.
   const onViewPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
     const target = e.target as Element;
     if (target.closest('.task-map-node, button, a, input')) return;
     const box = view.current;
     if (!box) return;
+    const rect = box.getBoundingClientRect();
+    // Ignore pointerdown on the scrollbars themselves so native scrollbar drags are never hijacked.
+    if (e.clientX - rect.left >= box.clientWidth || e.clientY - rect.top >= box.clientHeight) return;
     if (box.scrollWidth <= box.clientWidth + 1 && box.scrollHeight <= box.clientHeight + 1) return;
     panRef.current = {
       pointerId: e.pointerId,
@@ -446,6 +520,12 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     const pan = panRef.current;
     const box = view.current;
     if (!pan || !box || pan.pointerId !== e.pointerId) return;
+    // If the mouse button was released outside the canvas before pointer capture started, abort cleanly.
+    if ((e.buttons & 1) === 0) {
+      panRef.current = null;
+      setPanning(false);
+      return;
+    }
     const dx = e.clientX - pan.startX;
     const dy = e.clientY - pan.startY;
     if (!pan.moved && Math.hypot(dx, dy) > 4) {
@@ -795,6 +875,13 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
             onPointerMove={onViewPointerMove}
             onPointerUp={endPan}
             onPointerCancel={endPan}
+            onClick={(e) => {
+              if (suppressClickRef.current) return;
+              // Anywhere inside the map viewport except a task node: clear hover and any selection.
+              if ((e.target as Element).closest('.task-map-node')) return;
+              setHovered(null);
+              if (chosen) closeDrawer(false);
+            }}
           >
             <div
               className={`task-map-stage${zoom !== 1 ? ' scaled' : ''}`}
@@ -813,13 +900,6 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
                   gridTemplateColumns: `repeat(${layout.layers.length}, minmax(${colSizes.column}px, ${colSizes.maxColumn}px))`,
                   ...(zoom !== 1 && zoomBaseWidth ? { width: `${zoomBaseWidth}px` } : undefined),
                   ...(zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: '0 0' } : undefined),
-                }}
-                onClick={(e) => {
-                  if (suppressClickRef.current) return;
-                  // Anywhere but on a task: clear hover and any selection.
-                  if ((e.target as Element).closest('.task-map-node')) return;
-                  setHovered(null);
-                  if (chosen) closeDrawer(false);
                 }}
               >
                 {/* As large as the map, by its style: never measured from the map, which it would keep as wide as it was. */}
@@ -907,7 +987,7 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const detailsNode = chosen && (
     <Details
       row={renderTask(byId.get(chosen)!, () => {
-        setExpanded(false);
+        closeFullscreen(false);
         closeDrawer(false);
       })}
       // Only the tasks the page has (one the board names may be gone from the list a moment).
@@ -958,7 +1038,7 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
             >
               <header className="drawer-head task-map-fs-head">
                 <h2 id={fsHeadingId}>{k.fullscreenTitle(name)}</h2>
-                <DialogClose onClick={closeFullscreen} />
+                <DialogClose onClick={() => closeFullscreen(true)} />
               </header>
               <div className={`task-map-fs-body${detailsMode === 'side-by-side' ? ' with-aside' : ''}`}>
                 <div className="task-map-fs-main">{mapContent}</div>

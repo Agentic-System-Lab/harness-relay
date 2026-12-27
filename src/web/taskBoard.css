@@ -1904,7 +1904,8 @@ a.task-badge span {
   }
 
   .task-board .task-thread-more,
-  .task-map-drawer .task-thread-more {
+  .task-map-drawer .task-thread-more,
+  .task-map-fs-aside .task-thread-more {
     width: 44px;
     height: 44px;
   }
@@ -2809,7 +2810,8 @@ a.task-badge span {
   }
 
   .task-board :is(input:not([type='checkbox']), textarea, select),
-  .task-map-drawer :is(input:not([type='checkbox']), textarea, select) {
+  .task-map-drawer :is(input:not([type='checkbox']), textarea, select),
+  .task-map-fs-aside :is(input:not([type='checkbox']), textarea, select) {
     font-size: 16px;
   }
 

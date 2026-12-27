@@ -62,9 +62,13 @@ type DetailsMode is Data:
   DetailsModalSheet{}
 
 type EscapeAction is Data:
-  EscNone{}
   EscCloseDetails{}
   EscCloseFullscreen{}
+
+type FocusTarget is Data:
+  FocusNone{}
+  FocusChosen{}
+  FocusHovered{}
 
 # Default density: compact once a map reaches 7+ connected tasks, detailed on smaller maps.
 def default_density(band: CountBand) -> DensityMode:
@@ -166,3 +170,19 @@ def fullscreen_escape_action(width: ViewportWidth, has_chosen: Bool) -> EscapeAc
       EscCloseDetails{}
     case _ _:
       EscCloseFullscreen{}
+
+# Focus resolution for lineage highlighting:
+# A hidden (filtered-out or outside-chain) task can never drive map focus and dim the visible graph.
+def resolve_focus(
+  has_chosen: Bool,
+  chosen_visible: Bool,
+  has_hovered: Bool,
+  hovered_visible: Bool
+) -> FocusTarget:
+  match has_chosen chosen_visible has_hovered hovered_visible:
+    case True{} True{} _ _:
+      FocusChosen{}
+    case _ _ True{} True{}:
+      FocusHovered{}
+    case _ _ _ _:
+      FocusNone{}
