@@ -2584,8 +2584,12 @@ export interface InboxSummary {
   unreadProjects?: string[];
   /** The newest notification's id: an open list loads again when it changes. */
   newest?: string;
+  /** Active items in the Needs attention tab (`items.length + truncated`); absent when 0. */
+  attentionCount?: number;
   /** Suggestions to explore the user has not seen yet (Labs, `src/server/suggestions.ts`); absent: none. */
   suggestions?: InboxSuggestions;
+  /** Total active suggestions shown in the Suggestions tab (waiting + recent auto-explored); absent when 0. */
+  suggestionsCount?: number;
   /** Unread project adjustment notifications, newest first (for `PageAlerts`); absent: none. */
   projectAdjustments?: InboxProjectAdjustment[];
   /** Unread project brief synthesis notifications (`brief` / `briefError`), newest first; absent: none. */

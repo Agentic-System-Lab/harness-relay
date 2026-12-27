@@ -11459,3 +11459,87 @@ def Laws.adjustment_restore_never_on_applying(has_saved, has_text):
       {==}
     case False{} False{}:
       {==}
+
+def Laws.inbox_bell_tone_attention_dominates(unread, unseen, any_sugg):
+  {==}
+
+def Laws.inbox_bell_tone_unread_when_no_attention(unseen, any_sugg):
+  {==}
+
+def Laws.inbox_bell_tone_unseen_suggestions_when_no_attention_or_unread(any_sugg):
+  {==}
+
+def Laws.inbox_bell_tone_idle_when_only_seen_suggestions():
+  {==}
+
+def Laws.inbox_bell_tone_none_when_empty():
+  {==}
+
+def Laws.inbox_bell_shows_badge_when_attention(unread, any_sugg):
+  {==}
+
+def Laws.inbox_bell_shows_badge_when_unread(attn, any_sugg):
+  match attn:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.inbox_bell_shows_badge_when_suggestions(attn, unread):
+  match attn unread:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.inbox_bell_hides_badge_when_all_empty():
+  {==}
+
+def Laws.mobile_menu_dot_warn_on_deciding(attn, unread, unseen):
+  {==}
+
+def Laws.mobile_menu_dot_warn_on_attention(unread, unseen):
+  {==}
+
+def Laws.mobile_menu_dot_unread_when_no_urgent(unseen):
+  {==}
+
+def Laws.mobile_menu_dot_info_on_unseen_suggestions():
+  {==}
+
+def Laws.mobile_menu_dot_none_when_quiet():
+  {==}
+
+def Laws.inbox_suggestions_never_marked_read_before_tab_ready(tab, has_unseen):
+  {==}
+
+def Laws.inbox_suggestions_never_marked_read_on_attention_tab(ready, has_unseen):
+  match ready:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.inbox_suggestions_never_marked_read_on_notifications_tab(ready, has_unseen):
+  match ready:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.inbox_suggestions_marked_read_only_when_viewing_unseen():
+  {==}
+
+def Laws.inbox_suggestions_not_marked_read_when_none_unseen(ready, tab):
+  match ready tab:
+    case True{} Feat.TabAttention{}:
+      {==}
+    case True{} Feat.TabNotifications{}:
+      {==}
+    case True{} Feat.TabSuggestions{}:
+      {==}
+    case False{} _:
+      {==}
+

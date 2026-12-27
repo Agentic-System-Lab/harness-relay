@@ -22,7 +22,6 @@ import { chatDeleteConfirmKind } from '../chat';
 import { branchCount, readHealthNames, readyCount, writeHealthNames, type PendingPins } from '../sidebar';
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
-import { inboxCount } from '../suggestions';
 import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, SparkleIcon, StarIcon } from './icons';
 import { MenuButton } from './MenuButton';
 import { createItems } from './createMenu';
@@ -189,7 +188,7 @@ export function Sidebar({
             Harness Relay
           </a>
           {/* The notification inbox, left of the collapse button (alone at the row's end on a phone). */}
-          <InboxButton unread={inboxCount(inbox)} onOpen={onOpenInbox} />
+          <InboxButton summary={inbox} onOpen={onOpenInbox} />
           <button
             className="icon-button collapse-sidebar"
             onClick={onCollapse}

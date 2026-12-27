@@ -1697,3 +1697,76 @@ def inbox_shows_notification_actions(tab: InboxTabKind) -> Bool:
     case TabSuggestions{}:
       False{}
 
+# Mirrors `inboxBellTone()`, `inboxCounts()`, `mobileMenuDotTone()`, and `shouldMarkSuggestionsRead()`
+# in `src/web/inbox.ts`:
+# - The bell badge sums all three tabs (Needs attention + unread Notifications + active Suggestions),
+#   showing whenever any of the three is non-zero and hiding only when all three are zero.
+# - The bell badge color encodes the highest-priority tier:
+#   Needs attention (amber) > unread Notifications (red) > unseen Suggestions (blue) > seen-only Suggestions (idle).
+# - Mobile menu dot highlights pending decisions / Needs attention (warn), unread Notifications (unread),
+#   or unseen Suggestions (info), staying quiet when only seen waiting Suggestions remain.
+# - Unseen Suggestions are marked seen ONLY once the initial tab is ready AND the Suggestions tab is active.
+type InboxBellTone is Data:
+  BellNone{}
+  BellAttention{}
+  BellUnread{}
+  BellSuggestions{}
+  BellIdle{}
+
+def inbox_bell_tone(
+  has_attn: Bool,
+  has_unread: Bool,
+  has_unseen_sugg: Bool,
+  has_any_sugg: Bool,
+) -> InboxBellTone:
+  match has_attn has_unread has_unseen_sugg has_any_sugg:
+    case True{} _ _ _:
+      BellAttention{}
+    case False{} True{} _ _:
+      BellUnread{}
+    case False{} False{} True{} _:
+      BellSuggestions{}
+    case False{} False{} False{} True{}:
+      BellIdle{}
+    case False{} False{} False{} False{}:
+      BellNone{}
+
+def inbox_bell_shows_badge(has_attn: Bool, has_unread: Bool, has_any_sugg: Bool) -> Bool:
+  match has_attn has_unread has_any_sugg:
+    case False{} False{} False{}:
+      False{}
+    case _ _ _:
+      True{}
+
+type MobileMenuDotTone is Data:
+  DotNone{}
+  DotWarn{}
+  DotUnread{}
+  DotInfo{}
+
+def mobile_menu_dot_tone(
+  has_deciding: Bool,
+  has_attn: Bool,
+  has_unread: Bool,
+  has_unseen_sugg: Bool,
+) -> MobileMenuDotTone:
+  match has_deciding has_attn has_unread has_unseen_sugg:
+    case True{} _ _ _:
+      DotWarn{}
+    case False{} True{} _ _:
+      DotWarn{}
+    case False{} False{} True{} _:
+      DotUnread{}
+    case False{} False{} False{} True{}:
+      DotInfo{}
+    case False{} False{} False{} False{}:
+      DotNone{}
+
+def inbox_marks_suggestions_read(tab_ready: Bool, tab: InboxTabKind, has_unseen: Bool) -> Bool:
+  match tab_ready tab has_unseen:
+    case True{} TabSuggestions{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+

@@ -89,16 +89,21 @@ test.describe('suggestions to explore in a new install', () => {
     const title = (await relay.api<Conversation>(`/api/conversations/${id}`)).title;
     await expect(card).toContainText(`From: "${title}"`);
 
-    // The bell counts it with the unread notifications, until the inbox shows it.
-    const bellSays = async (suggestions: number) => {
+    // The bell counts waiting suggestions alongside unread notifications; opening the Suggestions tab marks it seen
+    // (clearing `suggestions.unread` and switching the bell tone to calm `idle` if no unread notifications remain),
+    // and declining it removes it from the bell count.
+    const bellHas = async (unseenSuggestions: number, waitingSuggestions: number) => {
       const s = await relay.api<InboxSummary>('/api/notifications/summary');
-      const n = s.unread + suggestions;
+      const total = (s.attentionCount ?? 0) + s.unread + waitingSuggestions;
       return (
-        (await bell(page).getAttribute('aria-label')) === (n ? `Notifications (${n} unread)` : 'Notifications') &&
-        (s.suggestions?.unread ?? 0) === suggestions
+        (s.suggestions?.unread ?? 0) === unseenSuggestions &&
+        (s.suggestionsCount ?? 0) === waitingSuggestions &&
+        (total > 0
+          ? (await bell(page).locator('.inbox-badge').textContent()) === String(total)
+          : (await bell(page).locator('.inbox-badge').count()) === 0)
       );
     };
-    await expect.poll(() => bellSays(1), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => bellHas(1, 1), { timeout: 15_000 }).toBe(true);
     await bell(page).click();
     const dialog = inbox(page);
     const suggestionsTab = dialog.getByRole('tab', { name: /Suggestions/ });
@@ -106,12 +111,13 @@ test.describe('suggestions to explore in a new install', () => {
     await expect(suggestionsTab).toHaveAttribute('aria-selected', 'true');
     const waiting = dialog.getByRole('article', { name: TOPIC });
     await expect(waiting.getByRole('button', { name: 'Explore' })).toBeVisible();
-    await expect.poll(() => bellSays(0), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => bellHas(0, 1), { timeout: 15_000 }).toBe(true);
 
     await waiting.getByRole('button', { name: 'Not interested' }).click();
     await waiting.getByLabel('Why not? (optional)').fill('I know CI caching well');
     await waiting.getByRole('button', { name: 'Mark not interested' }).click();
     await expect(dialog.getByRole('article')).toHaveCount(0);
+    await expect.poll(() => bellHas(0, 0), { timeout: 15_000 }).toBe(true);
     await dialog.getByRole('button', { name: 'Close' }).click();
 
     // The lead member's card lists it with the user's reason; the next pass is told of it, and suggests nothing like it.

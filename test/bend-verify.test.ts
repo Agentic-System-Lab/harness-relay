@@ -491,7 +491,16 @@ import {
   segments,
   type Segment,
 } from '../src/web/chat';
-import { attentionHref, defaultInboxTab, inboxShowsNotificationActions } from '../src/web/inbox';
+import {
+  attentionHref,
+  badgeText,
+  defaultInboxTab,
+  inboxBellTone,
+  inboxCounts,
+  inboxShowsNotificationActions,
+  mobileMenuDotTone,
+  shouldMarkSuggestionsRead,
+} from '../src/web/inbox';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
@@ -11161,6 +11170,68 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ];
     for (const tab of inboxTabs) {
       expect(inboxShowsNotificationActions(tab.ts)).toBe(Boolean(feat.inbox_shows_notification_actions!(tab.bend)));
+    }
+
+    // Inbox bell tone, badge visibility, mobile menu dot tone, and lazy suggestion-read gating cross-checks.
+    const bellToneTag = {
+      none: 'BellNone',
+      attention: 'BellAttention',
+      unread: 'BellUnread',
+      suggestions: 'BellSuggestions',
+      idle: 'BellIdle',
+    } as const;
+    for (const hasAttn of [false, true]) {
+      for (const hasUnread of [false, true]) {
+        for (const hasUnseen of [false, true]) {
+          for (const hasAnySugg of [false, true]) {
+            if (hasUnseen && !hasAnySugg) continue;
+            const counts = inboxCounts({
+              unread: hasUnread ? 2 : 0,
+              ...(hasAttn ? { attentionCount: 4 } : {}),
+              ...(hasAnySugg ? { suggestionsCount: 5 } : {}),
+              ...(hasUnseen ? { suggestions: { unread: 1, newest: 's1', topic: 't' } } : {}),
+            });
+            expect(counts.total).toBe(counts.attention + counts.notifications + counts.suggestions);
+            const tsTone = inboxBellTone(counts);
+            const bendTone = feat.inbox_bell_tone!(hasAttn, hasUnread, hasUnseen, hasAnySugg) as { $: string };
+            expect(bellToneTag[tsTone]).toBe(bendTone.$);
+            const tsBadgeVisible = badgeText(counts.total).length > 0;
+            expect(tsBadgeVisible).toBe(Boolean(feat.inbox_bell_shows_badge!(hasAttn, hasUnread, hasAnySugg)));
+          }
+        }
+      }
+    }
+
+    const dotToneTag = {
+      none: 'DotNone',
+      warn: 'DotWarn',
+      unread: 'DotUnread',
+      info: 'DotInfo',
+    } as const;
+    for (const hasDeciding of [false, true]) {
+      for (const hasAttn of [false, true]) {
+        for (const hasUnread of [false, true]) {
+          for (const hasUnseen of [false, true]) {
+            const tsDot = mobileMenuDotTone(hasDeciding ? 1 : 0, {
+              attention: hasAttn ? 3 : 0,
+              notifications: hasUnread ? 2 : 0,
+              unseenSuggestions: hasUnseen ? 1 : 0,
+            });
+            const bendDot = feat.mobile_menu_dot_tone!(hasDeciding, hasAttn, hasUnread, hasUnseen) as { $: string };
+            expect(dotToneTag[tsDot]).toBe(bendDot.$);
+          }
+        }
+      }
+    }
+
+    for (const tabReady of [false, true]) {
+      for (const tab of inboxTabs) {
+        for (const hasUnseen of [false, true]) {
+          expect(shouldMarkSuggestionsRead(tabReady, tab.ts, hasUnseen ? 2 : 0)).toBe(
+            Boolean(feat.inbox_marks_suggestions_read!(tabReady, tab.bend, hasUnseen)),
+          );
+        }
+      }
     }
   });
 

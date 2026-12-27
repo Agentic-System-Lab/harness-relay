@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 77 個 spec 檔、926 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 77 個 spec 檔、927 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -105,7 +105,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 6 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色與動態著裝](../docs/architecture.zh-TW.md#成員卡通角色與動態著裝) |
-| [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 9 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
+| [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
 | [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 52 | [用手機連線](../docs/remote-access.zh-TW.md) |
@@ -1169,10 +1169,11 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | agent 的提問會跳出通知，附上它問的內容 | `e2e:ask`：「Claude asked you something」與問題；提示音關掉時不播放。 |
 | Relay 在接力上限停下的團隊是需要你，不是回覆完成：通知說交還給使用者，收件匣與側邊欄也是 | Alice 交棒給 Bob（`e2e:handoff=Bob`），唯一的一次交棒用完：視窗被擋住時，唯一的一則通知是「The team reached a limit and handed the chat back to you」加上 Relay 的說明（*Reached the relay limit (1 hand-offs); back to you…*），不是回覆完成。側邊欄那一列顯示 **交還給你**（Back to you）與琥珀色圓點，伺服器的收件匣記下一則 `handback`，內容就是那則說明。**讓團隊繼續**（Let the team continue）讓團隊接著做（隊長再回答一次），之後 **交還給你** 與琥珀色圓點都消失。 |
 | 正在看的對話不通知，其他對話只播放提示音 | 視窗有焦點、正在看的對話回覆完：什麼都沒有。顯示首頁時才結束的慢回覆（`e2e:slow=5`）：只有提示音，沒有通知。在設定裡兩者都關掉：什麼都沒有。 |
-| 鈴鐺收著團隊說的話：有幾則未讀、列表、點一則打開它的對話並標為已讀，以及清除全部 | 通知與提示音都關掉、視窗被擋住時，鈴鐺在 **收合側邊欄**（Collapse sidebar）左邊，名稱是 **Notifications**（通知）；伺服器查看過之後（它每 1.5 秒讀一次狀態），等待確認的團隊讓它變成 **Notifications (1 unread)**，回覆讓它變成 **Notifications (2 unread)**、紅色數字是 **2**，而且沒有跳出任何系統通知。在首頁打開它的對話框，寫著 **2 unread**，兩則都以粗體列出、最新的在前：先是附上對話標題、「Claude finished replying」與回覆內容的回覆，再來是「The lead member's team is ready for you to confirm」。點那則回覆會打開它的對話並關掉對話框；紅色數字消失，伺服器上兩則都已讀。再打開時兩則都沒有未讀標記，**全部標為已讀**（Mark all as read）不能按；**清除全部**（Clear all，確認後）留下「When the team is done, or needs you to decide, it shows up here.」，伺服器上也沒有了；按 Escape 關掉，焦點回到鈴鐺。 |
+| 鈴鐺收著團隊說的話：有幾則未讀、列表、點一則打開它的對話並標為已讀，以及清除全部 | 通知與提示音都關掉、視窗被擋住時，鈴鐺在 **收合側邊欄**（Collapse sidebar）左邊，名稱是 **Notifications**（通知）；伺服器查看過之後（它每 1.5 秒讀一次狀態），等待確認的團隊讓它變成 **Notifications (2: 1 needs attention, 1 unread)**（琥珀色數字 **2**），確認並收到回覆後變成 **Notifications (2 unread)**（紅色數字 **2**），而且沒有跳出任何系統通知。在首頁打開它的對話框，寫著 **2 unread**，兩則都以粗體列出、最新的在前：先是附上對話標題、「Claude finished replying」與回覆內容的回覆，再來是「The lead member's team is ready for you to confirm」。點那則回覆會打開它的對話並關掉對話框；紅色數字消失，伺服器上兩則都已讀。再打開時兩則都沒有未讀標記，**全部標為已讀**（Mark all as read）不能按；**清除全部**（Clear all，確認後）留下「When the team is done, or needs you to decide, it shows up here.」，伺服器上也沒有了；按 Escape 關掉，焦點回到鈴鐺。 |
 | 畫面上的對話來的消息立刻標為已讀；全部標為已讀把其餘的標為已讀；側邊欄收合時，鈴鐺在展開按鈕的右邊，展開按鈕留在角落 | 視窗有焦點時畫面上對話的回覆，記下時就是已讀，鈴鐺仍是 **Notifications**。顯示首頁時才結束的慢回覆（`e2e:slow=5`）維持未讀（**Notifications (1 unread)**）。側邊欄收合時，左上角先是 **展開側邊欄**（Expand sidebar），帶著紅色數字 **1** 的鈴鐺在它右邊；對話框的 **全部標為已讀** 讓未讀的一則都不剩，鈴鐺的名稱回到 **Notifications**；**關閉**（Close）關掉它，展開後側邊欄裡的鈴鐺也是 **Notifications**。 |
 | 通知收件匣使用單列可左右滑動的分類分頁、完整翻譯分類標籤，點擊專案訊息直達專案頁「待我處理」並高亮該項目 | 在專案累積 4 則指名給使用者的待處理訊息時，驗證通知收件匣依序將**需要你處理**、**通知**與**探索建議**排在同一列且可橫向滑動（`flex-wrap: nowrap`、每個分頁垂直座標一致、窄螢幕觸控高度 ≥ 44px，1280px、768px、390px、320px 皆無頁面橫向溢位）、預設顯示**需要你處理**、底部的**清除全部／全部標為已讀**僅在**通知**分頁顯示（於**需要你處理**與**探索建議**隱藏，且按清除全部留在通知分頁）、分類膠囊顯示翻譯後的 **Project message**（不出現原始代號 `to-user`），且點擊第 4 筆項目會導向 `#/task/<id>/pending/<seq>`、自動展開超過前 3 筆預覽的清單、捲動至畫面中並加上 `.project-pending-highlight` 高亮樣式、按**收合訊息**立即收合，且同網址重開於 4 秒高亮淡出後仍維持展開。 |
 | 專案工作狀態帳本待確認條目同步出現在「需要你處理」與「待我處理」，支援點擊高亮與原地核准啟用 | 成員透過 `<ledger category="decision">`（`e2e:ledger=decision`）提議專案帳本條目時，驗證該條目以 `pending` 狀態同步顯示在**通知收件匣 → 需要你處理**（顯示翻譯標籤 **Ledger pending**／**帳本待確認**），點擊導向 `#/task/<id>/pending/ledger/<entryId>` 並在專案頁**待我處理**高亮該條目，就地按**核准啟用**（Approve）後即轉為啟用並同時自「待我處理」與「需要你處理」移除。 |
+| 通知鈴鐺徽章精確加總三個分頁（需要你處理＋未讀通知＋探索建議），具緊急度色階、中英文明細與延後已讀探索建議 | 同時建立 1 筆待確認帳本（**需要你處理**）、1 則未讀**通知**與 1 則未看過**探索建議**，驗證鈴鐺顯示精確總數 **3**（琥珀色 `attention`）與中英文明細標籤（`Notifications (3: 1 needs attention, 1 unread, 1 suggestion)`／`通知收件匣（3：需要你處理 1、未讀通知 1、探索建議 1）`），打開收件匣停在**需要你處理**時不會提前把探索建議標為已讀，按**全部標為已讀**後**通知**分頁膠囊歸零隱藏（保留已讀紀錄）且鈴鐺降至 **2**，切到**探索建議**分頁才標為已看過並維持待回覆筆數，處理完帳本後鈴鐺轉為低干擾中性 `idle` 色階顯示 **1**，最後標為沒興趣後徽章消失。 |
 
 ## 環境變數設定的上限
 

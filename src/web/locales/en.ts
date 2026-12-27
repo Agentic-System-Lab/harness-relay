@@ -6787,6 +6787,15 @@ export const en: Messages = {
 
   inbox: {
     open: (unread) => (unread ? `Notifications (${unread} unread)` : 'Notifications'),
+    openSummary: (counts) => {
+      if (!counts.total) return 'Notifications';
+      const parts: string[] = [];
+      if (counts.attention > 0) parts.push(`${counts.attention} needs attention`);
+      if (counts.notifications > 0) parts.push(`${counts.notifications} unread`);
+      if (counts.suggestions > 0) parts.push(`${counts.suggestions} ${counts.suggestions === 1 ? 'suggestion' : 'suggestions'}`);
+      if (parts.length === 1) return `Notifications (${parts[0]})`;
+      return `Notifications (${counts.total}: ${parts.join(', ')})`;
+    },
     title: 'Notifications',
     hint: 'Kept here whenever the team finishes a reply, runs into an error, needs you (an approval, a team to confirm, a question, a team back to you at a limit), or suggests project task adjustments, the same in every signed-in browser. Opening its chat or project marks it read. The topics the lead member suggests to explore wait here too, unless you turned that off in Settings → Members → Lead member.',
     empty: 'When the team is done, or needs you to decide, it shows up here.',
