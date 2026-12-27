@@ -11556,3 +11556,22 @@ def Laws.cua_engine_ui_never_installs_when_ready(phase, can_inst):
       {==}
     case Wsl.DockerPhaseFailed{}:
       {==}
+
+def Laws.cua_engine_ui_shows_setup_while_installing(can_inst):
+  {==}
+
+def Laws.cua_engine_ui_shows_setup_while_restarting(can_inst):
+  {==}
+
+def Laws.wsl_docker_restarts_when_group_changed(server_in_group):
+  {==}
+
+def Laws.wsl_docker_restarts_when_server_lacks_group(group_changed):
+  match group_changed:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.wsl_docker_skips_restart_only_when_server_already_in_group():
+  {==}

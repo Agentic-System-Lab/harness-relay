@@ -8635,3 +8635,22 @@ law cua_engine_ui_never_installs_when_ready:
   for phase: Wsl.WslDockerPhaseKind
   for can_inst: Bool
   {Wsl.cua_ui_can_install(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, phase, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_shows_setup_while_installing:
+  for can_inst: Bool
+  {Wsl.cua_ui_show_setup(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, Wsl.DockerPhaseInstalling{}, can_inst)) == True{} : Bool}
+
+law cua_engine_ui_shows_setup_while_restarting:
+  for can_inst: Bool
+  {Wsl.cua_ui_show_setup(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, Wsl.DockerPhaseRestarting{}, can_inst)) == True{} : Bool}
+
+law wsl_docker_restarts_when_group_changed:
+  for server_in_group: Bool
+  {Wsl.wsl_docker_needs_restart(True{}, server_in_group) == True{} : Bool}
+
+law wsl_docker_restarts_when_server_lacks_group:
+  for group_changed: Bool
+  {Wsl.wsl_docker_needs_restart(group_changed, False{}) == True{} : Bool}
+
+law wsl_docker_skips_restart_only_when_server_already_in_group:
+  {Wsl.wsl_docker_needs_restart(False{}, True{}) == False{} : Bool}

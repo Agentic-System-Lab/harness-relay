@@ -32,10 +32,12 @@ import {
   linuxRuntime,
   NO_CONTAINER_ENGINE,
   probeComputerEngine,
+  processInGroup,
   PULL_LOG,
   PullProgress,
   removeCuaRuntime,
 } from '../src/server/computer/cua';
+import { isWsl } from '../src/server/executable';
 import { ComputerTokenError } from '../src/server/computer/direct';
 import { checkComputerInputs } from '../src/server/computer/input';
 import {
@@ -2790,12 +2792,52 @@ describe('container engine detection for Cua on Linux and WSL2', () => {
       socketAccessible: (p) => p === '/run/user/1000/podman/podman.sock',
     });
     expect(podmanReady).toEqual({ state: 'ready', environment: 'linux' });
+
+    // Direct DOCKER_HOST and rootless $XDG_RUNTIME_DIR/docker.sock work even without a docker CLI.
+    expect(
+      await probeComputerEngine({
+        platform: 'linux',
+        wsl: false,
+        env: { DOCKER_HOST: 'unix:///tmp/custom-docker.sock' },
+        dockerView: async () => ({ state: 'missing' }),
+        socketAccessible: (p) => p === '/tmp/custom-docker.sock',
+      }),
+    ).toEqual({ state: 'ready', environment: 'linux' });
+    expect(
+      await probeComputerEngine({
+        platform: 'linux',
+        wsl: false,
+        env: { XDG_RUNTIME_DIR: '/run/user/1000' },
+        dockerView: async () => ({ state: 'missing' }),
+        socketAccessible: (p) => p === '/run/user/1000/docker.sock',
+      }),
+    ).toEqual({ state: 'ready', environment: 'linux' });
   });
 
-  it('turns Cua’s raw missing-container-engine error into a clear localized message while preserving the raw log', async () => {
+  it('detects WSL environments via kernel release, env vars, or drvfs mounts, and checks live process group membership', () => {
+    expect(isWsl('darwin', '24.0.0', { WSL_DISTRO_NAME: 'Ubuntu' }, ['/mnt/c'])).toBe(false);
+    expect(isWsl('win32', '10.0.22631', {}, [])).toBe(false);
+    expect(isWsl('linux', '6.6.87.2-microsoft-standard-WSL2', {}, [])).toBe(true);
+    expect(isWsl('linux', '6.8.0-generic', { WSL_DISTRO_NAME: 'Ubuntu' }, [])).toBe(true);
+    expect(isWsl('linux', '6.8.0-generic', {}, ['/mnt/c'])).toBe(true);
+    expect(isWsl('linux', '6.8.0-generic', {}, [])).toBe(false);
+
+    expect(processInGroup('docker', { platform: 'darwin', getgroups: () => [999], readGroupFile: () => 'docker:x:999:relay\n' })).toBe(
+      false,
+    );
+    expect(processInGroup('docker', { platform: 'linux', getgroups: () => [1000, 999], readGroupFile: () => 'docker:x:999:relay\n' })).toBe(
+      true,
+    );
+    expect(processInGroup('docker', { platform: 'linux', getgroups: () => [1000], readGroupFile: () => 'docker:x:999:relay\n' })).toBe(
+      false,
+    );
+  });
+
+  it('turns Cua’s raw missing-container-engine error into a clear localized message, clears stale noEngine once ready, and handles create()', async () => {
     const raw =
       'cua-spaces: provider not configured: a container engine is not available: no Docker-API socket found (DOCKER_HOST, /var/run/docker.sock)';
     expect(NO_CONTAINER_ENGINE.test(raw)).toBe(true);
+    let engineReady = false;
     const service = new ComputerService({
       run: async (args, o) => {
         if (args[1] === 'images') return ok(JSON.stringify({ ref: 'ghcr.io/trycua/linux:24.04' }));
@@ -2803,12 +2845,17 @@ describe('container engine detection for Cua on Linux and WSL2', () => {
           o.onStderrLine?.(raw);
           return fail(raw);
         }
+        if (args.includes('info')) return fail('not found');
+        if (args.includes('create')) return fail(raw);
         return ok('[]');
       },
       available: () => true,
       found: () => ({ bin: '/x/cua', version: CUA_VERSION, own: true }),
       runtime: () => undefined,
-      engine: async () => ({ state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true }),
+      engine: async () =>
+        engineReady
+          ? { state: 'ready', environment: 'desktop-wsl', distro: 'HarnessRelay' }
+          : { state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true },
       startMcp: async () => new FakeMcp(),
       dataDir: root,
       imageRecord: join(root, 'shots-no-engine-img.json'),
@@ -2821,6 +2868,18 @@ describe('container engine detection for Cua on Linux and WSL2', () => {
       expect(view.image?.job?.error).toContain('找不到可用的容器引擎');
       expect(view.image?.job?.log).toContain('no Docker-API socket found');
       expect(view.engine).toEqual({ state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true });
+
+      // Once Docker becomes ready (e.g. Docker Desktop WSL integration enabled without restarting the server),
+      // the stale `noEngine` image failure clears automatically.
+      engineReady = true;
+      const cleared = await service.settingsView(false, () => []);
+      expect(cleared.engine).toEqual({ state: 'ready', environment: 'desktop-wsl', distro: 'HarnessRelay' });
+      expect(cleared.image?.job).toBeUndefined();
+
+      // Starting a computer when Cua reports no Docker-API socket also surfaces the localized error.
+      service.turnOn('c-no-engine');
+      await vi.waitFor(() => expect(service.view('c-no-engine').status).toBe('failed'));
+      expect(service.view('c-no-engine').error).toContain('找不到可用的容器引擎');
     });
     await service.shutdown();
   });

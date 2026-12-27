@@ -1196,7 +1196,7 @@ describe('Docker Engine inside HarnessRelay WSL2', () => {
     expect(INSTALL_DOCKER_SCRIPT).toContain('usermod -aG docker "$RELAY_WSL_USER"');
   });
 
-  it('installs docker.io, adds relay to docker group, starts dockerd, and signals restart only when group changed', async () => {
+  it('installs docker.io, adds relay to docker group, starts dockerd, and restarts whenever group changed or server lacks docker group', async () => {
     const calls: { args: string[]; vars?: Record<string, string> }[] = [];
     const host: WslHost = {
       async run(args, o) {
@@ -1211,7 +1211,6 @@ describe('Docker Engine inside HarnessRelay WSL2', () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]!.vars).toEqual({ RELAY_WSL_USER: 'relay' });
 
-    // When relay is already in the docker group, no server restart is needed.
     const hostReady: WslHost = {
       async run(args) {
         if (args.includes(INSTALL_DOCKER_SCRIPT)) return { code: 0, stdout: 'installed:ready\n', stderr: '' };
@@ -1219,19 +1218,46 @@ describe('Docker Engine inside HarnessRelay WSL2', () => {
         return { code: 1, stdout: '', stderr: '' };
       },
     };
-    expect(await setupWslDocker({ host: hostReady })).toEqual({ ok: true, needsRestart: false, source: 'engine' });
+    // Retry after an earlier failed daemon start: relay is already in /etc/group, but the running
+    // server process still lacks the docker group -> MUST restart.
+    expect(await setupWslDocker({ host: hostReady, serverInDockerGroup: false })).toEqual({
+      ok: true,
+      needsRestart: true,
+      source: 'engine',
+    });
+    // When the running server already carries the docker group, no server restart is needed.
+    expect(await setupWslDocker({ host: hostReady, serverInDockerGroup: true })).toEqual({
+      ok: true,
+      needsRestart: false,
+      source: 'engine',
+    });
   });
 
-  it('keeps an existing Docker Desktop WSL integration socket without installing docker.io', async () => {
+  it('keeps an existing Docker Desktop WSL integration socket without installing docker.io, restarting if relay lacked access', async () => {
     const calls: string[][] = [];
-    const host: WslHost = {
+    const hostReady: WslHost = {
       async run(args) {
         calls.push(args);
-        return { code: 0, stdout: 'external\n', stderr: '' };
+        return { code: 0, stdout: 'external:ready\n', stderr: '' };
       },
     };
-    expect(await setupWslDocker({ host })).toEqual({ ok: true, needsRestart: false, source: 'external' });
+    expect(await setupWslDocker({ host: hostReady, serverInDockerGroup: true })).toEqual({
+      ok: true,
+      needsRestart: false,
+      source: 'external',
+    });
     expect(calls).toHaveLength(1);
+
+    const hostNeedsRestart: WslHost = {
+      async run() {
+        return { code: 0, stdout: 'external:restart\n', stderr: '' };
+      },
+    };
+    expect(await setupWslDocker({ host: hostNeedsRestart, serverInDockerGroup: true })).toEqual({
+      ok: true,
+      needsRestart: true,
+      source: 'external',
+    });
   });
 
   it('surfaces errors when Docker installation or daemon startup fails', async () => {
@@ -1257,7 +1283,7 @@ describe('Docker Engine inside HarnessRelay WSL2', () => {
     });
   });
 
-  it('auto-starts Docker during prepareWsl only when the marker is present, and never blocks boot if Docker fails', async () => {
+  it('auto-starts Docker during prepareWsl only when the exact sentinel line is emitted, and never blocks boot if Docker fails', async () => {
     const ran: string[] = [];
     const host: WslHost = {
       async run(args) {
@@ -1265,7 +1291,7 @@ describe('Docker Engine inside HarnessRelay WSL2', () => {
         if (args[0] === '--list') return { code: 0, stdout: `${WSL_DISTRO}\n`, stderr: '' };
         if (args.includes(PROVISION_SCRIPT)) {
           ran.push('provision');
-          return { code: 0, stdout: 'docker\nready\n', stderr: '' };
+          return { code: 0, stdout: 'relay-docker=1\nready\n', stderr: '' };
         }
         if (args.includes(START_DOCKER_SCRIPT)) {
           ran.push('start-docker');
@@ -1290,7 +1316,30 @@ describe('Docker Engine inside HarnessRelay WSL2', () => {
     expect(ran).toEqual(['provision', 'start-docker', 'copy']);
     expect(logs.some((l) => l.includes('Docker did not start on boot'))).toBe(true);
 
-    // Without the docker marker, ensureWslDocker is not called on startup.
+    // Without the sentinel line (even if apt output mentions the word "docker"), prepareWsl must NOT run START_DOCKER_SCRIPT.
+    const noMarkerRan: string[] = [];
+    const noMarkerHost: WslHost = {
+      async run(args) {
+        if (args[0] === '--version') return { code: 0, stdout: 'WSL version: 2.5.0.0\n', stderr: '' };
+        if (args[0] === '--list') return { code: 0, stdout: `${WSL_DISTRO}\n`, stderr: '' };
+        if (args.includes(PROVISION_SCRIPT)) {
+          noMarkerRan.push('provision');
+          return { code: 0, stdout: 'Suggested packages: docker-doc\nready\n', stderr: '' };
+        }
+        if (args.includes(START_DOCKER_SCRIPT)) {
+          noMarkerRan.push('start-docker');
+          return { code: 0, stdout: 'started\n', stderr: '' };
+        }
+        if (args.includes(COPY_SCRIPT)) {
+          noMarkerRan.push('copy');
+          return { code: 0, stdout: '/home/relay/.harness-relay/server/k\n', stderr: '' };
+        }
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    };
+    await prepareWsl({ host: noMarkerHost, serverSrc: 'C:\\App\\server', key: 'k', location: 'C:\\Users\\Ann\\wsl' });
+    expect(noMarkerRan).toEqual(['provision', 'copy']);
+
     expect(await ensureWslDocker({ host: { run: async () => ({ code: 0, stdout: 'not-installed\n', stderr: '' }) } })).toEqual({
       ok: true,
       state: 'not-installed',

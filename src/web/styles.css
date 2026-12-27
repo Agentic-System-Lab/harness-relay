@@ -14581,7 +14581,7 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
 }
 
 @media (pointer: coarse) {
-  .computer-engine-action {
+  .computer-engine .small-button {
     min-height: 44px;
   }
 }

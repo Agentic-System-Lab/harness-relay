@@ -730,7 +730,7 @@ function run(): void {
         void runWslGuidedSetup({ migrateData: request.migrateData, fromChat: true });
         return;
       case 'wsl-docker-setup':
-        void runWslDockerSetup();
+        void runWslDockerSetup(Boolean(request.serverInDockerGroup));
         return;
       case 'pick-folder':
         void pickFolderForServer(request);
@@ -1147,23 +1147,26 @@ function run(): void {
 
   /**
    * Installs and starts Docker Engine inside `HarnessRelay` WSL2 on request from Settings → Common apps →
-   * Computer (Cua). Restarts the WSL server when `relay` was just added to the `docker` group so the new
-   * server process inherits access to `/var/run/docker.sock`.
+   * Computer (Cua). Restarts the WSL server when `relay` was just added to the `docker` group or the
+   * currently running WSL server process does not yet carry the `docker` group.
    */
-  async function runWslDockerSetup(): Promise<void> {
-    if (process.platform !== 'win32' || runtime !== 'wsl' || wslDockerBusy || wslSetupBusy || starting) {
+  async function runWslDockerSetup(serverInDockerGroup = false): Promise<void> {
+    if (process.platform !== 'win32' || runtime !== 'wsl' || wslDockerBusy || wslSetupBusy || starting || quitting) {
       if (process.platform === 'win32') tellServer();
       return;
     }
     wslDockerBusy = true;
     wslDockerPhase = 'installing';
     wslDockerError = undefined;
+    updateTray();
     tellServer();
     try {
       const result = await setupWslDocker({
         host: wslHost(env),
+        serverInDockerGroup,
         log: (line) => log.write(`${line}\n`),
       });
+      if (quitting || runtime !== 'wsl') return;
       if (!result.ok) {
         wslDockerPhase = 'failed';
         wslDockerError = result.detail;
@@ -1174,6 +1177,7 @@ function run(): void {
         wslDockerPhase = 'restarting';
         tellServer();
         await restartServer(false);
+        if (quitting || runtime !== 'wsl') return;
         wslDockerPhase = 'idle';
         wslDockerError = undefined;
         tellServer();
@@ -1183,12 +1187,14 @@ function run(): void {
       wslDockerError = undefined;
       tellServer();
     } catch (err) {
+      if (quitting) return;
       wslDockerPhase = 'failed';
       wslDockerError = (err as Error).message;
       log.write(`[app] WSL2 Docker setup error: ${wslDockerError}\n`);
       tellServer();
     } finally {
       wslDockerBusy = false;
+      updateTray();
     }
   }
 
@@ -1958,6 +1964,7 @@ function run(): void {
    * `busyWithoutAsking`), or when it does not answer.
    */
   async function busyConversations(): Promise<number | undefined> {
+    if (wslDockerBusy) return 1;
     const known = busyWithoutAsking(supervisor.state.kind, { starting: !!starting, quitting });
     return known === 'ask' ? supervisor.busy() : known;
   }
@@ -2279,7 +2286,7 @@ function run(): void {
         type: 'checkbox',
         visible: process.platform === 'win32',
         checked: process.platform === 'win32' && wantsWsl(),
-        enabled: !starting && !wslPreparing && !wslSetupBusy,
+        enabled: !starting && !wslPreparing && !wslSetupBusy && !wslDockerBusy,
         click: (item) => void chooseRuntime(item.checked),
       },
       { type: 'separator' },
@@ -2293,7 +2300,7 @@ function run(): void {
       },
       { id: 'log', label: t.showLog, click: () => void shell.openPath(logFile) },
       { id: 'start', label: t.start, visible: stopped, click: () => void startServer({ openWindow: true, freshEnv: true }) },
-      { id: 'restart', label: t.restart, visible: !stopped, enabled: running, click: () => void restartServer(true) },
+      { id: 'restart', label: t.restart, visible: !stopped, enabled: running && !wslDockerBusy, click: () => void restartServer(true) },
       { type: 'separator' },
       { id: 'version', label: `${t.version} ${__RELAY_VERSION__}`, enabled: false },
       { id: 'update-status', label: updating ? updatingLabel(updating) : '', enabled: false, visible: !!updating },

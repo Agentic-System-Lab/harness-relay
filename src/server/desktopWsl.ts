@@ -51,15 +51,16 @@ export class DesktopWsl {
 
   /**
    * Asks the Windows desktop app to install and start Docker Engine inside its `HarnessRelay` WSL2
-   * distribution (only when currently running in WSL2).
+   * distribution (only when currently running in WSL2). `serverInDockerGroup` tells the desktop app
+   * whether the currently running WSL server process already carries the `docker` group.
    */
-  setupDocker(): WslDockerSetupOutcome {
+  setupDocker(serverInDockerGroup = false): WslDockerSetupOutcome {
     if (!this.parent || !this.last) return 'unavailable';
     if (this.last.runtime !== 'wsl') return 'not-wsl';
     if (this.last.dockerPhase === 'installing' || this.last.dockerPhase === 'restarting') return 'busy';
     const { dockerError: _prevErr, ...rest } = this.last;
     this.last = { ...rest, dockerPhase: 'installing' };
-    this.parent.send({ type: 'wsl-docker-setup' });
+    this.parent.send({ type: 'wsl-docker-setup', serverInDockerGroup });
     return 'started';
   }
 }

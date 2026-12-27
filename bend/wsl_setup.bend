@@ -364,3 +364,14 @@ def cua_ui_can_install(v: CuaEngineUiView) -> Bool:
   match v:
     case CuaEngineUi{_, _, c}:
       c
+
+# Mirrors `wslDockerNeedsRestart()` (`desktop/src/wsl.ts`):
+# Restarts the WSL server whenever `relay` was just added to `/etc/group`'s `docker` group OR the
+# currently running WSL server process does not yet carry the `docker` supplementary group (e.g.
+# retry after an earlier failed daemon start or manual `usermod`).
+def wsl_docker_needs_restart(group_changed: Bool, server_in_docker_group: Bool) -> Bool:
+  match group_changed server_in_docker_group:
+    case False{} True{}:
+      False{}
+    case _ _:
+      True{}

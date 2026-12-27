@@ -989,7 +989,15 @@ export class ComputerService {
   async settingsView(check: boolean, conversations: () => { id: string; title: string; cwd: string }[]): Promise<ComputerSettingsView> {
     const found = this.deps.found?.();
     const direct = this.deps.direct;
-    if (check && found && !found.tooOld && !this.updating)
+    const engine = direct ? undefined : await this.deps.engine?.().catch(() => undefined);
+    // Once a container engine becomes ready without a server restart, drop any stale `noEngine` image
+    // failure so Settings no longer points at a hidden setup card.
+    if (engine?.state === 'ready' && this.imageFailedNoEngine && this.imageJob?.state === 'failed') {
+      this.imageJob = undefined;
+      this.imageFailedNoEngine = false;
+    }
+    const engineBusy = engine?.phase === 'installing' || engine?.phase === 'restarting';
+    if (check && found && !found.tooOld && !this.updating && !engineBusy)
       this.runtime = await (direct ? this.reach(direct) : this.doctor()).catch((err: Error) => ({ ready: false, detail: err.message }));
     let computers: ComputerSettingsView['computers'] = [];
     // Beside Harness Relay: no computer of this machine's to list, and no image to download for one.
@@ -1002,10 +1010,13 @@ export class ComputerService {
         entry.chats.push(conv.title);
         folders.set(name, entry);
       }
-      // While Cua is being updated its program may be swapped: the computers last listed, Cua not asked.
-      const listed = this.updating ? (this.listed ?? []) : await this.list().catch(() => []);
-      if (!this.updating) this.listed = listed;
-      await this.checkImage(listed.length > 0);
+      // While Cua is being updated or WSL2 Docker is installing/restarting, reuse the computers last listed.
+      const skipProbe = this.updating || engineBusy;
+      const listed = skipProbe ? (this.listed ?? []) : await this.list().catch(() => []);
+      if (!skipProbe) {
+        this.listed = listed;
+        await this.checkImage(listed.length > 0);
+      }
       computers = listed.map((x) => {
         const at = folders.get(x.name);
         const status = [...this.computers.values()].find((c) => c.name === x.name)?.status;
@@ -1019,7 +1030,6 @@ export class ComputerService {
     }
     const outdated = cuaOutdated(found);
     const previous = this.updating || this.removal?.state === 'running' ? undefined : this.rollbackTo(found);
-    const engine = direct ? undefined : await this.deps.engine?.().catch(() => undefined);
     return {
       ...(found && !found.tooOld
         ? { cua: { version: found.version, own: found.own, path: found.bin, ...(outdated ? { outdated } : {}) } }
@@ -1038,6 +1048,11 @@ export class ComputerService {
       ...(this.rollbackJob ? { rollback: this.rollbackJob.view() } : {}),
       computers,
     };
+  }
+
+  /** Whether Cua uses its built-in VM here (`darwin`, native `win32`, or explicit `CUA_RUNTIME_LINUX=builtin`). */
+  usesBuiltinRuntime(): boolean {
+    return this.deps.runtime?.() === 'builtin';
   }
 
   private runtime?: { ready: boolean; detail: string };
@@ -1221,6 +1236,8 @@ export class ComputerService {
 
   /** Settings' download of the desktop image: its job, while it runs and after. */
   private imageJob?: InstallJob;
+  /** Whether the latest `imageJob` failed specifically due to `NO_CONTAINER_ENGINE` (cleared once engine is ready). */
+  private imageFailedNoEngine = false;
   /** The panels last told of its progress (a start waiting for it), at most once a second. */
   private imageToldAt = 0;
   /** What `imageRecordPath()` holds (read once): the desktop image downloaded here, and with which cua. */
@@ -1250,6 +1267,7 @@ export class ComputerService {
    * `cua` found now: Settings then offers no download, and a computer's panel says its first start is quick.
    */
   private recordImage(): void {
+    this.imageFailedNoEngine = false;
     const found = this.deps.found?.();
     const cua = found && !found.tooOld ? found.version : CUA_VERSION;
     const record = { at: this.now(), cua };
@@ -1263,6 +1281,7 @@ export class ComputerService {
   }
 
   private forgetImage(): void {
+    this.imageFailedNoEngine = false;
     this.imageRecord = null;
     try {
       rmSync(this.imageRecordPath(), { force: true });
@@ -1374,6 +1393,7 @@ export class ComputerService {
     if (!this.deps.available()) throw new HttpError(409, t().computer.notInstalled);
     const job = new InstallJob();
     this.imageJob = job;
+    this.imageFailedNoEngine = false;
     job.ended = this.runImage(job);
   }
 
@@ -1408,8 +1428,10 @@ export class ComputerService {
       });
       signal.throwIfAborted();
       if (pulled.code !== 0) {
-        if (NO_CONTAINER_ENGINE.test(pulled.stderr || pulled.stdout) && this.deps.runtime?.() !== 'builtin')
+        if (NO_CONTAINER_ENGINE.test(pulled.stderr || pulled.stdout) && this.deps.runtime?.() !== 'builtin') {
+          this.imageFailedNoEngine = true;
           throw new ComputerError(() => t().computer.noEngine);
+        }
         throw new ComputerError(() => cuaFailure(pulled, t().computer.image.stepPull));
       }
       const result = lastJson(pulled.stdout) as { reference?: unknown } | undefined;

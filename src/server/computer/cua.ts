@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -155,7 +155,39 @@ export const NO_CONTAINER_ENGINE = /no Docker-API socket found/i;
 
 /** Manual fallback command for installing & starting Docker Engine in the Windows desktop app's `HarnessRelay` WSL2 distro. */
 export const DESKTOP_WSL_DOCKER_COMMAND =
-  'wsl -d HarnessRelay -u root -- sh -c "apt-get update && apt-get install -y docker.io && usermod -aG docker relay && service docker start"';
+  'wsl -d HarnessRelay -u root -- sh -c "apt-get update && apt-get install -y docker.io && usermod -aG docker relay && printf 1\\\\n >/etc/harness-relay-docker && (iptables -t nat -L >/dev/null 2>&1 || update-alternatives --set iptables /usr/sbin/iptables-legacy || true) && service docker start"';
+
+/**
+ * Whether the current Linux process carries the named supplementary group (e.g. `docker`), checked
+ * against live `process.getgroups()` and `/etc/group` (not `id -nG`, which reads `/etc/group` rather
+ * than the already-running process's credentials).
+ */
+export function processInGroup(
+  groupName: string,
+  o: {
+    platform?: NodeJS.Platform;
+    getgroups?: () => number[];
+    readGroupFile?: () => string;
+  } = {},
+): boolean {
+  if ((o.platform ?? process.platform) !== 'linux') return false;
+  const groups = (o.getgroups ?? (() => process.getgroups?.() ?? []))();
+  if (!groups.length) return false;
+  let text: string;
+  try {
+    text = (o.readGroupFile ?? (() => readFileSync('/etc/group', 'utf8')))();
+  } catch {
+    return false;
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const [name, , gidStr] = line.split(':');
+    if (name === groupName) {
+      const gid = Number(gidStr);
+      return Number.isInteger(gid) && groups.includes(gid);
+    }
+  }
+  return false;
+}
 
 function unixSocketPath(raw: string | undefined): string | undefined {
   const s = raw?.trim();
@@ -214,11 +246,18 @@ export async function probeComputerEngine(o: {
         ? await o.dockerView().catch(() => ({ state: 'missing' as const }))
         : { state: 'missing' };
 
+  const directDockerCandidates = [
+    unixSocketPath(env.DOCKER_HOST),
+    '/var/run/docker.sock',
+    env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'docker.sock') : undefined,
+  ].filter((p): p is string => Boolean(p));
+
   let state: ComputerEngineView['state'];
   if (podmanReady || docker.state === 'ready') {
     state = 'ready';
-  } else if (docker.state === 'missing' && canAccess('/var/run/docker.sock')) {
-    // Cua talks directly to `/var/run/docker.sock` via bollard even if the `docker` CLI isn't installed.
+  } else if (docker.state === 'missing' && directDockerCandidates.some(canAccess)) {
+    // Cua talks directly to Docker's Unix socket (DOCKER_HOST, /var/run/docker.sock, or rootless
+    // $XDG_RUNTIME_DIR/docker.sock) via bollard even if the `docker` CLI isn't installed.
     state = 'ready';
   } else if (docker.state === 'missing') {
     state = 'missing';

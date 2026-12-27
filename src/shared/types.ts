@@ -9128,9 +9128,10 @@ export type ServerToDesktop =
   | { type: 'wsl-setup'; migrateData: boolean }
   /**
    * Windows (when running in `HarnessRelay` WSL2): the user asks from Settings → Common apps → Computer (Cua)
-   * to install and start Docker Engine inside the `HarnessRelay` WSL2 distribution.
+   * to install and start Docker Engine inside the `HarnessRelay` WSL2 distribution. `serverInDockerGroup`:
+   * whether the currently running WSL server process already carries the `docker` supplementary group.
    */
-  | { type: 'wsl-docker-setup' }
+  | { type: 'wsl-docker-setup'; serverInDockerGroup?: boolean }
   /**
    * The language the chat in the app's own window shows, as it opens and when the user picks another
    * there: the app's menus and dialogs follow it.

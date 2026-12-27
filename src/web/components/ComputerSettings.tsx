@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { ComputerEngineView, ComputerSettingsView } from '../../shared/types';
 import { api } from '../api';
 import { logTail } from '../clis';
@@ -25,16 +25,22 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
   const [error, setError] = useState('');
   const [removing, setRemoving] = useState<string>();
   const [startingDocker, setStartingDocker] = useState(false);
+  // Monotonic counter so out-of-order responses around a WSL server restart never overwrite fresher state.
+  const loadGen = useRef(0);
   // Removed (or not completely) is said only in the page that asked: a later visit shows the row as it is.
   const [removedHere, setRemovedHere] = useState(false);
   // So is how a rollback ended.
   const [rolledBackHere, setRolledBackHere] = useState(false);
 
   const load = useCallback(async (check = false, silent = false) => {
+    const gen = ++loadGen.current;
     try {
-      setView(await api.computerSettings(check));
+      const next = await api.computerSettings(check);
+      if (gen !== loadGen.current) return;
+      setView(next);
       setError('');
     } catch (err) {
+      if (gen !== loadGen.current) return;
       if (!silent) setError((err as Error).message);
     }
   }, []);
@@ -63,21 +69,34 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
     return () => clearInterval(timer);
   }, [uninstalling, load]);
   // While Docker Engine is being installed or the WSL server is restarting to pick up the docker group, poll
-  // silently so brief disconnects during the restart do not flash an error.
+  // sequentially (one request in flight at a time) and swallow brief disconnects during the server restart.
   useEffect(() => {
     if (!engineState.settingUp) return;
-    const timer = setInterval(() => void load(false, true), 2000);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await load(false, true);
+      if (!stopped) timer = setTimeout(() => void poll(), 2000);
+    };
+    timer = setTimeout(() => void poll(), 2000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [engineState.settingUp, load]);
   const setupDocker = async () => {
     if (startingDocker || !engineState.canInstall) return;
     if (view?.engine?.environment === 'desktop-wsl' && !confirm(r.engine.confirmDesktopWsl)) return;
     setStartingDocker(true);
+    const gen = ++loadGen.current;
     try {
-      setView(await api.setupComputerDocker());
-      setError('');
+      const next = await api.setupComputerDocker();
+      if (gen === loadGen.current) {
+        setView(next);
+        setError('');
+      }
     } catch (err) {
-      setError((err as Error).message);
+      if (gen === loadGen.current) setError((err as Error).message);
     } finally {
       setStartingDocker(false);
     }

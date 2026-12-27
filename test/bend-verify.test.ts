@@ -181,6 +181,7 @@ import {
   serverRuntime,
   shouldRetryWslInstall,
   wslActionFor,
+  wslDockerNeedsRestart,
   WSL_TRIES,
 } from '../desktop/src/wsl';
 import { icoEncodingForSize, packagedIconsValid, trayIconPath, windowIconPath } from '../desktop/src/icons';
@@ -11484,8 +11485,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const tsOutcome = dw.setupDocker();
           const bendOutcome = wsl.wsl_docker_setup_gate!(hasParent, isWslRuntime, phase.bend) as { $: string };
           expect(outcomeTag(tsOutcome)).toBe(bendOutcome.$);
-          expect(sent).toEqual(tsOutcome === 'started' ? [{ type: 'wsl-docker-setup' }] : []);
+          expect(sent).toEqual(tsOutcome === 'started' ? [{ type: 'wsl-docker-setup', serverInDockerGroup: false }] : []);
         }
+      }
+    }
+
+    // 1b. wslDockerNeedsRestart() vs Bend wsl_docker_needs_restart across all 2 × 2 = 4 states.
+    for (const groupChanged of bools) {
+      for (const serverInDockerGroup of bools) {
+        expect(wslDockerNeedsRestart({ groupChanged, serverInDockerGroup })).toBe(
+          Boolean(wsl.wsl_docker_needs_restart!(groupChanged, serverInDockerGroup)),
+        );
       }
     }
 

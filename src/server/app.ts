@@ -163,6 +163,7 @@ import { gatewayNode, sandboxAvailable, servingPort } from './relaySandbox';
 import { checksEnvironment } from './checkCommands';
 import { Handovers, checkInputs, type HandoverRefusal } from './browser/handover';
 import { checkComputerInputs } from './computer/input';
+import { processInGroup } from './computer/cua';
 import { ComputerService } from './computer/session';
 import { discoverCalendars } from './connectors/caldav';
 import { calendarBackend } from './connectors/calendar';
@@ -5841,13 +5842,16 @@ export function createApp({
   // as root (no UAC needed); on native Linux / standalone WSL2 it delegates to `appDependencies.installDocker()`.
   app.post('/api/computer/docker/setup', async (c) => {
     computer.refuseDirectImage();
+    if (computer.usesBuiltinRuntime()) throw new HttpError(400, t().appInstallManual);
     if (desktopWsl?.status()?.runtime === 'wsl') {
-      const outcome = desktopWsl.setupDocker();
+      const outcome = desktopWsl.setupDocker(processInGroup('docker'));
       if (outcome === 'busy') throw new HttpError(409, t().computer.dockerBusy);
       if (outcome !== 'started') throw new HttpError(400, t().appInstallManual);
       return c.json(await computer.settingsView(false, () => store.folders()));
     }
     if (!appDependencies) throw new HttpError(400, t().appInstallManual);
+    const view = await appDependencies.dockerView();
+    if (view.state !== 'missing' || !view.canInstall) throw new HttpError(400, view.detail ?? t().appInstallManual);
     await appDependencies.installDocker();
     return c.json(await computer.settingsView(false, () => store.folders()));
   });
