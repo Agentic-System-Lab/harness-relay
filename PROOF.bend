@@ -6505,10 +6505,10 @@ def Laws.blocked_folder_grant_never_unattended(os, p, fr, pf, fs, ul):
     case True{} Perm.Edit{}:
       {==}
 
-def Laws.schedule_run_always_unattended(a, r, f, pw, wj):
+def Laws.schedule_run_always_unattended(a, r, f, pw, wj, eb):
   {==}
 
-def Laws.refuse_approvals_run_always_unattended(a, u, f, pw, wj):
+def Laws.refuse_approvals_run_always_unattended(a, u, f, pw, wj, eb):
   match u:
     case True{}:
       {==}
@@ -6524,7 +6524,7 @@ def Laws.unclassified_autonomous_run_always_unattended(u, r):
     case False{} False{}:
       {==}
 
-def Laws.project_wake_still_budget_autonomous(a, u, r, f, wj):
+def Laws.project_wake_still_budget_autonomous(a, u, r, f, wj, eb):
   match a u r f:
     case True{} _ _ _:
       {==}
@@ -6537,7 +6537,7 @@ def Laws.project_wake_still_budget_autonomous(a, u, r, f, wj):
     case False{} False{} False{} False{}:
       {==}
 
-def Laws.watched_job_wake_still_budget_autonomous(a, u, r, f, pw):
+def Laws.watched_job_wake_still_budget_autonomous(a, u, r, f, pw, eb):
   match a u r f pw:
     case True{} _ _ _ _:
       {==}
@@ -6552,7 +6552,7 @@ def Laws.watched_job_wake_still_budget_autonomous(a, u, r, f, pw):
     case False{} False{} False{} False{} False{}:
       {==}
 
-def Laws.auto_fix_still_budget_autonomous(a, u, r, pw, wj):
+def Laws.auto_fix_still_budget_autonomous(a, u, r, pw, wj, eb):
   match a u r:
     case True{} _ _:
       {==}
@@ -6563,16 +6563,7 @@ def Laws.auto_fix_still_budget_autonomous(a, u, r, pw, wj):
     case False{} False{} False{}:
       {==}
 
-def Laws.interactive_project_wake_preserves_permission():
-  {==}
-
-def Laws.watched_job_wake_preserves_permission():
-  {==}
-
-def Laws.interactive_auto_fix_preserves_permission():
-  {==}
-
-def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw, wj):
+def Laws.external_bot_still_budget_autonomous(a, u, r, f, pw, wj):
   match a u r f pw wj:
     case True{} _ _ _ _ _:
       {==}
@@ -6587,6 +6578,37 @@ def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw, wj):
     case False{} False{} False{} False{} False{} True{}:
       {==}
     case False{} False{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.interactive_project_wake_preserves_permission():
+  {==}
+
+def Laws.watched_job_wake_preserves_permission():
+  {==}
+
+def Laws.interactive_auto_fix_preserves_permission():
+  {==}
+
+def Laws.external_bot_preserves_approvals():
+  {==}
+
+def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw, wj, eb):
+  match a u r f pw wj eb:
+    case True{} _ _ _ _ _ _:
+      {==}
+    case False{} True{} _ _ _ _ _:
+      {==}
+    case False{} False{} True{} _ _ _ _:
+      {==}
+    case False{} False{} False{} True{} _ _ _:
+      {==}
+    case False{} False{} False{} False{} True{} _ _:
+      {==}
+    case False{} False{} False{} False{} False{} True{} _:
+      {==}
+    case False{} False{} False{} False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{} False{} False{} False{}:
       {==}
 
 def Laws.unattended_release_keeps_project_opening_unattended():
@@ -12163,19 +12185,61 @@ def Laws.external_bot_forbidden_tool_always_denied(sc):
 def Laws.external_bot_read_scope_denies_write_tool():
   {==}
 
-def Laws.external_bot_clamp_never_full_access(req, cap):
+def Laws.external_bot_clamp_respects_cap(req, cap):
   match req cap:
     case ExtBots.PermReadOnly{} ExtBots.CapReadOnly{}:
       {==}
     case ExtBots.PermReadOnly{} ExtBots.CapEdit{}:
       {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapFull{}:
+      {==}
     case ExtBots.PermEdit{} ExtBots.CapReadOnly{}:
       {==}
     case ExtBots.PermEdit{} ExtBots.CapEdit{}:
       {==}
+    case ExtBots.PermEdit{} ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapFull{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapFull{}:
+      {==}
     case ExtBots.PermFullAccess{} ExtBots.CapReadOnly{}:
       {==}
     case ExtBots.PermFullAccess{} ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapFull{}:
+      {==}
+
+def Laws.external_bot_non_full_cap_never_full_access(req):
+  match req:
+    case ExtBots.PermReadOnly{}:
+      {==}
+    case ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermFullAccess{}:
+      {==}
+
+def Laws.external_bot_edit_cap_never_full_access(req):
+  match req:
+    case ExtBots.PermReadOnly{}:
+      {==}
+    case ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermFullAccess{}:
       {==}
 
 def Laws.external_bot_readonly_cap_forces_readonly(req):
@@ -12183,6 +12247,8 @@ def Laws.external_bot_readonly_cap_forces_readonly(req):
     case ExtBots.PermReadOnly{}:
       {==}
     case ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermAuto{}:
       {==}
     case ExtBots.PermFullAccess{}:
       {==}
@@ -12347,14 +12413,22 @@ def Laws.external_bot_never_stops_other_bot_chat(bo):
     case False{}:
       {==}
 
-def Laws.external_bot_send_never_full_access(cap):
-  match cap:
-    case ExtBots.CapReadOnly{}:
-      {==}
-    case ExtBots.CapEdit{}:
-      {==}
+def Laws.external_bot_send_full_refused_under_auto_cap():
+  {==}
+
+def Laws.external_bot_send_full_refused_under_edit_cap():
+  {==}
+
+def Laws.external_bot_send_full_refused_under_readonly_cap():
+  {==}
 
 def Laws.external_bot_send_edit_refused_under_readonly_cap():
+  {==}
+
+def Laws.external_bot_send_auto_refused_under_edit_cap():
+  {==}
+
+def Laws.external_bot_send_auto_refused_under_readonly_cap():
   {==}
 
 def Laws.external_bot_send_readonly_always_allowed(cap):
@@ -12362,6 +12436,10 @@ def Laws.external_bot_send_readonly_always_allowed(cap):
     case ExtBots.CapReadOnly{}:
       {==}
     case ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.CapFull{}:
       {==}
 
 def Laws.external_bot_disabled_returns_404_before_host(ha):
@@ -12464,29 +12542,129 @@ def Laws.external_bot_project_edit_goal_always_denied(bo, sc, sp):
     case False{} False{} ExtBots.ScopeWrite{}:
       {==}
 
-def Laws.external_bot_project_perm_never_full_access(req, cap, pp):
+def Laws.external_bot_project_perm_respects_cap_and_project(req, cap, pp):
   match req cap pp:
-    case _ _ ExtBots.PermReadOnly{}:
+    case _ ExtBots.CapReadOnly{} ExtBots.PermReadOnly{}:
       {==}
     case _ ExtBots.CapReadOnly{} ExtBots.PermEdit{}:
       {==}
-    case ExtBots.PermReadOnly{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
-      {==}
-    case ExtBots.PermEdit{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
-      {==}
-    case ExtBots.PermFullAccess{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
+    case _ ExtBots.CapReadOnly{} ExtBots.PermAuto{}:
       {==}
     case _ ExtBots.CapReadOnly{} ExtBots.PermFullAccess{}:
       {==}
+    case _ ExtBots.CapEdit{} ExtBots.PermReadOnly{}:
+      {==}
+    case _ ExtBots.CapAuto{} ExtBots.PermReadOnly{}:
+      {==}
+    case _ ExtBots.CapFull{} ExtBots.PermReadOnly{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapEdit{} ExtBots.PermAuto{}:
+      {==}
     case ExtBots.PermReadOnly{} ExtBots.CapEdit{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapAuto{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapAuto{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapAuto{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapFull{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapFull{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapFull{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapEdit{} ExtBots.PermAuto{}:
       {==}
     case ExtBots.PermEdit{} ExtBots.CapEdit{} ExtBots.PermFullAccess{}:
       {==}
+    case ExtBots.PermEdit{} ExtBots.CapAuto{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapAuto{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapAuto{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapFull{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapFull{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapFull{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapEdit{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapEdit{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapAuto{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapAuto{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapAuto{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapFull{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapFull{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapFull{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapEdit{} ExtBots.PermAuto{}:
+      {==}
     case ExtBots.PermFullAccess{} ExtBots.CapEdit{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapAuto{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapAuto{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapAuto{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapFull{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapFull{} ExtBots.PermAuto{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapFull{} ExtBots.PermFullAccess{}:
       {==}
 
 def Laws.external_bot_project_readonly_clamps_to_readonly(req, cap):
-  {==}
+  match req cap:
+    case ExtBots.PermReadOnly{} ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapFull{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapFull{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.PermAuto{} ExtBots.CapFull{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapAuto{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapFull{}:
+      {==}
 
 def Laws.external_bot_mcp_app_unknown_uri_denied(en, tv, tr, te):
   match en tv tr te:
@@ -12503,5 +12681,22 @@ def Laws.external_bot_mcp_app_unknown_uri_denied(en, tv, tr, te):
 
 def Laws.external_bot_mcp_app_disabled_denied(tv, tr, te, ku):
   {==}
+
+def Laws.external_bot_needs_user_webhook_dedupes_active_wait():
+  {==}
+
+def Laws.external_bot_run_end_suppresses_planner_handoff(wa, an):
+  {==}
+
+def Laws.external_bot_run_end_dedupes_already_notified_wait(hc, ab):
+  match hc ab:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
 
 

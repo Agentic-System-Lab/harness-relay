@@ -8,12 +8,13 @@
  */
 
 import type {
+  ExternalBotApprovalPolicy,
   ExternalBotMaxPermission,
   ExternalBotPreset,
   ExternalBotScope,
   ExternalBotSource,
   ExternalBotsSettings,
-  Permission,
+  PermissionLevel,
 } from './types';
 
 export const EXTERNAL_BOT_READ_TOOLS = [
@@ -90,7 +91,8 @@ export const EXTERNAL_BOT_LIMITS = {
 
 export const DEFAULT_EXTERNAL_BOTS_SETTINGS: ExternalBotsSettings = {
   enabled: false,
-  maxPermission: 'read-only',
+  maxPermission: 'auto',
+  approvals: 'ask',
   maxConcurrentRuns: EXTERNAL_BOT_LIMITS.defaultConcurrentRuns,
   defaultBudgetUsd: EXTERNAL_BOT_LIMITS.defaultBudgetUsd,
   groupName: EXTERNAL_BOT_LIMITS.defaultGroupName,
@@ -128,14 +130,24 @@ export function externalBotToolAllowed(tool: string, scope: ExternalBotScope): b
   return false;
 }
 
+const LEVEL_RANK: Record<PermissionLevel, number> = {
+  'read-only': 0,
+  edit: 1,
+  auto: 2,
+  full: 3,
+};
+
 /**
  * Mirrors `clamp_permission` in `bend/external_bots.bend`.
- * Structurally incapable of returning `'full-access'`.
+ * Enforces `read-only` < `edit` < `auto` < `full`, never exceeding the configured ceiling `cap`.
+ * When `requested` is omitted, adopts `cap` (default `'auto'` = Approve for me).
  */
-export function clampExternalBotPermission(requested: Permission | undefined, cap: ExternalBotMaxPermission): 'read-only' | 'edit' {
-  if (cap === 'read-only') return 'read-only';
-  if (requested === 'read-only') return 'read-only';
-  return 'edit';
+export function clampExternalBotPermission(
+  requested: PermissionLevel | undefined,
+  cap: ExternalBotMaxPermission,
+): ExternalBotMaxPermission {
+  if (!requested || !(requested in LEVEL_RANK)) return cap;
+  return LEVEL_RANK[requested] <= LEVEL_RANK[cap] ? requested : cap;
 }
 
 /** Mirrors `run_admission` in `bend/external_bots.bend`. */
@@ -233,16 +245,43 @@ export function externalBotProjectActionAllowed(
 
 /**
  * Mirrors `clamp_project_permission` in `bend/external_bots.bend`.
- * Respects BOTH the external-bot ceiling AND the project's default permission ceiling,
- * and is structurally incapable of returning `'full'`.
+ * Respects BOTH the external-bot ceiling AND the project's default permission ceiling:
+ * never exceeds `cap` and never exceeds `projectPermission`.
  */
 export function clampExternalBotProjectPermission(
-  requested: Permission | undefined,
+  requested: PermissionLevel | undefined,
   cap: ExternalBotMaxPermission,
-  projectPermission: Permission | 'auto' | undefined,
-): 'read-only' | 'edit' {
-  if (projectPermission === 'read-only') return 'read-only';
-  return clampExternalBotPermission(requested, cap);
+  projectPermission: PermissionLevel | undefined,
+): ExternalBotMaxPermission {
+  const effectiveCap: ExternalBotMaxPermission =
+    projectPermission && projectPermission in LEVEL_RANK && LEVEL_RANK[projectPermission] < LEVEL_RANK[cap] ? projectPermission : cap;
+  return clampExternalBotPermission(requested, effectiveCap);
+}
+
+/**
+ * Mirrors `needs_user_webhook_emit` in `bend/external_bots.bend`.
+ * Coalesces repeated `task.needs_user` approval pings during an active wait so a multi-agent
+ * run does not flood external bots with duplicate notifications while already waiting for human review.
+ */
+export function externalBotNeedsUserEmitAllowed(alreadyNotifiedInWait: boolean): boolean {
+  return !alreadyNotifiedInWait;
+}
+
+/**
+ * Mirrors `run_end_webhook_allowed` in `bend/external_bots.bend`.
+ * Suppresses premature `task.done` webhooks when an auto-team planner run immediately hands off
+ * (`hasContinuation`, e.g. `answerNext` / `autoFixNext`), and avoids duplicate `task.needs_user`
+ * emissions when the active approval wait already notified the bot.
+ */
+export function externalBotRunEndWebhookAllowed(input: {
+  hasContinuation: boolean;
+  aborted: boolean;
+  waitingApproval: boolean;
+  alreadyNotifiedInWait: boolean;
+}): boolean {
+  if (input.hasContinuation && !input.aborted) return false;
+  if (input.waitingApproval && input.alreadyNotifiedInWait) return false;
+  return true;
 }
 
 /** Registered MCP Apps (`io.modelcontextprotocol/ui`) self-contained HTML resource URIs. */
@@ -348,13 +387,11 @@ export function parseExternalBotScope(raw: string | undefined): ExternalBotScope
 
 /**
  * Mirrors `send_permission_allowed` in `bend/external_bots.bend`.
- * Re-validates an existing bot conversation's permission before follow-up sends:
- * full access is never permitted, and edit is denied when the cap was lowered to read-only.
+ * Re-validates an existing bot conversation's permission level before follow-up sends:
+ * denied whenever the conversation's level exceeds the current configured ceiling `cap`.
  */
-export function externalBotSendPermissionAllowed(convPerm: Permission, cap: ExternalBotMaxPermission): boolean {
-  if (convPerm === 'read-only') return true;
-  if (convPerm === 'edit') return cap === 'edit';
-  return false;
+export function externalBotSendPermissionAllowed(convLevel: PermissionLevel, cap: ExternalBotMaxPermission): boolean {
+  return LEVEL_RANK[convLevel] <= LEVEL_RANK[cap];
 }
 
 /**
@@ -402,7 +439,21 @@ export function inferExternalBotPreset(
 export function normalizeExternalBotsSettings(raw: Partial<ExternalBotsSettings> | undefined | null): ExternalBotsSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
   const enabled = src.enabled === true;
-  const maxPermission: ExternalBotMaxPermission = src.maxPermission === 'edit' ? 'edit' : 'read-only';
+  let maxPermission: ExternalBotMaxPermission;
+  if (src.maxPermission === undefined) {
+    maxPermission = DEFAULT_EXTERNAL_BOTS_SETTINGS.maxPermission;
+  } else if (
+    src.maxPermission === 'read-only' ||
+    src.maxPermission === 'edit' ||
+    src.maxPermission === 'auto' ||
+    src.maxPermission === 'full'
+  ) {
+    maxPermission = src.maxPermission;
+  } else {
+    // Unknown or malformed values fail closed to read-only.
+    maxPermission = 'read-only';
+  }
+  const approvals: ExternalBotApprovalPolicy = src.approvals === 'deny' ? 'deny' : 'ask';
   const rawMaxRuns =
     typeof src.maxConcurrentRuns === 'number' && Number.isFinite(src.maxConcurrentRuns)
       ? Math.floor(src.maxConcurrentRuns)
@@ -424,6 +475,7 @@ export function normalizeExternalBotsSettings(raw: Partial<ExternalBotsSettings>
     enabled,
     ...(originCheck.value ? { publicOrigin: originCheck.value } : {}),
     maxPermission,
+    approvals,
     maxConcurrentRuns,
     ...(defaultBudgetUsd !== undefined ? { defaultBudgetUsd } : {}),
     groupName,

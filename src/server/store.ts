@@ -3458,7 +3458,7 @@ export class Store {
     botSource: ExternalBotSource;
     now?: number;
     root?: string;
-    permission: 'read-only' | 'edit';
+    permission: PermissionLevel;
     review?: TaskReview;
     budget?: BudgetLimit;
   }): void {

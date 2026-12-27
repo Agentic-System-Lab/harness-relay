@@ -49,6 +49,7 @@ export const REGRESSION_SUITES: Record<RegressionCategory, readonly string[]> = 
     'test/redact.test.ts',
     'test/secrets.test.ts',
     'test/external-bots.test.ts',
+    'test/orchestrator-external-bots.test.ts',
     'test/regression-suite.test.ts',
   ],
   performance: [

@@ -19,13 +19,15 @@ import {
   REVISE_REQUEST_MAX,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
+  levelSettings,
   pendingPlan,
+  permissionLevel,
   type Conversation,
   type ConversationGroup,
   type ExternalBotScope,
   type ExternalBotsSettings,
   type MessagePart,
-  type Permission,
+  type PermissionLevel,
   type TaskCardStatus,
 } from '../shared/types';
 import { handedBack } from '../shared/handBack';
@@ -53,7 +55,8 @@ import { expandPath, validDirectories, validateSettings } from './validate';
  * Harness Relay's local browser auth or user experience:
  * - Opt-in (default OFF): every `/mcp/external*` and `/.well-known/oauth-*` route returns 404 when disabled.
  * - Strictly separate from `/api/*` (browser cookie + X-Relay-Key) and internal `ToolGateway` (CLI tools).
- * - Never exposes approvals, outbox sends, secrets, fixed/interactive commands, settings, or `full` access.
+ * - Never exposes approvals, outbox sends, secrets, fixed/interactive commands, or settings mutation;
+ *   defaults to `'auto'` ("Approve for me"), and `'full'` is only reachable when explicitly confirmed in Settings.
  * - Every text response is redacted through `redactSecrets()`.
  * - Bot-initiated chats are placed in a dedicated sidebar group (`External Bots`) with `botSource` provenance,
  *   clamped permission, optional soft budget, and dedicated + global run concurrency limits.
@@ -179,7 +182,7 @@ const WRITE_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: 'relay_start_task',
     description:
-      'Starts a new asynchronous Harness Relay team conversation in the External Bots group — or inside a specific Project when groupId is provided — and returns immediately with its conversationId and deep link. Permissions are clamped to the configured ceiling (and project permission, never full-access). Human approvals, project folder sharing, and outbox sends always remain in Harness Relay UI.',
+      'Starts a new asynchronous Harness Relay team conversation in the External Bots group — or inside a specific Project when groupId is provided — and returns immediately with its conversationId and deep link. Permissions are clamped to the user’s configured ceiling (default: "auto" = Approve for me, where the lead member pre-approves routine sandboxed commands and escalates only risky/publish actions) and any project permission ceiling. Human approvals, project folder sharing, and outbox sends always remain in Harness Relay UI.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -201,8 +204,9 @@ const WRITE_TOOL_DEFS: readonly McpToolDef[] = [
         },
         permission: {
           type: 'string',
-          enum: ['read-only', 'edit'],
-          description: 'Requested permission level (clamped by server settings and project permission; full-access is never permitted).',
+          enum: ['read-only', 'edit', 'auto', 'full'],
+          description:
+            'Requested permission level (defaults to the configured ceiling, usually "auto" = Approve for me; always clamped to server settings and project permission).',
         },
         mode: { type: 'string', enum: ['roundtable', 'parallel', 'relay'], description: 'Turn scheduling mode (default: roundtable).' },
         rounds: { type: 'integer', minimum: 1, maximum: 5, description: 'Number of rounds (default: 2).' },
@@ -243,7 +247,7 @@ const WRITE_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: 'relay_create_project',
     description:
-      'Creates a new bot-owned Harness Relay Project (task group) with a goal, clamped default permission (never full-access or Approve-for-me), soft spending budget, optional existing project folder, and optional review-mode lead planning.',
+      'Creates a new bot-owned Harness Relay Project (task group) with a goal, default permission clamped to the configured external-bot ceiling (default: "auto" = Approve for me), soft spending budget, optional existing project folder, and optional review-mode lead planning.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -252,8 +256,8 @@ const WRITE_TOOL_DEFS: readonly McpToolDef[] = [
         root: { type: 'string', description: 'Optional existing folder path on the Harness Relay machine to use as the project folder.' },
         permission: {
           type: 'string',
-          enum: ['read-only', 'edit'],
-          description: 'Default task permission for this project (clamped to server external-bot ceiling; full-access is never permitted).',
+          enum: ['read-only', 'edit', 'auto', 'full'],
+          description: 'Default task permission for this project (clamped to the server external-bot ceiling; default: "auto").',
         },
         review: {
           type: 'string',
@@ -418,7 +422,7 @@ function summarizeConversation(conv: Conversation, deps: ExternalMcpDeps, baseUr
     title: redactSecrets(conv.title),
     status,
     running,
-    permission: conv.settings.permission,
+    permission: permissionLevel(conv.settings),
     needsHuman,
     ...(needsHuman.length > 0
       ? {
@@ -728,7 +732,7 @@ export function mountExternalBotRoutes(app: Hono, deps: ExternalMcpDeps): void {
           },
           serverInfo: { name: 'harness-relay-external-bots', version: '1.0.0' },
           instructions:
-            'Harness Relay External Bots MCP. Use async start/status tools for team tasks and Projects tools for boards. Human approvals, outbox sends, secrets, project-folder sharing, and full-access commands always stay inside Harness Relay UI.',
+            'Harness Relay External Bots MCP. Use async start/status tools for team tasks and Projects tools for boards. Tasks default to the user’s configured permission ceiling (Approve for me by default). Human approvals, outbox sends, secrets, and project-folder sharing always stay inside Harness Relay UI.',
         }),
       );
     }
@@ -1201,8 +1205,8 @@ async function dispatchTool(
 
       let createdConv = false;
       try {
-        const requestedPerm = typeof args.permission === 'string' ? (args.permission as Permission) : undefined;
-        const clampedPermission = targetProject?.task
+        const requestedPerm = typeof args.permission === 'string' ? (args.permission as PermissionLevel) : undefined;
+        const clampedLevel = targetProject?.task
           ? clampExternalBotProjectPermission(requestedPerm, cfg.maxPermission, targetProject.task.permission)
           : clampExternalBotPermission(requestedPerm, cfg.maxPermission);
         const requestedMode = args.mode === 'parallel' || args.mode === 'relay' || args.mode === 'roundtable' ? args.mode : 'roundtable';
@@ -1222,10 +1226,11 @@ async function dispatchTool(
           );
         }
         const effectiveCwd = projectFolder ?? requestedCwd;
+        const permParts = levelSettings(clampedLevel, { approvals: cfg.approvals });
         const rawSettings = {
           mode: requestedMode,
           rounds: requestedRounds,
-          permission: clampedPermission,
+          ...permParts,
           autoTeam: true,
           autoConfirm: true,
           ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
@@ -1241,7 +1246,13 @@ async function dispatchTool(
                 agentFolderOptions(deps.settings),
               )
             : undefined;
-        const finalSettings = relayRefusal ? { ...validated, permission: 'read-only' as const } : validated;
+        const finalSettings = relayRefusal
+          ? {
+              ...validated,
+              ...levelSettings('read-only', { approvals: cfg.approvals }),
+            }
+          : validated;
+        if (finalSettings.approvals === undefined) delete finalSettings.approvals;
 
         const group = targetProject ?? deps.store.ensureExternalBotsGroup(cfg.groupName);
         const now = Date.now();
@@ -1279,7 +1290,8 @@ async function dispatchTool(
           conversationId: conv.id,
           title: redactSecrets(conv.title),
           status: queued || globalDecision === 'queue' ? 'queued' : 'running',
-          permission: finalSettings.permission,
+          permission: permissionLevel(finalSettings),
+          ...(finalSettings.approvals === 'deny' ? { approvals: 'deny' as const } : {}),
           group: redactSecrets(group.name),
           ...(targetProject ? { groupId: targetProject.id, projectUrl: projectUrl(baseUrl, targetProject.id) } : {}),
           ...(conv.budget?.maxCostUsd !== undefined ? { budgetUsd: conv.budget.maxCostUsd } : {}),
@@ -1317,11 +1329,12 @@ async function dispatchTool(
           true,
         );
       }
-      if (!externalBotSendPermissionAllowed(conv.settings.permission, cfg.maxPermission)) {
+      const convLevel = permissionLevel(conv.settings);
+      if (!externalBotSendPermissionAllowed(convLevel, cfg.maxPermission)) {
         return mcpResult(
           {
             error: 'permission_ceiling_exceeded',
-            message: `Conversation permission (${conv.settings.permission}) exceeds the current external-bot ceiling (${cfg.maxPermission}).`,
+            message: `Conversation permission (${convLevel}) exceeds the current external-bot ceiling (${cfg.maxPermission}).`,
           },
           true,
         );
@@ -1400,7 +1413,7 @@ async function dispatchTool(
         return mcpResult({ error: `A group or project named "${name}" already exists` }, true);
       }
 
-      const requestedPerm = typeof args.permission === 'string' ? (args.permission as Permission) : undefined;
+      const requestedPerm = typeof args.permission === 'string' ? (args.permission as PermissionLevel) : undefined;
       const clampedPermission = clampExternalBotPermission(requestedPerm, cfg.maxPermission);
       const review = args.review === 'manual' ? ('manual' as const) : ('auto' as const);
       const planMode = args.planMode === 'review' ? 'review' : 'none';
@@ -1595,28 +1608,51 @@ async function dispatchTool(
             true,
           );
         }
-        if (!externalBotSendPermissionAllowed(targetConv.settings.permission, cfg.maxPermission)) {
+        const targetLevel = permissionLevel(targetConv.settings);
+        if (!externalBotSendPermissionAllowed(targetLevel, cfg.maxPermission)) {
           return mcpResult(
             {
               error: 'permission_ceiling_exceeded',
-              message: `Target thread permission (${targetConv.settings.permission}) exceeds the current external-bot ceiling (${cfg.maxPermission}).`,
+              message: `Target thread permission (${targetLevel}) exceeds the current external-bot ceiling (${cfg.maxPermission}).`,
             },
             true,
           );
         }
       }
+      const fromPermission = cfg.maxPermission === 'read-only' ? 'read-only' : cfg.maxPermission === 'full' ? 'full' : 'edit';
       const sent = deps.store.addTaskMessage(group.id, {
         from: { threadId: `bot:${auth.clientId}`, title: auth.clientName, name: auth.clientName },
-        fromPermission: cfg.maxPermission,
+        fromPermission,
         ...(targetConv ? { to: { threadId: targetConv.id, title: targetConv.title } } : {}),
         text,
       });
-      if (targetConv) deps.orchestrator.wakeThread(targetConv.id);
+      let wakeDeferred = false;
+      if (targetConv) {
+        const activeBotRuns = deps.orchestrator.activeExternalBotRuns();
+        const globalDecision = admitRun({
+          limit: deps.settings.limits().globalMaxConcurrentRuns,
+          activeSeats: deps.orchestrator.admission.activeCount,
+          entryPoint: 'external-bot',
+          hasSeat: deps.orchestrator.isRunning(targetConv.id),
+        });
+        const botDecision = externalBotRunAdmission({
+          enabled: cfg.enabled,
+          activeBotRuns,
+          maxBotConcurrentRuns: cfg.maxConcurrentRuns,
+          globalAdmit: globalDecision === 'admit',
+        });
+        if (botDecision === 'admit') {
+          deps.orchestrator.wakeThread(targetConv.id, { externalBot: true });
+        } else {
+          wakeDeferred = true;
+        }
+      }
       return mcpResult({
         groupId: group.id,
         messageId: sent.id,
         seq: sent.seq,
         ...(targetConv ? { to: targetConv.id } : {}),
+        ...(wakeDeferred ? { wakeDeferred: true } : {}),
         url: projectUrl(baseUrl, group.id),
       });
     }

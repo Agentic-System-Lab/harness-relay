@@ -3275,7 +3275,7 @@
                     <li><b>Automations</b>Send the team a message at set times, when something happens (a new mail, an upcoming event, a pull request or a failed CI run, a file in the folder) or from a webhook. Nobody may be watching, so by default anything beyond the permission is refused, and optional soft budget limits (USD or tokens) stop and hand back before overspending. Give it a goal, and it reports progress each run and switches off once it is reached.</li>
                     <li><b>One tool library, plus recommended scenario kits</b>Pick from twelve workflows in <a href="docs/tools/#recommended-kits">Recommended scenario kits</a> to apply vetted offline skills, official HTTPS MCP servers (Context7, DeepWiki, Figma, PostHog, Linear, Sentry, Notion, Meshy 3D, Spline 3D, Socket and more) and built-in apps in one click—on-demand by default so unrelated chats pay zero token overhead, never auto-upgraded, and customizable or removable anytime. Auto team can also suggest tools on the plan card, while you keep full control to add your own MCP servers, skills, memory, hooks, checks and background jobs.</li>
                     <li><b>Use apps in a chat or automation</b>Connect a service in <a href="docs/tools/#common-apps">Common apps settings</a>. When you start a chat or create an automation, choose Common apps (the four squares before the paperclip) and select the apps you want to use.</li>
-                    <li><b>External bots via Remote MCP</b>Opt in under Settings → Advanced → External bots to connect Claude Duet, Grok Bot, OpenAI Dot or Meta Muse over Streamable HTTP MCP with OAuth 2.1 or scoped tokens—capped below full access, isolated in an External Bots sidebar group, and quiet while you are already in Harness Relay: <a href="docs/external-bots/">Connect external bots</a>.</li>
+                    <li><b>External bots via Remote MCP</b>Opt in under Settings → Advanced → External bots to connect Claude Duet, Grok Bot, OpenAI Dot or Meta Muse over Streamable HTTP MCP with OAuth 2.1 or scoped tokens—defaulting to Approve for me (with configurable ceilings), isolated in an External Bots sidebar group, and quiet while you are already in Harness Relay: <a href="docs/external-bots/">Connect external bots</a>.</li>
                     <li><b>Labs, off until you try them</b>Let members script Harness Relay’s tools in a sandbox, read a long text in parts with a model you choose, or add an open-source System 1 decision model (Laya / Winnow via ollaya, no Python needed) with one-click setup to speed up routing and triage without lowering answer quality: <a href="docs/tools/#labs">Labs</a>.</li>
                   </ul>
                 </details>
@@ -3747,11 +3747,12 @@
 
           <ul class="bots-points">
             <li>
-              <h3>Off by default, strictly capped</h3>
+              <h3>Off by default, Approve for me out of the box</h3>
               <p>
                 Every <code>/mcp/external</code> and <code>/.well-known/oauth-*</code> route returns <code>404</code> until you opt in under
-                <b>Settings → Advanced → External bots</b>. Bots are capped at Read-only or sandboxed Allow file changes — never Full
-                access, never Approve for me, and never approving commands or sending outbox drafts.
+                <b>Settings → Advanced → External bots</b>. Tasks default to <b>Approve for me</b> (sandboxed edits with lead-member
+                pre-review so routine commands do not spam approval prompts), with configurable ceilings up to explicitly confirmed Full
+                access — while bots can still never approve tool calls or send outbox drafts themselves.
               </p>
             </li>
             <li>

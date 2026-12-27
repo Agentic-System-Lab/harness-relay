@@ -4,17 +4,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  DEFAULT_EXTERNAL_BOTS_SETTINGS,
   EXTERNAL_BOT_FORBIDDEN_TOOLS,
   EXTERNAL_BOT_READ_TOOLS,
   EXTERNAL_BOT_WRITE_TOOLS,
   clampExternalBotPermission,
+  clampExternalBotProjectPermission,
+  externalBotNeedsUserEmitAllowed,
+  externalBotRunEndWebhookAllowed,
+  externalBotSendPermissionAllowed,
   inferExternalBotPreset,
   normalizeExternalBotPublicOrigin,
   normalizeExternalBotWebhookUrl,
   normalizeExternalBotsSettings,
   validExternalBotRedirectUri,
 } from '../src/shared/externalBots';
-import type { Conversation, ExternalBotsView } from '../src/shared/types';
+import { isAutonomousBudgetRun, isUnattendedRun, type Conversation, type ExternalBotsView } from '../src/shared/types';
 import type { SecretStore } from '../src/server/secrets';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-ext-bots-')));
@@ -74,29 +79,71 @@ describe('External Bots shared validation & normalization', () => {
     expect(validExternalBotRedirectUri('https://claude.ai/cb#hash')).toBe(false);
   });
 
-  it('infers known bot presets and clamps permissions away from full', () => {
+  it('infers known bot presets, defaults to Approve for me (auto), and clamps permissions to configured ceilings', () => {
     expect(inferExternalBotPreset('Claude Duet')).toBe('claude-duet');
     expect(inferExternalBotPreset('Grok Bot', ['https://grok.com/cb'])).toBe('grok-bot');
     expect(inferExternalBotPreset('OpenAI Dot')).toBe('openai-dot');
     expect(inferExternalBotPreset('Meta Muse')).toBe('meta-muse');
     expect(inferExternalBotPreset('Custom Bridge')).toBe('custom');
 
+    // Default ceiling is Approve for me ('auto') with ask approvals.
+    expect(DEFAULT_EXTERNAL_BOTS_SETTINGS.maxPermission).toBe('auto');
+    expect(DEFAULT_EXTERNAL_BOTS_SETTINGS.approvals).toBe('ask');
+    expect(normalizeExternalBotsSettings(undefined).maxPermission).toBe('auto');
+    expect(normalizeExternalBotsSettings(undefined).approvals).toBe('ask');
+
+    expect(clampExternalBotPermission(undefined, 'auto')).toBe('auto');
     expect(clampExternalBotPermission('full', 'read-only')).toBe('read-only');
     expect(clampExternalBotPermission('full', 'edit')).toBe('edit');
+    expect(clampExternalBotPermission('full', 'auto')).toBe('auto');
+    expect(clampExternalBotPermission('full', 'full')).toBe('full');
+    expect(clampExternalBotPermission('auto', 'edit')).toBe('edit');
+    expect(clampExternalBotPermission('edit', 'auto')).toBe('edit');
     expect(clampExternalBotPermission('edit', 'read-only')).toBe('read-only');
-    expect(clampExternalBotPermission('read-only', 'edit')).toBe('read-only');
+    expect(clampExternalBotPermission('read-only', 'full')).toBe('read-only');
 
+    expect(clampExternalBotProjectPermission('full', 'full', 'auto')).toBe('auto');
+    expect(clampExternalBotProjectPermission('auto', 'auto', 'edit')).toBe('edit');
+    expect(clampExternalBotProjectPermission('edit', 'full', 'read-only')).toBe('read-only');
+
+    expect(externalBotSendPermissionAllowed('auto', 'auto')).toBe(true);
+    expect(externalBotSendPermissionAllowed('auto', 'edit')).toBe(false);
+    expect(externalBotSendPermissionAllowed('full', 'auto')).toBe(false);
+    expect(externalBotSendPermissionAllowed('full', 'full')).toBe(true);
+
+    // Unknown/malformed maxPermission fails closed to read-only.
     const norm = normalizeExternalBotsSettings({
       enabled: true,
-      maxPermission: 'full' as never,
+      maxPermission: 'full-access' as never,
+      approvals: 'deny',
       maxConcurrentRuns: 99,
       defaultBudgetUsd: 9999,
       groupName: '  ',
     });
     expect(norm.maxPermission).toBe('read-only');
+    expect(norm.approvals).toBe('deny');
     expect(norm.maxConcurrentRuns).toBe(5);
     expect(norm.defaultBudgetUsd).toBe(500);
     expect(norm.groupName).toBe('External Bots');
+
+    // External-bot runs remain budget-autonomous while preserving Approve-for-me and allowRules (unless scheduled/refuseApprovals).
+    expect(isAutonomousBudgetRun({ externalBot: true })).toBe(true);
+    expect(isUnattendedRun({ autonomous: true, externalBot: true })).toBe(false);
+    expect(isUnattendedRun({ autonomous: true, externalBot: true, unattended: 'sched-1' })).toBe(true);
+    expect(isUnattendedRun({ autonomous: true, externalBot: true, refuseApprovals: true })).toBe(true);
+
+    // Webhook coalescing & planner handoff suppression gates.
+    expect(externalBotNeedsUserEmitAllowed(false)).toBe(true);
+    expect(externalBotNeedsUserEmitAllowed(true)).toBe(false);
+    expect(
+      externalBotRunEndWebhookAllowed({ hasContinuation: true, aborted: false, waitingApproval: false, alreadyNotifiedInWait: false }),
+    ).toBe(false);
+    expect(
+      externalBotRunEndWebhookAllowed({ hasContinuation: false, aborted: false, waitingApproval: true, alreadyNotifiedInWait: true }),
+    ).toBe(false);
+    expect(
+      externalBotRunEndWebhookAllowed({ hasContinuation: false, aborted: false, waitingApproval: false, alreadyNotifiedInWait: false }),
+    ).toBe(true);
   });
 });
 
@@ -188,7 +235,8 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
     settings.setExternalBotsSettings({
       enabled: false,
       publicOrigin: undefined,
-      maxPermission: 'read-only',
+      maxPermission: 'auto',
+      approvals: 'ask',
       maxConcurrentRuns: 1,
       defaultBudgetUsd: 2,
       groupName: 'External Bots',
@@ -239,9 +287,16 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
     expect(meta.resource).toBe('https://relay.example.com/mcp/external');
     expect(meta.authorization_servers).toEqual(['https://relay.example.com']);
 
-    // Rejects full-access ceiling and invalid publicOrigin.
+    // Rejects unknown permission, unconfirmed 'full', and invalid publicOrigin.
     const badPerm = await apiReq('PUT', '/api/external-bots', { maxPermission: 'full-access' });
     expect(badPerm.status).toBe(400);
+    const unconfirmedFull = await apiReq('PUT', '/api/external-bots', { maxPermission: 'full' });
+    expect(unconfirmedFull.status).toBe(400);
+    const confirmedFull = await apiReq('PUT', '/api/external-bots', { maxPermission: 'full', confirmFullAccess: true });
+    expect(confirmedFull.status).toBe(200);
+    expect(((await confirmedFull.json()) as ExternalBotsView).settings.maxPermission).toBe('full');
+    const badApprovals = await apiReq('PUT', '/api/external-bots', { approvals: 'yolo' });
+    expect(badApprovals.status).toBe(400);
     const badOrigin = await apiReq('PUT', '/api/external-bots', { publicOrigin: 'http://insecure.example.com' });
     expect(badOrigin.status).toBe(400);
   });
@@ -1145,5 +1200,103 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
     expect(attnJson.result.structuredContent).toBeDefined();
     expect(typeof attnJson.result.structuredContent!.total).toBe('number');
     expect(JSON.parse(attnJson.result.content[0]!.text)).toEqual(attnJson.result.structuredContent);
+  });
+
+  it('defaults bot tasks to Approve for me (auto), supports approvals=deny, and enforces full-access opt-in & downgrade', async () => {
+    // Enable with default settings (maxPermission = 'auto', approvals = 'ask').
+    await apiReq('PUT', '/api/external-bots', { enabled: true });
+    const bot = externalBots.createClientWithToken({ name: 'Auto Bot', preset: 'claude-duet', scope: 'write' });
+
+    // Starting a task without specifying permission defaults to Approve for me ('auto' = edit + approvals:'auto').
+    const autoRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'relay_start_task', arguments: { prompt: 'Run tests and fix lint', cwd: workDir } },
+    });
+    const autoData = JSON.parse(((await autoRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text) as {
+      conversationId: string;
+      permission: string;
+    };
+    expect(autoData.permission).toBe('auto');
+    const autoConv = store.get(autoData.conversationId);
+    expect(autoConv?.settings.permission).toBe('edit');
+    expect(autoConv?.settings.approvals).toBe('auto');
+
+    // relay_get_task_status reports 'auto' as the effective permission level.
+    const stRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'relay_get_task_status', arguments: { conversationId: autoData.conversationId } },
+    });
+    const stData = JSON.parse(((await stRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text) as {
+      permission: string;
+    };
+    expect(stData.permission).toBe('auto');
+
+    // Requesting 'full' while ceiling is 'auto' clamps to 'auto'.
+    const clampedRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'relay_start_task', arguments: { prompt: 'Try full', cwd: workDir, permission: 'full' } },
+    });
+    const clampedData = JSON.parse(
+      ((await clampedRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
+    ) as { permission: string };
+    expect(clampedData.permission).toBe('auto');
+
+    // Switching to edit + approvals:'deny' creates tasks that auto-refuse out-of-scope actions without blocking.
+    await apiReq('PUT', '/api/external-bots', { maxPermission: 'edit', approvals: 'deny' });
+    const denyRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'relay_start_task', arguments: { prompt: 'Quiet edit', cwd: workDir } },
+    });
+    const denyData = JSON.parse(((await denyRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text) as {
+      conversationId: string;
+      permission: string;
+      approvals?: string;
+    };
+    expect(denyData.permission).toBe('edit');
+    expect(denyData.approvals).toBe('deny');
+    expect(store.get(denyData.conversationId)?.settings.approvals).toBe('deny');
+
+    // Follow-up to the earlier 'auto' conversation is blocked while ceiling is lowered to 'edit'.
+    const blockedAutoFollow = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: { name: 'relay_send_message', arguments: { conversationId: autoData.conversationId, text: 'Continue' } },
+    });
+    expect(((await blockedAutoFollow.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    // Explicitly confirming Full access allows 'full' tasks, and lowering back to 'auto' blocks follow-ups to them.
+    const fullOk = await apiReq('PUT', '/api/external-bots', { maxPermission: 'full', confirmFullAccess: true });
+    expect(fullOk.status).toBe(200);
+    const fullTaskRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'relay_start_task', arguments: { prompt: 'Full task', cwd: workDir, permission: 'full' } },
+    });
+    const fullTaskData = JSON.parse(
+      ((await fullTaskRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
+    ) as { conversationId: string; permission: string };
+    expect(fullTaskData.permission).toBe('full');
+    expect(store.get(fullTaskData.conversationId)?.settings.permission).toBe('full');
+
+    await apiReq('PUT', '/api/external-bots', { maxPermission: 'auto' });
+    const blockedFullFollow = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'relay_send_message', arguments: { conversationId: fullTaskData.conversationId, text: 'Still full?' } },
+    });
+    const blockedFullJson = (await blockedFullFollow.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+    expect(blockedFullJson.result.isError).toBe(true);
+    expect(blockedFullJson.result.content[0]!.text).toContain('permission_ceiling_exceeded');
   });
 });

@@ -7457,7 +7457,7 @@ export const en: Messages = {
       },
       {
         title: 'Devices & external bots',
-        body: 'Use Tailscale on your phone, or turn on External bots (Remote MCP + OAuth 2.1) for Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse—approvals stay in Harness Relay.',
+        body: 'Use Tailscale on your phone, or turn on External bots (Remote MCP + OAuth 2.1) for Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse—defaults to Approve for me.',
         action: ['Open on another device', 'External bots'],
       },
       {
@@ -7691,10 +7691,20 @@ export const en: Messages = {
     publicOriginInvalid: 'Enter an https:// origin such as https://relay.example.com (no path or query).',
     safetyTitle: 'Safety & resource isolation',
     safetyNote:
-      'External bots can never use Full access, approve tool calls, send outbox drafts, read secrets, or run fixed commands. Any confirmation stays in Harness Relay for you.',
+      'External bots default to Approve for me (sandboxed edits with lead-member pre-review). They can never approve tool calls, send outbox drafts, read secrets, or run fixed commands — those confirmations always stay in Harness Relay for you.',
     maxPermission: 'Maximum permission for bot tasks',
+    permAuto: 'Approve for me — sandboxed edits, lead member pre-approves routine steps (default)',
+    permEdit: 'Allow file edits (sandboxed only; other commands ask or refuse)',
     permReadOnly: 'Read-only (inspect and discuss without editing files)',
-    permEdit: 'Allow file edits (sandboxed only — Full access is never allowed)',
+    permFull: 'Full access (no sandbox, no prompts — high risk)',
+    permFullWarning:
+      'Warning: Full access disables OS sandboxes and lets tasks started by connected external bots run any command or reach any file on this computer without asking.',
+    confirmFullAccess:
+      'Allow Full access for external bots?\n\nTasks started by connected cloud bots will run without OS sandboxes or approval prompts. Only enable this if you trust every connected bot and its account security.',
+    approvals: 'Actions beyond the permission',
+    approvalsAsk: 'Ask me in Harness Relay',
+    approvalsDeny: 'Refuse automatically (no prompts or waiting)',
+    approvalsHint: 'Applies to Read-only and Allow file edits tasks; Approve for me uses lead-member pre-review instead.',
     maxConcurrentRuns: 'Max simultaneous bot runs',
     defaultBudgetUsd: 'Default per-task soft budget (USD, optional)',
     defaultBudgetPlaceholder: 'e.g. 2',
@@ -7777,13 +7787,19 @@ export const en: Messages = {
       scopeHeading: 'Choose access scope',
       boundariesHeading: 'Permanent security boundaries',
       boundaries: [
-        'Cannot use Full access or raise your configured permission ceiling.',
+        'Cannot raise your configured permission ceiling (defaults to Approve for me).',
         'Cannot approve tool calls, send outbox drafts, read secrets, or run fixed commands.',
         'Cannot write to or stop conversations you started yourself — only its own bot tasks.',
         'All text returned to cloud bots is automatically scrubbed of common API keys and secrets.',
       ],
-      maxPermLine: (perm: 'read-only' | 'edit') =>
-        perm === 'edit' ? 'Current permission ceiling: sandboxed edits (never Full access)' : 'Current permission ceiling: read-only',
+      maxPermLine: (perm: 'read-only' | 'edit' | 'auto' | 'full') =>
+        perm === 'full'
+          ? 'Warning — current permission ceiling: Full access (no sandbox, no prompts)'
+          : perm === 'auto'
+            ? 'Current permission ceiling: Approve for me (sandboxed edits + lead-member pre-review)'
+            : perm === 'edit'
+              ? 'Current permission ceiling: sandboxed edits'
+              : 'Current permission ceiling: read-only',
       allow: 'Allow connection',
       deny: 'Deny',
       backHome: 'Back to Home',

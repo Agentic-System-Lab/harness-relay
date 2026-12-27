@@ -13,7 +13,11 @@ import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserL
 import { CODE_TTL_MS, HOST_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
 import { externalBotRouteGate, normalizeExternalBotPublicOrigin, normalizeExternalBotWebhookUrl } from '../shared/externalBots';
 import {
+  EXTERNAL_BOT_APPROVAL_POLICIES,
+  EXTERNAL_BOT_MAX_PERMISSIONS,
   EXTERNAL_BOT_PRESETS,
+  type ExternalBotApprovalPolicy,
+  type ExternalBotMaxPermission,
   type ExternalBotPreset,
   type ExternalBotScope,
   type ExternalBotsSettings,
@@ -6420,10 +6424,21 @@ export function createApp({
       }
     }
     if (b.maxPermission !== undefined) {
-      if (b.maxPermission !== 'read-only' && b.maxPermission !== 'edit') {
+      if (typeof b.maxPermission !== 'string' || !(EXTERNAL_BOT_MAX_PERMISSIONS as readonly string[]).includes(b.maxPermission)) {
         throw new HttpError(400, t().invalidField('maxPermission'));
       }
-      patch.maxPermission = b.maxPermission;
+      const nextPerm = b.maxPermission as ExternalBotMaxPermission;
+      const curPerm = settings.externalBotsSettings().maxPermission;
+      if (nextPerm === 'full' && curPerm !== 'full' && b.confirmFullAccess !== true) {
+        throw new HttpError(400, t().invalidField('confirmFullAccess'));
+      }
+      patch.maxPermission = nextPerm;
+    }
+    if (b.approvals !== undefined) {
+      if (typeof b.approvals !== 'string' || !(EXTERNAL_BOT_APPROVAL_POLICIES as readonly string[]).includes(b.approvals)) {
+        throw new HttpError(400, t().invalidField('approvals'));
+      }
+      patch.approvals = b.approvals as ExternalBotApprovalPolicy;
     }
     if (b.maxConcurrentRuns !== undefined) {
       if (

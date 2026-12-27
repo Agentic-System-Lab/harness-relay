@@ -7263,7 +7263,7 @@ export const zhTW = {
       },
       {
         title: '其他裝置與外部 Bot',
-        body: '透過 Tailscale 從手機直連，或在進階設定開啟外部 Bot（Remote MCP + OAuth 2.1），讓 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse 串接，核准留在 Harness Relay。',
+        body: '透過 Tailscale 從手機直連，或在進階設定開啟外部 Bot（Remote MCP + OAuth 2.1）串接 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse，預設採「替我核准」。',
         action: ['其他裝置直連', '設定外部 Bot'],
       },
       {
@@ -7480,10 +7480,19 @@ export const zhTW = {
     publicOriginInvalid: '請輸入 https:// 開頭的網域（例如 https://relay.example.com，不要包含路徑或參數）。',
     safetyTitle: '安全與資源隔離',
     safetyNote:
-      '外部 Bot 永遠無法取得完全存取、代為核准指令、送出寄件匣、讀取密鑰或執行固定指令；需要確認的操作會留在 Harness Relay 由你拍板。',
+      '外部 Bot 預設採用「替我核准」（沙盒內允許修改檔案並由首席成員預審日常指令）；外部 Bot 永遠無法代為核准指令、送出寄件匣、讀取密鑰或執行固定指令，關鍵確認仍留在 Harness Relay 由你拍板。',
     maxPermission: '外部 Bot 任務最高權限',
+    permAuto: '替我核准（沙盒內允許修改檔案，由首席成員預審日常指令，預設）',
+    permEdit: '允許修改檔案（僅限沙盒內修改，其餘指令詢問或拒絕）',
     permReadOnly: '唯讀（只查詢與討論，不修改檔案）',
-    permEdit: '可編輯（僅限沙盒內修改，絕不開放完全存取）',
+    permFull: '完全存取（無沙盒、不詢問 — 高風險）',
+    permFullWarning: '警告：完全存取會關閉作業系統沙盒，讓已連線的外部 Bot 任務不經確認直接存取本機檔案並執行任意指令。',
+    confirmFullAccess:
+      '確定要對外部 Bot 開放「完全存取」嗎？\n\n已連線的雲端 Bot 所啟動的任務將不經沙盒與確認直接在本機執行指令。僅在完全信任已連線 Bot 與其帳號安全時開啟。',
+    approvals: '超出權限的動作',
+    approvalsAsk: '在 Harness Relay 詢問我',
+    approvalsDeny: '自動拒絕（不等待也不發送確認通知）',
+    approvalsHint: '適用於「唯讀」與「允許修改檔案」任務；「替我核准」會先交由首席成員審查。',
     maxConcurrentRuns: '外部 Bot 同時執行上限',
     defaultBudgetUsd: '每次 Bot 任務軟預算上限（美元，選填）',
     defaultBudgetPlaceholder: '例如 2',
@@ -7564,13 +7573,19 @@ export const zhTW = {
       scopeHeading: '選擇要開放的權限範圍',
       boundariesHeading: '永久保留的安全邊界',
       boundaries: [
-        '無法使用「完全存取」，也無法提高目前權限上限。',
+        '無法提高你設定的權限上限（預設為「替我核准」）。',
         '無法代你核准工具請求、送出寄件匣訊息、讀取密鑰或執行固定指令。',
         '無法插手或停止你手動開啟的對話，只能操作它自己建立的任務。',
         '所有回傳給雲端 Bot 的內容皆會自動遮蔽常見 API Key 與密鑰格式。',
       ],
-      maxPermLine: (perm: 'read-only' | 'edit'): string =>
-        perm === 'edit' ? '目前本機設定上限：沙盒內可編輯（不含完全存取）' : '目前本機設定上限：唯讀',
+      maxPermLine: (perm: 'read-only' | 'edit' | 'auto' | 'full'): string =>
+        perm === 'full'
+          ? '警告 — 目前本機設定上限：完全存取（無沙盒、不詢問）'
+          : perm === 'auto'
+            ? '目前本機設定上限：替我核准（沙盒內允許修改檔案＋首席成員預審）'
+            : perm === 'edit'
+              ? '目前本機設定上限：沙盒內允許修改檔案'
+              : '目前本機設定上限：唯讀',
       allow: '允許連線',
       deny: '拒絕',
       backHome: '回到首頁',

@@ -700,9 +700,10 @@ function render(data) {
   }
 
   // Single Project Board view (from relay_get_project / relay_create_project / relay_add_project_card)
+  const permLabel = (p) => (p === 'auto' ? 'Approve for me' : p === 'full' ? 'Full access' : p);
   const chipsTop = el('div', 'chips');
   if (data.botSource && data.botSource.name) chipsTop.appendChild(el('span', 'pill', data.botSource.name));
-  if (data.permission) chipsTop.appendChild(el('span', 'pill accent', data.permission));
+  if (data.permission) chipsTop.appendChild(el('span', 'pill ' + (data.permission === 'full' ? 'danger' : 'accent'), permLabel(data.permission)));
   if (data.budgetUsd !== undefined) chipsTop.appendChild(el('span', 'pill', 'Budget $' + data.budgetUsd));
   if (data.review === 'manual') chipsTop.appendChild(el('span', 'pill warn', 'Manual review'));
   head.appendChild(chipsTop);
@@ -854,9 +855,10 @@ function render(data) {
   brand.appendChild(el('span', '', data.askId ? 'Harness Relay · Ask Project' : 'Harness Relay · Task'));
   head.appendChild(brand);
 
+  const permLabel = (p) => (p === 'auto' ? 'Approve for me' : p === 'full' ? 'Full access' : p);
   const chips = el('div', 'chips');
-  if (data.status) chips.appendChild(el('span', 'pill ' + statusTone(data.status), data.status.replace('_', ' ')));
-  if (data.permission) chips.appendChild(el('span', 'pill', data.permission));
+  if (data.status) chips.appendChild(el('span', 'pill ' + statusTone(data.status), data.status.replace(/_/g, ' ')));
+  if (data.permission) chips.appendChild(el('span', 'pill' + (data.permission === 'full' ? ' danger' : ''), permLabel(data.permission)));
   if (data.budgetUsd !== undefined) chips.appendChild(el('span', 'pill', 'Budget $' + data.budgetUsd));
   if (data.botSource && data.botSource.name) chips.appendChild(el('span', 'pill', data.botSource.name));
   head.appendChild(chips);

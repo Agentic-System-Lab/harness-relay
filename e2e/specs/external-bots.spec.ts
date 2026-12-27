@@ -38,8 +38,23 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
       await expect(tab).toHaveAttribute('aria-selected', 'true');
     }
 
-    // Update settings (maxPermission -> edit, save)
-    await card.getByLabel('Maximum permission for bot tasks').selectOption('edit');
+    // Default permission ceiling is Approve for me ('auto')
+    const permSelect = card.getByLabel('Maximum permission for bot tasks');
+    await expect(permSelect).toHaveValue('auto');
+
+    // Update settings (maxPermission -> edit, reveals Actions beyond the permission -> deny, save)
+    await permSelect.selectOption('edit');
+    await card.getByLabel('Actions beyond the permission').selectOption('deny');
+    await card.getByRole('button', { name: 'Save settings' }).click();
+    await expect(card).toContainText('External bot settings saved.');
+
+    // Selecting Full access displays a warning and requires explicit confirmation before saving
+    await permSelect.selectOption('full');
+    await expect(card.locator('.danger-text')).toContainText(/Full access disables OS sandboxes/i);
+    page.once('dialog', (d) => void d.dismiss());
+    await card.getByRole('button', { name: 'Save settings' }).click();
+    // Dismissing confirmation keeps the server setting unchanged; switching back to auto saves cleanly
+    await permSelect.selectOption('auto');
     await card.getByRole('button', { name: 'Save settings' }).click();
     await expect(card).toContainText('External bot settings saved.');
 
@@ -148,7 +163,7 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
       permission?: string;
     };
     expect(started.conversationId).toBeTruthy();
-    expect(started.permission).not.toBe('full');
+    expect(started.permission).toBe('auto');
 
     // Return to the workspace UI and confirm the conversation lives in External Bots with its source pill
     await page.goto(`${relay.base}/`);
@@ -181,7 +196,7 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
     expect(projBody.result?.isError).not.toBe(true);
     const createdProj = JSON.parse(projBody.result?.content?.[0]?.text ?? '{}') as { groupId?: string; permission?: string };
     expect(createdProj.groupId).toBeTruthy();
-    expect(createdProj.permission).toBe('read-only');
+    expect(createdProj.permission).toBe('auto');
 
     await fetch(`${relay.base}/mcp/external`, {
       method: 'POST',

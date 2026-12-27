@@ -7148,17 +7148,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const refuseApprovals of bools)
           for (const autoFix of bools)
             for (const projectWake of bools)
-              for (const watchedJobWake of bools) {
-                const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake };
-                expect(
-                  perm.is_autonomous_budget_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake),
-                  JSON.stringify({ kind: 'budget', ...runFlags }),
-                ).toBe(isAutonomousBudgetRun(runFlags));
-                expect(
-                  perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake),
-                  JSON.stringify({ kind: 'unattended', ...runFlags }),
-                ).toBe(isUnattendedRun(runFlags));
-              }
+              for (const watchedJobWake of bools)
+                for (const externalBot of bools) {
+                  const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake, externalBot };
+                  expect(
+                    perm.is_autonomous_budget_run!(
+                      autonomous,
+                      unattended,
+                      refuseApprovals,
+                      autoFix,
+                      projectWake,
+                      watchedJobWake,
+                      externalBot,
+                    ),
+                    JSON.stringify({ kind: 'budget', ...runFlags }),
+                  ).toBe(isAutonomousBudgetRun(runFlags));
+                  expect(
+                    perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake, externalBot),
+                    JSON.stringify({ kind: 'unattended', ...runFlags }),
+                  ).toBe(isUnattendedRun(runFlags));
+                }
 
     for (const byUser of bools)
       for (const anyDepUnattended of bools) {
@@ -11852,11 +11861,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       clampExternalBotProjectPermission,
       externalBotAppResourceAllowed,
       externalBotConvActionAllowed,
+      externalBotNeedsUserEmitAllowed,
       externalBotOAuthExchangeAllowed,
       externalBotProjectActionAllowed,
       externalBotRequestAllowed,
       externalBotRouteGate,
       externalBotRunAdmission,
+      externalBotRunEndWebhookAllowed,
       externalBotSendPermissionAllowed,
       externalBotToolAllowed,
       externalBotWebhookAllowed,
@@ -11897,23 +11908,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 3. clamp_permission (all 6 requested × cap pairs — never full-access)
+    // 3. clamp_permission (all 16 requested × cap pairs — never exceeds cap)
     const perms = [
       { ts: 'read-only' as const, bend: { $: 'PermReadOnly' } },
       { ts: 'edit' as const, bend: { $: 'PermEdit' } },
+      { ts: 'auto' as const, bend: { $: 'PermAuto' } },
       { ts: 'full' as const, bend: { $: 'PermFullAccess' } },
     ];
     const caps = [
       { ts: 'read-only' as const, bend: { $: 'CapReadOnly' } },
       { ts: 'edit' as const, bend: { $: 'CapEdit' } },
+      { ts: 'auto' as const, bend: { $: 'CapAuto' } },
+      { ts: 'full' as const, bend: { $: 'CapFull' } },
     ];
-    const permToTag = { 'read-only': 'PermReadOnly', edit: 'PermEdit' } as const;
+    const permToTag = { 'read-only': 'PermReadOnly', edit: 'PermEdit', auto: 'PermAuto', full: 'PermFullAccess' } as const;
     for (const req of perms) {
       for (const cap of caps) {
         const ts = clampExternalBotPermission(req.ts, cap.ts);
         const bend = ext.clamp_permission!(req.bend, cap.bend) as { $: string };
         expect(permToTag[ts]).toBe(bend.$);
-        expect(Boolean(ext.perm_is_full_access!(bend))).toBe(false);
+        if (cap.ts !== 'full') expect(Boolean(ext.perm_is_full_access!(bend))).toBe(false);
       }
     }
 
@@ -12068,14 +12082,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 11. clamp_project_permission (all 18 states: requested × cap × projectPerm)
+    // 11. clamp_project_permission (all 64 states: requested × cap × projectPerm)
     for (const req of perms) {
       for (const cap of caps) {
         for (const projPerm of perms) {
           const ts = clampExternalBotProjectPermission(req.ts, cap.ts, projPerm.ts);
           const bend = ext.clamp_project_permission!(req.bend, cap.bend, projPerm.bend) as { $: string };
           expect(permToTag[ts]).toBe(bend.$);
-          expect(ts).not.toBe('full');
+          if (cap.ts !== 'full' || projPerm.ts !== 'full') expect(ts).not.toBe('full');
         }
       }
     }
@@ -12091,6 +12105,27 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               const bend = Boolean(ext.mcp_app_resource_allowed!(enabled, tokenValid, tokenRevoked, tokenExpired, knownUri));
               expect(ts).toBe(bend);
             }
+          }
+        }
+      }
+    }
+
+    // 13. needs_user_webhook_emit (2 states) & run_end_webhook_allowed (16 states)
+    for (const alreadyNotified of bools) {
+      expect(externalBotNeedsUserEmitAllowed(alreadyNotified)).toBe(Boolean(ext.needs_user_webhook_emit!(alreadyNotified)));
+    }
+    for (const hasContinuation of bools) {
+      for (const aborted of bools) {
+        for (const waitingApproval of bools) {
+          for (const alreadyNotifiedInWait of bools) {
+            const ts = externalBotRunEndWebhookAllowed({
+              hasContinuation,
+              aborted,
+              waitingApproval,
+              alreadyNotifiedInWait,
+            });
+            const bend = Boolean(ext.run_end_webhook_allowed!(hasContinuation, aborted, waitingApproval, alreadyNotifiedInWait));
+            expect(ts).toBe(bend);
           }
         }
       }

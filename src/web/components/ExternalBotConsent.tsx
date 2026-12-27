@@ -104,7 +104,9 @@ export function ExternalBotConsent({ requestId }: { requestId: string }) {
                 />
                 <span>{eb.scopeWrite}</span>
               </label>
-              <p className="muted small">{c.maxPermLine(pending.maxPermission)}</p>
+              <p className={pending.maxPermission === 'full' ? 'small danger-text' : 'muted small'}>
+                {c.maxPermLine(pending.maxPermission)}
+              </p>
             </div>
 
             <div className="ext-bots-section">

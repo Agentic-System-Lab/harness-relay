@@ -312,8 +312,10 @@
             </li>
             <li>
               <p>
-                Under <b>Safety &amp; resource isolation</b>, choose whether external bots stay <b>Read-only</b> or may run
-                sandboxed file edits (<b>Full access</b> is never allowed), and click <b>Save settings</b>.
+                Under <b>Safety &amp; resource isolation</b>, keep the default <b>Approve for me</b> ceiling (sandboxed edits with
+                lead-member pre-review so routine commands do not spam approval prompts), lower it to <b>Allow file edits</b> or
+                <b>Read-only</b> (optionally refusing actions beyond the permission automatically), or explicitly confirm
+                <b>Full access</b> if you want unsandboxed runs — then click <b>Save settings</b>.
               </p>
             </li>
           </ol>
@@ -674,8 +676,10 @@ ingress:
             <h2 id="security-boundaries-title">Security boundaries</h2>
             <ul>
               <li>
-                <b>Capped permissions</b>: external bots are limited to <b>Read-only</b> or sandboxed <b>Allow file edits</b>,
-                never <b>Full access</b>.
+                <b>Configurable permission ceiling (Approve for me by default)</b>: external bots default to <b>Approve for me</b>
+                (sandboxed edits with lead-member pre-review), can be lowered to <b>Allow file edits</b> or <b>Read-only</b>
+                (with optional automatic refusal), or explicitly opted into <b>Full access</b> after a confirmation prompt. Bots
+                can never raise their own ceiling.
               </li>
               <li>
                 <b>Human stays in charge</b>: bots can never approve tool calls, send outbox drafts, read or write secrets, run

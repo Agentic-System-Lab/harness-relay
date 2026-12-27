@@ -4972,7 +4972,8 @@ law schedule_run_always_unattended:
   for f: Bool
   for pw: Bool
   for wj: Bool
-  {Perm.is_unattended_run(a, True{}, r, f, pw, wj) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_unattended_run(a, True{}, r, f, pw, wj, eb) == True{} : Bool}
 
 law refuse_approvals_run_always_unattended:
   for a: Bool
@@ -4980,12 +4981,13 @@ law refuse_approvals_run_always_unattended:
   for f: Bool
   for pw: Bool
   for wj: Bool
-  {Perm.is_unattended_run(a, u, True{}, f, pw, wj) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_unattended_run(a, u, True{}, f, pw, wj, eb) == True{} : Bool}
 
 law unclassified_autonomous_run_always_unattended:
   for u: Bool
   for r: Bool
-  {Perm.is_unattended_run(True{}, u, r, False{}, False{}, False{}) == True{} : Bool}
+  {Perm.is_unattended_run(True{}, u, r, False{}, False{}, False{}, False{}) == True{} : Bool}
 
 law project_wake_still_budget_autonomous:
   for a: Bool
@@ -4993,7 +4995,8 @@ law project_wake_still_budget_autonomous:
   for r: Bool
   for f: Bool
   for wj: Bool
-  {Perm.is_autonomous_budget_run(a, u, r, f, True{}, wj) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, True{}, wj, eb) == True{} : Bool}
 
 law watched_job_wake_still_budget_autonomous:
   for a: Bool
@@ -5001,7 +5004,8 @@ law watched_job_wake_still_budget_autonomous:
   for r: Bool
   for f: Bool
   for pw: Bool
-  {Perm.is_autonomous_budget_run(a, u, r, f, pw, True{}) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, pw, True{}, eb) == True{} : Bool}
 
 law auto_fix_still_budget_autonomous:
   for a: Bool
@@ -5009,16 +5013,29 @@ law auto_fix_still_budget_autonomous:
   for r: Bool
   for pw: Bool
   for wj: Bool
-  {Perm.is_autonomous_budget_run(a, u, r, True{}, pw, wj) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, True{}, pw, wj, eb) == True{} : Bool}
+
+law external_bot_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  for wj: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, pw, wj, True{}) == True{} : Bool}
 
 law interactive_project_wake_preserves_permission:
-  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}, False{}) == False{} : Bool}
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}, False{}, False{}) == False{} : Bool}
 
 law watched_job_wake_preserves_permission:
-  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, False{}, True{}, False{}) == False{} : Bool}
 
 law interactive_auto_fix_preserves_permission:
-  {Perm.is_unattended_run(True{}, False{}, False{}, True{}, False{}, False{}) == False{} : Bool}
+  {Perm.is_unattended_run(True{}, False{}, False{}, True{}, False{}, False{}, False{}) == False{} : Bool}
+
+law external_bot_preserves_approvals:
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, False{}, False{}, True{}) == False{} : Bool}
 
 # Monotonicity: every unattended run ALWAYS counts toward the autonomous budget safety net.
 law unattended_implies_autonomous_budget:
@@ -5028,7 +5045,8 @@ law unattended_implies_autonomous_budget:
   for f: Bool
   for pw: Bool
   for wj: Bool
-  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw, wj), Bool.not(Perm.is_unattended_run(a, u, r, f, pw, wj))) == True{} : Bool}
+  for eb: Bool
+  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw, wj, eb), Bool.not(Perm.is_unattended_run(a, u, r, f, pw, wj, eb))) == True{} : Bool}
 
 law unattended_release_keeps_project_opening_unattended:
   {Proj.project_opening_unattended(False{}, True{}) == True{} : Bool}
@@ -8995,10 +9013,18 @@ law external_bot_forbidden_tool_always_denied:
 law external_bot_read_scope_denies_write_tool:
   {ExtBots.tool_allowed(ExtBots.ToolWrite{}, ExtBots.ScopeRead{}) == False{} : Bool}
 
-law external_bot_clamp_never_full_access:
+law external_bot_clamp_respects_cap:
   for req: ExtBots.BotPerm
   for cap: ExtBots.BotPermCap
-  {ExtBots.perm_is_full_access(ExtBots.clamp_permission(req, cap)) == False{} : Bool}
+  {ExtBots.bot_perm_le(ExtBots.clamp_permission(req, cap), ExtBots.cap_to_perm(cap)) == True{} : Bool}
+
+law external_bot_non_full_cap_never_full_access:
+  for req: ExtBots.BotPerm
+  {ExtBots.perm_is_full_access(ExtBots.clamp_permission(req, ExtBots.CapAuto{})) == False{} : Bool}
+
+law external_bot_edit_cap_never_full_access:
+  for req: ExtBots.BotPerm
+  {ExtBots.perm_is_full_access(ExtBots.clamp_permission(req, ExtBots.CapEdit{})) == False{} : Bool}
 
 law external_bot_readonly_cap_forces_readonly:
   for req: ExtBots.BotPerm
@@ -9122,12 +9148,23 @@ law external_bot_never_stops_other_bot_chat:
   for bo: Bool
   {ExtBots.conv_action_allowed(bo, False{}, ExtBots.BotActStop{}) == False{} : Bool}
 
-law external_bot_send_never_full_access:
-  for cap: ExtBots.BotPermCap
-  {ExtBots.send_permission_allowed(ExtBots.PermFullAccess{}, cap) == False{} : Bool}
+law external_bot_send_full_refused_under_auto_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermFullAccess{}, ExtBots.CapAuto{}) == False{} : Bool}
+
+law external_bot_send_full_refused_under_edit_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermFullAccess{}, ExtBots.CapEdit{}) == False{} : Bool}
+
+law external_bot_send_full_refused_under_readonly_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermFullAccess{}, ExtBots.CapReadOnly{}) == False{} : Bool}
 
 law external_bot_send_edit_refused_under_readonly_cap:
   {ExtBots.send_permission_allowed(ExtBots.PermEdit{}, ExtBots.CapReadOnly{}) == False{} : Bool}
+
+law external_bot_send_auto_refused_under_edit_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermAuto{}, ExtBots.CapEdit{}) == False{} : Bool}
+
+law external_bot_send_auto_refused_under_readonly_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermAuto{}, ExtBots.CapReadOnly{}) == False{} : Bool}
 
 law external_bot_send_readonly_always_allowed:
   for cap: ExtBots.BotPermCap
@@ -9174,11 +9211,11 @@ law external_bot_project_edit_goal_always_denied:
   for sp: ExtBots.BotScope
   {ExtBots.project_action_allowed(bo, sc, sp, ExtBots.ProjActEditGoal{}) == False{} : Bool}
 
-law external_bot_project_perm_never_full_access:
+law external_bot_project_perm_respects_cap_and_project:
   for req: ExtBots.BotPerm
   for cap: ExtBots.BotPermCap
   for pp: ExtBots.BotPerm
-  {ExtBots.perm_is_full_access(ExtBots.clamp_project_permission(req, cap, pp)) == False{} : Bool}
+  {Bool.and(ExtBots.bot_perm_le(ExtBots.clamp_project_permission(req, cap, pp), ExtBots.cap_to_perm(cap)), ExtBots.bot_perm_le(ExtBots.clamp_project_permission(req, cap, pp), pp)) == True{} : Bool}
 
 law external_bot_project_readonly_clamps_to_readonly:
   for req: ExtBots.BotPerm
@@ -9198,5 +9235,18 @@ law external_bot_mcp_app_disabled_denied:
   for te: Bool
   for ku: Bool
   {ExtBots.mcp_app_resource_allowed(False{}, tv, tr, te, ku) == False{} : Bool}
+
+law external_bot_needs_user_webhook_dedupes_active_wait:
+  {ExtBots.needs_user_webhook_emit(True{}) == False{} : Bool}
+
+law external_bot_run_end_suppresses_planner_handoff:
+  for wa: Bool
+  for an: Bool
+  {ExtBots.run_end_webhook_allowed(True{}, False{}, wa, an) == False{} : Bool}
+
+law external_bot_run_end_dedupes_already_notified_wait:
+  for hc: Bool
+  for ab: Bool
+  {ExtBots.run_end_webhook_allowed(hc, ab, True{}, True{}) == False{} : Bool}
 
 

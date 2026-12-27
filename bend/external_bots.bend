@@ -15,12 +15,64 @@ type BotToolKind is Data:
 type BotPerm is Data:
   PermReadOnly{}
   PermEdit{}
+  PermAuto{}
   PermFullAccess{}
 
-# Configurable ceiling for external bots: full access is structurally unrepresentable.
+# Configurable ceiling for external bots (`read-only` < `edit` < `auto` < `full`).
+# Default is CapAuto{} ("Approve for me": sandboxed edits + lead-member pre-review);
+# CapFull{} requires explicit user confirmation in Settings.
 type BotPermCap is Data:
   CapReadOnly{}
   CapEdit{}
+  CapAuto{}
+  CapFull{}
+
+def cap_to_perm(cap: BotPermCap) -> BotPerm:
+  match cap:
+    case CapReadOnly{}:
+      PermReadOnly{}
+    case CapEdit{}:
+      PermEdit{}
+    case CapAuto{}:
+      PermAuto{}
+    case CapFull{}:
+      PermFullAccess{}
+
+def bot_perm_le(a: BotPerm, b: BotPerm) -> Bool:
+  match a b:
+    case PermReadOnly{} _:
+      True{}
+    case PermEdit{} PermReadOnly{}:
+      False{}
+    case PermEdit{} _:
+      True{}
+    case PermAuto{} PermReadOnly{}:
+      False{}
+    case PermAuto{} PermEdit{}:
+      False{}
+    case PermAuto{} _:
+      True{}
+    case PermFullAccess{} PermFullAccess{}:
+      True{}
+    case PermFullAccess{} _:
+      False{}
+
+def bot_perm_min(a: BotPerm, b: BotPerm) -> BotPerm:
+  match a b:
+    case PermReadOnly{} _:
+      PermReadOnly{}
+    case _ PermReadOnly{}:
+      PermReadOnly{}
+    case PermEdit{} _:
+      PermEdit{}
+    case _ PermEdit{}:
+      PermEdit{}
+    case PermAuto{} _:
+      PermAuto{}
+    case _ PermAuto{}:
+      PermAuto{}
+    case PermFullAccess{} PermFullAccess{}:
+      PermFullAccess{}
 
 type BotRunDecision is Data:
   BotRunAdmit{}
@@ -66,17 +118,9 @@ def tool_allowed(tool: BotToolKind, scope: BotScope) -> Bool:
       False{}
 
 # Permission clamping for external bot tasks (`clampExternalBotPermission`).
-# External bots can NEVER start or escalate a conversation to full-access.
+# Never exceeds the configured ceiling `cap` (`PermReadOnly < PermEdit < PermAuto < PermFullAccess`).
 def clamp_permission(requested: BotPerm, cap: BotPermCap) -> BotPerm:
-  match requested cap:
-    case _ CapReadOnly{}:
-      PermReadOnly{}
-    case PermReadOnly{} CapEdit{}:
-      PermReadOnly{}
-    case PermEdit{} CapEdit{}:
-      PermEdit{}
-    case PermFullAccess{} CapEdit{}:
-      PermEdit{}
+  bot_perm_min(requested, cap_to_perm(cap))
 
 def perm_is_full_access(p: BotPerm) -> Bool:
   match p:
@@ -185,18 +229,10 @@ def conv_action_allowed(is_bot_owned: Bool, same_client: Bool, action: BotConvAc
       False{}
 
 # Follow-up send permission gate (`externalBotSendPermissionAllowed`).
-# Re-validates an existing bot conversation's permission against the current cap:
-# full access is NEVER allowed, and edit is denied if the cap was lowered to read-only.
+# Re-validates an existing bot conversation's permission level against the current cap:
+# denied whenever the conversation exceeds the current configured ceiling.
 def send_permission_allowed(conv_perm: BotPerm, cap: BotPermCap) -> Bool:
-  match conv_perm cap:
-    case PermReadOnly{} _:
-      True{}
-    case PermEdit{} CapEdit{}:
-      True{}
-    case PermEdit{} CapReadOnly{}:
-      False{}
-    case PermFullAccess{} _:
-      False{}
+  bot_perm_le(conv_perm, cap_to_perm(cap))
 
 # External route gate (`externalBotRouteGate`).
 # Default-OFF fails closed with 404 BEFORE Host allowlist checks so no 403 vs 404 oracle leaks.
@@ -252,16 +288,33 @@ def project_action_allowed(
       False{}
 
 # Effective permission for a bot task started inside a Project (`clampExternalBotProjectPermission`).
-# Respects BOTH the external-bot ceiling AND the project's default permission ceiling, and is
-# structurally incapable of returning PermFullAccess.
+# Respects BOTH the external-bot ceiling AND the project's default permission ceiling.
 def clamp_project_permission(requested: BotPerm, cap: BotPermCap, project_perm: BotPerm) -> BotPerm:
-  match project_perm:
-    case PermReadOnly{}:
-      PermReadOnly{}
-    case PermEdit{}:
-      clamp_permission(requested, cap)
-    case PermFullAccess{}:
-      clamp_permission(requested, cap)
+  bot_perm_min(requested, bot_perm_min(cap_to_perm(cap), project_perm))
+
+# Per-wait approval webhook coalescing (`externalBotNeedsUserEmitAllowed`).
+# Prevents flooding an external bot with duplicate `task.needs_user` pings while a run is already waiting.
+def needs_user_webhook_emit(already_notified_in_wait: Bool) -> Bool:
+  Bool.not(already_notified_in_wait)
+
+# Run-end webhook emission gate (`externalBotRunEndWebhookAllowed`).
+# Suppresses premature `task.done` when an auto-team planner immediately hands off (`has_continuation`),
+# and suppresses duplicate `task.needs_user` when the active approval wait already notified the bot.
+def run_end_webhook_allowed(
+  has_continuation: Bool,
+  aborted: Bool,
+  waiting_approval: Bool,
+  already_notified_in_wait: Bool
+) -> Bool:
+  match has_continuation aborted:
+    case True{} False{}:
+      False{}
+    case _ _:
+      match waiting_approval already_notified_in_wait:
+        case True{} True{}:
+          False{}
+        case _ _:
+          True{}
 
 # MCP Apps (`io.modelcontextprotocol/ui`) resource read gate (`externalBotAppResourceAllowed`).
 # Requires enabled feature, valid non-revoked non-expired token, AND a known registered ui:// resource URI.

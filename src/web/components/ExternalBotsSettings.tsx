@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { EXTERNAL_BOT_LIMITS, normalizeExternalBotPublicOrigin, normalizeExternalBotWebhookUrl } from '../../shared/externalBots';
 import type {
+  ExternalBotApprovalPolicy,
   ExternalBotClientView,
   ExternalBotCreatedToken,
   ExternalBotMaxPermission,
@@ -33,7 +34,8 @@ export function ExternalBotsCard() {
 
   // Editable settings form state
   const [publicOrigin, setPublicOrigin] = useState('');
-  const [maxPermission, setMaxPermission] = useState<ExternalBotMaxPermission>('read-only');
+  const [maxPermission, setMaxPermission] = useState<ExternalBotMaxPermission>('auto');
+  const [approvals, setApprovals] = useState<ExternalBotApprovalPolicy>('ask');
   const [maxConcurrentRuns, setMaxConcurrentRuns] = useState<number>(EXTERNAL_BOT_LIMITS.defaultConcurrentRuns);
   const [defaultBudgetUsd, setDefaultBudgetUsd] = useState('');
   const [groupName, setGroupName] = useState<string>(EXTERNAL_BOT_LIMITS.defaultGroupName);
@@ -60,6 +62,7 @@ export function ExternalBotsCard() {
   const syncForm = useCallback((v: ExternalBotsView) => {
     setPublicOrigin(v.settings.publicOrigin ?? '');
     setMaxPermission(v.settings.maxPermission);
+    setApprovals(v.settings.approvals);
     setMaxConcurrentRuns(v.settings.maxConcurrentRuns);
     setDefaultBudgetUsd(v.settings.defaultBudgetUsd !== undefined ? String(v.settings.defaultBudgetUsd) : '');
     setGroupName(v.settings.groupName);
@@ -122,11 +125,17 @@ export function ExternalBotsCard() {
       setError(eb.defaultBudgetUsd);
       return;
     }
+    const enablingFull = maxPermission === 'full' && view?.settings.maxPermission !== 'full';
+    if (enablingFull && !confirm(eb.confirmFullAccess)) {
+      return;
+    }
     setBusy(true);
     try {
       const next = await api.updateExternalBots({
         publicOrigin: originCheck.value ?? null,
         maxPermission,
+        approvals,
+        ...(enablingFull ? { confirmFullAccess: true } : {}),
         maxConcurrentRuns,
         defaultBudgetUsd: parsedBudget,
         groupName: groupName.trim() || EXTERNAL_BOT_LIMITS.defaultGroupName,
@@ -305,12 +314,29 @@ export function ExternalBotsCard() {
                     <select
                       value={maxPermission}
                       disabled={busy}
-                      onChange={(e) => setMaxPermission(e.target.value === 'edit' ? 'edit' : 'read-only')}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === 'read-only' || v === 'edit' || v === 'auto' || v === 'full') setMaxPermission(v);
+                      }}
                     >
-                      <option value="read-only">{eb.permReadOnly}</option>
+                      <option value="auto">{eb.permAuto}</option>
                       <option value="edit">{eb.permEdit}</option>
+                      <option value="read-only">{eb.permReadOnly}</option>
+                      <option value="full">{eb.permFull}</option>
                     </select>
+                    {maxPermission === 'full' && <span className="small danger-text">{eb.permFullWarning}</span>}
                   </label>
+
+                  {maxPermission !== 'full' && (
+                    <label className="ext-bots-field">
+                      <span className="small">{eb.approvals}</span>
+                      <select value={approvals} disabled={busy} onChange={(e) => setApprovals(e.target.value === 'deny' ? 'deny' : 'ask')}>
+                        <option value="ask">{eb.approvalsAsk}</option>
+                        <option value="deny">{eb.approvalsDeny}</option>
+                      </select>
+                      <span className="muted small">{eb.approvalsHint}</span>
+                    </label>
+                  )}
 
                   <label className="ext-bots-field">
                     <span className="small">{eb.maxConcurrentRuns}</span>

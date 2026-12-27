@@ -1661,6 +1661,7 @@ export const api = {
     patch: Omit<Partial<ExternalBotsSettings>, 'publicOrigin' | 'defaultBudgetUsd'> & {
       publicOrigin?: string | null;
       defaultBudgetUsd?: number | null;
+      confirmFullAccess?: boolean;
     },
   ) => request<ExternalBotsView>('PUT', '/api/external-bots', patch),
   createExternalBotToken: (b: { name: string; preset?: ExternalBotPreset; scope: ExternalBotScope; webhookUrl?: string }) =>
