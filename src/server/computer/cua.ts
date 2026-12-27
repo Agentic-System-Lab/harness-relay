@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import type { ComputerEngineView, DesktopWslStatus, PreviewDockerView } from '../../shared/types';
 import { isWsl } from '../executable';
 import { portableInstallEnv } from '../portableInstall';
@@ -235,7 +235,7 @@ export async function probeComputerEngine(o: {
   // Check for a working Podman socket first (Cua supports Podman even without a `docker` CLI).
   const podmanCandidates = [
     unixSocketPath(env.CONTAINER_HOST),
-    env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'podman', 'podman.sock') : undefined,
+    env.XDG_RUNTIME_DIR?.trim() ? posix.join(env.XDG_RUNTIME_DIR.trim(), 'podman', 'podman.sock') : undefined,
   ].filter((p): p is string => Boolean(p));
   const podmanReady = podmanCandidates.some(canAccess);
 
@@ -249,7 +249,7 @@ export async function probeComputerEngine(o: {
   const directDockerCandidates = [
     unixSocketPath(env.DOCKER_HOST),
     '/var/run/docker.sock',
-    env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'docker.sock') : undefined,
+    env.XDG_RUNTIME_DIR?.trim() ? posix.join(env.XDG_RUNTIME_DIR.trim(), 'docker.sock') : undefined,
   ].filter((p): p is string => Boolean(p));
 
   let state: ComputerEngineView['state'];

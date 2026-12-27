@@ -251,13 +251,13 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Projects: reusable requirements clarification chat, full brief, verified cards, shared working ledger, and Project messages.
+    // Projects: requirements clarification, verified cards, ledger, pinned header / blocker shortcuts, and read-only side panel answers.
     await listed(page, 'Projects').click();
-    await expect(tour(page)).toContainText('Clarify requirements in one reusable chat');
-    await expect(tour(page)).toContainText('full brief');
+    await expect(tour(page)).toContainText('Clarify requirements in one chat');
     await expect(tour(page)).toContainText('verified cards');
-    await expect(tour(page)).toContainText('shared working ledger');
-    await expect(tour(page)).toContainText('ask the lead or message tasks by text or voice in Project messages');
+    await expect(tour(page)).toContainText('ledger');
+    await expect(tour(page)).toContainText('ask the lead from the pinned header or blocker shortcuts');
+    await expect(tour(page)).toContainText('read-only side panel');
     // Automations: schedules, events, quiet runs, Attention Digest, and optional soft budget in More settings.
     await listed(page, 'Automations').click();
     await expect(tour(page)).toContainText('Quiet background runs');
