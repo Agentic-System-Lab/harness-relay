@@ -6051,6 +6051,8 @@ export interface TaskBoard {
   cards: TaskCard[];
   /** The newest messages (at most `TASK_LIMITS.messagesShown`), oldest first. */
   messages: TaskMessage[];
+  /** Recent and active Ask-the-Project Q&A threads (newest `updatedAt` first), independent of the 100-message preview cap. */
+  asks?: ProjectAskBoardItem[];
   /** How many messages each thread sent another by name, over all the messages kept, the earliest first. */
   links: TaskLink[];
   /** All messages awaiting the user's action, oldest first, including those outside the preview. */
@@ -6252,8 +6254,37 @@ export interface ProjectAskSummary {
   turns: number;
   leadProvider: Provider;
   leadName: string;
+  /** Last activity timestamp of this Q&A thread (from `project_ask_threads.updated_at`), used for ordering and cross-reload unread tracking. */
+  updatedAt?: number;
   /** Attachments uploaded with the initial user question, shown on the Project Messages row without exposing them to execution tasks. */
   attachments?: Extract<MessagePart, { type: 'attachment' }>[];
+}
+
+/** Header button status indicator for project-page Ask-the-Lead (`projectAskButtonStatus`). */
+export type ProjectAskButtonStatus = 'idle' | 'streaming' | 'unread-done' | 'unread-error';
+
+/** Target opened when clicking the project header "Ask lead" button (`projectAskHeaderOpenTarget`). */
+export type ProjectAskOpenTarget = 'streaming' | 'latest' | 'new';
+
+/** Context-aware starter chip scenario on the project page (`projectAskScenario`). */
+export type ProjectAskScenario = 'clarifying' | 'planning' | 'trouble' | 'complete' | 'active';
+
+/** Read-only entry points that can invoke Ask the Project (`projectAskEntryWakesTask`). */
+export type ProjectAskEntryKind = 'header' | 'quick-bar' | 'starter-chip' | 'diagnose' | 'prioritize' | 'composer-ask';
+
+/** Server-hydrated summary of one Ask-the-Project thread on `TaskBoard.asks` (ordered newest `updatedAt` first). */
+export interface ProjectAskBoardItem {
+  threadId: string;
+  messageId: string;
+  question: string;
+  status: ProjectAskMessageStatus;
+  turns: number;
+  updatedAt: number;
+}
+
+/** Lightweight entry for the project Ask-the-Lead side panel history switcher. */
+export interface ProjectAskListItem extends ProjectAskBoardItem {
+  unread: boolean;
 }
 
 /** One message (user question or read-only lead answer) inside a persisted `ProjectAskThread`. */

@@ -42,6 +42,7 @@ import {
   type PreviewSuggestion,
 } from '../appPreview';
 import { OPEN_COMPUTER } from '../computer';
+import { briefDialogVisible } from '../../shared/notify';
 import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } from '../../shared/review';
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
@@ -629,6 +630,8 @@ export function ChatView({
   const [teamFocusBudget, setTeamFocusBudget] = useState(false);
   const [briefDialogOpen, setBriefDialogOpen] = useState(() => Boolean(brief));
   const [briefOpenedFromLink, setBriefOpenedFromLink] = useState(() => Boolean(brief));
+  const [briefStarting, setBriefStarting] = useState(false);
+  const briefStartingRef = useRef(false);
   const [briefStopping, setBriefStopping] = useState(false);
 
   // Open `ProjectBriefDialog` when arriving via `#/c/<id>/brief` or clicking a brief notification while already here.
@@ -639,6 +642,10 @@ export function ChatView({
     }
   }, [brief]);
   useEffect(() => {
+    briefStartingRef.current = false;
+    setBriefStarting(false);
+  }, [id]);
+  useEffect(() => {
     const onOpenBrief = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== id) return;
       setBriefOpenedFromLink(true);
@@ -648,8 +655,23 @@ export function ChatView({
     return () => window.removeEventListener(OPEN_BRIEF, onOpenBrief);
   }, [id]);
   const listedGroupId = conversations?.find((c) => c.id === id)?.groupId;
+  const briefDialogAllowed = briefDialogVisible(state.conv?.briefSynthesis?.state);
+  useEffect(() => {
+    if (!briefDialogOpen || briefDialogAllowed) return;
+    setBriefDialogOpen(false);
+    setBriefOpenedFromLink(false);
+    if (onClearBriefRoute) {
+      onClearBriefRoute(id);
+    } else if (window.location.hash === hashFor({ page: 'chat', id, brief: true })) {
+      history.replaceState(null, '', hashFor({ page: 'chat', id }));
+    }
+  }, [briefDialogOpen, briefDialogAllowed, id, onClearBriefRoute]);
   const briefDialogMounted = Boolean(
-    briefDialogOpen && state.conv?.taskRole === 'discovery' && listedGroupId && groups?.some((g) => g.id === listedGroupId && g.task),
+    briefDialogOpen &&
+    briefDialogAllowed &&
+    state.conv?.taskRole === 'discovery' &&
+    listedGroupId &&
+    groups?.some((g) => g.id === listedGroupId && g.task),
   );
   useEffect(() => {
     onBriefDialogChange?.(briefDialogMounted ? id : undefined);
@@ -2977,6 +2999,20 @@ export function ChatView({
               setBriefOpenedFromLink(false);
               setBriefDialogOpen(true);
             };
+            const startBriefInBackground = (force = false) => {
+              if (briefStartingRef.current) return;
+              briefStartingRef.current = true;
+              setBriefStarting(true);
+              setError('');
+              void api
+                .synthesizeProjectBrief(taskGroup.id, conv.id, force)
+                .then(() => onChanged())
+                .catch((e: Error) => setError(e.message))
+                .finally(() => {
+                  briefStartingRef.current = false;
+                  setBriefStarting(false);
+                });
+            };
             return (
               <div className={barClass} role="region" aria-label={d.barLabel}>
                 <div className="discovery-bar-copy">
@@ -3011,7 +3047,12 @@ export function ChatView({
                   )}
                   {mode === 'plan-proposed' && (
                     <>
-                      <button type="button" className="ghost small-button" disabled={!canAct} onClick={openBriefDialog}>
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={!canAct || briefStarting}
+                        onClick={() => startBriefInBackground(false)}
+                      >
                         {d.barUpdateGoal}
                       </button>
                       <a className="primary small-button" href={hashFor({ page: 'task', id: taskGroup.id })}>
@@ -3024,15 +3065,14 @@ export function ChatView({
                       {d.barOpenAdjustments}
                     </a>
                   )}
-                  {mode !== 'plan-planning' && mode !== 'plan-starting' && mode !== 'plan-proposed' && mode !== 'with-tasks' && (
-                    <button type="button" className="primary small-button" disabled={!canAct} onClick={openBriefDialog}>
-                      {mode === 'synthesizing'
-                        ? d.barViewProgress
-                        : mode === 'ready'
-                          ? d.barReviewDraft
-                          : mode === 'failed'
-                            ? d.barReviewError
-                            : d.finalize}
+                  {(mode === 'initial' || mode === 'ready' || mode === 'failed') && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={!canAct || (mode === 'initial' && briefStarting)}
+                      onClick={() => (mode === 'initial' ? startBriefInBackground(false) : openBriefDialog())}
+                    >
+                      {mode === 'ready' ? d.barReviewDraft : mode === 'failed' ? d.barReviewError : d.finalize}
                     </button>
                   )}
                 </div>
@@ -3130,6 +3170,7 @@ export function ChatView({
         </Deferred>
       )}
       {briefDialogOpen &&
+        briefDialogAllowed &&
         taskGroup &&
         conv.taskRole === 'discovery' &&
         (() => {

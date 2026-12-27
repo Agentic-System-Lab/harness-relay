@@ -1,9 +1,16 @@
 import {
   PROJECT_ASK_TARGET,
+  type ProjectAskBoardItem,
+  type ProjectAskButtonStatus,
+  type ProjectAskEntryKind,
+  type ProjectAskListItem,
   type ProjectAskMessageStatus,
+  type ProjectAskOpenTarget,
+  type ProjectAskScenario,
   type ProjectAskThread,
   type ProjectMessageSort,
   type ProjectMessageTargetKind,
+  type ProjectProgressPhase,
   type TaskMessage,
 } from './types';
 
@@ -311,4 +318,171 @@ export function mergeProjectAskThread(prev: ProjectAskThread | null | undefined,
     updatedAt: Math.max(prev.updatedAt, next.updatedAt),
     messages: merged,
   };
+}
+
+export type ProjectAskTerminalStatus = 'none' | 'done' | 'error' | 'aborted';
+
+/**
+ * Pure unread gate for a project's Ask-the-Lead history (`project_ask_is_unread` in `bend/projects.bend`):
+ * unread iff a terminal ask exists, its `updatedAt` is strictly newer than the browser's stored seen
+ * timestamp, and the user is not currently viewing it in the open side panel.
+ */
+export function projectAskIsUnread(hasTerminal: boolean, updatedAfterSeen: boolean, viewingNow: boolean): boolean {
+  return hasTerminal && updatedAfterSeen && !viewingNow;
+}
+
+/**
+ * Pure monotonic seen-timestamp advancement gate (`project_ask_seen_advances` in `bend/projects.bend`).
+ */
+export function projectAskSeenAdvances(nextUpdatedAt: number, prevSeenAt: number): boolean {
+  return Number.isFinite(nextUpdatedAt) && nextUpdatedAt > prevSeenAt;
+}
+
+/**
+ * Header Ask-the-Lead button status indicator (`project_ask_button_status` in `bend/projects.bend`):
+ * - Any live streaming ask takes priority (`'streaming'`).
+ * - Otherwise an unread terminal answer while not currently viewed surfaces `'unread-done'` or
+ *   `'unread-error'`, never for `'aborted'` or `'none'`.
+ */
+export function projectAskButtonStatus(
+  hasStreaming: boolean,
+  latestTerminal: ProjectAskTerminalStatus,
+  unread: boolean,
+  viewingLatest: boolean,
+): ProjectAskButtonStatus {
+  if (hasStreaming) return 'streaming';
+  if (!unread || viewingLatest) return 'idle';
+  if (latestTerminal === 'done') return 'unread-done';
+  if (latestTerminal === 'error') return 'unread-error';
+  return 'idle';
+}
+
+/**
+ * Target opened when clicking the project header "Ask lead" button (`project_ask_header_open_target` in `bend/projects.bend`):
+ * active streaming ask first, else most recently updated ask thread, else blank new-question mode.
+ */
+export function projectAskHeaderOpenTarget(hasStreaming: boolean, hasHistory: boolean): ProjectAskOpenTarget {
+  if (hasStreaming) return 'streaming';
+  if (hasHistory) return 'latest';
+  return 'new';
+}
+
+/**
+ * Context-aware starter chip scenario classifier (`project_ask_scenario` in `bend/projects.bend`).
+ */
+export function projectAskScenario(phase: ProjectProgressPhase, hasTrouble: boolean, isComplete: boolean): ProjectAskScenario {
+  if (phase === 'clarifying') return 'clarifying';
+  if (phase === 'planning' || phase === 'plan-review' || phase === 'no-tasks') return 'planning';
+  if (hasTrouble) return 'trouble';
+  if (isComplete) return 'complete';
+  return 'active';
+}
+
+/**
+ * Whether Project Progress surfaces the contextual "Ask lead to diagnose" shortcut
+ * (`project_ask_shows_diagnose` in `bend/projects.bend`): only when execution tasks are active and
+ * there is a concrete blocker/stall/failure signal.
+ */
+export function projectAskShowsDiagnose(phase: ProjectProgressPhase, hasTrouble: boolean): boolean {
+  return phase === 'active' && hasTrouble;
+}
+
+/**
+ * Every Ask-the-Project entry point is strictly read-only and NEVER wakes execution tasks
+ * (`project_ask_entry_wakes_task` in `bend/projects.bend`).
+ */
+export function projectAskEntryWakesTask(_entry: ProjectAskEntryKind): false {
+  return false;
+}
+
+/**
+ * Derives the sorted Ask-the-Project history list, header button status, and preferred header open target
+ * from `TaskBoard.asks` (when supplied, immune to the 100-message preview cap) or `TaskBoard.messages`,
+ * combined with the browser's persisted per-project seen timestamp.
+ */
+export function summarizeProjectAsks(
+  messages: readonly TaskMessage[],
+  seenAt: number,
+  openAskId: string | null,
+  boardAsks?: readonly ProjectAskBoardItem[],
+): {
+  threads: ProjectAskListItem[];
+  streamingThreadId: string | null;
+  latestThreadId: string | null;
+  latestTerminalUpdatedAt: number | null;
+  buttonStatus: ProjectAskButtonStatus;
+  headerOpenTarget: ProjectAskOpenTarget;
+  headerTargetId: string | null;
+} {
+  const seenIds = new Set<string>();
+  const raw: { item: ProjectAskListItem; seq: number }[] = [];
+  if (boardAsks && boardAsks.length > 0) {
+    for (let i = 0; i < boardAsks.length; i++) {
+      const a = boardAsks[i]!;
+      if (seenIds.has(a.threadId)) continue;
+      seenIds.add(a.threadId);
+      const isTerminalReadable = a.status === 'done' || a.status === 'error';
+      const unread = projectAskIsUnread(isTerminalReadable, a.updatedAt > seenAt, openAskId === a.threadId);
+      raw.push({ seq: boardAsks.length - i, item: { ...a, unread } });
+    }
+  } else {
+    for (const m of messages) {
+      if (!m.toLead || !m.askId || !m.ask || seenIds.has(m.askId)) continue;
+      seenIds.add(m.askId);
+      const updatedAt = m.ask.updatedAt ?? m.createdAt;
+      const isTerminalReadable = m.ask.status === 'done' || m.ask.status === 'error';
+      const unread = projectAskIsUnread(isTerminalReadable, updatedAt > seenAt, openAskId === m.askId);
+      raw.push({
+        seq: m.seq,
+        item: {
+          threadId: m.askId,
+          messageId: m.id,
+          question: m.text.trim() || m.ask.attachments?.map((a) => a.name).join(', ') || '',
+          status: m.ask.status,
+          turns: m.ask.turns,
+          updatedAt,
+          unread,
+        },
+      });
+    }
+  }
+  raw.sort((a, b) => b.item.updatedAt - a.item.updatedAt || b.seq - a.seq);
+  const threads = raw.map((r) => r.item);
+  const streamingItem = threads.find((th) => th.status === 'streaming');
+  const latestItem = threads[0];
+  // Prefer the most recent readable terminal ask (`done` or `error`) so an aborted newer ask never masks
+  // an unread older answer that still displays an unread dot in the history switcher.
+  const latestReadableTerminal = threads.find((th) => th.status === 'done' || th.status === 'error');
+  const latestTerminalStatus: ProjectAskTerminalStatus = latestReadableTerminal
+    ? (latestReadableTerminal.status as Exclude<ProjectAskTerminalStatus, 'none'>)
+    : threads.some((th) => th.status === 'aborted')
+      ? 'aborted'
+      : 'none';
+  const latestTerminalUnread = latestReadableTerminal ? projectAskIsUnread(true, latestReadableTerminal.updatedAt > seenAt, false) : false;
+  const viewingLatest = Boolean(latestReadableTerminal && openAskId === latestReadableTerminal.threadId);
+  const buttonStatus = projectAskButtonStatus(Boolean(streamingItem), latestTerminalStatus, latestTerminalUnread, viewingLatest);
+  const headerOpenTarget = projectAskHeaderOpenTarget(Boolean(streamingItem), threads.length > 0);
+  const headerTargetId =
+    headerOpenTarget === 'streaming'
+      ? (streamingItem?.threadId ?? null)
+      : headerOpenTarget === 'latest'
+        ? (latestItem?.threadId ?? null)
+        : null;
+  return {
+    threads,
+    streamingThreadId: streamingItem?.threadId ?? null,
+    latestThreadId: latestItem?.threadId ?? null,
+    latestTerminalUpdatedAt: latestReadableTerminal?.updatedAt ?? null,
+    buttonStatus,
+    headerOpenTarget,
+    headerTargetId,
+  };
+}
+
+/**
+ * Whether deleting an Ask-the-Project thread is permitted: only when the thread exists and belongs to the
+ * requested project (`sameProject`). Mirrors `project_ask_delete_allowed` in `bend/projects.bend`.
+ */
+export function projectAskDeleteAllowed(exists: boolean, sameProject: boolean): boolean {
+  return exists && sameProject;
 }
