@@ -287,5 +287,20 @@ describe('apps that can be selected in a new draft', () => {
     );
     expect(await winRead('edit', 'local')).toMatchObject({ browser: 'needs-assistant', notion: 'needs-assistant' });
     expect(await winRead('full', 'local')).toMatchObject({ browser: 'ready', notion: 'ready' });
+
+    // A custom ACP harness whose own sandbox probe failed (sandboxOk: false) is refused below full access
+    // even when the host OS sandbox itself is available (matching ProviderService.refusedBelowFullAccess).
+    const saved = settings.customAcp.get('qwen-code')!;
+    settings.customAcp.save({
+      ...saved,
+      probe: {
+        ...saved.probe,
+        capabilities: { ...saved.probe.capabilities, sandboxOk: false },
+      },
+      warningsAcknowledged: true,
+    });
+    expect(await linuxOk('read-only', 'local')).toMatchObject({ browser: 'needs-assistant', notion: 'needs-assistant' });
+    expect(await linuxOk('edit', 'local')).toMatchObject({ browser: 'needs-assistant', notion: 'needs-assistant' });
+    expect(await linuxOk('full', 'local')).toMatchObject({ browser: 'ready', notion: 'ready' });
   });
 });

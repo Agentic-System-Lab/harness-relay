@@ -1353,7 +1353,9 @@ export class ToolLibrary {
     }
     if (spec.kind === 'cli') return undefined;
     const connected = this.relayConnected(spec.group, connectionReady);
-    const active = Boolean((this.data.relayTools?.[spec.group]?.length ?? 0) > 0 || this.data.onDemandRelay?.includes(spec.group));
+    const active = Boolean(
+      this.filterProviders(this.data.relayTools?.[spec.group] ?? []).length > 0 || this.data.onDemandRelay?.includes(spec.group),
+    );
     if (!active) return undefined;
     return { key: toolKey('relay', spec.group), name: `relay:${spec.group}`, usable: connected };
   }

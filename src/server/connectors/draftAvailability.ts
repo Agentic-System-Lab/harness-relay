@@ -1,5 +1,6 @@
 import { APP_SERVERS, DRAFT_APPS, LOCAL_DRAFT_APPS, type DraftApp, type DraftAppAvailability, type DraftAppState } from '../../shared/apps';
 import {
+  customAcpSlug,
   isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
@@ -72,6 +73,7 @@ export function draftAvailability(
       }
       if (permission !== 'full' && isCustomAcpProvider(p)) {
         if (platform === 'win32') return false;
+        if (settings.customAcp.get(customAcpSlug(p))?.probe.capabilities.sandboxOk === false) return false;
         if (!(await sandboxOnce()).ok) return false;
       }
       return configured.some((a) => {

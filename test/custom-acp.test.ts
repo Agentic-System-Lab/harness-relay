@@ -23,7 +23,7 @@ import { Orchestrator } from '../src/server/orchestrator';
 import { ProviderService } from '../src/server/providers';
 import type { RelaySandboxCommand, sandboxCommand } from '../src/server/relaySandbox';
 import { SettingsStore } from '../src/server/settings';
-import { Store } from '../src/server/store';
+import { skillUsesOf, Store } from '../src/server/store';
 import { evaluateCustomAcpVerdict } from '../src/shared/customAcp';
 import type { AgentEvent } from '../src/server/agents/types';
 import type { CustomAcpHarnessView, CustomAcpProbeReport } from '../src/shared/types';
@@ -863,6 +863,72 @@ describe('Custom ACP harness automated probe, store, HTTP API, and runtime runne
         expect(afterDel.skills.find((s) => s.name === 'code-review')!.providers).not.toContain('acp:good-cli');
         expect(afterDel.relayTools.find((g) => g.group === 'browser')!.providers).toEqual([]);
         expect('acp:good-cli' in afterDel.memory).toBe(false);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('preserves custom ACP providers in skillUsesOf and SQLite message/memory persistence', () => {
+      const parsed = skillUsesOf([
+        { name: 'code-review', source: 'library', provider: 'acp:good-cli', agentId: 'a1', agentName: 'Good' },
+        { name: 'bad-skill', source: 'library', provider: 'acp:INVALID!' },
+        { name: 'unknown-skill', source: 'library', provider: 'not-a-provider' },
+      ]);
+      expect(parsed).toEqual([{ name: 'code-review', source: 'library', provider: 'acp:good-cli', agentId: 'a1', agentName: 'Good' }]);
+
+      const dir = mkdtempSync(join(tmpdir(), 'relay-custom-acp-store-'));
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        const now = Date.now();
+        store.create({
+          id: 'conv-acp-skill',
+          title: 'ACP skills',
+          createdAt: now,
+          updatedAt: now,
+          settings: { cwd: dir, mode: 'roundtable', permission: 'full', rounds: 2, maxHops: 6 },
+          agents: [{ id: 'a1', name: 'Good', provider: 'acp:good-cli', role: 'reviewer' }],
+          messages: [
+            {
+              id: 'm1',
+              author: { kind: 'user' },
+              createdAt: now,
+              status: 'done',
+              parts: [
+                {
+                  type: 'text',
+                  text: '/code-review check this',
+                  skills: [{ name: 'code-review', source: 'library', provider: 'acp:good-cli', agentId: 'a1', agentName: 'Good' }],
+                },
+              ],
+            },
+          ],
+          agentState: {},
+          worktrees: {},
+        });
+        const reloaded = new Store(db).get('conv-acp-skill')!;
+        const firstPart = reloaded.messages[0]!.parts[0]!;
+        expect(firstPart.type).toBe('text');
+        if (firstPart.type === 'text') {
+          expect(firstPart.skills).toEqual([
+            { name: 'code-review', source: 'library', provider: 'acp:good-cli', agentId: 'a1', agentName: 'Good' },
+          ]);
+        }
+
+        store.saveMemoryNote({
+          id: 'note-acp-1',
+          text: 'Custom ACP remembers repo conventions.',
+          cwd: dir,
+          kind: 'fact',
+          basis: 'inferred',
+          state: 'active',
+          author: { kind: 'agent', name: 'Good', provider: 'acp:good-cli' },
+          createdAt: now,
+          updatedAt: now,
+        });
+        const loadedNote = new Store(db).memoryNote('note-acp-1');
+        expect(loadedNote?.author).toEqual({ kind: 'agent', name: 'Good', provider: 'acp:good-cli' });
       } finally {
         db.close();
         rmSync(dir, { recursive: true, force: true });

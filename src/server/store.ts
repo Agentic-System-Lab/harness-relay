@@ -156,6 +156,8 @@ import {
   DECISION_OUTCOMES,
   DECISION_USAGE_GATES,
   PROVIDERS,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   TASK_CARD_STATUSES,
   TASK_EVIDENCE_KINDS,
   TASK_LIMITS,
@@ -964,7 +966,12 @@ export function skillUsesOf(v: unknown): SkillUse[] | undefined {
   const uses = v.flatMap((x): SkillUse[] => {
     if (!x || typeof x !== 'object') return [];
     const s = x as Record<string, unknown>;
-    if (typeof s.name !== 'string' || !(PROVIDERS as readonly unknown[]).includes(s.provider)) return [];
+    if (
+      typeof s.name !== 'string' ||
+      typeof s.provider !== 'string' ||
+      (!isBuiltinProvider(s.provider) && !isCustomAcpProvider(s.provider))
+    )
+      return [];
     if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') return [];
     const member = typeof s.agentId === 'string' && typeof s.agentName === 'string';
     return [
@@ -1635,7 +1642,10 @@ interface MemoryRow {
 /** Who wrote a note, as kept (JSON); one this server cannot read is the user's. */
 function memoryAuthorOf(json: string): MemoryAuthor {
   const a = parseJson<Record<string, unknown>>(json, {});
-  const provider = (PROVIDERS as readonly unknown[]).includes(a.provider) ? (a.provider as Provider) : undefined;
+  const provider =
+    typeof a.provider === 'string' && (isBuiltinProvider(a.provider) || isCustomAcpProvider(a.provider))
+      ? (a.provider as Provider)
+      : undefined;
   if (a.kind === 'agent' && typeof a.name === 'string' && provider) return { kind: 'agent', name: a.name, provider };
   if (a.kind === 'lead' && provider) return { kind: 'lead', provider };
   return { kind: 'user' };

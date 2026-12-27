@@ -459,6 +459,36 @@ test.describe('custom ACP harnesses', () => {
     await mailAccess.locator(':scope > summary').click();
     await expect(mailAccess.getByRole('button', { name: 'Qwen Code', exact: true })).toBeVisible();
 
+    // Unsigned-in Notion/Heptabase MUST NOT render .app-chat-access; when signed in, Notion shows custom ACP CLIs.
+    const notionRow = page.locator('#settings-apps-notion');
+    await expect(notionRow.locator('details.app-chat-access')).toHaveCount(0);
+    await page.route('**/api/tools', async (route) => {
+      const resp = await route.fetch();
+      const body = (await resp.json()) as { mcpServers: Record<string, unknown>[] };
+      body.mcpServers.push({
+        id: 'notion-e2e',
+        app: 'notion',
+        name: 'notion',
+        transport: 'http',
+        command: '',
+        args: [],
+        url: 'https://mcp.notion.com/mcp',
+        env: [],
+        headers: [],
+        providers: ['claude', 'acp:qwen-code'],
+        oauth: { status: 'signed-in', signedInAt: Date.now() },
+      });
+      await route.fulfill({ response: resp, json: body });
+    });
+    await page.reload();
+    const signedInNotion = page.locator('#settings-apps-notion');
+    await signedInNotion.locator('details.app-options > summary').click();
+    const notionAccess = signedInNotion.locator('details.app-chat-access');
+    await expect(notionAccess).toHaveCount(1);
+    await notionAccess.locator(':scope > summary').click();
+    await expect(notionAccess.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.unroute('**/api/tools');
+
     // Reload and confirm Recommended scenario kits + Common apps persisted the custom ACP toggles.
     await page.reload();
     await expect(page.locator('#recommended-tools')).toBeVisible();
@@ -652,5 +682,39 @@ test.describe('custom ACP harnesses', () => {
     const afterMem = await openToolCategory(page, en.tools.memory);
     await expect(afterMem.getByRole('tab', { name: 'Qwen Code', exact: true })).toHaveCount(0);
     await expect(afterMem.getByRole('tab', { name: 'Enterprise ACP Coding Harness', exact: true })).toBeVisible();
+  });
+
+  test.describe('touch targets', () => {
+    test.use({ hasTouch: true, viewport: { width: 375, height: 812 } });
+
+    test('provider-picks buttons meet 44px touch target height with zero overflow', async ({ page, relay }) => {
+      const minimal = writeScript(relay.root, 'touch-minimal', WARNINGS_ACP_SCRIPT);
+      await relay.api('/api/custom-acp', {
+        method: 'POST',
+        body: {
+          name: 'Touch Custom ACP Harness',
+          bin: process.execPath,
+          args: [minimal],
+          authMode: 'own',
+          acknowledgeWarnings: true,
+        },
+      });
+      await page.goto(`${relay.base}/#/settings/apps`);
+      const rec = page.locator('#recommended-tools');
+      await expect(rec).toHaveAttribute('open', '');
+      const row = rec.locator('.rec-row', { hasText: 'code-review' });
+      await row.getByRole('button', { name: en.tools.recommendations.actions.applyAlways, exact: true }).click();
+      const access = row.locator('details.library-access');
+      await access.locator(':scope > summary').click();
+      const customBtn = access.getByRole('button', { name: 'Touch Custom ACP Harness', exact: true });
+      await expect(customBtn).toBeVisible();
+      const box = await customBtn.boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+      const overflow = await page.evaluate(() => ({
+        docScroll: document.documentElement.scrollWidth,
+        winInner: window.innerWidth,
+      }));
+      expect(overflow.docScroll).toBeLessThanOrEqual(overflow.winInner + 1);
+    });
   });
 });

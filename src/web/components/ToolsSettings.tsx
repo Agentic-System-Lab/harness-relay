@@ -795,7 +795,11 @@ function SkillsSection({
   const [note, setNote] = useState('');
   const [picking, setPicking] = useState<{ path: string; skills: SkillCandidate[] } | null>(null);
   const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
-  const list = lib.skills.map((s) => ({ path: s.path, providers: s.providers, ...(s.onDemand ? { onDemand: true } : {}) }));
+  const list = lib.skills.map((s) => ({
+    path: s.path,
+    providers: choices.filter((p) => s.providers.includes(p)),
+    ...(s.onDemand ? { onDemand: true } : {}),
+  }));
 
   const addPaths = async (paths: string[]) =>
     change(() => api.updateTools({ skills: [...list, ...paths.map((p) => ({ path: p, providers: [...choices] }))] }));
