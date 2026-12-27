@@ -50,7 +50,7 @@ import { readConfig } from '../src/server/config';
 import { wavSeconds } from '../src/server/voice';
 import { IMAGE_CLIS, installClis, parseClis, refusal, type ImageInstaller } from '../scripts/docker/clis';
 import { BROWSER, BROWSER_PACKAGES, browserArch, browserUrls, installBrowser } from '../scripts/docker/browser';
-import { BROWSER_CHECK, browserCheckResult, namesChromium } from '../scripts/docker/check';
+import { BROWSER_CHECK, browserCheckResult, namesChromium, pinnedBrowserVersion } from '../scripts/docker/check';
 import { CLI_RECIPES, installedProgram } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
 import {
@@ -1140,6 +1140,7 @@ describe("scripts/docker/check.ts's browser check", () => {
     for (const module of ['session', 'find', 'tools']) expect(BROWSER_CHECK).toContain(`from '/app/src/server/browser/${module}.ts'`);
     expect(BROWSER_CHECK).toContain('findBrowser()');
     expect(BROWSER_CHECK).toContain("process.argv.includes('--internet')");
+    expect(pinnedBrowserVersion(ROOT)).toBe(BROWSER.version);
   });
 
   it('closes Chromium before it removes its profile, and says its result first', () => {
