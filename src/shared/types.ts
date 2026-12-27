@@ -5726,6 +5726,8 @@ export interface ConversationGroup {
   keptLeadReview?: boolean;
   /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
   keptBudget?: BudgetLimit;
+  /** External bot client that created this project (`conversation_groups.bot_source`), if any. */
+  botSource?: ExternalBotSource;
 }
 
 /** The longest group name, and the most groups there can be. */

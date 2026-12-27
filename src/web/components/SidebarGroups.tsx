@@ -648,6 +648,11 @@ export function SidebarGroups({
                   <BoardIcon size={14} />
                 </span>
                 <span className="group-name">{group.name}</span>
+                {group.botSource && (
+                  <span className="conv-bot-tag" title={t.externalBots.sidebarBadge(group.botSource.name)}>
+                    {group.botSource.name}
+                  </span>
+                )}
                 {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
                 {aside}
                 <span className="group-open" aria-hidden>

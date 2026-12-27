@@ -145,5 +145,58 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
     await expect(page.locator('.sidebar').getByText('External Bots')).toBeVisible();
     await expect(page.locator('.sidebar').getByText('Summarize repo layout')).toBeVisible();
     await expect(page.locator('.conv-bot-tag')).toContainText('Claude Duet');
+
+    // Create a bot-owned Project, add a board card, and verify the project header + board render cleanly
+    const projRes = await fetch(`${relay.base}/mcp/external`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'relay_create_project',
+          arguments: {
+            name: 'Bot Audit Sprint',
+            goal: 'Audit docs and error handling across the workspace.',
+          },
+        },
+      }),
+    });
+    expect(projRes.status).toBe(200);
+    const projBody = (await projRes.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    expect(projBody.result?.isError).not.toBe(true);
+    const createdProj = JSON.parse(projBody.result?.content?.[0]?.text ?? '{}') as { groupId?: string; permission?: string };
+    expect(createdProj.groupId).toBeTruthy();
+    expect(createdProj.permission).toBe('read-only');
+
+    await fetch(`${relay.base}/mcp/external`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'relay_add_project_card',
+          arguments: {
+            groupId: createdProj.groupId,
+            title: 'Verify error states',
+            status: 'todo',
+          },
+        },
+      }),
+    });
+
+    await page.goto(`${relay.base}/#/task/${encodeURIComponent(createdProj.groupId!)}`);
+    await expect(page.locator('.sidebar').getByText('Bot Audit Sprint')).toBeVisible();
+    await expect(page.locator('.sidebar .conv-group.is-project .conv-bot-tag')).toContainText('Claude Duet');
+    await expect(page.getByText('Verify error states')).toBeVisible();
   });
 });

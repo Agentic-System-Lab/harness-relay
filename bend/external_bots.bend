@@ -213,3 +213,53 @@ def route_gate(enabled: Bool, host_allowed: Bool) -> BotRouteGate:
       RouteForbiddenHost{}
     case True{} True{}:
       RouteAllow{}
+
+# External bot Project action gate (`externalBotProjectActionAllowed`).
+# Read actions work on any project. Write actions that add bot-attributed work (new bot task, new bot card,
+# read-only Ask-the-Project Q&A) require ScopeWrite. Mutating project planning or posting board messages is
+# restricted to projects created by that same bot client. Sharing worktree changes to a project folder and
+# mutating/deleting a project's goal/settings are ALWAYS forbidden for external bots.
+type BotProjectAction is Data:
+  ProjActRead{}
+  ProjActAddTask{}
+  ProjActAddCard{}
+  ProjActAskLead{}
+  ProjActPlanReview{}
+  ProjActPostMessage{}
+  ProjActShareWork{}
+  ProjActEditGoal{}
+
+def project_action_allowed(
+  is_bot_owned: Bool,
+  same_client: Bool,
+  scope: BotScope,
+  action: BotProjectAction
+) -> Bool:
+  match is_bot_owned same_client scope action:
+    case _ _ _ ProjActRead{}:
+      True{}
+    case _ _ ScopeWrite{} ProjActAddTask{}:
+      True{}
+    case _ _ ScopeWrite{} ProjActAddCard{}:
+      True{}
+    case _ _ ScopeWrite{} ProjActAskLead{}:
+      True{}
+    case True{} True{} ScopeWrite{} ProjActPlanReview{}:
+      True{}
+    case True{} True{} ScopeWrite{} ProjActPostMessage{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Effective permission for a bot task started inside a Project (`clampExternalBotProjectPermission`).
+# Respects BOTH the external-bot ceiling AND the project's default permission ceiling, and is
+# structurally incapable of returning PermFullAccess.
+def clamp_project_permission(requested: BotPerm, cap: BotPermCap, project_perm: BotPerm) -> BotPerm:
+  match project_perm:
+    case PermReadOnly{}:
+      PermReadOnly{}
+    case PermEdit{}:
+      clamp_permission(requested, cap)
+    case PermFullAccess{}:
+      clamp_permission(requested, cap)
+

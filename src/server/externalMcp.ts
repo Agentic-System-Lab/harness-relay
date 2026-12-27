@@ -3,7 +3,9 @@ import type { Context, Hono } from 'hono';
 import {
   EXTERNAL_BOT_LIMITS,
   clampExternalBotPermission,
+  clampExternalBotProjectPermission,
   externalBotConvActionAllowed,
+  externalBotProjectActionAllowed,
   externalBotRunAdmission,
   externalBotSendPermissionAllowed,
   externalBotToolAllowed,
@@ -11,22 +13,30 @@ import {
 } from '../shared/externalBots';
 import { admitRun } from '../shared/runAdmission';
 import {
+  GROUP_LIMITS,
+  PROJECT_ASK_LIMITS,
+  REVISE_REQUEST_MAX,
+  TASK_CARD_STATUSES,
+  TASK_LIMITS,
   pendingPlan,
   type Conversation,
+  type ConversationGroup,
   type ExternalBotScope,
   type ExternalBotsSettings,
   type MessagePart,
   type Permission,
+  type TaskCardStatus,
 } from '../shared/types';
 import { handedBack } from '../shared/handBack';
 import { needsOf } from '../shared/notify';
 import type { ExternalBotsStore, VerifiedBotToken } from './externalBotsStore';
 import type { Orchestrator } from './orchestrator';
+import { projectRoot } from './projectFolders';
 import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { redactSecrets } from './redact';
 import type { SettingsStore } from './settings';
 import type { Store } from './store';
-import { validateSettings } from './validate';
+import { expandPath, validDirectories, validateSettings } from './validate';
 
 /*
  * External Bot Remote MCP (Streamable HTTP) + OAuth 2.1 (RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256).
@@ -75,7 +85,7 @@ const READ_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: 'relay_list_conversations',
     description:
-      'Lists recent Harness Relay conversations with redacted titles, status, and deep links. Set mineOnly=true to list only conversations created by this bot.',
+      'Lists recent Harness Relay conversations with redacted titles, status, project membership, and deep links. Set mineOnly=true to list only conversations created by this bot.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -88,14 +98,49 @@ const READ_TOOL_DEFS: readonly McpToolDef[] = [
   },
   {
     name: 'relay_list_projects',
-    description: 'Lists Harness Relay projects (task groups) with redacted names, goals, and task counts.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description:
+      'Lists Harness Relay projects (task groups) with redacted names, goals, execution progress, plan state, attention count, and deep links. Set mineOnly=true to list only projects created by this bot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mineOnly: { type: 'boolean', description: 'Only return projects created by this bot client.' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'relay_get_project',
+    description:
+      'Returns the redacted Project Board for a project (groupId): goal, progress, tasks/threads with dependencies and stalled flags, board cards, recent messages, pending items for the user, plan state, ledger entries, and project attention digest.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'The project (group) ID to inspect.' },
+      },
+      required: ['groupId'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'relay_get_project_ask',
+    description: 'Reads the current status and redacted Q&A messages of a read-only Ask-the-Project thread started with relay_ask_project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'The project (group) ID.' },
+        askId: { type: 'string', description: 'The Ask-the-Project thread ID.' },
+      },
+      required: ['groupId', 'askId'],
+      additionalProperties: false,
+    },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   {
     name: 'relay_get_task_status',
     description:
-      'Returns compact status, latest redacted agent reply summary, pending human-action flags (approval/question/outbox), and deep link for a conversation.',
+      'Returns compact status, latest redacted agent reply summary, pending human-action flags (approval/question/outbox), project membership, and deep link for a conversation.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -109,7 +154,7 @@ const READ_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: 'relay_ask_workspace',
     description:
-      'Searches recent redacted conversations, projects, and attention items across Harness Relay to answer a read-only status question without starting any coding agents.',
+      'Searches recent redacted conversations, projects, board cards, and attention items across Harness Relay to answer a read-only status question without starting any coding agents.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -126,17 +171,30 @@ const WRITE_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: 'relay_start_task',
     description:
-      'Starts a new asynchronous Harness Relay team conversation in the External Bots group and returns immediately with its conversationId and deep link. Permissions are clamped to the configured ceiling (never full-access). Human approvals and outbox sends always remain in Harness Relay UI.',
+      'Starts a new asynchronous Harness Relay team conversation in the External Bots group — or inside a specific Project when groupId is provided — and returns immediately with its conversationId and deep link. Permissions are clamped to the configured ceiling (and project permission, never full-access). Human approvals, project folder sharing, and outbox sends always remain in Harness Relay UI.',
     inputSchema: {
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'The task or question to give the Harness Relay team.' },
         title: { type: 'string', description: 'Optional short conversation title.' },
-        cwd: { type: 'string', description: 'Optional existing working directory path on the Harness Relay machine.' },
+        groupId: {
+          type: 'string',
+          description:
+            'Optional existing Project (group) ID to place this new bot task inside (inherits project folder worktree isolation).',
+        },
+        purpose: {
+          type: 'string',
+          description: 'Optional short purpose describing this task’s role inside the project (only used with groupId).',
+        },
+        cwd: {
+          type: 'string',
+          description:
+            'Optional existing working directory path on the Harness Relay machine (ignored/rejected when project has a fixed folder).',
+        },
         permission: {
           type: 'string',
           enum: ['read-only', 'edit'],
-          description: 'Requested permission level (clamped by server settings; full-access is never permitted).',
+          description: 'Requested permission level (clamped by server settings and project permission; full-access is never permitted).',
         },
         mode: { type: 'string', enum: ['roundtable', 'parallel', 'relay'], description: 'Turn scheduling mode (default: roundtable).' },
         rounds: { type: 'integer', minimum: 1, maximum: 5, description: 'Number of rounds (default: 2).' },
@@ -170,6 +228,101 @@ const WRITE_TOOL_DEFS: readonly McpToolDef[] = [
         conversationId: { type: 'string', description: 'The bot-owned conversation ID to stop.' },
       },
       required: ['conversationId'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'relay_create_project',
+    description:
+      'Creates a new bot-owned Harness Relay Project (task group) with a goal, clamped default permission (never full-access or Approve-for-me), soft spending budget, optional existing project folder, and optional review-mode lead planning.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Project name (max 40 characters).' },
+        goal: { type: 'string', description: 'What the project is trying to achieve.' },
+        root: { type: 'string', description: 'Optional existing folder path on the Harness Relay machine to use as the project folder.' },
+        permission: {
+          type: 'string',
+          enum: ['read-only', 'edit'],
+          description: 'Default task permission for this project (clamped to server external-bot ceiling; full-access is never permitted).',
+        },
+        review: {
+          type: 'string',
+          enum: ['auto', 'manual'],
+          description: 'Whether completed tasks wait for manual human review on the board (default: auto).',
+        },
+        planMode: {
+          type: 'string',
+          enum: ['none', 'review'],
+          description: 'Set to "review" to ask the lead member to draft a task plan on the board for review (never auto-spawns tasks).',
+        },
+      },
+      required: ['name', 'goal'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'relay_plan_project',
+    description:
+      'Asks the lead member to draft or revise a review-mode task plan on a Project created by this same bot client. Proposed plans always wait on the board for review (never auto-spawn unbounded tasks).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'The bot-owned project (group) ID.' },
+        request: { type: 'string', description: 'Optional guidance or revision request for the lead planner.' },
+      },
+      required: ['groupId'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'relay_ask_project',
+    description:
+      'Asks a project’s lead member a read-only question about the project (Ask the Project) without waking execution tasks or modifying files. Returns an askId to poll with relay_get_project_ask.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'The project (group) ID to ask about.' },
+        question: { type: 'string', description: 'The question for the project lead member.' },
+        askId: { type: 'string', description: 'Optional existing Ask-the-Project thread ID for a follow-up question.' },
+      },
+      required: ['groupId', 'question'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'relay_add_project_card',
+    description: 'Adds a bot-attributed card to a Project board (cannot overwrite human cards or approve cards).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'The project (group) ID.' },
+        title: { type: 'string', description: 'Short card title.' },
+        notes: { type: 'string', description: 'Optional card notes.' },
+        status: { type: 'string', enum: ['todo', 'doing', 'blocked', 'done'], description: 'Initial card status (default: todo).' },
+        threadId: { type: 'string', description: 'Optional task thread ID in this project associated with the card.' },
+      },
+      required: ['groupId', 'title'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'relay_post_project_message',
+    description:
+      'Posts a bot-attributed message on a Project board created by this same bot client. Optional "to" may address only a bot-owned thread in the same project (never wakes human threads or impersonates human board messages).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string', description: 'The bot-owned project (group) ID.' },
+        text: { type: 'string', description: 'Message text.' },
+        to: { type: 'string', description: 'Optional bot-owned thread ID in this project to address and wake.' },
+      },
+      required: ['groupId', 'text'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -209,6 +362,10 @@ function conversationUrl(baseUrl: string, convId: string): string {
   return `${baseUrl}/#/c/${encodeURIComponent(convId)}`;
 }
 
+function projectUrl(baseUrl: string, groupId: string): string {
+  return `${baseUrl}/#/task/${encodeURIComponent(groupId)}`;
+}
+
 /** Summarizes a conversation safely for an external bot (redacted, compact, zero secrets). */
 function summarizeConversation(conv: Conversation, deps: ExternalMcpDeps, baseUrl: string) {
   const running = deps.orchestrator.isRunning(conv.id);
@@ -244,6 +401,9 @@ function summarizeConversation(conv: Conversation, deps: ExternalMcpDeps, baseUr
       ? (conv.agents.find((a) => a.id === latestAuthor.agentId)?.name ?? latestAuthor.agentId)
       : latestAuthor?.kind;
 
+  const groupId = deps.store.groupOf(conv.id);
+  const projectGroup = groupId ? deps.store.getGroup(groupId) : undefined;
+
   return {
     conversationId: conv.id,
     title: redactSecrets(conv.title),
@@ -269,6 +429,9 @@ function summarizeConversation(conv: Conversation, deps: ExternalMcpDeps, baseUr
       : {}),
     messageCount: conv.messages.length,
     updatedAt: conv.updatedAt,
+    ...(projectGroup?.task
+      ? { groupId: projectGroup.id, projectName: redactSecrets(projectGroup.name), projectUrl: projectUrl(baseUrl, projectGroup.id) }
+      : {}),
     ...(conv.botSource ? { botSource: { clientId: conv.botSource.clientId, name: conv.botSource.name } } : {}),
     url: conversationUrl(baseUrl, conv.id),
   };
@@ -647,6 +810,7 @@ async function dispatchTool(
         running: c.running,
         needs: needsOf(c) ?? null,
         updatedAt: c.updatedAt,
+        ...(c.groupId ? { groupId: c.groupId } : {}),
         ...(c.botSource ? { botSource: { clientId: c.botSource.clientId, name: c.botSource.name } } : {}),
         url: conversationUrl(baseUrl, c.id),
       }));
@@ -654,23 +818,191 @@ async function dispatchTool(
     }
 
     case 'relay_list_projects': {
-      const groups = deps.store.listGroups().filter((g) => Boolean(g.task));
+      const mineOnly = args.mineOnly === true;
+      const allGroups = deps.orchestrator.listGroups().filter((g) => Boolean(g.task));
+      const groups = mineOnly ? allGroups.filter((g) => g.botSource?.clientId === auth.clientId) : allGroups;
       const allConvs = deps.store.list(
         (id) => deps.orchestrator.isRunning(id),
         (id) => deps.orchestrator.isWaiting(id),
       );
       const projects = groups.map((g) => {
         const threads = allConvs.filter((c) => c.groupId === g.id);
+        const attention = deps.orchestrator.attentionDigest({ kind: 'project', groupId: g.id });
         return {
           groupId: g.id,
           name: redactSecrets(g.name),
           goal: redactSecrets(g.task?.goal ?? '').slice(0, 400),
           threadCount: threads.length,
           runningCount: threads.filter((t) => t.running).length,
-          url: `${baseUrl}/#/task/${encodeURIComponent(g.id)}`,
+          ...(g.task?.progress ? { progress: g.task.progress } : {}),
+          ...(g.task?.planState ? { planState: g.task.planState } : {}),
+          permission: g.task?.permission ?? 'auto',
+          review: g.task?.review ?? 'auto',
+          hasFolder: Boolean(g.task?.root),
+          attentionCount: attention.items.length + attention.truncated,
+          ...(g.botSource ? { botSource: { clientId: g.botSource.clientId, name: g.botSource.name } } : {}),
+          url: projectUrl(baseUrl, g.id),
         };
       });
       return mcpResult({ count: projects.length, projects });
+    }
+
+    case 'relay_get_project': {
+      const groupId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+      if (!groupId) return mcpResult({ error: 'groupId is required' }, true);
+      const group = deps.orchestrator.getGroup(groupId);
+      if (!group?.task) return mcpResult({ error: 'Project not found' }, true);
+      if (!externalBotProjectActionAllowed(group.botSource, auth.clientId, auth.scope, 'read')) {
+        return mcpResult({ error: 'Not allowed to read this project' }, true);
+      }
+      const board = deps.orchestrator.taskBoard(group.id);
+      if (!board) return mcpResult({ error: 'Project board not found' }, true);
+      const allConvs = deps.store.list(
+        (id) => deps.orchestrator.isRunning(id),
+        (id) => deps.orchestrator.isWaiting(id),
+      );
+      const convById = new Map(allConvs.map((c) => [c.id, c]));
+      const threads = board.threads.map((th) => {
+        const c = convById.get(th.id);
+        return {
+          conversationId: th.id,
+          title: redactSecrets(th.title),
+          ...(th.purpose ? { purpose: redactSecrets(th.purpose) } : {}),
+          ...(th.role ? { role: th.role } : {}),
+          running: c?.running ?? false,
+          ...(th.finished !== undefined ? { finished: th.finished } : {}),
+          ...(th.held ? { held: true } : {}),
+          ...(th.waitsFor?.length ? { waitsFor: th.waitsFor } : {}),
+          ...(th.stalled ? { stalled: th.stalled, blockingCount: th.blockingCount ?? 0 } : {}),
+          ...(th.unshared !== undefined ? { unshared: th.unshared } : {}),
+          needs: c ? (needsOf(c) ?? null) : null,
+          ...(c?.botSource ? { botSource: { clientId: c.botSource.clientId, name: c.botSource.name } } : {}),
+          url: conversationUrl(baseUrl, th.id),
+        };
+      });
+      const cards = board.cards.slice(0, 50).map((card) => ({
+        id: card.id,
+        title: redactSecrets(card.title),
+        ...(card.notes ? { notes: redactSecrets(card.notes).slice(0, 400) } : {}),
+        status: card.status,
+        ...(card.threadId ? { threadId: card.threadId } : {}),
+        author: card.author.kind === 'user' ? 'user' : redactSecrets(card.author.name),
+        updatedAt: card.updatedAt,
+      }));
+      const recentMessages = board.messages.slice(-20).map((m) => ({
+        id: m.id,
+        seq: m.seq,
+        from: m.from ? redactSecrets(m.from.name || m.from.title) : 'user',
+        ...(m.to ? { to: { threadId: m.to.threadId, title: redactSecrets(m.to.title) } } : {}),
+        ...(m.toUser ? { toUser: true, handled: Boolean(m.handledAt) } : {}),
+        ...(m.toLead ? { toLead: true, askId: m.askId } : {}),
+        ...(m.held ? { held: true } : {}),
+        text: redactSecrets(m.text).slice(0, 400),
+        createdAt: m.createdAt,
+      }));
+      const pendingForUser = board.pendingForUser.slice(0, 20).map((m) => ({
+        id: m.id,
+        seq: m.seq,
+        from: m.from ? redactSecrets(m.from.name || m.from.title) : 'user',
+        text: redactSecrets(m.text).slice(0, 400),
+        createdAt: m.createdAt,
+      }));
+      const asks = (board.asks ?? []).slice(0, 10).map((a) => ({
+        askId: a.threadId,
+        question: redactSecrets(a.question).slice(0, 240),
+        status: a.status,
+        turns: a.turns,
+        updatedAt: a.updatedAt,
+      }));
+      const plan = board.plan
+        ? {
+            state: board.plan.state,
+            mode: board.plan.mode,
+            ...(board.plan.version ? { version: board.plan.version } : {}),
+            ...(board.plan.error ? { error: redactSecrets(board.plan.error) } : {}),
+            ...(board.plan.threads?.length
+              ? {
+                  threads: board.plan.threads.map((pt) => ({
+                    title: redactSecrets(pt.title),
+                    ...(pt.purpose ? { purpose: redactSecrets(pt.purpose) } : {}),
+                    ...(pt.dependsOn?.length ? { dependsOn: pt.dependsOn.map((d) => redactSecrets(d)) } : {}),
+                  })),
+                }
+              : {}),
+          }
+        : undefined;
+      const ledger = deps.store
+        .projectLedger(group.id)
+        .slice(0, 20)
+        .map((e) => ({
+          id: e.id,
+          category: e.category,
+          state: e.state,
+          text: redactSecrets(e.text).slice(0, 300),
+        }));
+      const attention = deps.orchestrator.attentionDigest({ kind: 'project', groupId: group.id });
+      return mcpResult({
+        groupId: group.id,
+        name: redactSecrets(group.name),
+        goal: redactSecrets(group.task.goal),
+        hasFolder: Boolean(group.task.root),
+        permission: group.task.permission ?? 'auto',
+        review: group.task.review ?? 'auto',
+        ...(group.task.progress ? { progress: group.task.progress } : {}),
+        ...(group.task.budget?.maxCostUsd !== undefined ? { budgetUsd: group.task.budget.maxCostUsd } : {}),
+        ...(group.botSource ? { botSource: { clientId: group.botSource.clientId, name: group.botSource.name } } : {}),
+        threads,
+        cards,
+        recentMessages,
+        pendingForUser,
+        ...(asks.length ? { asks } : {}),
+        ...(plan ? { plan } : {}),
+        ...(ledger.length ? { ledger } : {}),
+        attention: {
+          total: attention.items.length + attention.truncated,
+          counts: attention.counts,
+          items: attention.items.slice(0, 15).map((item) => ({
+            kind: item.kind,
+            priority: item.priority,
+            title: redactSecrets(item.title),
+            ...(item.detail ? { detail: redactSecrets(item.detail) } : {}),
+            ...(item.ref.conversationId
+              ? { conversationId: item.ref.conversationId, url: conversationUrl(baseUrl, item.ref.conversationId) }
+              : {}),
+          })),
+        },
+        url: projectUrl(baseUrl, group.id),
+      });
+    }
+
+    case 'relay_get_project_ask': {
+      const groupId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+      const askId = typeof args.askId === 'string' ? args.askId.trim() : '';
+      if (!groupId || !askId) return mcpResult({ error: 'groupId and askId are required' }, true);
+      const group = deps.store.getGroup(groupId);
+      if (!group?.task) return mcpResult({ error: 'Project not found' }, true);
+      if (!externalBotProjectActionAllowed(group.botSource, auth.clientId, auth.scope, 'read')) {
+        return mcpResult({ error: 'Not allowed to read this project' }, true);
+      }
+      const ask = deps.store.projectAskThread(group.id, askId);
+      if (!ask) return mcpResult({ error: 'Ask thread not found' }, true);
+      const lastAgent = [...ask.messages].reverse().find((m) => m.role === 'agent');
+      return mcpResult({
+        groupId: group.id,
+        askId: ask.id,
+        leadName: redactSecrets(ask.leadName),
+        status: lastAgent?.status ?? 'streaming',
+        updatedAt: ask.updatedAt,
+        messages: ask.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          status: m.status,
+          text: redactSecrets(m.text).slice(0, EXTERNAL_BOT_LIMITS.maxSummaryChars),
+          ...(m.error ? { error: redactSecrets(m.error) } : {}),
+          createdAt: m.createdAt,
+        })),
+        url: projectUrl(baseUrl, group.id),
+      });
     }
 
     case 'relay_get_task_status': {
@@ -706,8 +1038,28 @@ async function dispatchTool(
           title: safeTitle,
           running: c.running,
           needs: needsOf(c) ?? null,
+          ...(c.groupId ? { groupId: c.groupId } : {}),
           updatedAt: c.updatedAt,
           url: conversationUrl(baseUrl, c.id),
+        }));
+      const matchingProjects = deps.orchestrator
+        .listGroups()
+        .filter((g) => Boolean(g.task))
+        .map((g) => {
+          const safeName = redactSecrets(g.name);
+          const safeGoal = redactSecrets(g.task?.goal ?? '').slice(0, 300);
+          const cards = (deps.store.taskBoard(g.id)?.cards ?? []).map((card) => redactSecrets(card.title));
+          const haystack = `${safeName} ${safeGoal} ${cards.join(' ')}`.toLowerCase();
+          return { g, safeName, safeGoal, haystack };
+        })
+        .filter(({ haystack }) => !terms.length || terms.some((term) => haystack.includes(term)))
+        .slice(0, 10)
+        .map(({ g, safeName, safeGoal }) => ({
+          groupId: g.id,
+          name: safeName,
+          goal: safeGoal,
+          ...(g.task?.progress ? { progress: g.task.progress } : {}),
+          url: projectUrl(baseUrl, g.id),
         }));
       const digest = deps.orchestrator.attentionDigest({ kind: 'all' });
       const matchingAttention = digest.items
@@ -728,6 +1080,7 @@ async function dispatchTool(
         activeRuns: allConvs.filter((c) => c.running).length,
         attentionTotal: digest.items.length + digest.truncated,
         matchingConversations: matchingConvs,
+        matchingProjects,
         matchingAttention,
       });
     }
@@ -738,6 +1091,22 @@ async function dispatchTool(
       if (prompt.length > EXTERNAL_BOT_LIMITS.maxPromptChars) {
         return mcpResult({ error: `prompt exceeds ${EXTERNAL_BOT_LIMITS.maxPromptChars} characters` }, true);
       }
+
+      const targetGroupId = typeof args.groupId === 'string' && args.groupId.trim() ? args.groupId.trim() : undefined;
+      let targetProject: ConversationGroup | undefined;
+      if (targetGroupId) {
+        targetProject = deps.store.getGroup(targetGroupId);
+        if (!targetProject?.task) {
+          return mcpResult({ error: 'Project not found' }, true);
+        }
+        if (!externalBotProjectActionAllowed(targetProject.botSource, auth.clientId, auth.scope, 'add_task')) {
+          return mcpResult({ error: 'forbidden_project', message: 'Not allowed to add tasks to this project.' }, true);
+        }
+      }
+      const purpose =
+        targetProject && typeof args.purpose === 'string' && args.purpose.trim()
+          ? args.purpose.trim().slice(0, TASK_LIMITS.purposeChars)
+          : undefined;
 
       const activeBotRuns = deps.orchestrator.activeExternalBotRuns();
       const globalLimit = deps.settings.limits().globalMaxConcurrentRuns;
@@ -772,20 +1141,33 @@ async function dispatchTool(
       let createdConv = false;
       try {
         const requestedPerm = typeof args.permission === 'string' ? (args.permission as Permission) : undefined;
-        const clampedPermission = clampExternalBotPermission(requestedPerm, cfg.maxPermission);
+        const clampedPermission = targetProject?.task
+          ? clampExternalBotProjectPermission(requestedPerm, cfg.maxPermission, targetProject.task.permission)
+          : clampExternalBotPermission(requestedPerm, cfg.maxPermission);
         const requestedMode = args.mode === 'parallel' || args.mode === 'relay' || args.mode === 'roundtable' ? args.mode : 'roundtable';
         const requestedRounds =
           typeof args.rounds === 'number' && Number.isInteger(args.rounds) && args.rounds >= 1 && args.rounds <= 5 ? args.rounds : 2;
 
         const defaultCwds = deps.defaultCwds();
+        const projectFolder = targetProject?.task?.root;
         const requestedCwd = typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd.trim() : undefined;
+        if (projectFolder && requestedCwd && expandPath(requestedCwd) !== expandPath(projectFolder)) {
+          return mcpResult(
+            {
+              error: 'project_folder_fixed',
+              message: 'This project uses a fixed project folder; omit cwd to inherit it in an isolated worktree.',
+            },
+            true,
+          );
+        }
+        const effectiveCwd = projectFolder ?? requestedCwd;
         const rawSettings = {
           mode: requestedMode,
           rounds: requestedRounds,
           permission: clampedPermission,
           autoTeam: true,
           autoConfirm: true,
-          ...(requestedCwd ? { cwd: requestedCwd } : {}),
+          ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
         };
         // Validate & expand `~` FIRST (with `create = false`), then enforce Harness Relay's protected-folder
         // refusal using full `agentFolderOptions(deps.settings)` so `~`, `~/.claude`, `RELAY_ROOT`, custom
@@ -800,7 +1182,7 @@ async function dispatchTool(
             : undefined;
         const finalSettings = relayRefusal ? { ...validated, permission: 'read-only' as const } : validated;
 
-        const group = deps.store.ensureExternalBotsGroup(cfg.groupName);
+        const group = targetProject ?? deps.store.ensureExternalBotsGroup(cfg.groupName);
         const now = Date.now();
         const title =
           typeof args.title === 'string' && args.title.trim()
@@ -826,6 +1208,10 @@ async function dispatchTool(
         deps.store.create(conv);
         createdConv = true;
         deps.store.moveToGroup(conv.id, group.id);
+        if (purpose) deps.store.setTaskPurpose(conv.id, purpose, 'agent');
+        if (projectFolder) {
+          await deps.orchestrator.giveProjectFolder(conv.id, projectFolder);
+        }
         const { queued } = await deps.orchestrator.send(conv.id, prompt, undefined, false, undefined, { externalBot: true });
 
         return mcpResult({
@@ -833,7 +1219,8 @@ async function dispatchTool(
           title: redactSecrets(conv.title),
           status: queued || globalDecision === 'queue' ? 'queued' : 'running',
           permission: finalSettings.permission,
-          group: group.name,
+          group: redactSecrets(group.name),
+          ...(targetProject ? { groupId: targetProject.id, projectUrl: projectUrl(baseUrl, targetProject.id) } : {}),
           ...(conv.budget?.maxCostUsd !== undefined ? { budgetUsd: conv.budget.maxCostUsd } : {}),
           url: conversationUrl(baseUrl, conv.id),
         });
@@ -931,6 +1318,246 @@ async function dispatchTool(
       }
       deps.orchestrator.stop(conv.id);
       return mcpResult({ conversationId: conv.id, stopped: true, url: conversationUrl(baseUrl, conv.id) });
+    }
+
+    case 'relay_create_project': {
+      const name = typeof args.name === 'string' ? args.name.trim() : '';
+      const goal = typeof args.goal === 'string' ? args.goal.trim() : '';
+      if (!name) return mcpResult({ error: 'name is required' }, true);
+      if (name.length > GROUP_LIMITS.maxName) {
+        return mcpResult({ error: `name exceeds ${GROUP_LIMITS.maxName} characters` }, true);
+      }
+      if (!goal) return mcpResult({ error: 'goal is required' }, true);
+      if (goal.length > TASK_LIMITS.goalChars) {
+        return mcpResult({ error: `goal exceeds ${TASK_LIMITS.goalChars} characters` }, true);
+      }
+      const existingGroups = deps.store.listGroups();
+      if (existingGroups.length >= GROUP_LIMITS.maxGroups) {
+        return mcpResult({ error: `Maximum number of groups/projects (${GROUP_LIMITS.maxGroups}) reached` }, true);
+      }
+      if (existingGroups.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
+        return mcpResult({ error: `A group or project named "${name}" already exists` }, true);
+      }
+
+      const requestedPerm = typeof args.permission === 'string' ? (args.permission as Permission) : undefined;
+      const clampedPermission = clampExternalBotPermission(requestedPerm, cfg.maxPermission);
+      const review = args.review === 'manual' ? ('manual' as const) : ('auto' as const);
+      const planMode = args.planMode === 'review' ? 'review' : 'none';
+
+      let resolvedRoot: string | undefined;
+      const requestedRoot = typeof args.root === 'string' && args.root.trim() ? args.root.trim() : undefined;
+      if (requestedRoot) {
+        const expanded = expandPath(requestedRoot);
+        const beforeRefusal = relayFolderRefusal({ permission: 'edit', cwd: expanded }, agentFolderOptions(deps.settings));
+        if (beforeRefusal) return mcpResult({ error: beforeRefusal }, true);
+        const asked = validDirectories(requestedRoot, undefined, false, 'root').cwd;
+        const afterRefusal = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(deps.settings));
+        if (afterRefusal) return mcpResult({ error: afterRefusal }, true);
+        resolvedRoot = await projectRoot(asked);
+      }
+
+      const groupId = randomUUID();
+      const now = Date.now();
+      deps.store.createBotProject({
+        id: groupId,
+        name,
+        goal,
+        botSource: {
+          clientId: auth.clientId,
+          name: auth.clientName,
+          preset: auth.preset,
+        },
+        now,
+        ...(resolvedRoot ? { root: resolvedRoot } : {}),
+        permission: clampedPermission,
+        review,
+        ...(cfg.defaultBudgetUsd ? { budget: { maxCostUsd: cfg.defaultBudgetUsd } } : {}),
+      });
+      if (planMode === 'review') {
+        try {
+          deps.orchestrator.planProject(groupId, 'review');
+        } catch (err) {
+          try {
+            deps.store.deleteGroup(groupId);
+          } catch {
+            /* best effort cleanup */
+          }
+          throw err;
+        }
+      }
+
+      const created = deps.orchestrator.getGroup(groupId);
+      return mcpResult({
+        groupId,
+        name: redactSecrets(name),
+        goal: redactSecrets(goal),
+        permission: clampedPermission,
+        review,
+        hasFolder: Boolean(resolvedRoot),
+        ...(cfg.defaultBudgetUsd !== undefined ? { budgetUsd: cfg.defaultBudgetUsd } : {}),
+        ...(created?.task?.planState ? { planState: created.task.planState } : {}),
+        url: projectUrl(baseUrl, groupId),
+      });
+    }
+
+    case 'relay_plan_project': {
+      const groupId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+      if (!groupId) return mcpResult({ error: 'groupId is required' }, true);
+      const group = deps.store.getGroup(groupId);
+      if (!group?.task) return mcpResult({ error: 'Project not found' }, true);
+      if (!externalBotProjectActionAllowed(group.botSource, auth.clientId, auth.scope, 'plan_review')) {
+        return mcpResult(
+          {
+            error: 'forbidden_project',
+            message: 'External bots can only trigger planning on projects created by the same bot client.',
+          },
+          true,
+        );
+      }
+      const request = typeof args.request === 'string' ? args.request.trim().slice(0, REVISE_REQUEST_MAX) : '';
+      deps.orchestrator.planProject(group.id, 'review', request);
+      const board = deps.orchestrator.taskBoard(group.id);
+      return mcpResult({
+        groupId: group.id,
+        planState: board?.plan?.state ?? 'planning',
+        mode: 'review',
+        url: projectUrl(baseUrl, group.id),
+      });
+    }
+
+    case 'relay_ask_project': {
+      const groupId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+      const question = typeof args.question === 'string' ? args.question.trim() : '';
+      if (!groupId || !question) return mcpResult({ error: 'groupId and question are required' }, true);
+      if (question.length > PROJECT_ASK_LIMITS.questionChars) {
+        return mcpResult({ error: `question exceeds ${PROJECT_ASK_LIMITS.questionChars} characters` }, true);
+      }
+      const group = deps.store.getGroup(groupId);
+      if (!group?.task) return mcpResult({ error: 'Project not found' }, true);
+      if (!externalBotProjectActionAllowed(group.botSource, auth.clientId, auth.scope, 'ask_lead')) {
+        return mcpResult({ error: 'forbidden_project', message: 'Not allowed to ask this project.' }, true);
+      }
+      const askId = typeof args.askId === 'string' && args.askId.trim() ? args.askId.trim() : undefined;
+      const started = deps.orchestrator.startProjectAsk(group.id, question, askId);
+      return mcpResult({
+        groupId: group.id,
+        askId: started.thread.id,
+        status: 'streaming',
+        leadName: redactSecrets(started.thread.leadName),
+        url: projectUrl(baseUrl, group.id),
+      });
+    }
+
+    case 'relay_add_project_card': {
+      const groupId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      if (!groupId || !title) return mcpResult({ error: 'groupId and title are required' }, true);
+      if (title.length > TASK_LIMITS.cardTitleChars) {
+        return mcpResult({ error: `title exceeds ${TASK_LIMITS.cardTitleChars} characters` }, true);
+      }
+      const notes = typeof args.notes === 'string' && args.notes.trim() ? args.notes.trim() : undefined;
+      if (notes && notes.length > TASK_LIMITS.cardNotesChars) {
+        return mcpResult({ error: `notes exceeds ${TASK_LIMITS.cardNotesChars} characters` }, true);
+      }
+      const group = deps.store.getGroup(groupId);
+      if (!group?.task) return mcpResult({ error: 'Project not found' }, true);
+      if (!externalBotProjectActionAllowed(group.botSource, auth.clientId, auth.scope, 'add_card')) {
+        return mcpResult({ error: 'forbidden_project', message: 'Not allowed to add cards to this project.' }, true);
+      }
+      const status: TaskCardStatus =
+        typeof args.status === 'string' && (TASK_CARD_STATUSES as readonly string[]).includes(args.status)
+          ? (args.status as TaskCardStatus)
+          : 'todo';
+      const rawThreadId = typeof args.threadId === 'string' && args.threadId.trim() ? args.threadId.trim() : undefined;
+      if (rawThreadId && !deps.store.taskThreads(group.id).some((th) => th.id === rawThreadId)) {
+        return mcpResult({ error: 'threadId does not belong to this project' }, true);
+      }
+      const maxCards = deps.settings.limits().projectMaxCards;
+      const card = deps.store.addTaskCard(
+        group.id,
+        {
+          title,
+          ...(notes ? { notes } : {}),
+          status,
+          ...(rawThreadId ? { threadId: rawThreadId } : {}),
+          author: { kind: 'agent', threadId: `bot:${auth.clientId}`, name: auth.clientName },
+        },
+        Date.now(),
+        maxCards,
+      );
+      if (!card) return mcpResult({ error: `Project card limit (${maxCards}) reached` }, true);
+      return mcpResult({
+        groupId: group.id,
+        card: {
+          id: card.id,
+          title: redactSecrets(card.title),
+          ...(card.notes ? { notes: redactSecrets(card.notes) } : {}),
+          status: card.status,
+          ...(card.threadId ? { threadId: card.threadId } : {}),
+          author: redactSecrets(auth.clientName),
+        },
+        url: projectUrl(baseUrl, group.id),
+      });
+    }
+
+    case 'relay_post_project_message': {
+      const groupId = typeof args.groupId === 'string' ? args.groupId.trim() : '';
+      const text = typeof args.text === 'string' ? args.text.trim() : '';
+      if (!groupId || !text) return mcpResult({ error: 'groupId and text are required' }, true);
+      if (text.length > TASK_LIMITS.messageChars) {
+        return mcpResult({ error: `text exceeds ${TASK_LIMITS.messageChars} characters` }, true);
+      }
+      const group = deps.store.getGroup(groupId);
+      if (!group?.task) return mcpResult({ error: 'Project not found' }, true);
+      if (!externalBotProjectActionAllowed(group.botSource, auth.clientId, auth.scope, 'post_message')) {
+        return mcpResult(
+          {
+            error: 'forbidden_project',
+            message: 'External bots can only post board messages on projects created by the same bot client.',
+          },
+          true,
+        );
+      }
+      const rawTo = typeof args.to === 'string' && args.to.trim() ? args.to.trim() : undefined;
+      let targetConv: Conversation | undefined;
+      if (rawTo) {
+        if (!deps.store.taskThreads(group.id).some((th) => th.id === rawTo)) {
+          return mcpResult({ error: 'Target thread does not belong to this project' }, true);
+        }
+        targetConv = deps.store.get(rawTo);
+        if (!targetConv || !externalBotConvActionAllowed(targetConv.botSource, auth.clientId, 'write')) {
+          return mcpResult(
+            {
+              error: 'forbidden_conversation',
+              message: 'External bots can only address project threads created by the same bot client.',
+            },
+            true,
+          );
+        }
+        if (!externalBotSendPermissionAllowed(targetConv.settings.permission, cfg.maxPermission)) {
+          return mcpResult(
+            {
+              error: 'permission_ceiling_exceeded',
+              message: `Target thread permission (${targetConv.settings.permission}) exceeds the current external-bot ceiling (${cfg.maxPermission}).`,
+            },
+            true,
+          );
+        }
+      }
+      const sent = deps.store.addTaskMessage(group.id, {
+        from: { threadId: `bot:${auth.clientId}`, title: auth.clientName, name: auth.clientName },
+        fromPermission: cfg.maxPermission,
+        ...(targetConv ? { to: { threadId: targetConv.id, title: targetConv.title } } : {}),
+        text,
+      });
+      if (targetConv) deps.orchestrator.wakeThread(targetConv.id);
+      return mcpResult({
+        groupId: group.id,
+        messageId: sent.id,
+        seq: sent.seq,
+        ...(targetConv ? { to: targetConv.id } : {}),
+        url: projectUrl(baseUrl, group.id),
+      });
     }
 
     default:

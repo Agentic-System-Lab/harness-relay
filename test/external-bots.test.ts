@@ -196,7 +196,9 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
     });
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    orchestrator.stopAll();
+    await orchestrator.settled(2000);
     db.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -831,5 +833,232 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
     const pingRes = await apiReq('POST', `/api/external-bots/clients/${encodeURIComponent(bot.client.id)}/webhook/test`, {});
     expect(pingRes.status).toBe(200);
     expect(((await pingRes.json()) as { ok: boolean }).ok).toBe(true);
+  });
+
+  it('supports full Project workflows (create, inspect, ask, cards, tasks, plan, messages) with strict ownership and permission boundaries', async () => {
+    settings.setExternalBotsSettings({ enabled: true, maxPermission: 'edit', maxConcurrentRuns: 2, defaultBudgetUsd: 3 });
+    const botA = externalBots.createClientWithToken({ name: 'Claude Duet', preset: 'claude-duet', scope: 'write' });
+    const botB = externalBots.createClientWithToken({ name: 'Grok Bot', preset: 'grok-bot', scope: 'write' });
+    const readBot = externalBots.createClientWithToken({ name: 'Read Only Dot', preset: 'openai-dot', scope: 'read' });
+
+    // Create a human-owned read-only project with a secret in its goal/card to verify redaction + isolation.
+    const humanGroupId = 'human-proj-1';
+    store.createGroup({ id: humanGroupId, name: 'Human Core Project' });
+    store.setTaskGroup(humanGroupId, true, 'Ship API without leaking sk-ant-secret12345678901234567890', Date.now(), {
+      permission: 'read-only',
+    });
+    store.addTaskCard(humanGroupId, {
+      title: 'Check auth token hrb_SECRETPROJECTCARD1234567890abcd',
+      status: 'todo',
+      author: { kind: 'user' },
+    });
+
+    // Read-only bot can list & inspect human projects (redacted) and search via relay_ask_workspace, but cannot write.
+    const readList = await mcpCall(readBot.token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'relay_list_projects', arguments: {} },
+    });
+    const listParsed = JSON.parse(
+      ((await readList.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
+    ) as {
+      count: number;
+      projects: Array<{ groupId: string; name: string; goal: string }>;
+    };
+    expect(listParsed.count).toBe(1);
+    expect(listParsed.projects[0]!.groupId).toBe(humanGroupId);
+    expect(listParsed.projects[0]!.goal).not.toContain('sk-ant-secret');
+
+    const readBoard = await mcpCall(readBot.token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'relay_get_project', arguments: { groupId: humanGroupId } },
+    });
+    const boardText = ((await readBoard.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text;
+    expect(boardText).not.toContain('sk-ant-secret');
+    expect(boardText).not.toContain('SECRETPROJECTCARD');
+    const boardParsed = JSON.parse(boardText) as { groupId: string; cards: Array<{ title: string }> };
+    expect(boardParsed.groupId).toBe(humanGroupId);
+    expect(boardParsed.cards).toHaveLength(1);
+
+    const askWs = await mcpCall(readBot.token, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'relay_ask_workspace', arguments: { query: 'Human Core' } },
+    });
+    const askWsParsed = JSON.parse(((await askWs.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text) as {
+      matchingProjects: Array<{ groupId: string; name: string }>;
+    };
+    expect(askWsParsed.matchingProjects.some((p) => p.groupId === humanGroupId)).toBe(true);
+
+    const deniedCreate = await mcpCall(readBot.token, {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'relay_create_project', arguments: { name: 'Should Fail', goal: 'No write scope' } },
+    });
+    expect(((await deniedCreate.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    // Bot A creates its own project: permission clamped (never 'full'), soft budget applied, botSource stored.
+    const createRes = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'relay_create_project',
+        arguments: {
+          name: 'Mobile Audit',
+          goal: 'Audit responsive layouts across pages.',
+          permission: 'full',
+          review: 'manual',
+        },
+      },
+    });
+    const createJson = (await createRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    expect(createJson.result.isError).not.toBe(true);
+    const createdProj = JSON.parse(createJson.result.content[0]!.text) as {
+      groupId: string;
+      permission: string;
+      review: string;
+      budgetUsd: number;
+    };
+    expect(createdProj.permission).toBe('edit');
+    expect(createdProj.review).toBe('manual');
+    expect(createdProj.budgetUsd).toBe(3);
+    expect(store.getGroup(createdProj.groupId)?.botSource?.clientId).toBe(botA.client.id);
+
+    // Protected folder (~) is refused for relay_create_project.
+    const badRootRes = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'relay_create_project', arguments: { name: 'Bad Root', goal: 'Try home dir', root: '~' } },
+    });
+    expect(((await badRootRes.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    // Bot A adds a bot-attributed card to its project.
+    const cardRes = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: {
+        name: 'relay_add_project_card',
+        arguments: { groupId: createdProj.groupId, title: 'Check 320px width', notes: 'Verify no overflow', status: 'todo' },
+      },
+    });
+    const cardJson = (await cardRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    expect(cardJson.result.isError).not.toBe(true);
+    const storedCards = store.taskBoard(createdProj.groupId)?.cards ?? [];
+    expect(storedCards).toHaveLength(1);
+    expect(storedCards[0]!.author).toEqual({ kind: 'agent', threadId: `bot:${botA.client.id}`, name: 'Claude Duet' });
+
+    // Bot A starts a task inside the human read-only project: permission is clamped to read-only even though bot cap is edit!
+    const taskInHumanRes = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: {
+        name: 'relay_start_task',
+        arguments: {
+          groupId: humanGroupId,
+          title: 'Audit API errors',
+          purpose: 'Inspect error responses',
+          prompt: 'Review error handling.',
+          permission: 'edit',
+        },
+      },
+    });
+    const taskInHumanJson = (await taskInHumanRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    expect(taskInHumanJson.result.isError).not.toBe(true);
+    const taskInHuman = JSON.parse(taskInHumanJson.result.content[0]!.text) as {
+      conversationId: string;
+      groupId: string;
+      permission: string;
+    };
+    expect(taskInHuman.groupId).toBe(humanGroupId);
+    expect(taskInHuman.permission).toBe('read-only');
+    expect(store.groupOf(taskInHuman.conversationId)).toBe(humanGroupId);
+
+    // Bot A CANNOT trigger planning or post board messages on a human project, and Bot B CANNOT on Bot A's project.
+    const planHuman = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/call',
+      params: { name: 'relay_plan_project', arguments: { groupId: humanGroupId } },
+    });
+    expect(((await planHuman.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    const planOtherBot = await mcpCall(botB.token, {
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: { name: 'relay_plan_project', arguments: { groupId: createdProj.groupId } },
+    });
+    expect(((await planOtherBot.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    const postHuman = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: { name: 'relay_post_project_message', arguments: { groupId: humanGroupId, text: 'Unauthorized note' } },
+    });
+    expect(((await postHuman.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    // Bot A CAN post a bot-attributed message on its own project (never impersonates human `from === undefined`).
+    const postOwn = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'tools/call',
+      params: { name: 'relay_post_project_message', arguments: { groupId: createdProj.groupId, text: 'Kickoff note from Duet' } },
+    });
+    const postOwnJson = (await postOwn.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    expect(postOwnJson.result.isError).not.toBe(true);
+    const msgs = store.taskMessages(createdProj.groupId, 'all');
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]!.from?.threadId).toBe(`bot:${botA.client.id}`);
+    expect(msgs[0]!.fromPermission).toBe('edit');
+
+    // Ask-the-Project: Bot A asks about a project and reads back the ask thread via relay_get_project_ask.
+    const askProjRes = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 13,
+      method: 'tools/call',
+      params: { name: 'relay_ask_project', arguments: { groupId: createdProj.groupId, question: 'What is on the board?' } },
+    });
+    const askProjJson = (await askProjRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    expect(askProjJson.result.isError).not.toBe(true);
+    const startedAsk = JSON.parse(askProjJson.result.content[0]!.text) as { askId: string; groupId: string };
+    expect(startedAsk.askId).toBeTruthy();
+
+    const getAskRes = await mcpCall(readBot.token, {
+      jsonrpc: '2.0',
+      id: 14,
+      method: 'tools/call',
+      params: { name: 'relay_get_project_ask', arguments: { groupId: createdProj.groupId, askId: startedAsk.askId } },
+    });
+    const getAskJson = (await getAskRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    expect(getAskJson.result.isError).not.toBe(true);
+    const askThread = JSON.parse(getAskJson.result.content[0]!.text) as { askId: string; messages: Array<{ role: string }> };
+    expect(askThread.askId).toBe(startedAsk.askId);
+    expect(askThread.messages.length).toBeGreaterThanOrEqual(1);
+
+    // mineOnly filter returns only Bot A's created project.
+    const mineOnlyRes = await mcpCall(botA.token, {
+      jsonrpc: '2.0',
+      id: 15,
+      method: 'tools/call',
+      params: { name: 'relay_list_projects', arguments: { mineOnly: true } },
+    });
+    const mineOnly = JSON.parse(
+      ((await mineOnlyRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
+    ) as {
+      count: number;
+      projects: Array<{ groupId: string }>;
+    };
+    expect(mineOnly.count).toBe(1);
+    expect(mineOnly.projects[0]!.groupId).toBe(createdProj.groupId);
   });
 });

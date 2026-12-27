@@ -451,10 +451,11 @@ interface GroupRow {
   task_review: string | null;
   task_start: string | null;
   task_budget: string | null;
+  bot_source: string | null;
 }
 
 /** The columns a group is read with (`Orchestrator.listGroups()` adds live execution-task progress for projects). */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget, g.bot_source`;
 
 function parsePermissionLevel(value: string | null): PermissionLevel | undefined {
   return PERMISSION_LEVELS.find((p) => p === value);
@@ -482,6 +483,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
   const leadReview = Boolean(r.task_lead_review);
   const budget = parseBudget(r.task_budget);
+  const botSource = parseBotSource(r.bot_source);
   if (r.task_since !== null) {
     const root = r.task_root ? { root: r.task_root } : {};
     const start = parseProjectStart(r.task_start);
@@ -498,6 +500,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
         ...(start ? { start } : {}),
         ...(budget ? { budget } : {}),
       },
+      ...(botSource ? { botSource } : {}),
     };
   }
   return {
@@ -508,6 +511,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     ...(permission ? { keptPermission: permission } : {}),
     ...(leadReview ? { keptLeadReview: true } : {}),
     ...(budget ? { keptBudget: budget } : {}),
+    ...(botSource ? { botSource } : {}),
   };
 }
 
@@ -3423,10 +3427,10 @@ export class Store {
   createGroup(group: ConversationGroup): void {
     this.db
       .prepare(
-        `INSERT INTO conversation_groups (id, name, position, created_at)
-         VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_groups), ?)`,
+        `INSERT INTO conversation_groups (id, name, position, created_at, bot_source)
+         VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_groups), ?, ?)`,
       )
-      .run(group.id, group.name, Date.now());
+      .run(group.id, group.name, Date.now(), nul(group.botSource ? JSON.stringify(group.botSource) : undefined));
   }
 
   /**
@@ -3441,6 +3445,41 @@ export class Store {
     const group: ConversationGroup = { id: randomUUID(), name: trimmed };
     this.createGroup(group);
     return group;
+  }
+
+  /**
+   * Creates a brand-new bot-owned Project (cannot modify any existing group or project's goal).
+   * Enforces `botSource` provenance and cleans up on failure.
+   */
+  createBotProject(input: {
+    id: string;
+    name: string;
+    goal: string;
+    botSource: ExternalBotSource;
+    now?: number;
+    root?: string;
+    permission: 'read-only' | 'edit';
+    review?: TaskReview;
+    budget?: BudgetLimit;
+  }): void {
+    const now = input.now ?? Date.now();
+    this.createGroup({ id: input.id, name: input.name, botSource: input.botSource });
+    try {
+      this.setTaskGroup(input.id, true, input.goal, now, {
+        ...(input.root ? { root: input.root } : {}),
+        permission: input.permission,
+        review: input.review,
+        ...(input.budget ? { budget: input.budget } : {}),
+        skipAdjustmentReview: true,
+      });
+    } catch (err) {
+      try {
+        this.deleteGroup(input.id);
+      } catch {
+        /* best effort cleanup */
+      }
+      throw err;
+    }
   }
 
   renameGroup(id: string, name: string): void {

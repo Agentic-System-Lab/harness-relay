@@ -51,7 +51,7 @@ function reopen(): Database {
 
 /** What a rewind to before schema 104 takes away: External Bots tables and conversations.bot_source. */
 const UNDO_SCHEMA_104 =
-  'DROP TABLE IF EXISTS external_bot_oauth_pending; DROP TABLE IF EXISTS external_bot_oauth_codes; DROP INDEX IF EXISTS external_bot_tokens_client; DROP TABLE IF EXISTS external_bot_tokens; DROP TABLE IF EXISTS external_bot_clients; ALTER TABLE conversations DROP COLUMN bot_source;';
+  'DROP TABLE IF EXISTS external_bot_oauth_pending; DROP TABLE IF EXISTS external_bot_oauth_codes; DROP INDEX IF EXISTS external_bot_tokens_client; DROP TABLE IF EXISTS external_bot_tokens; DROP TABLE IF EXISTS external_bot_clients; ALTER TABLE conversation_groups DROP COLUMN bot_source; ALTER TABLE conversations DROP COLUMN bot_source;';
 /** What a rewind to before schema 103 takes away: P2 Wave 5 memory kind/expires_at & background_jobs table. */
 const UNDO_SCHEMA_103 = `${UNDO_SCHEMA_104} DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs; DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;`;
 /** What a rewind to before schema 102 takes away: P1 Wave 4 tables (`memory_tidy_runs`, `project_ledger`, `expired_approvals`). */
@@ -5168,6 +5168,8 @@ describe('Store schedules', () => {
     expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(104);
     const convCols = (upgraded.prepare("PRAGMA table_info('conversations')").all() as { name: string }[]).map((c) => c.name);
     expect(convCols).toContain('bot_source');
+    const groupCols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
+    expect(groupCols).toContain('bot_source');
     const tables = (upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
     expect(tables).toEqual(
       expect.arrayContaining(['external_bot_clients', 'external_bot_tokens', 'external_bot_oauth_codes', 'external_bot_oauth_pending']),

@@ -11848,8 +11848,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       EXTERNAL_BOT_READ_TOOLS,
       EXTERNAL_BOT_WRITE_TOOLS,
       clampExternalBotPermission,
+      clampExternalBotProjectPermission,
       externalBotConvActionAllowed,
       externalBotOAuthExchangeAllowed,
+      externalBotProjectActionAllowed,
       externalBotRequestAllowed,
       externalBotRouteGate,
       externalBotRunAdmission,
@@ -12037,6 +12039,42 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const ts = externalBotRouteGate(enabled, hostOk);
         const bend = ext.route_gate!(enabled, hostOk) as { $: string };
         expect(routeToTag[ts]).toBe(bend.$);
+      }
+    }
+
+    // 10. project_action_allowed (all 64 states: isBotOwned × sameClient × scope × action)
+    const projectActions = [
+      { ts: 'read' as const, bend: { $: 'ProjActRead' } },
+      { ts: 'add_task' as const, bend: { $: 'ProjActAddTask' } },
+      { ts: 'add_card' as const, bend: { $: 'ProjActAddCard' } },
+      { ts: 'ask_lead' as const, bend: { $: 'ProjActAskLead' } },
+      { ts: 'plan_review' as const, bend: { $: 'ProjActPlanReview' } },
+      { ts: 'post_message' as const, bend: { $: 'ProjActPostMessage' } },
+      { ts: 'share_work' as const, bend: { $: 'ProjActShareWork' } },
+      { ts: 'edit_goal' as const, bend: { $: 'ProjActEditGoal' } },
+    ];
+    for (const isBotOwned of bools) {
+      for (const sameClient of bools) {
+        for (const sc of scopes) {
+          for (const action of projectActions) {
+            const source = isBotOwned ? { clientId: sameClient ? 'bot-a' : 'bot-b', name: 'Bot' } : undefined;
+            const ts = externalBotProjectActionAllowed(source, 'bot-a', sc.ts, action.ts);
+            const bend = Boolean(ext.project_action_allowed!(isBotOwned, sameClient, sc.bend, action.bend));
+            expect(ts).toBe(bend);
+          }
+        }
+      }
+    }
+
+    // 11. clamp_project_permission (all 18 states: requested × cap × projectPerm)
+    for (const req of perms) {
+      for (const cap of caps) {
+        for (const projPerm of perms) {
+          const ts = clampExternalBotProjectPermission(req.ts, cap.ts, projPerm.ts);
+          const bend = ext.clamp_project_permission!(req.bend, cap.bend, projPerm.bend) as { $: string };
+          expect(permToTag[ts]).toBe(bend.$);
+          expect(ts).not.toBe('full');
+        }
       }
     }
   });

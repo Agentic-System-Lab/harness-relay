@@ -288,7 +288,8 @@ systemctl --user restart harness-relay
 
 ### 安全邊界與體驗隔離
 
-- **零側邊欄干擾**：外部 Bot 發起的對話會自動放進獨立的可收合群組（預設 `External Bots`）並加上安靜的來源小標籤，不打亂原本的工作對話。
+- **零側邊欄干擾**：外部 Bot 發起的對話會自動放進獨立的可收合群組（預設 `External Bots`）並加上安靜的來源小標籤，由 Bot 建立的專案標題旁也會顯示相同標籤，不打亂原本的工作對話與專案。
+- **完整專案支援**：`read` 權限可檢視任意專案看板（`relay_get_project`）、列出專案進度（`relay_list_projects`）、讀取問專案結果（`relay_get_project_ask`）與搜尋專案（`relay_ask_workspace`）；`write` 權限另可建立 Bot 專屬專案（`relay_create_project`）、在指定專案內發起受權限夾制與工作樹隔離的新任務（`relay_start_task` 搭配 `groupId`）、向專案 Lead 提問（`relay_ask_project`）、新增 Bot 署名看板卡片（`relay_add_project_card`），以及在自己建立的專案中觸發 review 模式規劃或發布看板訊息（`relay_plan_project`、`relay_post_project_message`）。「分享變更至專案資料夾」與「修改專案目標」則永遠保留給你在 Harness Relay 介面親自確認。
 - **絕不越權與不代核准**：外部 Bot 最高僅限 `read-only` 或沙盒內 `edit`（永不開放完全存取），也永遠無法代為核准工具請求、送出寄件匣、讀寫密鑰、執行固定／互動指令，或寫入／停止你手動建立的對話。
 - **資源與配額保護**：外部 Bot 執行一律通過全域並發閘門（`external-bot`）、獨立同時執行上限（`1–5`）與選填軟預算上限；當本機瀏覽器正開在前景時，非緊急 Webhook 預設靜音避免重複通知。
 - **機密遮蔽與 SSRF 防護**：所有回傳給外部 Bot 的文字與 Webhook 內容都會先經過 `redactSecrets()`；Outbound Webhook 僅允許 HTTPS、強制 DNS 鎖定防 SSRF（拒絕 loopback／私有／metadata IP 且不跟隨重導向）並附帶 HMAC-SHA256 簽章（`X-Relay-Signature`）。

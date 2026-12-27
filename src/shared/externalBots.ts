@@ -21,10 +21,21 @@ export const EXTERNAL_BOT_READ_TOOLS = [
   'relay_get_attention',
   'relay_list_conversations',
   'relay_list_projects',
+  'relay_get_project',
+  'relay_get_project_ask',
   'relay_get_task_status',
 ] as const;
 
-export const EXTERNAL_BOT_WRITE_TOOLS = ['relay_start_task', 'relay_send_message', 'relay_stop_task'] as const;
+export const EXTERNAL_BOT_WRITE_TOOLS = [
+  'relay_start_task',
+  'relay_send_message',
+  'relay_stop_task',
+  'relay_create_project',
+  'relay_plan_project',
+  'relay_ask_project',
+  'relay_add_project_card',
+  'relay_post_project_message',
+] as const;
 
 export const EXTERNAL_BOT_ALL_TOOLS = [...EXTERNAL_BOT_READ_TOOLS, ...EXTERNAL_BOT_WRITE_TOOLS] as const;
 
@@ -35,7 +46,7 @@ export type ExternalBotTool = (typeof EXTERNAL_BOT_ALL_TOOLS)[number];
 /**
  * Representative forbidden actions that External Bots may NEVER invoke regardless of scope:
  * human approval bypasses, outbox message sends, secret access, fixed/interactive commands,
- * settings/browser-session mutation, or full-access escalation.
+ * settings/browser-session mutation, project folder sharing, project goal mutation, or full-access escalation.
  */
 export const EXTERNAL_BOT_FORBIDDEN_TOOLS = [
   'approve_tool',
@@ -46,6 +57,8 @@ export const EXTERNAL_BOT_FORBIDDEN_TOOLS = [
   'run_interactive_command',
   'manage_settings',
   'set_full_access',
+  'share_project_work',
+  'edit_project_goal',
 ] as const;
 
 export const EXTERNAL_BOT_LIMITS = {
@@ -197,6 +210,39 @@ export function externalBotConvActionAllowed(
 ): boolean {
   if (action === 'read') return true;
   return Boolean(convSource && convSource.clientId === botClientId);
+}
+
+export type ExternalBotProjectAction =
+  'read' | 'add_task' | 'add_card' | 'ask_lead' | 'plan_review' | 'post_message' | 'share_work' | 'edit_goal';
+
+/** Mirrors `project_action_allowed` in `bend/external_bots.bend`. */
+export function externalBotProjectActionAllowed(
+  projectSource: ExternalBotSource | undefined,
+  botClientId: string,
+  scope: ExternalBotScope,
+  action: ExternalBotProjectAction,
+): boolean {
+  if (action === 'read') return true;
+  if (scope !== 'write') return false;
+  if (action === 'add_task' || action === 'add_card' || action === 'ask_lead') return true;
+  if (action === 'plan_review' || action === 'post_message') {
+    return Boolean(projectSource && projectSource.clientId === botClientId);
+  }
+  return false;
+}
+
+/**
+ * Mirrors `clamp_project_permission` in `bend/external_bots.bend`.
+ * Respects BOTH the external-bot ceiling AND the project's default permission ceiling,
+ * and is structurally incapable of returning `'full'`.
+ */
+export function clampExternalBotProjectPermission(
+  requested: Permission | undefined,
+  cap: ExternalBotMaxPermission,
+  projectPermission: Permission | 'auto' | undefined,
+): 'read-only' | 'edit' {
+  if (projectPermission === 'read-only') return 'read-only';
+  return clampExternalBotPermission(requested, cap);
 }
 
 /**

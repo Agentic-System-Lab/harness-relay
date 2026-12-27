@@ -12370,3 +12370,121 @@ def Laws.external_bot_disabled_returns_404_before_host(ha):
       {==}
     case False{}:
       {==}
+
+def Laws.external_bot_project_read_scope_never_adds_task(bo, sc):
+  match bo sc:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.external_bot_project_read_scope_never_adds_card(bo, sc):
+  match bo sc:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.external_bot_project_plan_requires_same_bot_owner(sc, sp):
+  match sc sp:
+    case True{} ExtBots.ScopeRead{}:
+      {==}
+    case True{} ExtBots.ScopeWrite{}:
+      {==}
+    case False{} ExtBots.ScopeRead{}:
+      {==}
+    case False{} ExtBots.ScopeWrite{}:
+      {==}
+
+def Laws.external_bot_project_plan_denied_other_bot(bo, sp):
+  match bo sp:
+    case True{} ExtBots.ScopeRead{}:
+      {==}
+    case True{} ExtBots.ScopeWrite{}:
+      {==}
+    case False{} ExtBots.ScopeRead{}:
+      {==}
+    case False{} ExtBots.ScopeWrite{}:
+      {==}
+
+def Laws.external_bot_project_post_msg_requires_same_bot_owner(sc, sp):
+  match sc sp:
+    case True{} ExtBots.ScopeRead{}:
+      {==}
+    case True{} ExtBots.ScopeWrite{}:
+      {==}
+    case False{} ExtBots.ScopeRead{}:
+      {==}
+    case False{} ExtBots.ScopeWrite{}:
+      {==}
+
+def Laws.external_bot_project_share_work_always_denied(bo, sc, sp):
+  match bo sc sp:
+    case True{} True{} ExtBots.ScopeRead{}:
+      {==}
+    case True{} True{} ExtBots.ScopeWrite{}:
+      {==}
+    case True{} False{} ExtBots.ScopeRead{}:
+      {==}
+    case True{} False{} ExtBots.ScopeWrite{}:
+      {==}
+    case False{} True{} ExtBots.ScopeRead{}:
+      {==}
+    case False{} True{} ExtBots.ScopeWrite{}:
+      {==}
+    case False{} False{} ExtBots.ScopeRead{}:
+      {==}
+    case False{} False{} ExtBots.ScopeWrite{}:
+      {==}
+
+def Laws.external_bot_project_edit_goal_always_denied(bo, sc, sp):
+  match bo sc sp:
+    case True{} True{} ExtBots.ScopeRead{}:
+      {==}
+    case True{} True{} ExtBots.ScopeWrite{}:
+      {==}
+    case True{} False{} ExtBots.ScopeRead{}:
+      {==}
+    case True{} False{} ExtBots.ScopeWrite{}:
+      {==}
+    case False{} True{} ExtBots.ScopeRead{}:
+      {==}
+    case False{} True{} ExtBots.ScopeWrite{}:
+      {==}
+    case False{} False{} ExtBots.ScopeRead{}:
+      {==}
+    case False{} False{} ExtBots.ScopeWrite{}:
+      {==}
+
+def Laws.external_bot_project_perm_never_full_access(req, cap, pp):
+  match req cap pp:
+    case _ _ ExtBots.PermReadOnly{}:
+      {==}
+    case _ ExtBots.CapReadOnly{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapEdit{} ExtBots.PermEdit{}:
+      {==}
+    case _ ExtBots.CapReadOnly{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapEdit{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapEdit{} ExtBots.PermFullAccess{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapEdit{} ExtBots.PermFullAccess{}:
+      {==}
+
+def Laws.external_bot_project_readonly_clamps_to_readonly(req, cap):
+  {==}
+

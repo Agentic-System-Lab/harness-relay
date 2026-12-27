@@ -9136,3 +9136,52 @@ law external_bot_send_readonly_always_allowed:
 law external_bot_disabled_returns_404_before_host:
   for ha: Bool
   {ExtBots.route_gate(False{}, ha) == ExtBots.RouteNotFound{} : ExtBots.BotRouteGate}
+
+law external_bot_project_read_scope_never_adds_task:
+  for bo: Bool
+  for sc: Bool
+  {ExtBots.project_action_allowed(bo, sc, ExtBots.ScopeRead{}, ExtBots.ProjActAddTask{}) == False{} : Bool}
+
+law external_bot_project_read_scope_never_adds_card:
+  for bo: Bool
+  for sc: Bool
+  {ExtBots.project_action_allowed(bo, sc, ExtBots.ScopeRead{}, ExtBots.ProjActAddCard{}) == False{} : Bool}
+
+law external_bot_project_plan_requires_same_bot_owner:
+  for sc: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(False{}, sc, sp, ExtBots.ProjActPlanReview{}) == False{} : Bool}
+
+law external_bot_project_plan_denied_other_bot:
+  for bo: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(bo, False{}, sp, ExtBots.ProjActPlanReview{}) == False{} : Bool}
+
+law external_bot_project_post_msg_requires_same_bot_owner:
+  for sc: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(False{}, sc, sp, ExtBots.ProjActPostMessage{}) == False{} : Bool}
+
+law external_bot_project_share_work_always_denied:
+  for bo: Bool
+  for sc: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(bo, sc, sp, ExtBots.ProjActShareWork{}) == False{} : Bool}
+
+law external_bot_project_edit_goal_always_denied:
+  for bo: Bool
+  for sc: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(bo, sc, sp, ExtBots.ProjActEditGoal{}) == False{} : Bool}
+
+law external_bot_project_perm_never_full_access:
+  for req: ExtBots.BotPerm
+  for cap: ExtBots.BotPermCap
+  for pp: ExtBots.BotPerm
+  {ExtBots.perm_is_full_access(ExtBots.clamp_project_permission(req, cap, pp)) == False{} : Bool}
+
+law external_bot_project_readonly_clamps_to_readonly:
+  for req: ExtBots.BotPerm
+  for cap: ExtBots.BotPermCap
+  {ExtBots.clamp_project_permission(req, cap, ExtBots.PermReadOnly{}) == ExtBots.PermReadOnly{} : ExtBots.BotPerm}
+

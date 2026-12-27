@@ -1387,8 +1387,9 @@ const MIGRATIONS: string[] = [
     ended_at        INTEGER
   );
   CREATE INDEX IF NOT EXISTS background_jobs_status ON background_jobs(status, started_at DESC);`,
-  // 104: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance column and client/token/OAuth tables.
+  // 104: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance columns and client/token/OAuth tables.
   `ALTER TABLE conversations ADD COLUMN bot_source TEXT;
+  ALTER TABLE conversation_groups ADD COLUMN bot_source TEXT;
   CREATE TABLE IF NOT EXISTS external_bot_clients (
     id                 TEXT PRIMARY KEY,
     name               TEXT NOT NULL,
