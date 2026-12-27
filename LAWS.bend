@@ -20,6 +20,7 @@ import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
+import ./bend/ui_layout.bend as UiLayout
 import ./bend/external_bots.bend as ExtBots
 
 # ============================================================================
@@ -8905,6 +8906,54 @@ law linux_browser_auto_package_requires_admin:
   for has_tools: Bool
   for has_libs: Bool
   {Inst.browser_mode_is_auto_package(Inst.linux_browser_mode_from_support(pkg_ok, False{}, has_build, has_tools, has_libs)) == False{} : Bool}
+
+# --- UI layout: vertical-only scroll panes, wrapping buttons & side-panel headers (`src/web/sideFollowUp.ts`) ---
+
+law vertical_scroll_with_visible_x_computes_to_auto:
+  {UiLayout.effective_overflow_x(True{}, UiLayout.OverflowXVisible{}) == UiLayout.OverflowXAuto{} : UiLayout.OverflowXPolicy}
+
+law vertical_scroll_visible_x_never_locked:
+  for y_auto: Bool
+  {UiLayout.scroll_pane_horizontal_locked(UiLayout.AxisVerticalOnly{}, y_auto, UiLayout.OverflowXVisible{}) == False{} : Bool}
+
+law vertical_scroll_required_x_always_locked:
+  for y_auto: Bool
+  {UiLayout.scroll_pane_horizontal_locked(UiLayout.AxisVerticalOnly{}, y_auto, UiLayout.required_overflow_x(UiLayout.AxisVerticalOnly{})) == True{} : Bool}
+
+law dynamic_button_nowrap_never_valid:
+  for radius: UiLayout.RadiusPolicy
+  {UiLayout.button_wrap_valid(UiLayout.LabelDynamic{}, UiLayout.WrapNowrap{}, radius) == False{} : Bool}
+
+law dynamic_button_pill999_never_valid:
+  for wrap: UiLayout.WrapPolicy
+  {UiLayout.button_wrap_valid(UiLayout.LabelDynamic{}, wrap, UiLayout.RadiusPill999{}) == False{} : Bool}
+
+law dynamic_button_canonical_policy_valid:
+  for kind: UiLayout.ButtonLabelKind
+  {UiLayout.button_spec_valid(kind, UiLayout.button_policy(kind)) == True{} : Bool}
+
+law side_panel_meta_always_full_width:
+  for panel: UiLayout.SidePanelKind
+  for pointer: UiLayout.PointerKind
+  for ctrl: UiLayout.HeaderControlKind
+  {UiLayout.header_meta_full_width(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
+
+law side_panel_header_controls_always_uniform_compact:
+  for panel: UiLayout.SidePanelKind
+  for pointer: UiLayout.PointerKind
+  for ctrl: UiLayout.HeaderControlKind
+  {UiLayout.header_visual_compact(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
+
+law side_panel_coarse_pointer_always_reaches_44:
+  for panel: UiLayout.SidePanelKind
+  for ctrl: UiLayout.HeaderControlKind
+  {UiLayout.header_touch_reach_44(UiLayout.side_panel_header_policy(panel, UiLayout.PointerCoarse{}, ctrl)) == True{} : Bool}
+
+law side_panel_header_never_overlaps_adjacent:
+  for panel: UiLayout.SidePanelKind
+  for pointer: UiLayout.PointerKind
+  for ctrl: UiLayout.HeaderControlKind
+  {UiLayout.header_no_adjacent_overlap(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
 
 # --- External Bots (Remote MCP, OAuth 2.1, Outbound Webhooks) ---
 

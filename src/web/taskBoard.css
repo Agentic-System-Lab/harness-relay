@@ -624,7 +624,11 @@ a.group-board {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border-radius: 16px;
   color: color-mix(in srgb, var(--info) 88%, var(--text));
   border-color: color-mix(in srgb, var(--info) 42%, var(--border));
   background: color-mix(in srgb, var(--info) 9%, var(--bg));
@@ -1183,6 +1187,7 @@ a.task-new-chat:hover {
   margin-inline: -12px;
   padding-inline: 12px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .task-card {
@@ -1479,6 +1484,7 @@ a.task-new-chat:hover {
 .task-message-results {
   max-height: min(65vh, 36rem);
   overflow-y: auto;
+  overflow-x: hidden;
   border: 1px solid var(--border);
   border-radius: 12px;
   scroll-padding: 8px;
@@ -1600,6 +1606,11 @@ a.task-new-chat:hover {
   .task-composer .task-form-actions button {
     min-height: 44px;
   }
+
+  .project-ask-route-actions .small-button {
+    padding-block: 8px;
+    border-radius: 22px;
+  }
 }
 
 .task-message-ask-row {
@@ -1682,11 +1693,14 @@ a.task-new-chat:hover {
   margin-top: 4px;
   padding-top: 10px;
   border-top: 1px dashed var(--border);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .project-ask-routes-title {
   margin: 0;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .project-ask-route-list {
@@ -1696,6 +1710,8 @@ a.task-new-chat:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .project-ask-route-item {
@@ -1707,6 +1723,7 @@ a.task-new-chat:hover {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .project-ask-route-head {
@@ -1715,9 +1732,16 @@ a.task-new-chat:hover {
   align-items: baseline;
   gap: 6px 10px;
   min-width: 0;
+  max-width: 100%;
+}
+
+.project-ask-route-gone {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .project-ask-route-reason {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -1728,6 +1752,8 @@ a.task-new-chat:hover {
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .project-ask-route-actions {
@@ -1735,6 +1761,20 @@ a.task-new-chat:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Route & adjustment buttons can embed arbitrary task titles: wrap cleanly inside the card
+   with a half-line border radius (pill on one line, rounded box when wrapped; design language §4). */
+.project-ask-route-actions .small-button {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.35;
+  border-radius: 14px;
 }
 
 /* A reply's task card: what its blocks did, under its text. */
@@ -1748,6 +1788,8 @@ a.task-new-chat:hover {
   flex-direction: column;
   gap: 4px;
   font-size: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .task-part-head {
@@ -2421,48 +2463,18 @@ a.task-badge span {
   font-size: 13px;
   color: color-mix(in srgb, var(--info) 88%, var(--text));
   font-weight: 500;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border-radius: 16px;
 }
 
-/* Right-hand Ask-the-Project side panel header actions & history switcher bar. */
-.project-ask-side-panel {
-  container-type: inline-size;
-}
-
-.project-ask-side-panel .side-follow-up-head {
-  align-items: flex-start;
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.project-ask-side-panel .side-follow-up-identity {
-  align-items: flex-start;
-  min-width: 0;
-}
-
-.project-ask-head-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-inline-start: auto;
-}
-
-@container (max-width: 380px) {
-  .project-ask-side-panel .side-follow-up-identity {
-    flex: 1 1 100%;
-  }
-
-  .project-ask-head-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
-}
-
+/* Right-hand Ask-the-Project side panel header actions & history switcher bar.
+   Header layout, uniform 28px control height, and >= 44px ::after touch reach inherit from
+   .side-follow-up-head / .side-follow-up-head-actions in styles.css. */
 .project-ask-new-btn {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
-  white-space: nowrap;
 }
 
 .project-ask-history {
@@ -2565,16 +2577,14 @@ a.task-badge span {
   .task-adjust,
   .project-pending-prioritize,
   .project-progress-diagnose,
-  .project-ask-history-pill,
-  .project-ask-new-btn {
+  .project-ask-history-pill {
     min-height: 44px;
   }
 
-  .icon-button.project-ask-delete-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+  .project-pending-prioritize,
+  .project-progress-diagnose {
+    padding-block: 8px;
+    border-radius: 22px;
   }
 
   .task-band-actions .task-ask-lead-btn,

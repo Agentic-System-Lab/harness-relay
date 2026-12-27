@@ -490,10 +490,27 @@ test.describe('private side follow-ups on a touch phone', () => {
     await reply.getByRole('button', { name: '追問 @Claude', exact: true }).tap();
     const dialog = page.getByRole('dialog', { name: '私下追問 @Claude' });
     await expect(dialog).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const paneOverflow = await page.evaluate(() => {
+      const msgs = document.querySelector<HTMLElement>('.side-follow-up-panel .side-follow-up-messages')!;
+      return {
+        doc: document.documentElement.scrollWidth - window.innerWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+        messagesOverflowX: getComputedStyle(msgs).overflowX,
+      };
+    });
+    expect(paneOverflow.doc).toBeLessThanOrEqual(1);
+    expect(paneOverflow.messages).toBeLessThanOrEqual(1);
+    expect(paneOverflow.messagesOverflowX).toBe('hidden');
 
     const closeBtn = dialog.getByRole('button', { name: '關閉' });
-    expect((await closeBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const closeMetrics = await closeBtn.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const after = getComputedStyle(el, '::after');
+      return { width: rect.width, height: rect.height, afterHeight: parseFloat(after.height) || 0 };
+    });
+    expect(closeMetrics.height).toBeLessThanOrEqual(30);
+    expect(closeMetrics.width).toBeGreaterThanOrEqual(44);
+    expect(closeMetrics.afterHeight).toBeGreaterThanOrEqual(44);
     expect((await dialog.locator('.attach-button').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect((await dialog.locator('.mic-button').boundingBox())!.height).toBeGreaterThanOrEqual(44);
 

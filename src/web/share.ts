@@ -531,15 +531,13 @@ export function shareSideFollowUpPanel(o: {
     '<header class="side-follow-up-head">' +
     '<div class="side-follow-up-identity">' +
     avatarHtml +
-    '<div class="side-follow-up-titles">' +
-    '<div class="side-follow-up-title-row">' +
     nameHtml +
-    `<span class="provider-tag">${escapeHtml(cliName)}</span>` +
-    '</div>' +
-    `<span class="side-follow-up-privacy">${escapeHtml(o.badge)}</span>` +
-    '</div>' +
     '</div>' +
     `<a class="share-side-close" href="${escapeHtml(closeHref)}" aria-label="${escapeHtml(o.closeLabel)}">${closeIcon}</a>` +
+    '<div class="side-follow-up-head-meta">' +
+    `<span class="provider-tag">${escapeHtml(cliName)}</span>` +
+    `<span class="side-follow-up-privacy">${escapeHtml(o.badge)}</span>` +
+    '</div>' +
     '</header>' +
     quoteBlock +
     `<div class="side-follow-up-messages">${body}</div>` +

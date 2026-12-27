@@ -1441,7 +1441,7 @@ export const en: Messages = {
       option: 'Ask the project (Lead member)',
       panelTitle: 'Lead member answer',
       readOnlyBadge: 'Read-only',
-      sideSubtitle: (project) => `Read-only Q&A for “${project}” · never wakes tasks`,
+      sideSubtitle: (project) => `Read-only Q&A for “${project}”\u00A0· never wakes tasks`,
       contextLabel: 'Project message',
       showInMessages: 'Show in project messages',
       viewAnswer: 'View lead member answer',

@@ -1490,7 +1490,7 @@ export const zhTW = {
       option: '詢問整個專案（首席成員）',
       panelTitle: '首席成員回答',
       readOnlyBadge: '唯讀',
-      sideSubtitle: (project: string) => `專案「${project}」唯讀問答 · 不會喚醒任務`,
+      sideSubtitle: (project: string) => `專案「${project}」唯讀問答\u00A0· 不會喚醒任務`,
       contextLabel: '專案訊息',
       showInMessages: '在專案訊息中顯示',
       viewAnswer: '查看首席成員回答',

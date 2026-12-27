@@ -352,3 +352,65 @@ export function selectionOccurrenceInReply(root: Element, range: Range, quote: s
 export function isSelectionFollowUp(kind: SideFollowUpKind): boolean {
   return kind === 'selection';
 }
+
+export type ScrollPaneAxis = 'vertical-only' | 'horizontal' | 'both';
+export type OverflowXPolicy = 'hidden' | 'clip' | 'auto' | 'visible';
+export type ButtonLabelKind = 'dynamic' | 'fixed-short';
+export type WrapPolicy = 'normal' | 'nowrap';
+export type RadiusPolicy = 'rounded-box' | 'pill-999';
+export type SidePanelKind = 'project-ask' | 'lead-ask' | 'side-follow-up';
+export type PointerKind = 'fine' | 'coarse';
+export type HeaderControlKind = 'close' | 'new-question' | 'clear' | 'delete';
+
+export interface ButtonStyleSpec {
+  wrap: WrapPolicy;
+  radius: RadiusPolicy;
+}
+
+export interface HeaderLayoutSpec {
+  metaFullWidth: boolean;
+  visualCompact28: boolean;
+  touchReach44: boolean;
+  noAdjacentOverlap: boolean;
+}
+
+/**
+ * CSS Overflow Module promotion rule: setting `overflow-y: auto` while leaving `overflow-x`
+ * at `visible` promotes `overflow-x` to `auto`. Mirrors `bend/ui_layout.bend`.
+ */
+export function effectiveOverflowX(yAuto: boolean, declaredX: OverflowXPolicy): OverflowXPolicy {
+  return yAuto && declaredX === 'visible' ? 'auto' : declaredX;
+}
+
+/** Required `overflow-x` value for a scroll container axis. Mirrors `bend/ui_layout.bend`. */
+export function requiredOverflowX(axis: ScrollPaneAxis): OverflowXPolicy {
+  return axis === 'vertical-only' ? 'hidden' : 'auto';
+}
+
+/** Whether a scroll container upholds its horizontal-overflow lock. Mirrors `bend/ui_layout.bend`. */
+export function scrollPaneHorizontalLocked(axis: ScrollPaneAxis, yAuto: boolean, declaredX: OverflowXPolicy): boolean {
+  if (axis !== 'vertical-only') return true;
+  const eff = effectiveOverflowX(yAuto, declaredX);
+  return eff === 'hidden' || eff === 'clip';
+}
+
+/** Canonical wrap and border-radius policy for buttons by label kind. Mirrors `bend/ui_layout.bend`. */
+export function buttonStylePolicy(kind: ButtonLabelKind): ButtonStyleSpec {
+  return kind === 'dynamic' ? { wrap: 'normal', radius: 'rounded-box' } : { wrap: 'nowrap', radius: 'pill-999' };
+}
+
+/** Whether a button's wrap and radius settings uphold design-language §4. Mirrors `bend/ui_layout.bend`. */
+export function buttonWrapValid(kind: ButtonLabelKind, wrap: WrapPolicy, radius: RadiusPolicy): boolean {
+  if (kind === 'dynamic') return wrap === 'normal' && radius === 'rounded-box';
+  return wrap === 'nowrap' || radius === 'rounded-box';
+}
+
+/** Unified side-panel header layout & touch-target contract. Mirrors `bend/ui_layout.bend`. */
+export function sidePanelHeaderPolicy(_panel: SidePanelKind, pointer: PointerKind, _ctrl: HeaderControlKind): HeaderLayoutSpec {
+  return {
+    metaFullWidth: true,
+    visualCompact28: true,
+    touchReach44: pointer === 'coarse',
+    noAdjacentOverlap: true,
+  };
+}
