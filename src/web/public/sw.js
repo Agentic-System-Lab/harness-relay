@@ -11,6 +11,8 @@ const SHARE_DB = 'relay-share-target';
 const SHARE_STORE = 'shares';
 const SHARE_TTL_MS = 15 * 60 * 1000;
 const SHARE_MAX_FILES = 10;
+const SHARE_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const SHARE_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
@@ -23,6 +25,10 @@ function sameSite(url) {
   } catch {
     return self.location.origin + '/';
   }
+}
+
+function shareRedirect(path) {
+  return Response.redirect(new URL(path, self.location.origin).href, 303);
 }
 
 function openShareDb() {
@@ -84,9 +90,20 @@ async function handleShareTarget(request) {
     const url = asText('url');
     const rawFiles = formData.getAll('files');
     const files = [];
+    let totalBytes = 0;
     for (const item of rawFiles) {
       if (item && typeof item === 'object' && typeof item.arrayBuffer === 'function' && item.size > 0) {
+        if (item.size > SHARE_MAX_FILE_BYTES) {
+          return shareRedirect('/?share_error=too_large#/new');
+        }
+        if (totalBytes + item.size > SHARE_MAX_TOTAL_BYTES) {
+          return shareRedirect('/?share_error=too_large#/new');
+        }
         const data = await item.arrayBuffer();
+        if (data.byteLength > SHARE_MAX_FILE_BYTES || totalBytes + data.byteLength > SHARE_MAX_TOTAL_BYTES) {
+          return shareRedirect('/?share_error=too_large#/new');
+        }
+        totalBytes += data.byteLength;
         files.push({
           name: typeof item.name === 'string' && item.name ? item.name : 'shared-file',
           type: typeof item.type === 'string' && item.type ? item.type : 'application/octet-stream',
@@ -96,7 +113,7 @@ async function handleShareTarget(request) {
       }
     }
     if (!files.length && !title && !text && !url) {
-      return Response.redirect('/?share_error=empty#/new', 303);
+      return shareRedirect('/?share_error=empty#/new');
     }
     const id = makeShareId();
     await storeSharedPayload({
@@ -107,9 +124,9 @@ async function handleShareTarget(request) {
       url,
       files,
     });
-    return Response.redirect(`/?shared=${encodeURIComponent(id)}#/new`, 303);
+    return shareRedirect(`/?shared=${encodeURIComponent(id)}#/new`);
   } catch {
-    return Response.redirect('/?share_error=failed#/new', 303);
+    return shareRedirect('/?share_error=failed#/new');
   }
 }
 

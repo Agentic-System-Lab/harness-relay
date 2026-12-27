@@ -411,6 +411,7 @@ export const zhTW = {
       missing: '這份手機分享已過期或已被領取，請從手機再分享一次。',
       empty: '沒有收到可附加的檔案或文字。',
       sw: '網頁 App 尚未準備好接收分享。請先打開 Harness Relay 一次，再從手機分享。',
+      too_large: '分享的檔案超過大小上限（單檔 20 MB、合計 50 MB）。請改分享較小或較少的檔案。',
       failed: '無法讀取剛才從手機分享的內容，請再試一次。',
     },
     examplesLabel: '範例問題',
@@ -3978,8 +3979,8 @@ export const zhTW = {
         '這台電腦目前不是 macOS，尚未附帶 Apple 簽章的捷徑檔。請在 Mac 執行 npx tsx scripts/ios-shortcut.ts --sign 簽章，或設定 RELAY_IOS_SHORTCUT_URL 指向已簽章的 iCloud 捷徑連結，也可展開下方手動步驟建立。',
       iosManualTitle: '沒有 Mac？查看手動建立捷徑的步驟',
       iosManualSteps: [
-        '在 iPhone 打開「捷徑」App，新增名為「Send to Harness Relay」的捷徑，在詳細資訊開啟「顯示於分享表單」並接收檔案、影像、PDF、文字與 URL。',
-        '若輸入為包含 relaySharePair: 1 的 JSON，將它存成「檔案 → Shortcuts/HarnessRelay/config.json」並結束。',
+        '在 iPhone 打開「捷徑」App，新增名為「Send to Harness Relay」的捷徑，在詳細資訊開啟「顯示於分享表單」並接收檔案、影像、PDF 與媒體。',
+        '若輸入為包含 relaySharePair: 1 的 JSON，將它存成「iCloud 雲碟 → Shortcuts/HarnessRelay/config.json」並結束。',
         '否則讀取 HarnessRelay/config.json 取得 url 與 token，將分享的每個檔案做 Base64 編碼（不換行），以 POST JSON（Authorization: Bearer <token>）送到 <url>/api/share-intake，再打開回傳的 openUrl。',
       ],
       iosStep2Title: '2. 一鍵配對這台伺服器',

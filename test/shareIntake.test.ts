@@ -51,6 +51,9 @@ describe('shared share-intake helpers', () => {
     });
     const runUrl = buildShortcutRunUrl(payload);
     expect(runUrl.startsWith('shortcuts://run-shortcut?')).toBe(true);
+    // Apple Shortcuts uses RFC 3986 percent-decoding and treats '+' literally, never as space.
+    expect(runUrl).toContain('name=Send%20to%20Harness%20Relay');
+    expect(runUrl).not.toContain('Send+to+Harness+Relay');
     const params = new URLSearchParams(runUrl.slice('shortcuts://run-shortcut?'.length));
     expect(params.get('name')).toBe(IOS_SHORTCUT_NAME);
     expect(params.get('input')).toBe('text');
@@ -96,6 +99,12 @@ describe('universal iOS Shortcut template builder', () => {
     expect(plist).toContain('<key>WFWorkflowTypes</key>');
     expect(plist).toContain('<string>ActionExtension</string>');
     expect(plist).toContain('relaySharePair');
+    expect(plist).toContain('WFCoercionVariableAggrandizement');
+    expect(plist).toContain('WFStringContentItem');
+    expect(plist).toContain('is.workflow.actions.setvalueforkey');
+    expect(plist).toContain('<string>File</string>');
+    expect(plist).not.toContain('<key>WFJSONValues</key>');
+    expect(plist).not.toContain('<string>WFURLContentItem</string>');
     expect(plist).toContain(IOS_SHORTCUT_CONFIG_PATH);
     expect(plist).toContain('/api/share-intake');
     expect(plist).toContain('openUrl');
@@ -190,7 +199,11 @@ describe('ShareIntakeStore', () => {
     const intakeDir = join(intake.rootDir, deposited.id);
     expect(existsSync(intakeDir)).toBe(true);
 
-    // Claiming once succeeds and deletes staging folder on disk.
+    // Unsigned-in caller cannot claim and leaves the intake intact.
+    expect(intake.claim(deposited.id, false)).toBeUndefined();
+    expect(existsSync(intakeDir)).toBe(true);
+
+    // Claiming once succeeds, deletes staging folder on disk, and immediately purges the SQLite row.
     const claimed = intake.claim(deposited.id, true);
     expect(claimed).toBeDefined();
     expect(claimed?.title).toBe('Meeting notes');
@@ -199,9 +212,29 @@ describe('ShareIntakeStore', () => {
     expect(claimed?.files[0]?.mimeType).toBe('application/pdf');
     expect(Buffer.from(claimed!.files[0]!.data, 'base64').toString('utf8')).toBe('Hello PDF content');
     expect(existsSync(intakeDir)).toBe(false);
+    expect(db.prepare('SELECT id FROM share_intakes WHERE id = ?').get(deposited.id)).toBeUndefined();
 
     // Second claim is rejected (single-use).
     expect(intake.claim(deposited.id, true)).toBeUndefined();
+
+    // Single-object `files` (as Apple Shortcuts' Set Dictionary Value emits for 1 file) and Windows reserved / long CJK names.
+    const longCjk = `${'報告'.repeat(60)}.pdf`;
+    const singleObj = intake.deposit(view.id, {
+      files: { name: 'CON.pdf', data: Buffer.from('win-safe').toString('base64') },
+    });
+    const singleClaimed = intake.claim(singleObj.id, true);
+    expect(singleClaimed?.files[0]?.name).toBe('file-CON.pdf');
+    const cjkDep = intake.deposit(view.id, {
+      files: [{ name: longCjk, data: Buffer.from('cjk-safe').toString('base64') }],
+    });
+    // Staging path on disk uses only the random ID (never the user filename).
+    const cjkRow = db.prepare('SELECT files_json FROM share_intakes WHERE id = ?').get(cjkDep.id) as { files_json: string };
+    const cjkMeta = (JSON.parse(cjkRow.files_json) as { id: string; name: string }[])[0]!;
+    expect(Buffer.byteLength(cjkMeta.name, 'utf8')).toBeLessThanOrEqual(200);
+    expect(cjkMeta.name.endsWith('.pdf')).toBe(true);
+    expect(existsSync(join(intake.rootDir, cjkDep.id, cjkMeta.id))).toBe(true);
+    expect(existsSync(join(intake.rootDir, cjkDep.id, cjkMeta.name))).toBe(false);
+    expect(intake.claim(cjkDep.id, true)?.files[0]?.name).toBe(cjkMeta.name);
 
     // Expired intake is rejected and pruned.
     const exp = intake.deposit(view.id, { text: 'Will expire' });
@@ -211,12 +244,12 @@ describe('ShareIntakeStore', () => {
     // Path traversal ID is always rejected.
     expect(intake.claim('../etc/passwd', true)).toBeUndefined();
 
-    // Symlink planted in staging dir is never read.
+    // Symlink planted in staging dir is never read (O_NOFOLLOW + fstat check).
     if (process.platform !== 'win32') {
       const sym = intake.deposit(view.id, { files: [{ name: 'real.txt', data: Buffer.from('ok').toString('base64') }] });
       const row = db.prepare('SELECT files_json FROM share_intakes WHERE id = ?').get(sym.id) as { files_json: string };
       const meta = (JSON.parse(row.files_json) as { id: string; name: string }[])[0]!;
-      const target = join(intake.rootDir, sym.id, meta.id, meta.name);
+      const target = join(intake.rootDir, sym.id, meta.id);
       rmSync(target);
       symlinkSync('/etc/hosts', target);
       const claimedSym = intake.claim(sym.id, true);
@@ -224,7 +257,7 @@ describe('ShareIntakeStore', () => {
     }
   });
 
-  it('rejects empty deposits, excessive file counts, invalid base64, and active token cap', () => {
+  it('rejects empty deposits, excessive file counts, invalid base64, pending cap, and active token cap', () => {
     const { view } = intake.createToken('iPhone');
     expect(() => intake.deposit(view.id, {})).toThrow();
     expect(() => intake.deposit(view.id, { files: [{ name: 'a.txt', data: 'not!valid!base64!' }] })).toThrow();
@@ -233,6 +266,28 @@ describe('ShareIntakeStore', () => {
       data: Buffer.from('x').toString('base64'),
     }));
     expect(() => intake.deposit(view.id, { files: tooMany })).toThrow();
+
+    // Per-file limit (> 20 MB) throws HttpError 413.
+    const overSingle = Buffer.alloc(SHARE_INTAKE_LIMITS.maxBytes + 1).toString('base64');
+    expect(() => intake.deposit(view.id, { files: [{ name: 'big.bin', data: overSingle }] })).toThrow();
+
+    // Total batch limit (> 50 MB across 3 × 18 MB files) throws HttpError 413.
+    const chunk18 = Buffer.alloc(18 * 1024 * 1024).toString('base64');
+    expect(() =>
+      intake.deposit(view.id, {
+        files: [
+          { name: 'a.bin', data: chunk18 },
+          { name: 'b.bin', data: chunk18 },
+          { name: 'c.bin', data: chunk18 },
+        ],
+      }),
+    ).toThrow();
+
+    // Pending intakes cap (20) throws HttpError 429.
+    for (let i = 0; i < SHARE_INTAKE_LIMITS.maxPendingIntakes; i++) {
+      intake.deposit(view.id, { text: `batch-${i}` });
+    }
+    expect(() => intake.deposit(view.id, { text: 'overflow' })).toThrow();
 
     for (let i = 1; i < SHARE_INTAKE_LIMITS.maxActiveTokens; i++) intake.createToken(`Phone ${i}`);
     expect(() => intake.createToken('Overflow')).toThrow();
@@ -433,6 +488,86 @@ describe('HTTP security and end-to-end API flow for phone share intake', () => {
       body: JSON.stringify({ text: 'blocked' }),
     });
     expect(afterRevoke.status).toBe(401);
+  });
+
+  it('enforces auth-before-body-read, HTTP 413 body limit, HTTP 429 rate limit, 302 external shortcut redirect, and 400 invalid serverUrl', async () => {
+    const browser = await signIn();
+    const browserHeaders = { ...HOST, cookie: browser.cookie, [AUTH_KEY_HEADER]: browser.key, 'content-type': 'application/json' };
+
+    // 1. Auth-before-body-read: an oversized payload with an invalid Bearer token MUST return 401 (never 413).
+    const unauthHuge = await app.request('/api/share-intake', {
+      method: 'POST',
+      headers: {
+        ...HOST,
+        authorization: 'Bearer hrsi_invalid_token',
+        'content-type': 'application/json',
+        'content-length': String(90 * 1024 * 1024),
+      },
+      body: '{}',
+    });
+    expect(unauthHuge.status).toBe(401);
+
+    // 2. Valid Bearer token with oversized Content-Length hits shareIntakeBodyLimit → 413.
+    const created = (await (
+      await app.request('/api/share-intake/tokens', {
+        method: 'POST',
+        headers: browserHeaders,
+        body: JSON.stringify({ label: 'iPhone' }),
+      })
+    ).json()) as ShareIntakeTokenCreated;
+    const authHuge = await app.request('/api/share-intake', {
+      method: 'POST',
+      headers: {
+        ...HOST,
+        authorization: `Bearer ${created.token}`,
+        'content-type': 'application/json',
+        'content-length': String(90 * 1024 * 1024),
+      },
+      body: '{}',
+    });
+    expect(authHuge.status).toBe(413);
+
+    // 3. Repeated bad Bearer tokens trigger HTTP 429.
+    for (let i = 0; i < 9; i++) {
+      const r = await app.request('/api/share-intake', {
+        method: 'POST',
+        headers: { ...HOST, authorization: 'Bearer hrsi_bad', 'content-type': 'application/json' },
+        body: JSON.stringify({ text: 'x' }),
+      });
+      expect(r.status).toBe(401);
+    }
+    const rateLimited = await app.request('/api/share-intake', {
+      method: 'POST',
+      headers: { ...HOST, authorization: 'Bearer hrsi_bad', 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'x' }),
+    });
+    expect(rateLimited.status).toBe(429);
+
+    // 4. Rejects token creation with 400 when no HTTPS/loopback serverUrl can be resolved.
+    phoneUrl = undefined;
+    const badServerUrl = await app.request('/api/share-intake/tokens', {
+      method: 'POST',
+      headers: { host: 'mac.tail1234.ts.net', cookie: browser.cookie, [AUTH_KEY_HEADER]: browser.key, 'content-type': 'application/json' },
+      body: JSON.stringify({ label: 'Bad Origin', serverUrl: 'http://192.168.1.5:8787' }),
+    });
+    expect(badServerUrl.status).toBe(400);
+
+    // 5. External iCloud Shortcut URL returns 302 redirect for signed-in browsers.
+    const settings2 = new SettingsStore(db);
+    const hub2 = new Hub();
+    const redirectApp = createApp({
+      auth,
+      store,
+      settings: settings2,
+      hub: hub2,
+      orchestrator: new Orchestrator(store, hub2, settings2),
+      providers: new ProviderService(settings2),
+      shareIntake,
+      iosShortcut: () => ({ signed: true, externalUrl: 'https://www.icloud.com/shortcuts/universal123' }),
+    });
+    const redir = await redirectApp.request('/api/share-intake/shortcut', { headers: { ...HOST, cookie: browser.cookie } });
+    expect(redir.status).toBe(302);
+    expect(redir.headers.get('location')).toBe('https://www.icloud.com/shortcuts/universal123');
   });
 
   it('handles Android POST /share-target fallback safely without reading the body', async () => {

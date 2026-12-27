@@ -1768,11 +1768,15 @@ p {
 @media (pointer: coarse) {
   .guide-share-btn,
   .guide-share-revoke,
-  .guide-share-manual > summary,
   .share-intake-dismiss {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
+  }
+  .guide-share-manual > summary {
+    min-height: 44px;
+    padding: 11px 0;
+    box-sizing: border-box;
   }
   .share-intake-dismiss {
     min-width: 44px;

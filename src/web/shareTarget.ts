@@ -35,7 +35,7 @@ export interface ClaimedShare {
 }
 
 export type ClaimShareResult =
-  { ok: true; data: ClaimedShare } | { ok: false; reason: 'missing' | 'empty' | 'sw' | 'failed'; message?: string };
+  { ok: true; data: ClaimedShare } | { ok: false; reason: 'missing' | 'empty' | 'sw' | 'too_large' | 'failed'; message?: string };
 
 /** Extracts a pending share launch from `window.location.search`, or null when none is present. */
 export function parseShareLaunchParams(search: string): ShareLaunch | null {
@@ -155,6 +155,7 @@ export function claimPendingShare(
   if (launch.kind === 'error') {
     if (launch.reason === 'empty') return Promise.resolve({ ok: false, reason: 'empty' });
     if (launch.reason === 'sw') return Promise.resolve({ ok: false, reason: 'sw' });
+    if (launch.reason === 'too_large') return Promise.resolve({ ok: false, reason: 'too_large' });
     return Promise.resolve({ ok: false, reason: 'failed' });
   }
   const key = `${launch.kind}:${launch.id}`;

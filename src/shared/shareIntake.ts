@@ -78,12 +78,8 @@ export function buildShortcutPairingPayload(serverUrl: string, token: string): s
 
 /** Builds the `shortcuts://run-shortcut` deep link that hands the pairing payload directly to Apple Shortcuts on iOS. */
 export function buildShortcutRunUrl(pairingPayload: string, shortcutName = IOS_SHORTCUT_NAME): string {
-  const params = new URLSearchParams({
-    name: shortcutName,
-    input: 'text',
-    text: pairingPayload,
-  });
-  return `shortcuts://run-shortcut?${params.toString()}`;
+  // Apple Shortcuts uses RFC 3986 percent-decoding (NSURLComponents) and treats '+' literally, not as a space.
+  return `shortcuts://run-shortcut?name=${encodeURIComponent(shortcutName)}&input=text&text=${encodeURIComponent(pairingPayload)}`;
 }
 
 /**

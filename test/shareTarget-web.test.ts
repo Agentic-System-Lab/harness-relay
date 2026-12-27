@@ -105,6 +105,7 @@ describe('client shareTarget helpers and PWA manifest/SW contract', () => {
     }
 
     expect(await claimPendingShare({ kind: 'error', reason: 'sw' }, { claimIntake })).toEqual({ ok: false, reason: 'sw' });
+    expect(await claimPendingShare({ kind: 'error', reason: 'too_large' }, { claimIntake })).toEqual({ ok: false, reason: 'too_large' });
   });
 
   it('declares valid Web Share Target Level 2 in manifest.webmanifest and handles /share-target in sw.js', () => {

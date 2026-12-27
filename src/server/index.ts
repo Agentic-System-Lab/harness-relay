@@ -152,6 +152,14 @@ const db = openDatabase(DB_FILE);
 const auth = new AuthStore(db);
 const shareIntake = new ShareIntakeStore(db);
 shareIntake.prune();
+const shareIntakePruneTimer = setInterval(() => {
+  try {
+    shareIntake.prune();
+  } catch {
+    /* ignore background prune errors */
+  }
+}, 5 * 60_000);
+shareIntakePruneTimer.unref();
 // The OS credential store, else the database encrypted with the key file: refuse to start without
 // that key rather than keep secrets that could not be read back.
 let secrets: SecretStore;
@@ -743,6 +751,7 @@ async function shutdown(code = 0): Promise<void> {
   workspaceIndexRegistry.closeAll();
   void costProxy.stop();
   browser.closeAll();
+  clearInterval(shareIntakePruneTimer);
   // The chats' computers are suspended, to wake with the next server.
   const computersStopped = computer.shutdown();
   providers.shutdown();

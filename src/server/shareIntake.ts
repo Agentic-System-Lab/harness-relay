@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { inferShareMimeType, shareIntakeClaimAllowed, shareIntakeDepositAllowed, shareTokenVerifyAllowed } from '../shared/shareIntake';
 import { SHARE_INTAKE_LIMITS, type ShareIntakeFile, type ShareIntakePayload, type ShareIntakeTokenView } from '../shared/types';
@@ -18,6 +18,9 @@ const TOUCH_EVERY_MS = 60_000;
 
 /** Valid intake ID format (base64url, no path separators or dots). */
 const INTAKE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** Windows reserved device base names that must never be preserved verbatim. */
+const WIN_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest();
 const hex = (value: string) => sha256(value).toString('hex');
@@ -90,6 +93,27 @@ function decodeBase64File(raw: unknown): Buffer | undefined {
   return Buffer.from(cleaned, 'base64');
 }
 
+function safeShareDisplayName(raw: string): string {
+  let clean = raw.trim().replace(/\.+$/, '');
+  // iOS Shortcuts templates join `${Name}.${File Extension}`, which can duplicate an existing extension (`doc.pdf.pdf`).
+  const dupExt = /^(.+\.([a-z0-9]{1,12}))\.\2$/i.exec(clean);
+  if (dupExt) clean = dupExt[1]!;
+  // Preserve extension before safeFileName()'s 120-char slice and keep final UTF-8 byte length <= 200 bytes.
+  const dot = clean.lastIndexOf('.');
+  const rawExt = dot > 0 && clean.length - dot <= 16 ? clean.slice(dot) : '';
+  const safeExt = rawExt ? safeFileName(`x${rawExt}`).slice(1) : '';
+  let stem = safeFileName((rawExt ? clean.slice(0, dot) : clean) || 'shared-file');
+  if (WIN_RESERVED_RE.test(stem)) stem = `file-${stem}`;
+  const charBudget = Math.max(16, 120 - safeExt.length);
+  if (stem.length > charBudget) stem = stem.slice(0, charBudget);
+  const byteBudget = Math.max(16, 200 - Buffer.byteLength(safeExt, 'utf8'));
+  while (stem.length > 1 && Buffer.byteLength(stem, 'utf8') > byteBudget) {
+    stem = stem.slice(0, -1);
+  }
+  const name = `${stem}${safeExt}`;
+  return WIN_RESERVED_RE.test(name) ? `file-${name}` : name;
+}
+
 function assertInsideRoot(root: string, candidate: string): string {
   const absRoot = resolve(root);
   const absCandidate = resolve(candidate);
@@ -108,13 +132,28 @@ function ensureSafeDir(dir: string): void {
   }
 }
 
-function readRegularFile(filePath: string): Buffer | undefined {
+function writeExclusiveFile(filePath: string, bytes: Buffer): void {
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  const fd = openSync(filePath, flags, 0o600);
   try {
-    const st = lstatSync(filePath);
-    if (st.isSymbolicLink() || !st.isFile()) return undefined;
-    const fd = openSync(filePath, 'r');
+    writeFileSync(fd, bytes);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readRegularFile(filePath: string, maxBytes: number): Buffer | undefined {
+  try {
+    const lst = lstatSync(filePath);
+    if (lst.isSymbolicLink() || !lst.isFile() || lst.size > maxBytes) return undefined;
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    const fd = openSync(filePath, flags);
     try {
-      return readFileSync(fd);
+      const fst = fstatSync(fd);
+      if (!fst.isFile() || fst.size > maxBytes) return undefined;
+      if (process.platform === 'win32' && (fst.ino !== lst.ino || fst.dev !== lst.dev)) return undefined;
+      const buf = readFileSync(fd);
+      return buf.length <= maxBytes ? buf : undefined;
     } finally {
       closeSync(fd);
     }
@@ -270,7 +309,14 @@ export class ShareIntakeStore {
     const text = typeof input.text === 'string' ? input.text.trim().slice(0, SHARE_INTAKE_LIMITS.maxTextChars) : '';
     const url = typeof input.url === 'string' ? input.url.trim().slice(0, SHARE_INTAKE_LIMITS.maxUrlChars) : '';
 
-    const rawFiles = input.files === undefined ? [] : Array.isArray(input.files) ? (input.files as RawShareFileInput[]) : null;
+    const rawFiles =
+      input.files === undefined
+        ? []
+        : Array.isArray(input.files)
+          ? (input.files as RawShareFileInput[])
+          : input.files && typeof input.files === 'object'
+            ? [input.files as RawShareFileInput]
+            : null;
     if (rawFiles === null) {
       throw new HttpError(400, t().invalidField('files'));
     }
@@ -286,11 +332,7 @@ export class ShareIntakeStore {
 
     for (const item of rawFiles) {
       if (!item || typeof item !== 'object') throw new HttpError(400, t().invalidField('files'));
-      let rawName = typeof item.name === 'string' ? item.name.trim().replace(/\.+$/, '') : '';
-      // iOS Shortcuts templates join `${Name}.${File Extension}`, which can duplicate an existing extension (`doc.pdf.pdf`).
-      const dupExt = /^(.+\.([a-z0-9]{1,12}))\.\2$/i.exec(rawName);
-      if (dupExt) rawName = dupExt[1]!;
-      const name = safeFileName(rawName || 'shared-file');
+      const name = safeShareDisplayName(typeof item.name === 'string' ? item.name : '');
       const bytes = decodeBase64File(item.data);
       if (!bytes) throw new HttpError(400, t().invalidField('files'));
       if (bytes.length > SHARE_INTAKE_LIMITS.maxBytes) {
@@ -302,7 +344,7 @@ export class ShareIntakeStore {
       }
       const mimeType = inferShareMimeType(name, typeof item.mimeType === 'string' ? item.mimeType : undefined);
       decodedFiles.push({
-        id: randomBytes(8).toString('base64url'),
+        id: randomBytes(12).toString('base64url'),
         name,
         mimeType,
         bytes,
@@ -329,10 +371,9 @@ export class ShareIntakeStore {
       if (decodedFiles.length > 0) {
         ensureSafeDir(intakeDir);
         for (const f of decodedFiles) {
-          const fileDir = assertInsideRoot(intakeDir, join(intakeDir, f.id));
-          ensureSafeDir(fileDir);
-          const filePath = assertInsideRoot(fileDir, join(fileDir, f.name));
-          writeFileSync(filePath, f.bytes, { mode: 0o600 });
+          // Store only by random base64url ID on disk (zero user-controlled filename on the filesystem).
+          const filePath = assertInsideRoot(intakeDir, join(intakeDir, f.id));
+          writeExclusiveFile(filePath, f.bytes);
         }
       }
       this.db
@@ -396,8 +437,8 @@ export class ShareIntakeStore {
       }
       for (const meta of metas) {
         if (!meta?.id || !INTAKE_ID_RE.test(meta.id) || typeof meta.name !== 'string') continue;
-        const filePath = assertInsideRoot(intakeDir, join(intakeDir, meta.id, safeFileName(meta.name)));
-        const bytes = readRegularFile(filePath);
+        const filePath = assertInsideRoot(intakeDir, join(intakeDir, meta.id));
+        const bytes = readRegularFile(filePath, SHARE_INTAKE_LIMITS.maxBytes);
         if (!bytes) continue;
         files.push({
           name: meta.name,
@@ -407,6 +448,11 @@ export class ShareIntakeStore {
         });
       }
     } finally {
+      try {
+        this.db.prepare('DELETE FROM share_intakes WHERE id = ?').run(claimed.id);
+      } catch {
+        /* best-effort row purge; prune() also deletes consumed rows */
+      }
       if (existsSync(intakeDir)) {
         try {
           rmSync(intakeDir, { recursive: true, force: true });

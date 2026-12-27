@@ -48,6 +48,7 @@ export const REGRESSION_SUITES: Record<RegressionCategory, readonly string[]> = 
     'test/writeGuard.test.ts',
     'test/redact.test.ts',
     'test/secrets.test.ts',
+    'test/shareIntake.test.ts',
     'test/regression-suite.test.ts',
   ],
   performance: [

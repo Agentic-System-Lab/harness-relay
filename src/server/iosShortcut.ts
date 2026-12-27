@@ -112,6 +112,8 @@ export function buildIosShortcutPlist(): string {
   const U_OPEN_URL = 'A1000001-1111-4111-8111-000000000010';
   const U_IF_OPEN = 'A1000001-1111-4111-8111-000000000011';
   const U_ERR_MSG = 'A1000001-1111-4111-8111-000000000012';
+  const U_BODY_BASE = 'A1000001-1111-4111-8111-000000000013';
+  const U_BODY_DICT = 'A1000001-1111-4111-8111-000000000014';
 
   const workflow = {
     WFWorkflowMinimumClientVersion: 1113,
@@ -133,10 +135,8 @@ export function buildIosShortcutPlist(): string {
       'WFGenericFileContentItem',
       'WFImageContentItem',
       'WFPDFContentItem',
-      'WFStringContentItem',
-      'WFURLContentItem',
-      'WFRichTextContentItem',
-      'WFArticleContentItem',
+      'WFAVAssetContentItem',
+      'WFMediaContentItem',
     ],
     WFWorkflowImportQuestions: [],
     WFWorkflowActions: [
@@ -165,7 +165,14 @@ export function buildIosShortcutPlist(): string {
           WFConditionalActionString: '1',
           WFInput: {
             Type: 'Variable',
-            Variable: tokenVar(actionRef(U_PAIR_VER, 'Dictionary Value')),
+            Variable: tokenVar(
+              actionRef(U_PAIR_VER, 'Dictionary Value', [
+                {
+                  Type: 'WFCoercionVariableAggrandizement',
+                  CoercionItemClass: 'WFStringContentItem',
+                },
+              ]),
+            ),
           },
         },
       },
@@ -341,7 +348,30 @@ export function buildIosShortcutPlist(): string {
         },
       },
 
-      // 4. POST JSON to `<url>/api/share-intake` with Bearer token.
+      // 4. Build JSON body `{ files: RelayFiles }` via Dictionary + Set Dictionary Value (valid in iOS Shortcuts),
+      //    then POST it to `<url>/api/share-intake` with Bearer token (`ShareIntakeStore.deposit` accepts either a
+      //    single file object or an array so 1-file and multi-file shares both succeed).
+      {
+        WFWorkflowActionIdentifier: 'is.workflow.actions.dictionary',
+        WFWorkflowActionParameters: {
+          UUID: U_BODY_BASE,
+          WFItems: {
+            Value: {
+              WFDictionaryFieldValueItems: [],
+            },
+            WFSerializationType: 'WFDictionaryFieldValue',
+          },
+        },
+      },
+      {
+        WFWorkflowActionIdentifier: 'is.workflow.actions.setvalueforkey',
+        WFWorkflowActionParameters: {
+          UUID: U_BODY_DICT,
+          WFDictionary: tokenVar(actionRef(U_BODY_BASE, 'Dictionary')),
+          WFDictionaryKey: 'files',
+          WFDictionaryValue: tokenVar(namedVarRef('RelayFiles')),
+        },
+      },
       {
         WFWorkflowActionIdentifier: 'is.workflow.actions.downloadurl',
         WFWorkflowActionParameters: {
@@ -350,7 +380,8 @@ export function buildIosShortcutPlist(): string {
             '{0, 1}': actionRef(U_CFG_URL, 'Dictionary Value'),
           }),
           WFHTTPMethod: 'POST',
-          WFHTTPBodyType: 'JSON',
+          WFHTTPBodyType: 'File',
+          WFRequestVariable: tokenVar(actionRef(U_BODY_DICT, 'Dictionary')),
           ShowHeaders: true,
           WFHTTPHeaders: {
             Value: {
@@ -366,18 +397,6 @@ export function buildIosShortcutPlist(): string {
                   WFItemType: 0,
                   WFKey: tokenString('Content-Type', {}),
                   WFValue: tokenString('application/json', {}),
-                },
-              ],
-            },
-            WFSerializationType: 'WFDictionaryFieldValue',
-          },
-          WFJSONValues: {
-            Value: {
-              WFDictionaryFieldValueItems: [
-                {
-                  WFItemType: 2, // Array
-                  WFKey: tokenString('files', {}),
-                  WFValue: tokenVar(namedVarRef('RelayFiles')),
                 },
               ],
             },
@@ -535,6 +554,10 @@ export function resolveIosShortcut(
       const signedPath = join(tmp, 'signed.shortcut');
       try {
         writeFileSync(unsignedPath, plistBytes, { mode: 0o600 });
+        const plutilBin = findOnPath('plutil', env, platform);
+        if (plutilBin) {
+          runSync(plutilBin, ['-convert', 'binary1', unsignedPath], { timeoutMs: 10_000, env });
+        }
         const res = runSync(shortcutsBin, ['sign', '--mode', 'anyone', '--input', unsignedPath, '--output', signedPath], {
           timeoutMs: 15_000,
           env,

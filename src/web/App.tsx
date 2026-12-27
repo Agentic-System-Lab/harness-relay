@@ -515,15 +515,17 @@ function RelayApp() {
     void registerShareServiceWorker();
   }, []);
 
+  // Capture incoming share query params once so React StrictMode's double-effect still awaits the deduplicated claim after replaceState.
+  const [initialShare] = useState(() => parseShareLaunchParams(window.location.search));
+
   // Claim files or text shared from Android PWA (`?shared=`) or iPhone Apple Shortcut (`?intake=`) and attach them to New chat.
   useEffect(() => {
-    const launch = parseShareLaunchParams(window.location.search);
-    if (!launch) return;
+    if (!initialShare) return;
     const cleaned = stripShareLaunchParams(window.location.href);
     if (cleaned !== window.location.href) history.replaceState(null, '', cleaned);
     navigate({ page: 'new' });
     let active = true;
-    void claimPendingShare(launch, { claimIntake: api.claimShareIntake }).then((result) => {
+    void claimPendingShare(initialShare, { claimIntake: api.claimShareIntake }).then((result) => {
       if (!active) return;
       const msg = messagesNow.current;
       if (!result.ok) {
@@ -562,7 +564,7 @@ function RelayApp() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialShare]);
 
   // What you have already seen of each conversation, to mark replies that arrived while you were elsewhere.
   const [seen, setSeen] = useState<SeenMap | null>(readSeen);

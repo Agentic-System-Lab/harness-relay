@@ -346,6 +346,7 @@ export const en: Messages = {
       missing: 'This shared item has expired or was already claimed. Share it again from your phone.',
       empty: 'No files or text were received from the share.',
       sw: 'The web app is not ready to receive shares yet. Open Harness Relay once, then share from your phone again.',
+      too_large: 'The shared files exceed the size limit (20 MB per file, 50 MB total). Try sharing fewer or smaller files.',
       failed: 'Could not load the item shared from your phone. Try sharing again.',
     },
     examplesLabel: 'Example questions',
@@ -4003,8 +4004,8 @@ export const en: Messages = {
         'This server is not running on macOS and has no pre-signed Shortcut bundled yet. Sign it on a Mac with npx tsx scripts/ios-shortcut.ts --sign, set RELAY_IOS_SHORTCUT_URL to an iCloud Shortcut link, or build it manually below.',
       iosManualTitle: 'No Mac? See manual Shortcut steps',
       iosManualSteps: [
-        'In Apple Shortcuts on your iPhone, create a shortcut named "Send to Harness Relay", enable Show in Share Sheet, and accept files, images, PDFs, text, and URLs.',
-        'If Shortcut Input is JSON with relaySharePair: 1, save it to Files → Shortcuts/HarnessRelay/config.json (overwrite) and exit.',
+        'In Apple Shortcuts on your iPhone, create a shortcut named "Send to Harness Relay", enable Show in Share Sheet, and accept files, images, PDFs, and media.',
+        'If Shortcut Input is JSON with relaySharePair: 1, save it to iCloud Drive → Shortcuts/HarnessRelay/config.json (overwrite) and exit.',
         'Otherwise read HarnessRelay/config.json for url and token, Base64-encode each shared file (Line Breaks: None), POST JSON with Authorization: Bearer <token> to <url>/api/share-intake, and open the returned openUrl.',
       ],
       iosStep2Title: '2. Pair with this server in one tap',

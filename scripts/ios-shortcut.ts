@@ -10,10 +10,9 @@
  *   npx tsx scripts/ios-shortcut.ts --sign               # macOS only: signs into src/web/public/shortcuts/send-to-harness-relay.shortcut
  *   npx tsx scripts/ios-shortcut.ts --sign --out <file>  # macOS only: signs into <file>
  */
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { findOnPath } from '../src/server/executable';
 import { BUNDLED_SHORTCUT_FILE, buildIosShortcutPlist } from '../src/server/iosShortcut';
 import { runSync } from '../src/server/process';
@@ -50,9 +49,14 @@ if (!bin) {
 
 const dest = resolve(outArg ?? BUNDLED_SHORTCUT_FILE);
 mkdirSync(dirname(dest), { recursive: true });
-const tempInput = join(tmpdir(), `harness-relay-shortcut-${process.pid}.shortcut`);
+const workDir = mkdtempSync(join(tmpdir(), 'harness-relay-shortcut-'));
+const tempInput = join(workDir, 'unsigned.shortcut');
 try {
-  writeFileSync(tempInput, plist, 'utf8');
+  writeFileSync(tempInput, plist, { encoding: 'utf8', mode: 0o600 });
+  const plutil = findOnPath('plutil', process.env, process.platform);
+  if (plutil) {
+    runSync(plutil, ['-convert', 'binary1', tempInput], { timeoutMs: 10_000, env: process.env });
+  }
   const res = runSync(bin, ['sign', '--mode', 'anyone', '--input', tempInput, '--output', dest], {
     timeoutMs: 30_000,
     env: process.env,
@@ -63,5 +67,5 @@ try {
   }
   console.log(`Signed Apple Shortcut written to ${dest}`);
 } finally {
-  rmSync(tempInput, { force: true });
+  rmSync(workDir, { recursive: true, force: true });
 }

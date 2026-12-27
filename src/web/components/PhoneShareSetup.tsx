@@ -14,7 +14,7 @@ import { DownloadIcon, ShareIcon } from './icons';
  * - iOS/iPadOS: Approach 1 — universal secret-free Apple Shortcut download + one-tap `shortcuts://`
  *   pairing with a dedicated revocable upload token + active token management.
  */
-export function PhoneShareSetup({ platform, onPhone }: { platform: 'ios' | 'android'; onPhone: boolean }) {
+export function PhoneShareSetup({ platform }: { platform: 'ios' | 'android' }) {
   const { t, lang } = useI18n();
   const s = t.homeScreen.share;
   const ios = platform === 'ios';
@@ -149,7 +149,7 @@ export function PhoneShareSetup({ platform, onPhone }: { platform: 'ios' | 'andr
                   </a>
                   <CopyButton text={() => paired.pairingPayload} className="ghost small-button guide-share-btn" label={s.copyPairing} />
                 </div>
-                {!onIos && !onPhone && <p className="small muted">{s.openOnIphoneHint}</p>}
+                {!onIos && <p className="small muted">{s.openOnIphoneHint}</p>}
               </div>
             )}
           </div>
@@ -162,7 +162,7 @@ export function PhoneShareSetup({ platform, onPhone }: { platform: 'ios' | 'andr
 
           <div className="guide-share-tokens">
             <h5>{s.tokensTitle}</h5>
-            {!status || status.tokens.length === 0 ? (
+            {status === undefined ? null : status.tokens.length === 0 ? (
               <p className="small muted">{s.tokensEmpty}</p>
             ) : (
               <ul className="guide-share-token-list">

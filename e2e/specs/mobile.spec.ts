@@ -3027,6 +3027,8 @@ test.describe('on a phone', () => {
     const shortcutsLink = shareSection.locator('a[href^="shortcuts://run-shortcut?"]');
     await expect(shortcutsLink).toBeVisible();
     const href = (await shortcutsLink.getAttribute('href')) ?? '';
+    expect(href).toContain('name=Send%20to%20Harness%20Relay');
+    expect(href).not.toContain('Send+to+Harness+Relay');
     const params = new URLSearchParams(href.slice('shortcuts://run-shortcut?'.length));
     expect(params.get('name')).toBe('Send to Harness Relay');
     const payload = JSON.parse(params.get('text') ?? '{}') as { relaySharePair: number; url: string; token: string };
@@ -3146,9 +3148,15 @@ test.describe('on a phone', () => {
             if (share) {
               const r = share.getBoundingClientRect();
               if (r.left < -1 || r.right > vw + 1) bad.push(`share right=${Math.round(r.right)}/${vw}`);
-              for (const btn of share.querySelectorAll<HTMLElement>('.guide-share-btn')) {
+              for (const btn of share.querySelectorAll<HTMLElement>('.guide-share-btn, .guide-share-revoke')) {
                 const br = btn.getBoundingClientRect();
                 if (br.height < 43.5) bad.push(`touch height=${Math.round(br.height)} < 44`);
+              }
+              const summary = share.querySelector<HTMLElement>('.guide-share-manual > summary');
+              if (summary) {
+                const sr = summary.getBoundingClientRect();
+                if (sr.height < 43.5) bad.push(`summary height=${Math.round(sr.height)} < 44`);
+                if (getComputedStyle(summary).display !== 'list-item') bad.push(`summary display=${getComputedStyle(summary).display}`);
               }
             }
             return bad;

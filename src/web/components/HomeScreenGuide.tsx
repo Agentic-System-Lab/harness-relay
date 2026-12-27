@@ -74,7 +74,7 @@ export function HomeScreenGuide({ phone }: { phone: BrowserSessions['phone'] }) 
           <p>{steps.launchHint}</p>
         </li>
       </ol>
-      <PhoneShareSetup platform={platform} onPhone={onPhone} />
+      <PhoneShareSetup platform={platform} />
       <div className="guide-notifications" id="settings-home-notify">
         <h4>{t.notifications}</h4>
         <p className="small">{steps.notify}</p>
