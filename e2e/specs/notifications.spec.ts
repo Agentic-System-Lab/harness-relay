@@ -265,13 +265,16 @@ test.describe('the notification inbox', () => {
 
     await send(page, 'Tell me when you are done');
     await proposedTeam(page);
-    // The server reads the states every 1.5 s, as for push: the team to confirm is kept once it has looked.
-    await expect(bell(page)).toHaveAccessibleName('Notifications (1 unread)', { timeout: 15_000 });
+    // The server reads the states every 1.5 s: the unconfirmed team is in Needs attention (1) and Notifications (1 unread) -> bell shows 2 (amber).
+    await expect(bell(page)).toHaveAccessibleName('Notifications (2: 1 needs attention, 1 unread)', { timeout: 15_000 });
+    await expect(bell(page).locator('.inbox-badge')).toHaveText('2');
+    await expect(bell(page).locator('.inbox-badge')).toHaveAttribute('data-tone', 'attention');
     await confirmTeam(page);
     await finishedReply(page, 'Claude');
     await settled(relay, id);
     await expect(bell(page)).toHaveAccessibleName('Notifications (2 unread)', { timeout: 15_000 });
     await expect(bell(page).locator('.inbox-badge')).toHaveText('2');
+    await expect(bell(page).locator('.inbox-badge')).toHaveAttribute('data-tone', 'unread');
     expect((await recorded(page)).notes).toEqual([]);
 
     await page.evaluate(() => (location.hash = '#/'));
@@ -542,5 +545,133 @@ test.describe('the notification inbox', () => {
     await bell(page).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('.attention-item.attention-ledger-review')).toHaveCount(0);
+  });
+
+  test('the bell badge sums all three tabs (Needs attention + unread Notifications + Suggestions) with urgency tones, breakdown labels, and lazy suggestion read gating', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 4);
+
+    // 1. Seed 1 Needs-attention item (pending project ledger entry), 1 unread Notification, and 1 unseen Suggestion.
+    const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Bell Sum Project' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Verify bell badge sums all three inbox tabs', start: 'manual' },
+    });
+    const conv = await relay.api<{ id: string }>('/api/conversations', {
+      body: {
+        title: 'Ledger worker',
+        agents: [{ name: 'Claude', provider: 'claude', role: 'Engineer' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    await relay.api(`/api/conversations/${conv.id}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+
+    await recordAlerts(page);
+    await setFocused(page, false);
+    await page.goto(`${relay.base}/#/c/${conv.id}`);
+    await send(page, 'Keep CI green on every PR e2e:ledger=decision');
+    await finishedReply(page, 'Claude');
+    await settled(relay, conv.id);
+
+    // Trigger 1 suggestion from the answered chat.
+    await relay.api('/api/suggestions/settings', { method: 'PUT', body: { enabled: true } });
+    await relay.api('/api/suggestions/look', { method: 'POST', body: {} });
+    await expect
+      .poll(async () => (await relay.api<{ suggestions: { state: string }[] }>('/api/suggestions')).suggestions.length, {
+        timeout: TURN_MS,
+      })
+      .toBe(1);
+
+    await page.goto(`${relay.base}/#/`);
+    await setFocused(page, true);
+
+    // Bell sums all 3 tabs: 1 Needs attention + 1 unread Notification + 1 Suggestion = 3, with amber attention tone.
+    const badge = bell(page).locator('.inbox-badge');
+    await expect(badge).toHaveText('3', { timeout: 15_000 });
+    await expect(badge).toHaveAttribute('data-tone', 'attention');
+    await expect(bell(page)).toHaveAccessibleName('Notifications (3: 1 needs attention, 1 unread, 1 suggestion)');
+
+    // Verify exact Traditional Chinese breakdown label and zero horizontal overflow at 320px.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.evaluate(() => localStorage.setItem('relay:lang', 'zh-TW'));
+    await page.reload();
+    const zhMenu = page.getByRole('button', { name: '開啟選單（3：需要你處理 1、未讀通知 1、探索建議 1）' });
+    await expect(zhMenu).toBeVisible({ timeout: 15_000 });
+    await expect(zhMenu.locator('.menu-dot.warn')).toBeVisible();
+    await zhMenu.click();
+    const zhBell = page.locator('.sidebar .brand').getByRole('button', { name: /^通知收件匣/ });
+    await expect(zhBell).toHaveAccessibleName('通知收件匣（3：需要你處理 1、未讀通知 1、探索建議 1）', { timeout: 15_000 });
+    await expect(zhBell.locator('.inbox-badge')).toHaveText('3');
+    await expect(zhBell.locator('.inbox-badge')).toHaveAttribute('data-tone', 'attention');
+    await zhBell.click();
+    const zhDialog = page.getByRole('dialog', { name: '通知收件匣' });
+    await expect(zhDialog).toBeVisible();
+    const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow320).toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.evaluate(() => localStorage.setItem('relay:lang', 'en'));
+    await page.reload();
+
+    // Open inbox -> opens onto Needs attention; tab pills show 1, 1, 1 (sum = 3).
+    await bell(page).click();
+    const dialog = inbox(page);
+    await expect(dialog).toBeVisible();
+    const tabs = dialog.getByRole('tab');
+    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.nth(0).locator('.inbox-tab-count')).toHaveText('1');
+    await expect(tabs.nth(1).locator('.inbox-tab-count')).toHaveText('1');
+    await expect(tabs.nth(2).locator('.inbox-tab-count')).toHaveText('1');
+
+    // Opening onto Needs attention MUST NOT prematurely mark Suggestions as read.
+    const summaryBeforeSuggTab = await relay.api<{ suggestions?: { unread: number }; suggestionsCount?: number }>(
+      '/api/notifications/summary',
+    );
+    expect(summaryBeforeSuggTab.suggestions?.unread).toBe(1);
+    expect(summaryBeforeSuggTab.suggestionsCount).toBe(1);
+
+    // Switch to Notifications and Mark all as read -> Notifications tab pill disappears (0 unread) while read item stays in history; bell drops 3 -> 2.
+    await tabs.nth(1).click();
+    await dialog.getByRole('button', { name: 'Mark all as read' }).click();
+    await expect(tabs.nth(1).locator('.inbox-tab-count')).toHaveCount(0);
+    await expect(dialog.locator('.inbox-item')).toHaveCount(1);
+    await expect(badge).toHaveText('2', { timeout: 15_000 });
+    await expect(badge).toHaveAttribute('data-tone', 'attention');
+    await expect(bell(page)).toHaveAccessibleName('Notifications (2: 1 needs attention, 1 suggestion)');
+
+    // Mark all as read on Notifications MUST NOT mark unseen suggestions as seen on the server.
+    const summaryAfterMarkAll = await relay.api<{ suggestions?: { unread: number }; suggestionsCount?: number }>(
+      '/api/notifications/summary',
+    );
+    expect(summaryAfterMarkAll.suggestions?.unread).toBe(1);
+    expect(summaryAfterMarkAll.suggestionsCount).toBe(1);
+
+    // Switch to Suggestions -> now marks the suggestion seen (`suggestions.unread` transitions 1 -> 0), while Suggestions tab pill & bell still count the waiting suggestion.
+    await tabs.nth(2).click();
+    await expect
+      .poll(async () => (await relay.api<{ suggestions?: { unread: number } }>('/api/notifications/summary')).suggestions?.unread ?? 0, {
+        timeout: 15_000,
+      })
+      .toBe(0);
+    await expect(tabs.nth(2).locator('.inbox-tab-count')).toHaveText('1');
+    await expect(badge).toHaveText('2');
+
+    // Approve the pending ledger entry -> Needs attention drops to 0; only 1 already-seen waiting suggestion remains -> calm `idle` badge showing 1.
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    const ledger = await relay.api<{ entries: { id: string }[] }>(`/api/groups/${group.id}/task/ledger`);
+    await relay.api(`/api/groups/${group.id}/task/ledger/${ledger.entries[0]!.id}`, { method: 'PATCH', body: { state: 'active' } });
+    await expect(badge).toHaveText('1', { timeout: 15_000 });
+    await expect(badge).toHaveAttribute('data-tone', 'idle');
+    await expect(bell(page)).toHaveAccessibleName('Notifications (1 suggestion)');
+
+    // Decline the remaining suggestion -> all 3 tabs empty -> bell badge disappears.
+    await bell(page).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('tab', { name: /Suggestions/ })).toHaveAttribute('aria-selected', 'true');
+    await dialog.getByRole('button', { name: 'Not interested' }).click();
+    await dialog.getByRole('button', { name: 'Mark not interested' }).click();
+    await expect(badge).toHaveCount(0, { timeout: 15_000 });
+    await expect(bell(page)).toHaveAccessibleName('Notifications');
   });
 });

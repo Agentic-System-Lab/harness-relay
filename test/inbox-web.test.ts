@@ -8,16 +8,20 @@ import {
   attentionHref,
   badgeText,
   defaultInboxTab,
+  inboxBellTone,
+  inboxCounts,
   inboxHref,
   inboxLine,
   inboxShowsNotificationActions,
   inboxTone,
   markedRead,
+  mobileMenuDotTone,
   nextInboxTab,
   readOnView,
   readPayloadFor,
   readViewKey,
   sameSummary,
+  shouldMarkSuggestionsRead,
 } from '../src/web/inbox';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
@@ -243,5 +247,120 @@ describe('the notification inbox in the page', () => {
     expect(zhTW.longTerm.attentionKindLabels['to-user']).toBe('專案訊息');
     expect(en.longTerm.attentionKindLabels['ledger-review']).toBe('Ledger pending');
     expect(zhTW.longTerm.attentionKindLabels['ledger-review']).toBe('帳本待確認');
+  });
+
+  it('sums all three inbox tabs for the bell badge, ranks urgency tones, gates suggestion read marks, and formats localized breakdowns', () => {
+    // Exact screenshot scenario: 24 Needs attention + 0 unread Notifications + 5 seen Suggestions = 29 (amber attention tone).
+    const c1 = inboxCounts({ unread: 0, attentionCount: 24, suggestionsCount: 5 });
+    expect(c1).toEqual({ attention: 24, notifications: 0, suggestions: 5, unseenSuggestions: 0, total: 29 });
+    expect(inboxBellTone(c1)).toBe('attention');
+    expect(badgeText(c1.total)).toBe('29');
+    expect(en.inbox.openSummary(c1)).toBe('Notifications (29: 24 needs attention, 5 suggestions)');
+    expect(zhTW.inbox.openSummary(c1)).toBe('通知收件匣（29：需要你處理 24、探索建議 5）');
+
+    // All three categories present: attention dominates tone, total is exact sum.
+    const c2 = inboxCounts({
+      unread: 2,
+      attentionCount: 24,
+      suggestionsCount: 5,
+      suggestions: { unread: 1, newest: 's1', topic: 'Topic' },
+    });
+    expect(c2).toEqual({ attention: 24, notifications: 2, suggestions: 5, unseenSuggestions: 1, total: 31 });
+    expect(inboxBellTone(c2)).toBe('attention');
+    expect(en.inbox.openSummary(c2)).toBe('Notifications (31: 24 needs attention, 2 unread, 5 suggestions)');
+    expect(zhTW.inbox.openSummary(c2)).toBe('通知收件匣（31：需要你處理 24、未讀通知 2、探索建議 5）');
+
+    // Unread notifications only -> red tone and classic unread label.
+    const cUnread = inboxCounts({ unread: 2 });
+    expect(inboxBellTone(cUnread)).toBe('unread');
+    expect(en.inbox.openSummary(cUnread)).toBe('Notifications (2 unread)');
+    expect(zhTW.inbox.openSummary(cUnread)).toBe('通知收件匣（2 則未讀）');
+
+    // Attention only -> amber tone and attention label.
+    const cAttn = inboxCounts({ unread: 0, attentionCount: 3 });
+    expect(inboxBellTone(cAttn)).toBe('attention');
+    expect(en.inbox.openSummary(cAttn)).toBe('Notifications (3 needs attention)');
+    expect(zhTW.inbox.openSummary(cAttn)).toBe('通知收件匣（3 項需要你處理）');
+
+    // Unseen suggestions only -> blue info tone; once seen (unseen=0, suggestionsCount=1) -> calm idle tone.
+    const cUnseen = inboxCounts({ unread: 0, suggestionsCount: 1, suggestions: { unread: 1, newest: 's1', topic: 'T' } });
+    expect(inboxBellTone(cUnseen)).toBe('suggestions');
+    expect(en.inbox.openSummary(cUnseen)).toBe('Notifications (1 suggestion)');
+    expect(zhTW.inbox.openSummary(cUnseen)).toBe('通知收件匣（1 項探索建議）');
+
+    const cIdle = inboxCounts({ unread: 0, suggestionsCount: 5 });
+    expect(inboxBellTone(cIdle)).toBe('idle');
+    expect(en.inbox.openSummary(cIdle)).toBe('Notifications (5 suggestions)');
+    expect(zhTW.inbox.openSummary(cIdle)).toBe('通知收件匣（5 項探索建議）');
+
+    // Empty -> none tone and plain title.
+    const cEmpty = inboxCounts(EMPTY_INBOX);
+    expect(cEmpty.total).toBe(0);
+    expect(inboxBellTone(cEmpty)).toBe('none');
+    expect(en.inbox.openSummary(cEmpty)).toBe('Notifications');
+    expect(zhTW.inbox.openSummary(cEmpty)).toBe('通知收件匣');
+
+    // Negative / NaN / fallback clamping.
+    expect(inboxCounts({ unread: -2, attentionCount: Number.NaN, suggestionsCount: -1 })).toEqual({
+      attention: 0,
+      notifications: 0,
+      suggestions: 0,
+      unseenSuggestions: 0,
+      total: 0,
+    });
+    expect(inboxCounts({ unread: 1, suggestions: { unread: 3, newest: 's', topic: 't' } })).toEqual({
+      attention: 0,
+      notifications: 1,
+      suggestions: 3,
+      unseenSuggestions: 3,
+      total: 4,
+    });
+
+    // sameSummary detects attentionCount and suggestionsCount changes.
+    expect(sameSummary({ unread: 0, unreadIn: [] }, { unread: 0, unreadIn: [], attentionCount: 1 })).toBe(false);
+    expect(sameSummary({ unread: 0, unreadIn: [] }, { unread: 0, unreadIn: [], suggestionsCount: 1 })).toBe(false);
+    expect(sameSummary({ unread: 0, unreadIn: [], attentionCount: 0 }, { unread: 0, unreadIn: [] })).toBe(true);
+
+    // Mobile menu dot tone: deciding or attention -> warn, unread -> unread, unseen suggestions -> info, seen-only -> none.
+    expect(mobileMenuDotTone(1, { attention: 0, notifications: 0, unseenSuggestions: 0 })).toBe('warn');
+    expect(mobileMenuDotTone(0, { attention: 2, notifications: 3, unseenSuggestions: 1 })).toBe('warn');
+    expect(mobileMenuDotTone(0, { attention: 0, notifications: 2, unseenSuggestions: 1 })).toBe('unread');
+    expect(mobileMenuDotTone(0, { attention: 0, notifications: 0, unseenSuggestions: 1 })).toBe('info');
+    expect(mobileMenuDotTone(0, { attention: 0, notifications: 0, unseenSuggestions: 0 })).toBe('none');
+
+    // Suggestions are marked seen ONLY once tabReady is true AND activeTab is 'suggestions' AND unseen > 0.
+    expect(shouldMarkSuggestionsRead(false, 'suggestions', 2)).toBe(false);
+    expect(shouldMarkSuggestionsRead(true, 'attention', 2)).toBe(false);
+    expect(shouldMarkSuggestionsRead(true, 'notifications', 2)).toBe(false);
+    expect(shouldMarkSuggestionsRead(true, 'suggestions', 0)).toBe(false);
+    expect(shouldMarkSuggestionsRead(true, 'suggestions', 2)).toBe(true);
+
+    // defaultInboxTab prefers active Suggestions over read-only Notifications history, and read history over empty.
+    expect(defaultInboxTab({ attention: 0, notifications: 0, suggestions: 1, readNotifications: 4 })).toBe('suggestions');
+    expect(defaultInboxTab({ attention: 0, notifications: 0, suggestions: 0, readNotifications: 4 })).toBe('notifications');
+    expect(defaultInboxTab({ attention: 0, notifications: 0, suggestions: 0, readNotifications: 0 })).toBe('attention');
+
+    // Combined bell total caps at 99+.
+    const large = inboxCounts({ unread: 40, attentionCount: 55, suggestionsCount: 10 });
+    expect(large.total).toBe(105);
+    expect(badgeText(large.total)).toBe('99+');
+
+    // Mobile menu button aria-label accurately reflects each category without mislabeling attention/suggestions as unread notifications.
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 0 }))).toBe('Open menu');
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 1 }))).toBe('Open menu (1 unread notification)');
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 3 }))).toBe('Open menu (3 unread notifications)');
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 0, attentionCount: 24 }))).toBe('Open menu (24 needs attention)');
+    expect(
+      en.app.openSidebarInbox(inboxCounts({ unread: 0, suggestionsCount: 1, suggestions: { unread: 1, newest: 's', topic: 't' } })),
+    ).toBe('Open menu (1 suggestion)');
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 0, attentionCount: 24, suggestionsCount: 5 }))).toBe(
+      'Open menu (29: 24 needs attention, 5 suggestions)',
+    );
+    expect(zhTW.app.openSidebarInbox(inboxCounts({ unread: 0 }))).toBe('開啟選單');
+    expect(zhTW.app.openSidebarInbox(inboxCounts({ unread: 2 }))).toBe('開啟選單（2 則未讀通知）');
+    expect(zhTW.app.openSidebarInbox(inboxCounts({ unread: 0, attentionCount: 24 }))).toBe('開啟選單（24 項需要你處理）');
+    expect(zhTW.app.openSidebarInbox(inboxCounts({ unread: 0, attentionCount: 24, suggestionsCount: 5 }))).toBe(
+      '開啟選單（29：需要你處理 24、探索建議 5）',
+    );
   });
 });

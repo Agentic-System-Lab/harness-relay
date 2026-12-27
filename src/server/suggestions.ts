@@ -241,12 +241,21 @@ export class Suggestions {
     return this.store.suggestions().filter((s) => inInbox(s, now));
   }
 
+  /** Single-pass inbox summary and total active count for `GET /api/notifications/summary`. */
+  inboxSummaryWithCount(): { waiting?: InboxSuggestions; count: number } {
+    this.noteLang();
+    const all = this.inbox();
+    const unseen = all.filter((s) => !s.read);
+    const newest = unseen[0];
+    return {
+      ...(newest ? { waiting: { unread: unseen.length, newest: newest.id, topic: newest.topic } } : {}),
+      count: all.length,
+    };
+  }
+
   /** The bell's part: how many of those the user has not seen, and the newest of them. */
   inboxSummary(): InboxSuggestions | undefined {
-    this.noteLang();
-    const unseen = this.inbox().filter((s) => !s.read);
-    const newest = unseen[0];
-    return newest ? { unread: unseen.length, newest: newest.id, topic: newest.topic } : undefined;
+    return this.inboxSummaryWithCount().waiting;
   }
 
   /** The user saw these in the inbox (or all). */

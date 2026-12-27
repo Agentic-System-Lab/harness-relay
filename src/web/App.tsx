@@ -72,8 +72,7 @@ import {
   useAlertPrefs,
 } from './alerts';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth } from './appPreview';
-import { EMPTY_INBOX, readOnView, readViewKey, sameSummary } from './inbox';
-import { inboxCount } from './suggestions';
+import { EMPTY_INBOX, inboxCounts, mobileMenuDotTone, readOnView, readViewKey, sameSummary } from './inbox';
 import { refreshLimits } from './limits';
 import { latestLoader, newerStatuses } from './refresh';
 import { pendingPinTime, type PendingPins } from './sidebar';
@@ -395,8 +394,9 @@ function RelayApp() {
   const [inbox, setInbox] = useState<InboxSummary>(EMPTY_INBOX);
   const inboxNow = useRef(inbox);
   inboxNow.current = inbox;
-  /** What the bell counts: unread notifications and the suggestions to explore not seen yet (the menu button's dot too). */
-  const unreadInbox = inboxCount(inbox);
+  /** What the bell counts: exact sum of Needs attention + unread Notifications + active Suggestions. */
+  const inboxBreakdown = inboxCounts(inbox);
+  const menuDot = mobileMenuDotTone(deciding, inboxBreakdown);
   const [inboxOpen, setInboxOpen] = useState(false);
   // The conversations and the groups they are in (the lead agent sorts new ones in the background).
   /** The last refresh failed: the server may be restarting (the desktop app's Restart server…). */
@@ -1001,13 +1001,19 @@ function RelayApp() {
             <button
               className="menu-button"
               aria-label={
-                deciding ? t.app.openSidebarDecisions(deciding) : unreadInbox ? t.app.openSidebarUnread(unreadInbox) : t.app.openSidebar
+                deciding
+                  ? t.app.openSidebarDecisions(deciding)
+                  : menuDot !== 'none'
+                    ? t.app.openSidebarInbox(inboxBreakdown)
+                    : t.app.openSidebar
               }
               onClick={() => setSidebarOpen(true)}
             >
               <MenuIcon />
-              {/* A chat waiting for the user's decision (amber, as its row), else notifications unread (the bell is in the sidebar). */}
-              {(deciding > 0 || unreadInbox > 0) && <span className={`menu-dot ${deciding ? 'warn' : ''}`} aria-hidden />}
+              {/* Needs attention / decision (amber), unread notifications (red), or unseen suggestions (info). */}
+              {menuDot !== 'none' && (
+                <span className={`menu-dot${menuDot === 'warn' ? ' warn' : menuDot === 'info' ? ' info' : ''}`} aria-hidden />
+              )}
             </button>
             {collapsed && (
               <div className="sidebar-tools">
@@ -1020,7 +1026,7 @@ function RelayApp() {
                 >
                   <PanelIcon />
                 </button>
-                <InboxButton unread={unreadInbox} onOpen={() => setInboxOpen(true)} />
+                <InboxButton summary={inbox} onOpen={() => setInboxOpen(true)} />
                 {(() => {
                   const statusText =
                     leadAskStatus === 'running'

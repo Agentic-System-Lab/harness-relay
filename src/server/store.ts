@@ -6785,6 +6785,28 @@ export class Store {
     };
   }
 
+  /**
+   * Lightweight, strictly read-only project board slice for `attentionDigest()` and
+   * `GET /api/notifications/summary`: fetches only `threads`, unhandled `pendingForUser` messages,
+   * and `adjustmentPlan` — skipping cards, full messages, links, attachments, automations,
+   * schedule proposals, and `projectUsage()` (which flushes dirty usage rows to SQLite).
+   */
+  taskBoardForAttention(groupId: string): Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'> | undefined {
+    const group = this.groupRow(groupId);
+    if (!group || group.task_since === null) return undefined;
+    const adjustmentPlan = this.publicAdjustments(groupId);
+    const threads = this.taskThreads(groupId);
+    return {
+      threads,
+      pendingForUser: (
+        this.db
+          .prepare('SELECT * FROM task_messages WHERE group_id = ? AND to_user = 1 AND handled_at IS NULL ORDER BY seq')
+          .all(groupId) as unknown as TaskMessageRow[]
+      ).map(messageOfRow),
+      ...(adjustmentPlan ? { adjustmentPlan } : {}),
+    };
+  }
+
   // Cumulative budget usage queries ---------------------------------------------------------
 
   private usageRowToBudgetUsage(

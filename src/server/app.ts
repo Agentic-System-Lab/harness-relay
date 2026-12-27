@@ -3511,21 +3511,27 @@ export function createApp({
   /** Every notification kept, the newest first. */
   app.get('/api/notifications', (c) => c.json(store.notifications()));
 
-  /** How many are unread and where, and the newest one's id: asked with each poll of the conversations. */
+  /** How many items are in each inbox tab (Needs attention, unread Notifications, Suggestions) and where: asked with each poll. */
   app.get('/api/notifications/summary', (c) => {
-    const waiting = orchestrator.suggestions.inboxSummary();
-    return c.json({ ...store.notificationSummary(), ...(waiting ? { suggestions: waiting } : {}) });
+    const { waiting, count: suggestionsCount } = orchestrator.suggestions.inboxSummaryWithCount();
+    const attention = orchestrator.attentionDigest({ kind: 'all' });
+    const attentionCount = attention.items.length + attention.truncated;
+    return c.json({
+      ...store.notificationSummary(),
+      ...(attentionCount > 0 ? { attentionCount } : {}),
+      ...(waiting ? { suggestions: waiting } : {}),
+      ...(suggestionsCount > 0 ? { suggestionsCount } : {}),
+    });
   });
 
   /**
    * Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened), `{ groupId }` (its project
-   * was opened), `{ workspaceAsk: true }` (global Ask Lead panel was opened), or `{ all: true }`, which marks
-   * the suggestions the inbox shows seen too.
+   * was opened), `{ workspaceAsk: true }` (global Ask Lead panel was opened), or `{ all: true }` (all notifications).
+   * Suggestions are marked seen separately via `POST /api/suggestions/read` when the Suggestions tab is viewed.
    */
   app.post('/api/notifications/read', async (c) => {
     const which = validateInboxRead(await body<unknown>(c));
     const read = store.readNotifications(which);
-    if ('all' in which) orchestrator.suggestions.markRead('all');
     return c.json({ read });
   });
 

@@ -207,8 +207,20 @@ export const zhTW = {
   app: {
     openSidebar: '開啟選單',
     openSidebarDecisions: (n: number) => `開啟選單，還有 ${n} 件事等你決定`,
-    /** On a phone, the menu button while notifications are unread (the bell is in the sidebar). */
-    openSidebarUnread: (n: number) => `開啟選單（${n} 則未讀通知）`,
+    /** On a phone, the menu button while the inbox has items to show on its dot (the bell is in the sidebar). */
+    openSidebarInbox: (counts: { total: number; attention: number; notifications: number; suggestions: number }) => {
+      if (!counts.total) return '開啟選單';
+      const parts: string[] = [];
+      if (counts.attention > 0) parts.push(`需要你處理 ${counts.attention}`);
+      if (counts.notifications > 0) parts.push(`未讀通知 ${counts.notifications}`);
+      if (counts.suggestions > 0) parts.push(`探索建議 ${counts.suggestions}`);
+      if (parts.length === 1) {
+        if (counts.notifications > 0) return `開啟選單（${counts.notifications} 則未讀通知）`;
+        if (counts.attention > 0) return `開啟選單（${counts.attention} 項需要你處理）`;
+        return `開啟選單（${counts.suggestions} 項探索建議）`;
+      }
+      return `開啟選單（${counts.total}：${parts.join('、')}）`;
+    },
     collapseSidebar: '收合側邊欄',
     expandSidebar: '展開側邊欄',
   },
@@ -6734,8 +6746,20 @@ export const zhTW = {
 
   /** The notification inbox: the bell beside the sidebar's collapse button, and the dialog it opens. */
   inbox: {
-    /** The bell's name (and tooltip), with how many are unread. */
-    open: (unread: number) => (unread ? `通知收件匣（${unread} 則未讀）` : '通知收件匣'),
+    /** The bell's name (and tooltip), with the total and per-tab breakdown across Needs attention, unread Notifications, and Suggestions. */
+    openSummary: (counts: { total: number; attention: number; notifications: number; suggestions: number }) => {
+      if (!counts.total) return '通知收件匣';
+      const parts: string[] = [];
+      if (counts.attention > 0) parts.push(`需要你處理 ${counts.attention}`);
+      if (counts.notifications > 0) parts.push(`未讀通知 ${counts.notifications}`);
+      if (counts.suggestions > 0) parts.push(`探索建議 ${counts.suggestions}`);
+      if (parts.length === 1) {
+        if (counts.notifications > 0) return `通知收件匣（${counts.notifications} 則未讀）`;
+        if (counts.attention > 0) return `通知收件匣（${counts.attention} 項需要你處理）`;
+        return `通知收件匣（${counts.suggestions} 項探索建議）`;
+      }
+      return `通知收件匣（${counts.total}：${parts.join('、')}）`;
+    },
     title: '通知收件匣',
     hint: '團隊回覆完成、出錯，或需要你核准、確認團隊、回答問題、團隊到了上限交還給你，或專案有建議調整任務時，都會記在這裡，每個登入的瀏覽器都看得到同一份。開啟該對話或專案就會標為已讀。首席成員主動提議探索的主題也會在這裡等你，除非你在「設定 → 成員 → 首席成員」關掉了。',
     empty: '團隊做完，或需要你決定時，會出現在這裡。',
@@ -6752,6 +6776,7 @@ export const zhTW = {
     tabAttention: '需要你處理',
     tabSuggestions: '探索建議',
     attentionEmpty: '目前沒有需要你處理的重點項目。',
+    attentionTruncated: (shown: number, total: number) => `僅顯示前 ${shown} 項，共 ${total} 項。`,
     suggestionsEmpty: '目前沒有待探索的建議。',
   },
 

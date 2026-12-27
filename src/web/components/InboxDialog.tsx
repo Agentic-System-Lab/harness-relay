@@ -16,6 +16,7 @@ import {
   markedRead,
   nextInboxTab,
   readPayloadFor,
+  shouldMarkSuggestionsRead,
   type InboxTab,
 } from '../inbox';
 import { hashFor } from '../route';
@@ -61,9 +62,9 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const [busy, setBusy] = useState(false);
   useDialog(dialog, onClose);
 
-  // Loaded as it opens, and again when the summary changes (a notification or a suggestion came, or some
-  // were read or cleared in another browser).
-  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}:${summary.projectBriefs?.map((b) => b.id).join(',') ?? ''}:${summary.workspaceAsks?.map((w) => w.id).join(',') ?? ''}`;
+  // Loaded as it opens, and again when the summary changes (a notification, attention item, or suggestion
+  // came, or some were read or cleared in another browser).
+  const changes = `${summary.unread}:${summary.attentionCount ?? 0}:${summary.suggestionsCount ?? 0}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}:${summary.projectBriefs?.map((b) => b.id).join(',') ?? ''}:${summary.workspaceAsks?.map((w) => w.id).join(',') ?? ''}`;
   useEffect(() => {
     let live = true;
     api
@@ -88,29 +89,39 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   }, [changes, m]);
 
   // Pick the default initial tab once after all three initial datasets arrive, so Clear all or background polls never yank the active tab.
+  // Prefer tabs with active badge counts (Needs attention -> unread Notifications -> Suggestions), falling back to read Notifications history before empty.
   useEffect(() => {
     if (initialTabApplied.current || userPickedTab.current) return;
     if (items === undefined || attention === undefined || suggestions === undefined) return;
     initialTabApplied.current = true;
+    const unreadNotifs = items.filter((i) => !i.read).length;
     setActiveTab(
       defaultInboxTab({
-        notifications: items.length,
-        attention: attention.items.length,
+        notifications: unreadNotifs,
+        readNotifications: items.length - unreadNotifs,
+        attention: attention.items.length + attention.truncated,
         suggestions: suggestions.list.length,
       }),
     );
     setTabReady(true);
   }, [items, attention, suggestions]);
 
-  /** The suggestions waiting for the user: those not seen yet are marked seen, as they are shown now. */
+  // Mark unseen suggestions as seen only once the user is actually viewing the Suggestions tab.
+  useEffect(() => {
+    if (!suggestions) return;
+    const unseen = unseenIds(suggestions.list);
+    if (!shouldMarkSuggestionsRead(tabReady, activeTab, unseen.length)) return;
+    setSuggestions((cur) => (cur ? { ...cur, list: cur.list.map((s) => (s.read ? s : { ...s, read: true })) } : cur));
+    void api.readSuggestions(unseen).then(onChanged, () => undefined);
+  }, [tabReady, activeTab, suggestions, onChanged]);
+
+  /** The suggestions waiting for the user (marked seen only when the Suggestions tab is viewed). */
   function loadSuggestions(live: () => boolean = () => true) {
     api
       .inboxSuggestions()
       .then((v) => {
         if (!live()) return;
         setSuggestions({ list: v.suggestions, chats: v.chats });
-        const unseen = unseenIds(v.suggestions);
-        if (unseen.length) void api.readSuggestions(unseen).then(onChanged, () => undefined);
       })
       .catch(() => live() && setSuggestions({ list: [], chats: {} }));
   }
@@ -149,11 +160,13 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
 
   const markAll = async () => {
     if (!items) return;
+    const prev = items;
     setBusy(true);
     setItems(markedRead(items, { all: true }));
     try {
       await api.readNotifications({ all: true });
     } catch (e) {
+      setItems(prev);
       setError(m.actionFailed((e as Error).message));
     } finally {
       setBusy(false);
@@ -231,10 +244,14 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     selectTab(nextInboxTab(tab, e.key), true);
   };
 
-  const tabMeta: Record<InboxTab, { label: string; count: number }> = {
-    notifications: { label: m.tabNotifications, count: items?.length ?? 0 },
-    attention: { label: m.tabAttention, count: attention?.items.length ?? 0 },
-    suggestions: { label: m.tabSuggestions, count: suggestions?.list.length ?? 0 },
+  const attentionTotal = attention ? attention.items.length + attention.truncated : (summary.attentionCount ?? 0);
+  const notificationsUnread = items ? unread : summary.unread;
+  const suggestionsTotal = suggestions ? suggestions.list.length : (summary.suggestionsCount ?? 0);
+  const suggestionsUnseen = suggestions ? unseenIds(suggestions.list).length : (summary.suggestions?.unread ?? 0);
+  const tabMeta: Record<InboxTab, { label: string; count: number; tone?: 'attention' | 'unread' | 'suggestions' }> = {
+    attention: { label: m.tabAttention, count: attentionTotal, ...(attentionTotal > 0 ? { tone: 'attention' } : {}) },
+    notifications: { label: m.tabNotifications, count: notificationsUnread, ...(notificationsUnread > 0 ? { tone: 'unread' } : {}) },
+    suggestions: { label: m.tabSuggestions, count: suggestionsTotal, ...(suggestionsUnseen > 0 ? { tone: 'suggestions' } : {}) },
   };
   const initialLoading = !error && !tabReady;
 
@@ -276,7 +293,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
         >
           {INBOX_TABS.map((tab) => {
             const selected = activeTab === tab;
-            const { label, count } = tabMeta[tab];
+            const { label, count, tone } = tabMeta[tab];
             return (
               <button
                 key={tab}
@@ -294,7 +311,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
                 onKeyDown={(e) => onTabKeyDown(tab, e)}
               >
                 <span>{label}</span>
-                {count > 0 && <span className="inbox-tab-count">{count}</span>}
+                {count > 0 && <span className={`inbox-tab-count${tone ? ` tone-${tone}` : ''}`}>{count}</span>}
               </button>
             );
           })}
@@ -311,61 +328,68 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
                   ) : attention.items.length === 0 ? (
                     <p className="inbox-empty muted">{m.attentionEmpty}</p>
                   ) : (
-                    <ul className="attention-list">
-                      {attention.items.map((ai: AttentionItem) => (
-                        <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
-                          <div className="attention-main">
-                            <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
-                            <a className="attention-title" href={attentionHref(ai)} onClick={(e) => openAttention(ai, e)}>
-                              {ai.title}
-                            </a>
-                            {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
-                          </div>
-                          {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
-                            <div className="button-row">
-                              <button
-                                type="button"
-                                className="primary small-button"
-                                disabled={busy}
-                                onClick={async () => {
-                                  setBusy(true);
-                                  try {
-                                    await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
-                                    setAttention(await api.attention());
-                                    onChanged();
-                                  } catch (e) {
-                                    setError((e as Error).message);
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                }}
-                              >
-                                {t.longTerm.attentionRerun}
-                              </button>
-                              <button
-                                type="button"
-                                className="ghost small-button"
-                                disabled={busy}
-                                onClick={async () => {
-                                  setBusy(true);
-                                  try {
-                                    await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
-                                    setAttention(await api.attention());
-                                    onChanged();
-                                  } catch (e) {
-                                    setError((e as Error).message);
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                }}
-                              >
-                                {t.longTerm.attentionDismiss}
-                              </button>
+                    <>
+                      <ul className="attention-list">
+                        {attention.items.map((ai: AttentionItem) => (
+                          <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
+                            <div className="attention-main">
+                              <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
+                              <a className="attention-title" href={attentionHref(ai)} onClick={(e) => openAttention(ai, e)}>
+                                {ai.title}
+                              </a>
+                              {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
                             </div>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
+                            {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
+                              <div className="button-row">
+                                <button
+                                  type="button"
+                                  className="primary small-button"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                                      setAttention(await api.attention());
+                                      onChanged();
+                                    } catch (e) {
+                                      setError((e as Error).message);
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {t.longTerm.attentionRerun}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost small-button"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                                      setAttention(await api.attention());
+                                      onChanged();
+                                    } catch (e) {
+                                      setError((e as Error).message);
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {t.longTerm.attentionDismiss}
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      {attention.truncated > 0 && (
+                        <p className="muted small attention-truncated">
+                          {m.attentionTruncated(attention.items.length, attention.items.length + attention.truncated)}
+                        </p>
+                      )}
+                    </>
                   )}
                 </section>
               )}

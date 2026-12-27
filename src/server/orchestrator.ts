@@ -12010,6 +12010,13 @@ export class Orchestrator {
     return board;
   }
 
+  /** Lightweight read-only board slice for `attentionDigest()` (zero DB writes, no budget-usage flush). */
+  private attentionBoard(groupId: string): Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'> | undefined {
+    const board = this.store.taskBoardForAttention(groupId);
+    if (board) this.enrichTaskThreads(groupId, board.threads);
+    return board;
+  }
+
   /**
    * Zero-model, read-only cross-conversation attention digest (RFC-003 B10):
    * `GET /api/groups/:id/task/attention` and `GET /api/attention`.
@@ -12021,13 +12028,13 @@ export class Orchestrator {
       (id) => this.isWaiting(id),
       (id) => this.grouper.isSorting(id),
     );
-    const boards: { groupId: string; groupName: string; board: TaskBoard }[] = [];
+    const boards: { groupId: string; groupName: string; board: Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'> }[] = [];
     let conversations: ConversationSummary[];
     let convIds: string[] | undefined;
 
     if (scope.kind === 'project') {
       const group = this.store.getGroup(scope.groupId);
-      const board = this.taskBoard(scope.groupId);
+      const board = this.attentionBoard(scope.groupId);
       if (group && board) boards.push({ groupId: group.id, groupName: group.name, board });
       const threadIds = new Set(board?.threads.map((th) => th.id) ?? []);
       conversations = allConvs.filter((c) => c.groupId === scope.groupId || threadIds.has(c.id));
@@ -12036,7 +12043,7 @@ export class Orchestrator {
       conversations = allConvs;
       for (const g of this.store.listGroups()) {
         if (!g.task) continue;
-        const board = this.taskBoard(g.id);
+        const board = this.attentionBoard(g.id);
         if (board) boards.push({ groupId: g.id, groupName: g.name, board });
       }
     }

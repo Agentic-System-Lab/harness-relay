@@ -8321,17 +8321,23 @@ law chat_delete_unbranched_uses_plain_confirm:
 law inbox_tab_prefers_attention_when_present:
   for notif: Bool
   for sugg: Bool
-  {Feat.default_inbox_tab(notif, True{}, sugg) == Feat.TabAttention{} : Feat.InboxTabKind}
+  for read_notif: Bool
+  {Feat.default_inbox_tab(notif, True{}, sugg, read_notif) == Feat.TabAttention{} : Feat.InboxTabKind}
 
 law inbox_tab_falls_back_to_notifications_when_no_attention:
   for sugg: Bool
-  {Feat.default_inbox_tab(True{}, False{}, sugg) == Feat.TabNotifications{} : Feat.InboxTabKind}
+  for read_notif: Bool
+  {Feat.default_inbox_tab(True{}, False{}, sugg, read_notif) == Feat.TabNotifications{} : Feat.InboxTabKind}
 
 law inbox_tab_falls_back_to_suggestions_when_only_suggestions:
-  {Feat.default_inbox_tab(False{}, False{}, True{}) == Feat.TabSuggestions{} : Feat.InboxTabKind}
+  for read_notif: Bool
+  {Feat.default_inbox_tab(False{}, False{}, True{}, read_notif) == Feat.TabSuggestions{} : Feat.InboxTabKind}
+
+law inbox_tab_falls_back_to_read_notifications_when_no_active_tabs:
+  {Feat.default_inbox_tab(False{}, False{}, False{}, True{}) == Feat.TabNotifications{} : Feat.InboxTabKind}
 
 law inbox_tab_empty_defaults_to_attention:
-  {Feat.default_inbox_tab(False{}, False{}, False{}) == Feat.TabAttention{} : Feat.InboxTabKind}
+  {Feat.default_inbox_tab(False{}, False{}, False{}, False{}) == Feat.TabAttention{} : Feat.InboxTabKind}
 
 law inbox_actions_shown_on_notifications_tab:
   {Feat.inbox_shows_notification_actions(Feat.TabNotifications{}) == True{} : Bool}
@@ -8653,6 +8659,90 @@ law adjustment_restore_never_on_applying:
   for has_saved: Bool
   for has_text: Bool
   {Proj.adjustment_restores_request(Proj.AdjApplying{}, has_saved, has_text) == False{} : Bool}
+
+# Inbox bell summed badge visibility, urgency-tiered tone, mobile menu dot, and lazy suggestion read gating:
+law inbox_bell_tone_attention_dominates:
+  for unread: Bool
+  for unseen: Bool
+  for any_sugg: Bool
+  {Feat.inbox_bell_tone(True{}, unread, unseen, any_sugg) == Feat.BellAttention{} : Feat.InboxBellTone}
+
+law inbox_bell_tone_unread_when_no_attention:
+  for unseen: Bool
+  for any_sugg: Bool
+  {Feat.inbox_bell_tone(False{}, True{}, unseen, any_sugg) == Feat.BellUnread{} : Feat.InboxBellTone}
+
+law inbox_bell_tone_unseen_suggestions_when_no_attention_or_unread:
+  for any_sugg: Bool
+  {Feat.inbox_bell_tone(False{}, False{}, True{}, any_sugg) == Feat.BellSuggestions{} : Feat.InboxBellTone}
+
+law inbox_bell_tone_idle_when_only_seen_suggestions:
+  {Feat.inbox_bell_tone(False{}, False{}, False{}, True{}) == Feat.BellIdle{} : Feat.InboxBellTone}
+
+law inbox_bell_tone_none_when_empty:
+  {Feat.inbox_bell_tone(False{}, False{}, False{}, False{}) == Feat.BellNone{} : Feat.InboxBellTone}
+
+law inbox_bell_shows_badge_when_attention:
+  for unread: Bool
+  for any_sugg: Bool
+  {Feat.inbox_bell_shows_badge(True{}, unread, any_sugg) == True{} : Bool}
+
+law inbox_bell_shows_badge_when_unread:
+  for attn: Bool
+  for any_sugg: Bool
+  {Feat.inbox_bell_shows_badge(attn, True{}, any_sugg) == True{} : Bool}
+
+law inbox_bell_shows_badge_when_suggestions:
+  for attn: Bool
+  for unread: Bool
+  {Feat.inbox_bell_shows_badge(attn, unread, True{}) == True{} : Bool}
+
+law inbox_bell_hides_badge_when_all_empty:
+  {Feat.inbox_bell_shows_badge(False{}, False{}, False{}) == False{} : Bool}
+
+law mobile_menu_dot_warn_on_deciding:
+  for attn: Bool
+  for unread: Bool
+  for unseen: Bool
+  {Feat.mobile_menu_dot_tone(True{}, attn, unread, unseen) == Feat.DotWarn{} : Feat.MobileMenuDotTone}
+
+law mobile_menu_dot_warn_on_attention:
+  for unread: Bool
+  for unseen: Bool
+  {Feat.mobile_menu_dot_tone(False{}, True{}, unread, unseen) == Feat.DotWarn{} : Feat.MobileMenuDotTone}
+
+law mobile_menu_dot_unread_when_no_urgent:
+  for unseen: Bool
+  {Feat.mobile_menu_dot_tone(False{}, False{}, True{}, unseen) == Feat.DotUnread{} : Feat.MobileMenuDotTone}
+
+law mobile_menu_dot_info_on_unseen_suggestions:
+  {Feat.mobile_menu_dot_tone(False{}, False{}, False{}, True{}) == Feat.DotInfo{} : Feat.MobileMenuDotTone}
+
+law mobile_menu_dot_none_when_quiet:
+  {Feat.mobile_menu_dot_tone(False{}, False{}, False{}, False{}) == Feat.DotNone{} : Feat.MobileMenuDotTone}
+
+law inbox_suggestions_never_marked_read_before_tab_ready:
+  for tab: Feat.InboxTabKind
+  for has_unseen: Bool
+  {Feat.inbox_marks_suggestions_read(False{}, tab, has_unseen) == False{} : Bool}
+
+law inbox_suggestions_never_marked_read_on_attention_tab:
+  for ready: Bool
+  for has_unseen: Bool
+  {Feat.inbox_marks_suggestions_read(ready, Feat.TabAttention{}, has_unseen) == False{} : Bool}
+
+law inbox_suggestions_never_marked_read_on_notifications_tab:
+  for ready: Bool
+  for has_unseen: Bool
+  {Feat.inbox_marks_suggestions_read(ready, Feat.TabNotifications{}, has_unseen) == False{} : Bool}
+
+law inbox_suggestions_marked_read_only_when_viewing_unseen:
+  {Feat.inbox_marks_suggestions_read(True{}, Feat.TabSuggestions{}, True{}) == True{} : Bool}
+
+law inbox_suggestions_not_marked_read_when_none_unseen:
+  for ready: Bool
+  for tab: Feat.InboxTabKind
+  {Feat.inbox_marks_suggestions_read(ready, tab, False{}) == False{} : Bool}
 
 # Direct background brief synthesis & Ask-the-Project thread deletion:
 

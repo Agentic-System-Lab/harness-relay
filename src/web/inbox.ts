@@ -25,6 +25,82 @@ export const EMPTY_INBOX: InboxSummary = { unread: 0, unreadIn: [] };
 /** The most the bell's badge counts; above it, "99+". */
 export const BADGE_MAX = 99;
 
+/** Per-tab breakdown behind the notification bell, matching the three tabs of InboxDialog. */
+export interface InboxCounts {
+  /** Tab 1 (Needs attention): unresolved items awaiting the user's action. */
+  attention: number;
+  /** Tab 2 (Notifications): unread notifications. */
+  notifications: number;
+  /** Tab 3 (Suggestions): active suggestions currently in the inbox. */
+  suggestions: number;
+  /** Subset of `suggestions` not yet viewed on the Suggestions tab. */
+  unseenSuggestions: number;
+  /** Exact sum of the three tabs (`attention + notifications + suggestions`). */
+  total: number;
+}
+
+/** Visual priority tier of the bell badge (highest-priority non-zero category wins). */
+export type InboxBellTone = 'none' | 'attention' | 'unread' | 'suggestions' | 'idle';
+
+/** Mobile menu-button dot tone: urgent attention (amber), unread notifications (red), unseen suggestions (info), or none. */
+export type MobileMenuDotTone = 'none' | 'warn' | 'unread' | 'info';
+
+const clampCount = (n: number | undefined): number => (n !== undefined && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+
+/**
+ * Exact per-tab counts and their sum for the notification bell:
+ * `total === attention + notifications + suggestions`.
+ * Uses `suggestionsCount` when present, falling back to `suggestions.unread` (and always `>= unseenSuggestions`).
+ */
+export function inboxCounts(summary: Pick<InboxSummary, 'unread' | 'attentionCount' | 'suggestions' | 'suggestionsCount'>): InboxCounts {
+  const attention = clampCount(summary.attentionCount);
+  const notifications = clampCount(summary.unread);
+  const unseenSuggestions = clampCount(summary.suggestions?.unread);
+  const suggestions = Math.max(clampCount(summary.suggestionsCount), unseenSuggestions);
+  return {
+    attention,
+    notifications,
+    suggestions,
+    unseenSuggestions,
+    total: attention + notifications + suggestions,
+  };
+}
+
+/**
+ * Bell badge visual urgency tier:
+ * 1. `attention` (amber) when any Needs-attention item is open
+ * 2. `unread` (red) when unread notifications exist
+ * 3. `suggestions` (info blue) when unseen suggestions exist
+ * 4. `idle` (calm neutral) when only already-seen waiting suggestions remain
+ * 5. `none` when all three tabs are empty
+ * Mirrors `inbox_bell_tone` in `bend/features.bend`.
+ */
+export function inboxBellTone(
+  counts: Pick<InboxCounts, 'attention' | 'notifications' | 'suggestions' | 'unseenSuggestions'>,
+): InboxBellTone {
+  if (counts.attention > 0) return 'attention';
+  if (counts.notifications > 0) return 'unread';
+  if (counts.unseenSuggestions > 0) return 'suggestions';
+  if (counts.suggestions > 0) return 'idle';
+  return 'none';
+}
+
+/**
+ * Mobile menu button dot tone: pending decisions or Needs-attention items show amber (`warn`),
+ * unread notifications show red (`unread`), unseen suggestions show blue (`info`), and already-seen
+ * waiting suggestions stay quiet (`none`) so mobile stays calm.
+ * Mirrors `mobile_menu_dot_tone` in `bend/features.bend`.
+ */
+export function mobileMenuDotTone(
+  deciding: number,
+  counts: Pick<InboxCounts, 'attention' | 'notifications' | 'unseenSuggestions'>,
+): MobileMenuDotTone {
+  if (deciding > 0 || counts.attention > 0) return 'warn';
+  if (counts.notifications > 0) return 'unread';
+  if (counts.unseenSuggestions > 0) return 'info';
+  return 'none';
+}
+
 /** The bell's badge: none at zero, the count up to `BADGE_MAX`, then `99+`. */
 export function badgeText(unread: number): string {
   if (!(unread > 0)) return '';
@@ -111,6 +187,8 @@ const sameWorkspaceAsks = (a: readonly InboxWorkspaceAsk[] | undefined, b: reado
 export function sameSummary(a: InboxSummary, b: InboxSummary): boolean {
   return (
     a.unread === b.unread &&
+    (a.attentionCount ?? 0) === (b.attentionCount ?? 0) &&
+    (a.suggestionsCount ?? 0) === (b.suggestionsCount ?? 0) &&
     a.newest === b.newest &&
     Boolean(a.workspaceAskRunning) === Boolean(b.workspaceAskRunning) &&
     a.suggestions?.unread === b.suggestions?.unread &&
@@ -207,13 +285,20 @@ export type InboxTab = (typeof INBOX_TABS)[number];
 
 /**
  * Initial active tab when the notification inbox opens before the user picks one manually:
- * Needs attention first when present, then Notifications, then Suggestions to explore, falling back
- * to Needs attention when all three are empty. Mirrors `default_inbox_tab` in `bend/features.bend`.
+ * Needs attention first when present, then unread Notifications, then active Suggestions to explore,
+ * then read-only Notifications history, falling back to Needs attention when all three are empty.
+ * Mirrors `default_inbox_tab` in `bend/features.bend`.
  */
-export function defaultInboxTab(counts: { notifications: number; attention: number; suggestions: number }): InboxTab {
+export function defaultInboxTab(counts: {
+  notifications: number;
+  attention: number;
+  suggestions: number;
+  readNotifications?: number;
+}): InboxTab {
   if (counts.attention > 0) return 'attention';
   if (counts.notifications > 0) return 'notifications';
   if (counts.suggestions > 0) return 'suggestions';
+  if ((counts.readNotifications ?? 0) > 0) return 'notifications';
   return 'attention';
 }
 
@@ -224,6 +309,16 @@ export function defaultInboxTab(counts: { notifications: number; attention: numb
  */
 export function inboxShowsNotificationActions(tab: InboxTab): boolean {
   return tab === 'notifications';
+}
+
+/**
+ * Whether opening/viewing the inbox should mark unseen suggestions as seen:
+ * ONLY once the initial active tab has settled AND the user is actually viewing the Suggestions tab
+ * (never when the dialog opens onto Needs attention or Notifications).
+ * Mirrors `inbox_marks_suggestions_read` in `bend/features.bend`.
+ */
+export function shouldMarkSuggestionsRead(tabReady: boolean, activeTab: InboxTab, unseenCount: number): boolean {
+  return tabReady && activeTab === 'suggestions' && unseenCount > 0;
 }
 
 /** Keyboard roving-tab navigation across `INBOX_TABS` (`ArrowLeft`, `ArrowRight`, `Home`, `End`). */
