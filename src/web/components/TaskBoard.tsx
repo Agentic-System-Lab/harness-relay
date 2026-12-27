@@ -1279,8 +1279,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                     className="ghost small-button task-files"
                     onClick={() => setFiles(true)}
                     aria-label={k.filesTitle(board.name)}
+                    title={k.filesTitle(board.name)}
                   >
-                    <FolderIcon size={14} /> {k.files}
+                    <FolderIcon size={14} /> <span className="ellipsis">{k.files}</span>
                   </button>
                 )}
                 {/* Its name, goal, default permission, how it starts and its task review, in a drawer as a chat's team settings. */}
@@ -1290,8 +1291,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   className="ghost small-button task-adjust"
                   onClick={() => setAdjustingFor(id)}
                   aria-haspopup="dialog"
+                  title={k.settings.open}
                 >
-                  <SlidersIcon size={14} /> {k.settings.open}
+                  <SlidersIcon size={14} /> <span className="ellipsis">{k.settings.open}</span>
                 </button>
               </div>
             </div>

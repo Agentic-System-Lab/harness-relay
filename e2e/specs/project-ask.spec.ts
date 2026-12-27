@@ -794,14 +794,27 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     await expect(page.locator('.project-ask-side-panel')).toHaveCount(0);
     await page.unroute(`**/api/groups/${groupId}/task/ask`);
 
-    // Scroll down on Desktop (1280) and Mobile (390): Ask lead, Files, and Project settings stay pinned in .task-band.named.
+    // At the top of the page and when scrolled down on 1280px, 768px, 390px, and 320px:
+    // Ask lead, Files, and Project settings always stay on one single row with zero horizontal overflow.
     const scroller = page.locator('.task-page');
     for (const vp of [
       { width: 1280, height: 720 },
+      { width: 768, height: 1024 },
       { width: 390, height: 844 },
       { width: 320, height: 568 },
     ]) {
       await page.setViewportSize(vp);
+      await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+      const headBtns = page.locator('.task-head-actions > button');
+      await expect(headBtns).toHaveCount(3);
+      const headSameRow = await headBtns.evaluateAll((els) => {
+        const tops = els.map((e) => Math.round(e.getBoundingClientRect().top));
+        return tops.every((t) => Math.abs(t - tops[0]!) <= 2);
+      });
+      expect(headSameRow, `header 3 buttons on one row at ${vp.width}x${vp.height}`).toBe(true);
+      const topOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(topOverflow, `header at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+
       await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
       const band = page.locator('.task-band');
       await expect(band).toHaveClass(/\bnamed\b/);
@@ -809,6 +822,11 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       await expect(bandActions.locator('.task-ask-lead-btn')).toBeVisible();
       await expect(bandActions.locator('.task-files')).toBeVisible();
       await expect(bandActions.locator('.task-adjust')).toBeVisible();
+      const bandSameRow = await bandActions.locator('> button').evaluateAll((els) => {
+        const tops = els.map((e) => Math.round(e.getBoundingClientRect().top));
+        return tops.every((t) => Math.abs(t - tops[0]!) <= 2);
+      });
+      expect(bandSameRow, `sticky bar 3 buttons on one row at ${vp.width}x${vp.height}`).toBe(true);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `scrolled sticky bar at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
     }

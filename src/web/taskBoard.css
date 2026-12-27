@@ -191,6 +191,10 @@ a.group-board {
   flex: none;
 }
 
+.task-band-actions .small-button {
+  min-height: 30px;
+}
+
 /* Stay clear of the floating sidebar expand + bell + ask-lead buttons when the sidebar is collapsed. */
 @media (min-width: 821px) {
   .sidebar-collapsed .task-band-inner {
@@ -602,11 +606,22 @@ a.group-board {
   gap: 4px 12px;
 }
 
-.project-pending-prioritize {
+.ghost.project-pending-prioritize {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+  color: color-mix(in srgb, var(--info) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--info) 42%, var(--border));
+  background: color-mix(in srgb, var(--info) 9%, var(--bg));
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .ghost.project-pending-prioritize:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--info) 68%, var(--border));
+    background: color-mix(in srgb, var(--info) 15%, var(--bg));
+  }
 }
 
 .project-pending-meta,
@@ -2313,9 +2328,24 @@ a.task-badge span {
 
 .task-head-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.task-head-actions .small-button {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.task-head-actions .small-button svg {
+  flex: none;
+}
+
+.task-head-actions .task-ask-lead-btn {
+  flex-shrink: 0;
 }
 
 .task-ask-lead-btn,
@@ -2327,13 +2357,36 @@ a.task-badge span {
   white-space: nowrap;
 }
 
-.task-ask-lead-btn.active {
-  border-color: color-mix(in srgb, var(--text) 32%, var(--border));
-  background: var(--surface-2);
+/* Visually distinct info-tinted accent on the project page's Ask lead button (header & sticky bar)
+   so it stands out immediately beside neutral Files and Project settings buttons (design §10.8). */
+.ghost.task-ask-lead-btn {
+  color: color-mix(in srgb, var(--info) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--info) 48%, var(--border));
+  background: color-mix(in srgb, var(--info) 11%, var(--bg));
+  font-weight: 600;
 }
 
-.task-ask-lead-btn.unread {
-  font-weight: 600;
+@media (hover: hover) {
+  .ghost.task-ask-lead-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--info) 75%, var(--border));
+    background: color-mix(in srgb, var(--info) 18%, var(--bg));
+  }
+}
+
+.ghost.task-ask-lead-btn:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.ghost.task-ask-lead-btn.active {
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 20%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--info) 35%, transparent);
+}
+
+.ghost.task-ask-lead-btn.unread {
+  border-color: color-mix(in srgb, var(--info) 65%, var(--border));
+  font-weight: 650;
 }
 
 .task-ask-btn-dot {
@@ -2365,7 +2418,7 @@ a.task-badge span {
   display: inline-grid;
   place-items: center;
   flex: none;
-  color: var(--muted);
+  color: var(--info);
 }
 
 .project-quick-ask-input {
@@ -2476,6 +2529,8 @@ a.task-badge span {
   align-items: center;
   gap: 5px;
   font-size: 13px;
+  color: color-mix(in srgb, var(--info) 88%, var(--text));
+  font-weight: 500;
 }
 
 /* Right-hand Ask-the-Project side panel header actions & history switcher bar. */
@@ -2646,6 +2701,16 @@ a.task-badge span {
 }
 
 @media (max-width: 420px) {
+  .task-head-actions {
+    gap: 5px;
+  }
+
+  .task-head-actions .small-button {
+    padding: 0 9px;
+    gap: 4px;
+    font-size: 12.5px;
+  }
+
   .project-quick-ask-row {
     flex-wrap: wrap;
   }
@@ -2661,6 +2726,18 @@ a.task-badge span {
   .project-quick-ask-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+}
+
+@media (max-width: 360px) {
+  .task-head-actions {
+    gap: 4px;
+  }
+
+  .task-head-actions .small-button {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 12px;
   }
 }
 
