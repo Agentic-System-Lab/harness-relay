@@ -66,6 +66,9 @@ interface Props {
   project?: ConversationGroup;
   /** That project's tasks, in its order: the new one may depend on them. */
   tasks?: readonly { id: string; title: string; taskRole?: TaskThreadRole }[];
+  /** Notice shown when files or text were attached from a phone share handoff. */
+  shareNotice?: { kind: 'info' | 'error'; text: string };
+  onDismissShareNotice?: () => void;
 }
 
 export function NewChat({
@@ -81,6 +84,8 @@ export function NewChat({
   onCreated,
   project,
   tasks = [],
+  shareNotice,
+  onDismissShareNotice,
 }: Props) {
   const { t, lang } = useI18n();
   const { maxTeamAgents } = useLimits();
@@ -209,6 +214,24 @@ export function NewChat({
       submitLabel={busy ? t.newChat.creating : t.newChat.sendQuestion}
       disabled={!canStart || drafting}
     >
+      {shareNotice && (
+        <div
+          className={`share-intake-banner${shareNotice.kind === 'error' ? ' is-error' : ''}`}
+          role={shareNotice.kind === 'error' ? 'alert' : 'status'}
+        >
+          <span>{shareNotice.text}</span>
+          {onDismissShareNotice && (
+            <button
+              type="button"
+              className="ghost small-button share-intake-dismiss"
+              aria-label={t.newChat.sharedDismiss}
+              onClick={onDismissShareNotice}
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
       {/* The box asks by itself (its placeholder); the label is for screen readers. */}
       <label className="first-question visually-hidden" htmlFor="first-question">
         {t.newChat.question}

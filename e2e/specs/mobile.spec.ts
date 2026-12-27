@@ -3012,4 +3012,150 @@ test.describe('on a phone', () => {
       }
     }
   });
+
+  test('phone share: iPhone Shortcut one-tap pairing deposits files into New chat and revoking blocks reuse', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/settings/home-screen`);
+    const shareSection = page.locator('#settings-home-share');
+    await expect(shareSection).toBeVisible();
+
+    // Select iOS/iPadOS · Safari tab and verify universal Shortcut download + manual fallback.
+    await page.getByRole('button', { name: 'iOS/iPadOS · Safari' }).click();
+    await expect(shareSection.locator('a[href="/api/share-intake/shortcut"]')).toBeVisible();
+
+    // Step 2: Pair iPhone Shortcut → reveals shortcuts:// deep link + Copy button + paired token row.
+    await shareSection.getByRole('button', { name: 'Pair iPhone Shortcut' }).click();
+    const shortcutsLink = shareSection.locator('a[href^="shortcuts://run-shortcut?"]');
+    await expect(shortcutsLink).toBeVisible();
+    const href = (await shortcutsLink.getAttribute('href')) ?? '';
+    const params = new URLSearchParams(href.slice('shortcuts://run-shortcut?'.length));
+    expect(params.get('name')).toBe('Send to Harness Relay');
+    const payload = JSON.parse(params.get('text') ?? '{}') as { relaySharePair: number; url: string; token: string };
+    expect(payload.relaySharePair).toBe(1);
+    expect(payload.token.startsWith('hrsi_')).toBe(true);
+
+    // Simulate the iPhone Shortcut uploading a PDF via Bearer token ONLY (no browser cookies).
+    const depositRes = await fetch(`${relay.base}/api/share-intake`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${payload.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: 'Summarize the attached quarterly report',
+        files: [{ name: 'q4-report.pdf', data: Buffer.from('%PDF-1.4 quarterly summary').toString('base64') }],
+      }),
+    });
+    expect(depositRes.status).toBe(201);
+    const deposited = (await depositRes.json()) as { id: string; openUrl: string };
+    expect(deposited.openUrl).toContain(`?intake=${encodeURIComponent(deposited.id)}#/new`);
+
+    // Opening openUrl claims the staged intake once, strips ?intake=, shows banner + file chip in New chat.
+    await page.goto(deposited.openUrl);
+    await expect(page.locator('.share-intake-banner')).toBeVisible();
+    await expect(page.locator('.share-intake-banner')).toContainText('1 file');
+    await expect(page.locator('#first-question')).toHaveValue('Summarize the attached quarterly report');
+    await expect(page.getByText('q4-report.pdf')).toBeVisible();
+    expect(page.url()).not.toContain('intake=');
+
+    // Return to Settings → Open on another device and revoke the paired shortcut token.
+    await page.goto(`${relay.base}/#/settings/home-screen`);
+    await page.getByRole('button', { name: 'iOS/iPadOS · Safari' }).click();
+    const tokenRow = page.locator('.guide-share-token-row').first();
+    await expect(tokenRow).toBeVisible();
+    await tokenRow.getByRole('button', { name: 'Revoke' }).click();
+    await expect(page.locator('.guide-share-token-row')).toHaveCount(0);
+
+    // Revoked token is immediately rejected with 401.
+    const revokedRes = await fetch(`${relay.base}/api/share-intake`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${payload.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text: 'should be rejected' }),
+    });
+    expect(revokedRes.status).toBe(401);
+  });
+
+  test('phone share: Android PWA IndexedDB handoff attaches file and stays clean across device widths, languages, and themes', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings/home-screen`);
+    await expect(page.locator('#settings-home-share')).toBeVisible();
+    // Seed an IndexedDB record exactly as public/sw.js writes it on POST /share-target.
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open('relay-share-target', 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains('shares')) {
+            req.result.createObjectStore('shares', { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('shares', 'readwrite');
+        tx.objectStore('shares').put({
+          id: 'android-share-e2e',
+          createdAt: Date.now(),
+          title: 'Field notes',
+          text: 'Check this photo from the site',
+          url: '',
+          files: [{ name: 'site-photo.png', type: 'image/png', data: new TextEncoder().encode('png-bytes').buffer }],
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    });
+
+    await page.goto(`${relay.base}/?shared=android-share-e2e#/new`);
+    await expect(page.locator('.share-intake-banner')).toBeVisible();
+    await expect(page.getByRole('listitem', { name: 'site-photo.png' })).toBeVisible();
+    await expect(page.locator('#first-question')).toHaveValue('Field notes\nCheck this photo from the site');
+    expect(page.url()).not.toContain('shared=');
+
+    // Verify single-use deletion: opening the same ?shared= again reports missing/expired error banner.
+    await page.goto(`${relay.base}/?shared=android-share-e2e#/new`);
+    await expect(page.locator('.share-intake-banner.is-error')).toBeVisible();
+
+    // Check responsive containment & touch target heights across 320, 390, 768, 1280 in both languages and themes.
+    for (const lang of ['zh-TW', 'en'] as const) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.goto(`${relay.base}/#/settings/home-screen`);
+        await page.evaluate(
+          ({ l, th }) => {
+            localStorage.setItem('relay:lang', l);
+            localStorage.setItem('relay:theme', th);
+          },
+          { l: lang, th: theme },
+        );
+        await page.reload();
+        await page.getByRole('button', { name: 'iOS/iPadOS · Safari' }).click();
+        await expect(page.locator('#settings-home-share')).toBeVisible();
+
+        for (const width of [320, 390, 768, 1280]) {
+          await page.setViewportSize({ width, height: 844 });
+          const issues = await page.evaluate(() => {
+            const vw = window.innerWidth;
+            const bad: string[] = [];
+            if (document.documentElement.scrollWidth > vw + 1) bad.push(`doc=${document.documentElement.scrollWidth}/${vw}`);
+            const share = document.getElementById('settings-home-share');
+            if (share) {
+              const r = share.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) bad.push(`share right=${Math.round(r.right)}/${vw}`);
+              for (const btn of share.querySelectorAll<HTMLElement>('.guide-share-btn')) {
+                const br = btn.getBoundingClientRect();
+                if (br.height < 43.5) bad.push(`touch height=${Math.round(br.height)} < 44`);
+              }
+            }
+            return bad;
+          });
+          expect(issues, `${lang} ${theme} ${width}px`).toEqual([]);
+        }
+      }
+    }
+  });
 });

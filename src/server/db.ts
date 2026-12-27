@@ -1387,6 +1387,29 @@ const MIGRATIONS: string[] = [
     ended_at        INTEGER
   );
   CREATE INDEX IF NOT EXISTS background_jobs_status ON background_jobs(status, started_at DESC);`,
+  // 104: Phone share intake tokens (SHA-256 hashes only) and single-use temporary share intake staging batches.
+  `CREATE TABLE IF NOT EXISTS share_intake_tokens (
+    id           TEXT PRIMARY KEY,
+    token_hash   TEXT NOT NULL UNIQUE,
+    label        TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at   INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS share_intake_tokens_active ON share_intake_tokens(revoked_at, created_at DESC);
+  CREATE TABLE IF NOT EXISTS share_intakes (
+    id          TEXT PRIMARY KEY,
+    token_id    TEXT,
+    title       TEXT,
+    text        TEXT,
+    url         TEXT,
+    files_json  TEXT NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    consumed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS share_intakes_expires ON share_intakes(expires_at);`,
 ];
 
 /**

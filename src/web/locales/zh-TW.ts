@@ -402,6 +402,17 @@ export const zhTW = {
     question: '想請團隊幫你做什麼？',
     scrollDown: '向下捲動以查看更多內容',
     sendQuestion: '送出問題',
+    sharedAttached: (files: number) =>
+      files > 0
+        ? `已附上從手機分享的 ${files} 個檔案。寫下想問的問題，再按送出問題。`
+        : '已帶入從手機分享的內容。補上想問的問題，再按送出問題。',
+    sharedDismiss: '關閉提示',
+    sharedErrors: {
+      missing: '這份手機分享已過期或已被領取，請從手機再分享一次。',
+      empty: '沒有收到可附加的檔案或文字。',
+      sw: '網頁 App 尚未準備好接收分享。請先打開 Harness Relay 一次，再從手機分享。',
+      failed: '無法讀取剛才從手機分享的內容，請再試一次。',
+    },
     examplesLabel: '範例問題',
     // Sent to the team for real (with Approve for me, where its folder allows changes): only tasks it can finish
     // without the user's files or accounts (design language, section 4).
@@ -3951,6 +3962,42 @@ export const zhTW = {
     },
     notifications: '裝置通知',
     openNotifications: '開啟這台裝置的通知設定',
+    share: {
+      heading: '從手機直接分享檔案提問',
+      androidSummary:
+        '以 HTTPS 安裝主畫面 App 後，在 Android 的檔案、相簿、PDF 或任何 App 按「分享」，就能直接選 Harness Relay，把檔案帶進新對話提問。',
+      androidReady: '這台裝置已就緒，可從系統分享選單直接傳送檔案到 Harness Relay。',
+      androidNeedHttps: '請透過 HTTPS 位址（例如 Tailscale）安裝到主畫面，系統分享選單才會出現 Harness Relay。',
+      iosSummary:
+        'iOS 的主畫面網頁 App 無法直接出現在系統分享表單。安裝一次通用 Apple 捷徑並一鍵配對後，就能在「檔案」、「照片」或任何 App 按「分享 → Send to Harness Relay」傳檔開問。',
+      iosStep1Title: '1. 安裝通用捷徑',
+      iosStep1Hint: '通用捷徑本身不含伺服器網址或金鑰，安裝一次即可。',
+      iosInstallSigned: '安裝 Apple 捷徑',
+      iosDownloadUnsigned: '下載未簽章捷徑檔（需在 Mac 簽章）',
+      iosUnsignedNote:
+        '這台電腦目前不是 macOS，尚未附帶 Apple 簽章的捷徑檔。請在 Mac 執行 npx tsx scripts/ios-shortcut.ts --sign 簽章，或設定 RELAY_IOS_SHORTCUT_URL 指向已簽章的 iCloud 捷徑連結，也可展開下方手動步驟建立。',
+      iosManualTitle: '沒有 Mac？查看手動建立捷徑的步驟',
+      iosManualSteps: [
+        '在 iPhone 打開「捷徑」App，新增名為「Send to Harness Relay」的捷徑，在詳細資訊開啟「顯示於分享表單」並接收檔案、影像、PDF、文字與 URL。',
+        '若輸入為包含 relaySharePair: 1 的 JSON，將它存成「檔案 → Shortcuts/HarnessRelay/config.json」並結束。',
+        '否則讀取 HarnessRelay/config.json 取得 url 與 token，將分享的每個檔案做 Base64 編碼（不換行），以 POST JSON（Authorization: Bearer <token>）送到 <url>/api/share-intake，再打開回傳的 openUrl。',
+      ],
+      iosStep2Title: '2. 一鍵配對這台伺服器',
+      iosStep2Hint:
+        '按下按鈕會建立一組專用上傳金鑰，並由捷徑存到你 iPhone 本機，不經過 Apple 伺服器。這組金鑰只能暫存檔案 15 分鐘，無法讀取對話或啟動團隊。',
+      pairButton: '配對 iPhone 捷徑',
+      pairing: '建立配對金鑰中…',
+      openInShortcuts: '在「捷徑」App 中完成配對',
+      copyPairing: '複製配對資料',
+      openOnIphoneHint: '請在已配對的 iPhone 上打開這個設定頁並點「在『捷徑』App 中完成配對」，或按上方「複製配對資料」。',
+      pairedNotice: '已建立專用上傳金鑰。點下方按鈕交給「捷徑」App 儲存，之後就能從任何 App 分享檔案。',
+      tokensTitle: '已配對的分享捷徑',
+      tokensEmpty: '尚未配對任何 iPhone 分享捷徑。',
+      lastUsed: (time: string) => `上次使用：${time}`,
+      neverUsed: '尚未使用',
+      revoke: '撤銷',
+      revoking: '撤銷中…',
+    },
   },
   browsers: {
     phoneTitle: { unpaired: '在其他裝置打開', paired: '裝置已配對', online: '裝置已連線', unknown: '裝置連線' },
@@ -6264,7 +6311,7 @@ export const zhTW = {
       hints: {
         member: '安裝或更新、登入與帳號、API 金鑰、預設模型與推理強度、費用上限、執行檔、環境變數。',
         openAgent: '安裝或更新、它使用的模型連線、預設模型、步數上限與它自己的設定。',
-        homeScreen: '用手機或平板打開這台電腦上的 Harness Relay，並把它加入主畫面。',
+        homeScreen: '用手機或平板打開這台電腦上的 Harness Relay、加入主畫面，以及從手機直接分享檔案提問。',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type, English ones too. */
       keywords: {
@@ -6303,7 +6350,7 @@ export const zhTW = {
         computer: '電腦, Linux 桌面, 虛擬機, 容器, 接手, 遠端桌面, Cua, Docker, VM',
         oauth: '登入設定, 用戶端, 應用程式註冊, 用戶端密碼, 租用戶, OAuth, client ID, client secret, Google, Microsoft, tenant',
         notifications: '通知, 提示音, 聲音, 推播, 提醒, 鈴聲, notification, push, sound',
-        homeScreen: '手機, 平板, 其他裝置, 主畫面, 配對, 連接手機, QR, iPhone, Android, phone',
+        homeScreen: '手機, 平板, 其他裝置, 主畫面, 配對, 連接手機, QR, iPhone, Android, phone, 分享檔案, 捷徑, Shortcuts, share, PWA',
         language: '語言, 中文, 繁體中文, 英文, English, language',
         theme: '主題, 佈景主題, 深色, 淺色, 深色模式, 暗色, 暗黑模式, 夜間模式, 跟隨系統, 顏色, 節慶, 節日, dark, light, theme, seasonal',
         tour: '導覽, 教學, 新手, 入門, 說明, 上手, tour, onboarding',
@@ -7262,7 +7309,7 @@ export const zhTW = {
       },
       {
         title: '其他裝置直連',
-        body: '從其他裝置交辦任務、核准請求，成員照樣在這台電腦上執行。',
+        body: '從手機或平板交辦任務、核准請求，成員照樣在這台電腦上執行。也能直接從 Android 分享選單或配對好的 iPhone Apple 捷徑把檔案傳進新對話提問。',
         action: '其他裝置直連',
       },
       {

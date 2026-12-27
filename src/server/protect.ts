@@ -240,6 +240,15 @@ export function projectAskAttachmentsRoot(dataDir = DATA_DIR): string {
 }
 
 /**
+ * Isolated staging folder for temporary phone share intakes (`DATA_DIR/share-intake`):
+ * unconditionally kept in every sandbox's deny list (`protectedReads()` / `agentProtectedReads()`) with no exemption,
+ * so no agent can read uploaded phone shares before the user explicitly attaches and sends them in a chat.
+ */
+export function shareIntakeRoot(dataDir = DATA_DIR): string {
+  return join(dataDir, 'share-intake');
+}
+
+/**
  * The folders of Harness Relay's own sandbox's runs (`relaySandboxRoot()`, `relaySandboxHostRoot()` in
  * `relaySandbox.ts`, which a test keeps equal to these): each run's own folder, where a fixed command's
  * run finds its secrets file. Kept from the other CLIs' sandboxes (`agentProtectedReads`); the relay
@@ -483,6 +492,7 @@ export function protectedReads(
     ...(o.projectInputDenials?.length ? o.projectInputDenials : [projectInputsRoot(o.dataDir)]),
     ...(o.allowWorkspaceAskAttachments ? [] : [workspaceAskAttachmentsRoot(o.dataDir)]),
     projectAskAttachmentsRoot(o.dataDir),
+    shareIntakeRoot(o.dataDir),
   ];
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).

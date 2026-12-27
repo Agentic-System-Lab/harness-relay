@@ -127,6 +127,16 @@ The icon opens Harness Relay as a web app: full screen, without Safari's address
 
 Installed this way, Harness Relay opens as its own app, without Chrome's address bar, and shows up with your other apps. If Chrome offers only **Create shortcut** (for example on an `http://` address), the shortcut opens the page in Chrome; you can tell it by the small Chrome logo on its icon. Samsung Internet has the same under its menu: **Add page to → Home screen**.
 
+### Share files from your phone
+
+Once your phone is signed in over HTTPS, you can share files, photos, PDFs, or links from other apps straight into Harness Relay's **New chat** composer—without copying files manually:
+
+- **Android (installed PWA):** After installing Harness Relay to the Home screen over HTTPS, tap **Share** in Files, Photos, a PDF viewer, or any other app and pick **Harness Relay**. The installed web app's service worker intercepts the share locally in IndexedDB and opens **New chat** with the files attached so you can add a question and send.
+- **iPhone and iPad (Apple Shortcut):** Because iOS Home Screen web apps cannot appear in the system share sheet, open **Settings → Notifications → Open on another device** (with **iOS/iPadOS · Safari** selected) to set up the universal **Send to Harness Relay** Apple Shortcut:
+  1. **Install the universal Shortcut once:** It contains no server address or secret. On macOS, Harness Relay automatically signs the template via `shortcuts sign --mode anyone`; on Linux or Windows you can bundle a signed template with `npx tsx scripts/ios-shortcut.ts --sign` on a Mac, point `RELAY_IOS_SHORTCUT_URL` to a signed iCloud Shortcut link, or follow the in-app manual steps.
+  2. **Pair in one tap:** Tap **Pair iPhone Shortcut**, then tap **Open in Shortcuts to finish pairing**. Harness Relay creates a dedicated revocable upload token and passes `{ url, token }` directly to your iPhone's Shortcuts app (saved locally to `Shortcuts/HarnessRelay/config.json`, never sent to Apple).
+  3. **Share from any app:** Tap **Share → Send to Harness Relay** on a file or photo. The shortcut uploads the file to a temporary, single-use staging endpoint (15-minute expiry, isolated from agent sandboxes) and opens Harness Relay's **New chat** with the file attached. The upload token can only stage files—it cannot read conversations or start runs—and can be revoked at any time from the same Settings card.
+
 ### Notifications on the phone
 
 To hear when agents finish or need you with the phone in your pocket, open **Settings → Notifications** on the phone (on an iPhone or iPad, in the icon on the home screen: Safari's own tabs get no notifications) and turn on **Show notifications**. The phone then gets push notifications even when Harness Relay is closed or the phone is locked, while the computer runs Harness Relay and reaches the internet; Tailscale need not be on in the phone for them, only to open the chat. See [Notifications and sound](user-guide.md#notifications-and-sound).

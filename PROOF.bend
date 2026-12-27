@@ -2049,7 +2049,7 @@ def Laws.parallel_apply_held_when_failed():
 
 # --- 5. Security: Auth, CSRF, Push, Fixed Commands & Paths ------------------
 
-def Laws.api_write_requires_key(h, o, j, ck, ht, os):
+def Laws.api_write_requires_key(h, o, j, ck, ht, os, st):
   match h o j ck:
     case False{} _ _ _:
       {==}
@@ -2064,30 +2064,30 @@ def Laws.api_write_requires_key(h, o, j, ck, ht, os):
 
 def Laws.browser_load_never_allows_write(c):
   match c:
-    case Sec.AuthCreds{False{}, _, _, _, _, _, _}:
+    case Sec.AuthCreds{False{}, _, _, _, _, _, _, _}:
       {==}
-    case Sec.AuthCreds{True{}, False{}, _, _, _, _, _}:
+    case Sec.AuthCreds{True{}, False{}, _, _, _, _, _, _}:
       {==}
-    case Sec.AuthCreds{True{}, True{}, False{}, _, _, _, _}:
+    case Sec.AuthCreds{True{}, True{}, False{}, _, _, _, _, _}:
       {==}
-    case Sec.AuthCreds{True{}, True{}, True{}, _, _, _, _}:
+    case Sec.AuthCreds{True{}, True{}, True{}, _, _, _, _, _}:
       {==}
 
-def Laws.untrusted_host_always_rejected(r, m, o, j, ck, ky, ht, os):
+def Laws.untrusted_host_always_rejected(r, m, o, j, ck, ky, ht, os, st):
   match o:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.untrusted_origin_always_rejected(r, m, h, j, ck, ky, ht, os):
+def Laws.untrusted_origin_always_rejected(r, m, h, j, ck, ky, ht, os, st):
   match h:
     case False{}:
       {==}
     case True{}:
       {==}
 
-def Laws.write_without_json_always_rejected(r, h, o, ck, ky, ht, os):
+def Laws.write_without_json_always_rejected(r, h, o, ck, ky, ht, os, st):
   match h o:
     case False{} _:
       {==}
@@ -2095,6 +2095,122 @@ def Laws.write_without_json_always_rejected(r, h, o, ck, ky, ht, os):
       {==}
     case True{} True{}:
       {==}
+
+def Laws.share_intake_requires_token(h, o, j, ck, ky, ht, os):
+  match h o j:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.share_intake_rejects_get(c):
+  match c:
+    case Sec.AuthCreds{False{}, _, _, _, _, _, _, _}:
+      {==}
+    case Sec.AuthCreds{True{}, False{}, _, _, _, _, _, _}:
+      {==}
+    case Sec.AuthCreds{True{}, True{}, _, _, _, _, _, _}:
+      {==}
+
+def Laws.share_token_never_grants_api(m, h, o, j):
+  match m h o j:
+    case _ False{} _ _:
+      {==}
+    case _ True{} False{} _:
+      {==}
+    case Sec.MethodGet{} True{} True{} _:
+      {==}
+    case Sec.MethodWrite{} True{} True{} False{}:
+      {==}
+    case Sec.MethodWrite{} True{} True{} True{}:
+      {==}
+
+def Laws.share_token_never_grants_browser_load(m, h, o, j):
+  match m h o j:
+    case _ False{} _ _:
+      {==}
+    case _ True{} False{} _:
+      {==}
+    case Sec.MethodGet{} True{} True{} _:
+      {==}
+    case Sec.MethodWrite{} True{} True{} False{}:
+      {==}
+    case Sec.MethodWrite{} True{} True{} True{}:
+      {==}
+
+def Laws.share_token_rejects_missing(a, r):
+  {==}
+
+def Laws.share_token_rejects_revoked(b, r):
+  and_false_r(b)
+
+def Laws.share_token_rejects_rate_limited(b, a):
+  match b a:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.share_deposit_rejects_empty(fc, sz, cap):
+  {==}
+
+def Laws.share_deposit_rejects_too_many_files(hc, sz, cap):
+  and_false_r(hc)
+
+def Laws.share_deposit_rejects_oversized(hc, fc, cap):
+  match hc fc:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.share_deposit_rejects_over_cap(hc, fc, sz):
+  match hc fc sz:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.share_claim_requires_signed_in(ex, exp, cons):
+  {==}
+
+def Laws.share_claim_requires_exists(si, exp, cons):
+  and_false_r(si)
+
+def Laws.share_claim_rejects_expired(si, ex, cons):
+  match si ex:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.share_claim_rejects_consumed(si, ex, exp):
+  match si ex exp:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.share_claim_allows_valid():
+  {==}
 
 def Laws.push_requires_https(al, cr, se, so):
   {==}

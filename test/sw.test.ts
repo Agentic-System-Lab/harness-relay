@@ -69,8 +69,29 @@ function worker(windows: FakeClient[] = []) {
 const pushEvent = (data: unknown) => ({ data: { json: () => (typeof data === 'string' ? JSON.parse(data) : data) } });
 
 describe('the service worker', () => {
-  it('listens for what it needs, and handles no requests (no fetch handler)', () => {
-    expect([...worker().handlers.keys()].sort()).toEqual(['activate', 'install', 'notificationclick', 'push', 'pushsubscriptionchange']);
+  it('listens for push, notifications, and scoped share-target fetches only', () => {
+    expect([...worker().handlers.keys()].sort()).toEqual([
+      'activate',
+      'fetch',
+      'install',
+      'notificationclick',
+      'push',
+      'pushsubscriptionchange',
+    ]);
+  });
+
+  it('ignores non-share-target and cross-origin fetches without calling respondWith', () => {
+    const w = worker();
+    const fetchHandler = w.handlers.get('fetch')!;
+    const calls: unknown[] = [];
+    const respondWith = (p: unknown) => calls.push(p);
+
+    fetchHandler({ request: { method: 'GET', url: `${ORIGIN}/` }, respondWith });
+    fetchHandler({ request: { method: 'GET', url: `${ORIGIN}/share-target` }, respondWith });
+    fetchHandler({ request: { method: 'POST', url: `${ORIGIN}/api/conversations` }, respondWith });
+    fetchHandler({ request: { method: 'POST', url: 'https://evil.example/share-target' }, respondWith });
+
+    expect(calls).toEqual([]);
   });
 
   it('shows every push as the server wrote it, with its tag, sound and link', async () => {

@@ -13,6 +13,7 @@ type RouteKind is Data:
   RouteBrowserLoad{}
   RouteWebhook{}
   RouteOAuthCallback{}
+  RouteShareIntake{}
 
 type AuthCreds is Data:
   AuthCreds{
@@ -22,7 +23,8 @@ type AuthCreds is Data:
     has_valid_cookie: Bool,
     has_valid_key: Bool,
     has_valid_hook_token: Bool,
-    has_valid_oauth_state: Bool
+    has_valid_oauth_state: Bool,
+    has_valid_share_token: Bool
   }
 
 def method_json_ok(m: HttpMethod, is_json: Bool) -> Bool:
@@ -36,14 +38,17 @@ def method_json_ok(m: HttpMethod, is_json: Bool) -> Bool:
 
 def route_auth_ok(route: RouteKind, m: HttpMethod, c: AuthCreds) -> Bool:
   match route m c:
-    case RouteApi{} _ AuthCreds{_, _, _, True{}, True{}, _, _}:
+    case RouteApi{} _ AuthCreds{_, _, _, True{}, True{}, _, _, _}:
       True{}
-    case RouteBrowserLoad{} MethodGet{} AuthCreds{_, _, _, True{}, _, _, _}:
+    case RouteBrowserLoad{} MethodGet{} AuthCreds{_, _, _, True{}, _, _, _, _}:
       True{}
-    case RouteWebhook{} MethodWrite{} AuthCreds{_, _, _, _, _, True{}, _}:
+    case RouteWebhook{} MethodWrite{} AuthCreds{_, _, _, _, _, True{}, _, _}:
       True{}
     # POST /api/oauth/callback: JSON POST sent by the browser's /oauth/callback page with code + state.
-    case RouteOAuthCallback{} MethodWrite{} AuthCreds{_, _, _, _, _, _, True{}}:
+    case RouteOAuthCallback{} MethodWrite{} AuthCreds{_, _, _, _, _, _, True{}, _}:
+      True{}
+    # POST /api/share-intake: JSON POST sent by a paired iPhone Shortcut with Bearer share token.
+    case RouteShareIntake{} MethodWrite{} AuthCreds{_, _, _, _, _, _, _, True{}}:
       True{}
     case _ _ _:
       False{}
@@ -53,10 +58,10 @@ def route_auth_ok(route: RouteKind, m: HttpMethod, c: AuthCreds) -> Bool:
 # HTTP security gate: Host allowlist, Origin check, JSON on writes, and route-specific auth.
 def http_request_allowed(route: RouteKind, +m: HttpMethod, c: AuthCreds) -> Bool:
   match c:
-    case AuthCreds{True{}, True{}, +is_json, ck, ky, ht, os}:
+    case AuthCreds{True{}, True{}, +is_json, ck, ky, ht, os, st}:
       Bool.and(
         method_json_ok(m, is_json),
-        route_auth_ok(route, m, AuthCreds{True{}, True{}, is_json, ck, ky, ht, os})
+        route_auth_ok(route, m, AuthCreds{True{}, True{}, is_json, ck, ky, ht, os, st})
       )
     case _:
       False{}
@@ -629,3 +634,30 @@ def preview_forward_decision(under_active_cap: Bool, under_queue_cap: Bool) -> P
       ForwardQueue{}
     case False{} False{}:
       ForwardReject{}
+
+# Phone share-intake token verification gate (`shareTokenVerifyAllowed()`, src/shared/shareIntake.ts).
+def share_token_verify_allowed(
+  has_bearer: Bool,
+  token_active: Bool,
+  rate_limited: Bool
+) -> Bool:
+  Bool.and(has_bearer, Bool.and(token_active, Bool.not(rate_limited)))
+
+# Phone share-intake deposit resource/content gate (`shareIntakeDepositAllowed()`, src/shared/shareIntake.ts).
+def share_intake_deposit_allowed(
+  has_content: Bool,
+  file_count_ok: Bool,
+  sizes_ok: Bool,
+  pending_under_cap: Bool
+) -> Bool:
+  Bool.and(has_content, Bool.and(file_count_ok, Bool.and(sizes_ok, pending_under_cap)))
+
+# Phone share-intake single-use claim gate (`shareIntakeClaimAllowed()`, src/shared/shareIntake.ts).
+def share_intake_claim_allowed(
+  signed_in: Bool,
+  exists: Bool,
+  expired: Bool,
+  consumed: Bool
+) -> Bool:
+  Bool.and(signed_in, Bool.and(exists, Bool.and(Bool.not(expired), Bool.not(consumed))))
+

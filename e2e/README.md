@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 940 tests in 78 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 942 tests in 78 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -108,7 +108,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
-| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 53 | [Use it from your phone](../docs/remote-access.md) |
+| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 55 | [Use it from your phone](../docs/remote-access.md) |
 
 ## Documentation contents
 
@@ -1256,6 +1256,8 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | What an automation gave a message opens and closes at its right edge, arrow and words, across phone and tablet widths | Claude Code | A webhook sends a long text; at 320px, 390px, 412px, 768px and 1024px, in both languages, tapping **What the webhook sent** opens and closes it with the words at the message's right edge and the arrow beside them, and nothing scrolls sideways. |
 | Project adjustments with long titles, paths, tables, and code blocks fit on phone and tablet without horizontal overflow | Claude Code | On a touch device in both Traditional Chinese and English across 320px, 390px, 412px, 768px, and 1024px viewports, an expanded **Project adjustments** panel containing a long hyphenated project name, long file paths and URLs, a wide Markdown table, and a long code block fits cleanly inside the viewport with zero horizontal scroll on the page, section, adjustment list, detail, and brief preview, and every edit pencil button stays within bounds with a ≥ 44×44px touch target. |
 | Hierarchical project progress stays cleanly contained across phone and tablet touch widths in both languages | — | On a touch device in both Traditional Chinese and English across 320px, 390px, 412px, 768px, and 1024px viewports, a multi-task project with partial cards never displays 100% and keeps `.project-progress`, its header, segmented progress bar, task counts, and **Board cards** breakdown cleanly contained with zero horizontal overflow. |
+| Phone share: iPhone Shortcut one-tap pairing deposits files into New chat and revoking blocks reuse | — | In **Settings → Notifications → Open on another device**, selecting **iOS/iPadOS · Safari** exposes the universal Shortcut download and **Pair iPhone Shortcut**, producing a `shortcuts://run-shortcut` pairing link with `relaySharePair: 1` and a `hrsi_` Bearer token. Uploading a PDF to `POST /api/share-intake` with that Bearer token alone (no browser cookie) returns an `openUrl` whose visit claims the staged payload once, strips `?intake=`, attaches `q4-report.pdf` and the prompt in New chat, and shows the `.share-intake-banner`; revoking the token immediately causes subsequent `POST /api/share-intake` calls to fail with 401. |
+| Phone share: Android PWA IndexedDB handoff attaches file and stays clean across device widths, languages, and themes | — | Seeding an IndexedDB record in `relay-share-target` as `public/sw.js` does on `POST /share-target` and opening `/?shared=…#/new` claims it once, strips `?shared=`, attaches `site-photo.png`, fills the formatted prompt, and shows `.share-intake-banner`; reopening the same URL displays the error banner. Across 320px, 390px, 768px, and 1280px viewports in both Traditional Chinese and English and both light and dark themes, `#settings-home-share` has zero horizontal overflow and every `.guide-share-btn` keeps a ≥ 44px touch height. |
 
 ## Each CLI at a glance
 

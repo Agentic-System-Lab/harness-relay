@@ -337,6 +337,17 @@ export const en: Messages = {
     question: 'What would you like the team to do?',
     scrollDown: 'Scroll down to see more',
     sendQuestion: 'Send question',
+    sharedAttached: (files: number) =>
+      files > 0
+        ? `Attached ${files} ${files === 1 ? 'file' : 'files'} shared from your phone. Add your question and send.`
+        : 'Added content shared from your phone. Add your question and send.',
+    sharedDismiss: 'Dismiss notice',
+    sharedErrors: {
+      missing: 'This shared item has expired or was already claimed. Share it again from your phone.',
+      empty: 'No files or text were received from the share.',
+      sw: 'The web app is not ready to receive shares yet. Open Harness Relay once, then share from your phone again.',
+      failed: 'Could not load the item shared from your phone. Try sharing again.',
+    },
     examplesLabel: 'Example questions',
     // Sent to the team for real (with Approve for me, where its folder allows changes): only tasks it can finish
     // without the user's files or accounts (design language, section 4).
@@ -3976,6 +3987,43 @@ export const en: Messages = {
     },
     notifications: 'Device notifications',
     openNotifications: 'Open notification settings on this device',
+    share: {
+      heading: 'Share files directly from your phone',
+      androidSummary:
+        'Once installed from an HTTPS address, tap Share on any file, photo, PDF, or link on Android and choose Harness Relay to attach it straight into a new chat.',
+      androidReady: 'This device is ready to receive files directly from the Android share menu.',
+      androidNeedHttps: 'Install Harness Relay from an HTTPS address (such as Tailscale) so Android lists it in the system share menu.',
+      iosSummary:
+        'Home Screen web apps on iOS cannot appear in the system share sheet. Install the universal Apple Shortcut once and pair it in one tap to share files from Files, Photos, or any app straight into a new chat.',
+      iosStep1Title: '1. Install the universal Shortcut',
+      iosStep1Hint: 'The template contains no server address or token. Install it once.',
+      iosInstallSigned: 'Install Apple Shortcut',
+      iosDownloadUnsigned: 'Download unsigned Shortcut (sign on a Mac)',
+      iosUnsignedNote:
+        'This server is not running on macOS and has no pre-signed Shortcut bundled yet. Sign it on a Mac with npx tsx scripts/ios-shortcut.ts --sign, set RELAY_IOS_SHORTCUT_URL to an iCloud Shortcut link, or build it manually below.',
+      iosManualTitle: 'No Mac? See manual Shortcut steps',
+      iosManualSteps: [
+        'In Apple Shortcuts on your iPhone, create a shortcut named "Send to Harness Relay", enable Show in Share Sheet, and accept files, images, PDFs, text, and URLs.',
+        'If Shortcut Input is JSON with relaySharePair: 1, save it to Files → Shortcuts/HarnessRelay/config.json (overwrite) and exit.',
+        'Otherwise read HarnessRelay/config.json for url and token, Base64-encode each shared file (Line Breaks: None), POST JSON with Authorization: Bearer <token> to <url>/api/share-intake, and open the returned openUrl.',
+      ],
+      iosStep2Title: '2. Pair with this server in one tap',
+      iosStep2Hint:
+        'Creates a dedicated upload token and saves it locally on your iPhone through Shortcuts—never sent to Apple. The token can only stage files for 15 minutes and cannot read chats or start runs.',
+      pairButton: 'Pair iPhone Shortcut',
+      pairing: 'Creating pairing token…',
+      openInShortcuts: 'Open in Shortcuts to finish pairing',
+      copyPairing: 'Copy pairing payload',
+      openOnIphoneHint:
+        'Open this Settings card on your paired iPhone and tap "Open in Shortcuts to finish pairing", or use "Copy pairing payload" above.',
+      pairedNotice: 'Upload token created. Tap the button below to save it in Shortcuts, then share any file to Send to Harness Relay.',
+      tokensTitle: 'Paired share shortcuts',
+      tokensEmpty: 'No iPhone share shortcuts paired yet.',
+      lastUsed: (time: string) => `Last used ${time}`,
+      neverUsed: 'Never used yet',
+      revoke: 'Revoke',
+      revoking: 'Revoking…',
+    },
   },
   browsers: {
     phoneTitle: { unpaired: 'Open on another device', paired: 'Device paired', online: 'Device connected', unknown: 'Device connection' },
@@ -6447,7 +6495,7 @@ export const en: Messages = {
         member:
           'Install or update it, sign in and accounts, API keys, default model and reasoning effort, per-turn limits, executable, environment variables.',
         openAgent: 'Install or update it, the model connection it uses, its default model, turn limits and its own settings.',
-        homeScreen: 'Open Harness Relay on a phone or tablet, as it runs on this computer, and add it to the Home Screen.',
+        homeScreen: 'Open Harness Relay on a phone or tablet, add it to the Home Screen, and share files directly into a chat.',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type. */
       keywords: {
@@ -6486,7 +6534,8 @@ export const en: Messages = {
         computer: 'Linux desktop, virtual machine, VM, container, Docker, take control, remote desktop',
         oauth: 'OAuth, sign-in settings, client ID, client secret, app registration, Google, Microsoft, tenant',
         notifications: 'notifications, sound, push, alerts, chime',
-        homeScreen: 'phone, tablet, other device, mobile, home screen, pair, QR code, iPhone, Android',
+        homeScreen:
+          'phone, tablet, other device, mobile, home screen, pair, QR code, iPhone, Android, share files, shortcut, Shortcuts, PWA',
         language: 'language, Chinese, English, 中文, locale',
         theme: 'theme, dark mode, light mode, night mode, follow system, colours, colors, seasonal, holiday',
         tour: 'tour, tutorial, getting started, onboarding, help, guide',
@@ -7456,7 +7505,7 @@ export const en: Messages = {
       },
       {
         title: 'Connect other devices',
-        body: 'Hand out tasks and approve requests from any other device, while the members keep running on this computer.',
+        body: 'Use your phone or tablet to hand out tasks and approve requests while members run here. Share files straight into a new chat from Android or a paired iPhone Shortcut.',
         action: 'Open on another device',
       },
       {

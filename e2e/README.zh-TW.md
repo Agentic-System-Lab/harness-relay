@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 78 個 spec 檔、940 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 78 個 spec 檔、942 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -108,7 +108,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 53 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 55 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -1258,6 +1258,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 自動任務給訊息的內容在手機與平板寬度展開、收合時，文字和箭頭都留在訊息右緣 | Claude Code | Webhook 送來一段長文字；在 320px、390px、412px、768px 與 1024px、中英文介面下，點**Webhook 傳來的內容**（What the webhook sent）展開和收合時，文字都貼著訊息右緣，箭頭緊鄰在旁，頁面不會左右捲動。 |
 | 含長標題、路徑、表格與程式碼區塊的專案調整建議在手機與平板寬度無橫向溢位 | Claude Code | 在觸控裝置的繁體中文與英文介面下，於 320px、390px、412px、768px 與 1024px 寬度確認展開的**專案調整建議**（含長連字號專案名稱、長路徑與網址、寬 Markdown 表格與長程式碼區塊）在頁面、區段、建議清單、細節與需求規格預覽框皆完全無橫向捲動，且每顆編輯鉛筆按鈕皆留在視窗範圍內並具 ≥ 44×44px 觸控目標。 |
 | 階層式專案進度在手機與平板觸控寬度下於中英文介面皆無橫向溢位 | — | 在觸控裝置的繁體中文與英文介面下，於 320px、390px、412px、768px 與 1024px 寬度確認含多任務與部分卡片的專案不會誤顯示 100%，且 `.project-progress`、標題列、分段進度條、任務狀態與 **看板卡片** 明細皆收束於視窗內無橫向溢位。 |
+| 手機直接分享：iPhone 捷徑一鍵配對上傳檔案至新對話，撤銷後立即無法使用 | — | 在**設定 → 通知 → 在其他裝置開啟**切換至 **iOS/iPadOS · Safari**，顯示通用捷徑下載與**配對 iPhone 捷徑**（Pair iPhone Shortcut），產生含 `relaySharePair: 1` 與 `hrsi_` Bearer 權杖的 `shortcuts://run-shortcut` 連結。只帶該 Bearer 權杖（不帶瀏覽器 cookie）將 PDF 送至 `POST /api/share-intake` 後，開啟回傳的 `openUrl` 會一次性領取檔案、清除 `?intake=`、在新對話附加 `q4-report.pdf` 與文字並顯示 `.share-intake-banner`；回到設定頁按**撤銷**（Revoke）後，同一權杖再次上傳立即回 401。 |
+| 手機直接分享：Android PWA IndexedDB 交接附加檔案，並在各裝置寬度、雙語與深淺主題維持無橫向溢位 | — | 依 `public/sw.js` 處理 `POST /share-target` 的格式寫入 `relay-share-target` IndexedDB 紀錄後開啟 `/?shared=…#/new`，一次性領取並清除 `?shared=`、附加 `site-photo.png`、填入整理後文字並顯示 `.share-intake-banner`；重複開啟同一網址改顯示錯誤橫幅。在 320px、390px、768px 與 1280px 寬度下，涵蓋繁體中文與英文、淺色與深色主題，`#settings-home-share` 皆無橫向捲動且每顆 `.guide-share-btn` 觸控高度 ≥ 44px。 |
 
 ## 各 CLI 一覽
 
