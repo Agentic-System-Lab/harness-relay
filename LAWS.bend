@@ -7064,6 +7064,51 @@ law project_ask_toolless_disabled_with_goal_files:
 law project_ask_toolless_enabled_only_for_sub_model_without_files:
   {Proj.project_ask_toolless(True{}, False{}, False{}, False{}) == True{} : Bool}
 
+law project_ask_auto_open_never_for_all_tasks:
+  for succeeded: Bool
+  for same_session: Bool
+  for same_project: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(Proj.TargetAllTasks{}, succeeded, same_session, same_project, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_never_for_named_task:
+  for succeeded: Bool
+  for same_session: Bool
+  for same_project: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(Proj.TargetNamedTask{}, succeeded, same_session, same_project, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_never_on_failure:
+  for target: Proj.MessageRecipientKind
+  for same_session: Bool
+  for same_project: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(target, False{}, same_session, same_project, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_never_across_project_switch:
+  for target: Proj.MessageRecipientKind
+  for succeeded: Bool
+  for same_project: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(target, succeeded, False{}, same_project, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_requires_same_project:
+  for target: Proj.MessageRecipientKind
+  for succeeded: Bool
+  for same_session: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(target, succeeded, same_session, False{}, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_requires_ask_id:
+  for target: Proj.MessageRecipientKind
+  for succeeded: Bool
+  for same_session: Bool
+  for same_project: Bool
+  {Proj.project_ask_auto_opens_panel(target, succeeded, same_session, same_project, False{}) == False{} : Bool}
+
+law project_ask_auto_open_opens_valid_ask:
+  {Proj.project_ask_auto_opens_panel(Proj.TargetAskLead{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
 # --- Global Ask the Lead Member (read-only workspace Q&A & verified routing) ---
 
 law workspace_ask_chat_route_requires_existing:

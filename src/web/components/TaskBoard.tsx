@@ -12,6 +12,7 @@ import {
   type ConversationSummary,
   type LedgerCategory,
   type PlannedThread,
+  type ProjectAskThread,
   type ProjectLedgerEntry,
   type ProjectPlan,
   type TaskAutomation,
@@ -21,7 +22,12 @@ import {
   type TaskCardStatus,
   type TaskThread,
 } from '../../shared/types';
-import { composerShowsIdleBroadcastHint, defaultProjectMessageTarget, messageTargetKind } from '../../shared/projectAsk';
+import {
+  composerShowsIdleBroadcastHint,
+  defaultProjectMessageTarget,
+  messageTargetKind,
+  resolveAutoOpenProjectAsk,
+} from '../../shared/projectAsk';
 import { api, projectFilesId, type AttachmentUpload } from '../api';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
@@ -353,6 +359,22 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   const [files, setFiles] = useState(false);
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
   const [openAskId, setOpenAskId] = useState<string | null>(null);
+  const [openAskSeed, setOpenAskSeed] = useState<ProjectAskThread | null>(null);
+  const currentGroupIdRef = useRef(id);
+  currentGroupIdRef.current = id;
+  const projectSessionRef = useRef(0);
+  const panelIntentRef = useRef(0);
+  const openAsk = useCallback((askId: string, seed: ProjectAskThread | null = null) => {
+    panelIntentRef.current += 1;
+    setAppPreview(null);
+    setOpenAskSeed(seed);
+    setOpenAskId(askId);
+  }, []);
+  const closeAsk = useCallback(() => {
+    panelIntentRef.current += 1;
+    setOpenAskId(null);
+    setOpenAskSeed(null);
+  }, []);
   const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
@@ -412,6 +434,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
+    projectSessionRef.current += 1;
+    panelIntentRef.current += 1;
     clearTimeout(highlightTimer.current);
     clearTimeout(pendingHighlightTimer.current);
     clearTimeout(ledgerHighlightTimer.current);
@@ -420,10 +444,13 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     setViewingBriefId(null);
     setAppPreview(null);
     setOpenAskId(null);
+    setOpenAskSeed(null);
     setRoutedAskKeys(new Set());
     setRequestedAdjustmentKeys(new Set());
     setJumpMessage(null);
     return () => {
+      projectSessionRef.current += 1;
+      panelIntentRef.current += 1;
       clearTimeout(highlightTimer.current);
       clearTimeout(pendingHighlightTimer.current);
       clearTimeout(ledgerHighlightTimer.current);
@@ -1050,7 +1077,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                 onClose={() => setFiles(false)}
                 onPreview={(target) => {
                   setFiles(false);
-                  setOpenAskId(null);
+                  closeAsk();
                   setAppPreview(target);
                 }}
               />
@@ -1396,10 +1423,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             updatedAt={board.updatedAt}
             titleOf={titleOf}
             openAskId={openAskId}
-            onOpenAsk={(askId) => {
-              setAppPreview(null);
-              setOpenAskId(askId);
-            }}
+            onOpenAsk={(askId) => openAsk(askId)}
             jumpMessage={jumpMessage}
           >
             <MessageComposer
@@ -1407,7 +1431,16 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
               threads={board.threads}
               anyTaskActive={threads.some((c) => c.running || c.hasQueuedMessages)}
               onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))}
-              onAsk={(question, attachments) => act(() => api.askProject(id, question, undefined, attachments))}
+              onAsk={(question, attachments) => {
+                const session = projectSessionRef.current;
+                const intent = panelIntentRef.current;
+                return act(async () => {
+                  const res = await api.askProject(id, question, undefined, attachments);
+                  const stillActive = session === projectSessionRef.current && intent === panelIntentRef.current;
+                  const autoOpen = resolveAutoOpenProjectAsk('ask-lead', res, stillActive, currentGroupIdRef.current);
+                  if (autoOpen) openAsk(autoOpen.id, autoOpen);
+                });
+              }}
             />
           </ProjectMessages>
         </div>
@@ -1416,6 +1449,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             groupId={id}
             projectName={board.name}
             askId={openAskId}
+            initialThread={openAskSeed}
             threads={board.threads}
             adjustmentPlan={board.adjustmentPlan}
             clarificationPending={Boolean(board.clarificationPending)}
@@ -1444,7 +1478,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             onJumpMessage={(messageId) => setJumpMessage((was) => ({ id: messageId, seq: (was?.seq ?? 0) + 1 }))}
             onUpdated={load}
             onResize={resizePreview}
-            onClose={() => setOpenAskId(null)}
+            onClose={closeAsk}
           />
         ) : appPreview && board.root ? (
           <Deferred onClose={() => setAppPreview(null)}>
@@ -2643,6 +2677,13 @@ function MessageComposer({
   useEffect(() => {
     if (pickedTo === null && askMode && files.length > 0) setPickedTo(PROJECT_ASK_TARGET);
   }, [pickedTo, askMode, files.length]);
+  const composerSessionRef = useRef(0);
+  useEffect(() => {
+    composerSessionRef.current += 1;
+    return () => {
+      composerSessionRef.current += 1;
+    };
+  }, [projectId]);
   useEffect(() => {
     if (!askMode) {
       setFiles([]);
@@ -2680,6 +2721,7 @@ function MessageComposer({
         e.preventDefault();
         const value = text.trim();
         if (!canSubmit) return;
+        const submitSession = composerSessionRef.current;
         setBusy(true);
         setNotice('');
         void (async () => {
@@ -2687,19 +2729,21 @@ function MessageComposer({
             let sent: boolean;
             if (askMode) {
               const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
+              if (composerSessionRef.current !== submitSession) return;
               sent = await onAsk(value, uploads);
             } else {
               sent = await onSend(value, to || undefined);
             }
+            if (composerSessionRef.current !== submitSession) return;
             if (sent) {
               setText('');
               setFiles([]);
               setNotice('');
             }
           } catch (err) {
-            setNotice((err as Error).message);
+            if (composerSessionRef.current === submitSession) setNotice((err as Error).message);
           } finally {
-            setBusy(false);
+            if (composerSessionRef.current === submitSession) setBusy(false);
           }
         })();
       }}

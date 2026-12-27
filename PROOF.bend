@@ -9439,6 +9439,63 @@ def Laws.project_ask_toolless_disabled_with_goal_files(is_sub, has_folder, has_u
 def Laws.project_ask_toolless_enabled_only_for_sub_model_without_files():
   {==}
 
+def Laws.project_ask_auto_open_never_for_all_tasks(succeeded, same_session, same_project, has_ask_id):
+  {==}
+
+def Laws.project_ask_auto_open_never_for_named_task(succeeded, same_session, same_project, has_ask_id):
+  {==}
+
+def Laws.project_ask_auto_open_never_on_failure(target, same_session, same_project, has_ask_id):
+  match target:
+    case Proj.TargetAskLead{}:
+      {==}
+    case Proj.TargetAllTasks{}:
+      {==}
+    case Proj.TargetNamedTask{}:
+      {==}
+
+def Laws.project_ask_auto_open_never_across_project_switch(target, succeeded, same_project, has_ask_id):
+  match target succeeded:
+    case Proj.TargetAskLead{} True{}:
+      {==}
+    case Proj.TargetAskLead{} False{}:
+      {==}
+    case Proj.TargetAllTasks{} _:
+      {==}
+    case Proj.TargetNamedTask{} _:
+      {==}
+
+def Laws.project_ask_auto_open_requires_same_project(target, succeeded, same_session, has_ask_id):
+  match target succeeded same_session:
+    case Proj.TargetAskLead{} True{} True{}:
+      {==}
+    case Proj.TargetAskLead{} True{} False{}:
+      {==}
+    case Proj.TargetAskLead{} False{} _:
+      {==}
+    case Proj.TargetAllTasks{} _ _:
+      {==}
+    case Proj.TargetNamedTask{} _ _:
+      {==}
+
+def Laws.project_ask_auto_open_requires_ask_id(target, succeeded, same_session, same_project):
+  match target succeeded same_session same_project:
+    case Proj.TargetAskLead{} True{} True{} True{}:
+      {==}
+    case Proj.TargetAskLead{} True{} True{} False{}:
+      {==}
+    case Proj.TargetAskLead{} True{} False{} _:
+      {==}
+    case Proj.TargetAskLead{} False{} _ _:
+      {==}
+    case Proj.TargetAllTasks{} _ _ _:
+      {==}
+    case Proj.TargetNamedTask{} _ _ _:
+      {==}
+
+def Laws.project_ask_auto_open_opens_valid_ask():
+  {==}
+
 def Laws.workspace_ask_chat_route_requires_existing(is_proj, has_sched, valid_set, valid_act):
   {==}
 
