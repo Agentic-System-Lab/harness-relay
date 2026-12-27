@@ -1396,7 +1396,7 @@ export const en: Messages = {
     byAgent: (name) => `Added by @${name}`,
     messages: 'Project messages',
     messagesHelp:
-      'Messages sent to you appear under “For me to handle”. By default, “Ask the project (Lead member)” logs your question here and answers read-only in the background (you can leave the page and open the answer from the message link anytime); a message to one task starts it when idle; broadcasts to all tasks wait for each task’s next turn.',
+      'Messages sent to you appear under “For me to handle”. By default, “Ask the project (Lead member)” logs your question here, opens the answer panel right away to show progress, and answers read-only in the background (you can close it or leave anytime and reopen it from the message link); a message to one task starts it when idle; broadcasts to all tasks wait for each task’s next turn.',
     noMessages: 'No messages yet. Members send one when another task’s work depends on theirs; you can send one from here too.',
     messageSearch: {
       label: 'Search messages',

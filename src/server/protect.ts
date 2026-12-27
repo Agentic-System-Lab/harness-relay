@@ -296,6 +296,7 @@ export const RUN_TMP_PREFIXES = {
   index: 'relay-index-',
   compose: 'relay-compose-',
   hosted: 'relay-hosted-',
+  previewVerify: 'relay-preview-verify-',
 } as const;
 
 /**

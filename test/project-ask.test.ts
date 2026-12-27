@@ -15,6 +15,7 @@ import {
   mergeProjectAskThread,
   messageTargetKind,
   projectAskApplyDelta,
+  projectAskAutoOpensPanel,
   projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
@@ -23,6 +24,7 @@ import {
   projectAskToolless,
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
+  resolveAutoOpenProjectAsk,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
 import {
@@ -86,6 +88,36 @@ describe('Ask the Project — pure logic & server validation', () => {
     expect(composerSubmitWakesTask('all-tasks', true)).toBe(false);
     expect(composerSubmitWakesTask('named-task', false)).toBe(false);
     expect(composerSubmitWakesTask('named-task', true)).toBe(true);
+
+    // Auto-opening the lead answer panel after submitting the project page's message composer.
+    expect(projectAskAutoOpensPanel('ask-lead', true, true, true, true)).toBe(true);
+    expect(projectAskAutoOpensPanel('all-tasks', true, true, true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('named-task', true, true, true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', false, true, true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', true, false, true, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', true, true, false, true)).toBe(false);
+    expect(projectAskAutoOpensPanel('ask-lead', true, true, true, false)).toBe(false);
+
+    const sampleAskThread: ProjectAskThread = {
+      id: 'ask-auto-1',
+      groupId: 'proj-1',
+      messageId: 'msg-1',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      createdAt: 100,
+      updatedAt: 100,
+      messages: [
+        { id: 'u1', seq: 1, role: 'user', text: 'Progress?', status: 'done', createdAt: 100 },
+        { id: 'a1', seq: 2, role: 'agent', text: '', status: 'streaming', createdAt: 100 },
+      ],
+    };
+    expect(resolveAutoOpenProjectAsk('ask-lead', { thread: sampleAskThread }, true, 'proj-1')).toBe(sampleAskThread);
+    expect(resolveAutoOpenProjectAsk('ask-lead', { thread: sampleAskThread }, false, 'proj-1')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('ask-lead', { thread: sampleAskThread }, true, 'proj-2')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('ask-lead', { thread: { ...sampleAskThread, id: '  ' } }, true, 'proj-1')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('ask-lead', null, true, 'proj-1')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('all-tasks', { thread: sampleAskThread }, true, 'proj-1')).toBeNull();
+    expect(resolveAutoOpenProjectAsk('named-task', { thread: sampleAskThread }, true, 'proj-1')).toBeNull();
 
     expect(canRouteAskToTask(true, false)).toBe(true);
     expect(canRouteAskToTask(true, true)).toBe(false);
