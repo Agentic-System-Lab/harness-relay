@@ -44,6 +44,7 @@ import {
   upgradeWsl,
   windowsPathOf,
   windowsProtectedFolders,
+  WSL_BROWSER_PACKAGES,
   WSL_DATA_DIR,
   WSL_DISTRO,
   WSL_IMAGE,
@@ -573,8 +574,32 @@ describe('setting the distribution up', () => {
     expect(PROVISION_SCRIPT).toContain('!= "v$RELAY_NODE_VERSION"');
     // Nothing in the distribution starts a Windows program.
     expect(PROVISION_SCRIPT).toContain('[interop]\\nenabled=false');
-    // What Settings' sandbox setup looks for on Linux, so that nothing is missing there.
-    for (const pkg of ['bubblewrap', 'socat', 'ripgrep', 'slirp4netns', 'iproute2', 'iptables', 'util-linux', 'bzip2', 'git', 'curl']) {
+    // What Settings' sandbox setup and Linux Chromium need, so that nothing is missing there.
+    for (const pkg of [
+      'bubblewrap',
+      'socat',
+      'ripgrep',
+      'slirp4netns',
+      'iproute2',
+      'iptables',
+      'util-linux',
+      'bzip2',
+      'git',
+      'curl',
+      'unzip',
+      'libnspr4',
+      'libnss3',
+      'libasound2t64',
+      'libgbm1',
+      'fonts-liberation',
+      'fonts-wqy-zenhei',
+      'fonts-noto-color-emoji',
+    ]) {
+      expect(PROVISION_SCRIPT).toContain(` ${pkg}`);
+    }
+    expect(new Set(WSL_BROWSER_PACKAGES).size).toBe(WSL_BROWSER_PACKAGES.length);
+    for (const pkg of WSL_BROWSER_PACKAGES) {
+      expect(pkg).toMatch(/^[a-z0-9][a-z0-9.+-]*$/);
       expect(PROVISION_SCRIPT).toContain(` ${pkg}`);
     }
     expect(PROVISION_SCRIPT).toContain('appendWindowsPath=false');

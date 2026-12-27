@@ -23,6 +23,8 @@ import {
   userAnthropicDir,
   clearRunTmp,
   cliFolder,
+  decisionModelFolder,
+  managedBrowserFolder,
   ollamaFolder,
   CODESPACE_SHARED_DIR,
   codespaceSecretDirs,
@@ -450,6 +452,14 @@ describe('what decides how the agents run, as a working directory', () => {
     expect(agentFolderOverlap(join(cliFolder(), 'grok'), o)).toBe(cliFolder());
     expect(ollamaFolder(join(root, 'data'))).toBe(join(root, 'data', 'ollama'));
     expect(agentFolderOverlap(join(ollamaFolder(), 'runtime'), o)).toBe(ollamaFolder());
+    expect(decisionModelFolder(join(root, 'data'))).toBe(join(root, 'data', 'decision-model'));
+    expect(managedBrowserFolder(join(root, 'data'))).toBe(join(root, 'data', 'browser-runtime'));
+    expect(agentFolderOverlap(join(managedBrowserFolder(), 'chrome'), o)).toBe(managedBrowserFolder());
+    // Custom dataDir protects managed runtime folders inside it (used by relaySandboxRefusal).
+    const customData = join(root, 'custom-data');
+    expect(agentFolderOverlap(join(customData, 'browser-runtime', 'chrome'), { ...o, dataDir: customData })).toBe(
+      join(customData, 'browser-runtime'),
+    );
     const xdgMuse = { ...o, env: { XDG_CONFIG_HOME: join(root, 'xdg'), XDG_DATA_HOME: join(root, 'xdg-data') } };
     expect(agentFolderOverlap(join(root, 'xdg/muse/skills'), xdgMuse)).toBe(join(root, 'xdg/muse'));
     expect(agentFolderOverlap(join(root, 'xdg-data/muse'), xdgMuse)).toBe(join(root, 'xdg-data/muse'));

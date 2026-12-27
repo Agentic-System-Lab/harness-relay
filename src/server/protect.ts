@@ -620,6 +620,15 @@ export function decisionModelFolder(dataDir = DATA_DIR): string {
 }
 
 /**
+ * Where Harness Relay installs its managed Linux Chromium binary (`browser/install.ts`):
+ * `browser-runtime` in the data folder. It holds the unsandboxed browser executable, so it is one of
+ * the folders that agents below full access cannot edit (`agentFolders`).
+ */
+export function managedBrowserFolder(dataDir = DATA_DIR): string {
+  return join(dataDir, 'browser-runtime');
+}
+
+/**
  * Where the CLIs Harness Relay installs from Settings go (`cliInstall.ts`), each in a folder of its
  * own: `clis/<provider>` in the data folder. It holds their programs, so it is one of the folders that
  * decide how the agents run (`agentFolders`).
@@ -687,6 +696,8 @@ export interface AgentFolderOptions {
    */
   signInHomes?: string[];
   bins?: string[];
+  /** Harness Relay's data folder (`DATA_DIR` by default), for managed runtimes (`clis`, `ollama`, `decision-model`, `browser-runtime`). */
+  dataDir?: string;
   /** The folder of the CLIs Harness Relay installed (`cliFolder`, the data folder's by default). */
   clis?: string;
   /** How a folder is told from its spelling: `driveFolderId` (Windows drives in WSL) unless given. */
@@ -735,9 +746,10 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     ]),
     ...(o.agentHome ? [o.agentHome] : []),
     ...(o.accountsDir && o.accountsDir !== o.agentHome ? [o.accountsDir] : []),
-    o.clis ?? cliFolder(),
-    ollamaFolder(),
-    decisionModelFolder(),
+    o.clis ?? cliFolder(o.dataDir),
+    ollamaFolder(o.dataDir),
+    decisionModelFolder(o.dataDir),
+    managedBrowserFolder(o.dataDir),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
     // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
     ...windowsProtectedDirs(env),

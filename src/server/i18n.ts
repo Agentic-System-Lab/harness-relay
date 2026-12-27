@@ -1463,6 +1463,8 @@ const zhTW = {
   githubArchiveRun: '無法解壓縮或啟動下載的 GitHub CLI。請重新安裝或使用 GitHub 的官方安裝方式。',
   cuaArchiveDownload: '無法下載或驗證 Cua。請檢查網路連線和磁碟空間後重試。',
   cuaArchiveRun: '無法解壓縮或啟動下載的 Cua。請重試，或用 Cua 的官方安裝方式。',
+  browserArchiveDownload: '無法下載或驗證 Chromium。請檢查網路連線和磁碟空間後重試。',
+  browserArchiveRun: '無法解壓縮或啟動下載的 Chromium。請查看安裝紀錄後重試，或手動安裝瀏覽器。',
   computer: {
     notInstalled: '這台電腦還沒有安裝 Cua：到「設定 → 工具 → 電腦」安裝。',
     readOnly: '唯讀對話不能把檔案寫進資料夾。',
@@ -3652,6 +3654,9 @@ const en: ServerMessages = {
   githubArchiveRun: 'Relay could not unpack or start the downloaded GitHub CLI. Retry or install it using GitHub’s instructions.',
   cuaArchiveDownload: 'Relay could not download or verify Cua. Check your connection and available disk space, then try again.',
   cuaArchiveRun: 'Relay could not unpack or start the downloaded Cua. Retry, or install it using Cua’s instructions.',
+  browserArchiveDownload: 'Relay could not download or verify Chromium. Check your connection and available disk space, then try again.',
+  browserArchiveRun:
+    'Relay could not unpack or start the downloaded Chromium. Check the installation log and try again, or install a browser manually.',
   computer: {
     notInstalled: 'Cua is not installed here: install it in Settings → Tools → Computer.',
     readOnly: 'A read-only conversation cannot write files into its folder.',

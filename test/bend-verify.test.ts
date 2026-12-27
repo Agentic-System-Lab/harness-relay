@@ -11756,4 +11756,71 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend linux_browser_install_mode against real TS linuxBrowserInstallMode and browserInstallPlan across all 128 states', async () => {
+    const inst = await load('install_lifecycle');
+    const { linuxBrowserInstallMode } = await import('../src/shared/installLifecycle');
+    const { browserInstallPlan } = await import('../src/server/browser/install');
+    const modeToTag = {
+      package: 'BrowserModePackage',
+      portable: 'BrowserModePortable',
+      manual_package: 'BrowserModeManualPackage',
+      none: 'BrowserModeNone',
+    } as const;
+    const bools = [false, true];
+    for (const hasPm of bools) {
+      for (const hasAdmin of bools) {
+        for (const isUbuntu of bools) {
+          for (const hasSystemd of bools) {
+            for (const hasBuild of bools) {
+              for (const hasTools of bools) {
+                for (const hasLibs of bools) {
+                  const label = `pm=${hasPm} admin=${hasAdmin} ubuntu=${isUbuntu} systemd=${hasSystemd} build=${hasBuild} tools=${hasTools} libs=${hasLibs}`;
+                  const tsMode = linuxBrowserInstallMode(hasPm, hasAdmin, isUbuntu, hasSystemd, hasBuild, hasTools, hasLibs);
+                  const bendMode = inst.linux_browser_install_mode!(hasPm, hasAdmin, isUbuntu, hasSystemd, hasBuild, hasTools, hasLibs) as {
+                    $: string;
+                  };
+                  expect(modeToTag[tsMode], label).toBe(bendMode.$);
+
+                  let packageCalled = false;
+                  const linux = {
+                    packageManager: () => (hasPm ? ('apt' as const) : undefined),
+                    adminWay: () => (hasAdmin ? ('pkexec' as const) : undefined),
+                    install: async () => {
+                      packageCalled = true;
+                    },
+                  };
+                  const plan = browserInstallPlan(linux, {
+                    platform: 'linux',
+                    arch: hasBuild ? 'x64' : 'arm',
+                    osRelease: () => (isUbuntu ? 'ID=ubuntu' : 'ID=debian'),
+                    hasSystemd: () => hasSystemd,
+                    hasChromiumLibs: () => hasLibs,
+                    archiveTool: (n) => (hasTools ? `/usr/bin/${n}` : undefined),
+                  });
+                  if (bendMode.$ === 'BrowserModeNone') {
+                    expect(plan, label).toEqual({});
+                  } else if (bendMode.$ === 'BrowserModeManualPackage') {
+                    expect(plan.install, label).toBeUndefined();
+                    expect(plan.command, label).toBe(
+                      isUbuntu ? 'sudo apt-get install -y chromium-browser' : 'sudo apt-get install -y chromium',
+                    );
+                  } else if (bendMode.$ === 'BrowserModePackage') {
+                    expect(plan.install, label).toBeTypeOf('function');
+                    expect(plan.command, label).toBeUndefined();
+                    await plan.install!({} as never);
+                    expect(packageCalled, label).toBe(true);
+                  } else {
+                    expect(plan.install, label).toBeTypeOf('function');
+                    expect(plan.command, label).toBeUndefined();
+                    expect(packageCalled, label).toBe(false);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
 });

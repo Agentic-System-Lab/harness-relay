@@ -557,7 +557,7 @@
 
         <section id="browser-mail-calendar" aria-labelledby="browser-mail-calendar-title">
           <h2 id="browser-mail-calendar-title">瀏覽器</h2>
-          <p>若找不到支援的瀏覽器，請在這一列按<b>安裝瀏覽器</b>。macOS 和 Windows 使用 Google Chrome，Linux 使用系統套件管理員安裝 Chromium。若系統需要管理員授權，請在執行 Relay 的電腦上核准。完成後 Relay 會自動檢查。也可以在欄位指定已安裝的瀏覽器。</p>
+          <p>若找不到支援的瀏覽器，請在這一列按<b>安裝瀏覽器</b>。macOS 和 Windows 使用 Google Chrome，一般 Linux 桌面透過系統套件管理員安裝 Chromium；在 WSL2 或無 Snap／無管理員權限的 Linux（且已具備 Chromium 共享函式庫，Relay 的 WSL2 發行版會自動預裝）上，Relay 會直接下載驗證過的 Chromium 到自己的資料夾。若系統需要管理員授權，請在執行 Relay 的電腦上核准。完成後 Relay 會自動檢查。也可以在欄位指定已安裝的瀏覽器。</p>
           <p id="browser"><b>瀏覽器</b>：每個對話一個 Harness Relay 自己的瀏覽器，沒有登入任何東西，刪除對話時一起刪除。成員可以打開網頁、閱讀、點擊與輸入，也能截圖，截圖會顯示在回覆裡。它絕不是你自己的瀏覽器，也不用你的登入；下載與上傳檔案一律不行。</p>
           <p>在完全存取以下，瀏覽器要打開這個對話還沒開過的網站之前，也會先問你，就像這個畫面：</p>
           <figure class="doc-figure">

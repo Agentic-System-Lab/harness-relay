@@ -8858,3 +8858,49 @@ law wsl_docker_restarts_when_server_lacks_group:
 
 law wsl_docker_skips_restart_only_when_server_already_in_group:
   {Wsl.wsl_docker_needs_restart(False{}, True{}) == False{} : Bool}
+
+# --- Linux browser installation strategy (`src/server/browser/install.ts`) ---
+
+law linux_browser_ubuntu_no_systemd_unsupported_package:
+  for has_pm: Bool
+  {Inst.linux_browser_package_supported(has_pm, True{}, False{}) == False{} : Bool}
+
+law linux_browser_unsupported_package_never_uses_package:
+  for has_admin: Bool
+  for has_build: Bool
+  for has_tools: Bool
+  for has_libs: Bool
+  {Inst.browser_mode_uses_package(Inst.linux_browser_mode_from_support(False{}, has_admin, has_build, has_tools, has_libs)) == False{} : Bool}
+
+law linux_browser_wsl2_uses_portable:
+  for has_pm: Bool
+  for has_admin: Bool
+  {Inst.linux_browser_install_mode(has_pm, has_admin, True{}, False{}, True{}, True{}, True{}) == Inst.BrowserModePortable{} : Inst.LinuxBrowserInstallMode}
+
+law linux_browser_portable_requires_libs:
+  for pkg_ok: Bool
+  for has_admin: Bool
+  for has_build: Bool
+  for has_tools: Bool
+  {Inst.browser_mode_is_portable(Inst.linux_browser_mode_from_support(pkg_ok, has_admin, has_build, has_tools, False{})) == False{} : Bool}
+
+law linux_browser_portable_requires_build:
+  for pkg_ok: Bool
+  for has_admin: Bool
+  for has_tools: Bool
+  for has_libs: Bool
+  {Inst.browser_mode_is_portable(Inst.linux_browser_mode_from_support(pkg_ok, has_admin, False{}, has_tools, has_libs)) == False{} : Bool}
+
+law linux_browser_portable_requires_tools:
+  for pkg_ok: Bool
+  for has_admin: Bool
+  for has_build: Bool
+  for has_libs: Bool
+  {Inst.browser_mode_is_portable(Inst.linux_browser_mode_from_support(pkg_ok, has_admin, has_build, False{}, has_libs)) == False{} : Bool}
+
+law linux_browser_auto_package_requires_admin:
+  for pkg_ok: Bool
+  for has_build: Bool
+  for has_tools: Bool
+  for has_libs: Bool
+  {Inst.browser_mode_is_auto_package(Inst.linux_browser_mode_from_support(pkg_ok, False{}, has_build, has_tools, has_libs)) == False{} : Bool}
