@@ -20,6 +20,7 @@ import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
 import ./bend/ui_layout.bend as UiLayout
+import ./bend/task_map.bend as TaskMap
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -12155,4 +12156,84 @@ def Laws.side_panel_header_never_overlaps_adjacent(panel, pointer, ctrl):
     case _ UiLayout.PointerFine{} _:
       {==}
     case _ UiLayout.PointerCoarse{} _:
+      {==}
+
+# --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details ---
+
+def Laws.task_map_complex_defaults_compact():
+  {==}
+
+def Laws.task_map_small_defaults_detailed():
+  {==}
+
+def Laws.task_map_semantic_zoom_always_compacts(band, choice):
+  match band choice:
+    case _ _:
+      {==}
+
+def Laws.task_map_bypass_shortcut_never_lit():
+  {==}
+
+def Laws.task_map_direct_edge_always_on():
+  {==}
+
+def Laws.task_map_chain_edge_soft_lit():
+  {==}
+
+def Laws.task_map_unrelated_node_always_dimmed():
+  {==}
+
+def Laws.task_map_isolation_in_chain_always_visible(filt, finished, attention):
+  match filt finished attention:
+    case _ _ _:
+      {==}
+
+def Laws.task_map_isolation_outside_chain_always_hidden(filt, finished, attention):
+  match filt finished attention:
+    case _ _ _:
+      {==}
+
+def Laws.task_map_active_filter_hides_finished(attention):
+  match attention:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.task_map_attention_filter_requires_attention(finished):
+  match finished:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.task_map_fullscreen_wide_nonblocking():
+  {==}
+
+def Laws.task_map_inline_preserves_modal_drawer(width):
+  match width:
+    case TaskMap.ViewportWide{}:
+      {==}
+    case TaskMap.ViewportNarrow{}:
+      {==}
+
+def Laws.task_map_fullscreen_wide_escape_closes_details_first():
+  {==}
+
+def Laws.task_map_hidden_chosen_never_drives_focus(has_chosen):
+  match has_chosen:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.task_map_visible_chosen_wins_over_hover(has_hovered, hovered_visible):
+  match has_hovered hovered_visible:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
       {==}

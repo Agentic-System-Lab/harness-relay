@@ -45,6 +45,30 @@ import {
   resolveAutoOpenProjectAsk,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
+import {
+  defaultMapDensity,
+  effectiveMapCompact,
+  filterMapTaskIds,
+  mapDetailsMode,
+  mapEdgeKey,
+  mapEdgeVisual,
+  mapFocusTarget,
+  mapFullscreenEscapeAction,
+  mapNodeDimmed,
+  mapTaskVisible,
+  resolveMapDensity,
+  resolveMapFocus,
+  taskLineage,
+  type MapDetailsMode,
+  type MapEdgeRole,
+  type MapEdgeVisual,
+  type MapFocusTarget,
+  type MapFullscreenEscapeAction,
+  type MapLineageRole,
+  type TaskMapDensity,
+  type TaskMapDensityChoice,
+  type TaskMapFilter,
+} from '../src/web/taskMap';
 import { messageRows } from '../src/web/projectMessages';
 import {
   buttonStylePolicy,
@@ -12102,6 +12126,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['dialogs', '.dialog-details > pre'],
       ['taskBoard', '.task-column-cards'],
       ['taskBoard', '.task-message-results'],
+      ['taskBoard', '.task-map-fs-main'],
+      ['taskBoard', '.task-map-drawer-body'],
       ['meetings', '.meeting-panel-body'],
       ['generativeUi', '.ui-widget-editor'],
     ];
@@ -12156,5 +12182,154 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
+  });
+
+  it('cross-checks Bend task_map against TS density, semantic zoom, lineage, filter, and fullscreen helpers', async () => {
+    const tm = await load('task_map');
+
+    const densityModeTag: Record<TaskMapDensity, string> = { compact: 'ModeCompact', detailed: 'ModeDetailed' };
+    const edgeVisualTag: Record<MapEdgeVisual, string> = { on: 'VisualOn', chain: 'VisualChain', off: 'VisualOff' };
+    const detailsModeTag: Record<MapDetailsMode, string> = {
+      hidden: 'DetailsHidden',
+      'modal-drawer': 'DetailsModalDrawer',
+      'side-by-side': 'DetailsSideBySide',
+      'modal-sheet': 'DetailsModalSheet',
+    };
+    const escTag: Record<MapFullscreenEscapeAction, string> = {
+      'close-details': 'EscCloseDetails',
+      'close-fullscreen': 'EscCloseFullscreen',
+    };
+
+    // 1. Default density, resolved density, and semantic zoom compaction.
+    const countCases: { count: number; tag: string }[] = [
+      { count: 0, tag: 'CountBelow7' },
+      { count: 6, tag: 'CountBelow7' },
+      { count: 7, tag: 'CountAtLeast7' },
+      { count: 14, tag: 'CountAtLeast7' },
+    ];
+    const choiceCases: { choice: TaskMapDensityChoice; tag: string }[] = [
+      { choice: null, tag: 'DensityAuto' },
+      { choice: 'compact', tag: 'DensityCompact' },
+      { choice: 'detailed', tag: 'DensityDetailed' },
+    ];
+    const zoomCases: { scale: number; tag: string }[] = [
+      { scale: 0.5, tag: 'ZoomSemantic' },
+      { scale: 0.68, tag: 'ZoomSemantic' },
+      { scale: 0.85, tag: 'ZoomNormal' },
+      { scale: 1.0, tag: 'ZoomNormal' },
+      { scale: 1.3, tag: 'ZoomIn' },
+    ];
+    for (const c of countCases) {
+      const defBend = tm.default_density!({ $: c.tag }) as { $: string };
+      expect(densityModeTag[defaultMapDensity(c.count)]).toBe(defBend.$);
+      for (const ch of choiceCases) {
+        const resBend = tm.resolved_density!({ $: c.tag }, { $: ch.tag }) as { $: string };
+        expect(densityModeTag[resolveMapDensity(c.count, ch.choice)]).toBe(resBend.$);
+        for (const z of zoomCases) {
+          const effBend = tm.effective_compact!({ $: c.tag }, { $: ch.tag }, { $: z.tag });
+          expect(effectiveMapCompact(c.count, ch.choice, z.scale), `c=${c.count} ch=${String(ch.choice)} z=${z.scale}`).toBe(effBend);
+        }
+      }
+    }
+
+    // 2. Lineage edge highlight & node dimming roles.
+    const edgeRoles: { role: MapEdgeRole; tag: string }[] = [
+      { role: 'direct', tag: 'EdgeDirect' },
+      { role: 'chain', tag: 'EdgeChain' },
+      { role: 'shortcut-bypass', tag: 'EdgeShortcutBypass' },
+      { role: 'unrelated', tag: 'EdgeUnrelated' },
+    ];
+    for (const e of edgeRoles) {
+      const bend = tm.edge_visual!({ $: e.tag }) as { $: string };
+      expect(edgeVisualTag[mapEdgeVisual(e.role)], e.role).toBe(bend.$);
+    }
+
+    const nodeRoles: { role: MapLineageRole; tag: string }[] = [
+      { role: 'focus', tag: 'RoleFocus' },
+      { role: 'direct', tag: 'RoleDirect' },
+      { role: 'extended', tag: 'RoleExtended' },
+      { role: 'unrelated', tag: 'RoleUnrelated' },
+    ];
+    for (const n of nodeRoles) {
+      expect(mapNodeDimmed(n.role), n.role).toBe(tm.node_dimmed!({ $: n.tag }));
+    }
+
+    // 3. Exhaustive isolation + status quick filter visibility matrix (both mapTaskVisible and production filterMapTaskIds).
+    const isoCases: { iso: 'off' | 'in-chain' | 'outside-chain'; tag: string }[] = [
+      { iso: 'off', tag: 'IsoOff' },
+      { iso: 'in-chain', tag: 'IsoInChain' },
+      { iso: 'outside-chain', tag: 'IsoOutsideChain' },
+    ];
+    const filterCases: { filt: TaskMapFilter; tag: string }[] = [
+      { filt: 'all', tag: 'FilterAll' },
+      { filt: 'active', tag: 'FilterActive' },
+      { filt: 'attention', tag: 'FilterAttention' },
+    ];
+    for (const iso of isoCases) {
+      for (const filt of filterCases) {
+        for (const finished of [false, true]) {
+          for (const attention of [false, true]) {
+            const bend = tm.task_visible!({ $: iso.tag }, { $: filt.tag }, finished, attention);
+            expect(mapTaskVisible(iso.iso, filt.filt, finished, attention), `${iso.iso}/${filt.filt}/${finished}/${attention}`).toBe(bend);
+            const isolatedSet = iso.iso === 'off' ? null : iso.iso === 'in-chain' ? new Set(['t1']) : new Set(['other']);
+            const filtered = filterMapTaskIds([{ id: 't1', finished, attention }], filt.filt, isolatedSet);
+            expect(filtered.has('t1'), `filterMapTaskIds ${iso.iso}/${filt.filt}/${finished}/${attention}`).toBe(bend);
+          }
+        }
+      }
+    }
+
+    // 3b. Cross-check real taskLineage() against Bend edge_visual on a graph with direct, chain, bypassing shortcut, and unrelated edges.
+    const realLineage = taskLineage('b', [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'd' },
+      { from: 'a', to: 'c' }, // shortcut bypassing b
+      { from: 'x', to: 'y' }, // unrelated
+    ]);
+    const classifyEdge = (from: string, to: string): MapEdgeVisual => {
+      const k = mapEdgeKey(from, to);
+      return realLineage.directEdges.has(k) ? 'on' : realLineage.chainEdges.has(k) ? 'chain' : 'off';
+    };
+    expect(edgeVisualTag[classifyEdge('a', 'b')]).toBe((tm.edge_visual!({ $: 'EdgeDirect' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('c', 'd')]).toBe((tm.edge_visual!({ $: 'EdgeChain' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('a', 'c')]).toBe((tm.edge_visual!({ $: 'EdgeShortcutBypass' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('x', 'y')]).toBe((tm.edge_visual!({ $: 'EdgeUnrelated' }) as { $: string }).$);
+
+    // 4. Exhaustive fullscreen details presentation, Escape key, and focus visibility policies.
+    const focusTag: Record<MapFocusTarget, string> = { none: 'FocusNone', chosen: 'FocusChosen', hovered: 'FocusHovered' };
+    for (const hasChosen of [false, true]) {
+      for (const chosenVis of [false, true]) {
+        for (const hasHovered of [false, true]) {
+          for (const hoveredVis of [false, true]) {
+            const bendFocus = tm.resolve_focus!(hasChosen, chosenVis, hasHovered, hoveredVis) as { $: string };
+            expect(focusTag[mapFocusTarget(hasChosen, chosenVis, hasHovered, hoveredVis)]).toBe(bendFocus.$);
+            const visSet = new Set<string>();
+            if (chosenVis) visSet.add('c1');
+            if (hoveredVis) visSet.add('h1');
+            const resolved = resolveMapFocus(hasChosen ? 'c1' : null, hasHovered ? 'h1' : null, visSet);
+            const expectedId = bendFocus.$ === 'FocusChosen' ? 'c1' : bendFocus.$ === 'FocusHovered' ? 'h1' : null;
+            expect(resolved).toBe(expectedId);
+          }
+        }
+      }
+    }
+    for (const expanded of [false, true]) {
+      for (const narrow of [false, true]) {
+        const widthTag = narrow ? 'ViewportNarrow' : 'ViewportWide';
+        for (const hasChosen of [false, true]) {
+          const dmBend = tm.details_mode!(expanded, { $: widthTag }, hasChosen) as { $: string };
+          expect(detailsModeTag[mapDetailsMode(expanded, narrow, hasChosen)], `${expanded}/${widthTag}/${hasChosen}`).toBe(dmBend.$);
+          if (expanded) {
+            const escBend = tm.fullscreen_escape_action!({ $: widthTag }, hasChosen) as { $: string };
+            expect(escTag[mapFullscreenEscapeAction(narrow, hasChosen)], `${widthTag}/${hasChosen}`).toBe(escBend.$);
+          }
+        }
+      }
+    }
+
+    // 5. Verify fullscreen side-by-side aside keeps coarse touch target for task ⋯ button in real taskBoard.css.
+    const taskBoardCss = readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8');
+    expect(taskBoardCss).toMatch(/\.task-map-fs-aside \.task-thread-more\s*\{[^}]*width:\s*44px\s*;[^}]*height:\s*44px\s*;/);
   });
 });
