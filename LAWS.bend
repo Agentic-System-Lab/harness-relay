@@ -8425,6 +8425,15 @@ law project_ask_unread_false_when_not_newer:
   for viewing: Bool
   {Proj.project_ask_is_unread(has_term, False{}, viewing) == False{} : Bool}
 
-law project_ask_seen_never_regresses:
-  {Proj.project_ask_seen_advances(False{}) == False{} : Bool}
+law project_ask_seen_reflexive_false:
+  for n: Nat
+  {Proj.project_ask_seen_advances(n, n) == False{} : Bool}
+
+law project_ask_seen_zero_never_advances:
+  for prev: Nat
+  {Proj.project_ask_seen_advances(0n, prev) == False{} : Bool}
+
+law project_ask_seen_succ_advances:
+  for n: Nat
+  {Proj.project_ask_seen_advances(1n+n, n) == True{} : Bool}
 

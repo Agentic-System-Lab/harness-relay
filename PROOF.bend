@@ -11190,6 +11190,8 @@ def Laws.project_ask_no_entry_ever_wakes_task(entry):
       {==}
     case Proj.PAskEntryDiagnose{}:
       {==}
+    case Proj.PAskEntryPrioritize{}:
+      {==}
     case Proj.PAskEntryComposerAsk{}:
       {==}
 
@@ -11218,6 +11220,24 @@ def Laws.project_ask_unread_false_when_not_newer(has_term, viewing):
     case False{} False{}:
       {==}
 
-def Laws.project_ask_seen_never_regresses():
-  {==}
+def Laws.project_ask_seen_reflexive_false(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.project_ask_seen_reflexive_false(p)
+
+def Laws.project_ask_seen_zero_never_advances(prev):
+  match prev:
+    case 0n:
+      {==}
+    case 1n+p:
+      {==}
+
+def Laws.project_ask_seen_succ_advances(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.project_ask_seen_succ_advances(p)
 

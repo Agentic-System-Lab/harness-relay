@@ -59,6 +59,7 @@ import type {
   ProgressStatus,
   ProjectBriefSynthesis,
   ProjectAskHistoryEntry,
+  ProjectAskBoardItem,
   ProjectAskMessage,
   ProjectAskMessageStatus,
   ProjectAskSuggestedAdjustment,
@@ -5733,6 +5734,52 @@ export class Store {
     return this.hydrateTaskMessageAsks(groupId, rows.reverse().map(messageOfRow));
   }
 
+  /** Lists recent and active Ask-the-Project Q&A threads ordered by `updated_at DESC`, immune to the 100-message preview cap. */
+  private projectAskList(groupId: string, limit = 50): ProjectAskBoardItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id AS thread_id,
+                t.message_id AS message_id,
+                t.updated_at AS updated_at,
+                (SELECT COUNT(*) FROM project_ask_messages m WHERE m.thread_id = t.id AND m.role = 'user') AS turns,
+                (SELECT m2.status FROM project_ask_messages m2
+                 WHERE m2.thread_id = t.id AND m2.role = 'agent'
+                 ORDER BY m2.seq DESC LIMIT 1) AS latest_status,
+                (SELECT m3.text FROM project_ask_messages m3
+                 WHERE m3.thread_id = t.id AND m3.role = 'user'
+                 ORDER BY m3.seq ASC LIMIT 1) AS first_text,
+                (SELECT m4.attachments_json FROM project_ask_messages m4
+                 WHERE m4.thread_id = t.id AND m4.role = 'user'
+                 ORDER BY m4.seq ASC LIMIT 1) AS first_attachments_json
+         FROM project_ask_threads t
+         WHERE t.group_id = ?
+         ORDER BY t.updated_at DESC
+         LIMIT ?`,
+      )
+      .all(groupId, limit) as {
+      thread_id: string;
+      message_id: string;
+      updated_at: number;
+      turns: number;
+      latest_status: ProjectAskMessageStatus | null;
+      first_text: string | null;
+      first_attachments_json: string | null;
+    }[];
+    return rows.map((r) => {
+      const text = (r.first_text ?? '').trim();
+      const attachments =
+        !text && r.first_attachments_json ? parseJson<AttachmentPart[] | undefined>(r.first_attachments_json, undefined) : undefined;
+      return {
+        threadId: r.thread_id,
+        messageId: r.message_id,
+        question: text || attachments?.map((a) => a.name).join(', ') || '',
+        status: r.latest_status ?? 'done',
+        turns: Number(r.turns ?? 1),
+        updatedAt: Number(r.updated_at),
+      };
+    });
+  }
+
   /** Hydrates lightweight Ask-the-Project thread status summaries onto `toLead` project messages. */
   private hydrateTaskMessageAsks(groupId: string, messages: TaskMessage[]): TaskMessage[] {
     const askIds = [...new Set(messages.map((m) => m.askId).filter((id): id is string => Boolean(id)))];
@@ -6698,6 +6745,7 @@ export class Store {
       threads,
       cards: this.taskCards(groupId, threadIds),
       messages: this.taskMessages(groupId),
+      asks: this.projectAskList(groupId),
       links: this.taskLinks(groupId, threads),
       pendingForUser: (
         this.db

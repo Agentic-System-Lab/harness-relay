@@ -2121,6 +2121,7 @@ type ProjectAskEntry is Data:
   PAskEntryQuickBar{}
   PAskEntryStarterChip{}
   PAskEntryDiagnose{}
+  PAskEntryPrioritize{}
   PAskEntryComposerAsk{}
 
 # Every Ask-the-Project entry point is strictly read-only and NEVER wakes execution tasks.
@@ -2133,6 +2134,8 @@ def project_ask_entry_wakes_task(entry: ProjectAskEntry) -> Bool:
     case PAskEntryStarterChip{}:
       False{}
     case PAskEntryDiagnose{}:
+      False{}
+    case PAskEntryPrioritize{}:
       False{}
     case PAskEntryComposerAsk{}:
       False{}
@@ -2151,7 +2154,14 @@ def project_ask_is_unread(
     case _ _ _:
       False{}
 
-# Monotonic persisted seen timestamp update: seen[groupId] advances only when the incoming timestamp is strictly newer.
-def project_ask_seen_advances(next_gt_prev: Bool) -> Bool:
-  next_gt_prev
+# Strict natural-number ordering for monotonic persisted seen timestamp updates:
+# `seen[groupId]` advances iff `next > prev` (never regresses, never advances on equal timestamps).
+def project_ask_seen_advances(next: Nat, prev: Nat) -> Bool:
+  match next prev:
+    case 0n _:
+      False{}
+    case 1n+next_p 0n:
+      True{}
+    case 1n+next_p 1n+prev_p:
+      project_ask_seen_advances(next_p, prev_p)
 

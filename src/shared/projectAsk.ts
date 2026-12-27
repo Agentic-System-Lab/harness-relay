@@ -1,5 +1,6 @@
 import {
   PROJECT_ASK_TARGET,
+  type ProjectAskBoardItem,
   type ProjectAskButtonStatus,
   type ProjectAskEntryKind,
   type ProjectAskListItem,
@@ -369,12 +370,14 @@ export function projectAskEntryWakesTask(_entry: ProjectAskEntryKind): false {
 
 /**
  * Derives the sorted Ask-the-Project history list, header button status, and preferred header open target
- * from a project board's messages and the browser's persisted per-project seen timestamp.
+ * from `TaskBoard.asks` (when supplied, immune to the 100-message preview cap) or `TaskBoard.messages`,
+ * combined with the browser's persisted per-project seen timestamp.
  */
 export function summarizeProjectAsks(
   messages: readonly TaskMessage[],
   seenAt: number,
   openAskId: string | null,
+  boardAsks?: readonly ProjectAskBoardItem[],
 ): {
   threads: ProjectAskListItem[];
   streamingThreadId: string | null;
@@ -386,35 +389,52 @@ export function summarizeProjectAsks(
 } {
   const seenIds = new Set<string>();
   const raw: { item: ProjectAskListItem; seq: number }[] = [];
-  for (const m of messages) {
-    if (!m.toLead || !m.askId || !m.ask || seenIds.has(m.askId)) continue;
-    seenIds.add(m.askId);
-    const updatedAt = m.ask.updatedAt ?? m.createdAt;
-    const isTerminalReadable = m.ask.status === 'done' || m.ask.status === 'error';
-    const unread = projectAskIsUnread(isTerminalReadable, updatedAt > seenAt, openAskId === m.askId);
-    raw.push({
-      seq: m.seq,
-      item: {
-        threadId: m.askId,
-        messageId: m.id,
-        question: m.text.trim() || m.ask.attachments?.map((a) => a.name).join(', ') || '',
-        status: m.ask.status,
-        turns: m.ask.turns,
-        updatedAt,
-        unread,
-      },
-    });
+  if (boardAsks && boardAsks.length > 0) {
+    for (let i = 0; i < boardAsks.length; i++) {
+      const a = boardAsks[i]!;
+      if (seenIds.has(a.threadId)) continue;
+      seenIds.add(a.threadId);
+      const isTerminalReadable = a.status === 'done' || a.status === 'error';
+      const unread = projectAskIsUnread(isTerminalReadable, a.updatedAt > seenAt, openAskId === a.threadId);
+      raw.push({ seq: boardAsks.length - i, item: { ...a, unread } });
+    }
+  } else {
+    for (const m of messages) {
+      if (!m.toLead || !m.askId || !m.ask || seenIds.has(m.askId)) continue;
+      seenIds.add(m.askId);
+      const updatedAt = m.ask.updatedAt ?? m.createdAt;
+      const isTerminalReadable = m.ask.status === 'done' || m.ask.status === 'error';
+      const unread = projectAskIsUnread(isTerminalReadable, updatedAt > seenAt, openAskId === m.askId);
+      raw.push({
+        seq: m.seq,
+        item: {
+          threadId: m.askId,
+          messageId: m.id,
+          question: m.text.trim() || m.ask.attachments?.map((a) => a.name).join(', ') || '',
+          status: m.ask.status,
+          turns: m.ask.turns,
+          updatedAt,
+          unread,
+        },
+      });
+    }
   }
   raw.sort((a, b) => b.item.updatedAt - a.item.updatedAt || b.seq - a.seq);
   const threads = raw.map((r) => r.item);
   const streamingItem = threads.find((th) => th.status === 'streaming');
   const latestItem = threads[0];
-  const latestTerminalItem = threads.find((th) => th.status !== 'streaming');
-  const latestTerminalStatus: ProjectAskTerminalStatus = latestTerminalItem
-    ? (latestTerminalItem.status as Exclude<ProjectAskTerminalStatus, 'none'>)
-    : 'none';
-  const latestTerminalUnread = latestTerminalItem ? projectAskIsUnread(true, latestTerminalItem.updatedAt > seenAt, false) : false;
-  const viewingLatest = Boolean(latestTerminalItem && openAskId === latestTerminalItem.threadId);
+  // Prefer the most recent readable terminal ask (`done` or `error`) so an aborted newer ask never masks
+  // an unread older answer that still displays an unread dot in the history switcher.
+  const latestReadableTerminal = threads.find((th) => th.status === 'done' || th.status === 'error');
+  const latestTerminalStatus: ProjectAskTerminalStatus = latestReadableTerminal
+    ? (latestReadableTerminal.status as Exclude<ProjectAskTerminalStatus, 'none'>)
+    : threads.some((th) => th.status === 'aborted')
+      ? 'aborted'
+      : 'none';
+  const latestTerminalUnread = latestReadableTerminal
+    ? projectAskIsUnread(true, latestReadableTerminal.updatedAt > seenAt, false)
+    : false;
+  const viewingLatest = Boolean(latestReadableTerminal && openAskId === latestReadableTerminal.threadId);
   const buttonStatus = projectAskButtonStatus(Boolean(streamingItem), latestTerminalStatus, latestTerminalUnread, viewingLatest);
   const headerOpenTarget = projectAskHeaderOpenTarget(Boolean(streamingItem), threads.length > 0);
   const headerTargetId =
@@ -427,7 +447,7 @@ export function summarizeProjectAsks(
     threads,
     streamingThreadId: streamingItem?.threadId ?? null,
     latestThreadId: latestItem?.threadId ?? null,
-    latestTerminalUpdatedAt: latestTerminalItem?.updatedAt ?? null,
+    latestTerminalUpdatedAt: latestReadableTerminal?.updatedAt ?? null,
     buttonStatus,
     headerOpenTarget,
     headerTargetId,
