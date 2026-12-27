@@ -133,6 +133,7 @@ import { UsagePanel } from './UsagePanel';
 import { SectionTitle } from './SectionTitle';
 import type { BrowserSessions } from '../browserSessions';
 import { BrowsersCard } from './BrowsersSettings';
+import { ExternalBotsCard } from './ExternalBotsSettings';
 import { HomeScreenGuide } from './HomeScreenGuide';
 import { SessionsCard } from './SessionsSettings';
 import { SharesCard } from './SharesSettings';
@@ -809,6 +810,7 @@ export function SettingsPage({
               <PublishCard />
               <SharesCard />
               <BrowsersCard browsers={browsers} />
+              <ExternalBotsCard />
               <LabsCard providers={providers} catalog={catalog} />
             </CategoryPanel>
           </div>

@@ -20,6 +20,7 @@ import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
+import ./bend/external_bots.bend as ExtBots
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -8904,3 +8905,170 @@ law linux_browser_auto_package_requires_admin:
   for has_tools: Bool
   for has_libs: Bool
   {Inst.browser_mode_is_auto_package(Inst.linux_browser_mode_from_support(pkg_ok, False{}, has_build, has_tools, has_libs)) == False{} : Bool}
+
+# --- External Bots (Remote MCP, OAuth 2.1, Outbound Webhooks) ---
+
+law admission_external_bot_never_bypasses_limit:
+  {Orch.admit_run(False{}, False{}, False{}, Orch.EntryExternalBot{}) == False{} : Bool}
+
+law external_bot_disabled_denies_request:
+  for tv: Bool
+  for tr: Bool
+  for te: Bool
+  for so: Bool
+  {ExtBots.request_allowed(False{}, tv, tr, te, so) == False{} : Bool}
+
+law external_bot_revoked_token_denied:
+  for en: Bool
+  for tv: Bool
+  for te: Bool
+  for so: Bool
+  {ExtBots.request_allowed(en, tv, True{}, te, so) == False{} : Bool}
+
+law external_bot_expired_token_denied:
+  for en: Bool
+  for tv: Bool
+  for tr: Bool
+  for so: Bool
+  {ExtBots.request_allowed(en, tv, tr, True{}, so) == False{} : Bool}
+
+law external_bot_missing_scope_denied:
+  for en: Bool
+  for tv: Bool
+  for tr: Bool
+  for te: Bool
+  {ExtBots.request_allowed(en, tv, tr, te, False{}) == False{} : Bool}
+
+law external_bot_forbidden_tool_always_denied:
+  for sc: ExtBots.BotScope
+  {ExtBots.tool_allowed(ExtBots.ToolForbidden{}, sc) == False{} : Bool}
+
+law external_bot_read_scope_denies_write_tool:
+  {ExtBots.tool_allowed(ExtBots.ToolWrite{}, ExtBots.ScopeRead{}) == False{} : Bool}
+
+law external_bot_clamp_never_full_access:
+  for req: ExtBots.BotPerm
+  for cap: ExtBots.BotPermCap
+  {ExtBots.perm_is_full_access(ExtBots.clamp_permission(req, cap)) == False{} : Bool}
+
+law external_bot_readonly_cap_forces_readonly:
+  for req: ExtBots.BotPerm
+  {ExtBots.clamp_permission(req, ExtBots.CapReadOnly{}) == ExtBots.PermReadOnly{} : ExtBots.BotPerm}
+
+law external_bot_run_disabled_refused:
+  for bul: Bool
+  for ga: Bool
+  {ExtBots.run_admission(False{}, bul, ga) == ExtBots.BotRunRefused{} : ExtBots.BotRunDecision}
+
+law external_bot_run_over_bot_limit_not_admitted:
+  for en: Bool
+  for ga: Bool
+  {ExtBots.run_is_admitted(ExtBots.run_admission(en, False{}, ga)) == False{} : Bool}
+
+law external_bot_run_over_global_limit_not_admitted:
+  for en: Bool
+  for bul: Bool
+  {ExtBots.run_is_admitted(ExtBots.run_admission(en, bul, False{})) == False{} : Bool}
+
+law external_bot_oauth_disabled_denied:
+  for cr: Bool
+  for cv: Bool
+  for cu: Bool
+  for ce: Bool
+  for pk: Bool
+  for rd: Bool
+  {ExtBots.oauth_exchange_allowed(False{}, cr, cv, cu, ce, pk, rd) == False{} : Bool}
+
+law external_bot_oauth_used_code_denied:
+  for en: Bool
+  for cr: Bool
+  for cv: Bool
+  for ce: Bool
+  for pk: Bool
+  for rd: Bool
+  {ExtBots.oauth_exchange_allowed(en, cr, cv, True{}, ce, pk, rd) == False{} : Bool}
+
+law external_bot_oauth_expired_code_denied:
+  for en: Bool
+  for cr: Bool
+  for cv: Bool
+  for cu: Bool
+  for pk: Bool
+  for rd: Bool
+  {ExtBots.oauth_exchange_allowed(en, cr, cv, cu, True{}, pk, rd) == False{} : Bool}
+
+law external_bot_oauth_bad_pkce_denied:
+  for en: Bool
+  for cr: Bool
+  for cv: Bool
+  for cu: Bool
+  for ce: Bool
+  for rd: Bool
+  {ExtBots.oauth_exchange_allowed(en, cr, cv, cu, ce, False{}, rd) == False{} : Bool}
+
+law external_bot_oauth_bad_redirect_denied:
+  for en: Bool
+  for cr: Bool
+  for cv: Bool
+  for cu: Bool
+  for ce: Bool
+  for pk: Bool
+  {ExtBots.oauth_exchange_allowed(en, cr, cv, cu, ce, pk, False{}) == False{} : Bool}
+
+law external_bot_webhook_non_https_denied:
+  for en: Bool
+  for cfg: Bool
+  for ho: Bool
+  for ip: Bool
+  for hc: Bool
+  for ur: Bool
+  for bf: Bool
+  for qa: Bool
+  {ExtBots.webhook_allowed(en, cfg, False{}, ho, ip, hc, ur, bf, qa) == False{} : Bool}
+
+law external_bot_webhook_private_ip_denied:
+  for en: Bool
+  for cfg: Bool
+  for ih: Bool
+  for ho: Bool
+  for hc: Bool
+  for ur: Bool
+  for bf: Bool
+  for qa: Bool
+  {ExtBots.webhook_allowed(en, cfg, ih, ho, True{}, hc, ur, bf, qa) == False{} : Bool}
+
+law external_bot_webhook_url_creds_denied:
+  for en: Bool
+  for cfg: Bool
+  for ih: Bool
+  for ho: Bool
+  for ip: Bool
+  for ur: Bool
+  for bf: Bool
+  for qa: Bool
+  {ExtBots.webhook_allowed(en, cfg, ih, ho, ip, True{}, ur, bf, qa) == False{} : Bool}
+
+law external_bot_webhook_quiet_suppresses_non_urgent:
+  for en: Bool
+  for cfg: Bool
+  for ih: Bool
+  for ho: Bool
+  for ip: Bool
+  for hc: Bool
+  {ExtBots.webhook_allowed(en, cfg, ih, ho, ip, hc, False{}, True{}, True{}) == False{} : Bool}
+
+law external_bot_never_writes_human_chat:
+  for sc: Bool
+  {ExtBots.conv_action_allowed(False{}, sc, ExtBots.BotActWrite{}) == False{} : Bool}
+
+law external_bot_never_stops_human_chat:
+  for sc: Bool
+  {ExtBots.conv_action_allowed(False{}, sc, ExtBots.BotActStop{}) == False{} : Bool}
+
+law external_bot_never_writes_other_bot_chat:
+  for bo: Bool
+  {ExtBots.conv_action_allowed(bo, False{}, ExtBots.BotActWrite{}) == False{} : Bool}
+
+law external_bot_never_stops_other_bot_chat:
+  for bo: Bool
+  {ExtBots.conv_action_allowed(bo, False{}, ExtBots.BotActStop{}) == False{} : Bool}

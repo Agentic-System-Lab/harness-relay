@@ -494,6 +494,11 @@ export function SidebarGroups({
           <span className="conv-meta">
             <MemberDots agents={c.agents} className="conv-dots" />
             {s && <span className={`conv-status ${s}`}>{statusLabel(s, c, t.sidebar)}</span>}
+            {c.botSource && (
+              <span className="conv-bot-tag" title={t.externalBots.sidebarBadge(c.botSource.name)}>
+                {c.botSource.name}
+              </span>
+            )}
             {c.sorting && <span className="conv-sorting">{t.sidebar.sorting}</span>}
             {c.schedule && (c.schedule.enabled || scheduleTrouble(c.schedule)) && (
               <span

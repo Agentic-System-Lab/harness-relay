@@ -1,0 +1,611 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  EXTERNAL_BOT_FORBIDDEN_TOOLS,
+  EXTERNAL_BOT_READ_TOOLS,
+  EXTERNAL_BOT_WRITE_TOOLS,
+  clampExternalBotPermission,
+  inferExternalBotPreset,
+  normalizeExternalBotPublicOrigin,
+  normalizeExternalBotWebhookUrl,
+  normalizeExternalBotsSettings,
+  validExternalBotRedirectUri,
+} from '../src/shared/externalBots';
+import type { Conversation, ExternalBotsView } from '../src/shared/types';
+import type { SecretStore } from '../src/server/secrets';
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-ext-bots-')));
+const workDir = join(root, 'workspace');
+mkdirSync(workDir, { recursive: true });
+process.env.RELAY_DATA_DIR = join(root, 'data');
+
+const { createApp } = await import('../src/server/app');
+const { openDatabase } = await import('../src/server/db');
+const { ExternalBotsStore } = await import('../src/server/externalBotsStore');
+const { ExternalBotWebhooks, signWebhookPayload } = await import('../src/server/externalBotWebhooks');
+const { Hub } = await import('../src/server/hub');
+const { Orchestrator } = await import('../src/server/orchestrator');
+const { ProviderService } = await import('../src/server/providers');
+const { SettingsStore } = await import('../src/server/settings');
+const { Store } = await import('../src/server/store');
+
+function fakeSecrets(): SecretStore {
+  const map = new Map<string, string>();
+  return {
+    storage: 'encrypted',
+    get: (k) => map.get(k) ?? null,
+    set: (k, v) => void map.set(k, v),
+    delete: (k) => void map.delete(k),
+  };
+}
+
+const pkceS256 = (v: string) => createHash('sha256').update(v).digest('base64url');
+
+describe('External Bots shared validation & normalization', () => {
+  it('validates public origins strictly (HTTPS origin only, no credentials/paths/query)', () => {
+    expect(normalizeExternalBotPublicOrigin('')).toEqual({ value: undefined });
+    expect(normalizeExternalBotPublicOrigin('https://relay.example.com/')).toEqual({ value: 'https://relay.example.com' });
+    expect(normalizeExternalBotPublicOrigin('https://my-mac.tail1234.ts.net:8443')).toEqual({
+      value: 'https://my-mac.tail1234.ts.net:8443',
+    });
+    expect(normalizeExternalBotPublicOrigin('http://relay.example.com').error).toBe('https_required');
+    expect(normalizeExternalBotPublicOrigin('https://user:pass@relay.example.com').error).toBe('no_credentials');
+    expect(normalizeExternalBotPublicOrigin('https://relay.example.com/sub').error).toBe('origin_only');
+    expect(normalizeExternalBotPublicOrigin('https://relay.example.com?a=1').error).toBe('origin_only');
+  });
+
+  it('validates webhook URLs strictly (HTTPS, no credentials, no fragment)', () => {
+    expect(normalizeExternalBotWebhookUrl('https://hooks.grok.com/trigger/123').value).toBe('https://hooks.grok.com/trigger/123');
+    expect(normalizeExternalBotWebhookUrl('http://hooks.grok.com/trigger/123').error).toBe('https_required');
+    expect(normalizeExternalBotWebhookUrl('https://u:p@hooks.grok.com/t').error).toBe('no_credentials');
+    expect(normalizeExternalBotWebhookUrl('https://hooks.grok.com/t#frag').error).toBe('no_fragment');
+  });
+
+  it('validates OAuth 2.1 redirect URIs (HTTPS or loopback HTTP only)', () => {
+    expect(validExternalBotRedirectUri('https://claude.ai/api/mcp/auth_callback')).toBe(true);
+    expect(validExternalBotRedirectUri('http://127.0.0.1:4321/cb')).toBe(true);
+    expect(validExternalBotRedirectUri('http://localhost:8080/callback')).toBe(true);
+    expect(validExternalBotRedirectUri('http://evil.example.com/cb')).toBe(false);
+    expect(validExternalBotRedirectUri('javascript:alert(1)')).toBe(false);
+    expect(validExternalBotRedirectUri('https://user:pass@claude.ai/cb')).toBe(false);
+    expect(validExternalBotRedirectUri('https://claude.ai/cb#hash')).toBe(false);
+  });
+
+  it('infers known bot presets and clamps permissions away from full', () => {
+    expect(inferExternalBotPreset('Claude Duet')).toBe('claude-duet');
+    expect(inferExternalBotPreset('Grok Bot', ['https://grok.com/cb'])).toBe('grok-bot');
+    expect(inferExternalBotPreset('OpenAI Dot')).toBe('openai-dot');
+    expect(inferExternalBotPreset('Meta Muse')).toBe('meta-muse');
+    expect(inferExternalBotPreset('Custom Bridge')).toBe('custom');
+
+    expect(clampExternalBotPermission('full', 'read-only')).toBe('read-only');
+    expect(clampExternalBotPermission('full', 'edit')).toBe('edit');
+    expect(clampExternalBotPermission('edit', 'read-only')).toBe('read-only');
+    expect(clampExternalBotPermission('read-only', 'edit')).toBe('read-only');
+
+    const norm = normalizeExternalBotsSettings({
+      enabled: true,
+      maxPermission: 'full' as never,
+      maxConcurrentRuns: 99,
+      defaultBudgetUsd: 9999,
+      groupName: '  ',
+    });
+    expect(norm.maxPermission).toBe('read-only');
+    expect(norm.maxConcurrentRuns).toBe(5);
+    expect(norm.defaultBudgetUsd).toBe(500);
+    expect(norm.groupName).toBe('External Bots');
+  });
+});
+
+describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks', () => {
+  let db: ReturnType<typeof openDatabase>;
+  let store: InstanceType<typeof Store>;
+  let settings: InstanceType<typeof SettingsStore>;
+  let orchestrator: InstanceType<typeof Orchestrator>;
+  let externalBots: InstanceType<typeof ExternalBotsStore>;
+  let webhooks: InstanceType<typeof ExternalBotWebhooks>;
+  let app: ReturnType<typeof createApp>;
+  let delivered: { url: string; headers: Record<string, string>; body: string }[];
+  let browserInFront = false;
+  let fakeIps: string[] = ['93.184.216.34'];
+
+  const jsonHeaders = { 'content-type': 'application/json', host: '127.0.0.1:8787' };
+
+  const apiReq = (method: string, path: string, body?: unknown) =>
+    app.request(path, {
+      method,
+      headers: jsonHeaders,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+
+  const mcpCall = (token: string | undefined, payload: unknown, host = '127.0.0.1:8787') =>
+    app.request('/mcp/external', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        host,
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+
+  beforeAll(() => {
+    db = openDatabase(':memory:');
+    settings = new SettingsStore(db, fakeSecrets());
+    settings.setDefaultCwd(workDir);
+    store = new Store(db);
+    const hub = new Hub();
+    const providers = new ProviderService(settings);
+    orchestrator = new Orchestrator(store, hub, settings);
+    // Stub orchestrator.send so MCP write tools do not spawn real CLIs in offline unit tests.
+    orchestrator.send = async (convId, text) => {
+      const conv = store.get(convId);
+      if (conv) {
+        conv.messages.push({
+          id: `m-${Date.now()}-${Math.random()}`,
+          author: { kind: 'user' },
+          parts: [{ type: 'text', text }],
+          createdAt: Date.now(),
+          status: 'done',
+        });
+        store.flush(convId);
+      }
+      return { queued: false };
+    };
+    externalBots = new ExternalBotsStore(db, settings.secretStore());
+    delivered = [];
+    webhooks = new ExternalBotWebhooks({
+      store: externalBots,
+      settings: () => settings.externalBotsSettings(),
+      browserInFront: () => browserInFront,
+      net: {
+        lookup: async () => fakeIps,
+        send: async (url, req) => {
+          delivered.push({ url: url.toString(), headers: req.headers ?? {}, body: req.body ?? '' });
+          return new Response('ok', { status: 200 });
+        },
+      },
+    });
+    app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub,
+      orchestrator,
+      providers,
+      externalBots,
+      externalBotWebhooks: webhooks,
+    });
+  });
+
+  beforeEach(() => {
+    delivered.length = 0;
+    browserInFront = false;
+    fakeIps = ['93.184.216.34'];
+    settings.setExternalBotsSettings({
+      enabled: false,
+      publicOrigin: undefined,
+      maxPermission: 'read-only',
+      maxConcurrentRuns: 1,
+      defaultBudgetUsd: 2,
+      groupName: 'External Bots',
+      quietWhenBrowserActive: true,
+    });
+  });
+
+  afterAll(() => {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('fails closed (404) on all External MCP and OAuth endpoints when disabled by default', async () => {
+    const viewRes = await apiReq('GET', '/api/external-bots');
+    expect(viewRes.status).toBe(200);
+    const view = (await viewRes.json()) as ExternalBotsView;
+    expect(view.settings.enabled).toBe(false);
+
+    for (const [method, path] of [
+      ['GET', '/.well-known/oauth-protected-resource'],
+      ['GET', '/.well-known/oauth-protected-resource/mcp/external'],
+      ['GET', '/.well-known/oauth-authorization-server'],
+      ['POST', '/mcp/external/oauth/register'],
+      ['GET', '/mcp/external/oauth/authorize'],
+      ['POST', '/mcp/external/oauth/token'],
+      ['POST', '/mcp/external'],
+    ] as const) {
+      const r = await app.request(path, { method, headers: jsonHeaders });
+      expect(r.status, `${method} ${path}`).toBe(404);
+    }
+  });
+
+  it('blocks DNS rebinding via unknown Host header and rejects invalid settings', async () => {
+    await apiReq('PUT', '/api/external-bots', { enabled: true, publicOrigin: 'https://relay.example.com' });
+
+    const evilHost = await app.request('/.well-known/oauth-protected-resource', {
+      headers: { host: 'evil.attacker.test' },
+    });
+    expect(evilHost.status).toBe(403);
+
+    const allowedPublic = await app.request('/.well-known/oauth-protected-resource', {
+      headers: { host: 'relay.example.com' },
+    });
+    expect(allowedPublic.status).toBe(200);
+    const meta = (await allowedPublic.json()) as { resource: string; authorization_servers: string[] };
+    expect(meta.resource).toBe('https://relay.example.com/mcp/external');
+    expect(meta.authorization_servers).toEqual(['https://relay.example.com']);
+
+    // Rejects full-access ceiling and invalid publicOrigin.
+    const badPerm = await apiReq('PUT', '/api/external-bots', { maxPermission: 'full-access' });
+    expect(badPerm.status).toBe(400);
+    const badOrigin = await apiReq('PUT', '/api/external-bots', { publicOrigin: 'http://insecure.example.com' });
+    expect(badOrigin.status).toBe(400);
+  });
+
+  it('supports full OAuth 2.1 DCR + browser consent + PKCE S256 token exchange and single-use code enforcement', async () => {
+    await apiReq('PUT', '/api/external-bots', { enabled: true, maxPermission: 'edit' });
+
+    // 1. OAuth authorization server metadata
+    const asRes = await app.request('/.well-known/oauth-authorization-server', { headers: { host: '127.0.0.1:8787' } });
+    expect(asRes.status).toBe(200);
+    const asDoc = (await asRes.json()) as {
+      authorization_endpoint: string;
+      token_endpoint: string;
+      registration_endpoint: string;
+      code_challenge_methods_supported: string[];
+    };
+    expect(asDoc.code_challenge_methods_supported).toEqual(['S256']);
+
+    // 2. Dynamic Client Registration (Claude Duet)
+    const regRes = await app.request('/mcp/external/oauth/register', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        client_name: 'Claude Duet',
+        redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+        scope: 'read write',
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const reg = (await regRes.json()) as { client_id: string };
+    expect(reg.client_id).toMatch(/^oauth_/);
+
+    // 3. Authorization redirect to signed-in consent screen
+    const verifier = 'v'.repeat(48);
+    const challenge = pkceS256(verifier);
+    const redirectUri = 'https://claude.ai/api/mcp/auth_callback';
+    const authUrl =
+      `/mcp/external/oauth/authorize?response_type=code&client_id=${encodeURIComponent(reg.client_id)}` +
+      `&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${encodeURIComponent(challenge)}` +
+      `&code_challenge_method=S256&scope=write&state=st123`;
+    const authRes = await app.request(authUrl, { headers: { host: '127.0.0.1:8787' } });
+    expect(authRes.status).toBe(302);
+    const loc = authRes.headers.get('location') ?? '';
+    expect(loc).toMatch(/^\/#\/external-bot-consent\//);
+    const requestId = decodeURIComponent(loc.split('/').pop()!);
+
+    // 4. Signed-in browser loads pending consent and approves with scope='write'
+    const pendingRes = await apiReq('GET', `/api/external-bots/oauth/pending/${encodeURIComponent(requestId)}`);
+    expect(pendingRes.status).toBe(200);
+    const pending = (await pendingRes.json()) as { clientName: string; redirectOrigin: string; maxPermission: string };
+    expect(pending.clientName).toBe('Claude Duet');
+    expect(pending.redirectOrigin).toBe('https://claude.ai');
+    expect(pending.maxPermission).toBe('edit');
+
+    const decideRes = await apiReq('POST', `/api/external-bots/oauth/pending/${encodeURIComponent(requestId)}/decision`, {
+      approve: true,
+      scope: 'write',
+    });
+    expect(decideRes.status).toBe(200);
+    const { redirectUrl } = (await decideRes.json()) as { redirectUrl: string };
+    const cb = new URL(redirectUrl);
+    expect(cb.origin).toBe('https://claude.ai');
+    expect(cb.searchParams.get('state')).toBe('st123');
+    const code = cb.searchParams.get('code')!;
+    expect(code).toMatch(/^hrc_/);
+
+    // 5. Wrong PKCE verifier is rejected
+    const badPkce = await app.request('/mcp/external/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', host: '127.0.0.1:8787' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: reg.client_id,
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: 'wrong-verifier-000000000000000000000000000000000000',
+      }).toString(),
+    });
+    expect(badPkce.status).toBe(400);
+
+    // 6. Valid PKCE verifier succeeds once
+    const goodTok = await app.request('/mcp/external/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', host: '127.0.0.1:8787' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: reg.client_id,
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      }).toString(),
+    });
+    expect(goodTok.status).toBe(200);
+    const tokJson = (await goodTok.json()) as { access_token: string; token_type: string; scope: string };
+    expect(tokJson.token_type).toBe('Bearer');
+    expect(tokJson.scope).toBe('write');
+    expect(tokJson.access_token).toMatch(/^hrb_/);
+
+    // 7. Replaying the same authorization code fails
+    const replay = await app.request('/mcp/external/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', host: '127.0.0.1:8787' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: reg.client_id,
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      }).toString(),
+    });
+    expect(replay.status).toBe(400);
+
+    // 8. Use the minted Bearer token on /mcp/external
+    const initRes = await mcpCall(tokJson.access_token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    expect(initRes.status).toBe(200);
+    const initBody = (await initRes.json()) as { result: { serverInfo: { name: string } } };
+    expect(initBody.result.serverInfo.name).toBe('harness-relay-external-bots');
+  });
+
+  it('enforces scope allowlist, forbidden tools deny, permission clamping, ownership isolation, secret redaction, and instant revocation', async () => {
+    await apiReq('PUT', '/api/external-bots', {
+      enabled: true,
+      maxPermission: 'edit',
+      defaultBudgetUsd: 3.5,
+      groupName: 'External Bots',
+    });
+
+    // Unauthorized request returns 401 with RFC 9728 WWW-Authenticate header
+    const unauth = await mcpCall(undefined, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get('www-authenticate')).toContain('resource_metadata=');
+
+    // Create a read-only bot token (OpenAI Dot) and a write bot token (Grok Bot)
+    const readRes = await apiReq('POST', '/api/external-bots/tokens', { name: 'My Dot', preset: 'openai-dot', scope: 'read' });
+    expect(readRes.status).toBe(201);
+    const readBot = (await readRes.json()) as { token: string; client: { id: string } };
+
+    const writeRes = await apiReq('POST', '/api/external-bots/tokens', { name: 'My Grok Bot', preset: 'grok-bot', scope: 'write' });
+    expect(writeRes.status).toBe(201);
+    const writeBot = (await writeRes.json()) as { token: string; client: { id: string } };
+
+    // Read token sees ONLY the 5 read tools
+    const readList = (await (await mcpCall(readBot.token, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json()) as {
+      result: { tools: { name: string }[] };
+    };
+    expect(readList.result.tools.map((t) => t.name).sort()).toEqual([...EXTERNAL_BOT_READ_TOOLS].sort());
+
+    // Write token sees ONLY the 8 safe tools (never any forbidden tools)
+    const writeList = (await (await mcpCall(writeBot.token, { jsonrpc: '2.0', id: 3, method: 'tools/list' })).json()) as {
+      result: { tools: { name: string }[] };
+    };
+    expect(writeList.result.tools.map((t) => t.name).sort()).toEqual([...EXTERNAL_BOT_READ_TOOLS, ...EXTERNAL_BOT_WRITE_TOOLS].sort());
+
+    // Read token cannot call write tools, and write token cannot call forbidden tools
+    const deniedWrite = (
+      await (
+        await mcpCall(readBot.token, {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'relay_start_task', arguments: { prompt: 'hello' } },
+        })
+      ).json()
+    ).result;
+    expect(deniedWrite.isError).toBe(true);
+
+    for (const forbidden of EXTERNAL_BOT_FORBIDDEN_TOOLS) {
+      const res = (
+        await (
+          await mcpCall(writeBot.token, {
+            jsonrpc: '2.0',
+            id: 5,
+            method: 'tools/call',
+            params: { name: forbidden, arguments: {} },
+          })
+        ).json()
+      ).result;
+      expect(res.isError, forbidden).toBe(true);
+    }
+
+    // Create a human-owned conversation containing a secret-looking key to verify redaction + write protection
+    const humanConv: Conversation = {
+      id: 'human-conv-1',
+      title: 'Human chat with key sk-ant-secret1234567890abcdef',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      agents: [],
+      settings: { mode: 'roundtable', rounds: 2, maxHops: 4, permission: 'read-only', cwd: workDir },
+      messages: [
+        {
+          id: 'hm1',
+          author: { kind: 'agent', agentId: 'a1' },
+          parts: [{ type: 'text', text: 'Done! Token was ghp_1234567890abcdefghij1234567890' }],
+          createdAt: Date.now(),
+          status: 'done',
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(humanConv);
+
+    // Reading human chat status redacts secrets cleanly
+    const statusBody = (
+      await (
+        await mcpCall(readBot.token, {
+          jsonrpc: '2.0',
+          id: 6,
+          method: 'tools/call',
+          params: { name: 'relay_get_task_status', arguments: { conversationId: 'human-conv-1' } },
+        })
+      ).json()
+    ).result;
+    expect(statusBody.isError).toBeUndefined();
+    const statusText = statusBody.content[0].text as string;
+    expect(statusText).not.toContain('sk-ant-secret1234567890abcdef');
+    expect(statusText).not.toContain('ghp_1234567890abcdefghij1234567890');
+    expect(statusText).toContain('[redacted]');
+
+    // Write bot CANNOT send messages to or stop human-owned conversation
+    const hijackSend = (
+      await (
+        await mcpCall(writeBot.token, {
+          jsonrpc: '2.0',
+          id: 7,
+          method: 'tools/call',
+          params: { name: 'relay_send_message', arguments: { conversationId: 'human-conv-1', text: 'hijack' } },
+        })
+      ).json()
+    ).result;
+    expect(hijackSend.isError).toBe(true);
+
+    const hijackStop = (
+      await (
+        await mcpCall(writeBot.token, {
+          jsonrpc: '2.0',
+          id: 8,
+          method: 'tools/call',
+          params: { name: 'relay_stop_task', arguments: { conversationId: 'human-conv-1' } },
+        })
+      ).json()
+    ).result;
+    expect(hijackStop.isError).toBe(true);
+
+    // Write bot starts a task asking for 'full-access' -> strictly clamped to 'edit', placed in External Bots group with budget
+    const startRes = (
+      await (
+        await mcpCall(writeBot.token, {
+          jsonrpc: '2.0',
+          id: 9,
+          method: 'tools/call',
+          params: {
+            name: 'relay_start_task',
+            arguments: { prompt: 'Summarize recent commits', permission: 'full-access', cwd: workDir },
+          },
+        })
+      ).json()
+    ).result;
+    expect(startRes.isError).toBeUndefined();
+    const started = JSON.parse(startRes.content[0].text) as {
+      conversationId: string;
+      permission: string;
+      group: string;
+      budgetUsd: number;
+    };
+    expect(started.permission).toBe('edit');
+    expect(started.group).toBe('External Bots');
+    expect(started.budgetUsd).toBe(3.5);
+    const savedConv = store.get(started.conversationId);
+    expect(savedConv?.botSource?.clientId).toBe(writeBot.client.id);
+    expect(savedConv?.settings.permission).toBe('edit');
+
+    // Same write bot can send a follow-up and stop its OWN conversation
+    const followRes = (
+      await (
+        await mcpCall(writeBot.token, {
+          jsonrpc: '2.0',
+          id: 10,
+          method: 'tools/call',
+          params: { name: 'relay_send_message', arguments: { conversationId: started.conversationId, text: 'Focus on tests' } },
+        })
+      ).json()
+    ).result;
+    expect(followRes.isError).toBeUndefined();
+
+    const stopOwn = (
+      await (
+        await mcpCall(writeBot.token, {
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: { name: 'relay_stop_task', arguments: { conversationId: started.conversationId } },
+        })
+      ).json()
+    ).result;
+    expect(stopOwn.isError).toBeUndefined();
+
+    // Revoking writeBot immediately invalidates its Bearer token
+    const revRes = await apiReq('DELETE', `/api/external-bots/clients/${encodeURIComponent(writeBot.client.id)}`);
+    expect(revRes.status).toBe(200);
+    const afterRevoke = await mcpCall(writeBot.token, { jsonrpc: '2.0', id: 12, method: 'ping' });
+    expect(afterRevoke.status).toBe(401);
+  });
+
+  it('delivers signed redacted HTTPS webhooks, suppresses non-urgent when browser is in front, and blocks SSRF private IPs', async () => {
+    await apiReq('PUT', '/api/external-bots', { enabled: true, quietWhenBrowserActive: true });
+    const createdRes = await apiReq('POST', '/api/external-bots/tokens', {
+      name: 'Grok Webhook Bot',
+      preset: 'grok-bot',
+      scope: 'write',
+      webhookUrl: 'https://hooks.grok.com/relay-trigger',
+    });
+    expect(createdRes.status).toBe(201);
+    const { client, webhookSecret } = (await createdRes.json()) as { client: { id: string }; webhookSecret: string };
+    expect(webhookSecret).toMatch(/^whsec_/);
+
+    // Non-urgent suppressed while browser is in front
+    browserInFront = true;
+    const suppressed = await webhooks.deliver({
+      event: 'task.done',
+      clientId: client.id,
+      conversationId: 'c1',
+      title: 'Summary',
+      summary: 'All done',
+      urgent: false,
+    });
+    expect(suppressed.sent).toBe(false);
+    expect(suppressed.skippedReason).toBe('quiet_browser_active');
+    expect(delivered).toHaveLength(0);
+
+    // Urgent needs_user STILL delivers even when browser is in front, with valid HMAC signature and secret redaction
+    const urgentRes = await webhooks.deliver({
+      event: 'task.needs_user',
+      clientId: client.id,
+      conversationId: 'c1',
+      title: 'Approval needed',
+      summary: 'Waiting with token sk-ant-1234567890abcdef1234',
+      urgent: true,
+    });
+    expect(urgentRes.sent).toBe(true);
+    expect(delivered).toHaveLength(1);
+    const sent = delivered[0]!;
+    expect(sent.body).not.toContain('sk-ant-1234567890abcdef1234');
+    expect(sent.body).toContain('[redacted]');
+    const ts = Number(sent.headers['x-relay-timestamp']);
+    expect(sent.headers['x-relay-signature']).toBe(signWebhookPayload(webhookSecret, ts, sent.body));
+
+    // SSRF fail-closed: DNS resolving to loopback or cloud metadata IP is blocked
+    fakeIps = ['127.0.0.1'];
+    const ssrfLoopback = await webhooks.deliver({
+      event: 'task.needs_user',
+      clientId: client.id,
+      summary: 'Blocked loopback',
+      urgent: true,
+    });
+    expect(ssrfLoopback.sent).toBe(false);
+    expect(delivered).toHaveLength(1);
+
+    fakeIps = ['169.254.169.254'];
+    const ssrfMeta = await webhooks.deliver({
+      event: 'task.needs_user',
+      clientId: client.id,
+      summary: 'Blocked metadata',
+      urgent: true,
+    });
+    expect(ssrfMeta.sent).toBe(false);
+    expect(delivered).toHaveLength(1);
+  });
+});

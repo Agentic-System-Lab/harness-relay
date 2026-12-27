@@ -1,0 +1,149 @@
+import { createHash } from 'node:crypto';
+import { expect, test } from '../fixtures';
+
+const pkceS256 = (v: string) => createHash('sha256').update(v).digest('base64url');
+
+test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
+  test('is off by default, configures settings, creates and revokes a token, and renders OAuth consent cleanly', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings/external-bots`);
+    const card = page.locator('#settings-external-bots');
+    await expect(card).toBeVisible();
+
+    const toggle = card.getByRole('checkbox', { name: /Enable external bot connections/i });
+    await expect(toggle).not.toBeChecked();
+    await expect(card).toContainText('404');
+
+    // Turn on External bots
+    await toggle.check();
+    await expect(card.getByText('Connection endpoints')).toBeVisible();
+    await expect(card.locator('.ext-bots-code').first()).toContainText('/mcp/external');
+
+    // Switch platform quick-setup tabs (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse)
+    for (const label of ['Claude Duet', 'Grok Bot', 'OpenAI Dot', 'Meta Muse']) {
+      const tab = card.getByRole('tab', { name: label });
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+    }
+
+    // Update settings (maxPermission -> edit, save)
+    await card.getByLabel('Maximum permission for bot tasks').selectOption('edit');
+    await card.getByRole('button', { name: 'Save settings' }).click();
+    await expect(card).toContainText('External bot settings saved.');
+
+    // Create personal token and verify one-time reveal + connected client row
+    await card.getByLabel('Bot name').fill('My Claude Duet');
+    await card.getByLabel('Scope').selectOption('write');
+    await card.getByRole('button', { name: 'Create token' }).click();
+    await expect(card.locator('.ext-bots-secret-box')).toBeVisible();
+    await expect(card.locator('.ext-bots-secret-box .ext-bots-code').first()).toContainText('hrb_');
+    await expect(card.locator('.ext-bots-client-row')).toContainText('My Claude Duet');
+
+    // Exercise OAuth 2.1 consent page in the signed-in browser
+    const regRes = await fetch(`${relay.base}/mcp/external/oauth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Grok Bot',
+        redirect_uris: ['https://grok.com/oauth/callback'],
+        scope: 'read write',
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const { client_id } = (await regRes.json()) as { client_id: string };
+    const challenge = pkceS256('e2e-verifier-00000000000000000000000000000000000000');
+    const authRes = await fetch(
+      `${relay.base}/mcp/external/oauth/authorize?response_type=code&client_id=${encodeURIComponent(client_id)}` +
+        `&redirect_uri=${encodeURIComponent('https://grok.com/oauth/callback')}&code_challenge=${encodeURIComponent(challenge)}` +
+        `&code_challenge_method=S256&scope=write&state=e2e`,
+      { redirect: 'manual' },
+    );
+    expect(authRes.status).toBe(302);
+    const consentHash = authRes.headers.get('location')!;
+    await page.goto(`${relay.base}${consentHash}`);
+    await expect(page.getByRole('heading', { name: /Authorize external bot/i })).toBeVisible();
+    await expect(page.locator('.ext-bots-consent-card')).toContainText('Grok Bot');
+    await expect(page.locator('.ext-bots-consent-card')).toContainText('https://grok.com');
+    await expect(page.locator('.ext-bots-boundaries li')).toHaveCount(4);
+
+    // Return to Settings and revoke the personal token client
+    await page.goto(`${relay.base}/#/settings/external-bots`);
+    page.once('dialog', (d) => void d.accept());
+    const row = card.locator('.ext-bots-client-row', { hasText: 'My Claude Duet' });
+    await row.getByRole('button', { name: 'Revoke' }).click();
+    await expect(row).toHaveCount(0);
+  });
+
+  test('stays free of horizontal overflow across 320px, 390px, 768px, and 1280px viewports', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/settings/external-bots`);
+    const card = page.locator('#settings-external-bots');
+    await card.getByRole('checkbox', { name: /Enable external bot connections/i }).check();
+    await card.getByLabel('Bot name').fill('OpenAI Dot');
+    await card.getByRole('button', { name: 'Create token' }).click();
+    await expect(card.locator('.ext-bots-secret-box')).toBeVisible();
+
+    for (const vp of [
+      { width: 320, height: 568 },
+      { width: 390, height: 844 },
+      { width: 768, height: 1024 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `horizontal overflow at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test('starts a bot task via Remote MCP and isolates it under the External Bots sidebar group with a source tag', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings/external-bots`);
+    const card = page.locator('#settings-external-bots');
+    await card.getByRole('checkbox', { name: /Enable external bot connections/i }).check();
+    await card.getByLabel('Bot name').fill('Claude Duet');
+    await card.getByLabel('Scope').selectOption('write');
+    await card.getByRole('button', { name: 'Create token' }).click();
+    const token = (await card.locator('.ext-bots-secret-box .ext-bots-code').first().textContent())?.trim() ?? '';
+    expect(token.startsWith('hrb_')).toBe(true);
+
+    // Invoke relay_start_task over Streamable HTTP MCP
+    const mcpRes = await fetch(`${relay.base}/mcp/external`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'relay_start_task',
+          arguments: {
+            title: 'Summarize repo layout',
+            prompt: 'List the main files in this workspace.',
+            permission: 'full',
+          },
+        },
+      }),
+    });
+    expect(mcpRes.status).toBe(200);
+    const mcpBody = (await mcpRes.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    expect(mcpBody.result?.isError).not.toBe(true);
+    const started = JSON.parse(mcpBody.result?.content?.[0]?.text ?? '{}') as {
+      conversationId?: string;
+      permission?: string;
+    };
+    expect(started.conversationId).toBeTruthy();
+    expect(started.permission).not.toBe('full');
+
+    // Return to the workspace UI and confirm the conversation lives in External Bots with its source pill
+    await page.goto(`${relay.base}/`);
+    await expect(page.locator('.sidebar').getByText('External Bots')).toBeVisible();
+    await expect(page.locator('.sidebar').getByText('Summarize repo layout')).toBeVisible();
+    await expect(page.locator('.conv-bot-tag')).toContainText('Claude Duet');
+  });
+});

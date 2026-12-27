@@ -1578,3 +1578,11 @@ Harness Relay 自己的工具透過它們自己的 socket 連到伺服器，從�
 - 除非這個對話的瀏覽器開過那個主機與 port，否則網頁連不到使用者本機的服務：網頁會呼叫另一個 port 上 API 的本機網頁應用程式，那個 port 也要先開過（`browser_open`）。
 - 資料夾下載成 ZIP 檔時，檔案與資料夾合計最多 10,000 個、壓縮前 1 GB（不使用 ZIP64）；更大的資料夾若在 git repository 裡，可以只下載沒被 git 忽略的檔案，否則只能下載其中的子資料夾。
 - 開源 agent 資料庫的清理（每次執行之前，`openRunDatabase()`）仍在伺服器自己的執行緒上執行：執行中的指令若把資料庫塞得非常大（它要清空的資料表有數百萬列），下一輪的開始可能會變慢。讀取這一輪的用量則不會（它在 worker thread 裡執行）。
+
+## 外部 Bot（Remote MCP + OAuth 2.1）
+
+預設關閉的 Remote MCP 整合層（`src/server/externalMcp.ts`、`src/server/externalBotsStore.ts`、`src/server/externalBotWebhooks.ts`、`src/shared/externalBots.ts`）讓雲端個人 AI 助理（Claude Duet、Grok Bot、OpenAI Dot、Meta Muse）能查詢已脫敏的 Harness Relay 狀態並委派非同步團隊任務，同時不暴露本機瀏覽器的 `/api/*` 介面，也不影響原有使用體驗。
+
+- **預設關閉**：當 `external_bots_settings.enabled` 為 `false` 時，所有 `/mcp/external*` 與 `/.well-known/oauth-*` 端點皆回傳 `404`。
+- **獨立認證與主機檢查**：支援 OAuth 2.1 中繼資料（`/.well-known/oauth-protected-resource`、`/.well-known/oauth-authorization-server`）、動態用戶端註冊（`/mcp/external/oauth/register`）、由已登入本機瀏覽器確認的授權同意頁（`/mcp/external/oauth/authorize` → `#/external-bot-consent/<requestId>`）、一次性 PKCE S256 授權碼換證（`/mcp/external/oauth/token`）與 SHA-256 雜湊儲存的 Bearer 權杖（schema 104）。所有端點均驗證 `Host` 僅限本機、`RELAY_ALLOWED_HOSTS` 或已設定的 `publicOrigin`。
+- **形式化驗證不變量**（`bend/external_bots.bend`、`bend/orchestrator.bend`、`LAWS.bend`、`PROOF.bend`、`test/bend-verify.test.ts`）：禁止操作（核准工具、送出寄件匣、讀寫密鑰、固定／互動指令、變更設定）一律拒絕；`clampExternalBotPermission()` 結構上永不回傳 `full-access`；`relay_send_message` 與 `relay_stop_task` 嚴格限定只能操作同一 Bot 自己建立的對話（`conversations.bot_source`）；Bot 任務同時受專屬並發上限與全域 `RunAdmissionGate`（`entryPoint: 'external-bot'`）節流；Outbound Webhook 強制 HTTPS、DNS 鎖定防 SSRF（`oauth/net.ts`）、HMAC-SHA256 簽章（密鑰存於 `SecretStore`）、`redactSecrets()` 脫敏，以及瀏覽器在前景時靜音非緊急通知。

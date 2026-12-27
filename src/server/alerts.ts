@@ -236,6 +236,16 @@ export class AlertWatcher {
     return pages.size > 0;
   }
 
+  /** Whether any signed-in browser currently has a Harness Relay page open in front. */
+  anyInFront(): boolean {
+    const now = this.now();
+    for (const pages of this.present.values()) {
+      for (const [id, p] of pages) if (now - p.at >= PRESENT_MS) pages.delete(id);
+      if (pages.size > 0) return true;
+    }
+    return false;
+  }
+
   /** Checks the conversations and tells each subscribed browser what changed; returns when it was sent. */
   async check(): Promise<void> {
     if (!this.deps.push.hasSubscriptions()) {

@@ -638,6 +638,7 @@ type RunEntryKind is Data:
   EntryJobWake{}
   EntryFollowUp{}
   EntryResume{}
+  EntryExternalBot{}
 
 # Mirrors `admitRun()` in `src/shared/runAdmission.ts`:
 # ALL entry points — including `EntryFollowUp{}` (rejecting N16 bypass) — obey the exact same limit.

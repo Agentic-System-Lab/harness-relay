@@ -105,6 +105,7 @@ const WithheldEnvDialog = lazyPart(() => import('./components/WithheldEnvDialog'
 const BranchDialog = lazyPart(() => import('./components/BranchDialog').then((m) => m.BranchDialog));
 const InboxDialog = lazyPart(() => import('./components/InboxDialog').then((m) => m.InboxDialog));
 const LeadAskPanel = lazyPart(() => import('./components/LeadAskPanel').then((m) => m.LeadAskPanel));
+const ExternalBotConsent = lazyPart(() => import('./components/ExternalBotConsent').then((m) => m.ExternalBotConsent));
 
 type SeenMap = Record<string, number>;
 const SEEN_KEY = 'relay:seen';
@@ -1173,6 +1174,11 @@ function RelayApp() {
                   onCheckUpdate={checkUpdate}
                   onInstallUpdate={installUpdate}
                 />
+              </Deferred>
+            )}
+            {route.page === 'externalBotConsent' && (
+              <Deferred inPage>
+                <ExternalBotConsent requestId={route.requestId} />
               </Deferred>
             )}
             {leadAskOpen && (

@@ -273,6 +273,7 @@
             </details>
           </li>
           <li><a href="#security">Who can reach it</a></li>
+          <li><a href="#external-bots">Connect external bots</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
           <li>
             <details>
@@ -423,6 +424,38 @@
               private.
             </li>
           </ul>
+        </section>
+
+        <section id="external-bots" aria-labelledby="external-bots-title">
+          <h2 id="external-bots-title">Connect external bots</h2>
+          <p>
+            If you use an always-on personal assistant such as <b>Claude Duet</b>, <b>Grok Bot</b>, <b>OpenAI Dot</b>, or
+            <b>Meta Muse</b>, you can connect it to your local Harness Relay workspace without changing how the app works for you.
+            Open <b>Settings → Advanced → External bots</b> (off by default; every external endpoint returns <code>404</code> until you enable it).
+          </p>
+          <ol class="doc-steps">
+            <li>
+              Turn on <b>Enable external bot connections</b> and set your public HTTPS origin (for example through Cloudflare Tunnel or
+              your own reverse proxy) if the bot connects from outside this machine.
+            </li>
+            <li>
+              Pick your bot platform tab (<b>Claude Duet</b>, <b>Grok Bot</b>, <b>OpenAI Dot</b>, or <b>Meta Muse</b>) and copy the
+              Remote MCP URL (<code>/mcp/external</code>) into the platform's Custom MCP / Connector settings.
+            </li>
+            <li>
+              Authorize with OAuth 2.1 in your signed-in Harness Relay browser (or mint a scoped personal token shown once), and
+              optionally configure an HTTPS webhook for Grok Bot or custom triggers.
+            </li>
+          </ol>
+          <ul>
+            <li><b>Safe by default</b>: external bots are capped below full access (Read-only, Allow file changes, or Approve for me), can never approve commands or send outbox messages, and only modify conversations they created.</li>
+            <li><b>Zero clutter in your workspace</b>: bot-started tasks stay in their own <b>External Bots</b> sidebar group with a subtle source badge, use a dedicated concurrency cap, and keep outbound webhooks quiet while Harness Relay is open in front of you.</li>
+            <li><b>Instant revocation</b>: revoke any connected bot in <b>Settings → Advanced → External bots</b> to invalidate its tokens immediately.</li>
+          </ul>
+          <p>
+            Full protocol details, scopes, and security invariants are in
+            <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#external-bots-claude-duet-grok-bot-openai-dot-meta-muse">External bots on GitHub</a>.
+          </p>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">

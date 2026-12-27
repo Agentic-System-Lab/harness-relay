@@ -1,5 +1,6 @@
 import { addWindowsGitToPath } from './gitProcess';
 import { addRecommendedClisToPath } from './recommendedCliInstall';
+import { normalizeExternalBotsSettings } from '../shared/externalBots';
 import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, type BigIntStats } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -16,6 +17,7 @@ import {
   DECISION_BACKENDS,
   type DecisionModelSettings,
   type DecisionModelView,
+  type ExternalBotsSettings,
   LAB_MODES,
   type LabSettings,
   type LimitSource,
@@ -2204,5 +2206,37 @@ export class SettingsStore {
       if (p === 'claude' && !userAnthropic) env.ANTHROPIC_CONFIG_DIR = join(home, 'anthropic');
     }
     return applyAgentTelemetryEnv(p, env);
+  }
+
+  /** External Bots (Remote MCP + OAuth 2.1 + Outbound Webhooks) configuration; disabled by default. */
+  externalBotsSettings(): ExternalBotsSettings {
+    const raw = this.appSetting('external_bots_settings');
+    if (!raw) return normalizeExternalBotsSettings(undefined);
+    try {
+      return normalizeExternalBotsSettings(JSON.parse(raw) as Partial<ExternalBotsSettings>);
+    } catch {
+      return normalizeExternalBotsSettings(undefined);
+    }
+  }
+
+  /** Persists normalized External Bots settings in `app_settings`. */
+  setExternalBotsSettings(next: Partial<ExternalBotsSettings>): ExternalBotsSettings {
+    const current = this.externalBotsSettings();
+    const merged: Partial<ExternalBotsSettings> = {
+      ...current,
+      ...next,
+    };
+    if ('publicOrigin' in next && !next.publicOrigin) delete merged.publicOrigin;
+    if ('defaultBudgetUsd' in next && (next.defaultBudgetUsd === undefined || next.defaultBudgetUsd === null)) {
+      delete merged.defaultBudgetUsd;
+    }
+    const normalized = normalizeExternalBotsSettings(merged);
+    this.saveAppSetting('external_bots_settings', JSON.stringify(normalized));
+    return normalized;
+  }
+
+  /** Secret store handle (OS credential store or encrypted SQLite) for webhook signing secrets. */
+  secretStore(): SecretStore | undefined {
+    return this.keyring;
   }
 }

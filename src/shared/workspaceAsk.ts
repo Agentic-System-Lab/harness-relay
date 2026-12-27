@@ -55,6 +55,7 @@ export const WORKSPACE_ASK_SETTINGS_SECTIONS = [
   'publish',
   'shares',
   'browsers',
+  'external-bots',
   'labs',
 ] as const;
 

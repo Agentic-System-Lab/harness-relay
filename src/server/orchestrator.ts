@@ -1057,6 +1057,8 @@ interface Run {
   needAtStart?: AlertKind;
   /** Index in `conv.messages` where this run's agent replies begin (`conv.messages.slice(replyStart)`). */
   replyStart: number;
+  /** True when this run was initiated by a connected external bot (Remote MCP). */
+  externalBot?: boolean;
   /** The signal that started it (`durable_signals`): settled, or tried again, once the run ends. */
   signalId?: string;
   /**
@@ -1184,6 +1186,8 @@ interface StartOptions {
   wakeRetryAttempt?: number;
   /** Explicitly carried `userRequested` provenance (e.g. via `answerNext`). */
   userRequested?: boolean;
+  /** True when started through the External Bot Remote MCP endpoint. */
+  externalBot?: boolean;
   /**
    * A member's turn taken again once its plan's usage limit reset (`makeUpTurn()`, `Run.madeUp`), with the message its
    * failed reply answered (`question`, none when it answered none): the run posts nothing of its own, so it answers that
@@ -2060,6 +2064,38 @@ export class Orchestrator {
   private runs = new Map<string, Run>();
   /** Global run concurrency admission gate with human-wait seat yielding (P2 B12). */
   readonly admission = new RunAdmissionGate();
+  private readonly externalBotListeners = new Set<
+    (ev: {
+      clientId: string;
+      conversationId: string;
+      title: string;
+      status: 'done' | 'needs_user' | 'error';
+      summary: string;
+      urgent: boolean;
+    }) => void
+  >();
+
+  /** Subscribes to run completion / needs-user transitions on external-bot conversations (for outbound webhooks). */
+  onExternalBotEvent(
+    fn: (ev: {
+      clientId: string;
+      conversationId: string;
+      title: string;
+      status: 'done' | 'needs_user' | 'error';
+      summary: string;
+      urgent: boolean;
+    }) => void,
+  ): () => void {
+    this.externalBotListeners.add(fn);
+    return () => this.externalBotListeners.delete(fn);
+  }
+
+  /** Number of currently active runs started by external bots (used for dedicated bot concurrency capping). */
+  activeExternalBotRuns(): number {
+    let count = 0;
+    for (const r of this.runs.values()) if (r.externalBot) count++;
+    return count;
+  }
   /** Conversations in the post-run cleanup window (`afterRunEnd` + `trace`) after `runs.delete`, kept pinned in `Store.cache`. */
   private finishing = new Set<string>();
   /**
@@ -4978,6 +5014,7 @@ export class Orchestrator {
       skill: oneRequest,
       skills: requests,
       by,
+      externalBot,
     }: {
       /**
        * Who sends it, for the user's Stop (`stopGate()`): Harness Relay itself (`'relay'`: a project's planned first
@@ -5004,6 +5041,8 @@ export class Orchestrator {
        * the lead member designs the team for them and says which (`severalSkills()`), also with a team set by hand.
        */
       skills?: SkillRequest[];
+      /** True when sent through the External Bot Remote MCP endpoint. */
+      externalBot?: boolean;
     } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
@@ -5193,6 +5232,7 @@ export class Orchestrator {
           ...(uiReply ? { uiReply } : {}),
           ...(cardAnswer ? { cardAnswer: true } : {}),
           ...(source ? { followUp: source } : {}),
+          ...(externalBot ? { externalBot: true } : {}),
         });
       } catch (err) {
         removeAttachments(conv.id, files);
@@ -9221,6 +9261,7 @@ export class Orchestrator {
           handedBack: handedBack(conv.messages),
         }),
         replyStart: conv.messages.length,
+        ...(opts.externalBot ? { externalBot: true } : {}),
         ...(signalId ? { signalId } : {}),
         ...(origin === 'usage_reset' ? { madeUp: true } : {}),
         done: Promise.resolve(),
@@ -9335,8 +9376,9 @@ export class Orchestrator {
     this.emitStatus(conv.id);
 
     const activeRun = run!;
-    const entryPoint: RunEntryPoint =
-      activeRun.followUp !== undefined
+    const entryPoint: RunEntryPoint = activeRun.externalBot
+      ? 'external-bot'
+      : activeRun.followUp !== undefined
         ? 'follow-up'
         : activeRun.origin === 'schedule'
           ? 'schedule'
@@ -9405,6 +9447,40 @@ export class Orchestrator {
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
           this.hub.emitGlobal({ type: 'attention_changed', conversationId: convId, at: Date.now() });
+          if (conv.botSource && this.externalBotListeners.size > 0 && !this.closing && !this.deleting.has(conv.id)) {
+            const waitingApproval = this.isWaiting(conv.id);
+            const hasPendingPlan = Boolean(pendingPlan(conv.messages));
+            const askingUser = Boolean(conv.pause);
+            const isHandedBack = handedBack(conv.messages);
+            const needsUser = waitingApproval || hasPendingPlan || askingUser || isHandedBack;
+            const lastAgent = [...conv.messages].reverse().find((m) => m.author.kind === 'agent');
+            const isError = Boolean(runThrew || lastAgent?.status === 'error');
+            const summaryText =
+              lastAgent?.parts
+                .filter((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text')
+                .map((p) => p.text)
+                .join('\n')
+                .trim()
+                .slice(0, 600) ||
+              runThrew ||
+              '';
+            const status = needsUser ? 'needs_user' : isError ? 'error' : 'done';
+            const payload = {
+              clientId: conv.botSource.clientId,
+              conversationId: conv.id,
+              title: conv.title,
+              status,
+              summary: summaryText,
+              urgent: needsUser || isError,
+            } as const;
+            for (const fn of this.externalBotListeners) {
+              try {
+                fn(payload);
+              } catch {
+                /* listener handles its own async errors */
+              }
+            }
+          }
           try {
             if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
             // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).

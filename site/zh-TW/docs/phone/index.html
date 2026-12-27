@@ -270,6 +270,7 @@
             </details>
           </li>
           <li><a href="#security">誰連得到它</a></li>
+          <li><a href="#external-bots">串接外部 Bot</a></li>
           <li><a href="#trouble">遇到問題</a></li>
           <li>
             <details>
@@ -366,6 +367,33 @@
               <b>電腦的名稱會被公開</b>：開啟 HTTPS 後，Tailscale 會把完整名稱（例如 <code>my-computer.tail1234.ts.net</code>）記錄在公開的憑證紀錄中。不要用你想保密的電腦名稱。
             </li>
           </ul>
+        </section>
+
+        <section id="external-bots" aria-labelledby="external-bots-title">
+          <h2 id="external-bots-title">串接外部 Bot</h2>
+          <p>
+            如果你平常會使用 <b>Claude Duet</b>、<b>Grok Bot</b>、<b>OpenAI Dot</b> 或 <b>Meta Muse</b> 這類常駐個人助理，可以把它們串接到本機的 Harness Relay 工作區，同時完全不干擾原本的使用體驗。打開 <b>設定 → 進階 → 外部 Bot</b>（預設關閉；開啟前所有外部端點都回傳 <code>404</code>）。
+          </p>
+          <ol class="doc-steps">
+            <li>
+              開啟<b>啟用外部 Bot 連線</b>；若 bot 需要從本機以外連入，填上你的公開 HTTPS 來源網址（例如透過 Cloudflare Tunnel 或自架反向代理）。
+            </li>
+            <li>
+              切換到對應平台分頁（<b>Claude Duet</b>、<b>Grok Bot</b>、<b>OpenAI Dot</b> 或 <b>Meta Muse</b>），將 Remote MCP 網址（<code>/mcp/external</code>）貼進該平台的自訂 MCP／連接器設定。
+            </li>
+            <li>
+              在已登入的 Harness Relay 瀏覽器完成 OAuth 2.1 授權（或核發僅顯示一次的範圍個人權杖），也可依需要為 Grok Bot 或自訂觸發器設定 HTTPS webhook。
+            </li>
+          </ol>
+          <ul>
+            <li><b>預設安全邊界</b>：外部 bot 權限一律封頂（唯讀、允許修改檔案或替我核准，永不允許完全存取），不能代為核准指令或寄出待送出匣訊息，也只能控制自己發起的對話。</li>
+            <li><b>不干擾工作區</b>：由 bot 發起的任務自動歸入獨立的 <b>External Bots</b> 側邊欄群組並標示來源標籤，套用獨立並行上限，且當你正看著 Harness Relay 時，外送 webhook 會自動靜默。</li>
+            <li><b>隨時立即撤銷</b>：在<b>設定 → 進階 → 外部 Bot</b>按一下撤銷，即可立刻失效該 bot 的所有權杖。</li>
+          </ul>
+          <p>
+            完整的協定細節、權限範圍與安全不變量，見
+            <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#外部-botclaude-duetgrok-botopenai-dotmeta-muse">GitHub 上的外部 Bot 指南</a>。
+          </p>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">

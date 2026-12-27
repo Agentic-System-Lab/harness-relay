@@ -20,7 +20,7 @@ How the code is organized, how to run and test it, and how to extend it. Read [A
 ```text
 LAWS.bend                  formal Bend 2 invariant claims across all Harness Relay subsystems
 PROOF.bend                 mechanical Bend 2 proofs for every law in LAWS.bend (no @unsafe, no ?TODO)
-bend/                      modular Bend 2 models (permissions, projects, orchestrator, checks, security, automations, features, generative_ui, focus, durable, budget_auth, ollama, role_guides, install_lifecycle, custom_acp, cost_optimization, voice_output)
+bend/                      modular Bend 2 models (permissions, projects, orchestrator, checks, security, automations, features, generative_ui, focus, durable, budget_auth, ollama, role_guides, install_lifecycle, custom_acp, cost_optimization, voice_output, external_bots)
 scripts/bend-check.ts      runs `bend PROOF.bend` (ALL PROOFS CHECK) and compiles every `bend/*.bend` module to `.mjs`
 src/
   shared/types.ts          types shared by server and client (+ PROVIDERS, effortsFor…)
@@ -79,6 +79,7 @@ src/
   shared/sideFollowUp.ts   isolated side follow-ups (whole-reply or selected text): read-only/deny permission clamp, start gate, main-chat isolation, share-range filter, thread matching (server and UI)
   shared/meeting.ts        meeting notes' pure helpers: times (MM:SS), speakers' labels, transcript lines and windows, an imported transcript read, the notice, the summary's title, templates and optional custom instructions (server and UI)
   shared/speechScript.ts   voice output's pure speech script & security gates: Focus Reading 3-layer filtering (`act`/`know`/`detail`), Markdown-to-spoken-prose rewriting (code, tables, LaTeX, URLs, paths), secret scrubbing, chunk splitting, per-member voice assignment, and round digest / oral briefing context (proved in bend/voice_output.bend)
+  shared/externalBots.ts   External Bots (Remote MCP + OAuth 2.1 + Outbound Webhooks) pure policy, permission-clamping, scope allowlist, concurrency admission, OAuth PKCE/DCR, and SSRF webhook validation helpers (proved in bend/external_bots.bend)
   server/
     index.ts               wiring, static files, startup and shutdown
     web.ts                 serves the built UI: hashed assets cached for good, index.html checked every time; where it is (RELAY_WEB_DIR)
@@ -87,6 +88,9 @@ src/
     desktopWsl.ts          Windows desktop app's WSL2 status and guided setup requests (`GET /api/sandbox-setup`, `POST /api/sandbox-setup/wsl`)
     app.ts                 createApp(): routes, security middleware (Host/Origin, JSON writes, sign-in), SSE (testable with app.request())
     auth.ts                signed-in browsers: one-time codes, sessions (a cookie and a key, only their hashes stored), wrong-code limit
+    externalBotsStore.ts   External Bots persistence (`external_bot_*`, schema 104): hashed Bearer tokens, OAuth 2.1 DCR clients, single-use PKCE S256 codes & consent requests, and SecretStore webhook HMAC secrets
+    externalBotWebhooks.ts signed HTTPS outbound webhook delivery for External Bots with SSRF DNS-pinning (`oauth/net.ts`), secret redaction, and browser-in-front quiet suppression
+    externalMcp.ts         opt-in External Bot Streamable HTTP MCP (`/mcp/external`) and OAuth 2.1 discovery/DCR/authorize/token endpoints for Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse
     push.ts                push notifications: browsers' subscriptions, VAPID keys (RFC 8292), message encryption (RFC 8291), sending to push services
     alerts.ts              tells subscribed browsers when agents finish or need the user, holding them while the browser's page is in front
     inbox.ts               the notification inbox (the sidebar's bell): every alert the team gives kept in the database (notifications), read by the rule push follows
@@ -382,7 +386,7 @@ src/
                            CustomAcpSettings (Settings → Members → Custom ACP harnesses: automated probe, blockers/warnings display, one-click email report, connected list),
                            SessionsSettings (Settings → Advanced → Members' work history),
                            SharesSettings (Settings → Advanced → Shared conversations), ShareDialog (copy or share a conversation),
-                           SignIn (the sign-in page), BrowsersSettings (signed-in sessions), HomeScreenGuide and PhonePairing (Settings → Notifications → Open on another device),
+                           SignIn (the sign-in page), BrowsersSettings (signed-in sessions), ExternalBotsSettings (Settings → Advanced → External bots: Remote MCP, OAuth 2.1, personal tokens & webhooks), ExternalBotConsent (signed-in OAuth 2.1 browser consent view), HomeScreenGuide and PhonePairing (Settings → Notifications → Open on another device),
                            NotificationsSettings (Settings → Notifications),
                            InboxButton (the bell beside the sidebar's collapse button), InboxDialog (the notification inbox it opens, with the suggestions to explore above the notifications),
                            GhHelp (when the GitHub CLI is missing, links straight to Settings → Tools → Common apps → GitHub to install and sign in; when signed out, offers sign-in right there), LoginLinks (a sign-in's link and code, there and in Settings),
@@ -1091,6 +1095,14 @@ Every request but `GET /api/auth`, `POST /api/auth/login`, `POST /api/oauth/call
 | `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`: imports pasted plain text, VTT or SRT transcript |
 | `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, instructions?, elapsedMs? }` → `{ meeting }`: stops an active meeting, resets prompt cursor and triggers a summary run (`runner: 'lead'` runs only the lead member, in a chat with no team yet a team of one on the lead agent's CLI, account, model and effort, named after its CLI, rather than a design: `Orchestrator.leadAlone()`, made the team as the run starts, `soleMember`; none while a design waits, the chat is busy or the lead agent could not run now, when the summary goes as for the team; `'team'` runs the full team; `template`: `auto`, the default (Auto-detect: the members choose the format), `onepage`, `decisions` or `client`; none or any other value is `auto`: `meetingSummaryTemplate()`; optional `instructions` string normalized and bounded to `MEETING_LIMITS.maxSummaryInstructionsChars` via `meetingSummaryInstructions()`) |
 | `DELETE /api/conversations/:id/meeting` | → `{ meeting }`: discards transcript segments and scratch notes, resetting to `'prep'` |
+| `GET /api/external-bots` | → `ExternalBotsView`: external bot settings, derived endpoints (`mcpUrl`, `oauthMetadataUrl`, `protectedResourceUrl`, `registerUrl`), connected clients, active bot runs |
+| `PUT /api/external-bots` | Partial `ExternalBotsSettings` → `{ settings }`: updates opt-in Remote MCP toggle, `publicOrigin`, `maxPermission` (never `'full-access'`), `maxConcurrentRuns`, `defaultBudgetUsd`, `groupName`, and quiet-when-in-front webhook flag |
+| `POST /api/external-bots/tokens` | `{ name, preset?, scope, webhookUrl? }` → `ExternalBotCreatedToken`: mints a personal Bearer token (`hrb_…`, SHA-256 hashed in SQLite) and optional webhook HMAC secret (in `SecretStore`), shown once |
+| `PUT /api/external-bots/clients/:id` | `{ name?, scope?, webhookUrl?, rotateWebhookSecret? }` → `{ client, webhookSecret? }`: updates or rotates webhook secret for an external bot client |
+| `DELETE /api/external-bots/clients/:id` | → `{ ok: true }`: revokes a connected external bot client and all its tokens immediately |
+| `GET /api/external-bots/consent/:requestId` | → `ExternalBotConsentView`: inspects a pending OAuth 2.1 authorization request for the signed-in browser consent view |
+| `POST /api/external-bots/consent/:requestId` | `{ decision: 'approve' \| 'deny', scope? }` → `{ redirectTo }`: approves (minting a single-use PKCE S256 auth code) or denies an OAuth 2.1 consent request |
+| `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server`, `POST /mcp/external/oauth/register`, `GET /mcp/external/oauth/authorize`, `POST /mcp/external/oauth/token`, `POST /mcp/external` | Opt-in OAuth 2.1 (RFC 9728 / 8414 / 7591 + PKCE S256) and Streamable HTTP Remote MCP endpoint (all return 404 when disabled; Host checked against loopback, `RELAY_ALLOWED_HOSTS`, and `publicOrigin`) |
 
 Create-chat and send-message requests accept an optional `requestId` (32 lowercase hex digits). Retrying the same payload and ID on the same route returns the same conversation or the original `queued` result. Reusing the ID with different content returns 409.
 
@@ -1691,6 +1703,7 @@ Current tests:
 - `test/concurrency-audit-regressions.test.ts` — concurrency and state-machine regression tests covering durable timer claim generation monotonicity and commit-only `timer_fired` logging (M2 MC-1/MC-2/CR-D-4), `wakesInARow` immunity to scheduled/webhook/suggested messages (M3 MC-5), dropping `HELD_SENDING` messages and resolving open `expect_reply` waits on thread move/delete (M3 MC-4/CR-D-6), cycle detection on `HELD_REVIEW -> HELD_SENDING` release (M3 MC-2), SQLite `transaction()` rollback error fidelity (M1 CR-D-1), atomic `initialResume` checkpoint creation (M1 MC-2), and `startConfirmed()` Stop-hold enforcement (M1 CR-D-4).
 - `test/perf-ram-regression.test.ts` — runtime performance and RAM regression suite covering SQLite WAL/index pragmas and prepared-statement caching, `Store` bounded LRU cache, zero-hydration queries, incremental streaming upserts, streaming search, usage flush isolation, `DiarizationService` streaming WAV assembly, `BlockPatchStore` and `LlmCostProxy` >5 MiB SSE memory bounds, `WorkspaceIndexRegistry` idle TTL, `NativeSetupService` LRU cap, `FrameDecoder` linear framing, HTTP attachment streaming, and client delegated listeners and bounded maps.
 - `test/regression-suite.test.ts` — verifies the canonical regression manifest (`scripts/regression-tests.ts`), auto-discovers any newly added security, safety-gate, performance, linear-time, or regression test file so none can be omitted from CI, and verifies `.github/workflows/ci.yml`'s ungated `regression` job and `CI passed` wiring.
+- `test/external-bots.test.ts` — offline unit and HTTP integration suite for opt-in External Bots (Remote MCP + OAuth 2.1): default-OFF 404 fail-closed checks, DNS-rebinding Host allowlist, OAuth 2.1 discovery/DCR/PKCE S256/single-use auth code replay rejection, personal Bearer token SHA-256 hashing and instant revocation, scope allowlist and forbidden-action denial, full-access permission clamping, bot conversation ownership isolation, secret redaction, and SSRF-checked HMAC-SHA256 outbound webhooks with quiet-when-in-front suppression.
 
 Good next candidates:
 

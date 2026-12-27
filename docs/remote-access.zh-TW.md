@@ -270,3 +270,25 @@ systemctl --user restart harness-relay
 | 主畫面圖示打開後是空白或錯誤頁 | 開啟手機的 Tailscale，再點一次圖示。 |
 | 在 iPhone 或 iPad 上無法開啟 **顯示系統通知** | 從主畫面的圖示打開 Harness Relay（第 4 步），不要在 Safari 裡打開，而且要 iOS 16.4 以上。如果顯示通知被封鎖，請在手機的 **設定 → 通知** 允許 Harness Relay 的通知。 |
 | 手機鎖定時收不到通知 | 在手機上按 **傳送測試通知**。如果說推播服務沒有接受，就把 **顯示系統通知** 關掉再打開。確認執行 Harness Relay 的電腦醒著、連得上網路，而且手機設定裡允許這個瀏覽器（或主畫面 App）的通知，也沒有被專注模式擋住。 |
+
+## 外部 Bot（Claude Duet、Grok Bot、OpenAI Dot、Meta Muse）
+
+你也可以讓常駐型個人 AI 助理透過標準 **Remote MCP**（`/mcp/external`）與 **OAuth 2.1**（PKCE S256 + 動態用戶端註冊 DCR），或使用個人 Bearer 權杖串接 Harness Relay。此功能在 **設定 → 進階 → 外部 Bot**（`#/settings/external-bots`）**預設關閉**——關閉時所有 `/mcp/external` 與 `/.well-known/oauth-*` 端點一律回傳 `404`，完全不影響本機使用體驗。
+
+### 串接步驟
+
+1. 開啟 **設定 → 進階 → 外部 Bot**，勾選 **啟用外部 Bot 串接**。
+2. 透過 Tailscale Funnel 或 Cloudflare Tunnel **僅將** `/mcp/external` 與 `/.well-known/oauth-*` 以 HTTPS 對外開放，並填入 **公開 HTTPS 網域**（例如 `https://relay.example.com`）。Web UI（`/`）與 `/api/*` 請維持在本機或私人 tailnet 內。
+3. 將 **Remote MCP 位址**（`https://<你的網域>/mcp/external`）貼到外部 Bot 的自訂連接器：
+   - **Claude Duet**：前往 `claude.ai` → **Customize → Connectors → + Add → Add custom connector**，選用 **OAuth**（自動註冊 DCR）或貼入個人 Bearer 權杖。
+   - **Grok Bot**：開啟 **Settings → Plugins → Add custom remote MCP server**，完成 OAuth 2.1 授權（或貼入 Bearer 權杖）。若要在任務完成或需要核准時主動喚醒 Grok Bot，可在 Harness Relay 該筆 Bot 列設定 Grok Bot 的 HTTPS Webhook Trigger 位址。
+   - **OpenAI Dot**：在 ChatGPT 的 **Plugins / Connectors** 新增自訂 MCP 連接器，並於本機瀏覽器確認 OAuth 2.1 授權。
+   - **Meta Muse**：開啟 **Settings → Connectors → Add custom connector**，於 Harness Relay 授權頁確認權限範圍。
+4. 在已登入的 Harness Relay 瀏覽器頁面（`#/external-bot-consent/<id>`）確認權限並按下 **允許連線**。
+
+### 安全邊界與體驗隔離
+
+- **零側邊欄干擾**：外部 Bot 發起的對話會自動放進獨立的可收合群組（預設 `External Bots`）並加上安靜的來源小標籤，不打亂原本的工作對話。
+- **絕不越權與不代核准**：外部 Bot 最高僅限 `read-only` 或沙盒內 `edit`（永不開放完全存取），也永遠無法代為核准工具請求、送出寄件匣、讀寫密鑰、執行固定／互動指令，或寫入／停止你手動建立的對話。
+- **資源與配額保護**：外部 Bot 執行一律通過全域並發閘門（`external-bot`）、獨立同時執行上限（`1–5`）與選填軟預算上限；當本機瀏覽器正開在前景時，非緊急 Webhook 預設靜音避免重複通知。
+- **機密遮蔽與 SSRF 防護**：所有回傳給外部 Bot 的文字與 Webhook 內容都會先經過 `redactSecrets()`；Outbound Webhook 僅允許 HTTPS、強制 DNS 鎖定防 SSRF（拒絕 loopback／私有／metadata IP 且不跟隨重導向）並附帶 HMAC-SHA256 簽章（`X-Relay-Signature`）。

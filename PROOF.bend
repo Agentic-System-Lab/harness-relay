@@ -19,6 +19,7 @@ import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
+import ./bend/external_bots.bend as ExtBots
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -12042,4 +12043,239 @@ def Laws.linux_browser_auto_package_requires_admin(pkg_ok, has_build, has_tools,
     case False{} False{} False{} True{}:
       {==}
     case False{} False{} False{} False{}:
+      {==}
+
+# --- External Bots (Remote MCP, OAuth 2.1, Outbound Webhooks) ---
+
+def Laws.admission_external_bot_never_bypasses_limit():
+  {==}
+
+def Laws.external_bot_disabled_denies_request(tv, tr, te, so):
+  {==}
+
+def Laws.external_bot_revoked_token_denied(en, tv, te, so):
+  match en tv:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.external_bot_expired_token_denied(en, tv, tr, so):
+  match en tv tr:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.external_bot_missing_scope_denied(en, tv, tr, te):
+  match en tv tr te:
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.external_bot_forbidden_tool_always_denied(sc):
+  match sc:
+    case ExtBots.ScopeRead{}:
+      {==}
+    case ExtBots.ScopeWrite{}:
+      {==}
+
+def Laws.external_bot_read_scope_denies_write_tool():
+  {==}
+
+def Laws.external_bot_clamp_never_full_access(req, cap):
+  match req cap:
+    case ExtBots.PermReadOnly{} ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.PermReadOnly{} ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.PermEdit{} ExtBots.CapEdit{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapReadOnly{}:
+      {==}
+    case ExtBots.PermFullAccess{} ExtBots.CapEdit{}:
+      {==}
+
+def Laws.external_bot_readonly_cap_forces_readonly(req):
+  match req:
+    case ExtBots.PermReadOnly{}:
+      {==}
+    case ExtBots.PermEdit{}:
+      {==}
+    case ExtBots.PermFullAccess{}:
+      {==}
+
+def Laws.external_bot_run_disabled_refused(bul, ga):
+  {==}
+
+def Laws.external_bot_run_over_bot_limit_not_admitted(en, ga):
+  match en:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.external_bot_run_over_global_limit_not_admitted(en, bul):
+  match en bul:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.external_bot_oauth_disabled_denied(cr, cv, cu, ce, pk, rd):
+  {==}
+
+def Laws.external_bot_oauth_used_code_denied(en, cr, cv, ce, pk, rd):
+  match en cr cv:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.external_bot_oauth_expired_code_denied(en, cr, cv, cu, pk, rd):
+  match en cr cv cu:
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.external_bot_oauth_bad_pkce_denied(en, cr, cv, cu, ce, rd):
+  match en cr cv cu ce:
+    case True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case False{} _ _ _ _:
+      {==}
+
+def Laws.external_bot_oauth_bad_redirect_denied(en, cr, cv, cu, ce, pk):
+  match en cr cv cu ce pk:
+    case True{} True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} True{} False{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} True{} True{} _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _:
+      {==}
+
+def Laws.external_bot_webhook_non_https_denied(en, cfg, ho, ip, hc, ur, bf, qa):
+  match en cfg:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.external_bot_webhook_private_ip_denied(en, cfg, ih, ho, hc, ur, bf, qa):
+  match en cfg ih ho:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.external_bot_webhook_url_creds_denied(en, cfg, ih, ho, ip, ur, bf, qa):
+  match en cfg ih ho ip:
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case False{} _ _ _ _:
+      {==}
+
+def Laws.external_bot_webhook_quiet_suppresses_non_urgent(en, cfg, ih, ho, ip, hc):
+  match en cfg ih ho ip hc:
+    case True{} True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _:
+      {==}
+
+def Laws.external_bot_never_writes_human_chat(sc):
+  match sc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.external_bot_never_stops_human_chat(sc):
+  match sc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.external_bot_never_writes_other_bot_chat(bo):
+  match bo:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.external_bot_never_stops_other_bot_chat(bo):
+  match bo:
+    case True{}:
+      {==}
+    case False{}:
       {==}

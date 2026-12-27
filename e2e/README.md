@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 940 tests in 78 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 943 tests in 79 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -108,6 +108,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
+| [External bots](#external-bots) | [`external-bots.spec.ts`](specs/external-bots.spec.ts) | 3 | [Use it from your phone → External bots](../docs/remote-access.md#external-bots-claude-duet-grok-bot-openai-dot-meta-muse) |
 | [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 53 | [Use it from your phone](../docs/remote-access.md) |
 
 ## Documentation contents
@@ -1203,6 +1204,16 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | In the desktop app's own window, the page tells the app the language it shows, as it opens and at each pick | With Electron in the user agent, as in the app's window, signing in sends `PUT /api/desktop/lang` with `en` once, and choosing 繁體中文 and then English in Settings sends each (the server answers 200 without an app). |
 | Another browser, such as a phone's, never tells the app | Without Electron in the user agent, a reload and a pick of 繁體中文 send no `PUT /api/desktop/lang`. |
 | A page whose own words cannot be loaded reloads once for them, then says so in both languages | With the English file missing from the tab's first page (a sign-in link: a page that had the file could take it from WebKit's memory cache, which the test cannot hold back), the page reloads once, then says in Chinese and English that it could not load, with a button that reloads it; once the file is there, the button brings the page back, signed in. |
+
+## External bots
+
+[`external-bots.spec.ts`](specs/external-bots.spec.ts): opt-in Remote MCP + OAuth 2.1 integration under **Settings → Advanced → External bots**.
+
+| Scenario | What is checked |
+| --- | --- |
+| Off by default, configures settings, creates and revokes a token, and renders OAuth consent cleanly | Starts off with the 404 note; enabling shows the `/mcp/external` endpoint and the four platform tabs (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse); changing max permission saves cleanly; creating a personal token reveals `hrb_…` once and lists the client; OAuth 2.1 DCR + `/mcp/external/oauth/authorize` redirects to `#/external-bot-consent/<id>` displaying client name, redirect origin, and the four security boundaries; revoking removes the client row immediately. |
+| Stays free of horizontal overflow across 320px, 390px, 768px, and 1280px viewports | With External bots enabled and a one-time token box open, `scrollWidth - clientWidth <= 1` at `320×568`, `390×844`, `768×1024`, and `1280×800`. |
+| Starts a bot task via Remote MCP and isolates it under the External Bots sidebar group with a source tag | Calls `tools/call` (`relay_start_task`) on `/mcp/external` with `permission: 'full-access'`; verifies the server clamps the permission below full access and places the resulting conversation under the **External Bots** sidebar group with its `.conv-bot-tag` source pill. |
 
 ## On a phone
 

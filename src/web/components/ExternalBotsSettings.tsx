@@ -1,0 +1,578 @@
+import { useCallback, useEffect, useState } from 'react';
+import { EXTERNAL_BOT_LIMITS, normalizeExternalBotPublicOrigin, normalizeExternalBotWebhookUrl } from '../../shared/externalBots';
+import type {
+  ExternalBotClientView,
+  ExternalBotCreatedToken,
+  ExternalBotMaxPermission,
+  ExternalBotPreset,
+  ExternalBotScope,
+  ExternalBotsView,
+} from '../../shared/types';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+import { sectionId } from '../route';
+import { Loading } from './Loading';
+import { SectionTitle } from './SectionTitle';
+
+type GuidePlatform = Exclude<ExternalBotPreset, 'custom'>;
+const GUIDE_PLATFORMS: readonly GuidePlatform[] = ['claude-duet', 'grok-bot', 'openai-dot', 'meta-muse'];
+
+/**
+ * Settings → Advanced → External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks).
+ * Opt-in and disabled by default so users who do not connect external cloud bots see zero UI clutter.
+ */
+export function ExternalBotsCard() {
+  const { t, lang } = useI18n();
+  const eb = t.externalBots;
+  const [view, setView] = useState<ExternalBotsView | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+
+  // Editable settings form state
+  const [publicOrigin, setPublicOrigin] = useState('');
+  const [maxPermission, setMaxPermission] = useState<ExternalBotMaxPermission>('read-only');
+  const [maxConcurrentRuns, setMaxConcurrentRuns] = useState<number>(EXTERNAL_BOT_LIMITS.defaultConcurrentRuns);
+  const [defaultBudgetUsd, setDefaultBudgetUsd] = useState('');
+  const [groupName, setGroupName] = useState<string>(EXTERNAL_BOT_LIMITS.defaultGroupName);
+  const [quietWhenBrowserActive, setQuietWhenBrowserActive] = useState(true);
+
+  // Platform setup guide tab
+  const [guideTab, setGuideTab] = useState<GuidePlatform>('claude-duet');
+
+  // Create personal token form
+  const [botName, setBotName] = useState('');
+  const [botPreset, setBotPreset] = useState<ExternalBotPreset>('claude-duet');
+  const [botScope, setBotScope] = useState<ExternalBotScope>('read');
+  const [botWebhookUrl, setBotWebhookUrl] = useState('');
+  const [created, setCreated] = useState<ExternalBotCreatedToken | null>(null);
+
+  // Inline webhook editor per client
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
+  const [editingWebhookUrl, setEditingWebhookUrl] = useState('');
+  const [rotatedSecret, setRotatedSecret] = useState<{ clientId: string; secret: string } | null>(null);
+
+  // Copy feedback
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const syncForm = useCallback((v: ExternalBotsView) => {
+    setPublicOrigin(v.settings.publicOrigin ?? '');
+    setMaxPermission(v.settings.maxPermission);
+    setMaxConcurrentRuns(v.settings.maxConcurrentRuns);
+    setDefaultBudgetUsd(v.settings.defaultBudgetUsd !== undefined ? String(v.settings.defaultBudgetUsd) : '');
+    setGroupName(v.settings.groupName);
+    setQuietWhenBrowserActive(v.settings.quietWhenBrowserActive);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    setLoadError('');
+    try {
+      const next = await api.externalBots();
+      setView(next);
+      syncForm(next);
+    } catch (e) {
+      setLoadError((e as Error).message);
+    }
+  }, [syncForm]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const copyText = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+    } catch {
+      /* clipboard may be unavailable */
+    }
+  };
+
+  const toggleEnabled = async (enabled: boolean) => {
+    const prev = view;
+    if (prev) setView({ ...prev, settings: { ...prev.settings, enabled } });
+    setBusy(true);
+    setError('');
+    setNote('');
+    try {
+      const next = await api.updateExternalBots({ enabled });
+      setView(next);
+      syncForm(next);
+    } catch (e) {
+      if (prev) setView(prev);
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveSettings = async () => {
+    setError('');
+    setNote('');
+    const originCheck = normalizeExternalBotPublicOrigin(publicOrigin);
+    if (originCheck.error) {
+      setError(eb.publicOriginHint);
+      return;
+    }
+    const parsedBudget = defaultBudgetUsd.trim() ? Number(defaultBudgetUsd.trim()) : null;
+    if (parsedBudget !== null && (!Number.isFinite(parsedBudget) || parsedBudget <= 0 || parsedBudget > EXTERNAL_BOT_LIMITS.maxBudgetUsd)) {
+      setError(eb.defaultBudgetUsd);
+      return;
+    }
+    setBusy(true);
+    try {
+      const next = await api.updateExternalBots({
+        publicOrigin: originCheck.value ?? null,
+        maxPermission,
+        maxConcurrentRuns,
+        defaultBudgetUsd: parsedBudget,
+        groupName: groupName.trim() || EXTERNAL_BOT_LIMITS.defaultGroupName,
+        quietWhenBrowserActive,
+      });
+      setView(next);
+      syncForm(next);
+      setNote(eb.saved);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createToken = async () => {
+    setError('');
+    setNote('');
+    if (!botName.trim()) {
+      setError(eb.botName);
+      return;
+    }
+    const wh = normalizeExternalBotWebhookUrl(botWebhookUrl);
+    if (wh.error) {
+      setError(eb.webhookUrl);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.createExternalBotToken({
+        name: botName.trim(),
+        preset: botPreset,
+        scope: botScope,
+        ...(wh.value ? { webhookUrl: wh.value } : {}),
+      });
+      setCreated(res);
+      setBotName('');
+      setBotWebhookUrl('');
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveClientWebhook = async (client: ExternalBotClientView) => {
+    setError('');
+    setNote('');
+    const wh = normalizeExternalBotWebhookUrl(editingWebhookUrl);
+    if (wh.error) {
+      setError(eb.webhookUrl);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.updateExternalBotClient(client.id, { webhookUrl: wh.value ?? null });
+      setEditingClientId(null);
+      setEditingWebhookUrl('');
+      if (res.webhookSecret) setRotatedSecret({ clientId: client.id, secret: res.webhookSecret });
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testWebhook = async (client: ExternalBotClientView) => {
+    setBusy(true);
+    setError('');
+    setNote('');
+    try {
+      await api.testExternalBotWebhook(client.id);
+      setNote(eb.testWebhookOk);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revokeClient = async (client: ExternalBotClientView) => {
+    if (!confirm(eb.confirmRevoke(client.name))) return;
+    setBusy(true);
+    setError('');
+    setNote('');
+    try {
+      await api.revokeExternalBotClient(client.id);
+      if (created?.client.id === client.id) setCreated(null);
+      if (rotatedSecret?.clientId === client.id) setRotatedSecret(null);
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const when = (ms: number) => new Date(ms).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
+
+  return (
+    <section className="card" id={sectionId('external-bots')}>
+      <SectionTitle section="external-bots">{eb.title}</SectionTitle>
+      <p className="muted small">{eb.hint}</p>
+
+      {view === null ? (
+        !loadError && <Loading />
+      ) : (
+        <div className="ext-bots-body">
+          <div className="ext-bots-toggle-row">
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={view.settings.enabled}
+                disabled={busy}
+                onChange={(e) => void toggleEnabled(e.target.checked)}
+              />
+              <span>{eb.enable}</span>
+            </label>
+          </div>
+
+          {!view.settings.enabled ? (
+            <p className="muted small">{eb.disabledNote}</p>
+          ) : (
+            <>
+              <div className="ext-bots-section">
+                <h3 className="ext-bots-subhead">{eb.endpointTitle}</h3>
+                <div className="ext-bots-copy-row">
+                  <div className="ext-bots-copy-meta">
+                    <span className="small muted">{eb.mcpUrl}</span>
+                    <code className="ext-bots-code">{view.mcpUrl}</code>
+                  </div>
+                  <button type="button" className="ghost small-button" onClick={() => void copyText('mcp', view.mcpUrl)}>
+                    {copiedKey === 'mcp' ? eb.copied : eb.copy}
+                  </button>
+                </div>
+                <div className="ext-bots-copy-row">
+                  <div className="ext-bots-copy-meta">
+                    <span className="small muted">{eb.oauthUrl}</span>
+                    <code className="ext-bots-code">{view.oauthMetadataUrl}</code>
+                  </div>
+                  <button type="button" className="ghost small-button" onClick={() => void copyText('oauth', view.oauthMetadataUrl)}>
+                    {copiedKey === 'oauth' ? eb.copied : eb.copy}
+                  </button>
+                </div>
+
+                <label className="ext-bots-field">
+                  <span className="small">{eb.publicOrigin}</span>
+                  <input
+                    type="url"
+                    value={publicOrigin}
+                    placeholder={eb.publicOriginPlaceholder}
+                    disabled={busy}
+                    onChange={(e) => setPublicOrigin(e.target.value)}
+                  />
+                  <span className="muted small">{eb.publicOriginHint}</span>
+                </label>
+              </div>
+
+              <div className="ext-bots-section">
+                <h3 className="ext-bots-subhead">{eb.safetyTitle}</h3>
+                <p className="muted small ext-bots-safety-note">{eb.safetyNote}</p>
+
+                <div className="ext-bots-grid">
+                  <label className="ext-bots-field">
+                    <span className="small">{eb.maxPermission}</span>
+                    <select
+                      value={maxPermission}
+                      disabled={busy}
+                      onChange={(e) => setMaxPermission(e.target.value === 'edit' ? 'edit' : 'read-only')}
+                    >
+                      <option value="read-only">{eb.permReadOnly}</option>
+                      <option value="edit">{eb.permEdit}</option>
+                    </select>
+                  </label>
+
+                  <label className="ext-bots-field">
+                    <span className="small">{eb.maxConcurrentRuns}</span>
+                    <input
+                      type="number"
+                      min={EXTERNAL_BOT_LIMITS.minConcurrentRuns}
+                      max={EXTERNAL_BOT_LIMITS.maxConcurrentRuns}
+                      value={maxConcurrentRuns}
+                      disabled={busy}
+                      onChange={(e) => setMaxConcurrentRuns(Number(e.target.value))}
+                    />
+                  </label>
+
+                  <label className="ext-bots-field">
+                    <span className="small">{eb.defaultBudgetUsd}</span>
+                    <input
+                      type="number"
+                      min={0.1}
+                      max={EXTERNAL_BOT_LIMITS.maxBudgetUsd}
+                      step="0.5"
+                      value={defaultBudgetUsd}
+                      placeholder={eb.defaultBudgetPlaceholder}
+                      disabled={busy}
+                      onChange={(e) => setDefaultBudgetUsd(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="ext-bots-field">
+                    <span className="small">{eb.groupName}</span>
+                    <input
+                      type="text"
+                      maxLength={EXTERNAL_BOT_LIMITS.maxGroupName}
+                      value={groupName}
+                      disabled={busy}
+                      onChange={(e) => setGroupName(e.target.value)}
+                    />
+                    <span className="muted small">{eb.groupNameHint}</span>
+                  </label>
+                </div>
+
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={quietWhenBrowserActive}
+                    disabled={busy}
+                    onChange={(e) => setQuietWhenBrowserActive(e.target.checked)}
+                  />
+                  <span>{eb.quietWhenBrowserActive}</span>
+                </label>
+
+                <div className="button-row">
+                  <button type="button" className="primary" disabled={busy} onClick={() => void saveSettings()}>
+                    {eb.save}
+                  </button>
+                </div>
+              </div>
+
+              <div className="ext-bots-section">
+                <h3 className="ext-bots-subhead">{eb.guideTitle}</h3>
+                <div className="ext-bots-tabs" role="tablist" aria-label={eb.guideTitle}>
+                  {GUIDE_PLATFORMS.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      role="tab"
+                      aria-selected={guideTab === p}
+                      className={guideTab === p ? 'ext-bots-tab is-active' : 'ext-bots-tab'}
+                      onClick={() => setGuideTab(p)}
+                    >
+                      {eb.presets[p]}
+                    </button>
+                  ))}
+                </div>
+                <ol className="ext-bots-steps small">
+                  {eb.guides[guideTab].map((step, idx) => (
+                    <li key={idx}>{step}</li>
+                  ))}
+                </ol>
+              </div>
+
+              <div className="ext-bots-section">
+                <h3 className="ext-bots-subhead">{eb.createTitle}</h3>
+                <div className="ext-bots-grid">
+                  <label className="ext-bots-field">
+                    <span className="small">{eb.botName}</span>
+                    <input
+                      type="text"
+                      maxLength={EXTERNAL_BOT_LIMITS.maxClientName}
+                      value={botName}
+                      placeholder={eb.botNamePlaceholder}
+                      disabled={busy}
+                      onChange={(e) => setBotName(e.target.value)}
+                    />
+                  </label>
+                  <label className="ext-bots-field">
+                    <span className="small">{eb.platform}</span>
+                    <select value={botPreset} disabled={busy} onChange={(e) => setBotPreset(e.target.value as ExternalBotPreset)}>
+                      {(['claude-duet', 'grok-bot', 'openai-dot', 'meta-muse', 'custom'] as const).map((p) => (
+                        <option key={p} value={p}>
+                          {eb.presets[p]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="ext-bots-field">
+                    <span className="small">{eb.scope}</span>
+                    <select value={botScope} disabled={busy} onChange={(e) => setBotScope(e.target.value === 'write' ? 'write' : 'read')}>
+                      <option value="read">{eb.scopeRead}</option>
+                      <option value="write">{eb.scopeWrite}</option>
+                    </select>
+                  </label>
+                  <label className="ext-bots-field">
+                    <span className="small">{eb.webhookUrl}</span>
+                    <input
+                      type="url"
+                      value={botWebhookUrl}
+                      placeholder={eb.webhookUrlPlaceholder}
+                      disabled={busy}
+                      onChange={(e) => setBotWebhookUrl(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <div className="button-row">
+                  <button type="button" className="ghost" disabled={busy || !botName.trim()} onClick={() => void createToken()}>
+                    {eb.createToken}
+                  </button>
+                </div>
+
+                {created && (
+                  <div className="ext-bots-secret-box" role="status">
+                    <p className="small">{eb.createdNotice}</p>
+                    <div className="ext-bots-copy-row">
+                      <div className="ext-bots-copy-meta">
+                        <span className="small muted">{eb.bearerToken}</span>
+                        <code className="ext-bots-code">{created.token}</code>
+                      </div>
+                      <button type="button" className="ghost small-button" onClick={() => void copyText('created-token', created.token)}>
+                        {copiedKey === 'created-token' ? eb.copied : eb.copy}
+                      </button>
+                    </div>
+                    {created.webhookSecret && (
+                      <div className="ext-bots-copy-row">
+                        <div className="ext-bots-copy-meta">
+                          <span className="small muted">{eb.webhookSecret}</span>
+                          <code className="ext-bots-code">{created.webhookSecret}</code>
+                        </div>
+                        <button
+                          type="button"
+                          className="ghost small-button"
+                          onClick={() => void copyText('created-wh', created.webhookSecret!)}
+                        >
+                          {copiedKey === 'created-wh' ? eb.copied : eb.copy}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="ext-bots-section">
+                <div className="ext-bots-clients-head">
+                  <h3 className="ext-bots-subhead">{eb.clientsTitle}</h3>
+                  <span className="muted small">{eb.activeRuns(view.activeBotRuns)}</span>
+                </div>
+
+                {view.clients.length === 0 ? (
+                  <p className="muted small">{eb.emptyClients}</p>
+                ) : (
+                  <ul className="share-list">
+                    {view.clients.map((client) => (
+                      <li key={client.id} className="share-row ext-bots-client-row">
+                        <div className="share-row-text">
+                          <span className="share-row-title ext-bots-client-title">
+                            <span>{client.name}</span>
+                            <span className="ext-bots-pill">{eb.presets[client.preset]}</span>
+                            <span className="ext-bots-pill">{eb.scopeLabel[client.scope]}</span>
+                          </span>
+                          <span className="muted small">
+                            {eb.used(when(client.createdAt), client.lastUsedAt ? when(client.lastUsedAt) : undefined)}
+                          </span>
+                          {client.webhookUrl && (
+                            <span className="muted small ext-bots-webhook-line">{eb.webhookSet(client.webhookUrl)}</span>
+                          )}
+                          {rotatedSecret?.clientId === client.id && (
+                            <div className="ext-bots-copy-row">
+                              <div className="ext-bots-copy-meta">
+                                <span className="small muted">{eb.webhookSecret}</span>
+                                <code className="ext-bots-code">{rotatedSecret.secret}</code>
+                              </div>
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                onClick={() => void copyText(`rot-${client.id}`, rotatedSecret.secret)}
+                              >
+                                {copiedKey === `rot-${client.id}` ? eb.copied : eb.copy}
+                              </button>
+                            </div>
+                          )}
+                          {editingClientId === client.id && (
+                            <div className="ext-bots-webhook-edit">
+                              <input
+                                type="url"
+                                value={editingWebhookUrl}
+                                placeholder={eb.webhookUrlPlaceholder}
+                                disabled={busy}
+                                onChange={(e) => setEditingWebhookUrl(e.target.value)}
+                              />
+                              <div className="ext-bots-client-actions">
+                                <button
+                                  type="button"
+                                  className="primary small-button"
+                                  disabled={busy}
+                                  onClick={() => void saveClientWebhook(client)}
+                                >
+                                  {eb.saveWebhook}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost small-button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setEditingClientId(null);
+                                    setEditingWebhookUrl('');
+                                  }}
+                                >
+                                  {eb.cancel}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                        <div className="ext-bots-client-actions">
+                          {editingClientId !== client.id && (
+                            <button
+                              type="button"
+                              className="ghost small-button"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingClientId(client.id);
+                                setEditingWebhookUrl(client.webhookUrl ?? '');
+                              }}
+                            >
+                              {eb.editWebhook}
+                            </button>
+                          )}
+                          {client.webhookUrl && (
+                            <button type="button" className="ghost small-button" disabled={busy} onClick={() => void testWebhook(client)}>
+                              {eb.testWebhook}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="ghost small-button danger"
+                            disabled={busy}
+                            onClick={() => void revokeClient(client)}
+                          >
+                            {eb.revoke}
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {note && <p className="muted small">{note}</p>}
+      {(error || loadError) && <p className="error-line">{error || loadError}</p>}
+    </section>
+  );
+}

@@ -20,7 +20,7 @@
 ```text
 LAWS.bend                  涵蓋 Harness Relay 各子系統的 Bend 2 形式化不變量定律
 PROOF.bend                 對應 LAWS.bend 每一條定律的機械證明（不含 @unsafe 與 ?TODO）
-bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp、cost_optimization、voice_output）
+bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp、cost_optimization、voice_output、external_bots）
 scripts/bend-check.ts      執行 `bend PROOF.bend`（ALL PROOFS CHECK）並將每個 `bend/*.bend` 模組編譯為 `.mjs`
 src/
   shared/types.ts          伺服器與前端共用的型別（以及 PROVIDERS、effortsFor…）
@@ -79,6 +79,7 @@ src/
   shared/sideFollowUp.ts   私下側邊追問（整則回覆或選取文字）：唯讀／拒絕核准限制、啟動條件、主對話隔離、分享頁範圍篩選與討論串比對（伺服器與 UI）
   shared/meeting.ts        會議筆記的純函式：時間（MM:SS）、說話者標籤、逐字稿的行與區段、讀取匯入的逐字稿、提醒文字、摘要的標題、範本與選填其他整理需求（伺服器與 UI）
   shared/speechScript.ts   語音輸出的口語腳本與安全關卡純函式：重點閱讀三層分級（`act`/`know`/`detail`）、Markdown 轉口語（程式碼、表格、數學公式、網址、檔案路徑）、機密過濾、語句分段、成員聲線分派與本輪重點／語音簡報整理（於 bend/voice_output.bend 證明）
+  shared/externalBots.ts   外部 Bot（Remote MCP + OAuth 2.1 + 主動回推 Webhook）純函式安全規則、權限上限裁切、工具白名單、並發准入、PKCE/DCR 與 SSRF 驗證（於 bend/external_bots.bend 證明）
   server/
     index.ts               組裝元件、靜態檔案、啟動與關閉
     web.ts                 提供建置好的介面：帶雜湊的檔案永久快取，index.html 每次都檢查；介面放在哪裡（RELAY_WEB_DIR）
@@ -87,6 +88,9 @@ src/
     desktopWsl.ts          Windows 桌面 app 的 WSL2 狀態與引導設定要求（`GET /api/sandbox-setup`、`POST /api/sandbox-setup/wsl`）
     app.ts                 createApp()：路由、安全性中介層（Host/Origin、JSON 寫入、登入）、SSE（可用 app.request() 測試）
     auth.ts                已登入的瀏覽器：一次性代碼、session（cookie 與金鑰，只存雜湊）、錯誤代碼的次數限制
+    externalBotsStore.ts   外部 Bot 持久層（`external_bot_*`，schema 104）：雜湊儲存的 Bearer 權杖、OAuth 2.1 DCR 客戶端、一次性 PKCE S256 授權碼與同意請求，以及存於 SecretStore 的 Webhook HMAC 簽章密鑰
+    externalBotWebhooks.ts 外部 Bot 主動回推 HTTPS Webhook 派送器：強制 SSRF DNS 鎖定（`oauth/net.ts`）、機密遮蔽、HMAC-SHA256 簽章與瀏覽器在前景時靜音非緊急推播
+    externalMcp.ts         預設關閉的外部 Bot Streamable HTTP MCP（`/mcp/external`）與 OAuth 2.1 探索／註冊／授權／換證端點，供 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse 串接
     push.ts                推播通知：瀏覽器的訂閱、VAPID 金鑰（RFC 8292）、訊息加密（RFC 8291）、送到推播服務
     alerts.ts              在 agent 回覆完或需要使用者時通知已訂閱的瀏覽器，瀏覽器的頁面在前景時先保留
     inbox.ts               通知收件匣（側邊欄的鈴鐺）：團隊給的每一則通知都記在資料庫（notifications），依推播的同一條規則判斷
@@ -382,7 +386,7 @@ src/
                            CustomAcpSettings（設定 → 成員 → 自訂 ACP harness：自動化檢查、阻擋與警告顯示、一鍵寄信回報、已連接清單）、
                            SessionsSettings（設定 → 進階 → 成員的工作紀錄）、
                            SharesSettings（設定 → 進階 → 分享的對話）、ShareDialog（複製或分享對話）、
-                           SignIn（登入頁）、BrowsersSettings（已登入的瀏覽器）、HomeScreenGuide 與 PhonePairing（設定 → 通知 → 在其他裝置打開）、
+                           SignIn（登入頁）、BrowsersSettings（已登入的瀏覽器）、ExternalBotsSettings（設定 → 進階 → 外部 Bot：Remote MCP、OAuth 2.1、個人權杖與 Webhook）、ExternalBotConsent（已登入瀏覽器的 OAuth 2.1 授權同意頁）、HomeScreenGuide 與 PhonePairing（設定 → 通知 → 在其他裝置打開）、
                            NotificationsSettings（設定 → 通知）、
                            InboxButton（側邊欄收合按鈕旁的鈴鐺）、InboxDialog（它打開的通知收件匣，主動提議探索的提議在通知上方）、
                            GhHelp（GitHub CLI 沒安裝時直連設定 → 工具 → 常用 App → GitHub 安裝與登入，已安裝但沒登入時直接在對話框登入它）、LoginLinks（登入的連結與代碼，在那裡與設定頁共用）、
@@ -1088,6 +1092,14 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`：匯入貼上的純文字、VTT 或 SRT 逐字稿 |
 | `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, instructions?, elapsedMs? }` → `{ meeting }`：結束進行中錄音、重設提示游標並觸發摘要回合（`runner: 'lead'` 僅執行首席成員，對話還沒有團隊時給它一人的團隊：首席 agent 的 CLI、帳號、模型與推理強度，以它的 CLI 命名，不先設計團隊：`Orchestrator.leadAlone()`，執行開始時才成為團隊，`soleMember`；設計等待確認、對話忙碌或首席 agent 現在無法執行時不給，摘要照全團隊的方式送出；`'team'` 由全團隊協作；`template`：`auto`（預設，自動偵測：格式交給成員決定）、`onepage`、`decisions` 或 `client`，沒給或其他值都當成 `auto`：`meetingSummaryTemplate()`；選填的 `instructions` 字串由 `meetingSummaryInstructions()` 正規化並限制在 `MEETING_LIMITS.maxSummaryInstructionsChars` 字元內） |
 | `DELETE /api/conversations/:id/meeting` | → `{ meeting }`：清除逐字稿段落與速記並重設回 `'prep'` |
+| `GET /api/external-bots` | → `ExternalBotsView`：外部 Bot 設定、推導出的端點（`mcpUrl`、`oauthMetadataUrl`、`protectedResourceUrl`、`registerUrl`）、已連線客戶端與進行中的 bot 執行數 |
+| `PUT /api/external-bots` | 部分 `ExternalBotsSettings` → `{ settings }`：更新選用 Remote MCP 開關、`publicOrigin`、`maxPermission`（永不允許 `'full-access'`）、`maxConcurrentRuns`、`defaultBudgetUsd`、`groupName` 與瀏覽器在前景時靜默 webhook 的設定 |
+| `POST /api/external-bots/tokens` | `{ name, preset?, scope, webhookUrl? }` → `ExternalBotCreatedToken`：核發個人 Bearer 權杖（`hrb_…`，SQLite 僅存 SHA-256 雜湊）與選用的 webhook HMAC 密鑰（存於 `SecretStore`），僅顯示一次 |
+| `PUT /api/external-bots/clients/:id` | `{ name?, scope?, webhookUrl?, rotateWebhookSecret? }` → `{ client, webhookSecret? }`：更新外部 Bot 客戶端或輪替 webhook 密鑰 |
+| `DELETE /api/external-bots/clients/:id` | → `{ ok: true }`：立即撤銷已連線的外部 Bot 客戶端與其所有權杖 |
+| `GET /api/external-bots/consent/:requestId` | → `ExternalBotConsentView`：供已登入瀏覽器授權確認頁檢視待決的 OAuth 2.1 授權請求 |
+| `POST /api/external-bots/consent/:requestId` | `{ decision: 'approve' \| 'deny', scope? }` → `{ redirectTo }`：核准（核發單次使用 PKCE S256 授權碼）或拒絕 OAuth 2.1 授權請求 |
+| `GET /.well-known/oauth-protected-resource`、`GET /.well-known/oauth-authorization-server`、`POST /mcp/external/oauth/register`、`GET /mcp/external/oauth/authorize`、`POST /mcp/external/oauth/token`、`POST /mcp/external` | 選用的 OAuth 2.1（RFC 9728／8414／7591 與 PKCE S256）與 Streamable HTTP Remote MCP 端點（未啟用時一律回傳 404；Host 受 loopback、`RELAY_ALLOWED_HOSTS` 與 `publicOrigin` 白名單檢查） |
 
 建立對話與傳送訊息可附上 `requestId`（隨機 32 位小寫十六進位字元）。同一路徑用相同 ID 與內容重試，回傳原對話或原本的 `queued` 結果。不同內容使用同一 ID 會收到 409。
 
@@ -1688,6 +1700,7 @@ npx vitest test/store.test.ts
 - `test/concurrency-audit-regressions.test.ts`：涵蓋並行與狀態機稽核修復項目的回歸測試：耐用計時器 claim generation 單調遞增與僅於實際提交時記錄 `timer_fired`（M2 MC-1／MC-2／CR-D-4）、`wakesInARow` 不受排程／webhook／建議訊息重置（M3 MC-5）、對話移出或刪除時清除 `HELD_SENDING` 訊息並解決未決 `expect_reply`（M3 MC-4／CR-D-6）、`HELD_REVIEW -> HELD_SENDING` 轉換執行環檢查（M3 MC-2）、SQLite `transaction()` 回滾保留原始例外（M1 CR-D-1）、`createRun()` 同交易原子寫入起始 `resume` 檢查點（M1 MC-2），以及 `startConfirmed()` 遵守 Stop hold（M1 CR-D-4）。
 - `test/perf-ram-regression.test.ts`：執行期效能與記憶體回歸測試套件，涵蓋 SQLite WAL／索引 pragma 與 prepared statement 快取、`Store` 有界 LRU 快取、零載入（zero-hydration）查詢、串流增量寫入、串流搜尋、用量查詢不強制刷寫無關對話、`DiarizationService` 串流 WAV 組裝、`BlockPatchStore` 與 `LlmCostProxy` 超過 5 MiB SSE 記憶體上限、`WorkspaceIndexRegistry` 閒置 TTL、`NativeSetupService` LRU 上限、`FrameDecoder` 線性分框、HTTP 附件串流，以及前端委派監聽器與有界快取。
 - `test/regression-suite.test.ts`：驗證集中回歸測試清單與執行器（`scripts/regression-tests.ts`），自動偵測 `test/` 下任何新增但尚未登錄的安全、安全閘門、效能、線性時間或回歸測試檔，並確認 `.github/workflows/ci.yml` 的 `regression` job 不受門檻略過且納入 `CI passed`。
+- `test/external-bots.test.ts`：選用外部 Bot（Remote MCP + OAuth 2.1）的離線單元與 HTTP 整合測試，涵蓋預設關閉 404 fail-closed、DNS-rebinding Host 白名單、OAuth 2.1 探索／DCR／PKCE S256／授權碼單次重放拒絕、個人 Bearer 權杖 SHA-256 雜湊與即時撤銷、範圍白名單與禁止動作拒絕、禁止完全存取權限封頂、bot 對話所有權隔離、密鑰遮罩，以及 SSRF 檢查與瀏覽器前景靜默的 HMAC-SHA256 外送 webhook。
 
 接下來適合補上的：
 

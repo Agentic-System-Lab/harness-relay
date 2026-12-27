@@ -270,3 +270,25 @@ On a server:
 | The home-screen icon opens a blank or error page | Turn Tailscale on in the phone, then open the icon again. |
 | **Show notifications** cannot be turned on on an iPhone or iPad | Open Harness Relay from its icon on the home screen (step 4), not in Safari, on iOS 16.4 or later. If it says notifications are blocked, allow them for Harness Relay in the phone's **Settings → Notifications**. |
 | No notifications arrive on the phone while it is locked | Press **Send a test notification** on the phone. If it says the push service did not take it, turn **Show notifications** off and on again. Check that the computer running Harness Relay is awake and online, and that notifications for the browser (or the home-screen app) are allowed in the phone's settings and not held back by a Focus mode. |
+
+## External bots (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse)
+
+You can also let always-on personal AI bots connect to Harness Relay over standard **Remote MCP** (`/mcp/external`) and **OAuth 2.1** (PKCE S256 + Dynamic Client Registration), or with a personal Bearer token. The feature is **off by default** in **Settings → Advanced → External bots** (`#/settings/external-bots`) — while off, every `/mcp/external` and `/.well-known/oauth-*` route returns `404` and local usage is completely unaffected.
+
+### How to connect a bot
+
+1. Open **Settings → Advanced → External bots** and turn on **Enable external bot connections**.
+2. Expose **only** `/mcp/external` and `/.well-known/oauth-*` over HTTPS (for example via Tailscale Funnel or Cloudflare Tunnel) and set your **Public HTTPS origin** (such as `https://relay.example.com`). Keep the Web UI (`/`) and `/api/*` private on localhost or your tailnet.
+3. Add the **Remote MCP URL** (`https://<your-host>/mcp/external`) as a Custom Connector in your bot:
+   - **Claude Duet**: `claude.ai` → **Customize → Connectors → + Add → Add custom connector** → choose **OAuth** (automatic DCR) or paste a personal Bearer token.
+   - **Grok Bot**: **Settings → Plugins → Add custom remote MCP server** → complete OAuth 2.1 sign-in (or Bearer token). Optionally add Grok Bot's HTTPS Webhook Trigger URL on that bot's row in Harness Relay to wake Grok Bot automatically when a task finishes or needs you.
+   - **OpenAI Dot**: ChatGPT **Plugins / Connectors** → add custom MCP connector → approve OAuth 2.1 in Harness Relay.
+   - **Meta Muse**: **Settings → Connectors → Add custom connector** → approve OAuth 2.1 in Harness Relay.
+4. Approve the OAuth 2.1 consent prompt in your signed-in Harness Relay browser (`#/external-bot-consent/<id>`).
+
+### Safety and UX isolation
+
+- **Zero clutter**: bot-started chats go into their own collapsible sidebar group (**External Bots** by default) with a quiet source pill, leaving your regular chats and groups untouched.
+- **No full-access or approval bypass**: external bots are strictly capped at `read-only` or sandboxed `edit`, and can never approve tool calls, send Outbox drafts, read/write secrets, run fixed or interactive commands, or modify human-started chats.
+- **Resource protection**: external-bot runs share the global concurrency gate (`external-bot`), obey their own concurrent-run cap (`1–5`) and optional per-task soft USD budget, and suppress non-urgent webhooks when a Harness Relay browser tab is open in front.
+- **Secret redaction & SSRF protection**: all responses and outbound webhooks pass through `redactSecrets()`; webhooks require HTTPS with DNS-pinned SSRF checks (`checkedAddresses()` + `pinnedSend()`, no redirects) and HMAC-SHA256 signatures (`X-Relay-Signature`).

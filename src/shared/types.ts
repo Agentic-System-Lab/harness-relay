@@ -5533,6 +5533,8 @@ export interface Conversation {
    * Stored outside `messages` so they never enter the main conversation or become visible to other members.
    */
   sideFollowUps?: SideFollowUpThread[];
+  /** Present when this conversation was started by a connected external bot (Remote MCP). */
+  botSource?: ExternalBotSource;
 }
 
 export type SideFollowUpKind = 'message' | 'selection';
@@ -5694,6 +5696,8 @@ export interface ConversationSummary {
     /** The last check of something it waits for failed. */
     watchError?: boolean;
   };
+  /** Present when this conversation was started by a connected external bot (Remote MCP). */
+  botSource?: ExternalBotSource;
 }
 
 /**
@@ -9535,4 +9539,87 @@ export interface MeetingSummaryRequest {
   template?: MeetingSummaryTemplate;
   /** Optional user-entered additional requirements for organizing or presenting the meeting notes. */
   instructions?: string;
+}
+
+// --- External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks) -----------------------------------------
+
+export const EXTERNAL_BOT_SCOPES = ['read', 'write'] as const;
+export type ExternalBotScope = (typeof EXTERNAL_BOT_SCOPES)[number];
+
+/** Highest permission an external bot may ever request (`full-access` is structurally disallowed). */
+export const EXTERNAL_BOT_MAX_PERMISSIONS = ['read-only', 'edit'] as const;
+export type ExternalBotMaxPermission = (typeof EXTERNAL_BOT_MAX_PERMISSIONS)[number];
+
+export const EXTERNAL_BOT_PRESETS = ['claude-duet', 'grok-bot', 'openai-dot', 'meta-muse', 'custom'] as const;
+export type ExternalBotPreset = (typeof EXTERNAL_BOT_PRESETS)[number];
+
+/** Provenance stored on conversations started by a connected external bot. */
+export interface ExternalBotSource {
+  clientId: string;
+  name: string;
+  preset?: ExternalBotPreset;
+}
+
+/** Persistent settings for External Bots (`app_settings` key `external_bots_settings`). Default disabled. */
+export interface ExternalBotsSettings {
+  enabled: boolean;
+  /** Optional public HTTPS base URL where `/mcp/external` and OAuth discovery are reachable (e.g. Tailscale Funnel or Cloudflare Tunnel). */
+  publicOrigin?: string;
+  /** Hard permission ceiling for bot-started tasks (never `full-access`). */
+  maxPermission: ExternalBotMaxPermission;
+  /** Maximum simultaneous active runs started by external bots (also subject to global `RunAdmissionGate`). */
+  maxConcurrentRuns: number;
+  /** Default per-conversation soft USD budget limit applied to bot-started conversations (`undefined` = none). */
+  defaultBudgetUsd?: number;
+  /** Sidebar group name where external-bot conversations are placed so they never crowd user chats. */
+  groupName: string;
+  /** Suppress non-urgent outbound webhook deliveries while a Harness Relay browser tab is in front. */
+  quietWhenBrowserActive: boolean;
+}
+
+/** Safe client view returned to Settings UI (never contains tokens or webhook signing secrets). */
+export interface ExternalBotClientView {
+  id: string;
+  name: string;
+  preset: ExternalBotPreset;
+  scope: ExternalBotScope;
+  redirectUris: string[];
+  webhookUrl?: string;
+  hasWebhookSecret: boolean;
+  tokenCount: number;
+  createdAt: number;
+  lastUsedAt?: number;
+  revokedAt?: number;
+}
+
+/** Full Settings view returned by `GET /api/external-bots`. */
+export interface ExternalBotsView {
+  settings: ExternalBotsSettings;
+  /** Local loopback MCP URL for testing or reverse-proxy wiring. */
+  localMcpUrl: string;
+  /** Public MCP URL derived from `settings.publicOrigin` (or Tailscale address when available). */
+  mcpUrl: string;
+  /** OAuth 2.1 Protected Resource Metadata URL (`/.well-known/oauth-protected-resource`). */
+  oauthMetadataUrl: string;
+  clients: ExternalBotClientView[];
+  activeBotRuns: number;
+}
+
+/** Response from `POST /api/external-bots/tokens` (bearer token and optional webhook secret shown once). */
+export interface ExternalBotCreatedToken {
+  client: ExternalBotClientView;
+  token: string;
+  webhookSecret?: string;
+}
+
+/** Details rendered on the signed-in browser's OAuth 2.1 consent view (`#/external-bot-consent/<requestId>`). */
+export interface ExternalBotConsentView {
+  requestId: string;
+  clientId: string;
+  clientName: string;
+  preset: ExternalBotPreset;
+  scope: ExternalBotScope;
+  redirectOrigin: string;
+  maxPermission: ExternalBotMaxPermission;
+  expiresAt: number;
 }

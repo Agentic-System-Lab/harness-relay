@@ -168,6 +168,9 @@ import {
   approvalsOf,
   cwdSettings,
   pendingPlan,
+  EXTERNAL_BOT_PRESETS,
+  type ExternalBotPreset,
+  type ExternalBotSource,
   type ScheduleTrigger,
 } from '../shared/types';
 import { byAge, families, familyOf, type FamilyMember } from '../shared/family';
@@ -283,6 +286,18 @@ interface ConversationRow {
   branch: string | null;
   budget: string | null;
   task_role: string | null;
+  bot_source: string | null;
+}
+
+function parseBotSource(raw: string | null | undefined): ExternalBotSource | undefined {
+  if (!raw) return undefined;
+  const v = parseJson<Record<string, unknown>>(raw, {});
+  if (typeof v.clientId !== 'string' || !v.clientId || typeof v.name !== 'string' || !v.name) return undefined;
+  const preset =
+    typeof v.preset === 'string' && (EXTERNAL_BOT_PRESETS as readonly string[]).includes(v.preset)
+      ? (v.preset as ExternalBotPreset)
+      : undefined;
+  return { clientId: v.clientId, name: v.name, ...(preset ? { preset } : {}) };
 }
 
 interface AgentRow {
@@ -2039,13 +2054,13 @@ export class Store {
   ): ConversationSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
+        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.bot_source, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_role END AS task_role,
                 EXISTS (SELECT 1 FROM meetings m WHERE m.conversation_id = c.id) AS has_meeting
          FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id ORDER BY c.updated_at DESC`,
       )
-      .all() as (Pick<ConversationRow, 'id' | 'title' | 'created_at' | 'updated_at' | 'branch'> & {
+      .all() as (Pick<ConversationRow, 'id' | 'title' | 'created_at' | 'updated_at' | 'branch' | 'bot_source'> & {
       group_id: string | null;
       pinned_at: number | null;
       asking: number;
@@ -2201,6 +2216,7 @@ export class Store {
                 },
               }
             : {}),
+          ...((live?.botSource ?? parseBotSource(r.bot_source)) ? { botSource: live?.botSource ?? parseBotSource(r.bot_source) } : {}),
         };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -2358,6 +2374,7 @@ export class Store {
       ...(parseBudget(c.budget) ? { budget: parseBudget(c.budget) } : {}),
       ...(parseTaskRole(c.task_role) ? { taskRole: parseTaskRole(c.task_role) } : {}),
       ...branchOf(c.branch),
+      ...(parseBotSource(c.bot_source) ? { botSource: parseBotSource(c.bot_source) } : {}),
       ...(sideFollowUps.length ? { sideFollowUps } : {}),
     };
   }
@@ -2630,8 +2647,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget, task_role)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget, task_role, bot_source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -2655,6 +2672,7 @@ export class Store {
         s.steer ? 1 : 0,
         conv.budget ? JSON.stringify(conv.budget) : null,
         nul(conv.taskRole),
+        conv.botSource ? JSON.stringify(conv.botSource) : null,
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
@@ -3409,6 +3427,20 @@ export class Store {
          VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_groups), ?)`,
       )
       .run(group.id, group.name, Date.now());
+  }
+
+  /**
+   * Finds or lazily creates the non-project sidebar group used for external-bot conversations so
+   * bot-started chats never crowd the user's main chat list, and users who never connect a bot
+   * never see an empty group.
+   */
+  ensureExternalBotsGroup(name: string): ConversationGroup {
+    const trimmed = name.trim() || 'External Bots';
+    const existing = this.listGroups().find((g) => !g.task && g.name.toLowerCase() === trimmed.toLowerCase());
+    if (existing) return existing;
+    const group: ConversationGroup = { id: randomUUID(), name: trimmed };
+    this.createGroup(group);
+    return group;
   }
 
   renameGroup(id: string, name: string): void {

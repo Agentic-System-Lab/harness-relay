@@ -14,6 +14,13 @@ import type {
   RenderRegion,
   SaveRecommendedCommandRequest,
   SaveRecommendedCommandResult,
+  ExternalBotClientView,
+  ExternalBotConsentView,
+  ExternalBotCreatedToken,
+  ExternalBotPreset,
+  ExternalBotScope,
+  ExternalBotsSettings,
+  ExternalBotsView,
 } from '../shared/types';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
@@ -1647,4 +1654,31 @@ export const api = {
   summarizeMeeting: (convId: string, b: MeetingSummaryRequest & { elapsedMs?: number } = {}) =>
     request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/summarize`, b),
   discardMeeting: (convId: string) => request<{ meeting: MeetingView }>('DELETE', `/api/conversations/${convId}/meeting`),
+
+  // external bots (Remote MCP + OAuth 2.1 + Outbound Webhooks)
+  externalBots: () => request<ExternalBotsView>('GET', '/api/external-bots'),
+  updateExternalBots: (
+    patch: Omit<Partial<ExternalBotsSettings>, 'publicOrigin' | 'defaultBudgetUsd'> & {
+      publicOrigin?: string | null;
+      defaultBudgetUsd?: number | null;
+    },
+  ) => request<ExternalBotsView>('PUT', '/api/external-bots', patch),
+  createExternalBotToken: (b: { name: string; preset?: ExternalBotPreset; scope: ExternalBotScope; webhookUrl?: string }) =>
+    request<ExternalBotCreatedToken>('POST', '/api/external-bots/tokens', b),
+  updateExternalBotClient: (
+    id: string,
+    patch: { name?: string; scope?: ExternalBotScope; webhookUrl?: string | null; rotateWebhookSecret?: boolean },
+  ) =>
+    request<{ client: ExternalBotClientView; webhookSecret?: string }>(
+      'PATCH',
+      `/api/external-bots/clients/${encodeURIComponent(id)}`,
+      patch,
+    ),
+  testExternalBotWebhook: (id: string) =>
+    request<{ ok: true; status?: number }>('POST', `/api/external-bots/clients/${encodeURIComponent(id)}/webhook/test`, {}),
+  revokeExternalBotClient: (id: string) => request<{ ok: true }>('DELETE', `/api/external-bots/clients/${encodeURIComponent(id)}`),
+  externalBotPendingConsent: (requestId: string) =>
+    request<ExternalBotConsentView>('GET', `/api/external-bots/oauth/pending/${encodeURIComponent(requestId)}`),
+  decideExternalBotConsent: (requestId: string, b: { approve: boolean; scope?: ExternalBotScope }) =>
+    request<{ redirectUrl: string }>('POST', `/api/external-bots/oauth/pending/${encodeURIComponent(requestId)}/decision`, b),
 };

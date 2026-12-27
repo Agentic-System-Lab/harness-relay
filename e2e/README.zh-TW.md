@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 78 個 spec 檔、940 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 79 個 spec 檔、943 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -108,6 +108,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
+| [外部 Bot](#外部-bot) | [`external-bots.spec.ts`](specs/external-bots.spec.ts) | 3 | [用手機連線 → 外部 Bot](../docs/remote-access.zh-TW.md#外部-botclaude-duetgrok-botopenai-dotmeta-muse) |
 | [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 53 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
@@ -1205,6 +1206,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 在桌面 app 自己的視窗裡，頁面在打開時與每次選擇語言時告訴 app 它顯示的語言 | User agent 裡有 Electron（就像 app 的視窗）時，登入後送出一次 `PUT /api/desktop/lang`（`en`），在設定裡先選繁體中文再選 English，也各送出一次（沒有 app 時伺服器回答 200）。 |
 | 其他瀏覽器（例如手機）從不告訴 app | User agent 裡沒有 Electron 時，重新載入與選繁體中文都不會送出 `PUT /api/desktop/lang`。 |
 | 頁面自己的文字載入不了時重新載入一次，之後用兩種語言說明 | 分頁第一個頁面（登入連結）就沒有英文的檔案時（載入過這個檔案的頁面可能從 WebKit 的記憶體快取拿到它，測試攔不住），頁面重新載入一次，之後用中文與英文說無法載入，並有重新載入的按鈕；檔案回來後，按鈕會把頁面找回來，並完成登入。 |
+
+## 外部 Bot
+
+[`external-bots.spec.ts`](specs/external-bots.spec.ts)：「**設定 → 進階 → 外部 Bot**」中預設關閉的 Remote MCP 與 OAuth 2.1 整合。
+
+| 情境 | 檢查的內容 |
+| --- | --- |
+| 預設關閉、修改設定、建立與撤銷權杖，並正確顯示 OAuth 授權確認頁 | 預設關閉並顯示 404 說明；開啟後顯示 `/mcp/external` 端點與四個平台分頁（Claude Duet、Grok Bot、OpenAI Dot、Meta Muse）；修改權限上限並儲存；建立個人權杖時一次性顯示 `hrb_…` 並出現在已連線清單；OAuth 2.1 動態註冊與 `/mcp/external/oauth/authorize` 導向 `#/external-bot-consent/<id>`，顯示客戶端名稱、重導來源與四條安全邊界；撤銷後清單列立即移除。 |
+| 在 320px、390px、768px 與 1280px 視窗寬度皆無水平捲動溢位 | 開啟外部 Bot 並展開一次性權杖顯示框時，在 `320×568`、`390×844`、`768×1024` 與 `1280×800` 下皆符合 `scrollWidth - clientWidth <= 1`。 |
+| 透過 Remote MCP 啟動 bot 任務並隔離在 External Bots 側邊欄群組與來源標籤中 | 對 `/mcp/external` 呼叫 `tools/call`（`relay_start_task`）並傳入 `permission: 'full-access'`；驗證伺服器將權限封頂於完全存取以下，並將產生的對話歸入 **External Bots** 側邊欄群組且顯示 `.conv-bot-tag` 來源標籤。 |
 
 ## 在手機上
 

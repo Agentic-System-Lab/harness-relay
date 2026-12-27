@@ -1387,6 +1387,51 @@ const MIGRATIONS: string[] = [
     ended_at        INTEGER
   );
   CREATE INDEX IF NOT EXISTS background_jobs_status ON background_jobs(status, started_at DESC);`,
+  // 104: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance column and client/token/OAuth tables.
+  `ALTER TABLE conversations ADD COLUMN bot_source TEXT;
+  CREATE TABLE IF NOT EXISTS external_bot_clients (
+    id                 TEXT PRIMARY KEY,
+    name               TEXT NOT NULL,
+    preset             TEXT NOT NULL DEFAULT 'custom',
+    redirect_uris_json TEXT NOT NULL DEFAULT '[]',
+    scope              TEXT NOT NULL DEFAULT 'read',
+    webhook_url        TEXT,
+    webhook_secret_key TEXT,
+    created_at         INTEGER NOT NULL,
+    last_used_at       INTEGER,
+    revoked_at         INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS external_bot_tokens (
+    id          TEXT PRIMARY KEY,
+    client_id   TEXT NOT NULL REFERENCES external_bot_clients(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,
+    scope       TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    expires_at  INTEGER,
+    last_used_at INTEGER,
+    revoked_at  INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS external_bot_tokens_client ON external_bot_tokens(client_id);
+  CREATE TABLE IF NOT EXISTS external_bot_oauth_codes (
+    code_hash      TEXT PRIMARY KEY,
+    client_id      TEXT NOT NULL REFERENCES external_bot_clients(id) ON DELETE CASCADE,
+    redirect_uri   TEXT NOT NULL,
+    scope          TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    created_at     INTEGER NOT NULL,
+    expires_at     INTEGER NOT NULL,
+    used_at        INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS external_bot_oauth_pending (
+    request_id     TEXT PRIMARY KEY,
+    client_id      TEXT NOT NULL REFERENCES external_bot_clients(id) ON DELETE CASCADE,
+    redirect_uri   TEXT NOT NULL,
+    scope          TEXT NOT NULL,
+    state          TEXT,
+    code_challenge TEXT NOT NULL,
+    created_at     INTEGER NOT NULL,
+    expires_at     INTEGER NOT NULL
+  );`,
 ];
 
 /**

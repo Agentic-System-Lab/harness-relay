@@ -1,0 +1,308 @@
+/*
+ * Pure security, admission, permission-clamping, OAuth 2.1, and outbound webhook gates for External Bots
+ * (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse, and other Remote MCP clients).
+ *
+ * Every decision function below mirrors `bend/external_bots.bend` 1-to-1 and is cross-checked in
+ * `test/bend-verify.test.ts`. Kept browser-safe (zero Node.js imports) so client UI and server share
+ * the exact same constants and validation rules.
+ */
+
+import type {
+  ExternalBotMaxPermission,
+  ExternalBotPreset,
+  ExternalBotScope,
+  ExternalBotSource,
+  ExternalBotsSettings,
+  Permission,
+} from './types';
+
+export const EXTERNAL_BOT_READ_TOOLS = [
+  'relay_ask_workspace',
+  'relay_get_attention',
+  'relay_list_conversations',
+  'relay_list_projects',
+  'relay_get_task_status',
+] as const;
+
+export const EXTERNAL_BOT_WRITE_TOOLS = ['relay_start_task', 'relay_send_message', 'relay_stop_task'] as const;
+
+export const EXTERNAL_BOT_ALL_TOOLS = [...EXTERNAL_BOT_READ_TOOLS, ...EXTERNAL_BOT_WRITE_TOOLS] as const;
+
+export type ExternalBotReadTool = (typeof EXTERNAL_BOT_READ_TOOLS)[number];
+export type ExternalBotWriteTool = (typeof EXTERNAL_BOT_WRITE_TOOLS)[number];
+export type ExternalBotTool = (typeof EXTERNAL_BOT_ALL_TOOLS)[number];
+
+/**
+ * Representative forbidden actions that External Bots may NEVER invoke regardless of scope:
+ * human approval bypasses, outbox message sends, secret access, fixed/interactive commands,
+ * settings/browser-session mutation, or full-access escalation.
+ */
+export const EXTERNAL_BOT_FORBIDDEN_TOOLS = [
+  'approve_tool',
+  'outbox_send',
+  'read_secret',
+  'write_secret',
+  'run_fixed_command',
+  'run_interactive_command',
+  'manage_settings',
+  'set_full_access',
+] as const;
+
+export const EXTERNAL_BOT_LIMITS = {
+  maxClients: 25,
+  maxClientName: 60,
+  maxGroupName: 40,
+  minConcurrentRuns: 1,
+  maxConcurrentRuns: 5,
+  defaultConcurrentRuns: 1,
+  defaultBudgetUsd: 2,
+  maxBudgetUsd: 500,
+  maxPromptChars: 16_000,
+  maxListLimit: 50,
+  defaultListLimit: 20,
+  maxSummaryChars: 2400,
+  authCodeTtlMs: 5 * 60_000,
+  consentTtlMs: 10 * 60_000,
+  oauthTokenTtlMs: 24 * 60 * 60_000,
+  webhookTimeoutMs: 10_000,
+  maxRedirectUris: 8,
+  defaultGroupName: 'External Bots',
+} as const;
+
+export const DEFAULT_EXTERNAL_BOTS_SETTINGS: ExternalBotsSettings = {
+  enabled: false,
+  maxPermission: 'read-only',
+  maxConcurrentRuns: EXTERNAL_BOT_LIMITS.defaultConcurrentRuns,
+  defaultBudgetUsd: EXTERNAL_BOT_LIMITS.defaultBudgetUsd,
+  groupName: EXTERNAL_BOT_LIMITS.defaultGroupName,
+  quietWhenBrowserActive: true,
+};
+
+export type ExternalBotToolKind = 'read' | 'write' | 'forbidden';
+
+const READ_SET = new Set<string>(EXTERNAL_BOT_READ_TOOLS);
+const WRITE_SET = new Set<string>(EXTERNAL_BOT_WRITE_TOOLS);
+
+/** Classifies a tool name into read, write, or forbidden (default-deny for anything unknown). */
+export function externalBotToolKind(name: string): ExternalBotToolKind {
+  if (READ_SET.has(name)) return 'read';
+  if (WRITE_SET.has(name)) return 'write';
+  return 'forbidden';
+}
+
+/** Mirrors `request_allowed` in `bend/external_bots.bend`. */
+export function externalBotRequestAllowed(input: {
+  enabled: boolean;
+  tokenValid: boolean;
+  tokenRevoked: boolean;
+  tokenExpired: boolean;
+  scopeOk: boolean;
+}): boolean {
+  return input.enabled && input.tokenValid && !input.tokenRevoked && !input.tokenExpired && input.scopeOk;
+}
+
+/** Mirrors `tool_allowed` in `bend/external_bots.bend`. */
+export function externalBotToolAllowed(tool: string, scope: ExternalBotScope): boolean {
+  const kind = externalBotToolKind(tool);
+  if (kind === 'read') return true;
+  if (kind === 'write') return scope === 'write';
+  return false;
+}
+
+/**
+ * Mirrors `clamp_permission` in `bend/external_bots.bend`.
+ * Structurally incapable of returning `'full-access'`.
+ */
+export function clampExternalBotPermission(requested: Permission | undefined, cap: ExternalBotMaxPermission): 'read-only' | 'edit' {
+  if (cap === 'read-only') return 'read-only';
+  if (requested === 'read-only') return 'read-only';
+  return 'edit';
+}
+
+/** Mirrors `run_admission` in `bend/external_bots.bend`. */
+export function externalBotRunAdmission(input: {
+  enabled: boolean;
+  activeBotRuns: number;
+  maxBotConcurrentRuns: number;
+  globalAdmit: boolean;
+}): 'admit' | 'queue' | 'refused' {
+  if (!input.enabled) return 'refused';
+  if (input.activeBotRuns >= input.maxBotConcurrentRuns) return 'queue';
+  if (!input.globalAdmit) return 'queue';
+  return 'admit';
+}
+
+/** Mirrors `oauth_exchange_allowed` in `bend/external_bots.bend`. */
+export function externalBotOAuthExchangeAllowed(input: {
+  enabled: boolean;
+  clientRegistered: boolean;
+  codeValid: boolean;
+  codeUsed: boolean;
+  codeExpired: boolean;
+  pkceOk: boolean;
+  redirectOk: boolean;
+}): boolean {
+  return (
+    input.enabled && input.clientRegistered && input.codeValid && !input.codeUsed && !input.codeExpired && input.pkceOk && input.redirectOk
+  );
+}
+
+/** Mirrors `webhook_quiet_suppressed` in `bend/external_bots.bend`. */
+export function externalBotWebhookQuietSuppressed(input: {
+  urgent: boolean;
+  browserInFront: boolean;
+  quietWhenBrowserActive: boolean;
+}): boolean {
+  return !input.urgent && input.browserInFront && input.quietWhenBrowserActive;
+}
+
+/** Mirrors `webhook_allowed` in `bend/external_bots.bend`. */
+export function externalBotWebhookAllowed(input: {
+  enabled: boolean;
+  configured: boolean;
+  isHttps: boolean;
+  hostOk: boolean;
+  isPrivate: boolean;
+  hasCreds: boolean;
+  urgent: boolean;
+  browserInFront: boolean;
+  quietWhenBrowserActive: boolean;
+}): boolean {
+  return (
+    input.enabled &&
+    input.configured &&
+    input.isHttps &&
+    input.hostOk &&
+    !input.isPrivate &&
+    !input.hasCreds &&
+    !externalBotWebhookQuietSuppressed({
+      urgent: input.urgent,
+      browserInFront: input.browserInFront,
+      quietWhenBrowserActive: input.quietWhenBrowserActive,
+    })
+  );
+}
+
+/** Mirrors `conv_action_allowed` in `bend/external_bots.bend`. */
+export function externalBotConvActionAllowed(
+  convSource: ExternalBotSource | undefined,
+  botClientId: string,
+  action: 'read' | 'write' | 'stop',
+): boolean {
+  if (action === 'read') return true;
+  return Boolean(convSource && convSource.clientId === botClientId);
+}
+
+/**
+ * Validates an optional public HTTPS origin (e.g. `https://relay.example.com` or
+ * `https://my-mac.tail1234.ts.net`). Rejects non-HTTPS, credentials, paths, query, and fragments.
+ */
+export function normalizeExternalBotPublicOrigin(raw: string | undefined): { value?: string; error?: string } {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return { value: undefined };
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    return { error: 'invalid_url' };
+  }
+  if (u.protocol !== 'https:') return { error: 'https_required' };
+  if (u.username || u.password) return { error: 'no_credentials' };
+  if ((u.pathname && u.pathname !== '/') || u.search || u.hash) return { error: 'origin_only' };
+  return { value: u.origin };
+}
+
+/**
+ * Validates an outbound webhook URL syntactically (HTTPS only, no credentials, non-empty host).
+ * Server-side DNS/IP SSRF checks (`checkedAddresses()`) run in addition to this check.
+ */
+export function normalizeExternalBotWebhookUrl(raw: string | undefined): { value?: string; error?: string } {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return { value: undefined };
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    return { error: 'invalid_url' };
+  }
+  if (u.protocol !== 'https:') return { error: 'https_required' };
+  if (u.username || u.password) return { error: 'no_credentials' };
+  if (!u.hostname) return { error: 'invalid_url' };
+  if (u.hash) return { error: 'no_fragment' };
+  return { value: u.toString() };
+}
+
+/**
+ * Validates an OAuth 2.1 redirect URI per RFC 8252 / MCP Authorization spec:
+ * allows `https://` URLs without credentials or fragments, or loopback `http://127.0.0.1` / `http://localhost`
+ * / `http://[::1]` for local native/bridge clients.
+ */
+export function validExternalBotRedirectUri(raw: string): boolean {
+  if (!raw || raw.length > 2048) return false;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.username || u.password || u.hash) return false;
+  if (u.protocol === 'https:') return Boolean(u.hostname);
+  if (u.protocol === 'http:') {
+    const h = u.hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
+  }
+  return false;
+}
+
+/** Parses an OAuth `scope` string (space-separated) into our canonical `ExternalBotScope`. */
+export function parseExternalBotScope(raw: string | undefined): ExternalBotScope {
+  const parts = (raw ?? '')
+    .split(/\s+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.includes('write') || parts.includes('relay:write')) return 'write';
+  return 'read';
+}
+
+/** Infers a known bot preset from a client name / redirect URI during OAuth Dynamic Client Registration. */
+export function inferExternalBotPreset(name: string, redirectUris: readonly string[] = []): ExternalBotPreset {
+  const hay = `${name} ${redirectUris.join(' ')}`.toLowerCase();
+  if (hay.includes('claude') || hay.includes('duet') || hay.includes('anthropic')) return 'claude-duet';
+  if (hay.includes('grok') || hay.includes('x.ai')) return 'grok-bot';
+  if (hay.includes('openai') || hay.includes('chatgpt') || hay.includes('dot')) return 'openai-dot';
+  if (hay.includes('muse') || hay.includes('meta.ai') || hay.includes('meta')) return 'meta-muse';
+  return 'custom';
+}
+
+/** Normalizes persisted or partial `ExternalBotsSettings`, enforcing all safety caps. */
+export function normalizeExternalBotsSettings(raw: Partial<ExternalBotsSettings> | undefined | null): ExternalBotsSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const enabled = src.enabled === true;
+  const maxPermission: ExternalBotMaxPermission = src.maxPermission === 'edit' ? 'edit' : 'read-only';
+  const rawMaxRuns =
+    typeof src.maxConcurrentRuns === 'number' && Number.isFinite(src.maxConcurrentRuns)
+      ? Math.floor(src.maxConcurrentRuns)
+      : EXTERNAL_BOT_LIMITS.defaultConcurrentRuns;
+  const maxConcurrentRuns = Math.min(EXTERNAL_BOT_LIMITS.maxConcurrentRuns, Math.max(EXTERNAL_BOT_LIMITS.minConcurrentRuns, rawMaxRuns));
+  let defaultBudgetUsd: number | undefined;
+  if (typeof src.defaultBudgetUsd === 'number' && Number.isFinite(src.defaultBudgetUsd) && src.defaultBudgetUsd > 0) {
+    defaultBudgetUsd = Math.min(EXTERNAL_BOT_LIMITS.maxBudgetUsd, Math.round(src.defaultBudgetUsd * 100) / 100);
+  } else if (src.defaultBudgetUsd === undefined && !('defaultBudgetUsd' in src)) {
+    defaultBudgetUsd = EXTERNAL_BOT_LIMITS.defaultBudgetUsd;
+  }
+  const groupName =
+    typeof src.groupName === 'string' && src.groupName.trim()
+      ? src.groupName.trim().slice(0, EXTERNAL_BOT_LIMITS.maxGroupName)
+      : EXTERNAL_BOT_LIMITS.defaultGroupName;
+  const originCheck = normalizeExternalBotPublicOrigin(typeof src.publicOrigin === 'string' ? src.publicOrigin : undefined);
+  const quietWhenBrowserActive = src.quietWhenBrowserActive !== false;
+  return {
+    enabled,
+    ...(originCheck.value ? { publicOrigin: originCheck.value } : {}),
+    maxPermission,
+    maxConcurrentRuns,
+    ...(defaultBudgetUsd !== undefined ? { defaultBudgetUsd } : {}),
+    groupName,
+    quietWhenBrowserActive,
+  };
+}

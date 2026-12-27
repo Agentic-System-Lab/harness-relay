@@ -11019,6 +11019,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       { ts: 'job-wake' as const, bend: { $: 'EntryJobWake' } },
       { ts: 'follow-up' as const, bend: { $: 'EntryFollowUp' } },
       { ts: 'resume' as const, bend: { $: 'EntryResume' } },
+      { ts: 'external-bot' as const, bend: { $: 'EntryExternalBot' } },
     ];
     for (const ep of entries) {
       for (const limitZero of [false, true]) {
@@ -11819,6 +11820,185 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               }
             }
           }
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend external_bots.bend across all request, tool, permission, admission, OAuth, webhook, and ownership states', async () => {
+    const ext = await load('external_bots');
+    const {
+      EXTERNAL_BOT_FORBIDDEN_TOOLS,
+      EXTERNAL_BOT_READ_TOOLS,
+      EXTERNAL_BOT_WRITE_TOOLS,
+      clampExternalBotPermission,
+      externalBotConvActionAllowed,
+      externalBotOAuthExchangeAllowed,
+      externalBotRequestAllowed,
+      externalBotRunAdmission,
+      externalBotToolAllowed,
+      externalBotWebhookAllowed,
+    } = await import('../src/shared/externalBots');
+
+    const bools = [false, true];
+
+    // 1. request_allowed (32 states)
+    for (const enabled of bools) {
+      for (const tokenValid of bools) {
+        for (const tokenRevoked of bools) {
+          for (const tokenExpired of bools) {
+            for (const scopeOk of bools) {
+              const ts = externalBotRequestAllowed({ enabled, tokenValid, tokenRevoked, tokenExpired, scopeOk });
+              const bend = Boolean(ext.request_allowed!(enabled, tokenValid, tokenRevoked, tokenExpired, scopeOk));
+              expect(ts).toBe(bend);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. tool_allowed across read, write, and every forbidden tool
+    const scopes = [
+      { ts: 'read' as const, bend: { $: 'ScopeRead' } },
+      { ts: 'write' as const, bend: { $: 'ScopeWrite' } },
+    ];
+    for (const sc of scopes) {
+      for (const name of EXTERNAL_BOT_READ_TOOLS) {
+        expect(externalBotToolAllowed(name, sc.ts)).toBe(Boolean(ext.tool_allowed!({ $: 'ToolRead' }, sc.bend)));
+      }
+      for (const name of EXTERNAL_BOT_WRITE_TOOLS) {
+        expect(externalBotToolAllowed(name, sc.ts)).toBe(Boolean(ext.tool_allowed!({ $: 'ToolWrite' }, sc.bend)));
+      }
+      for (const name of [...EXTERNAL_BOT_FORBIDDEN_TOOLS, 'unknown_tool']) {
+        expect(externalBotToolAllowed(name, sc.ts)).toBe(false);
+        expect(Boolean(ext.tool_allowed!({ $: 'ToolForbidden' }, sc.bend))).toBe(false);
+      }
+    }
+
+    // 3. clamp_permission (all 6 requested × cap pairs — never full-access)
+    const perms = [
+      { ts: 'read-only' as const, bend: { $: 'PermReadOnly' } },
+      { ts: 'edit' as const, bend: { $: 'PermEdit' } },
+      { ts: 'full' as const, bend: { $: 'PermFullAccess' } },
+    ];
+    const caps = [
+      { ts: 'read-only' as const, bend: { $: 'CapReadOnly' } },
+      { ts: 'edit' as const, bend: { $: 'CapEdit' } },
+    ];
+    const permToTag = { 'read-only': 'PermReadOnly', edit: 'PermEdit' } as const;
+    for (const req of perms) {
+      for (const cap of caps) {
+        const ts = clampExternalBotPermission(req.ts, cap.ts);
+        const bend = ext.clamp_permission!(req.bend, cap.bend) as { $: string };
+        expect(permToTag[ts]).toBe(bend.$);
+        expect(Boolean(ext.perm_is_full_access!(bend))).toBe(false);
+      }
+    }
+
+    // 4. run_admission (all 8 states)
+    const admToTag = { admit: 'BotRunAdmit', queue: 'BotRunQueue', refused: 'BotRunRefused' } as const;
+    for (const enabled of bools) {
+      for (const botUnderLimit of bools) {
+        for (const globalAdmit of bools) {
+          const ts = externalBotRunAdmission({
+            enabled,
+            activeBotRuns: botUnderLimit ? 0 : 1,
+            maxBotConcurrentRuns: 1,
+            globalAdmit,
+          });
+          const bend = ext.run_admission!(enabled, botUnderLimit, globalAdmit) as { $: string };
+          expect(admToTag[ts]).toBe(bend.$);
+        }
+      }
+    }
+
+    // 5. oauth_exchange_allowed (all 128 states)
+    for (const enabled of bools) {
+      for (const clientRegistered of bools) {
+        for (const codeValid of bools) {
+          for (const codeUsed of bools) {
+            for (const codeExpired of bools) {
+              for (const pkceOk of bools) {
+                for (const redirectOk of bools) {
+                  const ts = externalBotOAuthExchangeAllowed({
+                    enabled,
+                    clientRegistered,
+                    codeValid,
+                    codeUsed,
+                    codeExpired,
+                    pkceOk,
+                    redirectOk,
+                  });
+                  const bend = Boolean(
+                    ext.oauth_exchange_allowed!(enabled, clientRegistered, codeValid, codeUsed, codeExpired, pkceOk, redirectOk),
+                  );
+                  expect(ts).toBe(bend);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 6. webhook_allowed (all 512 states)
+    for (const enabled of bools) {
+      for (const configured of bools) {
+        for (const isHttps of bools) {
+          for (const hostOk of bools) {
+            for (const isPrivate of bools) {
+              for (const hasCreds of bools) {
+                for (const urgent of bools) {
+                  for (const browserInFront of bools) {
+                    for (const quietWhenBrowserActive of bools) {
+                      const ts = externalBotWebhookAllowed({
+                        enabled,
+                        configured,
+                        isHttps,
+                        hostOk,
+                        isPrivate,
+                        hasCreds,
+                        urgent,
+                        browserInFront,
+                        quietWhenBrowserActive,
+                      });
+                      const bend = Boolean(
+                        ext.webhook_allowed!(
+                          enabled,
+                          configured,
+                          isHttps,
+                          hostOk,
+                          isPrivate,
+                          hasCreds,
+                          urgent,
+                          browserInFront,
+                          quietWhenBrowserActive,
+                        ),
+                      );
+                      expect(ts).toBe(bend);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 7. conv_action_allowed (all 12 states)
+    const actions = [
+      { ts: 'read' as const, bend: { $: 'BotActRead' } },
+      { ts: 'write' as const, bend: { $: 'BotActWrite' } },
+      { ts: 'stop' as const, bend: { $: 'BotActStop' } },
+    ];
+    for (const isBotOwned of bools) {
+      for (const sameClient of bools) {
+        for (const action of actions) {
+          const source = isBotOwned ? { clientId: sameClient ? 'bot-a' : 'bot-b', name: 'Bot' } : undefined;
+          const ts = externalBotConvActionAllowed(source, 'bot-a', action.ts);
+          const bend = Boolean(ext.conv_action_allowed!(isBotOwned, sameClient, action.bend));
+          expect(ts).toBe(bend);
         }
       }
     }

@@ -194,6 +194,7 @@ describe('client routes', () => {
         'publish',
         'shares',
         'browsers',
+        'external-bots',
         'labs',
       ],
     });

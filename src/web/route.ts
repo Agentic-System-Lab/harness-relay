@@ -25,7 +25,8 @@ export type Route =
   | { page: 'newProject' }
   | { page: 'chat'; id: string; messageId?: string; brief?: true }
   | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true; pendingSeq?: number; pendingLedgerId?: string }
-  | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
+  | { page: 'settings'; section?: SettingsSection; item?: SettingsItem }
+  | { page: 'externalBotConsent'; requestId: string };
 
 /**
  * A project page's sections, in the page's order (its phone shortcuts follow it). A link may open the page at
@@ -76,6 +77,7 @@ export const CATEGORY_SECTIONS = {
     'publish',
     'shares',
     'browsers',
+    'external-bots',
     'labs',
   ],
 } as const;
@@ -205,6 +207,14 @@ export function routeFromHash(hash: string): Route {
     }
     return { page: 'settings', section };
   }
+  if (h.startsWith('external-bot-consent/') && h.length > 'external-bot-consent/'.length) {
+    try {
+      const requestId = decodeURIComponent(h.slice('external-bot-consent/'.length));
+      if (requestId && !requestId.includes('/')) return { page: 'externalBotConsent', requestId };
+    } catch {
+      return { page: 'home' };
+    }
+  }
   return { page: 'home' };
 }
 
@@ -228,6 +238,7 @@ export function hashFor(r: Route): string {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';
   }
+  if (r.page === 'externalBotConsent') return `#/external-bot-consent/${encodeURIComponent(r.requestId)}`;
   if (r.page === 'new') return r.group ? `#/new/${encodeURIComponent(r.group)}` : '#/new';
   if (r.page === 'schedule') return '#/schedule';
   if (r.page === 'newProject') return '#/new-project';
