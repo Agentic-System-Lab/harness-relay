@@ -21,6 +21,7 @@ export const DOC_SLUGS = [
   'tools/',
   'settings/',
   'phone/',
+  'external-bots/',
   'avatars/',
   'troubleshooting/',
 ] as const;

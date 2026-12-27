@@ -152,6 +152,7 @@
               <a href="../../#agents">Members</a>
               <a href="../../#teams">Teams</a>
               <a href="../../#more">Features</a>
+              <a href="../../#external-bots">Personal bots</a>
               <a href="../../#safety">Safety</a>
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
@@ -217,6 +218,7 @@
           <p class="doc-nav-title">More</p>
           <ul>
             <li><a href="../phone/" aria-current="page">Use it from your phone</a></li>
+            <li><a href="../external-bots/">Connect external bots</a></li>
             <li><a href="../avatars/">Characters and outfits</a></li>
             <li><a href="../troubleshooting/">Troubleshooting</a></li>
           </ul>
@@ -273,7 +275,6 @@
             </details>
           </li>
           <li><a href="#security">Who can reach it</a></li>
-          <li><a href="#external-bots">Connect external bots</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
           <li>
             <details>
@@ -426,46 +427,12 @@
           </ul>
         </section>
 
-        <section id="external-bots" aria-labelledby="external-bots-title">
-          <h2 id="external-bots-title">Connect external bots</h2>
-          <p>
-            If you use an always-on personal assistant such as <b>Claude Duet</b>, <b>Grok Bot</b>, <b>OpenAI Dot</b>, or
-            <b>Meta Muse</b>, you can connect it to your local Harness Relay workspace without changing how the app works for you.
-            Open <b>Settings → Advanced → External bots</b> (off by default; every external endpoint returns <code>404</code> until you enable it).
-          </p>
-          <ol class="doc-steps">
-            <li>
-              Turn on <b>Enable external bot connections</b> and set your public HTTPS origin (for example through Cloudflare Tunnel or
-              your own reverse proxy) if the bot connects from outside this machine.
-            </li>
-            <li>
-              Pick your bot platform tab (<b>Claude Duet</b>, <b>Grok Bot</b>, <b>OpenAI Dot</b>, or <b>Meta Muse</b>) and copy the
-              Remote MCP URL (<code>/mcp/external</code>) into the platform's Custom MCP / Connector settings.
-            </li>
-            <li>
-              Authorize with OAuth 2.1 in your signed-in Harness Relay browser (or mint a scoped personal token shown once), and
-              optionally configure an HTTPS webhook for Grok Bot or custom triggers.
-            </li>
-          </ol>
-          <ul>
-            <li><b>Safe by default</b>: external bots are capped below full access (Read-only or Allow file changes, never Full access), can never approve commands or send outbox messages, and only modify conversations they created.</li>
-            <li><b>Works with Projects</b>: bots can inspect project boards and progress, ask a project's lead member, create bot-owned projects, add board cards, and start tasks inside a project with isolated worktrees — while sharing changes into a project folder and editing project goals stay human-only.</li>
-            <li><b>Interactive bot-side cards (MCP Apps)</b>: supporting bots render Harness Relay's own read-only Project Board, Attention Digest, and Task Status cards inline (with automatic light/dark sync and one-click links back to Harness Relay), while other bots fall back to structured JSON cleanly.</li>
-            <li><b>Zero clutter in your workspace</b>: bot-started tasks stay in their own <b>External Bots</b> sidebar group with a subtle source badge, use a dedicated concurrency cap, and keep outbound webhooks quiet while Harness Relay is open in front of you.</li>
-            <li><b>Instant revocation</b>: revoke any connected bot in <b>Settings → Advanced → External bots</b> to invalidate its tokens immediately.</li>
-          </ul>
-          <p>
-            Full protocol details, scopes, and security invariants are in
-            <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#external-bots-claude-duet-grok-bot-openai-dot-meta-muse">External bots on GitHub</a>.
-          </p>
-        </section>
-
         <section id="trouble" aria-labelledby="trouble-title">
           <h2 id="trouble-title">If something goes wrong</h2>
           <p>Once you're on the phone, <b>Open on another device</b> isn't shown there.</p>
         </section>
 
-        <p class="doc-next"><a href="../avatars/">Next → Browse member characters and outfits</a></p>
+        <p class="doc-next"><a href="../external-bots/">Next → Connect external bots</a></p>
 
         <details class="doc-advanced">
           <summary>Advanced</summary>
@@ -487,7 +454,7 @@
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../settings/" rel="prev"><span>Previous</span><b>All settings</b></a>
-          <a href="../avatars/" rel="next"><span>Next</span><b>Characters and outfits</b></a>
+          <a href="../external-bots/" rel="next"><span>Next</span><b>Connect external bots</b></a>
         </nav>
       </div>
     </main>

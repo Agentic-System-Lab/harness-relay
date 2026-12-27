@@ -3012,6 +3012,476 @@ html:not(.js) .kit-apply {
   color: var(--muted);
 }
 
+/* External personal assistant bots (#external-bots): supported assistants strip, interactive
+   five-scenario Remote MCP showcase on the landing page's warm stone stage, and three plain
+   security/isolation points below. Reuses the same architectural tokens as #kits and never
+   uses .pill (which stays reserved for team members). */
+.bots-bar {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.bots-platforms-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.bot-client-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.bot-client-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.bot-client-select-wrap::after {
+  content: '';
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  border-right: 1.8px solid var(--muted);
+  border-bottom: 1.8px solid var(--muted);
+  transform: translateY(-65%) rotate(45deg);
+}
+
+.bot-client-select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 44px;
+  min-width: 176px;
+  max-width: 100%;
+  padding: 0 38px 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  box-shadow: var(--card-shadow);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.bot-client-select:hover {
+  border-color: var(--text);
+}
+
+.bot-client-select:focus-visible {
+  outline: none;
+  border-color: var(--info);
+  box-shadow: inset 0 0 0 1px var(--info);
+}
+
+.bots-also {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.bots-platform-note {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.bots-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 32px);
+  align-items: start;
+  padding: clamp(20px, 3vw, 32px);
+  background: var(--stage-bg);
+  border: 1px solid var(--border);
+  border-radius: 26px;
+  box-shadow: var(--card-shadow);
+}
+
+.js .bots-stage {
+  grid-template-columns: minmax(0, 316px) minmax(0, 1fr);
+}
+
+.bots-rail {
+  display: none;
+  min-width: 0;
+}
+
+.js .bots-rail {
+  display: grid;
+  gap: 6px;
+}
+
+.bot-picker {
+  display: none;
+  position: relative;
+  min-width: 0;
+}
+
+.bot-tab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.35;
+  text-align: left;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s,
+    box-shadow 0.15s;
+}
+
+.bot-tab:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+}
+
+.bot-tab[aria-selected='true'] {
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 650;
+  border-color: var(--border-strong);
+  box-shadow: var(--card-shadow);
+}
+
+.bot-tab-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bot-tab-tag {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.bot-tab[aria-selected='true'] .bot-tab-tag {
+  color: var(--text);
+}
+
+.bots-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+
+.js .bot-panel:not(.is-active) {
+  display: none;
+}
+
+.bot-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+}
+
+.bot-panel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.bot-panel-crumb {
+  font-weight: 600;
+}
+
+.bot-panel-head {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bot-panel-head h3 {
+  font-family: var(--font);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.bot-panel-head p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.bot-prompt {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.bot-prompt-who {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.bot-prompt-who b {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.bot-prompt p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.bot-flow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.bot-flow-col {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bot-flow-label {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.bot-calls {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.bot-calls li {
+  display: grid;
+  gap: 7px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.bot-call-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  min-width: 0;
+}
+
+.bot-call-head code {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--border);
+  padding: 2px 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bot-call-sep {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.bot-call-arg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.bot-call-desc {
+  min-width: 0;
+}
+
+.bot-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.bot-card-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bot-card-row:last-child {
+  border-bottom: 0;
+}
+
+.bot-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 6px;
+  background: var(--border-strong);
+}
+
+.bot-dot.is-decide {
+  background: var(--decide);
+}
+
+.bot-dot.is-info {
+  background: var(--info);
+}
+
+.bot-dot.is-ok {
+  background: var(--ok);
+}
+
+.bot-card-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bot-card-main b {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.bot-card-main span {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.bot-takeaway {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.bot-takeaway p {
+  margin: 0;
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bot-takeaway a {
+  flex: none;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bots-points {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px clamp(24px, 4vw, 44px);
+  margin: clamp(32px, 4vw, 48px) 0 0;
+  padding: clamp(28px, 3.5vw, 36px) 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.bots-points li {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+}
+
+.bots-points h3 {
+  font-size: 1.05rem;
+  line-height: 1.3;
+}
+
+.bots-points p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 /* You stay in charge: excerpts of the app's own UI. Each excerpt takes two rows of the grid (its card,
    its text), so the two side by side share them: the cards are as tall as each other and the texts
    start on the same line. */
@@ -4004,6 +4474,24 @@ html:not(.js) .kit-apply {
     gap: 24px;
   }
 
+  .js .bots-stage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .js .bots-rail {
+    display: none;
+  }
+
+  .js .bot-picker {
+    display: block;
+  }
+
+  .bots-points {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
   .steps > li {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -4030,6 +4518,10 @@ html:not(.js) .kit-apply {
   .pillars {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
+  }
+
+  .bot-flow {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .cases {
@@ -4151,6 +4643,13 @@ html:not(.js) .kit-apply {
 /* The header's name, its language switch and its buttons, with the header's wider gaps, fit on one
    line from some 481px: below 500px the name goes, the logo stays. The rule hides the name in the
    footer's logo link too, so both links keep the name as their label for screen readers. */
+@media (max-width: 560px) {
+  .bot-client-select-wrap,
+  .bot-client-select {
+    width: 100%;
+  }
+}
+
 @media (max-width: 500px) {
   .brand span {
     display: none;
@@ -4198,6 +4697,19 @@ html:not(.js) .kit-apply {
   }
 
   .kit-item-state {
+    white-space: normal;
+  }
+
+  .bots-stage {
+    padding: 16px;
+    border-radius: 20px;
+  }
+
+  .bot-panel {
+    padding: 18px 16px;
+  }
+
+  .bot-tab-tag {
     white-space: normal;
   }
 }

@@ -7686,7 +7686,9 @@ export const en: Messages = {
     publicOrigin: 'Public HTTPS origin (optional)',
     publicOriginPlaceholder: 'https://relay.example.com',
     publicOriginHint:
-      'Cloud bots connect over HTTPS. Expose only /mcp/external and /.well-known/oauth-* through Tailscale Funnel or Cloudflare Tunnel; keep the Web UI and /api/* private.',
+      'Only needed when a cloud bot connects from outside this computer (leave blank for local testing). Keep the Web UI and /api/* private.',
+    publicOriginGuide: 'Set up a public HTTPS address step by step, with screenshots',
+    publicOriginInvalid: 'Enter an https:// origin such as https://relay.example.com (no path or query).',
     safetyTitle: 'Safety & resource isolation',
     safetyNote:
       'External bots can never use Full access, approve tool calls, send outbox drafts, read secrets, or run fixed commands. Any confirmation stays in Harness Relay for you.',
@@ -7740,6 +7742,10 @@ export const en: Messages = {
     scopeWrite: 'Read & write (also start, message, and stop its own bot tasks)',
     webhookUrl: 'Outbound HTTPS webhook (optional)',
     webhookUrlPlaceholder: 'https://hooks.example.com/trigger',
+    webhookUrlHint:
+      'Optional: lets Harness Relay wake your bot over HTTPS when a task finishes or needs your decision (HMAC-SHA256 signed).',
+    webhookUrlGuide: 'Set up an outbound HTTPS webhook step by step, with screenshots',
+    webhookUrlInvalid: 'Enter a public https:// webhook URL (no localhost, private IPs, or credentials).',
     createToken: 'Create token',
     createdNotice: 'Shown only once — copy and store these credentials now:',
     bearerToken: 'Bearer token',

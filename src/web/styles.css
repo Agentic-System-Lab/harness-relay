@@ -18614,6 +18614,22 @@ mark.side-follow-up-mark:focus-visible {
   box-sizing: border-box;
 }
 
+.ext-bots-field-hint {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ext-bots-field-hint a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ext-bots-field-hint a:hover {
+  color: var(--text);
+}
+
 .ext-bots-tabs {
   display: flex;
   flex-wrap: wrap;

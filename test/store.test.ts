@@ -5224,4 +5224,13 @@ describe('Store schedules', () => {
       notes: [{ id: 'm_ok', text: 'Valid with bad enums', source: 'recalled', scope: 'group', groupId: 'g1' }],
     });
   });
+
+  it('heals unreleased schema-104 databases missing conversation_groups.bot_source on reopen', () => {
+    // Simulate a database migrated to user_version = 104 before bot-owned projects added conversation_groups.bot_source.
+    db.exec('ALTER TABLE conversation_groups DROP COLUMN bot_source');
+    const healed = reopen();
+    const cols = healed.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[];
+    expect(cols.some((c) => c.name === 'bot_source')).toBe(true);
+    expect(() => new Store(healed).listGroups()).not.toThrow();
+  });
 });

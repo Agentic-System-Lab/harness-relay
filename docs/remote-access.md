@@ -277,8 +277,10 @@ You can also let always-on personal AI bots connect to Harness Relay over standa
 
 ### How to connect a bot
 
+For a step-by-step illustrated walkthrough (including Tailscale Funnel `:8443` and Cloudflare Tunnel commands, plus outbound HTTPS webhook setup and HMAC-SHA256 verification), see [Connect external bots](https://harnessrelay.app/docs/external-bots/).
+
 1. Open **Settings → Advanced → External bots** and turn on **Enable external bot connections**.
-2. Expose **only** `/mcp/external` and `/.well-known/oauth-*` over HTTPS (for example via Tailscale Funnel or Cloudflare Tunnel) and set your **Public HTTPS origin** (such as `https://relay.example.com`). Keep the Web UI (`/`) and `/api/*` private on localhost or your tailnet.
+2. Expose **only** `/mcp/external` and `/.well-known/oauth-*` over HTTPS (for example via Tailscale Funnel on port `8443` with `--set-path` or Cloudflare Tunnel path rules) and set your **Public HTTPS origin** (such as `https://relay.example.com`). Keep the Web UI (`/`) and `/api/*` private on localhost or your tailnet.
 3. Add the **Remote MCP URL** (`https://<your-host>/mcp/external`) as a Custom Connector in your bot:
    - **Claude Duet**: `claude.ai` → **Customize → Connectors → + Add → Add custom connector** → choose **OAuth** (automatic DCR) or paste a personal Bearer token.
    - **Grok Bot**: **Settings → Plugins → Add custom remote MCP server** → complete OAuth 2.1 sign-in (or Bearer token). Optionally add Grok Bot's HTTPS Webhook Trigger URL on that bot's row in Harness Relay to wake Grok Bot automatically when a task finishes or needs you.

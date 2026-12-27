@@ -181,6 +181,18 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/phone/" />
   </url>
   <url>
+    <loc>https://harnessrelay.app/docs/external-bots/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/external-bots/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/external-bots/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/external-bots/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/zh-TW/docs/external-bots/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/external-bots/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/external-bots/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/external-bots/" />
+  </url>
+  <url>
     <loc>https://harnessrelay.app/docs/avatars/</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/avatars/" />
     <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/avatars/" />

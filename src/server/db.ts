@@ -1541,6 +1541,10 @@ function migrate(db: Database): void {
   if (hasSideTable && !db.prepare("SELECT 1 FROM pragma_table_info('side_follow_up_messages') WHERE name = 'attachments_json'").get()) {
     db.exec('ALTER TABLE side_follow_up_messages ADD COLUMN attachments_json TEXT');
   }
+  // Unreleased schema-104 databases created on feat/external-bot-mcp before bot-owned projects were added lack `conversation_groups.bot_source`.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'bot_source'").get()) {
+    db.exec('ALTER TABLE conversation_groups ADD COLUMN bot_source TEXT');
+  }
 }
 
 /** A plain connection to another program's SQLite database (no migrations, no pragmas of ours). */

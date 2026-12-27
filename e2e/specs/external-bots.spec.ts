@@ -21,6 +21,16 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
     await expect(card.getByText('Connection endpoints')).toBeVisible();
     await expect(card.locator('.ext-bots-code').first()).toContainText('/mcp/external');
 
+    // Step-by-step site docs links for both Public HTTPS origin and Outbound HTTPS webhook
+    await expect(card.getByRole('link', { name: /Set up a public HTTPS address step by step/i })).toHaveAttribute(
+      'href',
+      'https://harnessrelay.app/docs/external-bots/#external-bots-https',
+    );
+    await expect(card.getByRole('link', { name: /Set up an outbound HTTPS webhook step by step/i })).toHaveAttribute(
+      'href',
+      'https://harnessrelay.app/docs/external-bots/#external-bots-webhook',
+    );
+
     // Switch platform quick-setup tabs (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse)
     for (const label of ['Claude Duet', 'Grok Bot', 'OpenAI Dot', 'Meta Muse']) {
       const tab = card.getByRole('tab', { name: label });

@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Connect external bots · Harness Relay docs</title>
+    <meta
+      name="description"
+      content="Harness Relay docs: connect Claude Duet, Grok Bot, OpenAI Dot, or Meta Muse over HTTPS and set up outbound webhooks."
+    />
+    <link rel="canonical" href="https://harnessrelay.app/docs/external-bots/" />
+    <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/external-bots/" />
+    <link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/external-bots/" />
+    <link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/external-bots/" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Harness Relay" />
+    <meta property="og:title" content="Connect external bots · Harness Relay docs" />
+    <meta
+      property="og:description"
+      content="Step-by-step setup with screenshots for connecting Claude Duet, Grok Bot, OpenAI Dot, or Meta Muse to Harness Relay over HTTPS, plus outbound HTTPS webhooks."
+    />
+    <meta property="og:url" content="https://harnessrelay.app/docs/external-bots/" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="zh_TW" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="../../assets/site.css" />
+    <script>
+      document.documentElement.classList.add('js');
+      // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
+      // so that it does not flash. Until they pick one, the page follows the system's light or dark mode.
+      try {
+        var theme = localStorage.getItem('harness-relay.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+      // Show the language the visitor picked last time. Before they pick one, follow the
+      // browser like the app does: Chinese gets the Traditional Chinese page.
+      try {
+        var lang = localStorage.getItem('harness-relay.lang');
+        var browserZh = /^zh/i.test((navigator.languages || [])[0] || navigator.language || '');
+        if (lang === 'zh-TW' || (!lang && browserZh)) location.replace('../../zh-TW/docs/external-bots/' + location.hash);
+      } catch (e) {}
+    </script>
+    <script src="../../assets/site.js" defer></script>
+    <script type="module" src="../../assets/theme.js"></script>
+    <script type="module" src="../../assets/docs.js"></script>
+    <!-- What search and answer engines read about the page (test/site-docs.test.ts keeps it in step with the page). -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "@id": "https://harnessrelay.app/docs/external-bots/#webpage",
+        "url": "https://harnessrelay.app/docs/external-bots/",
+        "name": "Connect external bots · Harness Relay docs",
+        "description": "Harness Relay docs: connect Claude Duet, Grok Bot, OpenAI Dot, or Meta Muse over HTTPS and set up outbound webhooks.",
+        "inLanguage": "en",
+        "isPartOf": {
+          "@id": "https://harnessrelay.app/#website"
+        },
+        "about": {
+          "@id": "https://harnessrelay.app/#app"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 16 16">
+          <path
+            fill="currentColor"
+            d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3.86 14.22 9.8l6.34.28-4.97 3.95 1.7 6.11L12 16.64l-5.29 3.5 1.7-6.11-4.97-3.95 6.34-.28Z" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 13.6A8 8 0 1 1 10.4 4a6.25 6.25 0 0 0 9.6 9.6Z" />
+        </symbol>
+        <symbol id="i-mark" viewBox="0 0 32 32">
+          <circle cx="9" cy="16" r="6" fill="#d97757" />
+          <circle cx="23" cy="10" r="5" fill="#10a37f" />
+          <circle cx="23" cy="23" r="5" fill="#7c5cff" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.75" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12 2.5c.8 5.9 3.6 8.7 9.5 9.5-5.9.8-8.7 3.6-9.5 9.5-.8-5.9-3.6-8.7-9.5-9.5 5.9-.8 8.7-3.6 9.5-9.5Z" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6.2Z" />
+          <path d="m9 12 2.2 2.2L15.2 10" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </symbol>
+        <symbol id="i-os-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+        </symbol>
+        <symbol id="i-os-win" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15M3.5 12h17" />
+        </symbol>
+        <symbol id="i-os-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3c-2.3 0-3.6 1.9-3.6 4.4 0 1.5.4 2.4-.7 3.8C6.4 12.9 5.4 14.8 5.4 17c0 2.6 2.9 4 6.6 4s6.6-1.4 6.6-4c0-2.2-1-4.1-2.3-5.8-1.1-1.4-.7-2.3-.7-3.8C15.6 4.9 14.3 3 12 3Z" />
+          <path d="M9.6 14.6c0-1.6 1-2.7 2.4-2.7s2.4 1.1 2.4 2.7v1.6c0 1.5-1 2.6-2.4 2.6s-2.4-1.1-2.4-2.6Z" />
+          <path d="M10.6 9.2 12 10.3l1.4-1.1" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="6.25" />
+          <path d="m16 16 4.25 4.25" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+          <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="../../" aria-label="Harness Relay, home">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <div class="header-tools">
+          <details class="explore">
+            <summary>Explore</summary>
+            <nav aria-label="Explore">
+              <a href="../../use-cases/">Use cases</a>
+              <a href="../../#agents">Members</a>
+              <a href="../../#teams">Teams</a>
+              <a href="../../#more">Features</a>
+              <a href="../../#external-bots">Personal bots</a>
+              <a href="../../#safety">Safety</a>
+              <a href="../../#faq">FAQ</a>
+              <a href="../../#start">Quick start</a>
+              <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
+            </nav>
+          </details>
+          <nav class="lang" aria-label="Language">
+            <a href="./" hreflang="en" lang="en" aria-current="page" data-lang="en">EN</a>
+            <a href="../../zh-TW/docs/external-bots/" hreflang="zh-TW" lang="zh-Hant-TW" data-lang="zh-TW">中文</a>
+          </nav>
+          <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            <span class="gh-label">GitHub</span>
+            <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> stars</span></span>
+          </a>
+          <button class="btn btn-ghost theme-toggle" type="button" data-theme-toggle data-to-dark="Switch to dark theme" data-to-light="Switch to light theme" aria-label="Switch to dark theme">
+            <svg class="i-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="i-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap doc-layout">
+      <nav class="doc-nav" aria-label="Docs" data-doc-nav>
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
+          <div class="doc-search-field">
+            <svg aria-hidden="true"><use href="#i-search" /></svg>
+            <label class="visually-hidden" for="doc-q">Search the docs</label>
+            <input id="doc-q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" enterkeyhint="search" data-doc-search-input aria-autocomplete="list" aria-controls="doc-search-results" aria-expanded="false" />
+          </div>
+          <p class="visually-hidden" role="status" data-doc-search-status></p>
+          <div class="doc-search-panel" id="doc-search-results" hidden data-doc-search-panel></div>
+        </form>
+        <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
+          <span>Docs</span>
+          <b>Connect external bots</b>
+          <svg aria-hidden="true"><use href="#i-chevron" /></svg>
+        </button>
+        <div class="doc-nav-list" id="doc-pages">
+          <p class="doc-nav-title">Get started</p>
+          <ul>
+            <li><a href="../">Overview</a></li>
+            <li><a href="../install/">Install</a></li>
+            <li><a href="../agents/">Add members</a></li>
+            <li><a href="../first-chat/">Your first chat</a></li>
+          </ul>
+          <p class="doc-nav-title">Work with your team</p>
+          <ul>
+            <li><a href="../teams/">Teams and modes</a></li>
+            <li><a href="../permissions/">Permissions and approvals</a></li>
+            <li><a href="../conversations/">Conversations</a></li>
+            <li><a href="../meetings/">Meeting notes</a></li>
+            <li><a href="../projects/">Projects</a></li>
+            <li><a href="../automations/">Automations</a></li>
+            <li><a href="../tools/">Tools</a></li>
+          </ul>
+          <p class="doc-nav-title">Settings</p>
+          <ul>
+            <li><a href="../settings/">All settings</a></li>
+          </ul>
+          <p class="doc-nav-title">More</p>
+          <ul>
+            <li><a href="../phone/">Use it from your phone</a></li>
+            <li><a href="../external-bots/" aria-current="page">Connect external bots</a></li>
+            <li><a href="../avatars/">Characters and outfits</a></li>
+            <li><a href="../troubleshooting/">Troubleshooting</a></li>
+          </ul>
+          <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay#documentation">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            Technical docs on GitHub
+          </a>
+        </div>
+      </nav>
+
+      <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>More</li>
+            <li aria-current="page">Connect external bots</li>
+          </ol>
+        </nav>
+        <div class="doc-title-row">
+          <h1>Connect external bots</h1>
+          <div class="doc-actions">
+            <button class="doc-copy" type="button" data-doc-copy data-copied="Copied" data-failed="Could not copy">
+              <svg aria-hidden="true"><use href="#i-copy" /></svg>
+              <span>Copy page</span>
+            </button>
+          </div>
+        </div>
+        <p class="lead">By the end of this page, you can connect your personal cloud assistant to Harness Relay and let it ping you when a task finishes.</p>
+      </header>
+
+      <nav class="doc-toc" aria-label="On this page">
+        <p class="doc-toc-title">On this page</p>
+        <ol>
+          <li><a href="#enable">Turn on external bots</a></li>
+          <li>
+            <details>
+              <summary>Set up a public HTTPS address</summary>
+              <ol>
+                <li><a href="#external-bots-https" aria-label="Set up a public HTTPS address overview">Overview</a></li>
+                <li><a href="#https-tailscale">Option A: Tailscale Funnel</a></li>
+                <li><a href="#https-cloudflare">Option B: Cloudflare Tunnel</a></li>
+                <li><a href="#https-save">Save the address in Harness Relay</a></li>
+              </ol>
+            </details>
+          </li>
+          <li><a href="#connect-bot">Connect your bot and approve access</a></li>
+          <li>
+            <details>
+              <summary>Set up an outbound HTTPS webhook</summary>
+              <ol>
+                <li><a href="#external-bots-webhook" aria-label="Set up an outbound HTTPS webhook overview">Overview</a></li>
+                <li><a href="#webhook-get-url">Get an HTTPS webhook URL</a></li>
+                <li><a href="#webhook-enter">Add the URL in Harness Relay</a></li>
+                <li><a href="#webhook-secret">Copy the signing secret</a></li>
+                <li><a href="#webhook-test">Send a test webhook</a></li>
+              </ol>
+            </details>
+          </li>
+          <li><a href="#scenarios">Everyday scenarios and tools</a></li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#webhook-signature">Webhook payload and signature</a></li>
+                <li><a href="#security-boundaries">Security boundaries</a></li>
+              </ol>
+            </details>
+          </li>
+        </ol>
+      </nav>
+
+      <div class="doc-body">
+        <section id="enable" aria-labelledby="enable-title">
+          <h2 id="enable-title">Turn on external bots</h2>
+          <p>
+            If you use an always-on personal assistant such as <b>Claude Duet</b>, <b>Grok Bot</b>, <b>OpenAI Dot</b>, or
+            <b>Meta Muse</b>, you can connect it to your local Harness Relay workspace over standard Remote MCP and OAuth 2.1.
+            The feature is <b>off by default</b>: until you enable it, every <code>/mcp/external</code> and
+            <code>/.well-known/oauth-*</code> route returns <code>404</code>.
+          </p>
+          <ol class="doc-steps">
+            <li>
+              <p>Open <b>Settings → Advanced → External bots</b> and check <b>Enable external bot connections</b>.</p>
+              <figure class="doc-figure">
+                <a href="../../assets/media/docs/ext-bots-https-1-enable-en.webp">
+                  <img src="../../assets/media/docs/ext-bots-https-1-enable-en.webp" width="720" height="456" alt="Settings, Advanced, External bots with Enable external bot connections checked and outlined in orange, showing the local Remote MCP URL below." loading="lazy" />
+                </a>
+                <figcaption>Turn on External bots in Settings → Advanced → External bots.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <p>
+                Under <b>Safety &amp; resource isolation</b>, choose whether external bots stay <b>Read-only</b> or may run
+                sandboxed file edits (<b>Full access</b> is never allowed), and click <b>Save settings</b>.
+              </p>
+            </li>
+          </ol>
+        </section>
+
+        <section id="external-bots-https" aria-labelledby="external-bots-https-title">
+          <h2 id="external-bots-https-title">Set up a public HTTPS address</h2>
+          <p>
+            Right after you enable external bots, the Remote MCP URL starts with <code>http://127.0.0.1</code>, which only works
+            on this computer. Cloud bots (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse) connect from the internet and require a
+            public <b>HTTPS</b> address.
+          </p>
+          <p>
+            You do <b>not</b> publish your whole Harness Relay app. Instead, run a path-scoped tunnel that forwards <b>only</b>
+            <code>/mcp/external</code> and <code>/.well-known/oauth-*</code> to <code>http://127.0.0.1:8787</code> while keeping
+            the Web UI (<code>/</code>) and <code>/api/*</code> private on your computer or tailnet.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-https-2-tunnel-en.webp">
+              <img src="../../assets/media/docs/ext-bots-https-2-tunnel-en.webp" width="760" height="397" alt="Split-tunnel routing diagram showing cloud bots reaching Harness Relay over HTTPS through Tailscale Funnel on port 8443 or Cloudflare Tunnel, forwarding only /mcp/external and /.well-known/oauth-* while keeping the Web UI and /api/* private." loading="lazy" />
+            </a>
+            <figcaption>Only the bot endpoints are exposed over HTTPS; the Web UI and /api/* stay private.</figcaption>
+          </figure>
+          <div class="doc-note is-warn">
+            <svg aria-hidden="true"><use href="#i-shield" /></svg>
+            <div>
+              <p>
+                Never forward <code>/</code> or <code>/api/*</code> through a public tunnel. If you already use
+                <a href="../phone/">Tailscale Serve on port 443</a> for your phone, run Tailscale Funnel on port
+                <code>8443</code> so your private phone address and public bot routes stay completely separate.
+              </p>
+            </div>
+          </div>
+
+          <h3 id="https-tailscale">Option A: Tailscale Funnel</h3>
+          <p>
+            Fastest option when you do not own a custom domain. Install <a href="https://tailscale.com">Tailscale</a> on this
+            computer, sign in, and make sure <b>MagicDNS</b>, <b>HTTPS Certificates</b>, and <b>Funnel</b> are enabled in the
+            Tailscale admin console. Then run these commands (replace <code>8787</code> if Harness Relay runs on another port):
+          </p>
+          <div class="cmd">
+            <pre id="cmd-tailscale-funnel"><span class="prompt">$ </span>tailscale funnel --bg --https=8443 --set-path=/mcp/external http://127.0.0.1:8787/mcp/external
+<span class="prompt">$ </span>tailscale funnel --bg --https=8443 --set-path=/.well-known/oauth-protected-resource http://127.0.0.1:8787/.well-known/oauth-protected-resource
+<span class="prompt">$ </span>tailscale funnel --bg --https=8443 --set-path=/.well-known/oauth-authorization-server http://127.0.0.1:8787/.well-known/oauth-authorization-server
+<span class="prompt">$ </span>tailscale funnel status</pre>
+            <button class="copy" type="button" data-copy="cmd-tailscale-funnel" aria-label="Copy commands" data-done="Copied">
+              <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+              <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+            </button>
+          </div>
+          <p>
+            <code>tailscale funnel status</code> prints your public HTTPS origin, such as
+            <code>https://my-computer.tail1234.ts.net:8443</code>, with only those three paths listed under port 8443.
+          </p>
+
+          <h3 id="https-cloudflare">Option B: Cloudflare Tunnel</h3>
+          <p>
+            Best option when you have a domain managed by <a href="https://www.cloudflare.com">Cloudflare</a> (for example
+            <code>relay.example.com</code>). Install <code>cloudflared</code>, sign in, create a named tunnel, and route your
+            hostname to it:
+          </p>
+          <div class="cmd">
+            <pre id="cmd-cf-create"><span class="prompt">$ </span>cloudflared tunnel login
+<span class="prompt">$ </span>cloudflared tunnel create harness-relay-bots
+<span class="prompt">$ </span>cloudflared tunnel route dns harness-relay-bots relay.example.com</pre>
+            <button class="copy" type="button" data-copy="cmd-cf-create" aria-label="Copy commands" data-done="Copied">
+              <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+              <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+            </button>
+          </div>
+          <p>
+            Create <code>~/.cloudflared/config.yml</code> with path-scoped ingress rules so every other path returns
+            <code>404</code> (you can also enter the exact same two path rules in Cloudflare Zero Trust under
+            <b>Networks → Tunnels → Public Hostname</b>):
+          </p>
+          <div class="cmd">
+            <pre id="cmd-cf-config">tunnel: harness-relay-bots
+credentials-file: /path/to/your-tunnel-id.json
+
+ingress:
+  - hostname: relay.example.com
+    path: ^/mcp/external(/.*)?$
+    service: http://127.0.0.1:8787
+  - hostname: relay.example.com
+    path: ^/\.well-known/oauth-
+    service: http://127.0.0.1:8787
+  - service: http_status:404</pre>
+            <button class="copy" type="button" data-copy="cmd-cf-config" aria-label="Copy commands" data-done="Copied">
+              <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+              <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+            </button>
+          </div>
+          <p>Then start the tunnel:</p>
+          <div class="cmd">
+            <pre id="cmd-cf-run"><span class="prompt">$ </span>cloudflared tunnel run harness-relay-bots</pre>
+            <button class="copy" type="button" data-copy="cmd-cf-run" aria-label="Copy commands" data-done="Copied">
+              <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+              <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+            </button>
+          </div>
+
+          <h3 id="https-save">Save the address in Harness Relay</h3>
+          <ol class="doc-steps">
+            <li>
+              <p>
+                Back in <b>Settings → Advanced → External bots</b>, paste your public origin (for example
+                <code>https://relay.example.com</code> or <code>https://my-computer.tail1234.ts.net:8443</code> — scheme, host,
+                and optional port only, with no path) into <b>Public HTTPS origin (optional)</b>.
+              </p>
+            </li>
+            <li>
+              <p>
+                Scroll down and click <b>Save settings</b>. Harness Relay automatically allows that hostname on the bot endpoints
+                (no restart needed) and updates the <b>Remote MCP URL</b> and <b>OAuth 2.1 metadata</b> rows above.
+              </p>
+              <figure class="doc-figure">
+                <a href="../../assets/media/docs/ext-bots-https-3-origin-en.webp">
+                  <img src="../../assets/media/docs/ext-bots-https-3-origin-en.webp" width="720" height="318" alt="Settings, Advanced, External bots after saving https://relay.example.com as Public HTTPS origin, with the updated Remote MCP URL row and Public HTTPS origin field outlined in orange." loading="lazy" />
+                </a>
+                <figcaption>After saving, Remote MCP URL updates to your HTTPS domain with a one-click Copy button.</figcaption>
+              </figure>
+            </li>
+          </ol>
+        </section>
+
+        <section id="connect-bot" aria-labelledby="connect-bot-title">
+          <h2 id="connect-bot-title">Connect your bot and approve access</h2>
+          <ol class="doc-steps">
+            <li>
+              <p>
+                Click <b>Copy</b> beside <b>Remote MCP URL</b>, then pick your platform tab under <b>Quick setup by platform</b>
+                (<b>Claude Duet</b>, <b>Grok Bot</b>, <b>OpenAI Dot</b>, or <b>Meta Muse</b>) and follow its three steps to add
+                the custom MCP connector.
+              </p>
+              <figure class="doc-figure">
+                <a href="../../assets/media/docs/ext-bots-https-4-connect-en.webp">
+                  <img src="../../assets/media/docs/ext-bots-https-4-connect-en.webp" width="720" height="201" alt="Quick setup by platform section in External bots settings with Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse tabs and numbered steps outlined in orange." loading="lazy" />
+                </a>
+                <figcaption>Pick your bot platform tab for its exact connector menu path.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <p>
+                When your bot opens OAuth 2.1 authorization, Harness Relay shows the consent screen in your signed-in browser
+                (on a split tunnel where <code>/</code> is private, the authorization page shows a one-click handoff link to open
+                the approval screen on your local or tailnet address). Check the requested scope and click <b>Allow connection</b>.
+              </p>
+              <figure class="doc-figure">
+                <a href="../../assets/media/docs/ext-bots-https-5-consent-en.webp">
+                  <img src="../../assets/media/docs/ext-bots-https-5-consent-en.webp" width="572" height="575" alt="External bot OAuth 2.1 consent screen for Grok Bot showing scope selection, four permanent security boundaries, and the Allow connection button outlined in orange." loading="lazy" />
+                </a>
+                <figcaption>Review the scope and security boundaries, then click Allow connection.</figcaption>
+              </figure>
+            </li>
+          </ol>
+        </section>
+
+        <section id="external-bots-webhook" aria-labelledby="external-bots-webhook-title">
+          <h2 id="external-bots-webhook-title">Set up an outbound HTTPS webhook</h2>
+          <p>
+            Remote MCP alone is pull-only: your bot only sees updates when you ask it. Configuring an <b>Outbound HTTPS webhook</b>
+            lets Harness Relay send a signed HTTPS <code>POST</code> request to wake your bot automatically when a bot-started
+            task finishes (<code>task.done</code>), needs your approval or reply (<code>task.needs_user</code>), hits its soft
+            budget (<code>task.budget_exceeded</code>), or encounters an error (<code>task.error</code>).
+          </p>
+          <p>
+            By default, <b>Suppress non-urgent webhooks while Harness Relay is open in front</b> stays on, so your bot stays quiet
+            when you are already looking at Harness Relay.
+          </p>
+
+          <h3 id="webhook-get-url">Get an HTTPS webhook URL</h3>
+          <ul>
+            <li>
+              <b>Grok Bot</b>: open Grok Bot's Webhook Triggers settings, create an incoming HTTPS trigger, and copy its
+              <code>https://…</code> URL.
+            </li>
+            <li>
+              <b>Custom automation or server</b> (n8n, Make, Zapier, Cloudflare Worker, or your own backend): create a public
+              <code>https://</code> POST endpoint that accepts <code>application/json</code> and returns HTTP <code>2xx</code>.
+              Plain <code>http://</code>, <code>localhost</code>, private network IPs, credentials in the URL, and HTTP redirects
+              are always rejected.
+            </li>
+          </ul>
+
+          <h3 id="webhook-enter">Add the URL in Harness Relay</h3>
+          <p>You can attach a webhook in either of two ways:</p>
+          <ol class="doc-steps">
+            <li>
+              <p>
+                <b>When creating a personal token</b>: under <b>Create personal token (or configure webhook)</b>, enter a bot name,
+                choose the platform and scope, paste your receiver URL into <b>Outbound HTTPS webhook (optional)</b>, and click
+                <b>Create token</b>.
+              </p>
+              <figure class="doc-figure">
+                <a href="../../assets/media/docs/ext-bots-webhook-1-create-en.webp">
+                  <img src="../../assets/media/docs/ext-bots-webhook-1-create-en.webp" width="720" height="328" alt="Create personal token form in External bots settings with Outbound HTTPS webhook filled in and Create token outlined in orange." loading="lazy" />
+                </a>
+                <figcaption>Option 1: set the HTTPS webhook URL when creating a personal token.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <p>
+                <b>On a bot already connected via OAuth 2.1</b>: under <b>Connected external bots</b>, click <b>Set webhook</b> on
+                that bot's row, paste the <code>https://…</code> URL, and click <b>Save webhook</b>. (To remove a webhook later,
+                clear the box and click <b>Save webhook</b>.)
+              </p>
+              <figure class="doc-figure">
+                <a href="../../assets/media/docs/ext-bots-webhook-2-edit-en.webp">
+                  <img src="../../assets/media/docs/ext-bots-webhook-2-edit-en.webp" width="720" height="245" alt="Connected external bots row with Set webhook expanded, showing the inline HTTPS webhook URL input and Save webhook button outlined in orange." loading="lazy" />
+                </a>
+                <figcaption>Option 2: click Set webhook on any connected bot to add or update its URL.</figcaption>
+              </figure>
+            </li>
+          </ol>
+
+          <h3 id="webhook-secret">Copy the signing secret</h3>
+          <p>
+            As soon as you create or update a webhook URL, Harness Relay generates a fresh <b>Webhook signing secret
+            (HMAC-SHA256)</b> (starting with <code>whsec_</code>) and shows it <b>only once</b>. Click <b>Copy</b> and save it in
+            your bot or receiver so it can verify every incoming request.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-webhook-3-secret-en.webp">
+              <img src="../../assets/media/docs/ext-bots-webhook-3-secret-en.webp" width="720" height="215" alt="One-time credentials box showing the Bearer token and the Webhook signing secret (HMAC-SHA256) row with its Copy button outlined in orange." loading="lazy" />
+            </a>
+            <figcaption>Copy the Webhook signing secret immediately — it is shown only once.</figcaption>
+          </figure>
+
+          <h3 id="webhook-test">Send a test webhook</h3>
+          <p>
+            On the bot's row under <b>Connected external bots</b>, click <b>Test webhook</b>. Harness Relay sends a signed
+            <code>webhook.test</code> event right away (even while the browser is open in front) and shows
+            <b>Test webhook delivered.</b> when your endpoint answers with HTTP <code>2xx</code>.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-webhook-4-test-en.webp">
+              <img src="../../assets/media/docs/ext-bots-webhook-4-test-en.webp" width="720" height="187" alt="Connected external bots row showing the configured webhook URL, the Test webhook button outlined in orange, and the Test webhook delivered confirmation below." loading="lazy" />
+            </a>
+            <figcaption>Click Test webhook to verify delivery and see confirmation immediately.</figcaption>
+          </figure>
+        </section>
+
+        <section id="scenarios" aria-labelledby="scenarios-title">
+          <h2 id="scenarios-title">Everyday scenarios and tools</h2>
+          <p>
+            Once connected, your assistant can inspect your workspace and projects with zero coding-agent tokens, or start
+            sandboxed tasks and project plans while keeping human approvals and folder sharing on your computer:
+          </p>
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th scope="col">Scenario</th>
+                <th scope="col">MCP tools used</th>
+                <th scope="col">What happens</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>Commute workspace check</b></td>
+                <td><code>relay_get_attention</code>, <code>relay_list_projects</code></td>
+                <td>Returns a redacted list of pending approvals, questions and outbox drafts plus every project's done/total progress and deep links, using zero coding-agent tokens.</td>
+              </tr>
+              <tr>
+                <td><b>Read a project board &amp; ask the lead</b></td>
+                <td><code>relay_get_project</code>, <code>relay_ask_project</code>, <code>relay_get_project_ask</code></td>
+                <td>Reads threads, cards, stalled flags and ledger instantly; calls only the project lead in the background when cross-thread reasoning is needed, without waking execution tasks.</td>
+              </tr>
+              <tr>
+                <td><b>One-off standalone task</b></td>
+                <td><code>relay_start_task</code>, <code>relay_send_message</code>, <code>relay_stop_task</code></td>
+                <td>Starts a task without <code>groupId</code> in the <b>External Bots</b> group with a source tag; follow up or stop only your own bot's task, and receive a signed <code>task.done</code> webhook summary when done.</td>
+              </tr>
+              <tr>
+                <td><b>Add a card or branch task to a project</b></td>
+                <td><code>relay_add_project_card</code>, <code>relay_start_task</code> (<code>groupId</code>, <code>purpose</code>)</td>
+                <td>Appends a bot-attributed card without overwriting human cards, and starts a project task in an isolated git worktree with permission clamped to the stricter of the bot cap and project setting.</td>
+              </tr>
+              <tr>
+                <td><b>Draft a brand-new project plan</b></td>
+                <td><code>relay_create_project</code> (<code>planMode: 'review'</code>), <code>relay_plan_project</code>, <code>relay_post_project_message</code></td>
+                <td>Creates a bot-tagged project with soft budget cap and asks the lead to draft a review-mode plan on the board, waiting for you to approve on your computer before tasks spawn.</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            <b>Interactive bot-side cards (MCP Apps)</b>: supporting bots render Harness Relay's own read-only Project Board,
+            Attention Digest, and Task Status cards inline (with automatic light/dark sync and one-click links back to Harness
+            Relay), while other bots fall back to structured JSON cleanly.
+          </p>
+        </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>
+            A <code>404</code> from your bot means <b>Enable external bot connections</b> is still off or your tunnel did not
+            forward <code>/mcp/external</code> and <code>/.well-known/oauth-*</code>; a failed <b>Test webhook</b> means the URL
+            is not a public <code>https://</code> endpoint (redirects and private IPs are blocked) or did not answer HTTP
+            <code>2xx</code>, and you can revoke any bot at any time from <b>Settings → Advanced → External bots</b>.
+          </p>
+        </section>
+
+        <p class="doc-next"><a href="../avatars/">Next → Browse member characters and outfits</a></p>
+
+        <details class="doc-advanced">
+          <summary>Advanced</summary>
+          <section id="webhook-signature" aria-labelledby="webhook-signature-title">
+            <h2 id="webhook-signature-title">Webhook payload and signature</h2>
+            <p>
+              Every outbound webhook is an HTTP <code>POST</code> with <code>Content-Type: application/json</code>, a 10-second
+              timeout, no redirects, and secret redaction on every text field:
+            </p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">Header</th>
+                  <th scope="col">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>X-Relay-Event</code></th>
+                  <td><code>task.done</code>, <code>task.needs_user</code>, <code>task.budget_exceeded</code>, <code>task.error</code>, or <code>webhook.test</code></td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>X-Relay-Timestamp</code></th>
+                  <td>Unix timestamp in seconds when Harness Relay signed the request</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>X-Relay-Signature</code></th>
+                  <td><code>sha256={hex}</code> — HMAC-SHA256 of <code>{X-Relay-Timestamp}.{raw JSON body}</code> using your <code>whsec_…</code> secret</td>
+                </tr>
+              </tbody>
+            </table>
+            <p>Example JSON body:</p>
+            <div class="cmd">
+              <pre id="cmd-webhook-payload">{
+  "event": "task.needs_user",
+  "timestamp": 1798377600,
+  "conversationId": "c_123456",
+  "title": "Summarize weekly metrics",
+  "status": "needs_user",
+  "summary": "Claude Code is waiting for your approval to run a command.",
+  "url": "https://relay.example.com/#/c/c_123456"
+}</pre>
+              <button class="copy" type="button" data-copy="cmd-webhook-payload" aria-label="Copy commands" data-done="Copied">
+                <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+              </button>
+            </div>
+            <p>
+              To verify on your server, compute <code>HMAC-SHA256(secret, `${timestamp}.${rawBody}`)</code>, prefix with
+              <code>sha256=</code>, compare against <code>X-Relay-Signature</code> in constant time, and reject timestamps older
+              than a few minutes.
+            </p>
+          </section>
+
+          <section id="security-boundaries" aria-labelledby="security-boundaries-title">
+            <h2 id="security-boundaries-title">Security boundaries</h2>
+            <ul>
+              <li>
+                <b>Capped permissions</b>: external bots are limited to <b>Read-only</b> or sandboxed <b>Allow file edits</b>,
+                never <b>Full access</b>.
+              </li>
+              <li>
+                <b>Human stays in charge</b>: bots can never approve tool calls, send outbox drafts, read or write secrets, run
+                fixed or interactive commands, or modify conversations you started yourself.
+              </li>
+              <li>
+                <b>Workspace isolation</b>: bot-started tasks stay in their own <b>External Bots</b> sidebar group with a source
+                badge and a dedicated concurrency cap (1–5) plus optional per-task soft USD budget.
+              </li>
+              <li>
+                <b>Instant revocation</b>: click <b>Revoke</b> beside any bot in <b>Settings → Advanced → External bots</b> to
+                invalidate its tokens and webhook immediately.
+              </li>
+            </ul>
+            <p>
+              Full protocol details, scopes, and formal security invariants are in
+              <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#external-bots-claude-duet-grok-bot-openai-dot-meta-muse">External bots on GitHub</a>.
+            </p>
+          </section>
+        </details>
+
+        <nav class="doc-pager" aria-label="Pages">
+          <a href="../phone/" rel="prev"><span>Previous</span><b>Use it from your phone</b></a>
+          <a href="../avatars/" rel="next"><span>Next</span><b>Characters and outfits</b></a>
+        </nav>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <a class="brand" href="../../" aria-label="Harness Relay, home">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="../">Docs</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

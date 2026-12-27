@@ -7475,8 +7475,9 @@ export const zhTW = {
     copied: '已複製',
     publicOrigin: '公開 HTTPS 網域（選填）',
     publicOriginPlaceholder: 'https://relay.example.com',
-    publicOriginHint:
-      '雲端 Bot 需透過 HTTPS 連線。請僅將 /mcp/external 與 /.well-known/oauth-* 經 Tailscale Funnel 或 Cloudflare Tunnel 對外轉發，Web UI 與 /api/* 請維持私有。',
+    publicOriginHint: '雲端 Bot 需要從這台電腦以外連進來時才要填（只在本機測試可留空），Web UI 與 /api/* 請維持私有。',
+    publicOriginGuide: '一步步設定公開 HTTPS 網域（附截圖）',
+    publicOriginInvalid: '請輸入 https:// 開頭的網域（例如 https://relay.example.com，不要包含路徑或參數）。',
     safetyTitle: '安全與資源隔離',
     safetyNote:
       '外部 Bot 永遠無法取得完全存取、代為核准指令、送出寄件匣、讀取密鑰或執行固定指令；需要確認的操作會留在 Harness Relay 由你拍板。',
@@ -7530,6 +7531,9 @@ export const zhTW = {
     scopeWrite: '讀寫（可另啟動、回覆與停止自己的 Bot 任務）',
     webhookUrl: '主動回推 HTTPS Webhook（選填）',
     webhookUrlPlaceholder: 'https://hooks.example.com/trigger',
+    webhookUrlHint: '選填：任務完成或需要你核准時，自動透過 HTTPS 通知外部 Bot（附 HMAC-SHA256 簽章）。',
+    webhookUrlGuide: '一步步設定主動回推 HTTPS Webhook（附截圖）',
+    webhookUrlInvalid: '請輸入公開的 https:// Webhook 網址（不可使用 localhost、私網 IP 或網址內嵌帳密）。',
     createToken: '建立權杖',
     createdNotice: '以下憑證只顯示這一次，請立刻複製並妥善保存：',
     bearerToken: 'Bearer 權杖',

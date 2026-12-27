@@ -11,6 +11,7 @@ import type {
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { sectionId } from '../route';
+import { siteDocUrl } from '../siteDocs';
 import { Loading } from './Loading';
 import { SectionTitle } from './SectionTitle';
 
@@ -113,7 +114,7 @@ export function ExternalBotsCard() {
     setNote('');
     const originCheck = normalizeExternalBotPublicOrigin(publicOrigin);
     if (originCheck.error) {
-      setError(eb.publicOriginHint);
+      setError(eb.publicOriginInvalid);
       return;
     }
     const parsedBudget = defaultBudgetUsd.trim() ? Number(defaultBudgetUsd.trim()) : null;
@@ -150,7 +151,7 @@ export function ExternalBotsCard() {
     }
     const wh = normalizeExternalBotWebhookUrl(botWebhookUrl);
     if (wh.error) {
-      setError(eb.webhookUrl);
+      setError(eb.webhookUrlInvalid);
       return;
     }
     setBusy(true);
@@ -177,7 +178,7 @@ export function ExternalBotsCard() {
     setNote('');
     const wh = normalizeExternalBotWebhookUrl(editingWebhookUrl);
     if (wh.error) {
-      setError(eb.webhookUrl);
+      setError(eb.webhookUrlInvalid);
       return;
     }
     setBusy(true);
@@ -273,17 +274,25 @@ export function ExternalBotsCard() {
                   </button>
                 </div>
 
-                <label className="ext-bots-field">
-                  <span className="small">{eb.publicOrigin}</span>
+                <div className="ext-bots-field">
+                  <label className="small" htmlFor="ext-bot-public-origin">
+                    {eb.publicOrigin}
+                  </label>
                   <input
+                    id="ext-bot-public-origin"
                     type="url"
                     value={publicOrigin}
                     placeholder={eb.publicOriginPlaceholder}
                     disabled={busy}
                     onChange={(e) => setPublicOrigin(e.target.value)}
                   />
-                  <span className="muted small">{eb.publicOriginHint}</span>
-                </label>
+                  <p className="muted small ext-bots-field-hint">
+                    {eb.publicOriginHint}{' '}
+                    <a href={siteDocUrl(lang, 'externalBotHttpsSetup')} target="_blank" rel="noreferrer">
+                      {eb.publicOriginGuide}
+                    </a>
+                  </p>
+                </div>
               </div>
 
               <div className="ext-bots-section">
@@ -413,16 +422,25 @@ export function ExternalBotsCard() {
                       <option value="write">{eb.scopeWrite}</option>
                     </select>
                   </label>
-                  <label className="ext-bots-field">
-                    <span className="small">{eb.webhookUrl}</span>
+                  <div className="ext-bots-field">
+                    <label className="small" htmlFor="ext-bot-webhook-url">
+                      {eb.webhookUrl}
+                    </label>
                     <input
+                      id="ext-bot-webhook-url"
                       type="url"
                       value={botWebhookUrl}
                       placeholder={eb.webhookUrlPlaceholder}
                       disabled={busy}
                       onChange={(e) => setBotWebhookUrl(e.target.value)}
                     />
-                  </label>
+                    <p className="muted small ext-bots-field-hint">
+                      {eb.webhookUrlHint}{' '}
+                      <a href={siteDocUrl(lang, 'externalBotWebhookSetup')} target="_blank" rel="noreferrer">
+                        {eb.webhookUrlGuide}
+                      </a>
+                    </p>
+                  </div>
                 </div>
                 <div className="button-row">
                   <button type="button" className="ghost" disabled={busy || !botName.trim()} onClick={() => void createToken()}>
@@ -509,6 +527,11 @@ export function ExternalBotsCard() {
                                 disabled={busy}
                                 onChange={(e) => setEditingWebhookUrl(e.target.value)}
                               />
+                              <p className="muted small ext-bots-field-hint">
+                                <a href={siteDocUrl(lang, 'externalBotWebhookSetup')} target="_blank" rel="noreferrer">
+                                  {eb.webhookUrlGuide}
+                                </a>
+                              </p>
                               <div className="ext-bots-client-actions">
                                 <button
                                   type="button"

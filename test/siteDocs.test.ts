@@ -25,5 +25,9 @@ describe("the app's links to the website's docs", () => {
     expect(siteDocUrl('zh-TW', 'voiceSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/tools/#voice-setup`);
     expect(siteDocUrl('en', 'projectGoal')).toBe(`${HARNESS_RELAY_URL}docs/projects/#goal-examples`);
     expect(siteDocUrl('zh-TW', 'projectGoal')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/projects/#goal-examples`);
+    expect(siteDocUrl('en', 'externalBotHttpsSetup')).toBe(`${HARNESS_RELAY_URL}docs/external-bots/#external-bots-https`);
+    expect(siteDocUrl('zh-TW', 'externalBotHttpsSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#external-bots-https`);
+    expect(siteDocUrl('en', 'externalBotWebhookSetup')).toBe(`${HARNESS_RELAY_URL}docs/external-bots/#external-bots-webhook`);
+    expect(siteDocUrl('zh-TW', 'externalBotWebhookSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#external-bots-webhook`);
   });
 });

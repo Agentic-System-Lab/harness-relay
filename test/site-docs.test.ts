@@ -189,8 +189,8 @@ describe('the docs', () => {
 
   it("have the site's header and footer, which lead to the docs and blog from every page of the site", () => {
     const words = {
-      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Blog'],
-      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '教學文件', '部落格'],
+      en: ['Use cases', 'Members', 'Teams', 'Features', 'Personal bots', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Blog'],
+      'zh-TW': ['使用情境', '成員', '團隊', '功能', '個人助理', '安全', '常見問題', '快速開始', '教學文件', '部落格'],
     };
     const docsWord = { en: 'Docs', 'zh-TW': '文件' };
     const BLOG_URL = 'https://harnessrelay.substack.com/';
@@ -214,6 +214,7 @@ describe('the docs', () => {
         '#agents',
         '#teams',
         '#more',
+        '#external-bots',
         '#safety',
         '#faq',
         '#start',
@@ -227,6 +228,7 @@ describe('the docs', () => {
         page.file,
       ).toEqual([
         page.path === 'use-cases/' ? 'page' : undefined,
+        undefined,
         undefined,
         undefined,
         undefined,

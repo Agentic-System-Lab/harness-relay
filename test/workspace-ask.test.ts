@@ -1355,7 +1355,9 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
         DROP TABLE IF EXISTS external_bot_oauth_pending; DROP TABLE IF EXISTS external_bot_oauth_codes;
         DROP INDEX IF EXISTS external_bot_tokens_client; DROP TABLE IF EXISTS external_bot_tokens;
-        DROP TABLE IF EXISTS external_bot_clients; ALTER TABLE conversations DROP COLUMN bot_source;
+        DROP TABLE IF EXISTS external_bot_clients;
+        ALTER TABLE conversations DROP COLUMN bot_source;
+        ALTER TABLE conversation_groups DROP COLUMN bot_source;
         DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs;
         DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;
         DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals;
