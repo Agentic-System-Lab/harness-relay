@@ -293,13 +293,19 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     await panel.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('Overview for “Launch v2”', { timeout: TURN_MS });
 
-    // Sending a normal message to "All tasks" after closing the panel must NOT auto-open the lead answer panel.
+    // Sending a normal message to "All tasks" or a named task after closing the panel must NOT auto-open the lead answer panel.
     await panel.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(panel).toHaveCount(0);
     await composer.getByRole('combobox').selectOption('');
     await composer.getByRole('textbox').fill('Broadcast note for all tasks');
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.locator('.task-message').filter({ hasText: 'Broadcast note for all tasks' })).toBeVisible();
+    await expect(panel).toHaveCount(0);
+
+    await composer.getByRole('combobox').selectOption({ label: 'Auth API' });
+    await composer.getByRole('textbox').fill('Direct note for Auth API');
+    await composer.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.locator('.task-message').filter({ hasText: 'Direct note for Auth API' })).toBeVisible();
     await expect(panel).toHaveCount(0);
   });
 
