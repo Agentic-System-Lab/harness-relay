@@ -20,7 +20,7 @@ export interface PreviewObserveDeps {
 }
 
 const WEB_APP_INTENT_RE =
-  /\b(?:web\s*app|website|webpage|web\s*page|web\s*game|frontend|front-end|html|vite|react|vue|svelte|next\.?js|three\.?js|webgl|preview|landing\s*page|dashboard|spa)\b|網頁|網站|前端|預覽|介面|頁面/i;
+  /\b(?:web\s*app|website|webpage|web\s*page|web\s*game|frontend|front-end|html|vite|react|vue|svelte|next\.?js|three\.?js|webgl|landing\s*page|dashboard|spa)\b|網頁|網站|前端|網頁預覽|預覽網站/i;
 
 /** Whether a conversation has a previewable app candidate in its working directory, worktrees, edits, or user request. */
 export function conversationHasPreviewCandidate(conv: Conversation): boolean {

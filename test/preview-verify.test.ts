@@ -12,6 +12,7 @@ import {
   previewVerifyProxyAllowed,
   previewVerifyTool,
   resolveVerifyRoot,
+  startEphemeralPreviewServer,
   type PreviewBrowserCheckResult,
   type PreviewVerifyBrowserOptions,
 } from '../src/server/previewVerify';
@@ -106,16 +107,26 @@ describe('preview verification tool (preview_verify)', () => {
     expect(previewVerifyAllowed('conv-a', 'conv-a', 'read', 'container', 'read-only', false)).toBe(false);
     expect(previewVerifyAllowed('conv-a', 'conv-a', 'read', 'container', 'edit', false)).toBe(false);
     expect(previewVerifyAllowed('conv-a', 'conv-a', 'read', 'container', 'full', false)).toBe(true);
+
+    // Unattended runs never trigger ephemeral Docker/npm builds, but may verify static or existing previews.
+    expect(previewVerifyAllowed('conv-a', 'conv-a', 'read', 'static', 'read-only', false, true)).toBe(true);
+    expect(previewVerifyAllowed('conv-a', 'conv-a', 'read', 'container', 'read-only', true, true)).toBe(true);
+    expect(previewVerifyAllowed('conv-a', 'conv-a', 'read', 'build', 'edit', false, true)).toBe(false);
+    expect(previewVerifyAllowed('conv-a', 'conv-a', 'read', 'server', 'full', false, true)).toBe(false);
+    expect(previewVerifyAllowed('conv-a', 'conv-a', 'read', 'container', 'full', false, true)).toBe(false);
   });
 
-  it('enforces strict single-target proxy isolation in previewVerifyProxyAllowed()', () => {
+  it('enforces strict single-target proxy isolation in previewVerifyProxyAllowed() while allowing same-target ws CONNECT', () => {
     expect(previewVerifyProxyAllowed('p-123.localhost', 45123, 'p-123.localhost', 45123, false)).toBe(true);
     expect(previewVerifyProxyAllowed('P-123.LOCALHOST', 45123, 'p-123.localhost', 45123, false)).toBe(true);
-    // Rejects foreign hosts, Relay API port, HTTPS CONNECT tunnels, and empty targets.
+    // Same-target CONNECT is allowed so Chromium's ws:// upgrade to the single ephemeral loopback server works.
+    expect(previewVerifyProxyAllowed('p-123.localhost', 45123, 'p-123.localhost', 45123, true)).toBe(true);
+    // Rejects foreign hosts, Relay API port, foreign CONNECT tunnels, and empty targets.
     expect(previewVerifyProxyAllowed('cdn.jsdelivr.net', 45123, 'p-123.localhost', 45123, false)).toBe(false);
+    expect(previewVerifyProxyAllowed('cdn.jsdelivr.net', 443, 'p-123.localhost', 45123, true)).toBe(false);
     expect(previewVerifyProxyAllowed('127.0.0.1', 8787, 'p-123.localhost', 45123, false)).toBe(false);
     expect(previewVerifyProxyAllowed('p-123.localhost', 8787, 'p-123.localhost', 45123, false)).toBe(false);
-    expect(previewVerifyProxyAllowed('p-123.localhost', 45123, 'p-123.localhost', 45123, true)).toBe(false);
+    expect(previewVerifyProxyAllowed('p-123.localhost', 8787, 'p-123.localhost', 45123, true)).toBe(false);
     expect(previewVerifyProxyAllowed('p-123.localhost', 45123, '', 45123, false)).toBe(false);
     expect(previewVerifyProxyAllowed('p-123.localhost', 0, 'p-123.localhost', 0, false)).toBe(false);
   });
@@ -297,23 +308,26 @@ describe('preview verification tool (preview_verify)', () => {
       }),
     });
 
-    const res = await tool.run!({}, makeCtx('conv-sec', dirA, 'edit'));
+    const res = await tool.run!({ path: `/?token=${secretVal}` }, makeCtx('conv-sec', dirA, 'edit'));
     expect(res.text).not.toContain(secretVal);
     expect(res.text).toContain('<\\/preview_verification>');
     expect(res.text.match(/<\/preview_verification>/g)?.length).toBe(1);
   });
 
-  it('verifies files in the active team worktree before sharing rather than stale project root', async () => {
+  it('verifies files in the active team worktree (including subdirectories) before sharing rather than stale project root', async () => {
     // Project root has an old broken page; the team worktree has the newly fixed page.
     const worktreeDir = join(root, 'wt-team');
-    mkdirSync(worktreeDir, { recursive: true });
+    const nestedDir = join(worktreeDir, 'apps', 'web');
+    mkdirSync(nestedDir, { recursive: true });
     writeFileSync(join(dirA, 'index.html'), '<!doctype html><title>Stale Root</title>');
     writeFileSync(join(worktreeDir, 'index.html'), '<!doctype html><title>Fresh Worktree</title><body><p>Fixed</p></body>');
+    writeFileSync(join(nestedDir, 'index.html'), '<!doctype html><title>Nested Worktree App</title><body><p>Nested</p></body>');
 
     const conv = makeConv('conv-wt', dirA, 'edit');
     conv.worktrees = { [TEAM_WORKTREE]: [{ root: dirA, path: worktreeDir, branch: 'relay/team', base: 'abc', needsReset: false }] };
-    expect(resolveVerifyRoot(conv, worktreeDir)).toBe(TEAM_WORKTREE);
-    expect(resolveVerifyRoot(conv, dirA)).toBe('cwd');
+    expect(resolveVerifyRoot(conv, worktreeDir)).toEqual({ rootId: TEAM_WORKTREE, folderPrefix: '' });
+    expect(resolveVerifyRoot(conv, nestedDir)).toEqual({ rootId: TEAM_WORKTREE, folderPrefix: 'apps/web' });
+    expect(resolveVerifyRoot(conv, dirA)).toEqual({ rootId: 'cwd', folderPrefix: '' });
 
     let seenHtml = '';
     const tool = previewVerifyTool({
@@ -386,5 +400,115 @@ describe('preview verification tool (preview_verify)', () => {
     const wtConv = makeConv('conv-wt-cand', dirB, 'read-only');
     wtConv.worktrees = { [TEAM_WORKTREE]: [{ root: dirB, path: wtDir, branch: 'relay/team', base: 'abc', needsReset: false }] };
     expect(conversationHasPreviewCandidate(wtConv)).toBe(true);
+  });
+
+  it('forwards POST/PUT JSON bodies without prematurely aborting in startEphemeralPreviewServer()', async () => {
+    writeFileSync(join(dirA, 'package.json'), '{"scripts":{"start":"node server.js"}}');
+    let seenBody = '';
+    const ep = new AppPreviews('test-post-owner', async () => ({
+      request: async (r) => {
+        seenBody = await r.text();
+        return new Response(JSON.stringify({ echoed: seenBody }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+      stop: async () => {},
+    }));
+    let hostWithPort = '';
+    const srv = await startEphemeralPreviewServer(ep, () => hostWithPort);
+    hostWithPort = `p-posttest.localhost:${srv.port}`;
+    try {
+      const started = await ep.start(
+        'conv-post',
+        { root: dirA, folder: '', entry: 'package.json', mode: 'server' },
+        new URL(`http://${hostWithPort}`),
+        `http://127.0.0.1:${srv.port}`,
+        new AbortController().signal,
+      );
+      const openRes = await fetch(started.url);
+      expect(openRes.status).toBe(200);
+      const cookie = openRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+      const postRes = await fetch(`http://${hostWithPort}/api/submit`, {
+        method: 'POST',
+        headers: {
+          cookie,
+          origin: `http://${hostWithPort}`,
+          'sec-fetch-site': 'same-origin',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ hello: 'world' }),
+      });
+      expect(postRes.status).toBe(200);
+      expect(await postRes.json()).toEqual({ echoed: '{"hello":"world"}' });
+      expect(seenBody).toBe('{"hello":"world"}');
+    } finally {
+      await srv.close();
+      await ep.close();
+    }
+  });
+
+  it('observes an already-running subfolder preview on use_running: true even when workspace root has no entry, denies unattended npm builds, and enforces per-conv lock', async () => {
+    // Subfolder preview with NO root entry.
+    const sub = join(dirB, 'nested-site');
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(sub, 'index.html'), '<!doctype html><title>Subfolder Running</title><body><p>Live</p></body>');
+    await previews.start(
+      'conv-sub',
+      { root: dirB, folder: 'nested-site', entry: 'index.html', mode: 'static' },
+      new URL('http://p-sub.localhost:8787'),
+      'http://127.0.0.1:8787',
+      new AbortController().signal,
+    );
+    const convSub = makeConv('conv-sub', dirB, 'read-only');
+    const tool = previewVerifyTool({
+      owner: 'test-verify-owner',
+      previews,
+      getConversation: (id) => (id === 'conv-sub' ? convSub : undefined),
+      findBrowserBin: () => undefined,
+    });
+    const runningRes = await tool.run!({ use_running: true }, makeCtx('conv-sub', dirB, 'read-only'));
+    expect(runningRes.isError).toBeFalsy();
+    expect(runningRes.text).toContain('<preview_verification ok="true" mode="static"');
+    expect(runningRes.text).toContain('Observed already-running preview session.');
+
+    // Unattended run denies starting an ephemeral npm build when no preview is running.
+    writeFileSync(join(dirA, 'package.json'), '{"scripts":{"build":"vite build"}}');
+    writeFileSync(join(dirA, 'package-lock.json'), '{"lockfileVersion":3,"packages":{"":{}}}');
+    const convUnattended = makeConv('conv-unatt', dirA, 'edit');
+    const runtimeSpy = vi.fn();
+    const unattTool = previewVerifyTool({
+      owner: 'test-verify-owner',
+      previews,
+      getConversation: (id) => (id === 'conv-unatt' ? convUnattended : undefined),
+      runtime: runtimeSpy,
+      findBrowserBin: () => undefined,
+    });
+    const denied = await unattTool.run!({}, { ...makeCtx('conv-unatt', dirA, 'edit'), unattended: true });
+    expect(denied.text).toContain('"status": "denied"');
+    expect(denied.text).toContain('unattended');
+    expect(runtimeSpy).not.toHaveBeenCalled();
+
+    // Per-conversation concurrency lock rejects overlapping calls for the same conversation.
+    writeFileSync(join(dirA, 'index.html'), '<!doctype html><title>Lock</title><body>hi</body>');
+    let releaseCheck!: () => void;
+    const convLock = makeConv('conv-lock', dirA, 'edit');
+    const lockTool = previewVerifyTool({
+      owner: 'test-verify-owner',
+      previews,
+      getConversation: (id) => (id === 'conv-lock' ? convLock : undefined),
+      findBrowserBin: () => '/usr/bin/chromium',
+      runBrowserCheck: async () => {
+        await new Promise<void>((r) => (releaseCheck = r));
+        return { httpStatus: 200, consoleErrors: [], failedRequests: [], dom: healthyDom('Lock') };
+      },
+    });
+    const first = lockTool.run!({ entry: 'index.html' }, makeCtx('conv-lock', dirA, 'edit'));
+    await new Promise((r) => setTimeout(r, 30));
+    const second = await lockTool.run!({ entry: 'index.html' }, makeCtx('conv-lock', dirA, 'edit'));
+    expect(second.isError).toBe(true);
+    expect(second.text).toContain('already running');
+    releaseCheck();
+    expect((await first).text).toContain('<preview_verification ok="true"');
   });
 });

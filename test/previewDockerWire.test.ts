@@ -103,6 +103,26 @@ it('forwards HTTP with Host: localhost:<port> and normalizes same-origin redirec
       res.end();
       return;
     }
+    if (req.url === '/proto-rel-redirect') {
+      res.writeHead(302, { Location: `//${seenHost}/rel#top` });
+      res.end();
+      return;
+    }
+    if (req.url === '/ip-redirect') {
+      res.writeHead(302, { Location: `http://127.0.0.1:${port}/ip` });
+      res.end();
+      return;
+    }
+    if (req.url === '/v6-redirect') {
+      res.writeHead(302, { Location: `http://[::1]:${port}/v6` });
+      res.end();
+      return;
+    }
+    if (req.url === '/other-port-redirect') {
+      res.writeHead(302, { Location: `http://localhost:${port + 1}/other` });
+      res.end();
+      return;
+    }
     if (req.url === '/external-redirect') {
       res.writeHead(302, { Location: 'https://outside.example/phish' });
       res.end();
@@ -136,6 +156,11 @@ it('forwards HTTP with Host: localhost:<port> and normalizes same-origin redirec
   const localRedirect = await forward('/local-redirect');
   expect(localRedirect.status).toBe(302);
   expect(localRedirect.headers.get('location')).toBe('http://preview.invalid/after?ok=1');
+
+  expect((await forward('/proto-rel-redirect')).headers.get('location')).toBe('http://preview.invalid/rel#top');
+  expect((await forward('/ip-redirect')).headers.get('location')).toBe('http://preview.invalid/ip');
+  expect((await forward('/v6-redirect')).headers.get('location')).toBe('http://preview.invalid/v6');
+  expect((await forward('/other-port-redirect')).headers.get('location')).toBe(`http://localhost:${port + 1}/other`);
 
   const externalRedirect = await forward('/external-redirect');
   expect(externalRedirect.status).toBe(302);

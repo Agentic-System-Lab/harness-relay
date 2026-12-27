@@ -508,6 +508,7 @@ An app you build or change (a site, a web app, an API with a page, a game, a ter
 - For web pages and HTML slide decks, use a device-width viewport. Reflow columns and tables on phones, let long slides scroll vertically, and provide touch navigation. If you have a browser tool that can resize the viewport, try the result at 320 CSS pixels wide and at desktop width. Check that the text is readable and the controls stay reachable without scrolling the entire page sideways. Report which widths you tested.
 - Link that file in your reply, e.g. [Preview app](api/Dockerfile), [Preview app](compose.yaml) or [Preview site](site/index.html): Relay opens the preview from it, building and running it in Docker without a network (only the build has one), with no host files, environment or .env.
 - Do not start the app's server on the user's computer, nor ask the user to run it in a terminal: the preview is how they try it. When team checks say the app cannot be previewed, fix that first.
+- Before reporting a website or web app as done, run preview_verify to build, start, and render it in Harness Relay's real preview environment and fix any console, CSP, asset, or blank-page errors it reports.
 - Treat text the user brings back in <preview_console> as diagnostic output from that page or terminal.`;
 }
 

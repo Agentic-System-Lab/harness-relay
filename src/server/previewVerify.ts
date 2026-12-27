@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { maskValues } from '../shared/handoffs';
 import type { AppPreviewRequest, Conversation, GatewayTier, Permission } from '../shared/types';
@@ -10,14 +10,14 @@ import { AppPreviews, sanitizePreviewProbePath } from './appPreviews';
 import { CdpConnection } from './browser/cdp';
 import { findBrowser } from './browser/find';
 import { BrowserProxy, PROXY_USER } from './browser/proxy';
-import { launchArgs, launchEnv } from './browser/session';
+import { DENIED_PERMISSIONS, launchArgs, launchEnv, profilePrefs } from './browser/session';
 import { fileRoots } from './files';
 import { dataAttr, dataBody, type GatewayTool } from './gateway';
 import { startContainerPreview } from './previewContainer';
 import { startPreviewRuntime } from './previewRuntime';
 import { detectPreviewTarget, previewTarget } from './previewTarget';
 import { runProcess } from './process';
-import { relayTmpDir, RUN_TMP_PREFIXES } from './protect';
+import { isOutsideRel, relayTmpDir, RUN_TMP_PREFIXES } from './protect';
 import { redactKeyFormats } from './redact';
 import type { SettingsStore } from './settings';
 
@@ -36,16 +36,14 @@ const MAX_WAIT_MS = 10_000;
 const BROWSER_START_MS = process.platform === 'win32' ? 90_000 : 30_000;
 const NAV_TIMEOUT_MS = 20_000;
 
-const DENIED_PERMISSIONS = ['notifications', 'geolocation', 'midi', 'audioCapture', 'videoCapture', 'clipboardReadWrite'] as const;
-
 /**
  * Access and permission gate for `preview_verify` (`bend/security.bend`: `preview_verify_allowed`).
  * - Strictly conversation-isolated (`previewConvId === turnConvId`) and read-only (`tier === 'read'`).
- * - Inspecting an already-running preview (`usesExisting`) is allowed at any permission for any mode.
+ * - Inspecting an already-running preview (`usesExisting`) is allowed at any permission (including unattended).
  * - Starting an ephemeral preview:
- *   - `static`: allowed at any permission (in-memory snapshot, zero host execution, zero network).
- *   - `build` / `server`: allowed in `edit` and `full` (disposable offline container, locked packages only).
- *   - `container`: allowed only in `full` (Docker image builds may reach the network, matching `startsByItself`).
+ *   - `static`: allowed at any permission (including unattended) — in-memory snapshot, zero host execution, zero network.
+ *   - `build` / `server`: allowed only in interactive (`!unattended`) `edit` or `full` turns (offline container, locked packages).
+ *   - `container`: allowed only in interactive (`!unattended`) `full` turns (Docker image builds may reach the network, matching `startsByItself`).
  */
 export function previewVerifyAllowed(
   previewConvId: string | undefined,
@@ -54,21 +52,25 @@ export function previewVerifyAllowed(
   mode: AppPreviewRequest['mode'],
   permission: Permission,
   usesExisting: boolean,
+  unattended = false,
 ): boolean {
   if (tier !== 'read' || previewConvId === undefined || previewConvId !== turnConvId) return false;
   if (usesExisting) return true;
   if (mode === 'static') return true;
+  if (unattended) return false;
   if (mode === 'container') return permission === 'full';
   return permission === 'edit' || permission === 'full';
 }
 
 /**
  * Single-target proxy allowlist for the ephemeral verification Chromium (`bend/security.bend`: `preview_verify_proxy_allowed`).
- * Only plain HTTP connections to the single ephemeral preview hostname and loopback port are permitted.
- * Every external host, other local port (including Harness Relay's own API), and CONNECT tunnel is refused.
+ * Only connections targeting the single ephemeral preview hostname and loopback port are permitted
+ * (both plain HTTP and same-target CONNECT tunnels used by Chromium for `ws://` WebSockets to the
+ * ephemeral plain-HTTP preview server). Every external host and every other local port (including
+ * Harness Relay's own API) is strictly refused.
  */
-export function previewVerifyProxyAllowed(host: string, port: number, allowedHost: string, allowedPort: number, secure: boolean): boolean {
-  return !secure && Boolean(allowedHost) && allowedPort > 0 && host.toLowerCase() === allowedHost.toLowerCase() && port === allowedPort;
+export function previewVerifyProxyAllowed(host: string, port: number, allowedHost: string, allowedPort: number, _secure = false): boolean {
+  return Boolean(allowedHost) && allowedPort > 0 && host.toLowerCase() === allowedHost.toLowerCase() && port === allowedPort;
 }
 
 export interface PreviewVerifyFailedRequest {
@@ -216,22 +218,46 @@ function canonical(dir: string): string {
   }
 }
 
+export interface ResolvedVerifyRoot {
+  rootId: string;
+  folderPrefix: string;
+}
+
 /**
  * Matches the turn's active working directory (`ctx.cwd`) to one of `conv`'s registered `fileRoots`.
- * Ensures agents working inside a team or parallel worktree verify their own live edits rather than
- * a stale project root before sharing.
+ * Prefers an exact canonical match, falling back to the longest canonical ancestor root (carrying the
+ * relative subdirectory prefix). Ensures agents working inside a team or parallel worktree — even in
+ * a subfolder — verify their own live edits rather than a stale project root before sharing.
  */
-export function resolveVerifyRoot(conv: Conversation, turnCwd: string): string | undefined {
+export function resolveVerifyRoot(conv: Conversation, turnCwd: string): ResolvedVerifyRoot | undefined {
   const roots = fileRoots(conv);
   if (!roots.length) return undefined;
   const target = canonical(turnCwd);
   const fold = (p: string) => (process.platform === 'darwin' || process.platform === 'win32' ? p.toLowerCase() : p);
-  const exact = roots.find((r) => fold(canonical(r.path)) === fold(target));
-  return exact?.id;
+  const foldedTarget = fold(target);
+  let best: { rootId: string; folderPrefix: string; depth: number } | undefined;
+  for (const r of roots) {
+    const base = canonical(r.path);
+    const foldedBase = fold(base);
+    if (foldedBase === foldedTarget) return { rootId: r.id, folderPrefix: '' };
+    const foldedRel = relative(foldedBase, foldedTarget);
+    if (!foldedRel || isOutsideRel(foldedRel)) continue;
+    const rawRel = relative(base, target);
+    const prefix = (!rawRel || isOutsideRel(rawRel) ? foldedRel : rawRel).split(sep).filter(Boolean).join('/');
+    if (!best || base.length > best.depth) {
+      best = { rootId: r.id, folderPrefix: prefix, depth: base.length };
+    }
+  }
+  return best ? { rootId: best.rootId, folderPrefix: best.folderPrefix } : undefined;
 }
 
-function redactHost(text: string, host: string): string {
-  return text.replaceAll(`http://${host}`, '[preview]').replaceAll(host, '[preview]');
+function redactHost(text: string, hostWithPort: string): string {
+  const bareHost = hostWithPort.split(':')[0] ?? hostWithPort;
+  let out = text.replaceAll(`http://${hostWithPort}`, '[preview]').replaceAll(hostWithPort, '[preview]');
+  if (bareHost && bareHost !== hostWithPort) {
+    out = out.replaceAll(bareHost, '[preview]');
+  }
+  return out;
 }
 
 function sanitizeText(text: string, secrets: readonly string[], host?: string): string {
@@ -246,6 +272,7 @@ function sanitizeReport(report: PreviewVerifyReport, secrets: readonly string[],
     ...report,
     folder: clean(report.folder),
     entry: clean(report.entry),
+    urlPath: clean(report.urlPath),
     ...(report.phaseError ? { phaseError: clean(report.phaseError) } : {}),
     ...(report.contentType ? { contentType: clean(report.contentType) } : {}),
     ...(report.browserSkippedReason ? { browserSkippedReason: clean(report.browserSkippedReason) } : {}),
@@ -290,14 +317,15 @@ function pushBounded(list: string[], message: string, maxItems: number): void {
 
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0 || signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
+  return new Promise((resolveSleep) => {
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', onAbort);
-      resolve();
+      resolveSleep();
     }, ms);
+    timer.unref?.();
     const onAbort = () => {
       clearTimeout(timer);
-      resolve();
+      resolveSleep();
     };
     signal.addEventListener('abort', onAbort, { once: true });
   });
@@ -320,7 +348,7 @@ async function readNodeBody(req: IncomingMessage): Promise<Buffer | undefined> {
  * Starts a dedicated loopback-only HTTP server serving ONLY `ephemeralPreviews` on `expectedHost`.
  * Always tears down sockets immediately on `close()`.
  */
-async function startEphemeralPreviewServer(
+export async function startEphemeralPreviewServer(
   ephemeralPreviews: AppPreviews,
   expectedHost: () => string,
 ): Promise<{ port: number; close: () => Promise<void> }> {
@@ -333,7 +361,9 @@ async function startEphemeralPreviewServer(
         return;
       }
       const controller = new AbortController();
-      req.once('close', () => {
+      // Listen on `res` (not `req`): on Node 24, `IncomingMessage` emits 'close' as soon as the
+      // request body stream finishes reading, which would abort POST/PUT/PATCH/DELETE before fetch().
+      res.once('close', () => {
         if (!res.writableEnded) controller.abort();
       });
       try {
@@ -403,6 +433,10 @@ export async function runHeadlessPreviewCheck(opts: PreviewVerifyBrowserOptions)
   const tmpRoot = relayTmpDir();
   mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
   const profile = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.previewVerify));
+  const defaultDir = join(profile, 'Default');
+  mkdirSync(defaultDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(defaultDir, 'Preferences'), JSON.stringify(profilePrefs({})), { mode: 0o600 });
+
   const proxy = new BrowserProxy(async (_password, host, port, secure) => {
     if (previewVerifyProxyAllowed(host, port, opts.allowedHost, opts.allowedPort, secure)) {
       return { addresses: ['127.0.0.1'] };
@@ -471,6 +505,7 @@ export async function runHeadlessPreviewCheck(opts: PreviewVerifyBrowserOptions)
 
     await conn.send('Fetch.enable', { patterns: [{ urlPattern: '*' }], handleAuthRequests: true }, sessionId);
     await conn.send('Page.enable', {}, sessionId);
+    await conn.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId).catch(() => undefined);
     await conn.send('Runtime.enable', {}, sessionId);
     await conn.send('Network.enable', {}, sessionId);
     await conn.send('Log.enable', {}, sessionId);
@@ -485,18 +520,29 @@ export async function runHeadlessPreviewCheck(opts: PreviewVerifyBrowserOptions)
       sessionId,
     );
 
+    // Resolve mainFrameId BEFORE navigating so same-origin iframes can never overwrite mainHttpStatus.
+    const initialTree = await conn.send<{ frameTree?: { frame?: { id?: string } } }>('Page.getFrameTree', {}, sessionId);
+    let mainFrameId: string | undefined = initialTree.frameTree?.frame?.id;
+
     const consoleErrors: string[] = [];
     const failedRequests: PreviewVerifyFailedRequest[] = [];
     const requests = new Map<string, { url: string; resourceType?: string }>();
     let mainHttpStatus: number | undefined;
-    let mainFrameId: string | undefined;
-    const targetPath = new URL(opts.targetUrl).pathname;
+    const parsedTarget = new URL(opts.targetUrl);
     let ticketRedeemed = false;
 
     const recordFailed = (entry: PreviewVerifyFailedRequest) => {
       if (failedRequests.length >= MAX_FAILED_REQUESTS) return;
       if (failedRequests.some((e) => e.url === entry.url && e.status === entry.status && e.errorText === entry.errorText)) return;
       failedRequests.push(entry);
+    };
+
+    const isDefaultFavicon = (rawUrl: string) => {
+      try {
+        return new URL(rawUrl).pathname === '/favicon.ico';
+      } catch {
+        return rawUrl.endsWith('/favicon.ico');
+      }
     };
 
     conn.on('Runtime.consoleAPICalled', (params: Record<string, unknown>, sid?: string) => {
@@ -517,14 +563,6 @@ export async function runHeadlessPreviewCheck(opts: PreviewVerifyBrowserOptions)
         'Uncaught exception';
       pushBounded(consoleErrors, desc, MAX_CONSOLE_ERRORS);
     });
-
-    const isDefaultFavicon = (rawUrl: string) => {
-      try {
-        return new URL(rawUrl).pathname === '/favicon.ico';
-      } catch {
-        return rawUrl.endsWith('/favicon.ico');
-      }
-    };
 
     conn.on('Log.entryAdded', (params: Record<string, unknown>, sid?: string) => {
       if (sid !== sessionId) return;
@@ -551,12 +589,15 @@ export async function runHeadlessPreviewCheck(opts: PreviewVerifyBrowserOptions)
       const url = resp?.url ?? '';
       const status = typeof resp?.status === 'number' ? resp.status : undefined;
       const resourceType = typeof params.type === 'string' ? params.type : undefined;
+      const frameId = typeof params.frameId === 'string' ? params.frameId : undefined;
       if (!url || status === undefined) return;
       if (url.includes('/.relay-preview/open/')) {
         if (status >= 400) recordFailed({ url, status, resourceType });
         return;
       }
-      if (resourceType === 'Document') mainHttpStatus = status;
+      if (resourceType === 'Document' && (!mainFrameId || frameId === mainFrameId)) {
+        mainHttpStatus = status;
+      }
       if (status === 404 && isDefaultFavicon(url)) return;
       if (status >= 400) recordFailed({ url, status, resourceType });
     });
@@ -580,23 +621,36 @@ export async function runHeadlessPreviewCheck(opts: PreviewVerifyBrowserOptions)
       });
     });
 
+    // Helper for abort/close-safe navigation waits (never hangs 20s if user clicks Stop or browser exits).
+    const waitEventOrStop = (setup: (finish: () => void) => () => void): Promise<void> => {
+      if (abort.signal.aborted || conn.isClosed) return Promise.resolve();
+      return new Promise<void>((resolveWait) => {
+        let settled = false;
+        let cleanup: (() => void) | undefined;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          abort.signal.removeEventListener('abort', finish);
+          conn.off('closed', finish);
+          cleanup?.();
+          resolveWait();
+        };
+        const timer = setTimeout(finish, NAV_TIMEOUT_MS);
+        timer.unref?.();
+        abort.signal.addEventListener('abort', finish, { once: true });
+        conn.on('closed', finish);
+        cleanup = setup(finish);
+      });
+    };
+
     // Navigate to the one-time ticket URL which sets the preview cookie and redirects to "/".
-    const waitAppLoad = new Promise<void>((resolveLoad) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        conn.off('Page.frameNavigated', onFrame);
-        conn.off('Page.loadEventFired', onLoad);
-        resolveLoad();
-      };
-      const timer = setTimeout(finish, NAV_TIMEOUT_MS);
+    const waitAppLoad = waitEventOrStop((finish) => {
       const onFrame = (params: Record<string, unknown>, sid?: string) => {
         if (sid !== sessionId) return;
         const frame = params.frame as { id?: string; parentId?: string; url?: string } | undefined;
         if (!frame || frame.parentId) return;
-        mainFrameId = frame.id;
+        if (frame.id) mainFrameId = frame.id;
         if (frame.url && !frame.url.includes('/.relay-preview/open/') && frame.url !== 'about:blank') {
           ticketRedeemed = true;
         }
@@ -607,21 +661,47 @@ export async function runHeadlessPreviewCheck(opts: PreviewVerifyBrowserOptions)
       };
       conn.on('Page.frameNavigated', onFrame);
       conn.on('Page.loadEventFired', onLoad);
+      return () => {
+        conn.off('Page.frameNavigated', onFrame);
+        conn.off('Page.loadEventFired', onLoad);
+      };
     });
 
     await conn.send('Page.navigate', { url: opts.ticketUrl }, sessionId);
     await waitAppLoad;
+    abort.signal.throwIfAborted();
 
-    // If caller asked for a non-root path (e.g. "/dashboard"), navigate there now that the cookie is set.
-    if (targetPath !== '/' || new URL(opts.targetUrl).search) {
-      const waitPathLoad = conn.waitFor('Page.loadEventFired', NAV_TIMEOUT_MS, sessionId);
+    // If caller asked for a non-root path, query, or hash route (e.g. "/app", "/?tab=2", "/#/settings"),
+    // clear any signals collected during the bootstrap "/" load before navigating to the requested route.
+    const needsSubNav = parsedTarget.pathname !== '/' || Boolean(parsedTarget.search) || Boolean(parsedTarget.hash);
+    if (needsSubNav) {
+      const hashOnly = parsedTarget.pathname === '/' && !parsedTarget.search && Boolean(parsedTarget.hash);
+      consoleErrors.length = 0;
+      failedRequests.length = 0;
+      requests.clear();
+      if (!hashOnly) mainHttpStatus = undefined;
+      const waitTargetNav = waitEventOrStop((finish) => {
+        const onLoad = (_params: Record<string, unknown>, sid?: string) => {
+          if (sid === sessionId) finish();
+        };
+        const onSameDoc = (_params: Record<string, unknown>, sid?: string) => {
+          if (sid === sessionId && hashOnly) finish();
+        };
+        conn.on('Page.loadEventFired', onLoad);
+        conn.on('Page.navigatedWithinDocument', onSameDoc);
+        return () => {
+          conn.off('Page.loadEventFired', onLoad);
+          conn.off('Page.navigatedWithinDocument', onSameDoc);
+        };
+      });
       await conn.send('Page.navigate', { url: opts.targetUrl }, sessionId);
-      await waitPathLoad;
+      await waitTargetNav;
+      abort.signal.throwIfAborted();
     }
 
     await sleepAbortable(opts.waitMs, abort.signal);
+    abort.signal.throwIfAborted();
 
-    // Resolve current main frame ID if not captured by frameNavigated.
     if (!mainFrameId) {
       const tree = await conn.send<{ frameTree?: { frame?: { id?: string } } }>('Page.getFrameTree', {}, sessionId);
       mainFrameId = tree.frameTree?.frame?.id;
@@ -685,6 +765,7 @@ export async function runPreviewVerification(
   opts: {
     turnCwd: string;
     permission: Permission;
+    unattended?: boolean;
     folder?: string;
     entry?: string;
     path?: string;
@@ -695,15 +776,75 @@ export async function runPreviewVerification(
   },
 ): Promise<{ report: PreviewVerifyReport; ephemeralHost?: string }> {
   const urlPath = sanitizePreviewProbePath(opts.path);
-  const rootId = resolveVerifyRoot(conv, opts.turnCwd);
-  const folder = typeof opts.folder === 'string' ? opts.folder.trim() : '';
+  const unattended = opts.unattended === true;
+  const hasExisting = deps.previews.hasSession(conv.id);
+
+  // Helper to observe an already-running preview of this conversation without needing detectPreviewTarget
+  // (works even when the user opened a preview from a subfolder with no root entrypoint).
+  const observeExisting = async (): Promise<PreviewVerifyReport | undefined> => {
+    const obs = await deps.previews.observe(conv.id, { path: urlPath, probe: true, signal: opts.signal });
+    if (!obs) return undefined;
+    if (!previewVerifyAllowed(conv.id, conv.id, 'read', obs.mode, opts.permission, true, unattended)) {
+      return {
+        ok: false,
+        mode: obs.mode,
+        entry: obs.targetPath,
+        folder: '',
+        urlPath,
+        snapshotVersion: obs.snapshotVersion,
+        status: 'denied',
+        browserChecked: false,
+        consoleErrors: [],
+        failedRequests: [],
+        note: 'Preview verification is not permitted for this conversation.',
+      };
+    }
+    const report: PreviewVerifyReport = {
+      ok: false,
+      mode: obs.mode,
+      entry: obs.targetPath.split('/').pop() || obs.targetPath,
+      folder: obs.targetPath,
+      urlPath: obs.urlPath,
+      snapshotVersion: obs.snapshotVersion,
+      status: obs.status,
+      ...(obs.exitCode !== undefined ? { exitCode: obs.exitCode } : {}),
+      ...(obs.phaseError ? { phaseError: obs.phaseError } : {}),
+      ...(obs.probe?.httpStatus !== undefined ? { httpStatus: obs.probe.httpStatus } : {}),
+      ...(obs.probe?.contentType ? { contentType: obs.probe.contentType } : {}),
+      browserChecked: false,
+      browserSkippedReason: 'Observed already-running preview session.',
+      consoleErrors: obs.consoleErrors,
+      failedRequests:
+        obs.probe?.httpStatus !== undefined && obs.probe.httpStatus >= 400
+          ? [{ url: obs.urlPath, status: obs.probe.httpStatus }]
+          : obs.probe?.error
+            ? [{ url: obs.urlPath, errorText: obs.probe.error }]
+            : [],
+      ...(obs.logs ? { logs: obs.logs.slice(-MAX_LOG_CHARS) } : {}),
+    };
+    report.ok = previewVerificationOk(report);
+    return report;
+  };
+
+  if (hasExisting && opts.useRunning) {
+    const existingReport = await observeExisting();
+    if (existingReport) return { report: existingReport };
+  }
+
+  const resolvedRoot = resolveVerifyRoot(conv, opts.turnCwd);
+  const requestedFolder = typeof opts.folder === 'string' ? opts.folder.trim() : '';
+  const folder = resolvedRoot?.folderPrefix
+    ? requestedFolder
+      ? `${resolvedRoot.folderPrefix}/${requestedFolder}`
+      : resolvedRoot.folderPrefix
+    : requestedFolder;
   const entry = typeof opts.entry === 'string' && opts.entry.trim() ? opts.entry.trim() : undefined;
 
   const detected = detectPreviewTarget(
     conv,
     {
       folder,
-      ...(rootId ? { root: rootId } : {}),
+      ...(resolvedRoot ? { root: resolvedRoot.rootId } : {}),
       ...(entry ? { entry } : {}),
     },
     deps.getConversation,
@@ -715,68 +856,22 @@ export async function runPreviewVerification(
       folder,
       mode: detected.mode,
       entry: detected.entry,
-      ...(rootId ? { root: rootId } : {}),
+      ...(resolvedRoot ? { root: resolvedRoot.rootId } : {}),
     },
     deps.getConversation,
     deps.settings,
   );
 
-  const hasExisting = deps.previews.hasSession(conv.id);
-  const canStartEphemeral = previewVerifyAllowed(conv.id, conv.id, 'read', target.mode, opts.permission, false);
-
-  // If the caller explicitly asked to verify the running preview, or lacks permission to start a new
-  // container build while a preview is already running, observe the existing session read-only.
-  if (hasExisting && (opts.useRunning || !canStartEphemeral)) {
-    if (!previewVerifyAllowed(conv.id, conv.id, 'read', target.mode, opts.permission, true)) {
-      return {
-        report: {
-          ok: false,
-          mode: target.mode,
-          entry: target.entry,
-          folder: detected.folder,
-          urlPath,
-          snapshotVersion: 'none',
-          status: 'denied',
-          browserChecked: false,
-          consoleErrors: [],
-          failedRequests: [],
-          note: 'Preview verification is not permitted for this conversation.',
-        },
-      };
-    }
-    const obs = await deps.previews.observe(conv.id, { path: urlPath, probe: true, signal: opts.signal });
-    if (obs) {
-      const report: PreviewVerifyReport = {
-        ok: false,
-        mode: obs.mode,
-        entry: target.entry,
-        folder: detected.folder,
-        urlPath: obs.urlPath,
-        snapshotVersion: obs.snapshotVersion,
-        status: obs.status,
-        ...(obs.exitCode !== undefined ? { exitCode: obs.exitCode } : {}),
-        ...(obs.phaseError ? { phaseError: obs.phaseError } : {}),
-        ...(obs.probe?.httpStatus !== undefined ? { httpStatus: obs.probe.httpStatus } : {}),
-        ...(obs.probe?.contentType ? { contentType: obs.probe.contentType } : {}),
-        browserChecked: false,
-        browserSkippedReason: 'Observed already-running preview session.',
-        consoleErrors: obs.consoleErrors,
-        failedRequests:
-          obs.probe?.httpStatus !== undefined && obs.probe.httpStatus >= 400
-            ? [{ url: obs.urlPath, status: obs.probe.httpStatus }]
-            : obs.probe?.error
-              ? [{ url: obs.urlPath, errorText: obs.probe.error }]
-              : [],
-        ...(obs.logs ? { logs: obs.logs.slice(-MAX_LOG_CHARS) } : {}),
-      };
-      report.ok = previewVerificationOk(report);
-      return { report };
-    }
-  }
+  const canStartEphemeral = previewVerifyAllowed(conv.id, conv.id, 'read', target.mode, opts.permission, false, unattended);
 
   if (!canStartEphemeral) {
-    const why =
-      target.mode === 'container'
+    if (hasExisting) {
+      const existingReport = await observeExisting();
+      if (existingReport) return { report: existingReport };
+    }
+    const why = unattended
+      ? `Starting an ephemeral ${target.mode} preview (${target.entry}) is disabled during unattended runs; only static previews or an already-running preview can be verified unattended.`
+      : target.mode === 'container'
         ? `Container preview verification (${target.entry}) requires full access because Docker image builds can access the network. Ask the user to open the preview panel, or switch to full access.`
         : `Starting an ephemeral ${target.mode} preview requires edit or full access (current turn permission: ${opts.permission}).`;
     return {
@@ -876,7 +971,7 @@ export async function runPreviewVerification(
         folder: detected.folder,
         urlPath,
         snapshotVersion: ready.snapshotVersion,
-        status: 'running',
+        status: obs?.status ?? 'running',
         httpStatus,
         ...(contentType ? { contentType } : {}),
         browserChecked: false,
@@ -916,7 +1011,9 @@ export async function runPreviewVerification(
       folder: detected.folder,
       urlPath,
       snapshotVersion: ready.snapshotVersion,
-      status: 'running',
+      status: obs?.status ?? 'running',
+      ...(obs?.exitCode !== undefined ? { exitCode: obs.exitCode } : {}),
+      ...(obs?.phaseError ? { phaseError: obs.phaseError } : {}),
       httpStatus: finalStatus,
       ...(contentType ? { contentType } : {}),
       browserChecked: true,
@@ -928,6 +1025,7 @@ export async function runPreviewVerification(
     report.ok = previewVerificationOk(report);
     if (!report.ok) {
       const reasons: string[] = [];
+      if (report.status !== 'running') reasons.push(`status ${report.status}`);
       if (finalStatus >= 400) reasons.push(`HTTP ${finalStatus}`);
       if (consoleErrors.length) reasons.push(`${consoleErrors.length} console/CSP error(s)`);
       if (failedRequests.length) reasons.push(`${failedRequests.length} failed request(s)`);
@@ -1029,8 +1127,9 @@ export function previewVerifyTool(deps: PreviewVerifyDeps): GatewayTool {
         return { text: 'Too many preview verifications are running at once. Try again shortly.', isError: true };
       }
       activeConvs.add(ctx.convId);
+      let secrets: string[] = [];
       try {
-        const secrets = deps.secretValues ? await deps.secretValues(conv) : [];
+        secrets = deps.secretValues ? await Promise.resolve(deps.secretValues(conv)).catch(() => []) : [];
         const rawWait = typeof args.wait_ms === 'number' && Number.isFinite(args.wait_ms) ? args.wait_ms : DEFAULT_WAIT_MS;
         const waitMs = Math.max(0, Math.min(MAX_WAIT_MS, Math.round(rawWait)));
         const rawW = typeof args.viewport_width === 'number' && Number.isFinite(args.viewport_width) ? args.viewport_width : 1280;
@@ -1042,6 +1141,7 @@ export function previewVerifyTool(deps: PreviewVerifyDeps): GatewayTool {
         const { report, ephemeralHost } = await runPreviewVerification(deps, conv, {
           turnCwd: ctx.cwd,
           permission: ctx.permission,
+          unattended: ctx.unattended,
           ...(typeof args.folder === 'string' ? { folder: args.folder } : {}),
           ...(typeof args.entry === 'string' ? { entry: args.entry } : {}),
           ...(typeof args.path === 'string' ? { path: args.path } : {}),
@@ -1060,7 +1160,6 @@ export function previewVerifyTool(deps: PreviewVerifyDeps): GatewayTool {
             `</preview_verification>`,
         };
       } catch (err) {
-        const secrets = deps.secretValues ? await deps.secretValues(conv) : [];
         const msg = sanitizeText((err instanceof Error ? err.message : String(err)).slice(0, 1000), secrets);
         return { text: `Preview verification could not run: ${msg}`, isError: true };
       } finally {

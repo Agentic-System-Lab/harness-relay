@@ -11149,15 +11149,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const [mode, bendMode] of modes) {
           for (const [perm, bendPerm] of perms) {
             for (const existing of [false, true]) {
-              const expected = Boolean(sec.preview_verify_allowed!(sameConv, bendTier, bendMode, bendPerm, existing));
-              const actual = previewVerifyAllowed(sameConv ? 'conv-a' : 'conv-b', 'conv-a', tier, mode, perm, existing);
-              expect(actual, JSON.stringify({ sameConv, tier, mode, perm, existing })).toBe(expected);
+              for (const unattended of [false, true]) {
+                const expected = Boolean(sec.preview_verify_allowed!(sameConv, bendTier, bendMode, bendPerm, existing, unattended));
+                const actual = previewVerifyAllowed(sameConv ? 'conv-a' : 'conv-b', 'conv-a', tier, mode, perm, existing, unattended);
+                expect(actual, JSON.stringify({ sameConv, tier, mode, perm, existing, unattended })).toBe(expected);
+              }
             }
           }
         }
       }
     }
-    expect(previewVerifyAllowed(undefined, 'conv-a', 'read', 'static', 'full', false)).toBe(false);
+    expect(previewVerifyAllowed(undefined, 'conv-a', 'read', 'static', 'full', false, false)).toBe(false);
 
     for (const hostMatches of [false, true]) {
       for (const portMatches of [false, true]) {

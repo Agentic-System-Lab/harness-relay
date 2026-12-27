@@ -219,7 +219,7 @@ req.on('response', async res => {
     if (typeof headers.location === 'string' && (/^[a-z][a-z\\d+.-]*:/i.test(headers.location) || headers.location.startsWith('//'))) {
       try {
         const loc = new URL(headers.location, 'http://localhost:' + port);
-        if (loc.protocol === 'http:' && (loc.hostname === 'localhost' || loc.hostname === '127.0.0.1') && Number(loc.port || 80) === port) {
+        if (loc.protocol === 'http:' && (loc.hostname === 'localhost' || loc.hostname === '127.0.0.1' || loc.hostname === '[::1]') && Number(loc.port || 80) === port) {
           headers.location = 'http://preview.invalid' + loc.pathname + loc.search + loc.hash;
         }
       } catch {}

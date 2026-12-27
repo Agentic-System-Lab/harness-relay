@@ -145,6 +145,48 @@ describe('container previews', () => {
     expect(() => service.terminal('chat', plain.id, undefined)).toThrow(expect.objectContaining({ status: 404 }));
     await service.close();
   });
+
+  it('tracks container waitForReady() across building, page-ready, post-page crash, and abort', async () => {
+    mkdirSync(join(root, 'svc-ready'), { recursive: true });
+    writeFileSync(join(root, 'svc-ready', 'Dockerfile'), 'FROM scratch');
+    let emit!: (event: { type: string; phase?: string; code?: number; error?: string }) => void;
+    const service = new AppPreviews('relay', vi.fn(), Date.now, () => ({
+      request: async () => new Response('ok'),
+      stop: async () => {},
+      terminal: {
+        subscribe(cb) {
+          emit = cb as typeof emit;
+          return () => {};
+        },
+        input: () => true,
+        resize: async () => {},
+        run: async () => {},
+      },
+    }));
+    try {
+      await service.start(
+        'chat-ready',
+        { root, folder: 'svc-ready', entry: 'Dockerfile', mode: 'container' },
+        address(),
+        parent,
+        new AbortController().signal,
+      );
+      const waiting = service.waitForReady('chat-ready', new AbortController().signal);
+      emit({ type: 'phase', phase: 'running' });
+      emit({ type: 'page' });
+      expect(await waiting).toMatchObject({ ready: true, status: 'running' });
+
+      // If the container crashes after serving a page, waitForReady() must report ready: false.
+      emit({ type: 'phase', phase: 'exited', code: 137 });
+      expect(await service.waitForReady('chat-ready', new AbortController().signal)).toMatchObject({
+        ready: false,
+        status: 'exited',
+        exitCode: 137,
+      });
+    } finally {
+      await service.close();
+    }
+  });
 });
 
 describe('a preview still closing', () => {

@@ -563,9 +563,9 @@ def win_update_allowed(current: WinCurrentSig, installer_valid: Bool, signer_mat
 
 # End-to-end real-preview verification (`preview_verify`, src/server/previewVerify.ts).
 # Strictly conversation-isolated and read-only (`TierRead`).
-# Verifying an existing session or static preview is allowed at any permission;
-# starting an ephemeral npm (`build`/`server`) preview requires edit or full;
-# starting an ephemeral container (`Dockerfile`/`compose`) preview requires full (networked build).
+# Verifying an existing session or static preview is allowed at any permission (including unattended);
+# starting an ephemeral npm (`build`/`server`) preview requires interactive (`unattended = False`) edit or full;
+# starting an ephemeral container (`Dockerfile`/`compose`) preview requires interactive (`unattended = False`) full.
 type PreviewVerifyMode is Data:
   PVModeStatic{}
   PVModeBuild{}
@@ -582,31 +582,33 @@ def preview_verify_allowed(
   tier: GatewayTier,
   mode: PreviewVerifyMode,
   perm: PreviewVerifyPerm,
-  uses_existing: Bool
+  uses_existing: Bool,
+  unattended: Bool
 ) -> Bool:
-  match same_conversation tier mode perm uses_existing:
-    case True{} TierRead{} _ _ True{}:
+  match same_conversation tier mode perm uses_existing unattended:
+    case True{} TierRead{} _ _ True{} _:
       True{}
-    case True{} TierRead{} PVModeStatic{} _ False{}:
+    case True{} TierRead{} PVModeStatic{} _ False{} _:
       True{}
-    case True{} TierRead{} PVModeBuild{} PVPermEdit{} False{}:
+    case True{} TierRead{} PVModeBuild{} PVPermEdit{} False{} False{}:
       True{}
-    case True{} TierRead{} PVModeBuild{} PVPermFull{} False{}:
+    case True{} TierRead{} PVModeBuild{} PVPermFull{} False{} False{}:
       True{}
-    case True{} TierRead{} PVModeServer{} PVPermEdit{} False{}:
+    case True{} TierRead{} PVModeServer{} PVPermEdit{} False{} False{}:
       True{}
-    case True{} TierRead{} PVModeServer{} PVPermFull{} False{}:
+    case True{} TierRead{} PVModeServer{} PVPermFull{} False{} False{}:
       True{}
-    case True{} TierRead{} PVModeContainer{} PVPermFull{} False{}:
+    case True{} TierRead{} PVModeContainer{} PVPermFull{} False{} False{}:
       True{}
-    case _ _ _ _ _:
+    case _ _ _ _ _ _:
       False{}
 
 # Ephemeral verification Chromium proxy allowlist (`previewVerifyProxyAllowed()`, src/server/previewVerify.ts).
-# Only plain HTTP to the single ephemeral preview host and loopback port is permitted.
+# Only connections to the single ephemeral preview host and loopback port are permitted (covering
+# plain HTTP and same-target CONNECT tunnels Chromium uses for `ws://` WebSockets to that loopback port).
 def preview_verify_proxy_allowed(host_matches: Bool, port_matches: Bool, is_secure: Bool) -> Bool:
   match host_matches port_matches is_secure:
-    case True{} True{} False{}:
+    case True{} True{} _:
       True{}
     case _ _ _:
       False{}

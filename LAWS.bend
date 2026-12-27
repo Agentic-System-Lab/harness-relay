@@ -8332,51 +8332,78 @@ law preview_verify_denies_other_conversation:
   for mode: Sec.PreviewVerifyMode
   for perm: Sec.PreviewVerifyPerm
   for existing: Bool
-  {Sec.preview_verify_allowed(False{}, tier, mode, perm, existing) == False{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(False{}, tier, mode, perm, existing, unattended) == False{} : Bool}
 
 law preview_verify_denies_act_tier:
   for same: Bool
   for mode: Sec.PreviewVerifyMode
   for perm: Sec.PreviewVerifyPerm
   for existing: Bool
-  {Sec.preview_verify_allowed(same, Sec.TierAct{}, mode, perm, existing) == False{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, Sec.TierAct{}, mode, perm, existing, unattended) == False{} : Bool}
 
 law preview_verify_denies_send_tier:
   for same: Bool
   for mode: Sec.PreviewVerifyMode
   for perm: Sec.PreviewVerifyPerm
   for existing: Bool
-  {Sec.preview_verify_allowed(same, Sec.TierSend{}, mode, perm, existing) == False{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, Sec.TierSend{}, mode, perm, existing, unattended) == False{} : Bool}
 
 law preview_verify_container_requires_full_when_starting:
   for same: Bool
   for tier: Sec.GatewayTier
-  {Sec.preview_verify_allowed(same, tier, Sec.PVModeContainer{}, Sec.PVPermReadOnly{}, False{}) == False{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeContainer{}, Sec.PVPermReadOnly{}, False{}, unattended) == False{} : Bool}
 
 law preview_verify_container_denied_in_edit_when_starting:
   for same: Bool
   for tier: Sec.GatewayTier
-  {Sec.preview_verify_allowed(same, tier, Sec.PVModeContainer{}, Sec.PVPermEdit{}, False{}) == False{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeContainer{}, Sec.PVPermEdit{}, False{}, unattended) == False{} : Bool}
 
 law preview_verify_npm_build_denied_in_readonly_when_starting:
   for same: Bool
   for tier: Sec.GatewayTier
-  {Sec.preview_verify_allowed(same, tier, Sec.PVModeBuild{}, Sec.PVPermReadOnly{}, False{}) == False{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeBuild{}, Sec.PVPermReadOnly{}, False{}, unattended) == False{} : Bool}
 
 law preview_verify_npm_server_denied_in_readonly_when_starting:
   for same: Bool
   for tier: Sec.GatewayTier
-  {Sec.preview_verify_allowed(same, tier, Sec.PVModeServer{}, Sec.PVPermReadOnly{}, False{}) == False{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeServer{}, Sec.PVPermReadOnly{}, False{}, unattended) == False{} : Bool}
+
+law preview_verify_unattended_denies_ephemeral_container:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for perm: Sec.PreviewVerifyPerm
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeContainer{}, perm, False{}, True{}) == False{} : Bool}
+
+law preview_verify_unattended_denies_ephemeral_build:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for perm: Sec.PreviewVerifyPerm
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeBuild{}, perm, False{}, True{}) == False{} : Bool}
+
+law preview_verify_unattended_denies_ephemeral_server:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for perm: Sec.PreviewVerifyPerm
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeServer{}, perm, False{}, True{}) == False{} : Bool}
 
 law preview_verify_static_allowed_in_same_conv_read:
   for perm: Sec.PreviewVerifyPerm
   for existing: Bool
-  {Sec.preview_verify_allowed(True{}, Sec.TierRead{}, Sec.PVModeStatic{}, perm, existing) == True{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(True{}, Sec.TierRead{}, Sec.PVModeStatic{}, perm, existing, unattended) == True{} : Bool}
 
 law preview_verify_existing_allowed_in_same_conv_read:
   for mode: Sec.PreviewVerifyMode
   for perm: Sec.PreviewVerifyPerm
-  {Sec.preview_verify_allowed(True{}, Sec.TierRead{}, mode, perm, True{}) == True{} : Bool}
+  for unattended: Bool
+  {Sec.preview_verify_allowed(True{}, Sec.TierRead{}, mode, perm, True{}, unattended) == True{} : Bool}
 
 law preview_verify_proxy_blocks_foreign_host:
   for port_ok: Bool
@@ -8388,13 +8415,9 @@ law preview_verify_proxy_blocks_foreign_port:
   for sec: Bool
   {Sec.preview_verify_proxy_allowed(host_ok, False{}, sec) == False{} : Bool}
 
-law preview_verify_proxy_blocks_connect_tunnels:
-  for host_ok: Bool
-  for port_ok: Bool
-  {Sec.preview_verify_proxy_allowed(host_ok, port_ok, True{}) == False{} : Bool}
-
-law preview_verify_proxy_allows_exact_ephemeral_http:
-  {Sec.preview_verify_proxy_allowed(True{}, True{}, False{}) == True{} : Bool}
+law preview_verify_proxy_allows_exact_ephemeral_target:
+  for sec: Bool
+  {Sec.preview_verify_proxy_allowed(True{}, True{}, sec) == True{} : Bool}
 
 law preview_forward_runs_under_active_cap:
   for under_queue: Bool

@@ -412,6 +412,7 @@ export class AppPreviews {
             if (event.code !== undefined) session.exitCode = event.code;
             if (event.error) session.phaseError = event.error.slice(0, 1000);
             if (event.phase === 'failed' || event.phase === 'exited') {
+              session.pageSeen = false;
               for (const wake of session.readyWaiters) wake();
             }
           }
@@ -435,6 +436,7 @@ export class AppPreviews {
       if (target.mode !== 'container') {
         session.pageSeen = true;
         session.phase = 'running';
+        for (const wake of session.readyWaiters) wake();
       }
     })();
     try {
@@ -509,7 +511,7 @@ export class AppPreviews {
     if (!entry) return { ready: false, status: 'closed', logs: '', snapshotVersion: 'none' };
     const [previewId, s] = entry;
     const snap = () => ({
-      ready: s.pageSeen && !s.controller.signal.aborted && !s.closing,
+      ready: s.pageSeen && s.phase !== 'failed' && s.phase !== 'exited' && !s.controller.signal.aborted && !s.closing,
       status: s.controller.signal.aborted || s.closing ? ('closed' as const) : s.phase,
       ...(s.exitCode !== undefined ? { exitCode: s.exitCode } : {}),
       ...(s.phaseError ? { phaseError: s.phaseError } : {}),
