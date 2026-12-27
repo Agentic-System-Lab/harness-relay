@@ -21,6 +21,7 @@ import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
 import ./bend/ui_layout.bend as UiLayout
+import ./bend/task_map.bend as TaskMap
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -8953,3 +8954,67 @@ law side_panel_header_never_overlaps_adjacent:
   for pointer: UiLayout.PointerKind
   for ctrl: UiLayout.HeaderControlKind
   {UiLayout.header_no_adjacent_overlap(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
+
+# --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details (`src/web/taskMap.ts`) ---
+
+law task_map_complex_defaults_compact:
+  {TaskMap.resolved_density(TaskMap.CountAtLeast7{}, TaskMap.DensityAuto{}) == TaskMap.ModeCompact{} : TaskMap.DensityMode}
+
+law task_map_small_defaults_detailed:
+  {TaskMap.resolved_density(TaskMap.CountBelow7{}, TaskMap.DensityAuto{}) == TaskMap.ModeDetailed{} : TaskMap.DensityMode}
+
+law task_map_semantic_zoom_always_compacts:
+  for band: TaskMap.CountBand
+  for choice: TaskMap.DensityChoice
+  {TaskMap.effective_compact(band, choice, TaskMap.ZoomSemantic{}) == True{} : Bool}
+
+law task_map_bypass_shortcut_never_lit:
+  {TaskMap.edge_visual(TaskMap.EdgeShortcutBypass{}) == TaskMap.VisualOff{} : TaskMap.EdgeVisual}
+
+law task_map_direct_edge_always_on:
+  {TaskMap.edge_visual(TaskMap.EdgeDirect{}) == TaskMap.VisualOn{} : TaskMap.EdgeVisual}
+
+law task_map_chain_edge_soft_lit:
+  {TaskMap.edge_visual(TaskMap.EdgeChain{}) == TaskMap.VisualChain{} : TaskMap.EdgeVisual}
+
+law task_map_unrelated_node_always_dimmed:
+  {TaskMap.node_dimmed(TaskMap.RoleUnrelated{}) == True{} : Bool}
+
+law task_map_isolation_in_chain_always_visible:
+  for filt: TaskMap.MapFilter
+  for finished: Bool
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoInChain{}, filt, finished, attention) == True{} : Bool}
+
+law task_map_isolation_outside_chain_always_hidden:
+  for filt: TaskMap.MapFilter
+  for finished: Bool
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoOutsideChain{}, filt, finished, attention) == False{} : Bool}
+
+law task_map_active_filter_hides_finished:
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoOff{}, TaskMap.FilterActive{}, True{}, attention) == False{} : Bool}
+
+law task_map_attention_filter_requires_attention:
+  for finished: Bool
+  {TaskMap.task_visible(TaskMap.IsoOff{}, TaskMap.FilterAttention{}, finished, False{}) == False{} : Bool}
+
+law task_map_fullscreen_wide_nonblocking:
+  {TaskMap.details_mode(True{}, TaskMap.ViewportWide{}, True{}) == TaskMap.DetailsSideBySide{} : TaskMap.DetailsMode}
+
+law task_map_inline_preserves_modal_drawer:
+  for width: TaskMap.ViewportWidth
+  {TaskMap.details_mode(False{}, width, True{}) == TaskMap.DetailsModalDrawer{} : TaskMap.DetailsMode}
+
+law task_map_fullscreen_wide_escape_closes_details_first:
+  {TaskMap.fullscreen_escape_action(TaskMap.ViewportWide{}, True{}) == TaskMap.EscCloseDetails{} : TaskMap.EscapeAction}
+
+law task_map_hidden_chosen_never_drives_focus:
+  for has_chosen: Bool
+  {TaskMap.resolve_focus(has_chosen, False{}, False{}, False{}) == TaskMap.FocusNone{} : TaskMap.FocusTarget}
+
+law task_map_visible_chosen_wins_over_hover:
+  for has_hovered: Bool
+  for hovered_visible: Bool
+  {TaskMap.resolve_focus(True{}, True{}, has_hovered, hovered_visible) == TaskMap.FocusChosen{} : TaskMap.FocusTarget}
