@@ -203,17 +203,26 @@ ${READ_STDIN}
 const line = input.indexOf(10);
 const {method, path, headers} = JSON.parse(input.toString('utf8',0,line));
 const body = input.subarray(line+1);
-headers.host = 'preview.invalid';
+const port = Number(process.argv[1]) || ${APP_PORT};
+headers.host = 'localhost:' + port;
 if (body.length) headers['content-length'] = String(body.length);
 const timeout = setTimeout(() => process.exit(1), 12000);
 // The app's port inside the namespace: the one argument after the program, else PORT's default.
-const req = http.request({hostname:'127.0.0.1', port:Number(process.argv[1]) || ${APP_PORT}, method, path, headers, maxHeaderSize:16384});
+const req = http.request({hostname:'127.0.0.1', port, method, path, headers, maxHeaderSize:16384});
 req.on('error', error => { console.error(error.message); process.exit(1); });
 req.on('response', async res => {
   try {
     const headers = {};
     for (const name of ${JSON.stringify(RESPONSE_HEADERS)}) {
       if (typeof res.headers[name] === 'string') headers[name] = res.headers[name];
+    }
+    if (typeof headers.location === 'string' && (/^[a-z][a-z\\d+.-]*:/i.test(headers.location) || headers.location.startsWith('//'))) {
+      try {
+        const loc = new URL(headers.location, 'http://localhost:' + port);
+        if (loc.protocol === 'http:' && (loc.hostname === 'localhost' || loc.hostname === '127.0.0.1' || loc.hostname === '[::1]') && Number(loc.port || 80) === port) {
+          headers.location = 'http://preview.invalid' + loc.pathname + loc.search + loc.hash;
+        }
+      } catch {}
     }
     process.stdout.write(JSON.stringify({status:res.statusCode,headers}) + '\\n');
     let size = 0;

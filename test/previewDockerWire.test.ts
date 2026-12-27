@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer, type Server } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
-import { TCP_PIPE, WAIT_PORT } from '../src/server/previewDockerWire';
+import { decodePreviewResponse, encodePreviewRequest, FORWARD_HTTP, TCP_PIPE, WAIT_PORT } from '../src/server/previewDockerWire';
 import { slow } from './timeouts';
 
 // The port check runs in the forwarder as `node --input-type=module -e WAIT_PORT <port> <seconds>`,
 // with its stdin held open by Relay while it waits. Here it runs on this computer's Node.
 
-const servers: Server[] = [];
+const servers: (Server | HttpServer)[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
@@ -91,4 +92,77 @@ it('ends with 1 when nothing listens on the app’s port', async () => {
   const port = await freePort();
   const child = spawn(process.execPath, ['--input-type=module', '-e', TCP_PIPE, String(port)], { stdio: ['pipe', 'ignore', 'ignore'] });
   expect(await new Promise<number | null>((resolve) => child.on('exit', resolve))).toBe(1);
+});
+
+it('forwards HTTP with Host: localhost:<port> and normalizes same-origin redirects while keeping external ones untouched', async () => {
+  let seenHost = '';
+  const server = createHttpServer((req, res) => {
+    seenHost = req.headers.host ?? '';
+    if (req.url === '/local-redirect') {
+      res.writeHead(302, { Location: `http://${seenHost}/after?ok=1` });
+      res.end();
+      return;
+    }
+    if (req.url === '/proto-rel-redirect') {
+      res.writeHead(302, { Location: `//${seenHost}/rel#top` });
+      res.end();
+      return;
+    }
+    if (req.url === '/ip-redirect') {
+      res.writeHead(302, { Location: `http://127.0.0.1:${port}/ip` });
+      res.end();
+      return;
+    }
+    if (req.url === '/v6-redirect') {
+      res.writeHead(302, { Location: `http://[::1]:${port}/v6` });
+      res.end();
+      return;
+    }
+    if (req.url === '/other-port-redirect') {
+      res.writeHead(302, { Location: `http://localhost:${port + 1}/other` });
+      res.end();
+      return;
+    }
+    if (req.url === '/external-redirect') {
+      res.writeHead(302, { Location: 'https://outside.example/phish' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('host=' + seenHost);
+  });
+  servers.push(server);
+  const port = await new Promise<number>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port)),
+  );
+
+  const forward = async (path: string) => {
+    const stdin = await encodePreviewRequest(new Request(`http://preview.invalid${path}`));
+    const child = spawn(process.execPath, ['--input-type=module', '-e', FORWARD_HTTP, String(port)], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const chunks: Buffer[] = [];
+    child.stdout.on('data', (c: Buffer) => chunks.push(c));
+    child.stdin.end(stdin);
+    const code = await new Promise<number | null>((resolve) => child.on('exit', resolve));
+    expect(code).toBe(0);
+    return decodePreviewResponse(Buffer.concat(chunks), 'GET');
+  };
+
+  const ok = await forward('/');
+  expect(ok.status).toBe(200);
+  expect(await ok.text()).toBe(`host=localhost:${port}`);
+
+  const localRedirect = await forward('/local-redirect');
+  expect(localRedirect.status).toBe(302);
+  expect(localRedirect.headers.get('location')).toBe('http://preview.invalid/after?ok=1');
+
+  expect((await forward('/proto-rel-redirect')).headers.get('location')).toBe('http://preview.invalid/rel#top');
+  expect((await forward('/ip-redirect')).headers.get('location')).toBe('http://preview.invalid/ip');
+  expect((await forward('/v6-redirect')).headers.get('location')).toBe('http://preview.invalid/v6');
+  expect((await forward('/other-port-redirect')).headers.get('location')).toBe(`http://localhost:${port + 1}/other`);
+
+  const externalRedirect = await forward('/external-redirect');
+  expect(externalRedirect.status).toBe(302);
+  expect(externalRedirect.headers.get('location')).toBe('https://outside.example/phish');
 });

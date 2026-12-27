@@ -44,7 +44,8 @@ const KIND_HELP: Record<ReviewKind, string> = {
   risk: 'a bug, a security problem, data loss, a destructive or irreversible step, or a change beyond what was asked',
   decision: 'something the user has to decide or choose before the work can go on',
   conflict: 'members disagree, or a reply contradicts an earlier one',
-  verify: 'a claim, assumption or result to check before relying on it (untested code, guessed facts, a step that failed or was skipped)',
+  verify:
+    'a claim, assumption or result to check before relying on it (untested code, a website or web app reported done without running preview_verify or with unresolved preview errors, guessed facts, a step that failed or was skipped)',
   note: 'anything else the user would regret missing',
 };
 

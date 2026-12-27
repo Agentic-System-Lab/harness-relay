@@ -11087,3 +11087,177 @@ def Laws.pending_messages_stay_collapsed_within_preview_unless_expanded(has_targ
     case False{}:
       {==}
 
+def Laws.preview_verify_denies_other_conversation(tier, mode, perm, existing, unattended):
+  {==}
+
+def Laws.preview_verify_denies_act_tier(same, mode, perm, existing, unattended):
+  match same:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_verify_denies_send_tier(same, mode, perm, existing, unattended):
+  match same:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_verify_container_requires_full_when_starting(same, tier, unattended):
+  match same tier:
+    case True{} Sec.TierRead{}:
+      {==}
+    case True{} Sec.TierAct{}:
+      {==}
+    case True{} Sec.TierSend{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.preview_verify_container_denied_in_edit_when_starting(same, tier, unattended):
+  match same tier:
+    case True{} Sec.TierRead{}:
+      {==}
+    case True{} Sec.TierAct{}:
+      {==}
+    case True{} Sec.TierSend{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.preview_verify_npm_build_denied_in_readonly_when_starting(same, tier, unattended):
+  match same tier:
+    case True{} Sec.TierRead{}:
+      {==}
+    case True{} Sec.TierAct{}:
+      {==}
+    case True{} Sec.TierSend{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.preview_verify_npm_server_denied_in_readonly_when_starting(same, tier, unattended):
+  match same tier:
+    case True{} Sec.TierRead{}:
+      {==}
+    case True{} Sec.TierAct{}:
+      {==}
+    case True{} Sec.TierSend{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.preview_verify_unattended_denies_ephemeral_container(same, tier, perm):
+  match same tier perm:
+    case True{} Sec.TierRead{} Sec.PVPermReadOnly{}:
+      {==}
+    case True{} Sec.TierRead{} Sec.PVPermEdit{}:
+      {==}
+    case True{} Sec.TierRead{} Sec.PVPermFull{}:
+      {==}
+    case True{} Sec.TierAct{} _:
+      {==}
+    case True{} Sec.TierSend{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.preview_verify_unattended_denies_ephemeral_build(same, tier, perm):
+  match same tier perm:
+    case True{} Sec.TierRead{} Sec.PVPermReadOnly{}:
+      {==}
+    case True{} Sec.TierRead{} Sec.PVPermEdit{}:
+      {==}
+    case True{} Sec.TierRead{} Sec.PVPermFull{}:
+      {==}
+    case True{} Sec.TierAct{} _:
+      {==}
+    case True{} Sec.TierSend{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.preview_verify_unattended_denies_ephemeral_server(same, tier, perm):
+  match same tier perm:
+    case True{} Sec.TierRead{} Sec.PVPermReadOnly{}:
+      {==}
+    case True{} Sec.TierRead{} Sec.PVPermEdit{}:
+      {==}
+    case True{} Sec.TierRead{} Sec.PVPermFull{}:
+      {==}
+    case True{} Sec.TierAct{} _:
+      {==}
+    case True{} Sec.TierSend{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.preview_verify_static_allowed_in_same_conv_read(perm, existing, unattended):
+  match perm existing:
+    case Sec.PVPermReadOnly{} True{}:
+      {==}
+    case Sec.PVPermReadOnly{} False{}:
+      {==}
+    case Sec.PVPermEdit{} True{}:
+      {==}
+    case Sec.PVPermEdit{} False{}:
+      {==}
+    case Sec.PVPermFull{} True{}:
+      {==}
+    case Sec.PVPermFull{} False{}:
+      {==}
+
+def Laws.preview_verify_existing_allowed_in_same_conv_read(mode, perm, unattended):
+  match mode perm:
+    case Sec.PVModeStatic{} Sec.PVPermReadOnly{}:
+      {==}
+    case Sec.PVModeStatic{} Sec.PVPermEdit{}:
+      {==}
+    case Sec.PVModeStatic{} Sec.PVPermFull{}:
+      {==}
+    case Sec.PVModeBuild{} Sec.PVPermReadOnly{}:
+      {==}
+    case Sec.PVModeBuild{} Sec.PVPermEdit{}:
+      {==}
+    case Sec.PVModeBuild{} Sec.PVPermFull{}:
+      {==}
+    case Sec.PVModeServer{} Sec.PVPermReadOnly{}:
+      {==}
+    case Sec.PVModeServer{} Sec.PVPermEdit{}:
+      {==}
+    case Sec.PVModeServer{} Sec.PVPermFull{}:
+      {==}
+    case Sec.PVModeContainer{} Sec.PVPermReadOnly{}:
+      {==}
+    case Sec.PVModeContainer{} Sec.PVPermEdit{}:
+      {==}
+    case Sec.PVModeContainer{} Sec.PVPermFull{}:
+      {==}
+
+def Laws.preview_verify_proxy_blocks_foreign_host(port_ok, sec):
+  {==}
+
+def Laws.preview_verify_proxy_blocks_foreign_port(host_ok, sec):
+  match host_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_verify_proxy_allows_exact_ephemeral_target(sec):
+  match sec:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_forward_runs_under_active_cap(under_queue):
+  {==}
+
+def Laws.preview_forward_queues_at_active_cap_under_queue_cap():
+  {==}
+
+def Laws.preview_forward_rejects_past_both_caps():
+  {==}
+

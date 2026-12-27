@@ -142,9 +142,33 @@ export async function cleanupPreviewRuntimes(owner: string): Promise<void> {
   await sweepPreviewResources(await localDocker(), 'label=' + label);
 }
 
+/** Maximum concurrent `docker exec` HTTP forwarding processes per preview container. */
+export const PREVIEW_FORWARD_ACTIVE = 8;
+/** Maximum queued HTTP requests waiting for a forwarding slot (total bounded to 64). */
+export const PREVIEW_FORWARD_QUEUE = 56;
+
+export type PreviewForwardDecision = 'run' | 'queue' | 'reject';
+
+/**
+ * Bounded concurrency admission for `previewForwarder()` (`bend/security.bend`: `preview_forward_decision`).
+ * Keeps active `docker exec` subprocesses capped at `maxActive`, queues HTTP/2 asset bursts up to `maxQueue`
+ * instead of failing immediately with 429, and rejects past the total bound.
+ */
+export function previewForwardDecision(
+  active: number,
+  queued: number,
+  maxActive = PREVIEW_FORWARD_ACTIVE,
+  maxQueue = PREVIEW_FORWARD_QUEUE,
+): PreviewForwardDecision {
+  if (active < maxActive) return 'run';
+  if (queued < maxQueue) return 'queue';
+  return 'reject';
+}
+
 /**
  * HTTP to an app through the fixed forwarder program, run with `exec` in a container that shares
- * the app's network namespace, on `port` there. At most 8 requests at a time.
+ * the app's network namespace, on `port` there. At most `PREVIEW_FORWARD_ACTIVE` (8) exec processes
+ * run at once; additional requests queue FIFO up to `PREVIEW_FORWARD_QUEUE` (56) before returning 429.
  */
 export function previewForwarder(
   exec: (args: string[], options: DockerOptions) => Promise<SpawnResult>,
@@ -152,10 +176,35 @@ export function previewForwarder(
   port: number,
 ): (request: Request) => Promise<Response> {
   let active = 0;
+  const queue: Array<() => void> = [];
+  const release = () => {
+    const next = queue.shift();
+    if (next) next();
+    else active--;
+  };
   return async (request) => {
     if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(request.method)) return new Response(null, { status: 405 });
-    if (active >= 8) return new Response(null, { status: 429 });
-    active++;
+    const decision = previewForwardDecision(active, queue.length);
+    if (decision === 'reject') return new Response(null, { status: 429 });
+    if (decision === 'run') {
+      active++;
+    } else {
+      const waitSignal = AbortSignal.any([request.signal, lifetime]);
+      if (waitSignal.aborted) throw new DOMException('Aborted', 'AbortError');
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          const idx = queue.indexOf(grant);
+          if (idx >= 0) queue.splice(idx, 1);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        const grant = () => {
+          waitSignal.removeEventListener('abort', onAbort);
+          resolve();
+        };
+        waitSignal.addEventListener('abort', onAbort, { once: true });
+        queue.push(grant);
+      });
+    }
     try {
       const requestSignal = AbortSignal.any([request.signal, lifetime, AbortSignal.timeout(15000)]);
       const stdin = await encodePreviewRequest(request, requestSignal);
@@ -172,7 +221,7 @@ export function previewForwarder(
       if (result.stdoutTruncated) throw new Error(t().previewDocker.responseSize);
       return decodePreviewResponse(result.stdoutBytes, request.method);
     } finally {
-      active--;
+      release();
     }
   };
 }
