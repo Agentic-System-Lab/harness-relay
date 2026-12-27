@@ -148,7 +148,16 @@ export const en: Messages = {
   app: {
     openSidebar: 'Open menu',
     openSidebarDecisions: (n) => `Open menu, ${n === 1 ? '1 thing needs' : `${n} things need`} your decision`,
-    openSidebarUnread: (n) => `Open menu (${n} unread ${n === 1 ? 'notification' : 'notifications'})`,
+    openSidebarInbox: (counts) => {
+      if (!counts.total) return 'Open menu';
+      const parts: string[] = [];
+      if (counts.attention > 0) parts.push(`${counts.attention} needs attention`);
+      if (counts.notifications > 0)
+        parts.push(`${counts.notifications} unread ${counts.notifications === 1 ? 'notification' : 'notifications'}`);
+      if (counts.suggestions > 0) parts.push(`${counts.suggestions} ${counts.suggestions === 1 ? 'suggestion' : 'suggestions'}`);
+      if (parts.length === 1) return `Open menu (${parts[0]})`;
+      return `Open menu (${counts.total}: ${parts.join(', ')})`;
+    },
     collapseSidebar: 'Collapse sidebar',
     expandSidebar: 'Expand sidebar',
   },
@@ -6786,7 +6795,6 @@ export const en: Messages = {
   },
 
   inbox: {
-    open: (unread) => (unread ? `Notifications (${unread} unread)` : 'Notifications'),
     openSummary: (counts) => {
       if (!counts.total) return 'Notifications';
       const parts: string[] = [];
@@ -6812,6 +6820,7 @@ export const en: Messages = {
     tabAttention: 'Needs attention',
     tabSuggestions: 'Suggestions',
     attentionEmpty: 'Nothing needs your attention right now.',
+    attentionTruncated: (shown, total) => `Showing top ${shown} of ${total} items.`,
     suggestionsEmpty: 'No suggestions to explore right now.',
   },
 

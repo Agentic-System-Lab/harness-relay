@@ -334,5 +334,33 @@ describe('the notification inbox in the page', () => {
     expect(shouldMarkSuggestionsRead(true, 'notifications', 2)).toBe(false);
     expect(shouldMarkSuggestionsRead(true, 'suggestions', 0)).toBe(false);
     expect(shouldMarkSuggestionsRead(true, 'suggestions', 2)).toBe(true);
+
+    // defaultInboxTab prefers active Suggestions over read-only Notifications history, and read history over empty.
+    expect(defaultInboxTab({ attention: 0, notifications: 0, suggestions: 1, readNotifications: 4 })).toBe('suggestions');
+    expect(defaultInboxTab({ attention: 0, notifications: 0, suggestions: 0, readNotifications: 4 })).toBe('notifications');
+    expect(defaultInboxTab({ attention: 0, notifications: 0, suggestions: 0, readNotifications: 0 })).toBe('attention');
+
+    // Combined bell total caps at 99+.
+    const large = inboxCounts({ unread: 40, attentionCount: 55, suggestionsCount: 10 });
+    expect(large.total).toBe(105);
+    expect(badgeText(large.total)).toBe('99+');
+
+    // Mobile menu button aria-label accurately reflects each category without mislabeling attention/suggestions as unread notifications.
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 0 }))).toBe('Open menu');
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 1 }))).toBe('Open menu (1 unread notification)');
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 3 }))).toBe('Open menu (3 unread notifications)');
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 0, attentionCount: 24 }))).toBe('Open menu (24 needs attention)');
+    expect(
+      en.app.openSidebarInbox(inboxCounts({ unread: 0, suggestionsCount: 1, suggestions: { unread: 1, newest: 's', topic: 't' } })),
+    ).toBe('Open menu (1 suggestion)');
+    expect(en.app.openSidebarInbox(inboxCounts({ unread: 0, attentionCount: 24, suggestionsCount: 5 }))).toBe(
+      'Open menu (29: 24 needs attention, 5 suggestions)',
+    );
+    expect(zhTW.app.openSidebarInbox(inboxCounts({ unread: 0 }))).toBe('開啟選單');
+    expect(zhTW.app.openSidebarInbox(inboxCounts({ unread: 2 }))).toBe('開啟選單（2 則未讀通知）');
+    expect(zhTW.app.openSidebarInbox(inboxCounts({ unread: 0, attentionCount: 24 }))).toBe('開啟選單（24 項需要你處理）');
+    expect(zhTW.app.openSidebarInbox(inboxCounts({ unread: 0, attentionCount: 24, suggestionsCount: 5 }))).toBe(
+      '開啟選單（29：需要你處理 24、探索建議 5）',
+    );
   });
 });

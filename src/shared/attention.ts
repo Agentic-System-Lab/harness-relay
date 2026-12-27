@@ -109,9 +109,11 @@ export interface AttentionExpiredApprovalSource {
   expiredAt: number;
 }
 
+export type AttentionBoard = Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'>;
+
 export interface AttentionSources {
   conversations: readonly ConversationSummary[];
-  boards: readonly { groupId: string; groupName: string; board: TaskBoard }[];
+  boards: readonly { groupId: string; groupName: string; board: AttentionBoard }[];
   replyTimeouts?: readonly AttentionReplyTimeoutSource[];
   outbox?: readonly AttentionOutboxSource[];
   briefs?: readonly AttentionBriefSource[];

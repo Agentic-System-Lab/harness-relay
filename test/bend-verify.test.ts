@@ -11149,17 +11149,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(ts === 'branched' ? 'ConfirmBranched' : 'ConfirmPlain').toBe(bend.$);
     }
 
-    // Default inbox category tab & notification footer visibility cross-checks.
+    // Default inbox category tab & notification footer visibility cross-checks (all 16 states including read-only history).
     for (const hasNotif of [false, true]) {
       for (const hasAttn of [false, true]) {
         for (const hasSugg of [false, true]) {
-          const ts = defaultInboxTab({
-            notifications: hasNotif ? 2 : 0,
-            attention: hasAttn ? 5 : 0,
-            suggestions: hasSugg ? 1 : 0,
-          });
-          const bend = feat.default_inbox_tab!(hasNotif, hasAttn, hasSugg) as { $: string };
-          expect(ts === 'notifications' ? 'TabNotifications' : ts === 'attention' ? 'TabAttention' : 'TabSuggestions').toBe(bend.$);
+          for (const hasReadNotif of [false, true]) {
+            const ts = defaultInboxTab({
+              notifications: hasNotif ? 2 : 0,
+              attention: hasAttn ? 5 : 0,
+              suggestions: hasSugg ? 1 : 0,
+              readNotifications: hasReadNotif ? 3 : 0,
+            });
+            const bend = feat.default_inbox_tab!(hasNotif, hasAttn, hasSugg, hasReadNotif) as { $: string };
+            expect(ts === 'notifications' ? 'TabNotifications' : ts === 'attention' ? 'TabAttention' : 'TabSuggestions').toBe(bend.$);
+          }
         }
       }
     }

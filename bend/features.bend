@@ -1670,22 +1670,25 @@ def chat_delete_confirm_kind(has_branches: Bool) -> ChatDeleteConfirm:
 
 # Mirrors `defaultInboxTab()` and `inboxShowsNotificationActions()` in `src/web/inbox.ts`:
 # Single-row inbox category tabs order Needs attention -> Notifications -> Suggestions, defaulting
-# to Needs attention when present, else Notifications, else Suggestions, else Needs attention.
+# to Needs attention when present, else unread Notifications, else active Suggestions, else
+# read-only Notifications history, else Needs attention when all three are empty.
 # The bottom Clear-all / Mark-all-as-read footer is shown ONLY on the Notifications tab.
 type InboxTabKind is Data:
   TabAttention{}
   TabNotifications{}
   TabSuggestions{}
 
-def default_inbox_tab(has_notif: Bool, has_attn: Bool, has_sugg: Bool) -> InboxTabKind:
-  match has_notif has_attn has_sugg:
-    case _ True{} _:
+def default_inbox_tab(has_notif: Bool, has_attn: Bool, has_sugg: Bool, has_read_notif: Bool) -> InboxTabKind:
+  match has_notif has_attn has_sugg has_read_notif:
+    case _ True{} _ _:
       TabAttention{}
-    case True{} False{} _:
+    case True{} False{} _ _:
       TabNotifications{}
-    case False{} False{} True{}:
+    case False{} False{} True{} _:
       TabSuggestions{}
-    case False{} False{} False{}:
+    case False{} False{} False{} True{}:
+      TabNotifications{}
+    case False{} False{} False{} False{}:
       TabAttention{}
 
 def inbox_shows_notification_actions(tab: InboxTabKind) -> Bool:

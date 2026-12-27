@@ -1002,7 +1002,7 @@ function RelayApp() {
                 deciding
                   ? t.app.openSidebarDecisions(deciding)
                   : menuDot !== 'none'
-                    ? t.app.openSidebarUnread(inboxBreakdown.total)
+                    ? t.app.openSidebarInbox(inboxBreakdown)
                     : t.app.openSidebar
               }
               onClick={() => setSidebarOpen(true)}

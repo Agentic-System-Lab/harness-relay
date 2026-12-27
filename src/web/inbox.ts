@@ -285,13 +285,20 @@ export type InboxTab = (typeof INBOX_TABS)[number];
 
 /**
  * Initial active tab when the notification inbox opens before the user picks one manually:
- * Needs attention first when present, then Notifications, then Suggestions to explore, falling back
- * to Needs attention when all three are empty. Mirrors `default_inbox_tab` in `bend/features.bend`.
+ * Needs attention first when present, then unread Notifications, then active Suggestions to explore,
+ * then read-only Notifications history, falling back to Needs attention when all three are empty.
+ * Mirrors `default_inbox_tab` in `bend/features.bend`.
  */
-export function defaultInboxTab(counts: { notifications: number; attention: number; suggestions: number }): InboxTab {
+export function defaultInboxTab(counts: {
+  notifications: number;
+  attention: number;
+  suggestions: number;
+  readNotifications?: number;
+}): InboxTab {
   if (counts.attention > 0) return 'attention';
   if (counts.notifications > 0) return 'notifications';
   if (counts.suggestions > 0) return 'suggestions';
+  if ((counts.readNotifications ?? 0) > 0) return 'notifications';
   return 'attention';
 }
 

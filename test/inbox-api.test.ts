@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_KEY_HEADER } from '../src/shared/auth';
 import type { Conversation, InboxItem, InboxSummary } from '../src/shared/types';
 
@@ -227,5 +227,39 @@ describe('/api/notifications', () => {
     const afterDecline = await get<InboxSummary>('/api/notifications/summary');
     expect(afterDecline.suggestionsCount).toBeUndefined();
     expect(afterDecline.attentionCount).toBe(2);
+  });
+
+  it('reports full un-truncated attentionCount when >50 attention items exist and avoids full taskBoard/usage flushes on summary poll', async () => {
+    store.clearNotifications();
+    store.createGroup({ id: 'g-many', name: 'Scale' });
+    store.setTaskGroup('g-many', true, 'Handle large queue');
+    for (let i = 0; i < 55; i++) {
+      store.saveProjectLedgerEntry({
+        id: `pl-${i}`,
+        groupId: 'g-many',
+        category: 'decision',
+        text: `Pending decision ${i}`,
+        state: 'pending',
+        author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+        createdAt: 100 + i,
+        updatedAt: 100 + i,
+      });
+    }
+
+    const fullBoardSpy = vi.spyOn(store, 'taskBoard');
+    const usageSpy = vi.spyOn(store, 'projectUsage');
+    try {
+      const digest = await get<{ items: unknown[]; truncated: number }>('/api/attention');
+      expect(digest.items).toHaveLength(50);
+      expect(digest.truncated).toBe(5);
+
+      const summary = await get<InboxSummary>('/api/notifications/summary');
+      expect(summary.attentionCount).toBe(55);
+      expect(fullBoardSpy).not.toHaveBeenCalled();
+      expect(usageSpy).not.toHaveBeenCalled();
+    } finally {
+      fullBoardSpy.mockRestore();
+      usageSpy.mockRestore();
+    }
   });
 });

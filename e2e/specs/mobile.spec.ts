@@ -724,6 +724,67 @@ test.describe('on a phone', () => {
     await expect(page.locator('.menu-dot')).toHaveCount(0);
   });
 
+  test('the menu button dot shows amber for Needs attention, blue for unseen suggestions, and stays quiet once suggestions are seen', async ({
+    page,
+    relay,
+  }) => {
+    // 1. Project Needs-attention item with deciding === 0 -> amber dot + accurate "needs attention" label.
+    const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Mobile Ops' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Track mobile inbox', start: 'manual', review: 'auto' },
+    });
+    const convId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Mobile Ledger');
+    await relay.api(`/api/conversations/${convId}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+    await composer(page).fill('Track mobile dot tone e2e:ledger=decision');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    await finishedReply(page, 'Claude');
+    await page.goto(`${relay.base}/#/`);
+    await expect.poll(async () => (await relay.api<unknown[]>('/api/notifications')).length, { timeout: 10_000 }).toBeGreaterThan(0);
+    await relay.api('/api/notifications/read', { method: 'POST', body: { all: true } });
+    const attnMenu = page.getByRole('button', { name: 'Open menu (1 needs attention)' });
+    await expect(attnMenu).toBeVisible({ timeout: 15_000 });
+    await expect(attnMenu.locator('.menu-dot.warn')).toBeVisible();
+
+    // Clear the attention item by approving the ledger entry -> menu button returns to plain state.
+    const ledger = await relay.api<{ entries: { id: string }[] }>(`/api/groups/${group.id}/task/ledger`);
+    await relay.api(`/api/groups/${group.id}/task/ledger/${ledger.entries[0]!.id}`, { method: 'PATCH', body: { state: 'active' } });
+    await expect(page.getByRole('button', { name: 'Open menu', exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.menu-dot')).toHaveCount(0);
+
+    // 2. Unseen suggestion from the answered chat -> blue info dot + accurate "1 suggestion" label.
+    await relay.api('/api/suggestions/settings', { method: 'PUT', body: { enabled: true } });
+    await relay.api('/api/suggestions/look', { method: 'POST', body: {} });
+    await expect
+      .poll(async () => (await relay.api<{ suggestions: { state: string }[] }>('/api/suggestions')).suggestions.length, {
+        timeout: TURN_MS,
+      })
+      .toBe(1);
+    const suggMenu = page.getByRole('button', { name: 'Open menu (1 suggestion)' });
+    await expect(suggMenu).toBeVisible({ timeout: 15_000 });
+    await expect(suggMenu.locator('.menu-dot.info')).toBeVisible();
+
+    // 3. View Suggestions tab -> suggestion is marked seen -> mobile menu dot goes quiet while bell keeps calm idle badge "1".
+    await suggMenu.tap();
+    const bell = page.locator('.sidebar .brand').getByRole('button', { name: 'Notifications (1 suggestion)' });
+    await expect(bell).toBeInViewport();
+    await expect(bell.locator('.inbox-badge')).toHaveAttribute('data-tone', 'suggestions');
+    await bell.tap();
+    const dialog = page.getByRole('dialog', { name: 'Notifications' });
+    await expect(dialog.getByRole('tab', { name: /Suggestions/ })).toHaveAttribute('aria-selected', 'true');
+    await expect
+      .poll(async () => (await relay.api<{ suggestions?: { unread: number } }>('/api/notifications/summary')).suggestions?.unread ?? 0, {
+        timeout: 15_000,
+      })
+      .toBe(0);
+    await dialog.getByRole('button', { name: 'Close' }).tap();
+    await expect(bell.locator('.inbox-badge')).toHaveText('1');
+    await expect(bell.locator('.inbox-badge')).toHaveAttribute('data-tone', 'idle');
+    await page.locator('.sidebar-scrim').tap({ position: { x: 350, y: 200 } });
+    await expect(page.getByRole('button', { name: 'Open menu', exact: true })).toBeVisible();
+    await expect(page.locator('.menu-dot')).toHaveCount(0);
+  });
+
   test("a conversation's ⋯ shows without hovering, 44 to tap, and its Pin lists it above the groups, its corner pin shown from then on", async ({
     page,
     relay,
@@ -985,7 +1046,7 @@ test.describe('on a phone', () => {
       // Wrapped, a pill is a rounded box: its corners half its one-line height, not a long lozenge.
       await expect(replies(page, long).locator('.changes-where')).toHaveCSS('border-radius', '11px');
       await expect(replies(page, long).locator('.changes-result')).toHaveCSS('border-radius', '14px');
-      await page.getByRole('button', { name: /^Open menu \(\d+ unread notifications?\)$/ }).tap();
+      await page.getByRole('button', { name: /^Open menu \(\d+: 1 needs attention, \d+ unread notifications?\)$/ }).tap();
       await page
         .locator('.sidebar .brand')
         .getByRole('button', { name: /^Notifications/ })

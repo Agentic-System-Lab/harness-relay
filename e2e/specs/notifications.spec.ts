@@ -593,13 +593,24 @@ test.describe('the notification inbox', () => {
     await expect(badge).toHaveAttribute('data-tone', 'attention');
     await expect(bell(page)).toHaveAccessibleName('Notifications (3: 1 needs attention, 1 unread, 1 suggestion)');
 
-    // Verify exact Traditional Chinese breakdown label and zero overflow at 320px.
+    // Verify exact Traditional Chinese breakdown label and zero horizontal overflow at 320px.
+    await page.setViewportSize({ width: 320, height: 640 });
     await page.evaluate(() => localStorage.setItem('relay:lang', 'zh-TW'));
     await page.reload();
+    const zhMenu = page.getByRole('button', { name: '開啟選單（3：需要你處理 1、未讀通知 1、探索建議 1）' });
+    await expect(zhMenu).toBeVisible({ timeout: 15_000 });
+    await expect(zhMenu.locator('.menu-dot.warn')).toBeVisible();
+    await zhMenu.click();
     const zhBell = page.locator('.sidebar .brand').getByRole('button', { name: /^通知收件匣/ });
     await expect(zhBell).toHaveAccessibleName('通知收件匣（3：需要你處理 1、未讀通知 1、探索建議 1）', { timeout: 15_000 });
     await expect(zhBell.locator('.inbox-badge')).toHaveText('3');
     await expect(zhBell.locator('.inbox-badge')).toHaveAttribute('data-tone', 'attention');
+    await zhBell.click();
+    const zhDialog = page.getByRole('dialog', { name: '通知收件匣' });
+    await expect(zhDialog).toBeVisible();
+    const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow320).toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.evaluate(() => localStorage.setItem('relay:lang', 'en'));
     await page.reload();
 
@@ -629,7 +640,14 @@ test.describe('the notification inbox', () => {
     await expect(badge).toHaveAttribute('data-tone', 'attention');
     await expect(bell(page)).toHaveAccessibleName('Notifications (2: 1 needs attention, 1 suggestion)');
 
-    // Switch to Suggestions -> now marks the suggestion seen (`suggestions.unread` becomes 0), while Suggestions tab pill & bell still count the waiting suggestion.
+    // Mark all as read on Notifications MUST NOT mark unseen suggestions as seen on the server.
+    const summaryAfterMarkAll = await relay.api<{ suggestions?: { unread: number }; suggestionsCount?: number }>(
+      '/api/notifications/summary',
+    );
+    expect(summaryAfterMarkAll.suggestions?.unread).toBe(1);
+    expect(summaryAfterMarkAll.suggestionsCount).toBe(1);
+
+    // Switch to Suggestions -> now marks the suggestion seen (`suggestions.unread` transitions 1 -> 0), while Suggestions tab pill & bell still count the waiting suggestion.
     await tabs.nth(2).click();
     await expect
       .poll(async () => (await relay.api<{ suggestions?: { unread: number } }>('/api/notifications/summary')).suggestions?.unread ?? 0, {

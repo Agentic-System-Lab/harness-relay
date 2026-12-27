@@ -2613,7 +2613,7 @@ export interface InboxSuggestions {
 
 /**
  * Which notifications `POST /api/notifications/read` marks read: these, those of one conversation,
- * those of one project, or all of them (the suggestions the inbox shows too).
+ * those of one project, the global Ask Lead panel, or all notifications.
  */
 export type InboxReadRequest =
   { ids: string[] } | { conversationId: string } | { groupId: string } | { workspaceAsk: true } | { all: true };

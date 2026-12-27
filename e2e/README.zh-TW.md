@@ -108,7 +108,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 52 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 53 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -620,7 +620,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查內容 |
 | --- | --- | --- |
-| 在首席成員卡片預設開啟；提議在收件匣等你，「沒興趣」和原因會告訴之後的查看，關掉後保持關閉 | Claude Code | 在沒有 `RELAY_SUGGESTIONS=off` 的伺服器上，使用者在一個對話問過問題後，實驗室沒有**主動提議探索**（只有**成員怎麼使用 Harness Relay 的工具**），**設定 → 成員 → 首席成員 → 主動提議探索**什麼都沒開就是開啟的，「不先問我，直接探索」是關閉的，「也讀取我在 Harness Relay 以外…的對話」預設也是關閉的；**立即找**顯示 *1 chat, 1 suggestion* 並列出卡片（原因、*From:* 對話現在的標題、**Explore**）；鈴鐺把它和未讀通知一起計數，直到收件匣在 **Worth exploring** 顯示它；**Not interested** 會問 *Why not? (optional)*，按 **Mark not interested** 後卡片消失；首席成員卡片的 **Not interested 1** 分頁顯示原因，下一次**立即找**會把這個回覆告訴假首席 agent（`<answer … choice="not interested" reason="…"/>`），也不再提新主題。關掉並按卡片的**儲存**後，重新載入仍是關閉，**立即找**變灰，回覆仍列著。 |
+| 在首席成員卡片預設開啟；提議在收件匣等你，「沒興趣」和原因會告訴之後的查看，關掉後保持關閉 | Claude Code | 在沒有 `RELAY_SUGGESTIONS=off` 的伺服器上，使用者在一個對話問過問題後，實驗室沒有**主動提議探索**（只有**成員怎麼使用 Harness Relay 的工具**），**設定 → 成員 → 首席成員 → 主動提議探索**什麼都沒開就是開啟的，「不先問我，直接探索」是關閉的，「也讀取我在 Harness Relay 以外…的對話」預設也是關閉的；**立即找**顯示 *1 chat, 1 suggestion* 並列出卡片（原因、*From:* 對話現在的標題、**Explore**）；鈴鐺把它算進三分頁加總徽章（未看過時為藍色，切換檢視**探索建議**分頁後轉為低干擾中性膠囊，直到標為沒興趣或探索）；**Not interested** 會問 *Why not? (optional)*，按 **Mark not interested** 後卡片消失；首席成員卡片的 **Not interested 1** 分頁顯示原因，下一次**立即找**會把這個回覆告訴假首席 agent（`<answer … choice="not interested" reason="…"/>`），也不再提新主題。關掉並按卡片的**儲存**後，重新載入仍是關閉，**立即找**變灰，回覆仍列著。 |
 | 「探索」開一個自己的對話，唯讀，由首席成員為它組隊 | Claude Code | 在收件匣按 **Explore** 會關掉收件匣，開一個以主題為名的新對話，裡面有說明為什麼提議的提示，並以提議的 prompt 作為使用者的訊息；它是唯讀、自動組隊並自動確認，團隊會回覆；首席成員卡片的 **Explored 1** 分頁有連到它的 **Open chat**。 |
 | 允許讀外部對話並開啟「不先問我，直接探索」時，使用者自己的對話會立刻被探索 | Claude Code | 伺服器的 `~/.claude/projects` 裡有一段使用者自己的 Claude Code 對話（`entrypoint: cli`）和一段程式執行的（`sdk-cli`），在首席成員卡片打開這項功能、「也讀取我在 Harness Relay 以外…的對話」與「不先問我，直接探索」（測試伺服器一開始都是關閉的）、資料夾也列出來後，按卡片的**儲存**之前**立即找**是灰的，狀態寫著 *Save your changes first (Save, at the bottom of this card).*；儲存後**立即找**顯示 *1 outside session, 1 suggestion*：只讀了使用者自己的那段，它的提議沒有自己的資料夾，所以立刻在一個唯讀、拒絕核准的對話中探索，側邊欄列出這個對話；收件匣顯示 **Explored for you**、*From: Claude Code (site)*，按 **Open chat** 打開它。 |
 | 在手機上，收件匣的卡片放得下，按鈕有手指的高度 | Claude Code | 在縮成 360px 寬的 Pixel 7 螢幕上，`#/inbox` 連結在首頁上打開收件匣（網址回到 `#/`）；**Explore** 和 **Not interested** 至少 44px 高，頁面和卡片都不會左右捲動。 |
@@ -1232,6 +1232,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 導覽開著時滑動，側邊欄維持收起，關閉導覽後滑動就會打開 | — | 導覽開著（`tour: true`，從首頁的**看導覽**打開）時在它上面滑動沒有作用；按**關閉導覽**（×，Close the tour）後，在頁面上滑動會打開側邊欄。 |
 | 對話的 ⋯ 不用滑過就顯示、有 44 可點，它的「釘選」把對話列到群組上方，之後角落的釘選按鈕就會顯示 | Grok | 從別的頁面打開側邊欄時，對話的 ⋯ 不用滑過就顯示（opacity 1），至少 44 × 44，角落的釘選按鈕則不顯示（opacity 0：觸控時要釘選後才出現）；⋯ 的**釘選**（Pin）把它列在**已釘選**（Pinned），兩列角落的釘選按鈕都出現，寫著**取消釘選**（Unpin）；點已釘選那一列的標題會打開對話並收起側邊欄，釘選按鈕只蓋住它的角落。點標題列的 **⋯ → 取消釘選** 會同步移除側邊欄的釘選，**已釘選**又寫回它的一行，並把焦點移回 **⋯**；對話列角落的釘選按鈕又隱藏起來，⋯ 仍在。 |
 | 選單按鈕會告訴你有未讀通知；從抽屜裡的鈴鐺打開一則通知會收起抽屜，正在看的對話也一樣 | Grok | 視窗當作被別的視窗擋住（正在看的對話不會自己標為已讀），Grok 回覆後選單按鈕變成**開啟選單（1 則未讀通知）**（Open menu (1 unread notification)），上面有小紅點；抽屜裡的鈴鐺是**通知收件匣（1 則未讀）**（Notifications (1 unread)），有數字；在對話框裡點那則回覆的通知（就是正在看的對話），對話框和抽屜都會收起，選單按鈕的名稱和小紅點也恢復原樣。 |
+| 選單按鈕小圓點對需要你處理顯示琥珀色、未看過探索建議顯示藍色、看過後保持安靜 | Claude Code | 沒有即時待決定對話但有專案待確認帳本項目時，選單按鈕顯示琥珀色 `.menu-dot.warn` 與 **Open menu (1 needs attention)**；核准後恢復安靜；出現未看過的探索建議時顯示藍色 `.menu-dot.info` 與 **Open menu (1 suggestion)**；切換檢視**探索建議**分頁標為看過後，手機選單小點恢復安靜，鈴鐺則保留低干擾 `idle` 徽章 `1`。 |
 | 很長的訊息不會讓頁面左右捲動 | Claude Code | 300 個字元的單字與 Markdown 回答都不會造成左右捲動。 |
 | 回覆裡 Harness Relay 的說明提到很長的路徑時，在回覆內換行，窄手機也一樣 | Claude Code | Claude Code 的假 CLI 回報一次重試的請求，錯誤裡有一段超過一百個字元、沒有空白的路徑（`e2e:retry`），Harness Relay 在回覆裡寫成說明：在 412 與 320px，路徑在行尾斷開，說明沒有任何部分超出回覆（超出的部分會被切掉），頁面也不會左右捲動。 |
 | 回答後的長指令保持一行，點開可看完整指令，頁面不會左右捲動 | Claude Code | 點一下允許之後（`e2e:approve=long`），那一行並排顯示指令的第一行與 **Allowed**；點開後完整指令在框內換行；收起或展開時頁面都不會左右捲動。 |

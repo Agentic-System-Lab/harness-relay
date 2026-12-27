@@ -523,10 +523,19 @@ describe('the HTTP API', () => {
     expect(inbox.suggestions).toHaveLength(1);
     const id = inbox.suggestions[0]!.id;
 
-    // Mark all read reads the suggestions too.
+    // Marking all notifications read stays scoped to Notifications and does NOT mark suggestions seen.
     expect((await req(a, '/api/notifications/read', 'POST', { all: true })).status).toBe(200);
-    expect(((await (await req(a, '/api/notifications/summary')).json()) as { suggestions?: unknown }).suggestions).toBeUndefined();
+    expect(
+      (await (await req(a, '/api/notifications/summary')).json()) as { suggestions?: { unread: number }; suggestionsCount?: number },
+    ).toMatchObject({ suggestions: { unread: 1 }, suggestionsCount: 1 });
     expect((await req(a, '/api/suggestions/read', 'POST', { ids: 'x' })).status).toBe(400);
+    expect((await req(a, '/api/suggestions/read', 'POST', { ids: [id] })).status).toBe(200);
+    const afterSeen = (await (await req(a, '/api/notifications/summary')).json()) as {
+      suggestions?: unknown;
+      suggestionsCount?: number;
+    };
+    expect(afterSeen.suggestions).toBeUndefined();
+    expect(afterSeen.suggestionsCount).toBe(1);
 
     expect((await req(a, `/api/suggestions/${id}/decline`, 'POST', { reason: 'x'.repeat(SUGGESTION_LIMITS.reasonChars + 1) })).status).toBe(
       400,

@@ -97,7 +97,8 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     const unreadNotifs = items.filter((i) => !i.read).length;
     setActiveTab(
       defaultInboxTab({
-        notifications: unreadNotifs > 0 ? unreadNotifs : suggestions.list.length === 0 ? items.length : 0,
+        notifications: unreadNotifs,
+        readNotifications: items.length - unreadNotifs,
         attention: attention.items.length + attention.truncated,
         suggestions: suggestions.list.length,
       }),
@@ -159,11 +160,13 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
 
   const markAll = async () => {
     if (!items) return;
+    const prev = items;
     setBusy(true);
     setItems(markedRead(items, { all: true }));
     try {
       await api.readNotifications({ all: true });
     } catch (e) {
+      setItems(prev);
       setError(m.actionFailed((e as Error).message));
     } finally {
       setBusy(false);
@@ -325,61 +328,68 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
                   ) : attention.items.length === 0 ? (
                     <p className="inbox-empty muted">{m.attentionEmpty}</p>
                   ) : (
-                    <ul className="attention-list">
-                      {attention.items.map((ai: AttentionItem) => (
-                        <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
-                          <div className="attention-main">
-                            <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
-                            <a className="attention-title" href={attentionHref(ai)} onClick={(e) => openAttention(ai, e)}>
-                              {ai.title}
-                            </a>
-                            {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
-                          </div>
-                          {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
-                            <div className="button-row">
-                              <button
-                                type="button"
-                                className="primary small-button"
-                                disabled={busy}
-                                onClick={async () => {
-                                  setBusy(true);
-                                  try {
-                                    await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
-                                    setAttention(await api.attention());
-                                    onChanged();
-                                  } catch (e) {
-                                    setError((e as Error).message);
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                }}
-                              >
-                                {t.longTerm.attentionRerun}
-                              </button>
-                              <button
-                                type="button"
-                                className="ghost small-button"
-                                disabled={busy}
-                                onClick={async () => {
-                                  setBusy(true);
-                                  try {
-                                    await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
-                                    setAttention(await api.attention());
-                                    onChanged();
-                                  } catch (e) {
-                                    setError((e as Error).message);
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                }}
-                              >
-                                {t.longTerm.attentionDismiss}
-                              </button>
+                    <>
+                      <ul className="attention-list">
+                        {attention.items.map((ai: AttentionItem) => (
+                          <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
+                            <div className="attention-main">
+                              <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
+                              <a className="attention-title" href={attentionHref(ai)} onClick={(e) => openAttention(ai, e)}>
+                                {ai.title}
+                              </a>
+                              {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
                             </div>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
+                            {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
+                              <div className="button-row">
+                                <button
+                                  type="button"
+                                  className="primary small-button"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                                      setAttention(await api.attention());
+                                      onChanged();
+                                    } catch (e) {
+                                      setError((e as Error).message);
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {t.longTerm.attentionRerun}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost small-button"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                                      setAttention(await api.attention());
+                                      onChanged();
+                                    } catch (e) {
+                                      setError((e as Error).message);
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {t.longTerm.attentionDismiss}
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      {attention.truncated > 0 && (
+                        <p className="muted small attention-truncated">
+                          {m.attentionTruncated(attention.items.length, attention.items.length + attention.truncated)}
+                        </p>
+                      )}
+                    </>
                   )}
                 </section>
               )}

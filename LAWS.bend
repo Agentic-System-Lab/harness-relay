@@ -8321,17 +8321,23 @@ law chat_delete_unbranched_uses_plain_confirm:
 law inbox_tab_prefers_attention_when_present:
   for notif: Bool
   for sugg: Bool
-  {Feat.default_inbox_tab(notif, True{}, sugg) == Feat.TabAttention{} : Feat.InboxTabKind}
+  for read_notif: Bool
+  {Feat.default_inbox_tab(notif, True{}, sugg, read_notif) == Feat.TabAttention{} : Feat.InboxTabKind}
 
 law inbox_tab_falls_back_to_notifications_when_no_attention:
   for sugg: Bool
-  {Feat.default_inbox_tab(True{}, False{}, sugg) == Feat.TabNotifications{} : Feat.InboxTabKind}
+  for read_notif: Bool
+  {Feat.default_inbox_tab(True{}, False{}, sugg, read_notif) == Feat.TabNotifications{} : Feat.InboxTabKind}
 
 law inbox_tab_falls_back_to_suggestions_when_only_suggestions:
-  {Feat.default_inbox_tab(False{}, False{}, True{}) == Feat.TabSuggestions{} : Feat.InboxTabKind}
+  for read_notif: Bool
+  {Feat.default_inbox_tab(False{}, False{}, True{}, read_notif) == Feat.TabSuggestions{} : Feat.InboxTabKind}
+
+law inbox_tab_falls_back_to_read_notifications_when_no_active_tabs:
+  {Feat.default_inbox_tab(False{}, False{}, False{}, True{}) == Feat.TabNotifications{} : Feat.InboxTabKind}
 
 law inbox_tab_empty_defaults_to_attention:
-  {Feat.default_inbox_tab(False{}, False{}, False{}) == Feat.TabAttention{} : Feat.InboxTabKind}
+  {Feat.default_inbox_tab(False{}, False{}, False{}, False{}) == Feat.TabAttention{} : Feat.InboxTabKind}
 
 law inbox_actions_shown_on_notifications_tab:
   {Feat.inbox_shows_notification_actions(Feat.TabNotifications{}) == True{} : Bool}

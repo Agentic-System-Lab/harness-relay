@@ -11009,17 +11009,20 @@ def Laws.chat_delete_branched_uses_branched_confirm():
 def Laws.chat_delete_unbranched_uses_plain_confirm():
   {==}
 
-def Laws.inbox_tab_prefers_attention_when_present(notif, sugg):
+def Laws.inbox_tab_prefers_attention_when_present(notif, sugg, read_notif):
   match notif:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.inbox_tab_falls_back_to_notifications_when_no_attention(sugg):
+def Laws.inbox_tab_falls_back_to_notifications_when_no_attention(sugg, read_notif):
   {==}
 
-def Laws.inbox_tab_falls_back_to_suggestions_when_only_suggestions():
+def Laws.inbox_tab_falls_back_to_suggestions_when_only_suggestions(read_notif):
+  {==}
+
+def Laws.inbox_tab_falls_back_to_read_notifications_when_no_active_tabs():
   {==}
 
 def Laws.inbox_tab_empty_defaults_to_attention():

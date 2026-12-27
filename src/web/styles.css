@@ -13,7 +13,9 @@
   --warn: #d97706;
   --inbox-warn-bg: #b45309;
   --inbox-warn-fg: #ffffff;
-  --inbox-warn-text: #b45309;
+  --inbox-warn-text: #92400e;
+  --inbox-danger-text: #b91c1c;
+  --inbox-info-text: #1d4ed8;
   --info: #2563eb;
   --code-bg: #0d1117;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 24px rgb(0 0 0 / 0.06);
@@ -70,7 +72,9 @@
     --warn: #fbbf24;
     --inbox-warn-bg: #f59e0b;
     --inbox-warn-fg: #18181b;
-    --inbox-warn-text: #fbbf24;
+    --inbox-warn-text: #fcd34d;
+    --inbox-danger-text: #fca5a5;
+    --inbox-info-text: #93c5fd;
     --info: #60a5fa;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 28px rgb(0 0 0 / 0.35);
     --mark: rgb(250 204 21 / 0.28);
@@ -99,7 +103,9 @@
   --warn: #fbbf24;
   --inbox-warn-bg: #f59e0b;
   --inbox-warn-fg: #18181b;
-  --inbox-warn-text: #fbbf24;
+  --inbox-warn-text: #fcd34d;
+  --inbox-danger-text: #fca5a5;
+  --inbox-info-text: #93c5fd;
   --info: #60a5fa;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 28px rgb(0 0 0 / 0.35);
   --mark: rgb(250 204 21 / 0.28);
@@ -18151,30 +18157,30 @@ mark.side-follow-up-mark:focus-visible {
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--surface-2, var(--surface));
-  color: var(--muted);
+  color: var(--text);
 }
 
 .inbox-tab-count.tone-attention {
-  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  background: color-mix(in srgb, var(--warn) 14%, var(--bg));
   color: var(--inbox-warn-text);
   font-weight: 600;
 }
 
 .inbox-tab-count.tone-unread {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg));
+  color: var(--inbox-danger-text);
   font-weight: 600;
 }
 
 .inbox-tab-count.tone-suggestions {
-  background: color-mix(in srgb, var(--info) 12%, transparent);
-  color: var(--info);
+  background: color-mix(in srgb, var(--info) 12%, var(--bg));
+  color: var(--inbox-info-text);
   font-weight: 600;
 }
 
 .inbox-tab[aria-selected='true'] .inbox-tab-count:not(.tone-attention):not(.tone-unread):not(.tone-suggestions) {
-  background: color-mix(in srgb, var(--info) 20%, transparent);
-  color: var(--info);
+  background: color-mix(in srgb, var(--info) 16%, var(--bg));
+  color: var(--inbox-info-text);
 }
 
 @media (pointer: coarse), (max-width: 600px) {
@@ -18186,6 +18192,10 @@ mark.side-follow-up-mark:focus-visible {
 .inbox-attention {
   margin: 0;
   padding: 0 8px;
+}
+
+.attention-truncated {
+  margin: 8px 4px 0;
 }
 
 .inbox-attention h3 {
