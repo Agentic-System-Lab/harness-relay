@@ -99,7 +99,7 @@ import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { DesktopWsl } from './desktopWsl';
 import { commonAppDependencies } from './appDependencies';
-import { linuxRuntime, removeCuaRuntime } from './computer/cua';
+import { linuxRuntime, probeComputerEngine, removeCuaRuntime } from './computer/cua';
 import { cuaProcesses } from './computer/launch';
 import { cuaAvailable, findCua, previousCua, rollbackCua, uninstallCua, usableCua } from './computer/install';
 import { ComputerService } from './computer/session';
@@ -281,6 +281,12 @@ const computer = new ComputerService({
   available: cuaAvailable,
   found: () => findCua(),
   runtime: () => linuxRuntime(process.env, process.platform),
+  engine: () =>
+    probeComputerEngine({
+      runtime: linuxRuntime(process.env, process.platform),
+      desktopWsl: desktopWsl.status(),
+      dockerView: () => appDependencies.dockerView(),
+    }),
   dataDir: DATA_DIR,
   handovers: browser.handovers,
   // One computer per working directory: the chats there share it (but beside Harness Relay, where one is every chat's).

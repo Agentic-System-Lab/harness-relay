@@ -16,17 +16,35 @@ import {
   messageTargetKind,
   projectAskApplyDelta,
   projectAskAutoOpensPanel,
+  projectAskButtonStatus,
   projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskDeleteAllowed,
+  projectAskEntryWakesTask,
   projectAskHasContent,
+  projectAskHeaderOpenTarget,
+  projectAskIsUnread,
   projectAskMergeMessage,
+  projectAskScenario,
+  projectAskSeenAdvances,
+  projectAskShowsDiagnose,
   projectAskToolless,
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
   resolveAutoOpenProjectAsk,
+  summarizeProjectAsks,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
+import {
+  buildProjectDiagnosePrompt,
+  buildProjectPrioritizePrompt,
+  markProjectAskSeenValue,
+  parseProjectAskSeen,
+  projectAskStarters,
+} from '../src/web/projectAsk';
+import { en } from '../src/web/locales/en';
+import { zhTW } from '../src/web/locales/zh-TW';
 import {
   FOLDER_MIME_TYPE,
   NATIVE_OFF_SUPPORT,
@@ -1629,5 +1647,274 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
 
     expect(store.projectAskThread('p-prune', askId)).toBeUndefined();
     expect(existsSync(oldDiskPath)).toBe(false);
+  });
+
+  it('computes header button status, open target, auto-open gate, dynamic starter scenarios, contextual diagnose/prioritize prompts, and cross-reload seen persistence', async () => {
+    // Pure invariants & header summary across streaming, unread done/error, aborted, and viewing states.
+    expect(projectAskButtonStatus(true, 'done', true, false)).toBe('streaming');
+    expect(projectAskButtonStatus(false, 'done', true, false)).toBe('unread-done');
+    expect(projectAskButtonStatus(false, 'error', true, false)).toBe('unread-error');
+    expect(projectAskButtonStatus(false, 'aborted', true, false)).toBe('idle');
+    expect(projectAskButtonStatus(false, 'done', true, true)).toBe('idle');
+    expect(projectAskButtonStatus(false, 'done', false, false)).toBe('idle');
+
+    expect(projectAskHeaderOpenTarget(true, false)).toBe('streaming');
+    expect(projectAskHeaderOpenTarget(false, true)).toBe('latest');
+    expect(projectAskHeaderOpenTarget(false, false)).toBe('new');
+
+    expect(projectAskScenario('clarifying', true, false)).toBe('clarifying');
+    expect(projectAskScenario('planning', false, false)).toBe('planning');
+    expect(projectAskScenario('plan-review', false, false)).toBe('planning');
+    expect(projectAskScenario('no-tasks', false, false)).toBe('planning');
+    expect(projectAskScenario('active', true, true)).toBe('trouble');
+    expect(projectAskScenario('active', false, true)).toBe('complete');
+    expect(projectAskScenario('active', false, false)).toBe('active');
+
+    expect(projectAskShowsDiagnose('active', true)).toBe(true);
+    expect(projectAskShowsDiagnose('active', false)).toBe(false);
+    expect(projectAskShowsDiagnose('clarifying', true)).toBe(false);
+    expect(projectAskShowsDiagnose('no-tasks', true)).toBe(false);
+
+    for (const entry of ['header', 'quick-bar', 'starter-chip', 'diagnose', 'prioritize', 'composer-ask'] as const) {
+      expect(projectAskEntryWakesTask(entry)).toBe(false);
+    }
+
+    expect(projectAskIsUnread(true, true, false)).toBe(true);
+    expect(projectAskIsUnread(true, true, true)).toBe(false);
+    expect(projectAskIsUnread(true, false, false)).toBe(false);
+    expect(projectAskSeenAdvances(200, 100)).toBe(true);
+    expect(projectAskSeenAdvances(100, 100)).toBe(false);
+    expect(projectAskSeenAdvances(50, 100)).toBe(false);
+
+    // Cross-reload seen parser & monotonic updater (bounded to 200 entries).
+    expect(parseProjectAskSeen(null)).toEqual({});
+    expect(parseProjectAskSeen('not json')).toEqual({});
+    expect(parseProjectAskSeen('[]')).toEqual({});
+    expect(parseProjectAskSeen(JSON.stringify({ g1: 123, bad: -1, str: 'x' }))).toEqual({ g1: 123 });
+    const afterAdvance = markProjectAskSeenValue({ g1: 100 }, 'g1', 250);
+    expect(afterAdvance).toEqual({ g1: 250 });
+    expect(markProjectAskSeenValue(afterAdvance, 'g1', 200)).toEqual({ g1: 250 });
+    let manySeen: Record<string, number> = {};
+    for (let i = 1; i <= 210; i++) manySeen = markProjectAskSeenValue(manySeen, `proj-${i}`, i * 10);
+    expect(Object.keys(manySeen)).toHaveLength(200);
+    expect(manySeen['proj-210']).toBe(2100);
+    expect(manySeen['proj-1']).toBeUndefined();
+
+    // Empty, streaming, unread-error, and aborted-over-unread summary edge cases.
+    expect(summarizeProjectAsks([], 0, null)).toMatchObject({
+      threads: [],
+      buttonStatus: 'idle',
+      headerOpenTarget: 'new',
+      headerTargetId: null,
+    });
+    const streamingSummary = summarizeProjectAsks([], 0, null, [
+      { threadId: 'ask-s', messageId: 'm-s', question: 'Live?', status: 'streaming', turns: 1, updatedAt: 500 },
+    ]);
+    expect(streamingSummary.buttonStatus).toBe('streaming');
+    expect(streamingSummary.headerOpenTarget).toBe('streaming');
+    expect(streamingSummary.headerTargetId).toBe('ask-s');
+
+    const errorSummary = summarizeProjectAsks([], 0, null, [
+      { threadId: 'ask-e', messageId: 'm-e', question: 'Err?', status: 'error', turns: 1, updatedAt: 600 },
+    ]);
+    expect(errorSummary.buttonStatus).toBe('unread-error');
+    expect(errorSummary.threads[0]!.unread).toBe(true);
+
+    // A newer aborted ask stays idle by itself and never masks an older unread done/error answer.
+    const abortedOnly = summarizeProjectAsks([], 0, null, [
+      { threadId: 'ask-ab', messageId: 'm-ab', question: 'Stopped', status: 'aborted', turns: 1, updatedAt: 700 },
+    ]);
+    expect(abortedOnly.buttonStatus).toBe('idle');
+    const abortedOverDone = summarizeProjectAsks([], 0, null, [
+      { threadId: 'ask-ab', messageId: 'm-ab', question: 'Stopped', status: 'aborted', turns: 1, updatedAt: 700 },
+      { threadId: 'ask-ok', messageId: 'm-ok', question: 'Earlier answer', status: 'done', turns: 1, updatedAt: 600 },
+    ]);
+    expect(abortedOverDone.buttonStatus).toBe('unread-done');
+    expect(abortedOverDone.latestTerminalUpdatedAt).toBe(600);
+    expect(abortedOverDone.threads[0]!.unread).toBe(false);
+    expect(abortedOverDone.threads[1]!.unread).toBe(true);
+
+    // Starter chips & contextual diagnosis/prioritization prompts in both locales.
+    for (const locale of [en, zhTW]) {
+      for (const scenario of ['clarifying', 'planning', 'trouble', 'complete', 'active'] as const) {
+        const chips = projectAskStarters(scenario, locale.taskGroup.askProject);
+        expect(chips).toHaveLength(3);
+        for (const c of chips) {
+          expect(c.label.trim().length).toBeGreaterThan(0);
+          expect(c.prompt.trim().length).toBeGreaterThan(0);
+        }
+      }
+      const diag = buildProjectDiagnosePrompt(
+        { blockedCards: 2, stalledTasks: ['API'], failedTasks: ['UI'], attentionTasks: 1 },
+        locale.taskGroup.askProject,
+      );
+      expect(diag).toContain('API');
+      expect(diag).toContain('UI');
+      const prio = buildProjectPrioritizePrompt(3, locale.taskGroup.askProject);
+      expect(prio).toContain('3');
+    }
+
+    // Store hydrates `ProjectAskSummary.updatedAt` onto TaskBoard messages and summarizeProjectAsks orders newest first.
+    const origRunner = runners.claude;
+    runners.claude = {
+      ...origRunner,
+      async run() {
+        return {
+          text: '{"answer":"All good.","suggestedTasks":[],"suggestedAdjustment":null}',
+          structured: { answer: 'All good.', suggestedTasks: [], suggestedAdjustment: null },
+        };
+      },
+    };
+    try {
+      store.createGroup({ id: 'p-meta', name: 'Meta Project' });
+      store.setTaskGroup('p-meta', true, 'Verify updatedAt hydration');
+      const first = orchestrator.startProjectAsk('p-meta', 'First question');
+      await orchestrator.projectAsksSettled();
+      const second = orchestrator.startProjectAsk('p-meta', 'Second question');
+      await orchestrator.projectAsksSettled();
+
+      const board = store.taskBoard('p-meta')!;
+      const askMsgs = board.messages.filter((m) => m.toLead && m.ask);
+      expect(askMsgs).toHaveLength(2);
+      expect(askMsgs[0]!.ask!.updatedAt).toBeGreaterThan(0);
+      expect(askMsgs[1]!.ask!.updatedAt).toBeGreaterThanOrEqual(askMsgs[0]!.ask!.updatedAt!);
+      expect(board.asks?.map((a) => a.threadId)).toEqual([second.thread.id, first.thread.id]);
+
+      const unreadSummary = summarizeProjectAsks(board.messages, 0, null, board.asks);
+      expect(unreadSummary.threads.map((th) => th.threadId)).toEqual([second.thread.id, first.thread.id]);
+      expect(unreadSummary.buttonStatus).toBe('unread-done');
+      expect(unreadSummary.headerOpenTarget).toBe('latest');
+      expect(unreadSummary.headerTargetId).toBe(second.thread.id);
+
+      // Viewing the latest thread clears the unread button status.
+      const viewingSummary = summarizeProjectAsks(board.messages, 0, second.thread.id, board.asks);
+      expect(viewingSummary.buttonStatus).toBe('idle');
+
+      // Marking seen up to latestTerminalUpdatedAt keeps it idle even after closing the panel.
+      const seenSummary = summarizeProjectAsks(board.messages, unreadSummary.latestTerminalUpdatedAt!, null, board.asks);
+      expect(seenSummary.buttonStatus).toBe('idle');
+      expect(seenSummary.threads.every((th) => !th.unread)).toBe(true);
+
+      // Even after >100 newer project messages push the asks out of `board.messages` (capped at 100),
+      // `board.asks` still preserves full Q&A history and unread status.
+      for (let i = 0; i < 110; i++) store.addTaskMessage('p-meta', { text: `Status update ${i}` });
+      const busyBoard = store.taskBoard('p-meta')!;
+      expect(busyBoard.messages.some((m) => m.toLead)).toBe(false);
+      expect(busyBoard.asks?.map((a) => a.threadId)).toEqual([second.thread.id, first.thread.id]);
+      const busySummary = summarizeProjectAsks(busyBoard.messages, 0, null, busyBoard.asks);
+      expect(busySummary.threads).toHaveLength(2);
+      expect(busySummary.buttonStatus).toBe('unread-done');
+    } finally {
+      runners.claude = origRunner;
+    }
+  });
+
+  it('deletes a Project Ask thread (including attachments and linked Project messages row), refuses cross-project ids, and aborts in-flight streaming runs without resurrecting them', async () => {
+    expect(projectAskDeleteAllowed(true, true)).toBe(true);
+    expect(projectAskDeleteAllowed(false, true)).toBe(false);
+    expect(projectAskDeleteAllowed(true, false)).toBe(false);
+
+    const app = makeApp();
+    store.createGroup({ id: 'p-del', name: 'Delete Project' });
+    store.setTaskGroup('p-del', true, 'Verify thread deletion');
+    store.createGroup({ id: 'p-other', name: 'Other Project' });
+    store.setTaskGroup('p-other', true, 'Other project');
+
+    const origRunner = runners.claude;
+    let releaseSlow!: () => void;
+    let slowCount = 0;
+    runners.claude = {
+      ...origRunner,
+      async run(req) {
+        if (req.prompt.includes('HOLD_STREAM')) {
+          slowCount += 1;
+          await new Promise<void>((resolve) => {
+            releaseSlow = resolve;
+            req.signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return {
+            text: '{"answer":"Late answer that must never resurrect","suggestedTasks":[],"suggestedAdjustment":null}',
+            structured: { answer: 'Late answer that must never resurrect', suggestedTasks: [], suggestedAdjustment: null },
+          };
+        }
+        return {
+          text: '{"answer":"Done answer.","suggestedTasks":[],"suggestedAdjustment":null}',
+          structured: { answer: 'Done answer.', suggestedTasks: [], suggestedAdjustment: null },
+        };
+      },
+    };
+    try {
+      // Create a completed thread with an uploaded attachment.
+      const res1 = await app.request('/api/groups/p-del/task/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({
+          question: 'Review this note',
+          attachments: [{ name: 'note.txt', type: 'text/plain', data: Buffer.from('hello').toString('base64') }],
+        }),
+      });
+      expect(res1.status).toBe(200);
+      const started1 = (await res1.json()) as ProjectAskStartResponse;
+      await orchestrator.projectAsksSettled();
+      const attId = started1.thread.messages[0]!.attachments![0]!.id;
+
+      // Cross-project deletion is rejected with 404 and leaves the original thread intact.
+      const crossDel = await app.request(`/api/groups/p-other/task/asks/${started1.thread.id}`, {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      });
+      expect(crossDel.status).toBe(404);
+      expect(store.projectAskThread('p-del', started1.thread.id)).toBeDefined();
+
+      // Missing thread returns 404.
+      const missingDel = await app.request('/api/groups/p-del/task/asks/nonexistent', {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      });
+      expect(missingDel.status).toBe(404);
+
+      // Deleting the real thread removes DB rows, board.asks, linked task message, and attachment files.
+      const delRes = await app.request(`/api/groups/p-del/task/asks/${started1.thread.id}`, {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      });
+      expect(delRes.status).toBe(200);
+      expect(store.projectAskThread('p-del', started1.thread.id)).toBeUndefined();
+      const getAfter = await app.request(`/api/groups/p-del/task/asks/${started1.thread.id}`, {
+        method: 'GET',
+        headers: { ...HOST, 'x-relay-lang': 'en' },
+      });
+      expect(getAfter.status).toBe(404);
+      const attAfter = await app.request(`/api/groups/p-del/task/asks/${started1.thread.id}/attachments/${attId}`, {
+        method: 'GET',
+        headers: { ...HOST },
+      });
+      expect(attAfter.status).toBe(404);
+      const boardAfter = store.taskBoard('p-del')!;
+      expect(boardAfter.asks ?? []).toHaveLength(0);
+      expect(boardAfter.messages.some((m) => m.askId === started1.thread.id)).toBe(false);
+
+      // Deleting an in-flight streaming thread aborts the run and never resurrects after the runner settles.
+      const res2 = await app.request('/api/groups/p-del/task/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'HOLD_STREAM check' }),
+      });
+      expect(res2.status).toBe(200);
+      const started2 = (await res2.json()) as ProjectAskStartResponse;
+      expect(slowCount).toBe(1);
+
+      const delLive = await app.request(`/api/groups/p-del/task/asks/${started2.thread.id}`, {
+        method: 'DELETE',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+      });
+      expect(delLive.status).toBe(200);
+      releaseSlow();
+      await orchestrator.projectAsksSettled();
+      expect(store.projectAskThread('p-del', started2.thread.id)).toBeUndefined();
+      expect(store.taskBoard('p-del')!.asks ?? []).toHaveLength(0);
+    } finally {
+      runners.claude = origRunner;
+    }
   });
 });

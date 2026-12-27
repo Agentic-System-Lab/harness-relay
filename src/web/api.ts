@@ -823,6 +823,8 @@ export const api = {
   },
   stopProjectAsk: (id: string, askId: string) =>
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
+  deleteProjectAsk: (id: string, askId: string) =>
+    request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`),
   workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
   /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
   workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {
@@ -982,6 +984,7 @@ export const api = {
   removeCua: () => request<ComputerSettingsView>('POST', '/api/computer/remove', {}),
   rollbackCua: () => request<ComputerSettingsView>('POST', '/api/computer/rollback', {}),
   downloadComputerImage: () => request<ComputerSettingsView>('POST', '/api/computer/image', {}),
+  setupComputerDocker: () => request<ComputerSettingsView>('POST', '/api/computer/docker/setup', {}),
   computerImage: () => request<{ image: ComputerSettingsView['image'] | null }>('GET', '/api/computer/image'),
   cancelComputerImage: () => request<{ image: ComputerSettingsView['image'] | null }>('DELETE', '/api/computer/image'),
   /** Delete one of this server's computers by its name (Settings' list). */

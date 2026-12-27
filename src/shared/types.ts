@@ -3891,6 +3891,26 @@ export const COMPUTER_LIMITS = {
   outputMax: 20_000,
 } as const;
 
+/** Container engine status for Cua on Linux and WSL2 (where Cua has no built-in VM and uses Docker or Podman). */
+export interface ComputerEngineView {
+  /** Whether a container engine is ready, missing, stopped, or cannot be accessed by this user. */
+  state: 'ready' | 'missing' | 'stopped' | 'permission';
+  /** Where the server runs: Windows desktop app's HarnessRelay WSL2 distro, another WSL2 distro, or native Linux. */
+  environment: 'desktop-wsl' | 'wsl' | 'linux';
+  /** WSL distribution name when known (`HarnessRelay` for the Windows desktop app, or `WSL_DISTRO_NAME`). */
+  distro?: string;
+  /** Whether Settings can install/start Docker directly with one click (desktop WSL2 or root/sudo/pkexec on Linux). */
+  canInstall?: boolean;
+  /** Manual terminal command for installing or starting Docker when automatic setup is unavailable or fails. */
+  command?: string;
+  /** Live state of a Docker setup run from Settings (in `HarnessRelay` WSL2 or via Linux package manager). */
+  phase?: 'idle' | 'installing' | 'restarting' | 'failed';
+  /** Failure detail when `phase === 'failed'` or engine probe reported an error. */
+  error?: string;
+  /** Detail from the Docker engine probe (e.g. socket permission or daemon unreachable). */
+  detail?: string;
+}
+
 /** Settings → Common apps → Computer: Cua as found here, whether its computers can run, and the chats' computers. */
 export interface ComputerSettingsView {
   /**
@@ -3918,6 +3938,11 @@ export interface ComputerSettingsView {
    * Settings installed Cua), while it runs and once it ended.
    */
   image?: { downloadedAt?: number; job?: CliInstallJobView };
+  /**
+   * Container engine status on Linux and WSL2 (where Cua uses Docker or Podman rather than its own VM).
+   * Absent on macOS, native Windows, and when using `RELAY_COMPUTER`.
+   */
+  engine?: ComputerEngineView;
   /**
    * Whether a Linux computer can run here, in `cua runtime doctor`'s words; for the computer beside Harness Relay
    * (`direct`), whether it answers; undefined until checked.
@@ -6055,6 +6080,8 @@ export interface TaskBoard {
   cards: TaskCard[];
   /** The newest messages (at most `TASK_LIMITS.messagesShown`), oldest first. */
   messages: TaskMessage[];
+  /** Recent and active Ask-the-Project Q&A threads (newest `updatedAt` first), independent of the 100-message preview cap. */
+  asks?: ProjectAskBoardItem[];
   /** How many messages each thread sent another by name, over all the messages kept, the earliest first. */
   links: TaskLink[];
   /** All messages awaiting the user's action, oldest first, including those outside the preview. */
@@ -6256,8 +6283,37 @@ export interface ProjectAskSummary {
   turns: number;
   leadProvider: Provider;
   leadName: string;
+  /** Last activity timestamp of this Q&A thread (from `project_ask_threads.updated_at`), used for ordering and cross-reload unread tracking. */
+  updatedAt?: number;
   /** Attachments uploaded with the initial user question, shown on the Project Messages row without exposing them to execution tasks. */
   attachments?: Extract<MessagePart, { type: 'attachment' }>[];
+}
+
+/** Header button status indicator for project-page Ask-the-Lead (`projectAskButtonStatus`). */
+export type ProjectAskButtonStatus = 'idle' | 'streaming' | 'unread-done' | 'unread-error';
+
+/** Target opened when clicking the project header "Ask lead" button (`projectAskHeaderOpenTarget`). */
+export type ProjectAskOpenTarget = 'streaming' | 'latest' | 'new';
+
+/** Context-aware starter chip scenario on the project page (`projectAskScenario`). */
+export type ProjectAskScenario = 'clarifying' | 'planning' | 'trouble' | 'complete' | 'active';
+
+/** Read-only entry points that can invoke Ask the Project (`projectAskEntryWakesTask`). */
+export type ProjectAskEntryKind = 'header' | 'quick-bar' | 'starter-chip' | 'diagnose' | 'prioritize' | 'composer-ask';
+
+/** Server-hydrated summary of one Ask-the-Project thread on `TaskBoard.asks` (ordered newest `updatedAt` first). */
+export interface ProjectAskBoardItem {
+  threadId: string;
+  messageId: string;
+  question: string;
+  status: ProjectAskMessageStatus;
+  turns: number;
+  updatedAt: number;
+}
+
+/** Lightweight entry for the project Ask-the-Lead side panel history switcher. */
+export interface ProjectAskListItem extends ProjectAskBoardItem {
+  unread: boolean;
 }
 
 /** One message (user question or read-only lead answer) inside a persisted `ProjectAskThread`. */
@@ -6857,6 +6913,9 @@ export type WslSetupAction = 'install' | 'update' | 'upgrade-version' | 'switch'
 /** Live progress of a WSL2 setup, switch or data copy run by the Windows desktop app. */
 export type WslSetupPhase = 'idle' | 'elevating' | 'preparing' | 'migrating' | 'reboot-required' | 'failed';
 
+/** Live progress of installing and starting Docker Engine inside the Windows desktop app's `HarnessRelay` WSL2 distro. */
+export type WslDockerPhase = 'idle' | 'installing' | 'restarting' | 'failed';
+
 /**
  * Windows desktop app's WSL2 status, as the chat shows it (Settings → Advanced → Sandboxes and New
  * chat's dialog). Present only when the Windows desktop app runs the server.
@@ -6888,6 +6947,10 @@ export interface DesktopWslStatus {
   autoApplyPending?: boolean;
   /** Whether copying native Windows data is queued along with the pending switch. */
   migratePending?: boolean;
+  /** Live state of installing/starting Docker Engine inside the `HarnessRelay` WSL2 distro (when `runtime === 'wsl'`). */
+  dockerPhase?: WslDockerPhase;
+  /** Last failure detail when `dockerPhase === 'failed'`. */
+  dockerError?: string;
 }
 
 export interface SandboxSetupView {
@@ -9098,6 +9161,12 @@ export type ServerToDesktop =
    * install/update/enable WSL2 and switch to it, optionally copying native Windows data on first switch.
    */
   | { type: 'wsl-setup'; migrateData: boolean }
+  /**
+   * Windows (when running in `HarnessRelay` WSL2): the user asks from Settings → Common apps → Computer (Cua)
+   * to install and start Docker Engine inside the `HarnessRelay` WSL2 distribution. `serverInDockerGroup`:
+   * whether the currently running WSL server process already carries the `docker` supplementary group.
+   */
+  | { type: 'wsl-docker-setup'; serverInDockerGroup?: boolean }
   /**
    * The language the chat in the app's own window shows, as it opens and when the user picks another
    * there: the app's menus and dialogs follow it.

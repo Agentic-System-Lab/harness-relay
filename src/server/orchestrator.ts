@@ -9,7 +9,13 @@ import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom
 import { projectLedgerNeedsReview, splitLedgerBlocks } from '../shared/projectLedger';
 import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
-import { projectAskCanEdit, projectAskCanSend, projectAskCommitAllowed, projectAskHasContent } from '../shared/projectAsk';
+import {
+  projectAskCanEdit,
+  projectAskCanSend,
+  projectAskCommitAllowed,
+  projectAskDeleteAllowed,
+  projectAskHasContent,
+} from '../shared/projectAsk';
 import { workspaceAskCanSend, workspaceAskCommitAllowed, workspaceAskHasContent } from '../shared/workspaceAsk';
 import { sanitizeAskHistory } from './projectAsk';
 import {
@@ -12424,6 +12430,38 @@ export class Orchestrator {
     const updated = this.store.stopProjectAskThread(groupId, askId, Date.now(), partialText) ?? existing;
     if (hadActive) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
     return updated;
+  }
+
+  /**
+   * Deletes one persisted Ask-the-Project thread (`DELETE /api/groups/:id/task/asks/:askId`),
+   * aborting any in-flight run, closing SSE subscribers, removing the linked `You → Lead member`
+   * project message and disk attachments, and notifying live board subscribers.
+   */
+  deleteProjectAsk(groupId: string, askId: string): void {
+    if (!this.store.getGroup(groupId)?.task) throw new HttpError(409, t().notTaskGroup);
+    const existing = this.store.projectAskThread(groupId, askId);
+    if (!projectAskDeleteAllowed(Boolean(existing), existing?.groupId === groupId)) {
+      throw new HttpError(404, t().projectAskNotFound);
+    }
+    const active = this.projectAsks.get(askId);
+    if (active && active.groupId === groupId) {
+      this.projectAsks.delete(askId);
+      active.abort.abort();
+    }
+    const key = `${groupId}\0${askId}`;
+    const subs = this.projectAskListeners.get(key);
+    if (subs) {
+      this.projectAskListeners.delete(key);
+      for (const sub of [...subs]) {
+        try {
+          sub.onClose?.();
+        } catch {
+          /* isolate subscriber errors */
+        }
+      }
+    }
+    this.store.deleteProjectAskThread(groupId, askId);
+    this.hub.emitGlobal({ type: 'board_changed', groupId, at: Date.now() });
   }
 
   /** Cancels all in-flight Ask-the-Project background runs belonging to `groupId` and closes active SSE subscribers. */

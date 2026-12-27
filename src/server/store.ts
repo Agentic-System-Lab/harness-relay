@@ -59,6 +59,7 @@ import type {
   ProgressStatus,
   ProjectBriefSynthesis,
   ProjectAskHistoryEntry,
+  ProjectAskBoardItem,
   ProjectAskMessage,
   ProjectAskMessageStatus,
   ProjectAskSuggestedAdjustment,
@@ -5733,6 +5734,52 @@ export class Store {
     return this.hydrateTaskMessageAsks(groupId, rows.reverse().map(messageOfRow));
   }
 
+  /** Lists recent and active Ask-the-Project Q&A threads ordered by `updated_at DESC`, immune to the 100-message preview cap. */
+  private projectAskList(groupId: string, limit = 50): ProjectAskBoardItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id AS thread_id,
+                t.message_id AS message_id,
+                t.updated_at AS updated_at,
+                (SELECT COUNT(*) FROM project_ask_messages m WHERE m.thread_id = t.id AND m.role = 'user') AS turns,
+                (SELECT m2.status FROM project_ask_messages m2
+                 WHERE m2.thread_id = t.id AND m2.role = 'agent'
+                 ORDER BY m2.seq DESC LIMIT 1) AS latest_status,
+                (SELECT m3.text FROM project_ask_messages m3
+                 WHERE m3.thread_id = t.id AND m3.role = 'user'
+                 ORDER BY m3.seq ASC LIMIT 1) AS first_text,
+                (SELECT m4.attachments_json FROM project_ask_messages m4
+                 WHERE m4.thread_id = t.id AND m4.role = 'user'
+                 ORDER BY m4.seq ASC LIMIT 1) AS first_attachments_json
+         FROM project_ask_threads t
+         WHERE t.group_id = ?
+         ORDER BY t.updated_at DESC
+         LIMIT ?`,
+      )
+      .all(groupId, limit) as {
+      thread_id: string;
+      message_id: string;
+      updated_at: number;
+      turns: number;
+      latest_status: ProjectAskMessageStatus | null;
+      first_text: string | null;
+      first_attachments_json: string | null;
+    }[];
+    return rows.map((r) => {
+      const text = (r.first_text ?? '').trim();
+      const attachments =
+        !text && r.first_attachments_json ? parseJson<AttachmentPart[] | undefined>(r.first_attachments_json, undefined) : undefined;
+      return {
+        threadId: r.thread_id,
+        messageId: r.message_id,
+        question: text || attachments?.map((a) => a.name).join(', ') || '',
+        status: r.latest_status ?? 'done',
+        turns: Number(r.turns ?? 1),
+        updatedAt: Number(r.updated_at),
+      };
+    });
+  }
+
   /** Hydrates lightweight Ask-the-Project thread status summaries onto `toLead` project messages. */
   private hydrateTaskMessageAsks(groupId: string, messages: TaskMessage[]): TaskMessage[] {
     const askIds = [...new Set(messages.map((m) => m.askId).filter((id): id is string => Boolean(id)))];
@@ -5740,11 +5787,11 @@ export class Store {
     const placeholders = askIds.map(() => '?').join(', ');
     const threads = this.db
       .prepare(
-        `SELECT id, lead_provider, lead_name
+        `SELECT id, lead_provider, lead_name, updated_at
          FROM project_ask_threads
          WHERE group_id = ? AND id IN (${placeholders})`,
       )
-      .all(groupId, ...askIds) as { id: string; lead_provider: Provider; lead_name: string }[];
+      .all(groupId, ...askIds) as { id: string; lead_provider: Provider; lead_name: string; updated_at: number }[];
     if (!threads.length) return messages;
     const stats = this.db
       .prepare(
@@ -5779,6 +5826,7 @@ export class Store {
         turns: Number(st?.turns ?? 1),
         leadProvider: th.lead_provider,
         leadName: th.lead_name,
+        updatedAt: Number(th.updated_at),
         ...(attachments?.length ? { attachments } : {}),
       });
     }
@@ -6201,6 +6249,24 @@ export class Store {
       }
       return this.projectAskThread(groupId, threadId);
     });
+  }
+
+  /**
+   * Deletes one persisted Ask-the-Project thread along with its messages, linked `You → Lead member`
+   * row in `task_messages`, and isolated attachment directory on disk.
+   */
+  deleteProjectAskThread(groupId: string, threadId: string): boolean {
+    const removed = transaction(this.db, () => {
+      const row = this.db.prepare('SELECT id, message_id FROM project_ask_threads WHERE id = ? AND group_id = ?').get(threadId, groupId) as
+        { id: string; message_id: string } | undefined;
+      if (!row) return false;
+      this.db.prepare('DELETE FROM project_ask_messages WHERE thread_id = ? AND group_id = ?').run(threadId, groupId);
+      this.db.prepare('DELETE FROM project_ask_threads WHERE id = ? AND group_id = ?').run(threadId, groupId);
+      this.db.prepare('DELETE FROM task_messages WHERE group_id = ? AND (ask_id = ? OR id = ?)').run(groupId, threadId, row.message_id);
+      return true;
+    });
+    if (removed) removeProjectAskAttachments(groupId, threadId);
+    return removed;
   }
 
   // Global Ask-the-Lead background Q&A -------------------------------------------------------
@@ -6697,6 +6763,7 @@ export class Store {
       threads,
       cards: this.taskCards(groupId, threadIds),
       messages: this.taskMessages(groupId),
+      asks: this.projectAskList(groupId),
       links: this.taskLinks(groupId, threads),
       pendingForUser: (
         this.db

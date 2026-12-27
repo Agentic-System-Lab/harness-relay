@@ -1342,6 +1342,20 @@ def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: B
     case _ _ _:
       False{}
 
+# Mirrors `briefDialogVisible()` in `src/shared/notify.ts`:
+# Brief synthesis always runs directly in the background without blocking the user in a modal, so
+# `ProjectBriefDialog` is NEVER visible while `BriefSynthRunning{}` is active.
+def brief_dialog_visible(state: BriefSynthState) -> Bool:
+  match state:
+    case BriefSynthRunning{}:
+      False{}
+    case BriefSynthIdle{}:
+      True{}
+    case BriefSynthReady{}:
+      True{}
+    case BriefSynthFailed{}:
+      True{}
+
 # Requirements clarification answer-before-plan invariants (`src/shared/projectDiscovery.ts`,
 # `Orchestrator.startProjectBriefSynthesis()`, `Orchestrator.planProject()`,
 # `Orchestrator.startPlannedThreads()`, `ChatView.tsx`, `ProjectBriefDialog.tsx`,
@@ -2019,6 +2033,157 @@ def attention_target(
     case _ False{} False{} _:
       TargetLeadSettings{}
 
+# --- Project-page Ask-the-Lead discovery, auto-open, contextual diagnosis & cross-reload unread ---
+# Mirrors `projectAskButtonStatus`, `projectAskHeaderOpenTarget`, `projectAskAutoOpensPanel`,
+# `projectAskScenario`, `projectAskShowsDiagnose`, `projectAskEntryWakesTask`,
+# `projectAskIsUnread`, and `projectAskSeenAdvances` in `src/shared/projectAsk.ts`.
+
+type ProjectAskTerminal is Data:
+  PAskTermNone{}
+  PAskTermDone{}
+  PAskTermError{}
+  PAskTermAborted{}
+
+type ProjectAskBtnStatus is Data:
+  PAskBtnIdle{}
+  PAskBtnStreaming{}
+  PAskBtnUnreadDone{}
+  PAskBtnUnreadError{}
+
+# Header Ask-the-Lead button status:
+# - Any live streaming ask takes priority (`PAskBtnStreaming`).
+# - Otherwise, an unread terminal answer while the panel is not viewing it surfaces `PAskBtnUnreadDone`
+#   (for `done`) or `PAskBtnUnreadError` (for `error`), never for `aborted` or `none`.
+def project_ask_button_status(
+  has_streaming: Bool,
+  latest_terminal: ProjectAskTerminal,
+  unread: Bool,
+  viewing_latest: Bool
+) -> ProjectAskBtnStatus:
+  match has_streaming:
+    case True{}:
+      PAskBtnStreaming{}
+    case False{}:
+      match latest_terminal unread viewing_latest:
+        case PAskTermDone{} True{} False{}:
+          PAskBtnUnreadDone{}
+        case PAskTermError{} True{} False{}:
+          PAskBtnUnreadError{}
+        case _ _ _:
+          PAskBtnIdle{}
+
+type ProjectAskOpenTarget is Data:
+  PAskOpenStreaming{}
+  PAskOpenLatest{}
+  PAskOpenNew{}
+
+# Clicking the project header "Ask lead" button opens the active streaming thread first, else the most
+# recently updated thread, else blank new-question mode when the project has no ask history yet.
+def project_ask_header_open_target(has_streaming: Bool, has_history: Bool) -> ProjectAskOpenTarget:
+  match has_streaming has_history:
+    case True{} _:
+      PAskOpenStreaming{}
+    case False{} True{}:
+      PAskOpenLatest{}
+    case False{} False{}:
+      PAskOpenNew{}
+
+type ProjectAskPhase is Data:
+  PAskPhaseClarifying{}
+  PAskPhasePlanning{}
+  PAskPhasePlanReview{}
+  PAskPhaseEmpty{}
+  PAskPhaseActive{}
+
+type ProjectAskScenario is Data:
+  PAskScenClarifying{}
+  PAskScenPlanning{}
+  PAskScenTrouble{}
+  PAskScenComplete{}
+  PAskScenActive{}
+
+# Context-aware starter chip scenario classifier on the project page.
+def project_ask_scenario(
+  phase: ProjectAskPhase,
+  has_trouble: Bool,
+  is_complete: Bool
+) -> ProjectAskScenario:
+  match phase:
+    case PAskPhaseClarifying{}:
+      PAskScenClarifying{}
+    case PAskPhasePlanning{}:
+      PAskScenPlanning{}
+    case PAskPhasePlanReview{}:
+      PAskScenPlanning{}
+    case PAskPhaseEmpty{}:
+      PAskScenPlanning{}
+    case PAskPhaseActive{}:
+      match has_trouble is_complete:
+        case True{} _:
+          PAskScenTrouble{}
+        case False{} True{}:
+          PAskScenComplete{}
+        case False{} False{}:
+          PAskScenActive{}
+
+# Contextual "Ask lead to diagnose blockers" shortcut in Project Progress appears ONLY when the project
+# has active execution tasks (`PAskPhaseActive`) AND a concrete blocker/stall/failure signal (`has_trouble`).
+def project_ask_shows_diagnose(phase: ProjectAskPhase, has_trouble: Bool) -> Bool:
+  match phase has_trouble:
+    case PAskPhaseActive{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+type ProjectAskEntry is Data:
+  PAskEntryHeader{}
+  PAskEntryQuickBar{}
+  PAskEntryStarterChip{}
+  PAskEntryDiagnose{}
+  PAskEntryPrioritize{}
+  PAskEntryComposerAsk{}
+
+# Every Ask-the-Project entry point is strictly read-only and NEVER wakes execution tasks.
+def project_ask_entry_wakes_task(entry: ProjectAskEntry) -> Bool:
+  match entry:
+    case PAskEntryHeader{}:
+      False{}
+    case PAskEntryQuickBar{}:
+      False{}
+    case PAskEntryStarterChip{}:
+      False{}
+    case PAskEntryDiagnose{}:
+      False{}
+    case PAskEntryPrioritize{}:
+      False{}
+    case PAskEntryComposerAsk{}:
+      False{}
+
+# Cross-reload unread state for a project's Ask-the-Lead history: unread iff a terminal ask exists,
+# its `updatedAt` is strictly newer than the browser's stored seen timestamp, and the user is not
+# currently viewing it in the open side panel.
+def project_ask_is_unread(
+  has_terminal: Bool,
+  updated_after_seen: Bool,
+  viewing_now: Bool
+) -> Bool:
+  match has_terminal updated_after_seen viewing_now:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Strict natural-number ordering for monotonic persisted seen timestamp updates:
+# `seen[groupId]` advances iff `next > prev` (never regresses, never advances on equal timestamps).
+def project_ask_seen_advances(next: Nat, prev: Nat) -> Bool:
+  match next prev:
+    case 0n _:
+      False{}
+    case 1n+next_p 0n:
+      True{}
+    case 1n+next_p 1n+prev_p:
+      project_ask_seen_advances(next_p, prev_p)
+
 # Mirrors `adjustmentReviewTimeoutMs()` in `src/server/projectAdjustments.ts`:
 # a project adjustment review follows the configured turn timeout (`turnTimeoutMinutes * 60_000`)
 # rather than a short hardcoded cutoff, falls back to the default turn timeout when missing or
@@ -2079,6 +2244,15 @@ def adjustment_can_request(
 def adjustment_persists_request(automatic: Bool, has_request: Bool) -> Bool:
   match automatic has_request:
     case False{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `projectAskDeleteAllowed()` in `src/shared/projectAsk.ts`:
+# Deleting a persisted Ask-the-Project thread is permitted ONLY when it exists and belongs to the requested project.
+def project_ask_delete_allowed(exists: Bool, same_project: Bool) -> Bool:
+  match exists same_project:
+    case True{} True{}:
       True{}
     case _ _:
       False{}

@@ -235,3 +235,143 @@ def wsl_should_retry_install(
       True{}
     case _ _ _:
       False{}
+
+# --- 7. WSL2 Docker Engine setup gate & Cua container engine probe/UI --------
+
+type WslDockerPhaseKind is Data:
+  DockerPhaseIdle{}
+  DockerPhaseInstalling{}
+  DockerPhaseRestarting{}
+  DockerPhaseFailed{}
+
+type WslDockerSetupOutcomeKind is Data:
+  DockerSetupStarted{}
+  DockerSetupUnavailable{}
+  DockerSetupNotWsl{}
+  DockerSetupBusy{}
+
+# Mirrors `DesktopWsl.setupDocker()` (`src/server/desktopWsl.ts`):
+# - Requires a connected Windows desktop parent with known status (`has_parent`).
+# - Only runs when currently running in WSL2 (`is_wsl_runtime`).
+# - Refuses concurrent triggers while `installing` or `restarting` (`DockerSetupBusy`).
+# - Allows starting when `idle` or retrying after `failed`.
+def wsl_docker_setup_gate(
+  has_parent: Bool,
+  is_wsl_runtime: Bool,
+  phase: WslDockerPhaseKind
+) -> WslDockerSetupOutcomeKind:
+  match has_parent is_wsl_runtime phase:
+    case False{} _ _:
+      DockerSetupUnavailable{}
+    case True{} False{} _:
+      DockerSetupNotWsl{}
+    case True{} True{} DockerPhaseInstalling{}:
+      DockerSetupBusy{}
+    case True{} True{} DockerPhaseRestarting{}:
+      DockerSetupBusy{}
+    case True{} True{} DockerPhaseIdle{}:
+      DockerSetupStarted{}
+    case True{} True{} DockerPhaseFailed{}:
+      DockerSetupStarted{}
+
+type DockerProbeKind is Data:
+  DockerProbeReady{}
+  DockerProbeMissing{}
+  DockerProbePermission{}
+  DockerProbeStopped{}
+
+type CuaEngineStateKind is Data:
+  EngineNone{}
+  EngineReady{}
+  EngineMissing{}
+  EnginePermission{}
+  EngineStopped{}
+
+# Mirrors `probeComputerEngine()` (`src/server/computer/cua.ts`):
+# - Builtin runtime (macOS, native Windows) NEVER reports a Linux container engine (`EngineNone`).
+# - Podman socket ready or Docker ready ALWAYS yields `EngineReady`.
+# - Direct `/var/run/docker.sock` access when `docker` CLI is missing still yields `EngineReady`.
+# - Otherwise preserves `EnginePermission`, `EngineStopped`, or `EngineMissing`.
+def cua_engine_probe_state(
+  is_builtin: Bool,
+  podman_ready: Bool,
+  docker_probe: DockerProbeKind,
+  direct_sock_ready: Bool
+) -> CuaEngineStateKind:
+  match is_builtin podman_ready docker_probe direct_sock_ready:
+    case True{} _ _ _:
+      EngineNone{}
+    case False{} True{} _ _:
+      EngineReady{}
+    case False{} False{} DockerProbeReady{} _:
+      EngineReady{}
+    case False{} False{} DockerProbeMissing{} True{}:
+      EngineReady{}
+    case False{} False{} DockerProbeMissing{} False{}:
+      EngineMissing{}
+    case False{} False{} DockerProbePermission{} _:
+      EnginePermission{}
+    case False{} False{} DockerProbeStopped{} _:
+      EngineStopped{}
+
+type CuaEngineUiView is Data:
+  CuaEngineUi{
+    show_setup: Bool,
+    setting_up: Bool,
+    can_install: Bool
+  }
+
+# Mirrors `computerEngineState()` (`src/web/computer.ts`):
+# - Without `engine` (`EngineNone`, i.e. builtin VM or direct computer), setup UI is never shown.
+# - While installing or restarting, `setting_up` and `show_setup` are True and `can_install` is ALWAYS False.
+# - When ready and idle, setup UI hides (`show_setup = False`, `can_install = False`).
+def cua_engine_ui_state(
+  state: CuaEngineStateKind,
+  phase: WslDockerPhaseKind,
+  can_install_flag: Bool
+) -> CuaEngineUiView:
+  match state phase:
+    case EngineNone{} _:
+      CuaEngineUi{False{}, False{}, False{}}
+    case EngineReady{} DockerPhaseIdle{}:
+      CuaEngineUi{False{}, False{}, False{}}
+    case EngineReady{} DockerPhaseInstalling{}:
+      CuaEngineUi{True{}, True{}, False{}}
+    case EngineReady{} DockerPhaseRestarting{}:
+      CuaEngineUi{True{}, True{}, False{}}
+    case EngineReady{} DockerPhaseFailed{}:
+      CuaEngineUi{True{}, False{}, False{}}
+    case _ DockerPhaseInstalling{}:
+      CuaEngineUi{True{}, True{}, False{}}
+    case _ DockerPhaseRestarting{}:
+      CuaEngineUi{True{}, True{}, False{}}
+    case _ DockerPhaseIdle{}:
+      CuaEngineUi{True{}, False{}, can_install_flag}
+    case _ DockerPhaseFailed{}:
+      CuaEngineUi{True{}, False{}, can_install_flag}
+
+def cua_ui_show_setup(v: CuaEngineUiView) -> Bool:
+  match v:
+    case CuaEngineUi{s, _, _}:
+      s
+
+def cua_ui_setting_up(v: CuaEngineUiView) -> Bool:
+  match v:
+    case CuaEngineUi{_, u, _}:
+      u
+
+def cua_ui_can_install(v: CuaEngineUiView) -> Bool:
+  match v:
+    case CuaEngineUi{_, _, c}:
+      c
+
+# Mirrors `wslDockerNeedsRestart()` (`desktop/src/wsl.ts`):
+# Restarts the WSL server whenever `relay` was just added to `/etc/group`'s `docker` group OR the
+# currently running WSL server process does not yet carry the `docker` supplementary group (e.g.
+# retry after an earlier failed daemon start or manual `usermod`).
+def wsl_docker_needs_restart(group_changed: Bool, server_in_docker_group: Bool) -> Bool:
+  match group_changed server_in_docker_group:
+    case False{} True{}:
+      False{}
+    case _ _:
+      True{}

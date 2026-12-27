@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { ComputerEngineView, DesktopWslStatus, PreviewDockerView } from '../../shared/types';
+import { isWsl } from '../executable';
 import { portableInstallEnv } from '../portableInstall';
 import { dockerSearchPath } from '../previewDocker';
 import { runProcess, tail, type SpawnResult } from '../process';
@@ -146,6 +148,167 @@ export function cuaLogLine(line: string): string | undefined {
   if (!logged) return tail(plain, 600);
   if (logged[1] === 'TRACE' || logged[1] === 'DEBUG') return undefined;
   return tail(logged[3]!, 600) || undefined;
+}
+
+/** How `cua` fails on Linux / WSL2 when neither Docker nor Podman exposes a reachable API socket. */
+export const NO_CONTAINER_ENGINE = /no Docker-API socket found/i;
+
+/** Manual fallback command for installing & starting Docker Engine in the Windows desktop app's `HarnessRelay` WSL2 distro. */
+export const DESKTOP_WSL_DOCKER_COMMAND =
+  'wsl -d HarnessRelay -u root -- sh -c "apt-get update && apt-get install -y docker.io && usermod -aG docker relay && printf 1\\\\n >/etc/harness-relay-docker && (iptables -t nat -L >/dev/null 2>&1 || update-alternatives --set iptables /usr/sbin/iptables-legacy || true) && service docker start"';
+
+/**
+ * Whether the current Linux process carries the named supplementary group (e.g. `docker`), checked
+ * against live `process.getgroups()` and `/etc/group` (not `id -nG`, which reads `/etc/group` rather
+ * than the already-running process's credentials).
+ */
+export function processInGroup(
+  groupName: string,
+  o: {
+    platform?: NodeJS.Platform;
+    getgroups?: () => number[];
+    readGroupFile?: () => string;
+  } = {},
+): boolean {
+  if ((o.platform ?? process.platform) !== 'linux') return false;
+  const groups = (o.getgroups ?? (() => process.getgroups?.() ?? []))();
+  if (!groups.length) return false;
+  let text: string;
+  try {
+    text = (o.readGroupFile ?? (() => readFileSync('/etc/group', 'utf8')))();
+  } catch {
+    return false;
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const [name, , gidStr] = line.split(':');
+    if (name === groupName) {
+      const gid = Number(gidStr);
+      return Number.isInteger(gid) && groups.includes(gid);
+    }
+  }
+  return false;
+}
+
+function unixSocketPath(raw: string | undefined): string | undefined {
+  const s = raw?.trim();
+  if (!s) return undefined;
+  if (s.startsWith('unix://')) return s.slice('unix://'.length);
+  return s.startsWith('/') ? s : undefined;
+}
+
+function defaultSocketAccessible(path: string): boolean {
+  try {
+    if (!statSync(path).isSocket()) return false;
+    accessSync(path, constants.R_OK | constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Probes the container engine Cua uses on Linux and WSL2 (where Cua has no built-in VM and requires
+ * a Docker-API or Podman socket). Returns `undefined` when Cua uses its built-in Linux VM (macOS,
+ * native Windows).
+ */
+export async function probeComputerEngine(o: {
+  runtime?: string;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  wsl?: boolean;
+  desktopWsl?: DesktopWslStatus;
+  dockerView?: () => Promise<
+    Pick<PreviewDockerView, 'state'> & Partial<Pick<PreviewDockerView, 'detail' | 'help' | 'canInstall' | 'command' | 'job'>>
+  >;
+  socketAccessible?: (path: string) => boolean;
+}): Promise<ComputerEngineView | undefined> {
+  const platform = o.platform ?? process.platform;
+  const env = o.env ?? process.env;
+  const runtime = o.runtime ?? linuxRuntime(env, platform);
+  if (runtime === 'builtin') return undefined;
+  const isDesktopWsl = o.desktopWsl?.runtime === 'wsl';
+  const wsl = isDesktopWsl || (o.wsl ?? isWsl(platform, undefined, env));
+  const environment: ComputerEngineView['environment'] = isDesktopWsl ? 'desktop-wsl' : wsl ? 'wsl' : 'linux';
+  const distro = isDesktopWsl ? 'HarnessRelay' : wsl ? env.WSL_DISTRO_NAME?.trim() || undefined : undefined;
+  const canAccess = o.socketAccessible ?? defaultSocketAccessible;
+
+  // Check for a working Podman socket first (Cua supports Podman even without a `docker` CLI).
+  const podmanCandidates = [
+    unixSocketPath(env.CONTAINER_HOST),
+    env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'podman', 'podman.sock') : undefined,
+  ].filter((p): p is string => Boolean(p));
+  const podmanReady = podmanCandidates.some(canAccess);
+
+  const docker: Pick<PreviewDockerView, 'state'> & Partial<Pick<PreviewDockerView, 'detail' | 'help' | 'canInstall' | 'command' | 'job'>> =
+    podmanReady
+      ? { state: 'ready' }
+      : o.dockerView
+        ? await o.dockerView().catch(() => ({ state: 'missing' as const }))
+        : { state: 'missing' };
+
+  const directDockerCandidates = [
+    unixSocketPath(env.DOCKER_HOST),
+    '/var/run/docker.sock',
+    env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'docker.sock') : undefined,
+  ].filter((p): p is string => Boolean(p));
+
+  let state: ComputerEngineView['state'];
+  if (podmanReady || docker.state === 'ready') {
+    state = 'ready';
+  } else if (docker.state === 'missing' && directDockerCandidates.some(canAccess)) {
+    // Cua talks directly to Docker's Unix socket (DOCKER_HOST, /var/run/docker.sock, or rootless
+    // $XDG_RUNTIME_DIR/docker.sock) via bollard even if the `docker` CLI isn't installed.
+    state = 'ready';
+  } else if (docker.state === 'missing') {
+    state = 'missing';
+  } else if (docker.help === 'linux-access') {
+    state = 'permission';
+  } else {
+    state = 'stopped';
+  }
+
+  if (isDesktopWsl) {
+    const phase = o.desktopWsl?.dockerPhase ?? 'idle';
+    const error = phase === 'failed' ? o.desktopWsl?.dockerError : undefined;
+    return {
+      state,
+      environment,
+      distro,
+      ...(state !== 'ready' ? { canInstall: true, command: DESKTOP_WSL_DOCKER_COMMAND } : {}),
+      ...(phase !== 'idle' ? { phase } : {}),
+      ...(error ? { error } : {}),
+      ...(docker.detail && state !== 'ready' ? { detail: docker.detail } : {}),
+    };
+  }
+
+  const job = docker.job;
+  const phase: ComputerEngineView['phase'] | undefined =
+    job?.state === 'running' ? 'installing' : job?.state === 'failed' ? 'failed' : undefined;
+  const error = job?.state === 'failed' ? job.error : undefined;
+
+  let command: string | undefined;
+  if (state === 'missing') {
+    command =
+      docker.command ??
+      (wsl
+        ? 'sudo apt-get update && sudo apt-get install -y docker.io && sudo usermod -aG docker $USER && sudo service docker start'
+        : undefined);
+  } else if (state === 'stopped') {
+    command = wsl ? 'sudo service docker start' : 'sudo systemctl enable --now docker';
+  } else if (state === 'permission') {
+    command = 'sudo usermod -aG docker $USER';
+  }
+
+  return {
+    state,
+    environment,
+    ...(distro ? { distro } : {}),
+    ...(state === 'missing' && docker.canInstall ? { canInstall: true } : {}),
+    ...(command ? { command } : {}),
+    ...(phase ? { phase } : {}),
+    ...(error ? { error } : {}),
+    ...(docker.detail && state !== 'ready' ? { detail: docker.detail } : {}),
+  };
 }
 
 /** The alias of the image a computer is made from (`cua sb create linux`): Cua's Linux desktop. */

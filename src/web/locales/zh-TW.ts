@@ -1517,6 +1517,74 @@ export const zhTW = {
       requestAdjustment: '請首席成員提出調整建議',
       adjustmentRequested: '已啟動調整檢視',
       adjustmentBusy: '目前正在檢視或套用專案調整，請稍後再試。',
+      headerBtn: '問首席成員',
+      headerBtnTitle: '向首席成員詢問整個專案（唯讀，不會喚醒任務）',
+      headerBtnStreaming: '首席成員正在回答專案問題…',
+      headerBtnUnread: '首席成員已有新的專案回答',
+      headerBtnError: '首席成員的專案回答未完成',
+      quickLabel: '快速詢問首席成員',
+      startersLabel: '建議問題',
+      quickPlaceholder: '問首席成員關於這個專案的任何事（唯讀，不會喚醒任務）…',
+      newQuestion: '新問題',
+      newQuestionTitle: '向首席成員提出新的專案問題',
+      deleteThread: '刪除這則問答',
+      confirmDeleteThread: '確定要刪除這則與首席成員的問答與其附檔嗎？',
+      historyLabel: '先前的專案問答',
+      panelWelcome:
+        '向首席成員詢問整個專案的進度、卡點、風險或檔案內容；全程唯讀、在背景回答、不會喚醒任務，需要時也能一鍵轉交給特定任務或提出調整建議。',
+      diagnoseBtn: '請首席成員診斷卡關',
+      diagnoseTitle: '請首席成員唯讀診斷目前的卡關與阻礙',
+      prioritizeBtn: '請首席成員整理優先順序',
+      prioritizeTitle: '請首席成員唯讀整理待我處理事項的優先順序',
+      diagnosePrompt: (opts: {
+        blockedCards: number;
+        stalledTasks: readonly string[];
+        failedTasks: readonly string[];
+        attentionTasks: number;
+      }) => {
+        const parts: string[] = [];
+        if (opts.blockedCards > 0) parts.push(`${opts.blockedCards} 張卡住的看板卡片`);
+        if (opts.stalledTasks.length > 0) parts.push(`阻擋下游的任務（${opts.stalledTasks.join('、')}）`);
+        if (opts.failedTasks.length > 0) parts.push(`自動啟動失敗的任務（${opts.failedTasks.join('、')}）`);
+        if (opts.attentionTasks > 0) parts.push(`${opts.attentionTasks} 個待處理任務`);
+        const detail = parts.length ? `目前有 ${parts.join('、')}。` : '';
+        return `${detail}請幫我診斷這個專案現在卡在哪裡、根本原因是什麼，以及我最應該先採取哪一步。`;
+      },
+      prioritizePrompt: (count: number) =>
+        `目前「待我處理」有 ${count} 個項目。請幫我整理優先順序，說明哪一項影響最大、應該先處理，以及建議的處理方式。`,
+      starters: {
+        clarifying: [
+          { label: '評估目標還缺哪些細節', prompt: '請檢視目前的專案目標、附件與專案資料夾，評估還缺哪些關鍵細節、限制或驗收標準。' },
+          { label: '列出主要風險與假設', prompt: '在開始拆解任務之前，這個專案有哪些最需要注意的風險、隱藏假設或依賴？' },
+          { label: '建議怎麼拆成執行任務', prompt: '以目前的目標與資料夾內容，你建議這個專案應該怎麼拆分成幾個清楚的執行任務？' },
+        ],
+        planning: [
+          { label: '檢視目前的規劃與假設', prompt: '請幫我檢視這個專案目前的目標、規劃與假設，有沒有容易遺漏或前後矛盾的地方？' },
+          { label: '哪些任務最容易卡關？', prompt: '依目前的目標與分工方向，哪幾個環節最容易卡住或需要我提前確認？' },
+          { label: '確認目標與資料夾是否對齊', prompt: '請對照專案目標與專案資料夾現有檔案，說明目前已經具備什麼、還缺少什麼。' },
+        ],
+        trouble: [
+          { label: '現在卡在哪裡？', prompt: '請幫我診斷這個專案目前卡在哪裡，列出所有卡住的任務、卡片或待決事項與原因。' },
+          { label: '我最該先處理哪一項？', prompt: '在目前所有待處理與卡關項目裡，哪一項影響最大、我最應該先處理？請給我具體建議。' },
+          { label: '怎麼調整分工比較順？', prompt: '考量目前的卡點與各任務進度，是否需要新增任務、調整分工或重排依賴？' },
+        ],
+        complete: [
+          { label: '檢查目標還缺什麼沒完成', prompt: '請對照專案目標、需求規格與各任務成果，檢查是否還有遺漏或未完成的地方。' },
+          { label: '總結目前成果與待確認事項', prompt: '請幫我整理這個專案目前完成的重點成果、產出檔案，以及最後還需要我確認的事項。' },
+          {
+            label: '有沒有遺漏的風險或收尾工作？',
+            prompt: '在正式結案前，請檢查各任務與專案資料夾裡是否還有殘留風險、未分享修改或收尾工作。',
+          },
+        ],
+        active: [
+          { label: '整理目前進度與風險', prompt: '請幫我整理這個專案目前的整體進度、各任務完成狀況，以及最需要注意的風險。' },
+          { label: '接下來該先推哪個任務？', prompt: '依目前的依賴關係與進度，接下來最應該優先推進哪個任務？有沒有需要我介入的地方？' },
+          {
+            label: '檢查各任務有沒有缺漏或衝突',
+            prompt: '請檢查各任務目前的產出、看板卡片與專案訊息，有沒有重複工作、介面衝突或漏掉的項目。',
+          },
+        ],
+      },
     },
     turnBack: '改回一般群組',
     newTask: '新任務',
@@ -4269,6 +4337,10 @@ export const zhTW = {
         `會把 Cua ${version}（官方發行版，檢查過校驗碼）安裝到 Harness Relay 自己的資料夾，不影響你的其他程式。`,
       where:
         '每個資料夾有一台 Linux 桌面電腦，同一個資料夾的對話共用它的檔案、安裝的軟體和登入的帳號。它在 macOS 和 Windows 上跑在 Cua 自己的虛擬機裡，在 Linux 上跑在這台電腦的 Docker 裡。從這裡安裝 Cua 後會接著下載桌面映像檔（約 1.4 GB；在 macOS 和 Windows 上還會準備 Cua 的虛擬機），之後每台電腦都在幾秒內開機，第一台也是。閒置 30 分鐘後會暫停；刪除對話不會刪除電腦，要刪除請在這裡操作。Harness Relay 啟動 Cua 時會關掉它的使用統計。',
+      whereWsl: (distro?: string) =>
+        `每個資料夾有一台 Linux 桌面電腦，同一個資料夾的對話共用它的檔案、安裝的軟體和登入的帳號。因為 Harness Relay 目前跑在 WSL2${distro ? `（${distro}）` : ''} 裡，Cua 會使用 WSL2 裡的 Docker 來執行桌面電腦，而不是 Cua 的 Windows 虛擬機。準備好 Docker 後，下載桌面映像檔（約 1.4 GB），之後每台電腦都在幾秒內開機，第一台也是。閒置 30 分鐘後會暫停；刪除對話不會刪除電腦，要刪除請在這裡操作。Harness Relay 啟動 Cua 時會關掉它的使用統計。`,
+      whereLinux:
+        '每個資料夾有一台 Linux 桌面電腦，同一個資料夾的對話共用它的檔案、安裝的軟體和登入的帳號。在 Linux 上跑在這台電腦的 Docker 或 Podman 裡。準備好 Docker 或 Podman 後，下載桌面映像檔（約 1.4 GB），之後每台電腦都在幾秒內開機，第一台也是。閒置 30 分鐘後會暫停；刪除對話不會刪除電腦，要刪除請在這裡操作。Harness Relay 啟動 Cua 時會關掉它的使用統計。',
       check: '檢查這台電腦能不能執行',
       checking: '檢查中…',
       ready: (detail: string) => `可以執行：${detail}`,
@@ -4298,11 +4370,40 @@ export const zhTW = {
       image: '桌面映像檔',
       imageReady: '已下載桌面映像檔：電腦在幾秒內開機，第一次開機也是。',
       imageMissing: '還沒下載：電腦第一次開機時才下載（約 1.4 GB；在 macOS 和 Windows 上還有 Cua 的虛擬機），要等幾分鐘。可以現在先下載。',
+      imageMissingLinux: '還沒下載：電腦第一次開機時才下載（約 1.4 GB），要等幾分鐘。準備好 Docker 或 Podman 後可以現在先下載。',
       imageDownload: '下載桌面映像檔',
       imageDownloading: '正在下載桌面映像檔…',
       imagePreparing: '準備中…（在 macOS 和 Windows 上可能要先準備 Cua 自己的虛擬機，需要幾分鐘）',
+      imagePreparingLinux: '準備中…',
       imageFailed: '無法下載桌面映像檔。',
       imageRetry: '重新下載',
+      engine: {
+        title: '容器引擎（Docker）',
+        desktopWslIntro:
+          'Harness Relay 目前跑在自己的 WSL2 Linux 環境（HarnessRelay）裡，Cua 在裡面需要 Docker 才能下載與執行 Linux 桌面電腦（這裡沒有啟用 systemctl）。你可以直接按下方按鈕在 HarnessRelay 裡一鍵安裝並啟動 Docker Engine，不需要安裝 Docker Desktop，也不需要 Windows 系統管理員權限。',
+        dockerDesktopHint: (distro: string) =>
+          `如果你在 Windows 上已經有安裝 Docker Desktop，也可以打開 Docker Desktop → Settings → Resources → WSL Integration，開啟「${distro}」後按 Apply & restart，再按「重新檢查」。`,
+        wslMissing: (distro?: string) =>
+          `Harness Relay 目前跑在 WSL2${distro ? `（${distro}）` : ''} 裡，Cua 需要 Docker 或 Podman 才能運作。請在 Docker Desktop 開啟這個發行版的 WSL 整合，或在 WSL2 裡安裝並啟動 Docker Engine。`,
+        wslStopped: (distro?: string) =>
+          `WSL2${distro ? `（${distro}）` : ''} 已安裝 Docker，但 Docker 服務尚未啟動（未開啟 systemd 的 WSL2 不會自動啟動它）。請執行下方指令啟動服務，或在 Docker Desktop 開啟 WSL 整合後按「重新檢查」。`,
+        wslPermission: (distro?: string) =>
+          `目前的使用者沒有權限存取 WSL2${distro ? `（${distro}）` : ''} 的 Docker socket。請將使用者加入 docker 群組後，在 PowerShell 執行 wsl --shutdown 並重新啟動 Harness Relay，再按「重新檢查」。`,
+        linuxMissing:
+          '在 Linux 上，Cua 需要 Docker Engine 或 Podman。請安裝並啟動 Docker（或啟用使用者的 Podman socket），再按「重新檢查」。',
+        linuxStopped: '已安裝 Docker，但 Docker 服務尚未啟動。請執行下方指令啟動 Docker 服務，再按「重新檢查」。',
+        linuxPermission:
+          '目前的使用者沒有權限存取 Docker socket。請將使用者加入 docker 群組，重新登入並重啟 Harness Relay 後按「重新檢查」。',
+        installDesktopWsl: '在 WSL2 中安裝並啟動 Docker',
+        installLinux: '安裝 Docker Engine',
+        confirmDesktopWsl:
+          '要在 Harness Relay 的 WSL2 環境裡安裝並啟動 Docker Engine 嗎？初次設定會把 relay 使用者加入 docker 群組，並短暫重新啟動 Harness Relay 伺服器（進行中的回覆會停止）。',
+        installing: '正在安裝並啟動 Docker Engine…',
+        restarting: '正在重新啟動 Harness Relay 伺服器以套用 Docker 權限…',
+        failed: '無法設定 Docker Engine：',
+        manualDesktopWsl: '或在 Windows 終端機手動執行指令',
+        manualCommand: '在終端機執行的指令',
+      },
       previousKept: (version: string) => `更新前的 Cua ${version} 保留在旁邊：現在這個版本有問題時，可以退回去。`,
       rollback: (version: string) => `退回 Cua ${version}`,
       confirmRollback: (version: string, current: string, on: number) =>
@@ -7157,7 +7258,7 @@ export const zhTW = {
       },
       {
         title: '專案',
-        body: '從「新對話」或群組 ⋯ 建立專案。先在唯讀對話釐清規格（重釐清會回到原對話），用專案帳本同步決策與約束；專案訊息支援語音輸入，預設由首席成員背景回答並可傳訊給各任務。',
+        body: '從「新對話」或群組 ⋯ 建立專案。先釐清規格並用帳本同步約束；置頂頁首「問首席成員」與卡關診斷捷徑提供情境範例，發問即展開右側唯讀面板，不喚醒任務。',
       },
       {
         title: '其他裝置直連',

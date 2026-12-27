@@ -12,6 +12,7 @@ import {
   type ConversationSummary,
   type LedgerCategory,
   type PlannedThread,
+  type ProjectAskEntryKind,
   type ProjectAskThread,
   type ProjectLedgerEntry,
   type ProjectPlan,
@@ -26,11 +27,22 @@ import {
   composerShowsIdleBroadcastHint,
   defaultProjectMessageTarget,
   messageTargetKind,
+  projectAskEntryWakesTask,
+  projectAskScenario,
+  projectAskShowsDiagnose,
   resolveAutoOpenProjectAsk,
+  summarizeProjectAsks,
 } from '../../shared/projectAsk';
 import { api, projectFilesId, type AttachmentUpload } from '../api';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
+import {
+  buildProjectDiagnosePrompt,
+  buildProjectPrioritizePrompt,
+  projectAskStarters,
+  readProjectAskSeen,
+  writeProjectAskSeen,
+} from '../projectAsk';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
 import { OPEN_ADJUSTMENTS, OPEN_PENDING_LEDGER, OPEN_PENDING_MESSAGE } from '../alerts';
@@ -81,6 +93,7 @@ import {
   PencilIcon,
   PlusIcon,
   SlidersIcon,
+  SparkleIcon,
   TrashIcon,
 } from './icons';
 import { Deferred, lazyPart } from './Deferred';
@@ -223,7 +236,19 @@ function ProjectGoal({ groupId, goal }: { groupId: string; goal: string }) {
   );
 }
 
-function ProjectProgress({ board, threads }: { board: Board; threads: readonly ConversationSummary[] }) {
+function ProjectProgress({
+  board,
+  threads,
+  showDiagnose = false,
+  diagnoseBusy = false,
+  onDiagnose,
+}: {
+  board: Board;
+  threads: readonly ConversationSummary[];
+  showDiagnose?: boolean;
+  diagnoseBusy?: boolean;
+  onDiagnose?: () => void;
+}) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
   const summary = projectProgress(board, threads);
@@ -299,6 +324,20 @@ function ProjectProgress({ board, threads }: { board: Board; threads: readonly C
           )}
         </div>
       )}
+      {showDiagnose && onDiagnose && (
+        <div className="project-progress-ask-row">
+          <button
+            type="button"
+            className="link-button task-inline-link project-progress-diagnose"
+            disabled={diagnoseBusy}
+            title={k.askProject.diagnoseTitle}
+            onClick={onDiagnose}
+          >
+            <SparkleIcon size={13} />
+            <span className="task-link-text">{k.askProject.diagnoseBtn}</span>
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -358,23 +397,33 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   /** The project's Files panel, an app preview opened from it, and the dialog that sets an older project's folder. */
   const [files, setFiles] = useState(false);
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
-  const [openAskId, setOpenAskId] = useState<string | null>(null);
+  const [askPanel, setAskPanel] = useState<{ open: boolean; askId: string | null }>({ open: false, askId: null });
   const [openAskSeed, setOpenAskSeed] = useState<ProjectAskThread | null>(null);
+  const [askSeenAt, setAskSeenAt] = useState<number>(() => readProjectAskSeen(id));
+  const [quickAskBusy, setQuickAskBusy] = useState(false);
+  const quickAskBusyRef = useRef(false);
   const currentGroupIdRef = useRef(id);
   currentGroupIdRef.current = id;
   const projectSessionRef = useRef(0);
   const panelIntentRef = useRef(0);
-  const openAsk = useCallback((askId: string, seed: ProjectAskThread | null = null) => {
+  const openAsk = useCallback((askId: string | null, seed: ProjectAskThread | null = null) => {
     panelIntentRef.current += 1;
     setAppPreview(null);
     setOpenAskSeed(seed);
-    setOpenAskId(askId);
+    setAskPanel({ open: true, askId });
   }, []);
   const closeAsk = useCallback(() => {
     panelIntentRef.current += 1;
-    setOpenAskId(null);
+    setAskPanel({ open: false, askId: null });
     setOpenAskSeed(null);
   }, []);
+  const markAskSeen = useCallback(
+    (updatedAt: number) => {
+      const next = writeProjectAskSeen(id, updatedAt);
+      setAskSeenAt((prev) => Math.max(prev, next));
+    },
+    [id],
+  );
   const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
@@ -443,8 +492,11 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     setJumpTarget(null);
     setViewingBriefId(null);
     setAppPreview(null);
-    setOpenAskId(null);
+    setAskPanel({ open: false, askId: null });
     setOpenAskSeed(null);
+    setAskSeenAt(readProjectAskSeen(id));
+    setQuickAskBusy(false);
+    quickAskBusyRef.current = false;
     setRoutedAskKeys(new Set());
     setRequestedAdjustmentKeys(new Set());
     setJumpMessage(null);
@@ -468,6 +520,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   /** The tasks as their map or as a list, always opening on the map. */
   const [view, setView] = useState<TaskView>('map');
   const adjustButton = useRef<HTMLButtonElement>(null);
+  const bandAdjustButton = useRef<HTMLButtonElement>(null);
   const asked = useRef(0);
   const lastBoardJson = useRef('');
 
@@ -517,7 +570,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     }
   }, [id]);
 
-  const hasStreamingAsk = Boolean(board?.messages.some((m) => m.ask?.status === 'streaming'));
+  const hasStreamingAsk = Boolean(
+    board?.asks?.some((a) => a.status === 'streaming') || board?.messages.some((m) => m.ask?.status === 'streaming'),
+  );
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
@@ -833,15 +888,18 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     setError(k.plan.editLost);
   }, [planKey, k]);
 
-  /** Runs a change, shows its error, and loads the board again; resolves with `{ ok, error }`. */
-  const actResult = async (change: () => Promise<unknown>): Promise<{ ok: true } | { ok: false; error?: string }> => {
-    setError('');
+  /** Runs a change, shows its error (unless `silentError` is set), and loads the board again; resolves with `{ ok, error }`. */
+  const actResult = async (
+    change: () => Promise<unknown>,
+    opts?: { silentError?: boolean },
+  ): Promise<{ ok: true } | { ok: false; error?: string }> => {
+    if (!opts?.silentError) setError('');
     let result: { ok: true } | { ok: false; error?: string } = { ok: true };
     try {
       await change();
     } catch (e) {
       const msg = (e as Error).message;
-      setError(k.failed(msg));
+      if (!opts?.silentError) setError(k.failed(msg));
       result = { ok: false, error: msg };
     }
     await Promise.all([load(), result.ok ? onChanged?.() : undefined]);
@@ -901,17 +959,137 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   const titleOf = (threadId: string | undefined) =>
     threadId ? (conversations.find((c) => c.id === threadId)?.title ?? purposes.get(threadId)?.title) : undefined;
 
-  const sidePanelOpen = Boolean(openAskId) || Boolean(appPreview && board.root);
+  const progressSummary = projectProgress(board, threads);
+  const decisions = decisionThreads(threads);
+  const openingFailed = board.threads.filter((th) => Boolean(th.held && th.openingError));
+  const stalledBlockers = board.threads.filter((th) => Boolean(th.stalled));
+  const blockedCards = board.cards.filter((c) => c.status === 'blocked').length;
+  const hasTrouble = blockedCards > 0 || stalledBlockers.length > 0 || openingFailed.length > 0 || decisions.length > 0;
+  const askScenario = projectAskScenario(progressSummary.phase, hasTrouble, progressSummary.percent === 100);
+  const askStarters = projectAskStarters(askScenario, k.askProject);
+  const showDiagnose = projectAskShowsDiagnose(progressSummary.phase, hasTrouble);
+  const askOverview = summarizeProjectAsks(board.messages, askSeenAt, askPanel.open ? askPanel.askId : null, board.asks);
+
+  /** Starts a read-only Ask-the-Project question and auto-opens the right-hand side panel on success. */
+  const startProjectAsk = async (
+    question: string,
+    attachments?: AttachmentUpload[],
+    opts?: { silentError?: boolean; entry?: ProjectAskEntryKind },
+  ): Promise<{ ok: true } | { ok: false; error?: string }> => {
+    const session = projectSessionRef.current;
+    const intent = panelIntentRef.current;
+    // Verified invariant: every Ask-the-Project entry point is read-only and never wakes tasks.
+    void projectAskEntryWakesTask(opts?.entry ?? 'quick-bar');
+    let startedRes: { thread: ProjectAskThread } | undefined;
+    const res = await actResult(async () => {
+      startedRes = await api.askProject(id, question, undefined, attachments);
+    }, opts);
+    const stillActive = session === projectSessionRef.current && intent === panelIntentRef.current;
+    const autoOpen = resolveAutoOpenProjectAsk('ask-lead', startedRes, stillActive, currentGroupIdRef.current);
+    if (res.ok && autoOpen) openAsk(autoOpen.id, autoOpen);
+    return res;
+  };
+
+  const submitQuickAsk = async (
+    question: string,
+    opts?: { silentError?: boolean; entry?: ProjectAskEntryKind },
+  ): Promise<{ ok: true } | { ok: false; error?: string }> => {
+    if (quickAskBusyRef.current) return { ok: false };
+    const session = projectSessionRef.current;
+    quickAskBusyRef.current = true;
+    setQuickAskBusy(true);
+    try {
+      return await startProjectAsk(question, undefined, opts);
+    } finally {
+      if (session === projectSessionRef.current) {
+        quickAskBusyRef.current = false;
+        setQuickAskBusy(false);
+      }
+    }
+  };
+
+  const askHeaderTitle =
+    askOverview.buttonStatus === 'streaming'
+      ? k.askProject.headerBtnStreaming
+      : askOverview.buttonStatus === 'unread-done'
+        ? k.askProject.headerBtnUnread
+        : askOverview.buttonStatus === 'unread-error'
+          ? k.askProject.headerBtnError
+          : k.askProject.headerBtnTitle;
+
+  const toggleAskPanel = () => {
+    if (askPanel.open) {
+      closeAsk();
+      return;
+    }
+    openAsk(askOverview.headerTargetId);
+  };
+
+  const sidePanelOpen = askPanel.open || Boolean(appPreview && board.root);
   return (
     <>
       <div
         ref={pageRef}
-        className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${sidePanelOpen ? ' previewing' : ''}`}
+        className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${band === 'named' ? ' band-named' : ''}${sidePanelOpen ? ' previewing' : ''}`}
         style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
       >
-        {/* The same name as the title, for the eye only (the title is the heading). */}
-        <div ref={bandRef} className={`task-band ${band}`} aria-hidden="true">
-          <span className="task-band-name">{board.name}</span>
+        {/* Sticky top bar: shows the project icon + name (visual only, title is h1) plus pinned Ask lead, Files, and Project settings once scrolled past the header. */}
+        <div ref={bandRef} className={`task-band ${band}`}>
+          <div className="task-band-inner">
+            <span className="task-band-title" aria-hidden="true">
+              <span className="task-band-icon">
+                <BoardIcon size={15} />
+              </span>
+              <span className="task-band-name">{board.name}</span>
+            </span>
+            {band === 'named' && (
+              <div className="task-band-actions">
+                <button
+                  type="button"
+                  className={`ghost small-button task-ask-lead-btn${askPanel.open ? ' active' : ''}${askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error' ? ' unread' : ''}`}
+                  aria-expanded={askPanel.open}
+                  aria-label={
+                    askOverview.buttonStatus !== 'idle' ? `${k.askProject.headerBtn} · ${askHeaderTitle}` : k.askProject.headerBtn
+                  }
+                  title={askHeaderTitle}
+                  onClick={toggleAskPanel}
+                >
+                  {askOverview.buttonStatus === 'streaming' ? <LogoSpinner size={14} /> : <SparkleIcon size={14} />}
+                  <span className="task-band-btn-label">{k.askProject.headerBtn}</span>
+                  {(askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error') && (
+                    <span
+                      className={`status-dot ${askOverview.buttonStatus === 'unread-error' ? 'error' : 'unread'} task-ask-btn-dot`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+                {board.root && (
+                  <button
+                    type="button"
+                    className="ghost small-button task-files"
+                    onClick={() => setFiles(true)}
+                    aria-label={k.filesTitle(board.name)}
+                    title={k.filesTitle(board.name)}
+                  >
+                    <FolderIcon size={14} />
+                    <span className="task-band-btn-label">{k.files}</span>
+                  </button>
+                )}
+                <button
+                  ref={bandAdjustButton}
+                  type="button"
+                  className="ghost small-button task-adjust"
+                  onClick={() => setAdjustingFor(id)}
+                  aria-haspopup="dialog"
+                  aria-label={k.settings.open}
+                  title={k.settings.open}
+                >
+                  <SlidersIcon size={14} />
+                  <span className="task-band-btn-label">{k.settings.open}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         <div className="page-inner task-board">
           {hasPinnedBanner && (
@@ -938,7 +1116,24 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
               <span className="task-kicker">
                 <BoardIcon size={14} /> {k.label}
               </span>
-              <div className="task-head-actions">
+              <div className="task-head-actions" aria-hidden={band === 'named' || undefined} inert={band === 'named' || undefined}>
+                <button
+                  type="button"
+                  className={`ghost small-button task-ask-lead-btn${askPanel.open ? ' active' : ''}${askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error' ? ' unread' : ''}`}
+                  aria-expanded={askPanel.open}
+                  title={askHeaderTitle}
+                  onClick={toggleAskPanel}
+                >
+                  {askOverview.buttonStatus === 'streaming' ? <LogoSpinner size={14} /> : <SparkleIcon size={14} />}
+                  <span>{k.askProject.headerBtn}</span>
+                  {(askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error') && (
+                    <span
+                      className={`status-dot ${askOverview.buttonStatus === 'unread-error' ? 'error' : 'unread'} task-ask-btn-dot`}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {askOverview.buttonStatus !== 'idle' && <span className="visually-hidden"> · {askHeaderTitle}</span>}
+                </button>
                 {/* The whole project's files, every chat's folder in it (only read here). */}
                 {board.root && (
                   <button
@@ -946,8 +1141,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                     className="ghost small-button task-files"
                     onClick={() => setFiles(true)}
                     aria-label={k.filesTitle(board.name)}
+                    title={k.filesTitle(board.name)}
                   >
-                    <FolderIcon size={14} /> {k.files}
+                    <FolderIcon size={14} /> <span className="ellipsis">{k.files}</span>
                   </button>
                 )}
                 {/* Its name, goal, default permission, how it starts and its task review, in a drawer as a chat's team settings. */}
@@ -957,8 +1153,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   className="ghost small-button task-adjust"
                   onClick={() => setAdjustingFor(id)}
                   aria-haspopup="dialog"
+                  title={k.settings.open}
                 >
-                  <SlidersIcon size={14} /> {k.settings.open}
+                  <SlidersIcon size={14} /> <span className="ellipsis">{k.settings.open}</span>
                 </button>
               </div>
             </div>
@@ -1067,7 +1264,26 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                 </>
               )}
             </p>
-            <ProjectProgress board={board} threads={threads} />
+            <ProjectProgress
+              board={board}
+              threads={threads}
+              showDiagnose={showDiagnose}
+              diagnoseBusy={quickAskBusy}
+              onDiagnose={() =>
+                void submitQuickAsk(
+                  buildProjectDiagnosePrompt(
+                    {
+                      blockedCards,
+                      stalledTasks: stalledBlockers.map((th) => th.title),
+                      failedTasks: openingFailed.map((th) => th.title),
+                      attentionTasks: decisions.length,
+                    },
+                    k.askProject,
+                  ),
+                  { entry: 'diagnose' },
+                )
+              }
+            />
             <ProjectAutomations automations={board.automations} />
           </header>
           {files && board.root && (
@@ -1089,7 +1305,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
               board={board}
               onClose={() => {
                 setAdjustingFor(null);
-                adjustButton.current?.focus();
+                requestAnimationFrame(() => (bandAdjustButton.current ?? adjustButton.current)?.focus({ preventScroll: true }));
               }}
               onDone={() => void Promise.all([load(), onChanged?.()])}
             />
@@ -1104,9 +1320,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             heading={`${id}-pending`}
             adjustments={board.adjustmentPlan}
             onReviewAdjustments={openAdjustments}
-            decisions={decisionThreads(threads)}
-            openingFailed={board.threads.filter((th) => Boolean(th.held && th.openingError))}
-            stalledBlockers={board.threads.filter((th) => Boolean(th.stalled))}
+            decisions={decisions}
+            openingFailed={openingFailed}
+            stalledBlockers={stalledBlockers}
             scheduleProposals={board.scheduleProposals}
             pendingLedger={ledger.filter((e) => e.state === 'pending')}
             highlightedLedgerId={highlightedLedgerId}
@@ -1139,6 +1355,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
               })
             }
             onStartNow={(convId) => act(() => api.openTaskNow(convId))}
+            onPrioritize={(count) => void submitQuickAsk(buildProjectPrioritizePrompt(count, k.askProject), { entry: 'prioritize' })}
+            prioritizing={quickAskBusy}
           />
 
           {board.clarificationPending && !board.plan && (
@@ -1422,7 +1640,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             pending={board.pendingForUser}
             updatedAt={board.updatedAt}
             titleOf={titleOf}
-            openAskId={openAskId}
+            openAskId={askPanel.open ? askPanel.askId : null}
             onOpenAsk={(askId) => openAsk(askId)}
             jumpMessage={jumpMessage}
           >
@@ -1431,25 +1649,18 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
               threads={board.threads}
               anyTaskActive={threads.some((c) => c.running || c.hasQueuedMessages)}
               onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))}
-              onAsk={(question, attachments) => {
-                const session = projectSessionRef.current;
-                const intent = panelIntentRef.current;
-                return act(async () => {
-                  const res = await api.askProject(id, question, undefined, attachments);
-                  const stillActive = session === projectSessionRef.current && intent === panelIntentRef.current;
-                  const autoOpen = resolveAutoOpenProjectAsk('ask-lead', res, stillActive, currentGroupIdRef.current);
-                  if (autoOpen) openAsk(autoOpen.id, autoOpen);
-                });
-              }}
+              onAsk={(question, attachments) => startProjectAsk(question, attachments, { entry: 'composer-ask' }).then((r) => r.ok)}
             />
           </ProjectMessages>
         </div>
-        {openAskId ? (
+        {askPanel.open ? (
           <ProjectAskPanel
             groupId={id}
             projectName={board.name}
-            askId={openAskId}
+            askId={askPanel.askId}
             initialThread={openAskSeed}
+            askThreads={askOverview.threads}
+            starters={askStarters}
             threads={board.threads}
             adjustmentPlan={board.adjustmentPlan}
             clarificationPending={Boolean(board.clarificationPending)}
@@ -1475,6 +1686,13 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
               if (res.ok) openAdjustments();
               return res;
             }}
+            onSelectAsk={(nextId) => openAsk(nextId)}
+            onCreatedAsk={(created) => openAsk(created.id, created)}
+            onDeletedAsk={(deletedId) => {
+              const nextRemaining = askOverview.threads.find((th) => th.threadId !== deletedId);
+              openAsk(nextRemaining ? nextRemaining.threadId : null);
+            }}
+            onMarkSeen={markAskSeen}
             onJumpMessage={(messageId) => setJumpMessage((was) => ({ id: messageId, seq: (was?.seq ?? 0) + 1 }))}
             onUpdated={load}
             onResize={resizePreview}

@@ -96,7 +96,13 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   await expect(page.locator('.follow-up-route')).toHaveCount(0);
   await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeEnabled();
 
+  // Clicking Finalize runs synthesis directly in the background (no modal) and flips the bar to Review & save when ready.
   await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const reviewDraftBtn = bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft });
+  await expect(reviewDraftBtn).toBeVisible({ timeout: TURN_MS });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await reviewDraftBtn.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
 
@@ -227,6 +233,10 @@ test('Brief synthesis failure offers Try again and Fill in myself manual fallbac
 
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const reviewErrBtn = bar.getByRole('button', { name: en.taskGroup.discovery.barReviewError });
+  await expect(reviewErrBtn).toBeVisible({ timeout: TURN_MS });
+  await reviewErrBtn.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
 
@@ -399,24 +409,24 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
   await send(page, 'iOS and Android, offline sync required.');
   await finishedReply(page, 'Lead member');
 
-  // Start synthesis -> dialog shows background hint, Stop, and Continue in background.
+  // Start synthesis -> runs directly in the background without opening any modal; discovery bar shows progress & Stop only.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(en.taskGroup.discovery.synthesizingHint);
-  await expect(dialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
-  await dialog.getByRole('button', { name: en.taskGroup.discovery.continueInBackground }).click();
-  await expect(dialog).toHaveCount(0);
-
-  // Discovery bar shows active background progress while still in the chat.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(bar).toContainText(en.taskGroup.discovery.barSynthesizingTitle);
-  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barViewProgress })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barViewProgress })).toHaveCount(0);
 
   // Navigate away to Home — synthesis continues in the background and GlobalBriefStrip tracks it.
   await page.goto(`${relay.base}/#/`);
   const strip = page.locator('.global-brief-strip');
   await expect(strip).toContainText(en.taskGroup.discovery.stripSynthesizing('Background Brief App'), { timeout: TURN_MS });
+
+  // Clicking View on the synthesizing strip jumps to the discovery chat without opening a modal.
+  await strip.getByRole('button', { name: en.taskGroup.discovery.stripView }).click();
+  await expect(page).toHaveURL(new RegExp(`#/c/${conversationId}$`));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goto(`${relay.base}/#/`);
 
   // Wait for background synthesis to finish while still on Home -> strip switches to ready with Review & save.
   await expect(strip).toContainText(en.taskGroup.discovery.stripReady('Background Brief App'), { timeout: TURN_MS });
@@ -511,13 +521,18 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
   );
   expect(afterStale.synthesis).toBeNull();
 
-  // Re-summarizing from the noDraftNotice banner produces a ready draft, and Discard draft clears it cleanly.
+  // Re-summarizing from the noDraftNotice banner closes the dialog and runs in the background;
+  // once ready, opening Review & save lets the user Discard draft cleanly.
   // Because a proposed plan is already waiting on the project board, the bar switches to "Review plan" + secondary "Update goal & brief"
   // instead of misleadingly re-showing the initial "Finalize goal & plan tasks" CTA.
   await staleDialog.getByRole('button', { name: en.taskGroup.discovery.resummarize }).click();
-  await expect(staleDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft })).toBeVisible({ timeout: TURN_MS });
-  await staleDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft }).click();
   await expect(staleDialog).toHaveCount(0);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft })).toBeVisible({ timeout: TURN_MS });
+  await bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft }).click();
+  const refreshedDialog = page.getByRole('dialog');
+  await expect(refreshedDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft })).toBeVisible({ timeout: TURN_MS });
+  await refreshedDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft }).click();
+  await expect(refreshedDialog).toHaveCount(0);
   await expect(bar).toContainText(en.taskGroup.discovery.barPlanProposedTitle);
   await expect(bar.getByRole('link', { name: en.taskGroup.discovery.barReviewPlan })).toBeVisible();
   await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barUpdateGoal })).toBeVisible();
@@ -556,10 +571,9 @@ test('Background brief synthesis supports explicit Stop cancellation and notifie
   await finishedReply(page, 'Lead member');
   const stopBar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await stopBar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
-  const stopDialog = page.getByRole('dialog');
-  await expect(stopDialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
-  await stopDialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize }).click();
-  await expect(stopDialog).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(stopBar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
+  await stopBar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize }).click();
   await expect(stopBar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeVisible();
   const stoppedState = await relay.api<{ synthesis: unknown }>(
     `/api/groups/${stopGroup.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(stopConvId)}`,
@@ -583,7 +597,8 @@ test('Background brief synthesis supports explicit Stop cancellation and notifie
   await finishedReply(page, 'Lead member');
   const failBar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await failBar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
-  await page.getByRole('dialog').getByRole('button', { name: en.taskGroup.discovery.continueInBackground }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(failBar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
 
   // Leave for the project board while synthesis runs and fails.
   await page.goto(`${relay.base}/#/task/${failGroup.id}`);

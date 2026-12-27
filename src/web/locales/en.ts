@@ -1469,6 +1469,110 @@ export const en: Messages = {
       requestAdjustment: 'Ask lead to suggest adjustments',
       adjustmentRequested: 'Adjustment review started',
       adjustmentBusy: 'A project adjustment review or apply is already in progress.',
+      headerBtn: 'Ask lead',
+      headerBtnTitle: 'Ask the lead member about this project (read-only, never wakes tasks)',
+      headerBtnStreaming: 'Lead member is answering a project question…',
+      headerBtnUnread: 'New answer from the lead member',
+      headerBtnError: 'Lead member project answer did not finish',
+      quickLabel: 'Quick ask lead member',
+      startersLabel: 'Suggested questions',
+      quickPlaceholder: 'Ask the lead member anything about this project (read-only)…',
+      newQuestion: 'New question',
+      newQuestionTitle: 'Ask the lead member a new project question',
+      deleteThread: 'Delete this Q&A',
+      confirmDeleteThread: 'Delete this Q&A with the lead member and its attachments?',
+      historyLabel: 'Previous project Q&As',
+      panelWelcome:
+        'Ask the lead member about project progress, blockers, risks, or files. Runs read-only in the background without waking tasks, with one-click handoff to tasks or project adjustments when needed.',
+      diagnoseBtn: 'Ask lead to diagnose',
+      diagnoseTitle: 'Ask the lead member (read-only) to diagnose current blockers and stalls',
+      prioritizeBtn: 'Ask lead to prioritize',
+      prioritizeTitle: 'Ask the lead member (read-only) to prioritize pending items',
+      diagnosePrompt: (opts) => {
+        const parts: string[] = [];
+        if (opts.blockedCards > 0) parts.push(`${opts.blockedCards} blocked board card${opts.blockedCards === 1 ? '' : 's'}`);
+        if (opts.stalledTasks.length > 0) parts.push(`stalled upstream task(s) (${opts.stalledTasks.join(', ')})`);
+        if (opts.failedTasks.length > 0) parts.push(`failed task start(s) (${opts.failedTasks.join(', ')})`);
+        if (opts.attentionTasks > 0) parts.push(`${opts.attentionTasks} task${opts.attentionTasks === 1 ? '' : 's'} needing attention`);
+        const detail = parts.length ? `There are currently ${parts.join(', ')}. ` : '';
+        return `${detail}Diagnose where this project is stuck, what the root causes are, and what step I should take first.`;
+      },
+      prioritizePrompt: (count) =>
+        `There ${count === 1 ? 'is 1 item' : `are ${count} items`} in “For me to handle”. Prioritize them by impact, explain which one I should handle first, and recommend how to proceed.`,
+      starters: {
+        clarifying: [
+          {
+            label: 'Check missing details',
+            prompt:
+              'Review the current project goal, attachments, and project folder to identify any missing details, constraints, or acceptance criteria.',
+          },
+          {
+            label: 'Spot key risks & assumptions',
+            prompt: 'Before we split this into tasks, what are the biggest risks, hidden assumptions, or dependencies to clarify?',
+          },
+          {
+            label: 'Suggest task breakdown',
+            prompt: 'Based on the current goal and project folder, how would you split this project into clear execution tasks?',
+          },
+        ],
+        planning: [
+          {
+            label: 'Review plan & assumptions',
+            prompt: 'Review the current project goal, plan, and assumptions—are there any gaps or contradictions to fix first?',
+          },
+          {
+            label: 'Which tasks might stall?',
+            prompt: 'Given the current goal and planned split, which parts are most likely to stall or need early decisions from me?',
+          },
+          {
+            label: 'Check goal & folder alignment',
+            prompt: 'Compare the project goal with the files already in the project folder and summarize what is ready versus missing.',
+          },
+        ],
+        trouble: [
+          {
+            label: 'What is blocked right now?',
+            prompt: 'Diagnose where this project is blocked right now, listing stalled tasks, blocked cards, or pending decisions and why.',
+          },
+          {
+            label: 'What should I handle first?',
+            prompt:
+              'Across all pending and blocked items, which one has the highest impact and should I handle first? Give concrete next steps.',
+          },
+          {
+            label: 'How should we adjust tasks?',
+            prompt: 'Given the current blockers and task progress, should we add tasks, change responsibilities, or adjust dependencies?',
+          },
+        ],
+        complete: [
+          {
+            label: 'Check anything still missing',
+            prompt: 'Compare the project goal, brief, and delivered work to check whether anything is still missing or incomplete.',
+          },
+          {
+            label: 'Summarize deliverables & open items',
+            prompt: 'Summarize the key deliverables, files produced, and any final items waiting for my sign-off.',
+          },
+          {
+            label: 'Any remaining risks or follow-ups?',
+            prompt: 'Before wrapping up, check the tasks and project folder for any remaining risks, unshared changes, or cleanup work.',
+          },
+        ],
+        active: [
+          {
+            label: 'Summarize progress & risks',
+            prompt: 'Summarize overall progress across all tasks, what is on track, and the top risks to watch right now.',
+          },
+          {
+            label: 'Which task should move next?',
+            prompt: 'Based on dependencies and current status, which task should move forward next, and does anything need my input?',
+          },
+          {
+            label: 'Check gaps or conflicts across tasks',
+            prompt: 'Review task summaries, board cards, and project messages for any overlapping work, conflicts, or missing handoffs.',
+          },
+        ],
+      },
     },
     turnBack: 'Make it a plain group',
     newTask: 'New task',
@@ -4251,6 +4355,10 @@ export const en: Messages = {
         `Installs Cua ${version} (the official release, its checksum checked) into Harness Relay's own folder, apart from your other programs.`,
       where:
         "Each folder gets a Linux desktop, which the chats in it share: their files, the software installed and the accounts signed in to. On macOS and Windows it runs in Cua's own virtual machine, on Linux in this computer's Docker. Installing Cua here downloads its desktop image next (about 1.4 GB; on macOS and Windows Cua's virtual machine is set up too), so that each computer starts in seconds, the first one too. It is suspended after 30 idle minutes; deleting a chat leaves it: delete it here. Harness Relay turns Cua's usage statistics off when it starts it.",
+      whereWsl: (distro?: string) =>
+        `Each folder gets a Linux desktop, which the chats in it share: their files, the software installed and the accounts signed in to. Because Harness Relay is running in WSL2${distro ? ` (${distro})` : ''}, Cua runs those desktops in Docker inside WSL2 rather than Cua's Windows virtual machine. Once Docker is ready, downloading the desktop image (about 1.4 GB) lets each computer start in seconds, the first one too. It is suspended after 30 idle minutes; deleting a chat leaves it: delete it here. Harness Relay turns Cua's usage statistics off when it starts it.`,
+      whereLinux:
+        "Each folder gets a Linux desktop, which the chats in it share: their files, the software installed and the accounts signed in to. On Linux it runs in this computer's Docker or Podman. Once Docker or Podman is ready, downloading the desktop image (about 1.4 GB) lets each computer start in seconds, the first one too. It is suspended after 30 idle minutes; deleting a chat leaves it: delete it here. Harness Relay turns Cua's usage statistics off when it starts it.",
       check: 'Check whether this computer can run it',
       checking: 'Checking…',
       ready: (detail) => `Can run: ${detail}`,
@@ -4281,11 +4389,42 @@ export const en: Messages = {
       imageReady: 'The desktop image is downloaded: computers start in seconds, the first one too.',
       imageMissing:
         "Not downloaded yet: a computer's first start would download it (about 1.4 GB; on macOS and Windows Cua's virtual machine too) and take minutes. You can download it now.",
+      imageMissingLinux:
+        "Not downloaded yet: a computer's first start would download it (about 1.4 GB) and take minutes. You can download it now once Docker or Podman is ready.",
       imageDownload: 'Download the desktop image',
       imageDownloading: 'Downloading the desktop image…',
       imagePreparing: "Preparing… (on macOS and Windows this may first set up Cua's own virtual machine: a few minutes)",
+      imagePreparingLinux: 'Preparing…',
       imageFailed: 'The desktop image could not be downloaded.',
       imageRetry: 'Download again',
+      engine: {
+        title: 'Container engine (Docker)',
+        desktopWslIntro:
+          'Harness Relay is running in its own WSL2 Linux environment (HarnessRelay), where Cua needs Docker to download and run Linux desktops (systemctl is not active there). You can install and start Docker Engine inside HarnessRelay with one click—no Docker Desktop or administrator prompt needed.',
+        dockerDesktopHint: (distro: string) =>
+          `Already use Docker Desktop on Windows? Open Docker Desktop → Settings → Resources → WSL Integration, enable ${distro}, click Apply & restart, then click Check again.`,
+        wslMissing: (distro?: string) =>
+          `Harness Relay is running in WSL2${distro ? ` (${distro})` : ''}, where Cua needs Docker or Podman. Enable Docker Desktop's WSL integration for this distribution, or install and start Docker Engine inside WSL2.`,
+        wslStopped: (distro?: string) =>
+          `Docker is installed in WSL2${distro ? ` (${distro})` : ''}, but the Docker daemon is not running (WSL2 without systemd does not start it automatically). Start it with the command below, or enable Docker Desktop's WSL integration, then click Check again.`,
+        wslPermission: (distro?: string) =>
+          `This user cannot access the Docker socket in WSL2${distro ? ` (${distro})` : ''}. Add your user to the docker group, run wsl --shutdown in PowerShell, restart Harness Relay, and click Check again.`,
+        linuxMissing:
+          'On Linux, Cua needs Docker Engine or Podman. Install and start Docker (or enable your user Podman socket), then click Check again.',
+        linuxStopped:
+          'Docker is installed, but its daemon is not running. Start the Docker service with the command below, then click Check again.',
+        linuxPermission:
+          'This user cannot access the Docker socket. Add your user to the docker group, sign out and back in, restart Harness Relay, and click Check again.',
+        installDesktopWsl: 'Install and start Docker in WSL2',
+        installLinux: 'Install Docker Engine',
+        confirmDesktopWsl:
+          'Install and start Docker Engine inside Harness Relay’s WSL2 environment? First-time setup adds the relay user to the docker group and briefly restarts the Harness Relay server (replies in progress will stop).',
+        installing: 'Installing and starting Docker Engine…',
+        restarting: 'Restarting Harness Relay server so it can use Docker…',
+        failed: 'Could not set up Docker Engine:',
+        manualDesktopWsl: 'Or run this command in Windows Terminal',
+        manualCommand: 'Command to run in a terminal',
+      },
       previousKept: (version) =>
         `Cua ${version}, the version before the update, is kept beside it: if this version gives trouble, you can go back to it.`,
       rollback: (version) => `Roll back to Cua ${version}`,
@@ -7313,7 +7452,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Clarify requirements in one reusable chat for a full brief, track verified cards and the shared working ledger, and ask the lead or message tasks by text or voice in Project messages.',
+        body: 'Clarify requirements in one chat, track verified cards and the ledger, and ask the lead from the pinned header or blocker shortcuts—answers stream in a read-only side panel.',
       },
       {
         title: 'Connect other devices',

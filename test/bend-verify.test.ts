@@ -26,11 +26,19 @@ import {
   mergeProjectAskThread,
   projectAskApplyDelta,
   projectAskAutoOpensPanel,
+  projectAskButtonStatus,
   projectAskCanEdit,
   projectAskCanSend,
   projectAskCommitAllowed,
+  projectAskDeleteAllowed,
+  projectAskEntryWakesTask,
   projectAskHasContent,
+  projectAskHeaderOpenTarget,
+  projectAskIsUnread,
   projectAskMergeMessage,
+  projectAskScenario,
+  projectAskSeenAdvances,
+  projectAskShowsDiagnose,
   projectAskToolless,
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
@@ -168,7 +176,10 @@ import {
 import { CUA_MIN_VERSION, CUA_VERSION } from '../src/server/computer/release';
 import { CLINE_EMPTY_ENV, clineHome, clineProbeEnv, prepareCline } from '../src/server/agents/cline';
 import { cuaOutdated, cuaPreviousFolder, findCua, previousCua } from '../src/server/computer/install';
+import { probeComputerEngine } from '../src/server/computer/cua';
 import { ComputerService } from '../src/server/computer/session';
+import { DesktopWsl } from '../src/server/desktopWsl';
+import { computerEngineState } from '../src/web/computer';
 import { Handovers } from '../src/server/browser/handover';
 import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
 import {
@@ -178,6 +189,7 @@ import {
   serverRuntime,
   shouldRetryWslInstall,
   wslActionFor,
+  wslDockerNeedsRestart,
   WSL_TRIES,
 } from '../desktop/src/wsl';
 import { icoEncodingForSize, packagedIconsValid, trayIconPath, windowIconPath } from '../desktop/src/icons';
@@ -331,6 +343,7 @@ import {
   AlertTracker,
   alertFor,
   briefDialogShouldAutoStart,
+  briefDialogVisible,
   briefHeldPushValid,
   commandOnlyAlertKind,
   needsOf,
@@ -6296,6 +6309,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+    for (const [state, tag] of synthStates) {
+      expect(briefDialogVisible(state), JSON.stringify({ state })).toBe(projects.brief_dialog_visible!({ $: tag }));
+    }
 
     // 4. Discovery clarification answer-before-plan & single-lead follow-up route vs Bend projects.bend
     for (const isDiscovery of bools) {
@@ -11236,6 +11252,106 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+
+    // Project-page Ask-the-Lead discovery, auto-open, contextual diagnosis & cross-reload unread cross-checks.
+    const termKinds: { ts: 'none' | 'done' | 'error' | 'aborted'; bend: { $: string } }[] = [
+      { ts: 'none', bend: { $: 'PAskTermNone' } },
+      { ts: 'done', bend: { $: 'PAskTermDone' } },
+      { ts: 'error', bend: { $: 'PAskTermError' } },
+      { ts: 'aborted', bend: { $: 'PAskTermAborted' } },
+    ];
+    const btnTag: Record<string, string> = {
+      idle: 'PAskBtnIdle',
+      streaming: 'PAskBtnStreaming',
+      'unread-done': 'PAskBtnUnreadDone',
+      'unread-error': 'PAskBtnUnreadError',
+    };
+    for (const hasStreaming of [false, true]) {
+      for (const term of termKinds) {
+        for (const unread of [false, true]) {
+          for (const viewing of [false, true]) {
+            const ts = projectAskButtonStatus(hasStreaming, term.ts, unread, viewing);
+            const bend = proj.project_ask_button_status!(hasStreaming, term.bend, unread, viewing) as { $: string };
+            expect(btnTag[ts]).toBe(bend.$);
+          }
+        }
+      }
+    }
+
+    const openTag: Record<string, string> = {
+      streaming: 'PAskOpenStreaming',
+      latest: 'PAskOpenLatest',
+      new: 'PAskOpenNew',
+    };
+    for (const hasStreaming of [false, true]) {
+      for (const hasHistory of [false, true]) {
+        const ts = projectAskHeaderOpenTarget(hasStreaming, hasHistory);
+        const bend = proj.project_ask_header_open_target!(hasStreaming, hasHistory) as { $: string };
+        expect(openTag[ts]).toBe(bend.$);
+      }
+    }
+
+    const phases: {
+      ts: 'clarifying' | 'planning' | 'plan-review' | 'no-tasks' | 'active';
+      bend: { $: string };
+    }[] = [
+      { ts: 'clarifying', bend: { $: 'PAskPhaseClarifying' } },
+      { ts: 'planning', bend: { $: 'PAskPhasePlanning' } },
+      { ts: 'plan-review', bend: { $: 'PAskPhasePlanReview' } },
+      { ts: 'no-tasks', bend: { $: 'PAskPhaseEmpty' } },
+      { ts: 'active', bend: { $: 'PAskPhaseActive' } },
+    ];
+    const scenTag: Record<string, string> = {
+      clarifying: 'PAskScenClarifying',
+      planning: 'PAskScenPlanning',
+      trouble: 'PAskScenTrouble',
+      complete: 'PAskScenComplete',
+      active: 'PAskScenActive',
+    };
+    for (const phase of phases) {
+      for (const hasTrouble of [false, true]) {
+        expect(projectAskShowsDiagnose(phase.ts, hasTrouble)).toBe(Boolean(proj.project_ask_shows_diagnose!(phase.bend, hasTrouble)));
+        for (const isComplete of [false, true]) {
+          const ts = projectAskScenario(phase.ts, hasTrouble, isComplete);
+          const bend = proj.project_ask_scenario!(phase.bend, hasTrouble, isComplete) as { $: string };
+          expect(scenTag[ts]).toBe(bend.$);
+        }
+      }
+    }
+
+    const entryKinds: {
+      ts: 'header' | 'quick-bar' | 'starter-chip' | 'diagnose' | 'prioritize' | 'composer-ask';
+      bend: { $: string };
+    }[] = [
+      { ts: 'header', bend: { $: 'PAskEntryHeader' } },
+      { ts: 'quick-bar', bend: { $: 'PAskEntryQuickBar' } },
+      { ts: 'starter-chip', bend: { $: 'PAskEntryStarterChip' } },
+      { ts: 'diagnose', bend: { $: 'PAskEntryDiagnose' } },
+      { ts: 'prioritize', bend: { $: 'PAskEntryPrioritize' } },
+      { ts: 'composer-ask', bend: { $: 'PAskEntryComposerAsk' } },
+    ];
+    for (const entry of entryKinds) {
+      expect(projectAskEntryWakesTask(entry.ts)).toBe(Boolean(proj.project_ask_entry_wakes_task!(entry.bend)));
+      expect(projectAskEntryWakesTask(entry.ts)).toBe(false);
+    }
+
+    for (const hasTerm of [false, true]) {
+      for (const afterSeen of [false, true]) {
+        for (const viewing of [false, true]) {
+          expect(projectAskIsUnread(hasTerm, afterSeen, viewing)).toBe(Boolean(proj.project_ask_is_unread!(hasTerm, afterSeen, viewing)));
+        }
+      }
+    }
+    for (const next of [0, 1, 2, 5]) {
+      for (const prev of [0, 1, 2, 5]) {
+        expect(projectAskSeenAdvances(next, prev)).toBe(Boolean(proj.project_ask_seen_advances!(next, prev)));
+      }
+    }
+    for (const exists of [false, true]) {
+      for (const sameProject of [false, true]) {
+        expect(projectAskDeleteAllowed(exists, sameProject)).toBe(Boolean(proj.project_ask_delete_allowed!(exists, sameProject)));
+      }
+    }
   });
 
   it('cross-checks preview_verify access/proxy gates and previewForwardDecision against bend/security.bend', async () => {
@@ -11508,6 +11624,134 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const plan = s.state ? { state: s.state, ...(hasSaved ? { request: '遊戲也要能用手機玩' } : {}) } : undefined;
           const restored = adjustmentRestoredRequest(inputHasText ? 'Typed locally' : '', plan);
           expect(Boolean(restored)).toBe(Boolean(proj.adjustment_restores_request!({ $: s.tag }, hasSaved, inputHasText)));
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend WSL2 Docker setup gate, Cua container engine probe, and UI state against real TS code', async () => {
+    const wsl = await load('wsl_setup');
+    const bools = [false, true];
+    const phases = [
+      { ts: 'idle' as const, bend: { $: 'DockerPhaseIdle' } },
+      { ts: 'installing' as const, bend: { $: 'DockerPhaseInstalling' } },
+      { ts: 'restarting' as const, bend: { $: 'DockerPhaseRestarting' } },
+      { ts: 'failed' as const, bend: { $: 'DockerPhaseFailed' } },
+    ];
+    const outcomeTag = (o: ReturnType<DesktopWsl['setupDocker']>) =>
+      ({
+        started: 'DockerSetupStarted',
+        unavailable: 'DockerSetupUnavailable',
+        'not-wsl': 'DockerSetupNotWsl',
+        busy: 'DockerSetupBusy',
+      })[o];
+
+    // 1. DesktopWsl.setupDocker() vs Bend wsl_docker_setup_gate across all 2 × 2 × 4 = 16 states.
+    for (const hasParent of bools) {
+      for (const isWslRuntime of bools) {
+        for (const phase of phases) {
+          let listener: ((s: import('../src/shared/types').DesktopWslStatus) => void) | undefined;
+          const sent: unknown[] = [];
+          const dw = hasParent
+            ? new DesktopWsl({
+                send: (m) => sent.push(m),
+                onWsl: (fn) => {
+                  listener = fn;
+                },
+              })
+            : new DesktopWsl();
+          listener?.({
+            runtime: isWslRuntime ? 'wsl' : 'native',
+            phase: 'idle',
+            hasNativeData: false,
+            hasWslData: true,
+            nativeWorktrees: 0,
+            ...(phase.ts !== 'idle' ? { dockerPhase: phase.ts } : {}),
+          });
+          const tsOutcome = dw.setupDocker();
+          const bendOutcome = wsl.wsl_docker_setup_gate!(hasParent, isWslRuntime, phase.bend) as { $: string };
+          expect(outcomeTag(tsOutcome)).toBe(bendOutcome.$);
+          expect(sent).toEqual(tsOutcome === 'started' ? [{ type: 'wsl-docker-setup', serverInDockerGroup: false }] : []);
+        }
+      }
+    }
+
+    // 1b. wslDockerNeedsRestart() vs Bend wsl_docker_needs_restart across all 2 × 2 = 4 states.
+    for (const groupChanged of bools) {
+      for (const serverInDockerGroup of bools) {
+        expect(wslDockerNeedsRestart({ groupChanged, serverInDockerGroup })).toBe(
+          Boolean(wsl.wsl_docker_needs_restart!(groupChanged, serverInDockerGroup)),
+        );
+      }
+    }
+
+    // 2. probeComputerEngine() vs Bend cua_engine_probe_state across all 2 × 2 × 4 × 2 = 32 states.
+    const dockerProbes = [
+      { view: { state: 'ready' as const }, bend: { $: 'DockerProbeReady' } },
+      { view: { state: 'missing' as const }, bend: { $: 'DockerProbeMissing' } },
+      { view: { state: 'unavailable' as const, help: 'linux-access' as const }, bend: { $: 'DockerProbePermission' } },
+      { view: { state: 'unavailable' as const }, bend: { $: 'DockerProbeStopped' } },
+    ];
+    const engineStateTag = (s: import('../src/shared/types').ComputerEngineView['state'] | undefined) =>
+      s === undefined
+        ? 'EngineNone'
+        : {
+            ready: 'EngineReady',
+            missing: 'EngineMissing',
+            permission: 'EnginePermission',
+            stopped: 'EngineStopped',
+          }[s];
+
+    for (const isBuiltin of bools) {
+      for (const podmanReady of bools) {
+        for (const dp of dockerProbes) {
+          for (const directSockReady of bools) {
+            const probed = await probeComputerEngine({
+              platform: isBuiltin ? 'darwin' : 'linux',
+              wsl: !isBuiltin,
+              env: podmanReady ? { XDG_RUNTIME_DIR: '/run/user/1000' } : {},
+              dockerView: async () => dp.view,
+              socketAccessible: (p) =>
+                (podmanReady && p === '/run/user/1000/podman/podman.sock') || (directSockReady && p === '/var/run/docker.sock'),
+            });
+            const bendState = wsl.cua_engine_probe_state!(isBuiltin, podmanReady, dp.bend, directSockReady) as { $: string };
+            expect(engineStateTag(probed?.state)).toBe(bendState.$);
+          }
+        }
+      }
+    }
+
+    // 3. computerEngineState() vs Bend cua_engine_ui_state across all 5 × 4 × 2 = 40 states.
+    const engineStates = [
+      { ts: undefined, bend: { $: 'EngineNone' } },
+      { ts: 'ready' as const, bend: { $: 'EngineReady' } },
+      { ts: 'missing' as const, bend: { $: 'EngineMissing' } },
+      { ts: 'permission' as const, bend: { $: 'EnginePermission' } },
+      { ts: 'stopped' as const, bend: { $: 'EngineStopped' } },
+    ];
+    for (const st of engineStates) {
+      for (const phase of phases) {
+        for (const canInstallFlag of bools) {
+          const view: import('../src/shared/types').ComputerSettingsView = {
+            installs: '0.34.10',
+            computers: [],
+            ...(st.ts
+              ? {
+                  engine: {
+                    state: st.ts,
+                    environment: 'desktop-wsl',
+                    distro: 'HarnessRelay',
+                    ...(canInstallFlag ? { canInstall: true } : {}),
+                    ...(phase.ts !== 'idle' ? { phase: phase.ts } : {}),
+                  },
+                }
+              : {}),
+          };
+          const tsUi = computerEngineState(view);
+          const bendUi = wsl.cua_engine_ui_state!(st.bend, phase.bend, canInstallFlag);
+          expect(tsUi.showSetup).toBe(Boolean(wsl.cua_ui_show_setup!(bendUi)));
+          expect(tsUi.settingUp).toBe(Boolean(wsl.cua_ui_setting_up!(bendUi)));
+          expect(tsUi.canInstall).toBe(Boolean(wsl.cua_ui_can_install!(bendUi)));
         }
       }
     }

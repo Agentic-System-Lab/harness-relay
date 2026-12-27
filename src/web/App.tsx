@@ -879,13 +879,15 @@ function RelayApp() {
           .readNotifications({ ids: [notificationId] })
           .catch(() => undefined)
           .finally(() => refreshConversations());
+        const target = hashFor({ page: 'chat', id: convId, brief: true });
+        if (window.location.hash === target) {
+          window.dispatchEvent(new CustomEvent(OPEN_BRIEF, { detail: convId }));
+        } else {
+          navigate({ page: 'chat', id: convId, brief: true });
+        }
+        return;
       }
-      const target = hashFor({ page: 'chat', id: convId, brief: true });
-      if (window.location.hash === target) {
-        window.dispatchEvent(new CustomEvent(OPEN_BRIEF, { detail: convId }));
-      } else {
-        navigate({ page: 'chat', id: convId, brief: true });
-      }
+      navigate({ page: 'chat', id: convId });
     },
     [refreshConversations],
   );

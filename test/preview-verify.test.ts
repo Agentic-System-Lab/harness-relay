@@ -19,44 +19,42 @@ import {
 } from '../src/server/previewVerify';
 
 /**
- * Connects directly to `127.0.0.1` while sending the original `Host` header so `*.localhost`
- * ephemeral preview URLs work on Windows where `getaddrinfo` does not resolve `*.localhost`.
+ * Sends a real HTTP request over 127.0.0.1 while preserving the `*.localhost:<port>` Host header,
+ * so tests work identically on Windows where OS DNS does not resolve `*.localhost` subdomains.
  */
-async function loopbackFetch(
+function loopbackFetch(
   url: string,
   init: { method?: string; headers?: Record<string, string>; body?: string } = {},
 ): Promise<{ status: number; headers: Headers; text: () => Promise<string>; json: () => Promise<unknown> }> {
-  const u = new URL(url);
-  return await new Promise((resolve, reject) => {
+  const parsed = new URL(url);
+  return new Promise((resolve, reject) => {
     const req = httpRequest(
       {
         host: '127.0.0.1',
-        port: Number(u.port) || 80,
-        path: `${u.pathname}${u.search}`,
+        port: Number(parsed.port || 80),
+        path: `${parsed.pathname}${parsed.search}`,
         method: init.method ?? 'GET',
-        headers: { host: u.host, ...init.headers },
+        headers: { ...init.headers, host: parsed.host },
       },
       (res) => {
         const chunks: Buffer[] = [];
-        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('end', () => {
           const buf = Buffer.concat(chunks);
           const headers = new Headers();
           for (const [k, v] of Object.entries(res.headers)) {
-            if (Array.isArray(v)) {
-              for (const item of v) headers.append(k, item);
-            } else if (v !== undefined) {
-              headers.set(k, v);
-            }
+            if (v === undefined) continue;
+            if (Array.isArray(v)) for (const item of v) headers.append(k, item);
+            else headers.set(k, v);
           }
-          const bodyText = buf.toString('utf8');
           resolve({
             status: res.statusCode ?? 0,
             headers,
-            text: async () => bodyText,
-            json: async () => JSON.parse(bodyText),
+            text: async () => buf.toString('utf8'),
+            json: async () => JSON.parse(buf.toString('utf8')) as unknown,
           });
         });
+        res.on('error', reject);
       },
     );
     req.on('error', reject);
