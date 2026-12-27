@@ -1,0 +1,168 @@
+import Base
+
+# Formal model of Harness Relay's TaskMap density, semantic zoom, full-lineage highlighting,
+# status filtering / chain isolation, and fullscreen details-pane invariants.
+# Mirrors `src/web/taskMap.ts` (`defaultMapDensity`, `resolveMapDensity`, `effectiveMapCompact`,
+# `mapEdgeVisual`, `mapNodeDimmed`, `mapTaskVisible`, `mapDetailsMode`, `mapFullscreenEscapeAction`)
+# and `src/web/components/TaskMap.tsx`.
+
+type CountBand is Data:
+  CountBelow7{}
+  CountAtLeast7{}
+
+type DensityChoice is Data:
+  DensityAuto{}
+  DensityCompact{}
+  DensityDetailed{}
+
+type DensityMode is Data:
+  ModeCompact{}
+  ModeDetailed{}
+
+type ZoomBand is Data:
+  ZoomSemantic{}
+  ZoomNormal{}
+  ZoomIn{}
+
+type LineageRole is Data:
+  RoleFocus{}
+  RoleDirect{}
+  RoleExtended{}
+  RoleUnrelated{}
+
+type EdgeRole is Data:
+  EdgeDirect{}
+  EdgeChain{}
+  EdgeShortcutBypass{}
+  EdgeUnrelated{}
+
+type EdgeVisual is Data:
+  VisualOn{}
+  VisualChain{}
+  VisualOff{}
+
+type MapFilter is Data:
+  FilterAll{}
+  FilterActive{}
+  FilterAttention{}
+
+type IsoState is Data:
+  IsoOff{}
+  IsoInChain{}
+  IsoOutsideChain{}
+
+type ViewportWidth is Data:
+  ViewportWide{}
+  ViewportNarrow{}
+
+type DetailsMode is Data:
+  DetailsHidden{}
+  DetailsModalDrawer{}
+  DetailsSideBySide{}
+  DetailsModalSheet{}
+
+type EscapeAction is Data:
+  EscNone{}
+  EscCloseDetails{}
+  EscCloseFullscreen{}
+
+# Default density: compact once a map reaches 7+ connected tasks, detailed on smaller maps.
+def default_density(band: CountBand) -> DensityMode:
+  match band:
+    case CountBelow7{}:
+      ModeDetailed{}
+    case CountAtLeast7{}:
+      ModeCompact{}
+
+# Explicit user density choice overrides the automatic default; DensityAuto falls back to default_density.
+def resolved_density(band: CountBand, choice: DensityChoice) -> DensityMode:
+  match choice:
+    case DensityAuto{}:
+      default_density(band)
+    case DensityCompact{}:
+      ModeCompact{}
+    case DensityDetailed{}:
+      ModeDetailed{}
+
+def density_is_compact(mode: DensityMode) -> Bool:
+  match mode:
+    case ModeCompact{}:
+      True{}
+    case ModeDetailed{}:
+      False{}
+
+# Effective node compaction: true when resolved density is compact OR when zoomed out into semantic-compact range.
+def effective_compact(band: CountBand, choice: DensityChoice, zoom: ZoomBand) -> Bool:
+  match zoom:
+    case ZoomSemantic{}:
+      True{}
+    case _:
+      density_is_compact(resolved_density(band, choice))
+
+# Line highlight tier when a task is focused:
+# - direct 1-hop lines highlight brightest (`VisualOn`)
+# - transitive 2-hop+ upstream/downstream chain lines highlight softly (`VisualChain`)
+# - bypassing shortcuts (ancestor -> descendant skipping focus) and unrelated lines stay dimmed (`VisualOff`)
+def edge_visual(role: EdgeRole) -> EdgeVisual:
+  match role:
+    case EdgeDirect{}:
+      VisualOn{}
+    case EdgeChain{}:
+      VisualChain{}
+    case EdgeShortcutBypass{}:
+      VisualOff{}
+    case EdgeUnrelated{}:
+      VisualOff{}
+
+# Only unrelated nodes dim when a task is focused; the focused task, direct neighbors, and extended lineage stay visible.
+def node_dimmed(role: LineageRole) -> Bool:
+  match role:
+    case RoleFocus{}:
+      False{}
+    case RoleDirect{}:
+      False{}
+    case RoleExtended{}:
+      False{}
+    case RoleUnrelated{}:
+      True{}
+
+# Task visibility under lineage isolation and status quick filters:
+# Isolation takes strict precedence over status filters so the entire upstream/downstream chain stays intact.
+def task_visible(iso: IsoState, filt: MapFilter, finished: Bool, attention: Bool) -> Bool:
+  match iso:
+    case IsoInChain{}:
+      True{}
+    case IsoOutsideChain{}:
+      False{}
+    case IsoOff{}:
+      match filt:
+        case FilterAll{}:
+          True{}
+        case FilterActive{}:
+          Bool.not(finished)
+        case FilterAttention{}:
+          attention
+
+# Details presentation mode:
+# - Inline map preserves modal drawer/sheet when a task is chosen.
+# - Fullscreen map (> 820px) shows a non-blocking side-by-side pane; narrow fullscreen uses a modal sheet.
+def details_mode(expanded: Bool, width: ViewportWidth, has_chosen: Bool) -> DetailsMode:
+  match expanded width has_chosen:
+    case _ _ False{}:
+      DetailsHidden{}
+    case False{} _ True{}:
+      DetailsModalDrawer{}
+    case True{} ViewportWide{} True{}:
+      DetailsSideBySide{}
+    case True{} ViewportNarrow{} True{}:
+      DetailsModalSheet{}
+
+# Escape key handling for the fullscreen overlay:
+# On wide viewports with the non-blocking side-by-side details pane open, Escape closes details first;
+# otherwise Escape closes fullscreen (on narrow viewports, the modal sheet's own dialog handler runs on top first).
+def fullscreen_escape_action(width: ViewportWidth, has_chosen: Bool) -> EscapeAction:
+  match width has_chosen:
+    case ViewportWide{} True{}:
+      EscCloseDetails{}
+    case _ _:
+      EscCloseFullscreen{}

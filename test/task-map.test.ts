@@ -8,16 +8,27 @@ import { describe, expect, it } from 'vitest';
 import type { ConversationSummary, TaskCard, TaskLink } from '../src/shared/types';
 import {
   ARROW,
+  MAP_COMPACT_THRESHOLD,
   MAP_SIZES,
+  MAP_ZOOM,
   arrowPath,
+  clampZoom,
+  countMapFilters,
+  defaultMapDensity,
+  filterMapTaskIds,
+  fitZoom,
   hasUnshared,
+  isSemanticCompact,
   isWaypoint,
+  mapEdgeKey,
   mapLines,
   moreToSee,
   relationsOf,
   scrollToShow,
+  taskLineage,
   taskMapLayout,
   taskRelations,
+  zoomPercent,
   type Box,
   type MapEdge,
   type TaskRelation,
@@ -382,5 +393,88 @@ describe('unshared changes', () => {
     expect(hasUnshared({ unshared: true })).toBe(false);
     expect(hasUnshared({ folder: false, unshared: true })).toBe(false);
     expect(hasUnshared(undefined)).toBe(false);
+  });
+});
+
+describe('density, zoom, and fit-to-view helpers', () => {
+  it('defaults to detailed on small graphs and compact once linked tasks reach the threshold', () => {
+    expect(defaultMapDensity(0)).toBe('detailed');
+    expect(defaultMapDensity(MAP_COMPACT_THRESHOLD - 1)).toBe('detailed');
+    expect(defaultMapDensity(MAP_COMPACT_THRESHOLD)).toBe('compact');
+    expect(defaultMapDensity(18)).toBe('compact');
+  });
+
+  it('clamps zoom scales into bounds, formats percentages, and detects semantic-compact zoom', () => {
+    expect(clampZoom(0.1)).toBe(MAP_ZOOM.min);
+    expect(clampZoom(2.5)).toBe(MAP_ZOOM.max);
+    expect(clampZoom(Number.NaN)).toBe(1);
+    expect(clampZoom(0.754)).toBe(0.75);
+    expect(zoomPercent(0.68)).toBe(68);
+    expect(isSemanticCompact(0.68)).toBe(true);
+    expect(isSemanticCompact(0.69)).toBe(false);
+  });
+
+  it('computes fitZoom so the entire canvas fits inside the viewport without scaling above 100%', () => {
+    // Already fits: stays at 100%.
+    expect(fitZoom(400, 300, 800, 600)).toBe(1);
+    // Wider than the viewport: floors to whole percent so it does not overflow by 1px.
+    expect(fitZoom(1200, 400, 616, 560, 16)).toBe(0.5);
+    // Very large graph: respects minimum zoom floor.
+    expect(fitZoom(5000, 4000, 500, 400)).toBe(MAP_ZOOM.min);
+    // Invalid sizes fall back to 1.
+    expect(fitZoom(0, 400, 800, 600)).toBe(1);
+  });
+});
+
+describe('full upstream and downstream lineage', () => {
+  it('traces transitive ancestors and descendants, separating direct 1-hop edges from 2-hop+ chain edges and excluding bypassing shortcuts', () => {
+    // A -> B -> C -> D, plus a shortcut A -> C that bypasses B, and a sibling branch B -> E.
+    const edges: MapEdge[] = [
+      { from: 'a', to: 'b', forward: rel('a', 'b', 1) },
+      { from: 'b', to: 'c', forward: rel('b', 'c', 2) },
+      { from: 'c', to: 'd', forward: rel('c', 'd', 3) },
+      { from: 'a', to: 'c', forward: rel('a', 'c', 4) },
+      { from: 'b', to: 'e', forward: rel('b', 'e', 5) },
+    ];
+    const fromB = taskLineage('b', edges);
+    expect([...fromB.upstream]).toEqual(['a']);
+    expect([...fromB.downstream].sort()).toEqual(['c', 'd', 'e']);
+    expect([...fromB.direct].sort()).toEqual(['a', 'c', 'e']);
+    expect([...fromB.nodes].sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect([...fromB.directEdges].sort()).toEqual([mapEdgeKey('a', 'b'), mapEdgeKey('b', 'c'), mapEdgeKey('b', 'e')]);
+    // c -> d is part of B's downstream chain; shortcut a -> c bypasses B so it is NOT highlighted.
+    expect([...fromB.chainEdges]).toEqual([mapEdgeKey('c', 'd')]);
+
+    // Focusing D walks all the way back to A through C and B (and includes A -> C since C is an ancestor of D).
+    const fromD = taskLineage('d', edges);
+    expect([...fromD.upstream].sort()).toEqual(['a', 'b', 'c']);
+    expect([...fromD.downstream]).toEqual([]);
+    expect([...fromD.direct]).toEqual(['c']);
+    expect([...fromD.directEdges]).toEqual([mapEdgeKey('c', 'd')]);
+    expect([...fromD.chainEdges].sort()).toEqual([mapEdgeKey('a', 'b'), mapEdgeKey('a', 'c'), mapEdgeKey('b', 'c')]);
+  });
+
+  it('returns only the focused task when it has no edges', () => {
+    const solo = taskLineage('x', []);
+    expect([...solo.nodes]).toEqual(['x']);
+    expect(solo.upstream.size).toBe(0);
+    expect(solo.downstream.size).toBe(0);
+    expect(solo.directEdges.size).toBe(0);
+    expect(solo.chainEdges.size).toBe(0);
+  });
+});
+
+describe('status quick filters', () => {
+  const states = [
+    { id: 'done', finished: true, attention: false },
+    { id: 'doing', finished: false, attention: false },
+    { id: 'stuck', finished: false, attention: true },
+  ];
+
+  it('filters all, active (unfinished), and needs-attention tasks with accurate counts', () => {
+    expect(countMapFilters(states)).toEqual({ all: 3, active: 2, attention: 1 });
+    expect([...filterMapTaskIds(states, 'all')]).toEqual(['done', 'doing', 'stuck']);
+    expect([...filterMapTaskIds(states, 'active')]).toEqual(['doing', 'stuck']);
+    expect([...filterMapTaskIds(states, 'attention')]).toEqual(['stuck']);
   });
 });

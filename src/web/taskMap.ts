@@ -261,6 +261,233 @@ export function taskMapLayout(order: readonly string[], relations: readonly Task
  */
 export const MAP_SIZES = { column: 160, maxColumn: 240, fade: 24 } as const;
 
+/** Tighter column widths when the map is in compact density so more stages and tasks fit on screen at once. */
+export const MAP_COMPACT_SIZES = { column: 156, maxColumn: 204 } as const;
+
+/** Connected task count at or above which the map defaults to compact density until the user switches it. */
+export const MAP_COMPACT_THRESHOLD = 7;
+
+/** Zoom bounds, button step, and the scale at or below which nodes switch to semantic-compact rendering. */
+export const MAP_ZOOM = { min: 0.35, max: 1.5, step: 0.15, semanticCompact: 0.68 } as const;
+
+/** How much detail each task box shows on the map. */
+export type TaskMapDensity = 'compact' | 'detailed';
+
+/** User density preference (`null` means automatic by linked task count). */
+export type TaskMapDensityChoice = TaskMapDensity | null;
+
+/** Which tasks are currently shown on the map. */
+export type TaskMapFilter = 'all' | 'active' | 'attention';
+
+/** Relation of a node to the currently focused task. */
+export type MapLineageRole = 'focus' | 'direct' | 'extended' | 'unrelated';
+
+/** Role of an edge relative to the currently focused task. */
+export type MapEdgeRole = 'direct' | 'chain' | 'shortcut-bypass' | 'unrelated';
+
+/** Visual highlight tier of an edge when a task is focused. */
+export type MapEdgeVisual = 'on' | 'chain' | 'off';
+
+/** Details presentation mode for the task map (mirrors `bend/task_map.bend`). */
+export type MapDetailsMode = 'hidden' | 'modal-drawer' | 'side-by-side' | 'modal-sheet';
+
+/** Escape key action while the fullscreen map overlay is active (mirrors `bend/task_map.bend`). */
+export type MapFullscreenEscapeAction = 'close-details' | 'close-fullscreen';
+
+/** Default map density: detailed on small graphs, compact once there are enough linked tasks to crowd the box. */
+export function defaultMapDensity(linkedCount: number): TaskMapDensity {
+  return linkedCount >= MAP_COMPACT_THRESHOLD ? 'compact' : 'detailed';
+}
+
+/** Resolve the effective density preference from linked count and optional user override (`bend/task_map.bend`). */
+export function resolveMapDensity(linkedCount: number, choice: TaskMapDensityChoice): TaskMapDensity {
+  return choice ?? defaultMapDensity(linkedCount);
+}
+
+/** Whether nodes should render compactly, accounting for both density preference and semantic zoom (`bend/task_map.bend`). */
+export function effectiveMapCompact(linkedCount: number, choice: TaskMapDensityChoice, scale: number): boolean {
+  if (isSemanticCompact(scale)) return true;
+  return resolveMapDensity(linkedCount, choice) === 'compact';
+}
+
+/** Visual highlight tier for an edge given its role relative to the focused task (`bend/task_map.bend`). */
+export function mapEdgeVisual(role: MapEdgeRole): MapEdgeVisual {
+  if (role === 'direct') return 'on';
+  if (role === 'chain') return 'chain';
+  return 'off';
+}
+
+/** Whether a node should dim when a task is focused (`bend/task_map.bend`). */
+export function mapNodeDimmed(role: MapLineageRole): boolean {
+  return role === 'unrelated';
+}
+
+/** Whether a task is visible under lineage isolation and status quick filtering (`bend/task_map.bend`). */
+export function mapTaskVisible(
+  isolation: 'off' | 'in-chain' | 'outside-chain',
+  filter: TaskMapFilter,
+  finished: boolean,
+  attention: boolean,
+): boolean {
+  if (isolation === 'in-chain') return true;
+  if (isolation === 'outside-chain') return false;
+  if (filter === 'all') return true;
+  if (filter === 'active') return !finished;
+  return attention;
+}
+
+/** Details presentation mode from fullscreen state, viewport width class, and task selection (`bend/task_map.bend`). */
+export function mapDetailsMode(expanded: boolean, narrow: boolean, hasChosen: boolean): MapDetailsMode {
+  if (!hasChosen) return 'hidden';
+  if (!expanded) return 'modal-drawer';
+  return narrow ? 'modal-sheet' : 'side-by-side';
+}
+
+/** Escape key behavior inside the fullscreen map overlay (`bend/task_map.bend`). */
+export function mapFullscreenEscapeAction(narrow: boolean, hasChosen: boolean): MapFullscreenEscapeAction {
+  if (!narrow && hasChosen) return 'close-details';
+  return 'close-fullscreen';
+}
+
+/** Clamp a zoom factor into the map's supported range, rounded to two decimal places. */
+export function clampZoom(scale: number): number {
+  if (!Number.isFinite(scale)) return 1;
+  return Math.round(Math.min(MAP_ZOOM.max, Math.max(MAP_ZOOM.min, scale)) * 100) / 100;
+}
+
+/**
+ * Zoom factor that fits the full map canvas (`contentWidth` × `contentHeight`) inside the map viewport
+ * (`viewWidth` × `viewHeight`) with breathing room, never scaling above 100%.
+ */
+export function fitZoom(contentWidth: number, contentHeight: number, viewWidth: number, viewHeight: number, padding = 16): number {
+  if (contentWidth <= 0 || contentHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return 1;
+  const availW = Math.max(1, viewWidth - padding);
+  const availH = Math.max(1, viewHeight - padding);
+  const raw = Math.min(1, availW / contentWidth, availH / contentHeight);
+  // Floor to the nearest percent so rounding never nudges the fitted map back into overflow.
+  return clampZoom(Math.floor(raw * 100) / 100);
+}
+
+/** Whole-percent readout for a zoom scale (e.g. `0.75` -> `75`). */
+export function zoomPercent(scale: number): number {
+  return Math.round(scale * 100);
+}
+
+/** Whether the map is zoomed out far enough that nodes should auto-collapse secondary detail for legibility. */
+export function isSemanticCompact(scale: number): boolean {
+  return scale <= MAP_ZOOM.semanticCompact;
+}
+
+/** Edge key matching `TaskMap.tsx`'s SVG line key (`from>to`). */
+export const mapEdgeKey = (from: string, to: string): string => `${from}>${to}`;
+
+/**
+ * The full upstream and downstream lineage of a focused task on the map:
+ * - `direct` / `directEdges`: immediate 1-hop neighbors and their lines (highlighted strongest).
+ * - `upstream` / `downstream`: all transitive ancestors and descendants reachable along the DAG.
+ * - `chainEdges`: 2-hop+ ancestor and descendant lines (highlighted softer so the entire causal chain reads clearly).
+ * Shortcut edges that bypass `focus` (connecting an ancestor directly to a descendant) are deliberately excluded.
+ */
+export interface TaskLineage {
+  focus: string;
+  upstream: ReadonlySet<string>;
+  downstream: ReadonlySet<string>;
+  direct: ReadonlySet<string>;
+  nodes: ReadonlySet<string>;
+  directEdges: ReadonlySet<string>;
+  chainEdges: ReadonlySet<string>;
+}
+
+/** Compute the full upstream and downstream lineage of `focus` across the laid-out map edges. */
+export function taskLineage(focus: string, edges: readonly MapEdge[]): TaskLineage {
+  const incoming = new Map<string, MapEdge[]>();
+  const outgoing = new Map<string, MapEdge[]>();
+  for (const edge of edges) {
+    const inc = incoming.get(edge.to);
+    if (inc) inc.push(edge);
+    else incoming.set(edge.to, [edge]);
+    const out = outgoing.get(edge.from);
+    if (out) out.push(edge);
+    else outgoing.set(edge.from, [edge]);
+  }
+
+  const upstream = new Set<string>();
+  const downstream = new Set<string>();
+  const direct = new Set<string>();
+  const directEdges = new Set<string>();
+  const chainEdges = new Set<string>();
+
+  // Walk backwards through incoming edges to collect all upstream ancestors and traversed edges.
+  const upQueue = [focus];
+  const upVisited = new Set<string>([focus]);
+  while (upQueue.length) {
+    const curr = upQueue.shift()!;
+    for (const edge of incoming.get(curr) ?? []) {
+      const key = mapEdgeKey(edge.from, edge.to);
+      if (curr === focus) {
+        direct.add(edge.from);
+        directEdges.add(key);
+      } else if (!directEdges.has(key)) {
+        chainEdges.add(key);
+      }
+      upstream.add(edge.from);
+      if (!upVisited.has(edge.from)) {
+        upVisited.add(edge.from);
+        upQueue.push(edge.from);
+      }
+    }
+  }
+
+  // Walk forwards through outgoing edges to collect all downstream descendants and traversed edges.
+  const downQueue = [focus];
+  const downVisited = new Set<string>([focus]);
+  while (downQueue.length) {
+    const curr = downQueue.shift()!;
+    for (const edge of outgoing.get(curr) ?? []) {
+      const key = mapEdgeKey(edge.from, edge.to);
+      if (curr === focus) {
+        direct.add(edge.to);
+        directEdges.add(key);
+      } else if (!directEdges.has(key)) {
+        chainEdges.add(key);
+      }
+      downstream.add(edge.to);
+      if (!downVisited.has(edge.to)) {
+        downVisited.add(edge.to);
+        downQueue.push(edge.to);
+      }
+    }
+  }
+
+  const nodes = new Set<string>([focus, ...upstream, ...downstream]);
+  return { focus, upstream, downstream, direct, nodes, directEdges, chainEdges };
+}
+
+/** Classification of a task for the map's status quick filter. */
+export interface MapTaskState {
+  id: string;
+  finished: boolean;
+  attention: boolean;
+}
+
+/** Ids of tasks matching the selected quick filter. */
+export function filterMapTaskIds(tasks: readonly MapTaskState[], filter: TaskMapFilter): Set<string> {
+  if (filter === 'all') return new Set(tasks.map((t) => t.id));
+  if (filter === 'active') return new Set(tasks.filter((t) => !t.finished).map((t) => t.id));
+  return new Set(tasks.filter((t) => t.attention).map((t) => t.id));
+}
+
+/** Task counts for each quick-filter option. */
+export function countMapFilters(tasks: readonly MapTaskState[]): { all: number; active: number; attention: number } {
+  let active = 0;
+  let attention = 0;
+  for (const t of tasks) {
+    if (!t.finished) active++;
+    if (t.attention) attention++;
+  }
+  return { all: tasks.length, active, attention };
+}
+
 /** An arrowhead's length. */
 export const ARROW = 7;
 
