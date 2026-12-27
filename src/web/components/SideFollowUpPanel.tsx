@@ -271,15 +271,13 @@ export function SideFollowUpPanel({
         <header className="side-follow-up-head">
           <div className="side-follow-up-identity">
             <MemberAvatarButton target={profileTarget} className="side-follow-up-avatar-btn" avatarClassName="side-follow-up-avatar" />
-            <div className="side-follow-up-titles">
-              <div className="side-follow-up-title-row">
-                <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis side-followup-identity" />
-                <span className="provider-tag">{providerLabel(provider)}</span>
-              </div>
-              <span className="side-follow-up-privacy">{s.privateNote}</span>
-            </div>
+            <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis side-followup-identity" />
           </div>
           <DialogClose onClick={onClose} />
+          <div className="side-follow-up-head-meta">
+            <span className="provider-tag">{providerLabel(provider)}</span>
+            <span className="side-follow-up-privacy">{s.privateNote}</span>
+          </div>
         </header>
 
         {showSwitcher && (

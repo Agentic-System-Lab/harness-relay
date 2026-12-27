@@ -315,15 +315,38 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     await seedRichWorkspace(relay);
 
     const checkNoOverflow = async (label: string) => {
-      const overflow = await page.evaluate(() => ({
-        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        panel: (() => {
-          const el = document.querySelector('.lead-ask-panel');
-          return el ? el.scrollWidth - el.clientWidth : 0;
-        })(),
-      }));
+      const overflow = await page.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>('.lead-ask-panel');
+        const msgs = panel?.querySelector<HTMLElement>('.side-follow-up-messages');
+        const head = panel?.querySelector<HTMLElement>('.side-follow-up-head');
+        const titleName = head?.querySelector<HTMLElement>('.side-follow-up-identity .member-identity-name');
+        const titleStyle = titleName ? getComputedStyle(titleName) : null;
+        const headBtns = head
+          ? [...head.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => b.getBoundingClientRect())
+          : [];
+        return {
+          doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          panel: panel ? panel.scrollWidth - panel.clientWidth : 0,
+          messages: msgs ? msgs.scrollWidth - msgs.clientWidth : 0,
+          messagesOverflowX: msgs ? getComputedStyle(msgs).overflowX : 'hidden',
+          head: head ? head.scrollWidth - head.clientWidth : 0,
+          btnHeightDiff: headBtns.length ? Math.max(...headBtns.map((r) => r.height)) - Math.min(...headBtns.map((r) => r.height)) : 0,
+          titleDisplay: titleStyle?.display ?? '',
+          titleOverflowX: titleStyle?.overflowX ?? '',
+          titleTextOverflow: titleStyle?.textOverflow ?? '',
+          titleWhiteSpace: titleStyle?.whiteSpace ?? '',
+        };
+      });
       expect(overflow.doc, `${label} doc`).toBeLessThanOrEqual(1);
       expect(overflow.panel, `${label} panel`).toBeLessThanOrEqual(1);
+      expect(overflow.messages, `${label} messages`).toBeLessThanOrEqual(1);
+      expect(overflow.messagesOverflowX, `${label} messages overflow-x`).toBe('hidden');
+      expect(overflow.head, `${label} head`).toBeLessThanOrEqual(1);
+      expect(overflow.btnHeightDiff, `${label} header button height diff`).toBeLessThanOrEqual(1);
+      expect(overflow.titleDisplay, `${label} title display`).toBe('block');
+      expect(overflow.titleOverflowX, `${label} title overflow-x`).toBe('hidden');
+      expect(overflow.titleTextOverflow, `${label} title text-overflow`).toBe('ellipsis');
+      expect(overflow.titleWhiteSpace, `${label} title white-space`).toBe('nowrap');
     };
 
     for (const [lang, theme] of [
@@ -524,8 +547,33 @@ test.describe('Ask the Lead Member — touch targets (mobile)', () => {
     await expect(routeCard).toBeVisible({ timeout: TURN_MS });
     expect((await routeCard.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(1);
+    const overflow = await page.evaluate(() => {
+      const panelEl = document.querySelector<HTMLElement>('.lead-ask-panel')!;
+      const msgs = panelEl.querySelector<HTMLElement>('.side-follow-up-messages')!;
+      const btns = [...panelEl.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => {
+        const rect = b.getBoundingClientRect();
+        const after = getComputedStyle(b, '::after');
+        return {
+          height: rect.height,
+          width: rect.width,
+          afterHeight: parseFloat(after.height) || 0,
+        };
+      });
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+        messagesOverflowX: getComputedStyle(msgs).overflowX,
+        btns,
+      };
+    });
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.messages).toBeLessThanOrEqual(1);
+    expect(overflow.messagesOverflowX).toBe('hidden');
+    for (const b of overflow.btns) {
+      expect(b.height).toBeLessThanOrEqual(30);
+      expect(b.width).toBeGreaterThanOrEqual(44);
+      expect(b.afterHeight).toBeGreaterThanOrEqual(44);
+    }
 
     // Tapping a route card on mobile closes the full-screen overlay and navigates to the destination.
     await routeCard.click();

@@ -47,6 +47,22 @@ import {
 } from '../src/shared/projectAsk';
 import { messageRows } from '../src/web/projectMessages';
 import {
+  buttonStylePolicy,
+  buttonWrapValid,
+  effectiveOverflowX,
+  requiredOverflowX,
+  scrollPaneHorizontalLocked,
+  sidePanelHeaderPolicy,
+  type ButtonLabelKind,
+  type HeaderControlKind,
+  type OverflowXPolicy,
+  type PointerKind,
+  type RadiusPolicy,
+  type ScrollPaneAxis,
+  type SidePanelKind,
+  type WrapPolicy,
+} from '../src/web/sideFollowUp';
+import {
   canRouteWorkspaceAsk,
   normalizeWorkspaceRouteKind,
   workspaceAskRouteEffect,
@@ -11822,5 +11838,245 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+  });
+
+  it('cross-checks Bend ui_layout against TS policy helpers and real CSS stylesheets', async () => {
+    const ui = await load('ui_layout');
+
+    const axisTag: Record<ScrollPaneAxis, string> = {
+      'vertical-only': 'AxisVerticalOnly',
+      horizontal: 'AxisHorizontal',
+      both: 'AxisBoth',
+    };
+    const overflowTag: Record<OverflowXPolicy, string> = {
+      hidden: 'OverflowXHidden',
+      clip: 'OverflowXClip',
+      auto: 'OverflowXAuto',
+      visible: 'OverflowXVisible',
+    };
+    const labelTag: Record<ButtonLabelKind, string> = {
+      dynamic: 'LabelDynamic',
+      'fixed-short': 'LabelFixedShort',
+    };
+    const wrapTag: Record<WrapPolicy, string> = {
+      normal: 'WrapNormal',
+      nowrap: 'WrapNowrap',
+    };
+    const radiusTag: Record<RadiusPolicy, string> = {
+      'rounded-box': 'RadiusRoundedBox',
+      'pill-999': 'RadiusPill999',
+    };
+    const panelTag: Record<SidePanelKind, string> = {
+      'project-ask': 'PanelProjectAsk',
+      'lead-ask': 'PanelLeadAsk',
+      'side-follow-up': 'PanelSideFollowUp',
+    };
+    const pointerTag: Record<PointerKind, string> = {
+      fine: 'PointerFine',
+      coarse: 'PointerCoarse',
+    };
+    const ctrlTag: Record<HeaderControlKind, string> = {
+      close: 'CtrlClose',
+      'new-question': 'CtrlNewQuestion',
+      clear: 'CtrlClear',
+      delete: 'CtrlDelete',
+    };
+
+    // 1. Exhaustive scroll-pane horizontal-overflow cross-check.
+    const axes: ScrollPaneAxis[] = ['vertical-only', 'horizontal', 'both'];
+    const overflows: OverflowXPolicy[] = ['hidden', 'clip', 'auto', 'visible'];
+    for (const axis of axes) {
+      const reqTs = requiredOverflowX(axis);
+      const reqBend = ui.required_overflow_x!({ $: axisTag[axis] }) as { $: string };
+      expect(overflowTag[reqTs], `requiredOverflowX(${axis})`).toBe(reqBend.$);
+      for (const yAuto of [false, true]) {
+        for (const x of overflows) {
+          const effTs = effectiveOverflowX(yAuto, x);
+          const effBend = ui.effective_overflow_x!(yAuto, { $: overflowTag[x] }) as { $: string };
+          expect(overflowTag[effTs], `effectiveOverflowX(${yAuto}, ${x})`).toBe(effBend.$);
+
+          const lockedTs = scrollPaneHorizontalLocked(axis, yAuto, x);
+          const lockedBend = ui.scroll_pane_horizontal_locked!({ $: axisTag[axis] }, yAuto, { $: overflowTag[x] });
+          expect(lockedTs, `scrollPaneHorizontalLocked(${axis}, ${yAuto}, ${x})`).toBe(lockedBend);
+        }
+      }
+    }
+
+    // 2. Exhaustive dynamic-label button wrapping & border-radius cross-check.
+    const labels: ButtonLabelKind[] = ['dynamic', 'fixed-short'];
+    const wraps: WrapPolicy[] = ['normal', 'nowrap'];
+    const radii: RadiusPolicy[] = ['rounded-box', 'pill-999'];
+    for (const kind of labels) {
+      const polTs = buttonStylePolicy(kind);
+      const polBend = ui.button_policy!({ $: labelTag[kind] }) as { wrap: { $: string }; radius: { $: string } };
+      expect(wrapTag[polTs.wrap], `buttonStylePolicy(${kind}).wrap`).toBe(polBend.wrap.$);
+      expect(radiusTag[polTs.radius], `buttonStylePolicy(${kind}).radius`).toBe(polBend.radius.$);
+      for (const wrap of wraps) {
+        for (const radius of radii) {
+          const validTs = buttonWrapValid(kind, wrap, radius);
+          const validBend = ui.button_wrap_valid!({ $: labelTag[kind] }, { $: wrapTag[wrap] }, { $: radiusTag[radius] });
+          expect(validTs, `buttonWrapValid(${kind}, ${wrap}, ${radius})`).toBe(validBend);
+        }
+      }
+    }
+
+    // 3. Exhaustive unified side-panel header contract cross-check.
+    const panels: SidePanelKind[] = ['project-ask', 'lead-ask', 'side-follow-up'];
+    const pointers: PointerKind[] = ['fine', 'coarse'];
+    const ctrls: HeaderControlKind[] = ['close', 'new-question', 'clear', 'delete'];
+    for (const panel of panels) {
+      for (const pointer of pointers) {
+        for (const ctrl of ctrls) {
+          const ts = sidePanelHeaderPolicy(panel, pointer, ctrl);
+          const bendSpec = ui.side_panel_header_policy!({ $: panelTag[panel] }, { $: pointerTag[pointer] }, { $: ctrlTag[ctrl] });
+          expect(ts.metaFullWidth, `${panel}/${pointer}/${ctrl} metaFullWidth`).toBe(ui.header_meta_full_width!(bendSpec));
+          expect(ts.visualCompact28, `${panel}/${pointer}/${ctrl} visualCompact28`).toBe(ui.header_visual_compact!(bendSpec));
+          expect(ts.touchReach44, `${panel}/${pointer}/${ctrl} touchReach44`).toBe(ui.header_touch_reach_44!(bendSpec));
+          expect(ts.noAdjacentOverlap, `${panel}/${pointer}/${ctrl} noAdjacentOverlap`).toBe(ui.header_no_adjacent_overlap!(bendSpec));
+        }
+      }
+    }
+
+    // 4. Verify real production CSS stylesheets satisfy the Bend-proven invariants.
+    const cssFiles = {
+      styles: readFileSync(join(process.cwd(), 'src/web/styles.css'), 'utf8'),
+      taskBoard: readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8'),
+      dialogs: readFileSync(join(process.cwd(), 'src/web/dialogs.css'), 'utf8'),
+      meetings: readFileSync(join(process.cwd(), 'src/web/meetings.css'), 'utf8'),
+      generativeUi: readFileSync(join(process.cwd(), 'src/web/generativeUi.css'), 'utf8'),
+    };
+    const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '');
+    // Extract top-level rules (outside @media / @supports / @keyframes) so an @media declaration
+    // cannot mask a missing base declaration.
+    const topLevelCss = (css: string): string => {
+      const clean = stripComments(css);
+      let out = '';
+      let i = 0;
+      while (i < clean.length) {
+        if (clean[i] === '@') {
+          const rest = clean.slice(i);
+          const atMatch = /^@(?:media|supports|keyframes|container)\b[^{]*\{/.exec(rest);
+          if (atMatch) {
+            i += atMatch[0].length;
+            let depth = 1;
+            while (i < clean.length && depth > 0) {
+              if (clean[i] === '{') depth++;
+              else if (clean[i] === '}') depth--;
+              i++;
+            }
+            out += '\n';
+            continue;
+          }
+        }
+        out += clean[i++];
+      }
+      return out;
+    };
+    const ruleBody = (css: string, selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g');
+      const bodies: string[] = [];
+      for (const m of css.matchAll(re)) bodies.push(m[1] ?? '');
+      expect(bodies.length, `CSS rule ${selector} must exist`).toBeGreaterThan(0);
+      return bodies.join('\n');
+    };
+    const declaredOverflowX = (body: string): OverflowXPolicy => {
+      let last: OverflowXPolicy = 'visible';
+      for (const m of body.matchAll(/overflow-x:\s*(hidden|clip|auto|visible)\s*;/g)) {
+        last = m[1] as OverflowXPolicy;
+      }
+      return last;
+    };
+    const topLevelFiles = Object.fromEntries(Object.entries(cssFiles).map(([k, v]) => [k, topLevelCss(v)])) as Record<
+      keyof typeof cssFiles,
+      string
+    >;
+
+    // Every registered vertical-only scroll container must declare overflow-x: hidden (or clip)
+    // in its unconditional base rule, with no @media override reopening horizontal scroll.
+    const verticalScrollPanes: [keyof typeof cssFiles, string][] = [
+      ['styles', '.side-follow-up-messages'],
+      ['styles', '.side-follow-up-quote'],
+      ['styles', '.messages'],
+      ['styles', '.scroll'],
+      ['styles', '.page-center'],
+      ['styles', '.drawer'],
+      ['styles', '.app-preview'],
+      ['styles', '.inbox-body'],
+      ['styles', '.tour-body'],
+      ['styles', '.tour-list'],
+      ['styles', '.template-editor-body'],
+      ['styles', '.add-card-list'],
+      ['styles', '.file-list'],
+      ['styles', '.skill-picker-list'],
+      ['styles', '.native-list'],
+      ['styles', '.share-file-list'],
+      ['styles', '.group-organizer-body'],
+      ['styles', '.modal.sandbox-dialog'],
+      ['styles', '.modal.publish-dialog'],
+      ['styles', '.queue-tray ul'],
+      ['styles', '.held-opening-preview p'],
+      ['styles', '.cwd-menu'],
+      ['styles', '.new-chat-page .page-head'],
+      ['styles', '.chat-head-actions'],
+      ['styles', '.menu-pop'],
+      ['dialogs', '.relay-dialog-body'],
+      ['dialogs', '.dialog-details > pre'],
+      ['taskBoard', '.task-column-cards'],
+      ['taskBoard', '.task-message-results'],
+      ['meetings', '.meeting-panel-body'],
+      ['generativeUi', '.ui-widget-editor'],
+    ];
+    for (const [file, sel] of verticalScrollPanes) {
+      const baseBody = ruleBody(topLevelFiles[file], sel);
+      const baseX = declaredOverflowX(baseBody);
+      expect(scrollPaneHorizontalLocked('vertical-only', true, baseX), `${file} ${sel} base overflow-x=${baseX}`).toBe(true);
+      const fullBody = ruleBody(cssFiles[file], sel);
+      const fullX = declaredOverflowX(fullBody);
+      expect(scrollPaneHorizontalLocked('vertical-only', true, fullX), `${file} ${sel} full overflow-x=${fullX}`).toBe(true);
+    }
+
+    // Dynamic-label buttons must allow wrapping with rounded-box radius (never nowrap / 999px pill).
+    const dynamicButtons: [keyof typeof cssFiles, string][] = [
+      ['taskBoard', '.project-ask-route-actions .small-button'],
+      ['taskBoard', '.ghost.project-pending-prioritize'],
+      ['taskBoard', '.project-progress-diagnose'],
+      ['dialogs', '.lead-ask-empty-actions > *'],
+      ['styles', '.approval-actions button'],
+      ['styles', '.changes-actions .changes-result'],
+    ];
+    for (const [file, sel] of dynamicButtons) {
+      const body = ruleBody(topLevelFiles[file], sel);
+      const wrap: WrapPolicy = /white-space:\s*normal\s*;/.test(body) ? 'normal' : 'nowrap';
+      const radius: RadiusPolicy = /border-radius:\s*999px\s*;/.test(body)
+        ? 'pill-999'
+        : /border-radius:\s*\d+px\s*;/.test(body)
+          ? 'rounded-box'
+          : 'pill-999';
+      expect(buttonWrapValid('dynamic', wrap, radius), `${file} ${sel} wrap=${wrap} radius=${radius}`).toBe(true);
+      expect(body, `${file} ${sel} overflow-wrap`).toMatch(/overflow-wrap:\s*anywhere\s*;/);
+    }
+
+    // Unified side-panel header: full-width meta row + block-level ellipsis on title + uniform 28px controls
+    // + vertically centered coarse ::after 44px touch reach (never overlapping wrapped rows).
+    const metaBody = ruleBody(topLevelFiles.styles, '.side-follow-up-head-meta');
+    expect(metaBody).toMatch(/flex:\s*1\s+0\s+100%\s*;/);
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-identity \.member-identity-btn \.member-identity-name,[\s\S]*?\.side-follow-up-identity \.member-identity-name\s*\{[^}]*display:\s*block\s*;[^}]*overflow:\s*hidden\s*;[^}]*text-overflow:\s*ellipsis\s*;[^}]*white-space:\s*nowrap\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head > \.relay-dialog-close,\s*\.side-follow-up-head-actions > button\s*\{[^}]*height:\s*28px\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head > \.relay-dialog-close::after,\s*\.side-follow-up-head-actions > \.small-button::after\s*\{[^}]*top:\s*50%\s*;[^}]*transform:\s*translateY\(-50%\)\s*;[^}]*height:\s*44px\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head-actions > \.icon-button::after\s*\{[^}]*top:\s*50%\s*;[^}]*transform:\s*translateY\(-50%\)\s*;[^}]*height:\s*44px\s*;/,
+    );
+    // Regression guard: none of the side-panel header controls may be visually inflated to 44px height.
+    expect(cssFiles.styles).not.toMatch(/\.side-follow-up-head > button[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
   });
 });
