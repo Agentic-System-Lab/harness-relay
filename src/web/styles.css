@@ -18723,13 +18723,13 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .conv-bot-tag {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 1;
+  display: inline-block;
+  flex-shrink: 0;
   max-width: 5.75rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  vertical-align: middle;
   padding: 0 5px;
   border-radius: 999px;
   border: 1px solid var(--border);
