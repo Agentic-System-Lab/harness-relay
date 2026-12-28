@@ -947,6 +947,7 @@ test.describe('projects', () => {
       'For me to handle',
       'Tasks',
       'Project working state ledger',
+      'Linked projects & lead relay',
       'Board',
       'Project messages',
     ]);
@@ -997,6 +998,7 @@ test.describe('projects', () => {
       'The lead member’s plan',
       'Tasks',
       'Project working state ledger',
+      'Linked projects & lead relay',
       'Board',
       'Project messages',
     ]);
@@ -2446,7 +2448,15 @@ test.describe('projects', () => {
       const nav = page.getByRole('navigation', { name: '專案頁區段' });
       // The shortcuts in the order of the page's sections: the tasks before the board.
       await expect(nav.getByRole('button')).toHaveText(['總覽', '待處理', '任務', '看板', '訊息']);
-      await expect(page.locator('.task-board h2')).toHaveText(['專案進度', '待我處理', '任務', '專案工作狀態帳本', '看板', '專案訊息']);
+      await expect(page.locator('.task-board h2')).toHaveText([
+        '專案進度',
+        '待我處理',
+        '任務',
+        '專案工作狀態帳本',
+        '關聯專案與首席通訊',
+        '看板',
+        '專案訊息',
+      ]);
       for (const [label, heading] of [
         ['訊息', '專案訊息'],
         ['任務', '任務'],
