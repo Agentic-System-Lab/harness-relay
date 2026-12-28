@@ -929,11 +929,11 @@ export const en: Messages = {
       legend: 'Task review',
       auto: {
         label: 'Go on automatically when each task is done',
-        hint: 'No review: its messages go out at once, dependent tasks start once it’s done, and automatic task adjustment suggestions apply on their own (changes to the goal, requirements brief, or a task purpose you wrote still wait for your confirmation). You can step into any task at any time.',
+        hint: 'No review: its messages go out at once, dependent tasks start once it’s done, agent entries for the project working state ledger become active right away, and automatic task adjustment suggestions apply on their own (changes to the goal, requirements brief, or a task purpose you wrote still wait for your confirmation). You can step into any task at any time.',
       },
       manual: {
         label: 'Notify me to review each task when it’s done; go on once I approve',
-        hint: 'You’re notified when a task is done. Only after you look at the result and press “Approve and continue” do its messages to other tasks go out and the tasks that depend on it start; suggested task adjustments also wait for your confirmation. To change something, say so in that task.',
+        hint: 'You’re notified when a task is done. Only after you look at the result and press “Approve and continue” do its messages to other tasks go out and the tasks that depend on it start; agent entries for the project working state ledger and suggested task adjustments also wait for your confirmation. To change something, say so in that task.',
       },
     },
     settings: {
@@ -952,10 +952,10 @@ export const en: Messages = {
       startHelp:
         'Change how it starts and save, and the lead member plans tasks for the current goal; when the project already has tasks, it suggests changes for you to decide on instead.',
       reviewToAuto:
-        'Switching to going on automatically approves every task waiting for your review, auto-applies pending automatic task adjustments, and the project goes on at once.',
+        'Switching to going on automatically approves every task waiting for your review, activates pending project working state ledger entries, auto-applies pending automatic task adjustments, and the project goes on at once.',
       reviewToManual: 'Switching to reviewing applies from the next task that’s done; tasks already done aren’t affected.',
       reviewHelp:
-        'Affects tasks done and automatic adjustments from now on; switching to going on automatically approves tasks waiting for your review and auto-applies pending automatic task adjustments.',
+        'Affects tasks done, ledger entries, and automatic adjustments from now on; switching to going on automatically approves tasks waiting for your review, activates pending project working state ledger entries, and auto-applies pending automatic task adjustments.',
       permissionTerm: 'File permission',
       leadReviewTerm: 'Lead review',
       leadReviewValue: { on: 'On', off: 'Off' },
@@ -2339,13 +2339,24 @@ export const en: Messages = {
     attentionRerun: 'Rerun turn',
     attentionDismiss: 'Dismiss',
     ledgerTitle: 'Project working state ledger',
-    ledgerHint:
-      'Shared constraints, open questions, corrections, and decisions across project threads. Agent proposals always wait for approval before zero-model injection.',
+    ledgerHintAuto:
+      'Shared constraints, open questions, corrections, and decisions across project threads. Under automatic continuation, agent entries become active right away for zero-model injection; you can add or remove entries anytime.',
+    ledgerHintManual:
+      'Shared constraints, open questions, corrections, and decisions across project threads. Under manual review, agent proposals wait for your approval before zero-model injection.',
+    ledgerAddCategory: 'New ledger entry type',
     ledgerAddPlaceholder: 'Add a shared constraint, decision, or open question…',
     ledgerAdd: 'Add entry',
     ledgerApprove: 'Approve',
     ledgerPending: 'Pending',
     ledgerEmpty: 'No project working state ledger entries yet.',
+    ledgerNoMatch: 'No ledger entries match your search or type filter.',
+    ledgerSearch: 'Search ledger',
+    ledgerSearchPlaceholder: 'Search text, type, status, or member…',
+    ledgerClearSearch: 'Clear ledger search',
+    ledgerFilterCategory: 'Filter ledger by type',
+    ledgerAllCategories: 'All',
+    ledgerCount: (n: number) => (n === 1 ? '1 entry' : `${n} entries`),
+    ledgerListLabel: 'Project working state ledger entries',
     ledgerCategories: {
       constraint: 'Constraint',
       open_question: 'Open question',

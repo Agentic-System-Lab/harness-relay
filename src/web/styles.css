@@ -18693,26 +18693,183 @@ mark.side-follow-up-mark:focus-visible {
   word-break: break-word;
 }
 
+.project-ledger-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.project-ledger-filter-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-ledger-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+}
+
 .project-ledger-add {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 10px 0;
+  min-width: 0;
 }
 
 .project-ledger-add select {
   width: auto;
   flex: 0 0 auto;
+  height: 38px;
 }
 
 .project-ledger-add input {
   flex: 1 1 200px;
   min-width: 0;
+  height: 38px;
+}
+
+.project-ledger-add button {
+  height: 38px;
+  white-space: nowrap;
+}
+
+.project-ledger-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.project-ledger-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.project-ledger-search-box:focus-within {
+  border-color: color-mix(in srgb, var(--text) 45%, var(--border));
+}
+
+.project-ledger-search-box svg {
+  flex: none;
+}
+
+.project-ledger-search {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  align-self: stretch;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 6px 0 0;
+  color: var(--text);
+}
+
+.project-ledger-search::-webkit-search-cancel-button {
+  display: none;
+}
+
+.project-ledger-search-clear {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.segmented.project-ledger-category-filter {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  width: fit-content;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.segmented.project-ledger-category-filter::-webkit-scrollbar {
+  display: none;
+}
+
+.segmented.project-ledger-category-filter button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.project-ledger-filter-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.project-ledger-scroll {
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-top: 10px;
+  padding-right: 4px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.project-ledger-scroll:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text) 45%, transparent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.project-ledger-empty {
+  margin: 4px 0;
+}
+
+.project-ledger-empty-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 4px 0;
+  min-width: 0;
+}
+
+.project-ledger-empty-state p {
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .project-ledger-scroll {
+    max-height: 240px;
+  }
 }
 
 @media (max-width: 520px) {
-  .project-ledger-add select {
+  .project-ledger-add select,
+  .project-ledger-add button {
     width: 100%;
     flex: 1 1 100%;
   }
@@ -18720,7 +18877,7 @@ mark.side-follow-up-mark:focus-visible {
 
 .project-ledger-list {
   list-style: none;
-  margin: 8px 0 0;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -18735,7 +18892,8 @@ mark.side-follow-up-mark:focus-visible {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface);
+  background: var(--bg);
+  min-width: 0;
 }
 
 .project-ledger-text {
@@ -18794,8 +18952,17 @@ mark.side-follow-up-mark:focus-visible {
   .project-ledger-add select,
   .project-ledger-add input,
   .project-ledger-add button,
+  .project-ledger-search-box,
+  .project-ledger-search-clear,
+  .project-ledger-filter-reset,
+  .segmented.project-ledger-category-filter button,
+  .project-ledger-item button,
   .attention-item button,
   .memory-proposal-banner button {
     min-height: 44px;
+  }
+
+  .project-ledger-search-clear {
+    min-width: 44px;
   }
 }

@@ -2298,4 +2298,180 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(store.taskUnshared(outsider.id)).toBe(false);
     expect(existsSync(aliceApiWt)).toBe(false);
   });
+
+  it('activates agent <ledger> writes immediately under auto review (masking secrets and injecting into sibling threads), holds them pending under manual review, and promotes pending entries when switching manual -> auto', async () => {
+    // 1. Auto task review (default): agent ledger write becomes active immediately, masks secrets, and is injected into sibling turns.
+    const gAuto = taskGroup();
+    const a1 = conversation({ mode: 'relay', permission: 'read-only' });
+    const a2 = conversation({ mode: 'relay', permission: 'read-only' });
+    a1.title = 'Writer';
+    a2.title = 'Reader';
+    store.saveMeta(a1);
+    store.saveMeta(a2);
+    store.moveToGroup(a1.id, gAuto);
+    store.moveToGroup(a2.id, gAuto);
+
+    const leaked = ['sk', 'proj', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4'].join('-');
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('record constraint')) {
+        return `Recorded.\n<ledger category="constraint">Keep local bind only; never ship ${leaked}</ledger>`;
+      }
+      return 'Read it.';
+    };
+
+    await orchestrator.send(a1.id, '@Alice record constraint');
+    await finish(a1.id);
+
+    const autoEntries = store.projectLedger(gAuto);
+    expect(autoEntries).toHaveLength(1);
+    expect(autoEntries[0]?.state).toBe('active');
+    expect(autoEntries[0]?.category).toBe('constraint');
+    expect(autoEntries[0]?.text).not.toContain(leaked);
+    expect(autoEntries[0]?.text).toContain('[redacted]');
+    expect(orchestrator.attentionDigest({ kind: 'project', groupId: gAuto }).items.filter((i) => i.kind === 'ledger-review')).toHaveLength(
+      0,
+    );
+
+    calls.length = 0;
+    await orchestrator.send(a2.id, '@Alice check ledger');
+    await finish(a2.id);
+    expect(calls[0]?.prompt).toContain('<project_ledger>');
+    expect(calls[0]?.prompt).toContain('Keep local bind only');
+    expect(calls[0]?.prompt).not.toContain(leaked);
+
+    // 2. Manual task review: agent ledger write waits as pending (not injected into sibling turns yet) and surfaces ledger-review;
+    //    switching manual -> auto promotes pending entries BEFORE waking/starting sibling turns, while leaving archived entries archived.
+    const gManual = 'g_ledger_manual';
+    store.createGroup({ id: gManual, name: 'Manual Ledger' });
+    store.setTaskGroup(gManual, true, 'Review carefully', 50, { review: 'manual' });
+    const m1 = conversation({ mode: 'relay', permission: 'read-only' });
+    const m2 = conversation({ mode: 'relay', permission: 'read-only' });
+    m1.title = 'Proposer';
+    m2.title = 'Follower';
+    store.saveMeta(m1);
+    store.saveMeta(m2);
+    store.moveToGroup(m1.id, gManual);
+    store.moveToGroup(m2.id, gManual);
+
+    store.saveProjectLedgerEntry({
+      id: 'pl_manual_arch',
+      groupId: gManual,
+      category: 'correction',
+      text: 'Old archived note',
+      state: 'archived',
+      author: { kind: 'user' },
+      createdAt: 10,
+      updatedAt: 10,
+    });
+
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('propose db')) {
+        return 'Done.\n<ledger category="decision">Use SQLite WAL mode</ledger>\n<task-message to="Follower">Ready for Follower</task-message>';
+      }
+      return 'Follower saw ledger.';
+    };
+
+    await orchestrator.send(m1.id, '@Alice propose db');
+    await finish(m1.id);
+
+    expect(store.projectLedger(gManual)).toHaveLength(1);
+    expect(store.projectLedger(gManual)[0]?.state).toBe('pending');
+    expect(
+      orchestrator.attentionDigest({ kind: 'project', groupId: gManual }).items.filter((i) => i.kind === 'ledger-review'),
+    ).toHaveLength(1);
+
+    // Switch project manual -> auto: pending ledger entry activates BEFORE Follower is woken by the released message!
+    calls.length = 0;
+    store.setTaskGroup(gManual, true, 'Review carefully', 50, { review: 'auto' });
+    orchestrator.taskReviewChanged(gManual);
+    await finish(m2.id);
+
+    const allManual = store.projectLedger(gManual, true);
+    expect(allManual.find((e) => e.text === 'Use SQLite WAL mode')?.state).toBe('active');
+    expect(allManual.find((e) => e.id === 'pl_manual_arch')?.state).toBe('archived');
+    expect(
+      orchestrator.attentionDigest({ kind: 'project', groupId: gManual }).items.filter((i) => i.kind === 'ledger-review'),
+    ).toHaveLength(0);
+    // Follower's woken turn received the promoted ledger entry right away!
+    expect(calls.some((c) => c.prompt.includes('<project_ledger>') && c.prompt.includes('Use SQLite WAL mode'))).toBe(true);
+  });
+
+  it('redacts secrets straddling LEDGER_LIMITS.maxEntryChars without mid-token [redacted] cuts, strips <ledger> on failed or discovery turns without persisting, and ignores archived rows for the project cap', async () => {
+    const g = taskGroup();
+    // 1. Secret straddling offset 500 is fully redacted BEFORE truncation, and a boundary [redacted] marker is never sliced mid-token.
+    const c = conversation({ mode: 'relay', permission: 'read-only' });
+    c.title = 'Redaction';
+    store.saveMeta(c);
+    store.moveToGroup(c.id, g);
+    const boundarySecret = ['sk', 'proj', 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6'].join('-');
+    // Place the secret starting at offset 490 (with word boundary, straddling 500) so slicing before redaction would leak `sk-proj-Z9`.
+    const pad = `${'a'.repeat(489)} `;
+    // Also place a secret starting at offset 495 so the 10-char `[redacted]` replacement itself straddles offset 500.
+    const padMid = `${'b'.repeat(494)} `;
+    fake.reply = () =>
+      `Noted.\n<ledger category="constraint">${pad}${boundarySecret} trailing words</ledger>\n<ledger category="constraint">${padMid}${boundarySecret} trailing</ledger>`;
+    await orchestrator.send(c.id, '@Alice test boundary secret');
+    await finish(c.id);
+
+    const saved = store.projectLedger(g);
+    expect(saved).toHaveLength(2);
+    for (const item of saved) {
+      expect(item.text).not.toContain('sk-proj');
+      expect(item.text).not.toContain('Z9y8');
+      expect(item.text).not.toMatch(/\[redac(?!ted\])/);
+      expect(item.text.length).toBeLessThanOrEqual(500);
+    }
+    expect(saved.some((e) => e.text.startsWith('aaa') && e.text.endsWith('[redacted]'))).toBe(true);
+    expect(saved.some((e) => e.text.startsWith('bbb') && e.text === 'b'.repeat(494))).toBe(true);
+
+    // 2. Discovery chat strips <ledger> tags from its reply without persisting any entry.
+    const disc = conversation({ mode: 'relay', permission: 'read-only' });
+    disc.title = 'Discovery';
+    disc.taskRole = 'discovery';
+    store.saveMeta(disc);
+    store.moveToGroup(disc.id, g);
+    fake.reply = () => 'Clarifying scope.\n<ledger category="decision">Should never persist from discovery</ledger>';
+    await orchestrator.send(disc.id, '@Alice clarify');
+    await finish(disc.id);
+
+    expect(store.projectLedger(g)).toHaveLength(2);
+    const discReply = agentMessages(store.get(disc.id)!).at(-1)!;
+    const discText = discReply.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    expect(discText).toContain('Clarifying scope.');
+    expect(discText).not.toContain('<ledger');
+
+    // 3. Failed/aborted turn (`finished = false`) strips <ledger> tags from partial reply without persisting.
+    fake.inTurn = async (_name, o) => {
+      o.onEvent({ type: 'text', text: 'Partial output.\n<ledger category="correction">Should never persist on error</ledger>' });
+    };
+    fake.fail = () => new Error('CLI crashed mid-reply');
+    await orchestrator.send(c.id, '@Alice fail after ledger');
+    await finish(c.id);
+    fake.inTurn = undefined;
+    fake.fail = undefined;
+
+    expect(store.projectLedger(g)).toHaveLength(2);
+    const failedReply = agentMessages(store.get(c.id)!).at(-1)!;
+    const failedText = failedReply.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    expect(failedText).not.toContain('<ledger');
+
+    // 4. Archived entries do not count toward LEDGER_LIMITS.maxEntriesPerProject (200).
+    for (let i = 0; i < 205; i++) {
+      store.saveProjectLedgerEntry({
+        id: `pl_arch_${i}`,
+        groupId: g,
+        category: 'decision',
+        text: `Archived ${i}`,
+        state: 'archived',
+        author: { kind: 'user' },
+        createdAt: 100 + i,
+        updatedAt: 100 + i,
+      });
+    }
+    fake.reply = () => 'Still has room.\n<ledger category="open_question">Archived entries do not consume cap</ledger>';
+    await orchestrator.send(c.id, '@Alice check cap');
+    await finish(c.id);
+
+    expect(store.projectLedger(g).some((e) => e.text === 'Archived entries do not consume cap')).toBe(true);
+  });
 });

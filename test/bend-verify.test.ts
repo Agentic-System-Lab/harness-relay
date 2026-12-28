@@ -11164,7 +11164,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const verdictTag = { apply: 'MemApply', review: 'MemReview', refuse: 'MemRefuse' } as const;
 
     for (const a of actors) {
-      expect(projectLedgerNeedsReview(a.ts)).toBe(Boolean(feat.project_ledger_needs_review!(a.bend)));
+      for (const review of [
+        { ts: 'auto' as const, bend: false },
+        { ts: 'manual' as const, bend: true },
+      ]) {
+        expect(projectLedgerNeedsReview(a.ts, review.ts), `${a.ts}/${review.ts}`).toBe(
+          Boolean(feat.project_ledger_needs_review!(a.bend, review.bend)),
+        );
+      }
       for (const op of ops) {
         for (const sc of scopes) {
           for (const rev of [false, true]) {
@@ -12977,6 +12984,158 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(Boolean(nextTs.search.query.trim())).toBe(Boolean(nextBend.search.has_query));
         expect(toBendScopeFilter(nextTs.search.scope).$).toBe(nextBend.search.scope.$);
         expect(toBendKindFilter(nextTs.search.kind).$).toBe(nextBend.search.kind.$);
+      }
+    }
+  });
+
+  it('cross-checks Bend project ledger auto-switch promotion and UI Add/Search isolation & category filtering against real Store and src/web/projectLedger.ts', async () => {
+    const feat = await load('features');
+    const { ledgerPanelReducer, matchesLedgerCategory, hasActiveLedgerFilters, ledgerEmptyKind, shownLedgerEntries } =
+      await import('../src/web/projectLedger');
+    type LedgerCategory = import('../src/shared/types').LedgerCategory;
+    type LedgerState = import('../src/shared/types').LedgerState;
+    type LedgerEntry = import('../src/shared/types').ProjectLedgerEntry;
+    type CatFilter = import('../src/web/projectLedger').LedgerCategoryFilter;
+    type PanelState = import('../src/web/projectLedger').LedgerPanelState;
+    type PanelAction = import('../src/web/projectLedger').LedgerPanelAction;
+
+    // 1. Live SQLite Store + Orchestrator.taskReviewChanged() cross-check against `project_ledger_state_on_auto_switch`.
+    const states: { ts: LedgerState; bend: Record<string, unknown> }[] = [
+      { ts: 'active', bend: { $: 'MemUiActive' } },
+      { ts: 'pending', bend: { $: 'MemUiPending' } },
+      { ts: 'archived', bend: { $: 'MemUiArchived' } },
+    ];
+    const tagToState: Record<string, LedgerState> = {
+      MemUiActive: 'active',
+      MemUiPending: 'pending',
+      MemUiArchived: 'archived',
+    };
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      for (const switchToAuto of [true, false]) {
+        for (const st of states) {
+          const gid = `g_bend_ledger_${switchToAuto ? 'auto' : 'manual'}_${st.ts}`;
+          const eid = `pl_${gid}`;
+          store.createGroup({ id: gid, name: gid });
+          store.setTaskGroup(gid, true, 'Goal', 50, { review: switchToAuto ? 'manual' : 'auto' });
+          store.saveProjectLedgerEntry({
+            id: eid,
+            groupId: gid,
+            category: 'constraint',
+            text: 'Test entry',
+            state: st.ts,
+            author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+            createdAt: 100,
+            updatedAt: 100,
+          });
+          store.setTaskGroup(gid, true, 'Goal', 50, { review: switchToAuto ? 'auto' : 'manual' });
+          orch.taskReviewChanged(gid);
+          const actual = store.projectLedgerEntry(eid)!.state;
+          const bendNext = feat.project_ledger_state_on_auto_switch!(st.bend, switchToAuto) as { $: string };
+          expect(actual, `${st.ts}/auto=${switchToAuto}`).toBe(tagToState[bendNext.$]);
+        }
+      }
+    } finally {
+      db.close();
+    }
+
+    // 2. Exhaustive category filter cross-check.
+    const categories: { ts: LedgerCategory; bend: Record<string, unknown> }[] = [
+      { ts: 'constraint', bend: { $: 'LedgerCatConstraint' } },
+      { ts: 'decision', bend: { $: 'LedgerCatDecision' } },
+      { ts: 'open_question', bend: { $: 'LedgerCatOpenQuestion' } },
+      { ts: 'correction', bend: { $: 'LedgerCatCorrection' } },
+    ];
+    const catFilters: { ts: CatFilter; bend: Record<string, unknown> }[] = [
+      { ts: 'all', bend: { $: 'LedgerFilterAll' } },
+      { ts: 'constraint', bend: { $: 'LedgerFilterConstraint' } },
+      { ts: 'decision', bend: { $: 'LedgerFilterDecision' } },
+      { ts: 'open_question', bend: { $: 'LedgerFilterOpenQuestion' } },
+      { ts: 'correction', bend: { $: 'LedgerFilterCorrection' } },
+    ];
+
+    for (const c of categories) {
+      for (const cf of catFilters) {
+        expect(matchesLedgerCategory({ category: c.ts }, cf.ts)).toBe(Boolean(feat.ledger_ui_matches_category!(c.bend, cf.bend)));
+        for (const textOk of [true, false]) {
+          const sample: LedgerEntry = {
+            id: 'pl_x',
+            groupId: 'g1',
+            category: c.ts,
+            text: 'alpha sentinel',
+            state: 'active',
+            author: { kind: 'user' },
+            createdAt: 1,
+            updatedAt: 1,
+          };
+          const actual = shownLedgerEntries([sample], { category: cf.ts, query: textOk ? 'alpha' : 'zzz-nomatch' }).length === 1;
+          expect(actual).toBe(Boolean(feat.ledger_ui_entry_matches!(c.bend, cf.bend, textOk)));
+        }
+      }
+    }
+
+    // 3. Active filter & empty-state cross-check.
+    for (const hasQuery of [false, true]) {
+      for (const cf of catFilters) {
+        const filter = { query: hasQuery ? 'wal' : '   ', category: cf.ts };
+        expect(hasActiveLedgerFilters(filter)).toBe(Boolean(feat.ledger_ui_has_active_filter!(hasQuery, cf.bend)));
+        const bendEmpty = feat.ledger_ui_empty_kind!(hasQuery, cf.bend) as { $: string };
+        expect(ledgerEmptyKind(filter)).toBe(bendEmpty.$ === 'MemUiNoMatch' ? 'no-match' : 'empty');
+      }
+    }
+
+    // 4. Add-entry vs Search/filter reducer isolation cross-check across all 6 action kinds.
+    const toBendCat = (c: LedgerCategory) => categories.find((x) => x.ts === c)!.bend;
+    const toBendCatFilter = (c: CatFilter) => catFilters.find((x) => x.ts === c)!.bend;
+    const toBendState = (st: PanelState) => ({
+      $: 'LedgerUiPanelState',
+      add: {
+        $: 'LedgerUiAddDraft',
+        has_text: Boolean(st.add.text.trim()),
+        category: toBendCat(st.add.category),
+      },
+      search: {
+        $: 'LedgerUiSearchState',
+        has_query: Boolean(st.search.query.trim()),
+        category: toBendCatFilter(st.search.category),
+      },
+    });
+    const initials: PanelState[] = [
+      { add: { text: 'Use WAL', category: 'decision' }, search: { query: 'local', category: 'constraint' } },
+      { add: { text: '', category: 'constraint' }, search: { query: '', category: 'all' } },
+    ];
+    const actions: { ts: PanelAction; bend: Record<string, unknown> }[] = [
+      { ts: { type: 'set-add-text', text: '' }, bend: { $: 'LedgerActSetAddText', has_text: false } },
+      { ts: { type: 'set-add-text', text: 'Pin Node 24' }, bend: { $: 'LedgerActSetAddText', has_text: true } },
+      ...categories.map((c) => ({
+        ts: { type: 'set-add-category', category: c.ts } as PanelAction,
+        bend: { $: 'LedgerActSetAddCategory', category: c.bend },
+      })),
+      { ts: { type: 'clear-add-after-submit' }, bend: { $: 'LedgerActClearAddSubmit' } },
+      { ts: { type: 'set-search-query', query: '' }, bend: { $: 'LedgerActSetSearchQuery', has_query: false } },
+      { ts: { type: 'set-search-query', query: 'node' }, bend: { $: 'LedgerActSetSearchQuery', has_query: true } },
+      ...catFilters.map((cf) => ({
+        ts: { type: 'set-search-category', category: cf.ts } as PanelAction,
+        bend: { $: 'LedgerActSetSearchCategory', category: cf.bend },
+      })),
+      { ts: { type: 'reset-search' }, bend: { $: 'LedgerActResetSearch' } },
+      { ts: { type: 'reset-all' }, bend: { $: 'LedgerActResetAll' } },
+    ];
+    for (const init of initials) {
+      for (const act of actions) {
+        const nextTs = ledgerPanelReducer(init, act.ts);
+        const nextBend = feat.ledger_ui_reduce!(toBendState(init), act.bend) as {
+          add: { has_text: boolean; category: { $: string } };
+          search: { has_query: boolean; category: { $: string } };
+        };
+        expect(Boolean(nextTs.add.text.trim())).toBe(Boolean(nextBend.add.has_text));
+        expect(toBendCat(nextTs.add.category).$).toBe(nextBend.add.category.$);
+        expect(Boolean(nextTs.search.query.trim())).toBe(Boolean(nextBend.search.has_query));
+        expect(toBendCatFilter(nextTs.search.category).$).toBe(nextBend.search.category.$);
       }
     }
   });

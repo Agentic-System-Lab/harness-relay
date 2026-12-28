@@ -1853,4 +1853,64 @@ describe('task groups API', () => {
     expect(plain.keptRoot).toBe(realPrimary);
     expect(plain.keptExtraRoots).toEqual([realB]);
   });
+
+  it('promotes pending project working state ledger entries via PUT /api/groups/:id/task when switching manual -> auto and preserves active/archived across switches', async () => {
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Ledger HTTP Switch' }));
+    await json(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Ship ledger',
+        review: 'manual',
+        skipAdjustmentReview: true,
+      }),
+    );
+    store.saveProjectLedgerEntry({
+      id: 'pl_http_pend',
+      groupId: group.id,
+      category: 'decision',
+      text: 'Pending decision',
+      state: 'pending',
+      author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+      createdAt: 100,
+      updatedAt: 100,
+    });
+    store.saveProjectLedgerEntry({
+      id: 'pl_http_arch',
+      groupId: group.id,
+      category: 'correction',
+      text: 'Archived correction',
+      state: 'archived',
+      author: { kind: 'user' },
+      createdAt: 100,
+      updatedAt: 100,
+    });
+
+    // Switch manual -> auto: promotes pending to active, leaves archived archived.
+    await json(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Ship ledger',
+        review: 'auto',
+        skipAdjustmentReview: true,
+      }),
+    );
+    const afterAuto = await json<{ entries: { id: string; state: string }[] }>(await get(`/api/groups/${group.id}/task/ledger?archived=1`));
+    expect(afterAuto.entries.find((e) => e.id === 'pl_http_pend')?.state).toBe('active');
+    expect(afterAuto.entries.find((e) => e.id === 'pl_http_arch')?.state).toBe('archived');
+
+    // Switch auto -> manual: preserves already-active entries and archived entries.
+    await json(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Ship ledger',
+        review: 'manual',
+        skipAdjustmentReview: true,
+      }),
+    );
+    const afterManual = await json<{ entries: { id: string; state: string }[] }>(
+      await get(`/api/groups/${group.id}/task/ledger?archived=1`),
+    );
+    expect(afterManual.entries.find((e) => e.id === 'pl_http_pend')?.state).toBe('active');
+    expect(afterManual.entries.find((e) => e.id === 'pl_http_arch')?.state).toBe('archived');
+  });
 });

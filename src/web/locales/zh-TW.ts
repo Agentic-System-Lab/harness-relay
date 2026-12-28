@@ -1012,11 +1012,11 @@ export const zhTW = {
       legend: '任務人工審核',
       auto: {
         label: '每個任務完成就自動往下進行',
-        hint: '不等你審核：它的訊息立即送出，依賴它的任務在它完成後自動開始；首席成員自動提出的任務調整建議也會自動套用（目標、需求規格與你親寫的任務分工仍會先等你確認）。你隨時可以介入任何一個任務。',
+        hint: '不等你審核：它的訊息立即送出，依賴它的任務在它完成後自動開始；成員寫入的專案工作狀態帳本會直接生效，首席成員自動提出的任務調整建議也會自動套用（目標、需求規格與你親寫的任務分工仍會先等你確認）。你隨時可以介入任何一個任務。',
       },
       manual: {
         label: '每個任務完成先通知我審核，確認後才往下進行',
-        hint: '任務完成時通知你。你看過結果、按「確認，往下進行」後，它給其他任務的訊息才送出，依賴它的任務才開始；首席成員提出的任務調整建議也會先等你確認。要修改就直接在那個任務裡說。',
+        hint: '任務完成時通知你。你看過結果、按「確認，往下進行」後，它給其他任務的訊息才送出，依賴它的任務才開始；成員寫入的專案工作狀態帳本與首席成員提出的任務調整建議也會先等你確認。要修改就直接在那個任務裡說。',
       },
     } as Record<'manual' | 'auto', { label: string; hint: string }> & { legend: string },
     /** Project settings: the project's name, goal, default file permission, how it starts and its task review, in a drawer. */
@@ -1034,10 +1034,11 @@ export const zhTW = {
       permissionHelp: '只套用到之後開始的任務；已經開始的任務維持各自的權限。',
       leadReviewHelp: '只套用到之後開始的任務；已經開始的任務維持各自的審閱設定。',
       startHelp: '改了怎麼開始並儲存後，首席成員會依目前的目標規劃任務；已有任務時，改為提出調整建議等你決定。',
-      reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，待審核的自動任務調整建議也會自動套用，專案立刻往下進行。',
+      reviewToAuto:
+        '改成自動往下進行後，正在等你審核的任務都會當作已確認，待確認的專案工作狀態帳本會直接生效，待審核的自動任務調整建議也會自動套用，專案立刻往下進行。',
       reviewToManual: '改成先通知你審核後，從下一個完成的任務起才等你審核；已經完成的任務不受影響。',
       reviewHelp:
-        '只影響之後完成的任務與自動調整建議；改成自動往下進行時，正在等你審核的任務都會當作已確認，待審核的自動調整建議也會自動套用。',
+        '只影響之後完成的任務、帳本寫入與自動調整建議；改成自動往下進行時，正在等你審核的任務都會當作已確認，待確認的專案工作狀態帳本會直接生效，待審核的自動調整建議也會自動套用。',
       /** The page's line of what the project's settings are, beside its dates. */
       permissionTerm: '檔案權限',
       leadReviewTerm: '首席成員審閱',
@@ -2345,12 +2346,24 @@ export const zhTW = {
     attentionRerun: '重跑回合',
     attentionDismiss: '忽略',
     ledgerTitle: '專案工作狀態帳本',
-    ledgerHint: '跨子任務共享的約束、待答問題、糾正與決策。成員寫入的條目一律先「待確認」，經你核准後才會零模型注入各子任務。',
+    ledgerHintAuto:
+      '跨子任務共享的約束、待答問題、糾正與決策。自動往下進行時，成員寫入的條目會直接生效並零模型注入各子任務；你隨時可以新增或刪除。',
+    ledgerHintManual:
+      '跨子任務共享的約束、待答問題、糾正與決策。目前為手動審核模式：成員寫入的條目會先進入「待確認」，經你核准後才會零模型注入各子任務。',
+    ledgerAddCategory: '新增帳本條目類型',
     ledgerAddPlaceholder: '新增一條跨子任務共享的約束、決策或待答問題…',
     ledgerAdd: '新增條目',
     ledgerApprove: '核准啟用',
     ledgerPending: '待確認',
     ledgerEmpty: '尚未建立任何專案狀態帳本條目。',
+    ledgerNoMatch: '沒有符合搜尋或類型篩選的帳本條目。',
+    ledgerSearch: '搜尋帳本',
+    ledgerSearchPlaceholder: '搜尋內容、類型、狀態或成員…',
+    ledgerClearSearch: '清除帳本搜尋',
+    ledgerFilterCategory: '依類型篩選帳本',
+    ledgerAllCategories: '全部',
+    ledgerCount: (n: number) => `共 ${n} 則`,
+    ledgerListLabel: '專案工作狀態帳本清單',
     ledgerCategories: {
       constraint: '約束',
       open_question: '待答',
