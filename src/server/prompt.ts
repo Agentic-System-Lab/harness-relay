@@ -2,6 +2,7 @@ import { topicCutoff } from '../shared/followUp';
 import { estimateTokens, fitSection, within } from '../shared/memory';
 import type { TaskDeltaRow } from '../shared/taskWake';
 import {
+  ADJUSTMENT_LEAD_SENDER,
   CHECK_LIMITS,
   CHECK_RESULT_LIMITS,
   FIXED_COMMAND_NEWS,
@@ -1340,7 +1341,13 @@ This chat is no longer a thread of a task group: the task's goal, its board and 
 export function taskMessagesSection(messages: readonly TaskMessage[], omitted: number): string {
   if (!messages.length) return '';
   const lines = messages.map((m) => {
-    const from = dataAttr(m.from ? `thread "${m.from.title}", @${m.from.name}` : 'the user, from the task board');
+    const from = dataAttr(
+      m.from?.threadId === ADJUSTMENT_LEAD_SENDER
+        ? 'the lead member (project adjustment)'
+        : m.from
+          ? `thread "${m.from.title}", @${m.from.name}`
+          : 'the user, from the task board',
+    );
     const at = new Date(m.createdAt).toISOString().slice(0, 16).replace('T', ' ');
     const meta: string[] = [];
     if (m.handoff) {

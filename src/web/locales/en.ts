@@ -926,13 +926,13 @@ export const en: Messages = {
     },
     review: {
       legend: 'Task review',
-      manual: {
-        label: 'Notify me to review each task when it’s done; go on once I approve',
-        hint: 'You’re notified when a task is done. Only after you look at the result and press “Approve and continue” do its messages to other tasks go out and the tasks that depend on it start; to change something, say so in that task.',
-      },
       auto: {
         label: 'Go on automatically when each task is done',
-        hint: 'No review: its messages go out at once, and the tasks that depend on it start once it’s done. You can step into any task at any time.',
+        hint: 'No review: its messages go out at once, dependent tasks start once it’s done, and automatic task adjustment suggestions apply on their own (changes to the goal, requirements brief, or a task purpose you wrote still wait for your confirmation). You can step into any task at any time.',
+      },
+      manual: {
+        label: 'Notify me to review each task when it’s done; go on once I approve',
+        hint: 'You’re notified when a task is done. Only after you look at the result and press “Approve and continue” do its messages to other tasks go out and the tasks that depend on it start; suggested task adjustments also wait for your confirmation. To change something, say so in that task.',
       },
     },
     settings: {
@@ -941,15 +941,17 @@ export const en: Messages = {
         `The name, goal, file permission, lead review, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
       nameHelp: 'Renaming interrupts no task: each task’s members see the new name from their next turn.',
       goalHelp:
-        'Saving a new goal asks the lead member to review the current division of work once and suggest changes for you to decide on; tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
+        'Saving a new goal asks the lead member to review the current division of work once (applying task adjustments automatically when going on automatically, or proposing them for you to decide on under manual review); tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
       goalHelpNoTasks: 'No tasks yet: the lead member plans them for the new goal.',
       permissionHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
       leadReviewHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
       startHelp:
         'Change how it starts and save, and the lead member plans tasks for the current goal; when the project already has tasks, it suggests changes for you to decide on instead.',
-      reviewToAuto: 'Switching to going on automatically approves every task waiting for your review, and the project goes on at once.',
+      reviewToAuto:
+        'Switching to going on automatically approves every task waiting for your review, auto-applies pending automatic task adjustments, and the project goes on at once.',
       reviewToManual: 'Switching to reviewing applies from the next task that’s done; tasks already done aren’t affected.',
-      reviewHelp: 'Affects only tasks done from now on; switching to going on automatically approves every task waiting for your review.',
+      reviewHelp:
+        'Affects tasks done and automatic adjustments from now on; switching to going on automatically approves tasks waiting for your review and auto-applies pending automatic task adjustments.',
       permissionTerm: 'File permission',
       leadReviewTerm: 'Lead review',
       leadReviewValue: { on: 'On', off: 'Off' },
@@ -7473,7 +7475,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Clarify requirements in one chat, track verified cards and the ledger, and ask the lead from the pinned header or blocker shortcuts—answers stream in a read-only side panel.',
+        body: 'Clarify scope first, track verified cards & ledger, ask the lead read-only from the header; tasks auto-advance & auto-apply task adjustments by default (goals still ask first).',
       },
       {
         title: 'Connect other devices',

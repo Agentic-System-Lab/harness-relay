@@ -2474,6 +2474,7 @@ export class Orchestrator {
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
       maxDepends: () => this.settings.limits().projectMaxDependsOn,
       timeoutMs: () => this.settings.limits().turnTimeoutMinutes * 60_000,
+      projectPermission: (id) => this.effectiveProjectPermission(id),
     });
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
@@ -7338,6 +7339,21 @@ export class Orchestrator {
         ? { unattended: unattended.unattended, ...(unattended.refuseApprovals ? { refuseApprovals: true } : {}) }
         : {}),
     });
+  }
+
+  private effectiveProjectPermission(groupId: string): Permission {
+    const task = this.store.getGroup(groupId)?.task;
+    const root = task?.root;
+    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const level = task?.permission ?? 'auto';
+    const resolved = levelSettings(level, {}).permission;
+    if (
+      resolved !== 'read-only' &&
+      relayFolderRefusal({ permission: resolved, ...where }, agentFolderOptions(this.settings)) !== undefined
+    ) {
+      return 'read-only';
+    }
+    return resolved;
   }
 
   private plannedChats(groupId: string, threads: readonly PlannedThread[]): Conversation[] {
@@ -13510,7 +13526,8 @@ export class Orchestrator {
 
   /**
    * A project's review choice changed (`PUT /api/groups/:id/task` with `review`): when its tasks no longer wait for the
-   * user's review (`auto`), every review hand-back is settled as approved and everything held goes on (`goOn()`).
+   * user's review (`auto`), every review hand-back is settled as approved, everything held goes on (`goOn()`), and any
+   * pending automatic project adjustment proposal auto-applies its eligible task adjustments (`autoApplyPending()`).
    */
   taskReviewChanged(groupId: string): void {
     const group = this.store.getGroup(groupId);
@@ -13521,6 +13538,7 @@ export class Orchestrator {
       if (conv && !this.isRunning(conv.id) && this.approvedNote(conv)) approved.push(conv.id);
     }
     this.goOn(groupId, approved);
+    this.adjustments.autoApplyPending(groupId);
   }
 
   /**

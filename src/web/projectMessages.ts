@@ -1,6 +1,6 @@
 import { compareProjectMessagesByTime } from '../shared/projectAsk';
 import { termPattern } from '../shared/search';
-import type { ProjectMessageSort, TaskMessage } from '../shared/types';
+import { ADJUSTMENT_LEAD_SENDER, type ProjectMessageSort, type TaskMessage } from '../shared/types';
 
 /** Thread choices use conversation IDs. The user and broadcasts have no conversation ID. */
 export const NO_THREAD = '*';
@@ -18,18 +18,21 @@ export function messageRows(
 ) {
   return [...messages]
     .sort((a, b) => compareProjectMessagesByTime(a, b, sort))
-    .map((message) => ({
-      message,
-      sender: message.from ? (titleOf(message.from.threadId) ?? message.from.title) : labels.fromUser,
-      agent: message.from ? `@${message.from.name}` : '',
-      recipient: message.toLead
-        ? labels.toLead
-        : message.toUser
-          ? labels.toMe
-          : message.to
-            ? (titleOf(message.to.threadId) ?? message.to.title)
-            : labels.toAll,
-    }));
+    .map((message) => {
+      const isLead = message.from?.threadId === ADJUSTMENT_LEAD_SENDER;
+      return {
+        message,
+        sender: isLead ? labels.toLead : message.from ? (titleOf(message.from.threadId) ?? message.from.title) : labels.fromUser,
+        agent: isLead ? '' : message.from ? `@${message.from.name}` : '',
+        recipient: message.toLead
+          ? labels.toLead
+          : message.toUser
+            ? labels.toMe
+            : message.to
+              ? (titleOf(message.to.threadId) ?? message.to.title)
+              : labels.toAll,
+      };
+    });
 }
 
 export type MessageRow = ReturnType<typeof messageRows>[number];

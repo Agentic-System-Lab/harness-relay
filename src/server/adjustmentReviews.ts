@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { adjustmentSnippet } from '../shared/notify';
-import type { Conversation, Lang, PlannedThread, ProjectAdjustment } from '../shared/types';
+import type { Conversation, Lang, Permission, PlannedThread, ProjectAdjustment } from '../shared/types';
 import { HttpError } from './errors';
 import { currentLang, t, withLang } from './i18n';
 import type { LeadDrafts } from './leadDrafts';
@@ -9,9 +9,12 @@ import {
   adjustmentEditable,
   adjustmentReviewTimeoutMs,
   adjustmentTarget,
+  canAutoApplyAdjustmentItem,
   editAdjustmentItem,
   persistedAdjustmentRequest,
+  shouldAutoApplyAdjustments,
   shouldTriggerQuiescenceReview,
+  type AdjustmentBoard,
   type AdjustmentItemEdit,
 } from './projectAdjustments';
 import type { Store, StoredAdjustmentPlan } from './store';
@@ -44,9 +47,16 @@ interface ProjectChats {
   maxDepends?(): number;
   /** Current turn timeout in milliseconds (`turnTimeoutMinutes * 60_000`). */
   timeoutMs?(): number;
+  /** Effective permission ceiling for a project's autonomously applied adjustment messages. */
+  projectPermission?(groupId: string): Permission;
 }
 
-/** Planning never changes the board's work. Only apply() receives an explicit, versioned selection. */
+/**
+ * Planning never changes the board's work directly. User-approved `apply()` applies an explicit, versioned selection;
+ * when a project runs with `review: 'auto'`, automatic non-initial reviews auto-apply eligible task adjustments
+ * (`canAutoApplyAdjustmentItem()`) through `reserveAutoAdjustments()` while keeping goal, brief, and user-owned
+ * purpose suggestions proposed for explicit user confirmation.
+ */
 export class AdjustmentReviews {
   private planning = new Map<string, AbortController>();
   private reviews = new Set<Promise<void>>();
@@ -147,6 +157,120 @@ export class AdjustmentReviews {
     });
   }
 
+  private notifyProposed(id: string, name: string, version: string, items: ProjectAdjustment[]): void {
+    this.store.readNotifications({ groupId: id });
+    if (!items.length) return;
+    const kept = this.store.addNotification({
+      id: randomUUID(),
+      groupId: id,
+      kind: 'adjustments',
+      text: adjustmentSnippet(items),
+      createdAt: Date.now(),
+    });
+    if (kept) this.chats.proposed?.({ groupId: id, name, version, items });
+  }
+
+  private partitionAutoItems(
+    board: Pick<AdjustmentBoard, 'threads'>,
+    items: readonly ProjectAdjustment[],
+  ): { autoItems: ProjectAdjustment[]; manualItems: ProjectAdjustment[] } {
+    const purposeByOf = new Map(board.threads.map((th) => [th.id, th.purposeBy]));
+    const autoItems: ProjectAdjustment[] = [];
+    const manualItems: ProjectAdjustment[] = [];
+    for (const item of items) {
+      const purposeByUser = item.kind === 'purpose' && purposeByOf.get(item.threadId) === 'user';
+      if (canAutoApplyAdjustmentItem(item.kind, purposeByUser)) autoItems.push(item);
+      else manualItems.push(item);
+    }
+    return { autoItems, manualItems };
+  }
+
+  private completeOrPromoteRemaining(id: string, groupName: string, plan: StoredAdjustmentPlan): void {
+    const remaining = plan.remaining;
+    if (remaining?.items.length) {
+      const next: StoredAdjustmentPlan = {
+        version: randomUUID(),
+        state: 'proposed',
+        at: Date.now(),
+        automatic: true,
+        ...(plan.lang ? { lang: plan.lang } : {}),
+        items: remaining.items,
+        targets: remaining.targets,
+      };
+      this.store.setAdjustments(id, next);
+      this.notifyProposed(id, groupName, next.version, remaining.items);
+      return;
+    }
+    this.store.setAdjustments(id, { ...plan, launch: { ...plan.launch!, complete: true } });
+  }
+
+  private autoApply(id: string, groupName: string, proposed: StoredAdjustmentPlan, autoItems: ProjectAdjustment[]): Promise<string[]> {
+    const ids = autoItems.map((item) => item.id);
+    const additions = autoItems.filter((item) => item.kind === 'add');
+    const messages = autoItems.filter((item): item is Extract<ProjectAdjustment, { kind: 'message' }> => item.kind === 'message');
+    const leadPerm = this.chats.projectPermission?.(id) ?? 'read-only';
+    const plan = this.store.reserveAutoAdjustments(
+      id,
+      proposed.version,
+      ids,
+      additions.length ? this.chats.create(id, additions) : [],
+      this.chats.maxDepends?.(),
+      leadPerm,
+    );
+    for (const item of messages) this.chats.wake?.(item.threadId);
+    this.store.readNotifications({ groupId: id });
+    const launch = plan.launch!;
+    const work = Promise.resolve().then(async () => {
+      try {
+        for (const [index, chat] of launch.ids.entries()) {
+          await this.chats.open(id, chat, additions[index]!.message);
+        }
+        const liveName = this.store.getGroup(id)?.name ?? groupName;
+        this.completeOrPromoteRemaining(id, liveName, plan);
+        return launch.ids;
+      } catch (err) {
+        this.store.setAdjustments(id, { ...plan, state: 'proposed', error: (err as Error).message });
+        throw err;
+      } finally {
+        this.opening.delete(id);
+        this.changedGoal(id);
+      }
+    });
+    this.opening.set(id, work);
+    return work;
+  }
+
+  /**
+   * Called when a project switches task review from `manual` to `auto`: if an automatic non-initial adjustment
+   * proposal is currently waiting for confirmation, auto-applies its eligible task adjustments immediately
+   * (keeping any goal/brief/user-owned-purpose suggestions proposed for confirmation).
+   */
+  autoApplyPending(id: string): void {
+    if (this.chats.unavailable(id) || this.chats.clarificationPending?.(id) || this.active(id)) return;
+    const group = this.store.getGroup(id);
+    if (!group?.task) return;
+    const current = this.store.storedAdjustments(id);
+    if (!current || current.state !== 'proposed' || current.launch || !current.items?.length) return;
+    if (!shouldAutoApplyAdjustments(group.task.review, Boolean(current.automatic), Boolean(current.initial))) return;
+    const board = this.store.adjustmentBoard(id);
+    if (!board) return;
+    const { autoItems } = this.partitionAutoItems(board, current.items);
+    if (!autoItems.length) return;
+    const lang: Lang = current.lang === 'en' ? 'en' : current.lang === 'zh-TW' ? 'zh-TW' : currentLang();
+    const run = withLang(lang, () =>
+      Promise.resolve()
+        .then(() => this.autoApply(id, group.name, current, autoItems))
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .finally(() => {
+          this.reviews.delete(run);
+        }),
+    );
+    this.reviews.add(run);
+  }
+
   private startReview(
     id: string,
     request: string,
@@ -196,18 +320,27 @@ export class AdjustmentReviews {
           const group = this.store.getGroup(id);
           if (!group?.task) return;
           const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
-          this.store.setAdjustments(id, automatic && !items.length ? null : { ...plan, state: 'proposed', items, targets });
-          this.store.readNotifications({ groupId: id });
-          if (items.length) {
-            const kept = this.store.addNotification({
-              id: randomUUID(),
-              groupId: id,
-              kind: 'adjustments',
-              text: adjustmentSnippet(items),
-              createdAt: Date.now(),
-            });
-            if (kept) this.chats.proposed?.({ groupId: id, name: group.name, version: plan.version, items });
+          const proposed: StoredAdjustmentPlan = { ...plan, state: 'proposed', items, targets };
+          this.store.setAdjustments(id, automatic && !items.length ? null : proposed);
+          if (!items.length) {
+            this.store.readNotifications({ groupId: id });
+            return;
           }
+          if (shouldAutoApplyAdjustments(group.task.review, automatic, initial)) {
+            const liveBoard = this.store.adjustmentBoard(id) ?? board;
+            const { autoItems } = this.partitionAutoItems(liveBoard, items);
+            if (autoItems.length) {
+              try {
+                return this.autoApply(id, group.name, proposed, autoItems).then(
+                  () => undefined,
+                  () => undefined,
+                );
+              } catch {
+                // Target changed concurrently before reservation: fall back to keeping the proposal for user review.
+              }
+            }
+          }
+          this.notifyProposed(id, group.name, plan.version, items);
         })
         .catch((err: Error) => {
           if (mine() && !controller.signal.aborted) this.store.setAdjustments(id, { ...plan, state: 'failed', error: err.message });
@@ -318,7 +451,8 @@ export class AdjustmentReviews {
         for (const [index, chat] of launch.ids.entries()) {
           await this.chats.open(id, chat, additions[index]!.message);
         }
-        this.store.setAdjustments(id, { ...plan, launch: { ...launch, complete: true } });
+        const liveName = this.store.getGroup(id)?.name ?? '';
+        this.completeOrPromoteRemaining(id, liveName, plan);
         return launch.ids;
       } catch (err) {
         this.store.setAdjustments(id, { ...plan, state: 'proposed', error: (err as Error).message });
