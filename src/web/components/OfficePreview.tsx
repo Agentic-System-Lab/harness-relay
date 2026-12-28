@@ -261,7 +261,14 @@ export function OfficePreview({
         </div>
       )}
 
-      {data.kind === 'embedded-pdf' && <PdfPreview data={data.pdfBytes} onPages={setIworkPdfPages} fallback={fallback} />}
+      {data.kind === 'embedded-pdf' && (
+        <PdfPreview
+          data={data.pdfBytes}
+          onPages={setIworkPdfPages}
+          onFailed={() => setView({ state: 'failed', reason: 'unreadable' })}
+          fallback={fallback}
+        />
+      )}
 
       {data.kind === 'embedded-image' && (
         <div className="office-cover-wrap">

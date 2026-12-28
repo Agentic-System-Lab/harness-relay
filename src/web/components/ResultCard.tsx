@@ -116,29 +116,37 @@ function ResultCard({
         setPreview({ ...ready, lines: file.lines && p.kind === 'text' ? previewLines(p.text ?? '', file.ext) : [] });
         // A PDF's first lines, read from its first page by pdf.js (loaded now), when it is not too large.
         if (file.ext === 'pdf' && p.size <= BINARY_LINES_MAX_BYTES) {
-          const pdf = await import('../pdf');
-          const bytes = await pdf.fileBytes(api.downloadFileUrl(convId, place.root, place.path), BINARY_LINES_MAX_BYTES, ac.signal);
-          if (stop) return;
-          const lines = await pdf.pdfFirstLines(bytes).catch(() => []);
-          if (!stop && lines.length) setPreview({ ...ready, lines });
+          try {
+            const pdf = await import('../pdf');
+            const bytes = await pdf.fileBytes(api.downloadFileUrl(convId, place.root, place.path), BINARY_LINES_MAX_BYTES, ac.signal);
+            if (stop) return;
+            const lines = await pdf.pdfFirstLines(bytes).catch(() => []);
+            if (!stop && lines.length) setPreview({ ...ready, lines });
+          } catch {
+            // Keep the ready card with place, size, and Open/Download actions.
+          }
         } else if (officeFormat(file.name) && p.size <= BINARY_LINES_MAX_BYTES) {
           // Office / OpenDocument / RTF / Apple iWork opening lines (or embedded iWork cover image).
-          const office = await import('../office');
-          const bytes = await office.officeFileBytes(
-            api.downloadFileUrl(convId, place.root, place.path),
-            BINARY_LINES_MAX_BYTES,
-            ac.signal,
-          );
-          if (stop) return;
-          const card = await office.officeCardPreview(bytes, file.name);
-          if (stop) return;
-          if (card.lines.length) {
-            setPreview({ ...ready, lines: card.lines });
-          } else if (card.image) {
-            const copy = new Uint8Array(card.image.bytes.byteLength);
-            copy.set(card.image.bytes);
-            blobUrl = URL.createObjectURL(new Blob([copy], { type: card.image.mimeType }));
-            setPreview({ ...ready, lines: [], blobImageUrl: blobUrl });
+          try {
+            const office = await import('../office');
+            const bytes = await office.officeFileBytes(
+              api.downloadFileUrl(convId, place.root, place.path),
+              BINARY_LINES_MAX_BYTES,
+              ac.signal,
+            );
+            if (stop) return;
+            const card = await office.officeCardPreview(bytes, file.name);
+            if (stop) return;
+            if (card.lines.length) {
+              setPreview({ ...ready, lines: card.lines });
+            } else if (card.image) {
+              const copy = new Uint8Array(card.image.bytes.byteLength);
+              copy.set(card.image.bytes);
+              blobUrl = URL.createObjectURL(new Blob([copy], { type: card.image.mimeType }));
+              setPreview({ ...ready, lines: [], blobImageUrl: blobUrl });
+            }
+          } catch {
+            // Keep the ready card with place, size, and Open/Download actions.
           }
         }
       } catch (e) {

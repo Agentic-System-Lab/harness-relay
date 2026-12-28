@@ -21,11 +21,13 @@ export function PdfPreview({
   url,
   data,
   onPages,
+  onFailed,
   fallback,
 }: {
   url?: string;
   data?: Uint8Array;
   onPages?: (n: number) => void;
+  onFailed?: () => void;
   fallback: React.ReactNode;
 }) {
   const t = useT();
@@ -57,7 +59,10 @@ export function PdfPreview({
         onPages?.(opened.numPages);
         setView({ state: 'ready', doc: opened, sizes });
       } catch {
-        if (!stop) setView({ state: 'failed' });
+        if (!stop) {
+          setView({ state: 'failed' });
+          onFailed?.();
+        }
       }
     })();
     return () => {

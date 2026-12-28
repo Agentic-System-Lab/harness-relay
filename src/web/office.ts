@@ -4,10 +4,17 @@
 import { officeFormat, safeOfficeHref, safeOfficeImageMime, type OfficeFormat } from './officeKind';
 import type { OfficeBlock, OfficeImage, OfficePreviewData, OfficeRun, OfficeSheet, OfficeSlide, OfficeTable } from './officeTypes';
 import { parseRtf } from './rtf';
-import { parseXml, xmlAll, xmlAttr, xmlChild, xmlChildren, xmlFind, xmlText, type XmlElement } from './xml';
+import { parseXml, xmlAll, xmlAttr, xmlChild, xmlChildren, xmlFind, xmlNamespacedAttr, xmlText, type XmlElement } from './xml';
 import { openZip, resolveZipPath, type ZipArchive } from './zipRead';
 
 export type { OfficeBlock, OfficeFormat, OfficeImage, OfficePreviewData, OfficeRun, OfficeSheet, OfficeSlide, OfficeTable };
+
+/** Parse an integer XML attribute safely without NaN propagation. */
+function safeInt(raw: string | undefined, fallback: number): number {
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.trunc(n) : fallback;
+}
 
 /** Maximum file size fetched into the browser for full Office preview (25 MB). */
 export const OFFICE_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
@@ -337,22 +344,26 @@ async function parseDocx(zip: ZipArchive): Promise<OfficePreviewData | null> {
 
     const collectFromRun = async (rEl: XmlElement, href?: string) => {
       runs.push(...parseDocxRun(rEl, href));
-      for (const blip of xmlAll(rEl, 'blip')) {
-        const rId = xmlAttr(blip, 'embed');
-        const rel = rId ? rels.get(rId) : undefined;
-        if (!rel || rel.external) continue;
-        const target = resolveZipPath(docPath, rel.target);
-        if (!target) continue;
-        const img = await images.load(target);
-        if (img) pics.push(img);
+      for (const drawing of xmlAll(rEl, 'drawing')) {
+        const docPr = xmlFind(drawing, 'docPr');
+        const alt = docPr ? (xmlAttr(docPr, 'descr') ?? xmlAttr(docPr, 'name')) : undefined;
+        for (const blip of xmlAll(drawing, 'blip')) {
+          const rId = xmlNamespacedAttr(blip, 'embed');
+          const rel = rId ? rels.get(rId) : undefined;
+          if (!rel || rel.external) continue;
+          const target = resolveZipPath(docPath, rel.target);
+          if (!target) continue;
+          const img = await images.load(target, alt);
+          if (img) pics.push(img);
+        }
       }
       for (const imagedata of xmlAll(rEl, 'imagedata')) {
-        const rId = xmlAttr(imagedata, 'id');
+        const rId = xmlNamespacedAttr(imagedata, 'id');
         const rel = rId ? rels.get(rId) : undefined;
         if (!rel || rel.external) continue;
         const target = resolveZipPath(docPath, rel.target);
         if (!target) continue;
-        const img = await images.load(target);
+        const img = await images.load(target, xmlAttr(imagedata, 'title'));
         if (img) pics.push(img);
       }
     };
@@ -362,7 +373,7 @@ async function parseDocx(zip: ZipArchive): Promise<OfficePreviewData | null> {
       if (child.local === 'r') {
         await collectFromRun(child);
       } else if (child.local === 'hyperlink') {
-        const rId = xmlAttr(child, 'id');
+        const rId = xmlNamespacedAttr(child, 'id');
         const rel = rId ? rels.get(rId) : undefined;
         const href = rel ? safeOfficeHref(rel.target) : undefined;
         for (const r of xmlAll(child, 'r')) await collectFromRun(r, href);
@@ -373,79 +384,90 @@ async function parseDocx(zip: ZipArchive): Promise<OfficePreviewData | null> {
     return { runs: compactRuns(runs), pics };
   };
 
-  for (const child of body.children) {
-    if (typeof child === 'string') continue;
-    if (blocks.length >= MAX_OFFICE_BLOCKS) {
-      truncated = true;
-      break;
-    }
+  const walkBody = async (container: XmlElement) => {
+    for (const child of container.children) {
+      if (typeof child === 'string') continue;
+      if (blocks.length >= MAX_OFFICE_BLOCKS) {
+        truncated = true;
+        break;
+      }
 
-    if (child.local === 'p') {
-      const pPr = xmlChild(child, 'pPr');
-      const pStyle = pPr ? xmlAttr(xmlChild(pPr, 'pStyle') ?? { name: '', local: '', attrs: {}, children: [] }, 'val') : undefined;
-      const numPr = pPr ? xmlChild(pPr, 'numPr') : undefined;
-      const { runs, pics } = await extractParagraphContent(child);
-      const plain = runsText(runs).trim();
+      if (child.local === 'sdt') {
+        const sdtContent = xmlChild(child, 'sdtContent');
+        if (sdtContent) await walkBody(sdtContent);
+        continue;
+      }
 
-      if (plain) {
-        const headingLevel = headingLevelFromStyle(pStyle, styles);
-        if (headingLevel) {
-          blocks.push({ kind: 'heading', level: headingLevel, runs });
-        } else if (numPr) {
-          const numId = xmlAttr(xmlChild(numPr, 'numId') ?? { name: '', local: '', attrs: {}, children: [] }, 'val');
-          const ilvl = Math.min(
-            4,
-            Math.max(0, Number(xmlAttr(xmlChild(numPr, 'ilvl') ?? { name: '', local: '', attrs: {}, children: [] }, 'val') ?? 0)),
-          );
-          const absId = numId ? numToAbstract.get(numId) : undefined;
-          const ordered = absId ? (abstractOrdered.get(absId)?.get(ilvl) ?? false) : false;
-          const prev = blocks[blocks.length - 1];
-          if (prev && prev.kind === 'list' && prev.ordered === ordered) {
-            prev.items.push({ runs, ...(ilvl ? { level: ilvl } : {}) });
+      if (child.local === 'p') {
+        const pPr = xmlChild(child, 'pPr');
+        const pStyle = pPr ? xmlAttr(xmlChild(pPr, 'pStyle') ?? { name: '', local: '', attrs: {}, children: [] }, 'val') : undefined;
+        const numPr = pPr ? xmlChild(pPr, 'numPr') : undefined;
+        const { runs, pics } = await extractParagraphContent(child);
+        const plain = runsText(runs).trim();
+
+        if (plain) {
+          const headingLevel = headingLevelFromStyle(pStyle, styles);
+          if (headingLevel) {
+            blocks.push({ kind: 'heading', level: headingLevel, runs });
+          } else if (numPr) {
+            const numId = xmlAttr(xmlChild(numPr, 'numId') ?? { name: '', local: '', attrs: {}, children: [] }, 'val');
+            const ilvl = Math.min(
+              4,
+              Math.max(0, safeInt(xmlAttr(xmlChild(numPr, 'ilvl') ?? { name: '', local: '', attrs: {}, children: [] }, 'val'), 0)),
+            );
+            const absId = numId ? numToAbstract.get(numId) : undefined;
+            const ordered = absId ? (abstractOrdered.get(absId)?.get(ilvl) ?? false) : false;
+            const prev = blocks[blocks.length - 1];
+            if (prev && prev.kind === 'list' && prev.ordered === ordered) {
+              prev.items.push({ runs, ...(ilvl ? { level: ilvl } : {}) });
+            } else {
+              blocks.push({ kind: 'list', ordered, items: [{ runs, ...(ilvl ? { level: ilvl } : {}) }] });
+            }
           } else {
-            blocks.push({ kind: 'list', ordered, items: [{ runs, ...(ilvl ? { level: ilvl } : {}) }] });
+            blocks.push({ kind: 'paragraph', runs });
           }
-        } else {
-          blocks.push({ kind: 'paragraph', runs });
         }
-      }
 
-      for (const pic of pics) {
-        if (blocks.length >= MAX_OFFICE_BLOCKS) {
-          truncated = true;
-          break;
+        for (const pic of pics) {
+          if (blocks.length >= MAX_OFFICE_BLOCKS) {
+            truncated = true;
+            break;
+          }
+          blocks.push({ kind: 'image', image: pic });
         }
-        blocks.push({ kind: 'image', image: pic });
-      }
-    } else if (child.local === 'tbl') {
-      const tableRows: string[][] = [];
-      let tblTruncated = false;
-      for (const tr of xmlChildren(child, 'tr')) {
-        if (tableRows.length >= MAX_OFFICE_ROWS) {
-          tblTruncated = true;
-          break;
-        }
-        const rowCells: string[] = [];
-        for (const tc of xmlChildren(tr, 'tc')) {
-          if (rowCells.length >= MAX_OFFICE_COLS) {
+      } else if (child.local === 'tbl') {
+        const tableRows: string[][] = [];
+        let tblTruncated = false;
+        for (const tr of xmlChildren(child, 'tr')) {
+          if (tableRows.length >= MAX_OFFICE_ROWS) {
             tblTruncated = true;
             break;
           }
-          const paras = xmlChildren(tc, 'p').map((p) =>
-            xmlAll(p, 'r')
-              .flatMap((r) => parseDocxRun(r))
-              .map((run) => run.text)
-              .join('')
-              .trim(),
-          );
-          rowCells.push(paras.filter(Boolean).join('\n'));
+          const rowCells: string[] = [];
+          for (const tc of xmlChildren(tr, 'tc')) {
+            if (rowCells.length >= MAX_OFFICE_COLS) {
+              tblTruncated = true;
+              break;
+            }
+            const paras = xmlChildren(tc, 'p').map((p) =>
+              xmlAll(p, 'r')
+                .flatMap((r) => parseDocxRun(r))
+                .map((run) => run.text)
+                .join('')
+                .trim(),
+            );
+            rowCells.push(paras.filter(Boolean).join('\n'));
+          }
+          tableRows.push(rowCells);
         }
-        tableRows.push(rowCells);
+        const table = normalizeTable(tableRows, tblTruncated);
+        if (tblTruncated) truncated = true;
+        if (table.headers.length) blocks.push({ kind: 'table', table });
       }
-      const table = normalizeTable(tableRows, tblTruncated);
-      if (table.headers.length) blocks.push({ kind: 'table', table });
     }
-  }
+  };
+
+  await walkBody(body);
 
   return { kind: 'document', format: 'docx', blocks, ...(truncated ? { truncated: true } : {}) };
 }
@@ -484,7 +506,7 @@ function formatExcelSerialDate(serial: number, date1904: boolean): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   // Pure time value (< 1 day)
   if (serial >= 0 && serial < 1) {
-    const secs = Math.round(serial * 86400);
+    const secs = Math.round(serial * 86400) % 86400;
     const h = Math.floor(secs / 3600) % 24;
     const m = Math.floor((secs % 3600) / 60);
     const s = secs % 60;
@@ -494,16 +516,33 @@ function formatExcelSerialDate(serial: number, date1904: boolean): string {
   const epochMs = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
   const days = Math.floor(serial);
   const frac = serial - days;
-  const d = new Date(epochMs + days * 86400_000);
+  const hasTime = frac > 1e-6;
+  const roundedSecs = hasTime ? Math.round(frac * 86400) : 0;
+  const extraDays = Math.floor(roundedSecs / 86400);
+  const secsOfDay = roundedSecs % 86400;
+  const d = new Date(epochMs + (days + extraDays) * 86400_000);
   if (Number.isNaN(d.getTime())) return String(serial);
   const datePart = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-  if (frac > 1e-6) {
-    const secs = Math.round(frac * 86400);
-    const h = Math.floor(secs / 3600) % 24;
-    const m = Math.floor((secs % 3600) / 60);
+  if (hasTime) {
+    const h = Math.floor(secsOfDay / 3600) % 24;
+    const m = Math.floor((secsOfDay % 3600) / 60);
     return `${datePart} ${pad(h)}:${pad(m)}`;
   }
   return datePart;
+}
+
+/** Extract visible text from an XLSX `<si>` or `<is>` element, excluding `<rPh>` phonetic ruby runs. */
+function xlsxRichText(el: XmlElement): string {
+  let out = '';
+  for (const child of el.children) {
+    if (typeof child === 'string') continue;
+    if (child.local === 't') {
+      out += xmlText(child);
+    } else if (child.local === 'r') {
+      for (const t of xmlChildren(child, 't')) out += xmlText(t);
+    }
+  }
+  return out;
 }
 
 async function parseXlsx(zip: ZipArchive): Promise<OfficePreviewData | null> {
@@ -518,17 +557,14 @@ async function parseXlsx(zip: ZipArchive): Promise<OfficePreviewData | null> {
 
   const wbRels = await readRels(zip, relsPathFor(wbPath));
 
-  // Shared strings table
+  // Shared strings table (skips <rPh> CJK phonetic ruby elements)
   const sharedStrings: string[] = [];
   const ssText = await zip.readText('xl/sharedStrings.xml', MAX_XML_ENTRY_BYTES).catch(() => null);
   if (ssText) {
     const ssRoot = parseXml(ssText);
     if (ssRoot) {
       for (const si of xmlChildren(ssRoot, 'si')) {
-        const text = xmlAll(si, 't')
-          .map((t) => xmlText(t))
-          .join('');
-        sharedStrings.push(text);
+        sharedStrings.push(xlsxRichText(si));
       }
     }
   }
@@ -572,7 +608,7 @@ async function parseXlsx(zip: ZipArchive): Promise<OfficePreviewData | null> {
       break;
     }
     const name = xmlAttr(sNode, 'name') || `Sheet ${sheets.length + 1}`;
-    const rId = xmlAttr(sNode, 'id');
+    const rId = xmlNamespacedAttr(sNode, 'id');
     const rel = rId ? wbRels.get(rId) : undefined;
     if (!rel || rel.external) continue;
     const sheetPath = resolveZipPath(wbPath, rel.target);
@@ -614,11 +650,7 @@ async function parseXlsx(zip: ZipArchive): Promise<OfficePreviewData | null> {
           value = idx >= 0 && idx < sharedStrings.length ? sharedStrings[idx]! : '';
         } else if (type === 'inlineStr') {
           const isEl = xmlChild(cEl, 'is');
-          value = isEl
-            ? xmlAll(isEl, 't')
-                .map((t) => xmlText(t))
-                .join('')
-            : '';
+          value = isEl ? xlsxRichText(isEl) : '';
         } else if (type === 'b') {
           const v = xmlChild(cEl, 'v');
           value = v && xmlText(v).trim() === '1' ? 'TRUE' : 'FALSE';
@@ -669,7 +701,7 @@ function parseDrawingRuns(pEl: XmlElement, rels: Map<string, RelTarget>): Office
       const strikeAttr = rPr ? xmlAttr(rPr, 'strike') : undefined;
       const strike = Boolean(strikeAttr && strikeAttr !== 'noStrike');
       const linkEl = rPr ? xmlChild(rPr, 'hlinkClick') : undefined;
-      const linkId = linkEl ? xmlAttr(linkEl, 'id') : undefined;
+      const linkId = linkEl ? xmlNamespacedAttr(linkEl, 'id') : undefined;
       const rel = linkId ? rels.get(linkId) : undefined;
       const href = rel ? safeOfficeHref(rel.target) : undefined;
       const tEl = xmlChild(child, 't');
@@ -701,7 +733,7 @@ async function parsePptx(zip: ZipArchive): Promise<OfficePreviewData | null> {
     const sldIdLst = presRoot ? xmlFind(presRoot, 'sldIdLst') : undefined;
     if (sldIdLst) {
       for (const sldId of xmlChildren(sldIdLst, 'sldId')) {
-        const rId = xmlAttr(sldId, 'id');
+        const rId = xmlNamespacedAttr(sldId, 'id');
         const rel = rId ? presRels.get(rId) : undefined;
         if (!rel || rel.external) continue;
         const resolved = resolveZipPath(presPath, rel.target);
@@ -723,6 +755,7 @@ async function parsePptx(zip: ZipArchive): Promise<OfficePreviewData | null> {
   const images = new ImageLoader(zip);
   const slides: OfficeSlide[] = [];
   let truncated = false;
+  let totalBlocks = 0;
 
   for (const slidePath of slidePaths) {
     if (slides.length >= MAX_OFFICE_SLIDES) {
@@ -739,9 +772,23 @@ async function parsePptx(zip: ZipArchive): Promise<OfficePreviewData | null> {
     let title: string | undefined;
     const blocks: OfficeBlock[] = [];
 
+    const pushBlock = (b: OfficeBlock): boolean => {
+      if (totalBlocks >= MAX_OFFICE_BLOCKS) {
+        truncated = true;
+        return false;
+      }
+      blocks.push(b);
+      totalBlocks++;
+      return true;
+    };
+
     const walkTree = async (container: XmlElement) => {
       for (const node of container.children) {
         if (typeof node === 'string') continue;
+        if (totalBlocks >= MAX_OFFICE_BLOCKS) {
+          truncated = true;
+          return;
+        }
         if (node.local === 'grpSp') {
           await walkTree(node);
           continue;
@@ -766,10 +813,14 @@ async function parsePptx(zip: ZipArchive): Promise<OfficePreviewData | null> {
             }
           }
           for (const p of paras) {
+            if (totalBlocks >= MAX_OFFICE_BLOCKS) {
+              truncated = true;
+              break;
+            }
             const runs = parseDrawingRuns(p, rels);
             if (!runsText(runs).trim()) continue;
             const pPr = xmlChild(p, 'pPr');
-            const lvl = Math.min(4, Math.max(0, Number(pPr ? (xmlAttr(pPr, 'lvl') ?? 0) : 0)));
+            const lvl = Math.min(4, Math.max(0, safeInt(pPr ? xmlAttr(pPr, 'lvl') : undefined, 0)));
             const hasNoBullet = Boolean(pPr && xmlChild(pPr, 'buNone'));
             const hasAutoNum = Boolean(pPr && xmlChild(pPr, 'buAutoNum'));
             const hasCharBullet = Boolean(pPr && xmlChild(pPr, 'buChar'));
@@ -778,21 +829,33 @@ async function parsePptx(zip: ZipArchive): Promise<OfficePreviewData | null> {
               const prev = blocks[blocks.length - 1];
               if (prev && prev.kind === 'list' && prev.ordered === hasAutoNum) {
                 prev.items.push({ runs, ...(lvl ? { level: lvl } : {}) });
+                totalBlocks++;
               } else {
-                blocks.push({ kind: 'list', ordered: hasAutoNum, items: [{ runs, ...(lvl ? { level: lvl } : {}) }] });
+                pushBlock({ kind: 'list', ordered: hasAutoNum, items: [{ runs, ...(lvl ? { level: lvl } : {}) }] });
               }
             } else {
-              blocks.push({ kind: 'paragraph', runs });
+              pushBlock({ kind: 'paragraph', runs });
             }
           }
         } else if (node.local === 'graphicFrame') {
           for (const tbl of xmlAll(node, 'tbl')) {
+            if (totalBlocks >= MAX_OFFICE_BLOCKS) {
+              truncated = true;
+              break;
+            }
             const rows: string[][] = [];
+            let tblTruncated = false;
             for (const tr of xmlChildren(tbl, 'tr')) {
-              if (rows.length >= MAX_OFFICE_ROWS) break;
+              if (rows.length >= MAX_OFFICE_ROWS) {
+                tblTruncated = true;
+                break;
+              }
               const cells: string[] = [];
               for (const tc of xmlChildren(tr, 'tc')) {
-                if (cells.length >= MAX_OFFICE_COLS) break;
+                if (cells.length >= MAX_OFFICE_COLS) {
+                  tblTruncated = true;
+                  break;
+                }
                 const cellText = xmlAll(tc, 'p')
                   .map((p) => runsText(parseDrawingRuns(p, rels)).trim())
                   .filter(Boolean)
@@ -801,12 +864,13 @@ async function parsePptx(zip: ZipArchive): Promise<OfficePreviewData | null> {
               }
               rows.push(cells);
             }
-            const table = normalizeTable(rows);
-            if (table.headers.length) blocks.push({ kind: 'table', table });
+            const table = normalizeTable(rows, tblTruncated);
+            if (table.truncated) truncated = true;
+            if (table.headers.length) pushBlock({ kind: 'table', table });
           }
         } else if (node.local === 'pic') {
           const blip = xmlFind(node, 'blip');
-          const rId = blip ? xmlAttr(blip, 'embed') : undefined;
+          const rId = blip ? xmlNamespacedAttr(blip, 'embed') : undefined;
           const rel = rId ? rels.get(rId) : undefined;
           if (!rel || rel.external) continue;
           const target = resolveZipPath(slidePath, rel.target);
@@ -814,7 +878,7 @@ async function parsePptx(zip: ZipArchive): Promise<OfficePreviewData | null> {
           const cNvPr = xmlFind(node, 'cNvPr');
           const alt = cNvPr ? (xmlAttr(cNvPr, 'descr') ?? xmlAttr(cNvPr, 'name')) : undefined;
           const img = await images.load(target, alt);
-          if (img) blocks.push({ kind: 'image', image: img });
+          if (img) pushBlock({ kind: 'image', image: img });
         }
       }
     };
@@ -875,7 +939,7 @@ function collectOdfRuns(el: XmlElement, inheritedHref?: string): OfficeRun[] {
       continue;
     }
     if (child.local === 's') {
-      const count = Math.min(32, Math.max(1, Number(xmlAttr(child, 'c') ?? 1)));
+      const count = Math.min(32, Math.max(1, safeInt(xmlAttr(child, 'c'), 1)));
       runs.push(inheritedHref ? { text: ' '.repeat(count), href: inheritedHref } : { text: ' '.repeat(count) });
     } else if (child.local === 'tab') {
       runs.push({ text: '\t' });
@@ -901,7 +965,7 @@ function parseOdfTable(tableEl: XmlElement): OfficeTable {
       truncated = true;
       return;
     }
-    const repeatRows = Math.max(1, Number(xmlAttr(rowEl, 'number-rows-repeated') ?? 1));
+    const repeatRows = Math.max(1, safeInt(xmlAttr(rowEl, 'number-rows-repeated'), 1));
     const cells: string[] = [];
     let pendingEmptyCols = 0;
     let hasValue = false;
@@ -909,7 +973,7 @@ function parseOdfTable(tableEl: XmlElement): OfficeTable {
     for (const cellEl of rowEl.children) {
       if (typeof cellEl === 'string') continue;
       if (cellEl.local !== 'table-cell' && cellEl.local !== 'covered-table-cell') continue;
-      const repeatCols = Math.max(1, Number(xmlAttr(cellEl, 'number-columns-repeated') ?? 1));
+      const repeatCols = Math.max(1, safeInt(xmlAttr(cellEl, 'number-columns-repeated'), 1));
       let val = '';
       if (cellEl.local === 'table-cell') {
         const paras = xmlChildren(cellEl, 'p')
@@ -1024,8 +1088,7 @@ async function parseOdt(zip: ZipArchive): Promise<OfficePreviewData | null> {
         return;
       }
       if (child.local === 'h') {
-        const lvlRaw = Number(xmlAttr(child, 'outline-level') ?? 1);
-        const level = Math.min(6, Math.max(1, Number.isFinite(lvlRaw) ? lvlRaw : 1)) as 1 | 2 | 3 | 4 | 5 | 6;
+        const level = Math.min(6, Math.max(1, safeInt(xmlAttr(child, 'outline-level'), 1))) as 1 | 2 | 3 | 4 | 5 | 6;
         const runs = collectOdfRuns(child);
         if (runsText(runs).trim()) blocks.push({ kind: 'heading', level, runs });
         await collectEmbeddedImages(child);
@@ -1038,6 +1101,7 @@ async function parseOdt(zip: ZipArchive): Promise<OfficePreviewData | null> {
         if (items.length) blocks.push({ kind: 'list', ordered: false, items });
       } else if (child.local === 'table') {
         const table = parseOdfTable(child);
+        if (table.truncated) truncated = true;
         if (table.headers.length) blocks.push({ kind: 'table', table });
       } else if (child.local === 'section') {
         await walk(child);
@@ -1086,6 +1150,7 @@ async function parseOdp(zip: ZipArchive): Promise<OfficePreviewData | null> {
   const images = new ImageLoader(zip);
   const slides: OfficeSlide[] = [];
   let truncated = false;
+  let totalBlocks = 0;
 
   for (const page of xmlChildren(pres, 'page')) {
     if (slides.length >= MAX_OFFICE_SLIDES) {
@@ -1096,9 +1161,23 @@ async function parseOdp(zip: ZipArchive): Promise<OfficePreviewData | null> {
     const blocks: OfficeBlock[] = [];
     let notes: string | undefined;
 
+    const pushBlock = (b: OfficeBlock): boolean => {
+      if (totalBlocks >= MAX_OFFICE_BLOCKS) {
+        truncated = true;
+        return false;
+      }
+      blocks.push(b);
+      totalBlocks++;
+      return true;
+    };
+
     for (const child of page.children) {
       if (typeof child === 'string') continue;
       if (child.local === 'frame') {
+        if (totalBlocks >= MAX_OFFICE_BLOCKS) {
+          truncated = true;
+          continue;
+        }
         const pClass = (xmlAttr(child, 'class') ?? '').toLowerCase();
         if (pClass === 'page-number' || pClass === 'date-time' || pClass === 'footer' || pClass === 'header') continue;
 
@@ -1116,9 +1195,13 @@ async function parseOdp(zip: ZipArchive): Promise<OfficePreviewData | null> {
           }
           for (const sub of textBox.children) {
             if (typeof sub === 'string') continue;
+            if (totalBlocks >= MAX_OFFICE_BLOCKS) {
+              truncated = true;
+              break;
+            }
             if (sub.local === 'p' || sub.local === 'h') {
               const runs = collectOdfRuns(sub);
-              if (runsText(runs).trim()) blocks.push({ kind: 'paragraph', runs });
+              if (runsText(runs).trim()) pushBlock({ kind: 'paragraph', runs });
             } else if (sub.local === 'list') {
               const items: { runs: OfficeRun[] }[] = [];
               for (const li of xmlAll(sub, 'list-item')) {
@@ -1127,22 +1210,27 @@ async function parseOdp(zip: ZipArchive): Promise<OfficePreviewData | null> {
                   if (runsText(runs).trim()) items.push({ runs });
                 }
               }
-              if (items.length) blocks.push({ kind: 'list', ordered: false, items });
+              if (items.length) pushBlock({ kind: 'list', ordered: false, items });
             }
           }
         }
         const tableEl = xmlChild(child, 'table');
         if (tableEl) {
           const table = parseOdfTable(tableEl);
-          if (table.headers.length) blocks.push({ kind: 'table', table });
+          if (table.truncated) truncated = true;
+          if (table.headers.length) pushBlock({ kind: 'table', table });
         }
         for (const imgEl of xmlChildren(child, 'image')) {
+          if (totalBlocks >= MAX_OFFICE_BLOCKS) {
+            truncated = true;
+            break;
+          }
           const href = xmlAttr(imgEl, 'href');
           if (!href) continue;
           const target = resolveZipPath('', href);
           if (!target) continue;
           const img = await images.load(target);
-          if (img) blocks.push({ kind: 'image', image: img });
+          if (img) pushBlock({ kind: 'image', image: img });
         }
       } else if (child.local === 'notes') {
         const noteLines = xmlAll(child, 'p')
@@ -1174,10 +1262,14 @@ const IWORK_PREVIEW_IMAGES = [
   'preview-micro.jpg',
 ];
 
+function hasPdfMagic(bytes: Uint8Array): boolean {
+  return bytes.byteLength > 8 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+}
+
 async function parseIwork(zip: ZipArchive, format: 'pages' | 'numbers' | 'key'): Promise<OfficePreviewData | null> {
-  // 1. Prefer full embedded QuickLook PDF when bundled (common in iWork '09 and PDF-preview saves).
+  // 1. Prefer full embedded QuickLook PDF when bundled and valid (common in iWork '09 and PDF-preview saves).
   const pdfBytes = await zip.readBytes('QuickLook/Preview.pdf', OFFICE_PREVIEW_MAX_BYTES).catch(() => null);
-  if (pdfBytes && pdfBytes.byteLength > 8) {
+  if (pdfBytes && hasPdfMagic(pdfBytes)) {
     return { kind: 'embedded-pdf', format, pdfBytes };
   }
 

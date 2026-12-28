@@ -268,7 +268,7 @@ import {
   readDelimited,
   type DelimitedView,
 } from '../src/web/delimited';
-import { copyableText, previewReadsAsPage } from '../src/web/files';
+import { copyableText, isFileEditable, previewReadsAsPage } from '../src/web/files';
 import { officeAllowsTextActions, officeNoticeKind, safeOfficeHref, safeOfficeImageMime } from '../src/web/officeKind';
 import { normalizeZipPath } from '../src/web/zipRead';
 import {
@@ -13300,7 +13300,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 3. Exhaustive cross-check of previewReadsAsPage against office_reads_as_page (2^4 = 16 cases).
+    // 3. Exhaustive cross-check of isFileEditable against office_editable (2^4 = 16 cases).
+    for (const pdf of [false, true]) {
+      for (const office of [false, true]) {
+        for (const failed of [false, true]) {
+          for (const canEditPreview of [false, true]) {
+            const tsEditable = isFileEditable({ pdf, office, failed, canEditPreview });
+            const bendEditable = Boolean(features.office_editable!(pdf, office, failed, canEditPreview));
+            expect(tsEditable).toBe(bendEditable);
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive cross-check of previewReadsAsPage against office_reads_as_page (2^4 = 16 cases).
     for (const editing of [false, true]) {
       for (const pdf of [false, true]) {
         for (const office of [false, true]) {

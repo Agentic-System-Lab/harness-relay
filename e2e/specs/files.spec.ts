@@ -1499,7 +1499,7 @@ test.describe('files and changes', () => {
     // ResultCard: a .docx created by a reply shows its opening 3 lines and opens in Files on click.
     await startChat(page, 'Write the quarterly report e2e:write=notes/quarterly.docx', { permission: 'edit' });
     await confirmTeam(page);
-    const reply = await finishedReply(page, 'Claude');
+    await finishedReply(page, 'Claude');
     writeFileSync(join(relay.workDir, 'notes', 'quarterly.docx'), sampleDocx());
     await page.reload();
     const card = page.getByRole('region', { name: 'quarterly.docx' });

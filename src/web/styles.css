@@ -11178,14 +11178,16 @@ mark.side-follow-up-mark.flash {
 }
 
 .office-doc {
+  min-width: 0;
   line-height: 1.65;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .office-heading {
+  min-width: 0;
   margin: 18px 0 8px;
   line-height: 1.35;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .office-doc > .office-heading:first-child {
@@ -11193,9 +11195,10 @@ mark.side-follow-up-mark.flash {
 }
 
 .office-para {
+  min-width: 0;
   margin: 0 0 10px;
   white-space: pre-wrap;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .office-list {
@@ -11204,9 +11207,10 @@ mark.side-follow-up-mark.flash {
 }
 
 .office-list li {
+  min-width: 0;
   margin: 3px 0;
   white-space: pre-wrap;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .office-doc code,
@@ -11216,6 +11220,7 @@ mark.side-follow-up-mark.flash {
   background: var(--surface);
   padding: 1px 4px;
   border-radius: 4px;
+  overflow-wrap: anywhere;
 }
 
 .office-image-wrap {
@@ -11338,6 +11343,7 @@ mark.side-follow-up-mark.flash {
 }
 
 .office-slide {
+  min-width: 0;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -11354,18 +11360,21 @@ mark.side-follow-up-mark.flash {
 }
 
 .office-slide-title {
+  min-width: 0;
   margin: 0;
   font-size: 16px;
   line-height: 1.35;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .office-slide-body {
+  min-width: 0;
   line-height: 1.6;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .office-slide-notes {
+  min-width: 0;
   border-top: 1px solid var(--border);
   padding-top: 8px;
   color: var(--muted);
@@ -11379,14 +11388,16 @@ mark.side-follow-up-mark.flash {
 }
 
 .office-slide-notes p {
+  min-width: 0;
   margin: 0;
   white-space: pre-wrap;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 @media (pointer: coarse) {
   .office-tab {
     min-height: 44px;
+    min-width: 44px;
   }
 }
 

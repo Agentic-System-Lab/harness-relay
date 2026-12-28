@@ -20,6 +20,7 @@ import {
   crumbs,
   fileTouches,
   filterEntries,
+  isFileEditable,
   isMarkdown,
   joinPath,
   lineCount,
@@ -768,9 +769,10 @@ function Preview({
   const [officeSummary, setOfficeSummary] = useState<string>();
   useEffect(() => setOfficeSummary(undefined), [conv.id, root, path]);
   // Not once the file failed to load again: what is held is no longer the file, and its editor would not open.
-  const editable = !isPdf && !isOffice && !error && canEdit({ writable }, preview);
+  const editable = isFileEditable({ pdf: isPdf, office: isOffice, failed: Boolean(error), canEditPreview: canEdit({ writable }, preview) });
   // A text file it could edit in a folder where it may write: here it may not (design §11.3, no permission).
-  const lockedHere = !isPdf && !isOffice && !writable && canEdit({ writable: true }, preview);
+  const lockedHere =
+    !writable && isFileEditable({ pdf: isPdf, office: isOffice, failed: false, canEditPreview: canEdit({ writable: true }, preview) });
   const showLoading = useAfter(!preview && !error, SHOW_LOADING_MS);
   const stillLoading = useAfter(!preview && !error, STILL_WORKING_MS);
   /** Editing, while the file can still be edited (not once a reload found it too large or gone). */

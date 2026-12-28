@@ -6,6 +6,9 @@ import type { OfficeBlock, OfficeRun } from './officeTypes';
 
 const MAX_RTF_BLOCKS = 2_000;
 const MAX_RTF_CHARS = 512 * 1024;
+const MAX_RTF_TABLE_ROWS = 5_000;
+const MAX_RTF_TABLE_COLS = 200;
+const MAX_RTF_DEPTH = 256;
 
 const SKIP_DESTINATIONS = new Set([
   'fonttbl',
@@ -116,12 +119,13 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
   let decoder = decoderFor(codepage);
 
   const stack: RtfState[] = [];
+  let overflowDepth = 0;
   let state: RtfState = { skip: false, uc: 1, bold: false, italic: false, underline: false, strike: false, fontSize: 24 };
   let hexBytes: number[] = [];
 
   const blocks: OfficeBlock[] = [];
   let currentRuns: OfficeRun[] = [];
-  let currentMaxFs = 24;
+  let currentMaxFs = 0;
   let totalChars = 0;
   let truncated = false;
 
@@ -129,6 +133,7 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
   let inTableRow = false;
   let currentRowCells: string[] = [];
   let pendingTableRows: string[][] = [];
+  let tableTruncated = false;
 
   const flushHex = () => {
     if (!hexBytes.length) return;
@@ -136,6 +141,12 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
       const text = decoder.decode(new Uint8Array(hexBytes));
       if (text) {
         totalChars += text.length;
+        if (totalChars > MAX_RTF_CHARS) {
+          truncated = true;
+          hexBytes = [];
+          return;
+        }
+        if (state.fontSize > currentMaxFs) currentMaxFs = state.fontSize;
         appendRun(currentRuns, text, state);
       }
     }
@@ -147,16 +158,20 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
     if (blocks.length >= MAX_RTF_BLOCKS) {
       truncated = true;
       pendingTableRows = [];
+      tableTruncated = false;
       return;
     }
     let cols = 0;
     for (const r of pendingTableRows) if (r.length > cols) cols = r.length;
+    cols = Math.min(cols, MAX_RTF_TABLE_COLS);
     if (cols > 0) {
-      const first = pendingTableRows[0]!;
+      const first = pendingTableRows[0]!.slice(0, cols);
       const headers = first.length === cols ? first : [...first, ...Array<string>(cols - first.length).fill('')];
-      blocks.push({ kind: 'table', table: { headers, rows: pendingTableRows.slice(1) } });
+      const rows = pendingTableRows.slice(1).map((r) => r.slice(0, cols));
+      blocks.push({ kind: 'table', table: { headers, rows, ...(tableTruncated ? { truncated: true } : {}) } });
     }
     pendingTableRows = [];
+    tableTruncated = false;
   };
 
   const flushParagraph = () => {
@@ -167,7 +182,7 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
       .trim();
     if (!plain) {
       currentRuns = [];
-      currentMaxFs = state.fontSize;
+      currentMaxFs = 0;
       return;
     }
     flushTable();
@@ -187,7 +202,7 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
       blocks.push({ kind: 'paragraph', runs: currentRuns });
     }
     currentRuns = [];
-    currentMaxFs = state.fontSize;
+    currentMaxFs = 0;
   };
 
   const emitText = (text: string) => {
@@ -209,14 +224,24 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
 
     if (ch === '{') {
       flushHex();
-      if (stack.length < 256) stack.push({ ...state });
-      else state = { ...state, skip: true };
+      skipFallbackChars = 0;
+      if (overflowDepth > 0 || stack.length >= MAX_RTF_DEPTH) {
+        overflowDepth++;
+        state = { ...state, skip: true };
+      } else {
+        stack.push({ ...state });
+      }
       i++;
       continue;
     }
     if (ch === '}') {
       flushHex();
-      state = stack.pop() ?? { skip: false, uc: 1, bold: false, italic: false, underline: false, strike: false, fontSize: 24 };
+      skipFallbackChars = 0;
+      if (overflowDepth > 0) {
+        overflowDepth--;
+      } else {
+        state = stack.pop() ?? { skip: false, uc: 1, bold: false, italic: false, underline: false, strike: false, fontSize: 24 };
+      }
       i++;
       continue;
     }
@@ -295,6 +320,12 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
         }
         if (i < len && src[i] === ' ') i++;
 
+        // Binary data run (\binN): must be skipped even inside skipped destinations (\pict/\object)
+        // so raw bytes containing `{` or `}` never corrupt group nesting.
+        if (word === 'bin' && param !== undefined && param > 0) {
+          i = Math.min(len, i + param);
+          continue;
+        }
         if (word === 'ansicpg' && param !== undefined) {
           codepage = param;
           decoder = decoderFor(codepage);
@@ -311,7 +342,7 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
         if (state.skip) continue;
 
         if (word === 'u' && param !== undefined) {
-          let code = param < 0 ? param + 65536 : param;
+          const code = param < 0 ? param + 65536 : param;
           if (code >= 0 && code <= 0xffff) {
             emitText(String.fromCharCode(code));
           }
@@ -361,15 +392,19 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
           inTableRow = true;
         } else if (word === 'cell') {
           inTableRow = true;
-          currentRowCells.push(
-            currentRuns
-              .map((r) => r.text)
-              .join('')
-              .trim(),
-          );
+          if (currentRowCells.length < MAX_RTF_TABLE_COLS) {
+            currentRowCells.push(
+              currentRuns
+                .map((r) => r.text)
+                .join('')
+                .trim(),
+            );
+          } else {
+            tableTruncated = true;
+          }
           currentRuns = [];
         } else if (word === 'row') {
-          if (currentRuns.length) {
+          if (currentRuns.length && currentRowCells.length < MAX_RTF_TABLE_COLS) {
             currentRowCells.push(
               currentRuns
                 .map((r) => r.text)
@@ -377,8 +412,17 @@ export function parseRtf(bytes: Uint8Array): { blocks: OfficeBlock[]; truncated:
                 .trim(),
             );
             currentRuns = [];
+          } else {
+            currentRuns = [];
           }
-          if (currentRowCells.length) pendingTableRows.push(currentRowCells);
+          if (currentRowCells.length) {
+            if (pendingTableRows.length < MAX_RTF_TABLE_ROWS) {
+              pendingTableRows.push(currentRowCells);
+            } else {
+              tableTruncated = true;
+              truncated = true;
+            }
+          }
           currentRowCells = [];
           inTableRow = false;
         } else if (word === 'pard') {

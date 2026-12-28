@@ -125,6 +125,24 @@ export function copyableText(
   return preview.text;
 }
 
+/**
+ * Whether the Files panel allows opening the text editor for a file (`bend/features.bend`: `office_editable`).
+ * PDFs, Office/RTF files, and failed reloads never open in the plain-text editor.
+ */
+export function isFileEditable({
+  pdf,
+  office,
+  failed,
+  canEditPreview,
+}: {
+  pdf: boolean;
+  office: boolean;
+  failed: boolean;
+  canEditPreview: boolean;
+}): boolean {
+  return !pdf && !office && !failed && canEditPreview;
+}
+
 /** Where a file's Copy contents goes in its actions (FileBrowser measures the widths). */
 export type CopyPlace = 'label' | 'icon' | 'menu';
 

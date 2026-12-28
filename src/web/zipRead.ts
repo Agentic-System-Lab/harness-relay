@@ -252,7 +252,7 @@ export class ZipArchive {
     const meta = this.entries.get(key)!;
     if ((meta.flags & 1) !== 0) throw new Error('Encrypted ZIP entry');
     const budget = Math.min(maxBytes, this.maxTotalBytes - this.totalReadBytes);
-    if (budget <= 0 || meta.uncompressedSize > budget) {
+    if (budget < 0 || meta.uncompressedSize > budget) {
       throw new Error('ZIP entry exceeds size limit');
     }
 

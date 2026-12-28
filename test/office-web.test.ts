@@ -251,4 +251,157 @@ describe('Office / OpenDocument / RTF / Apple iWork parsers', () => {
     ]);
     await expect(parseOfficeFile(encOdt, 'odt')).rejects.toMatchObject({ code: 'encrypted' });
   });
+
+  it('guards XML parser against malformed attribute loops and decodes uppercase &#X...; hex entities', () => {
+    expect(parseXml('<a / >')).toBeNull();
+    expect(parseXml('<a =1>hi</a>')).toBeNull();
+    const hex = parseXml('<root>&#X41;&#x42;</root>');
+    expect(hex && xmlText(hex)).toBe('AB');
+  });
+
+  it('honors reordered PPTX sldIdLst via namespaced r:id (not numeric id)', async () => {
+    const pptx = buildZip([
+      {
+        name: 'ppt/presentation.xml',
+        data: `<?xml version="1.0"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldIdLst>
+    <p:sldId id="256" r:id="rId2"/>
+    <p:sldId id="257" r:id="rId1"/>
+  </p:sldIdLst>
+</p:presentation>`,
+      },
+      {
+        name: 'ppt/_rels/presentation.xml.rels',
+        data: `<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
+</Relationships>`,
+      },
+      {
+        name: 'ppt/slides/slide1.xml',
+        data: `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Second Slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      },
+      {
+        name: 'ppt/slides/slide2.xml',
+        data: `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>First Slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      },
+    ]);
+    const res = await parseOfficeFile(pptx, 'pptx');
+    expect(res?.kind).toBe('presentation');
+    if (res?.kind === 'presentation') {
+      expect(res.slides.map((s) => s.title)).toEqual(['First Slide', 'Second Slide']);
+    }
+  });
+
+  it('strips XLSX <rPh> phonetic ruby runs and rolls midnight serial dates cleanly', async () => {
+    const xlsx = buildZip([
+      {
+        name: 'xl/workbook.xml',
+        data: `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      },
+      {
+        name: 'xl/_rels/workbook.xml.rels',
+        data: `<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>`,
+      },
+      {
+        name: 'xl/sharedStrings.xml',
+        data: `<sst><si><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></si></sst>`,
+      },
+      {
+        name: 'xl/styles.xml',
+        data: `<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="22"/></cellXfs></styleSheet>`,
+      },
+      {
+        name: 'xl/worksheets/sheet1.xml',
+        data: `<worksheet><sheetData>
+          <row r="1"><c r="A1" t="inlineStr"><is><t>City</t><rPh sb="0" eb="4"><t>シティー</t></rPh></is></c><c r="B1" t="inlineStr"><is><t>Timestamp</t></is></c></row>
+          <row r="2"><c r="A2" t="s"><v>0</v></c><c r="B2" s="1"><v>46023.999999</v></c></row>
+        </sheetData></worksheet>`,
+      },
+    ]);
+    const res = await parseOfficeFile(xlsx, 'xlsx');
+    expect(res?.kind).toBe('spreadsheet');
+    if (res?.kind === 'spreadsheet') {
+      expect(res.sheets[0]!.table.headers).toEqual(['City', 'Timestamp']);
+      expect(res.sheets[0]!.table.rows).toEqual([['東京', '2026-01-02 00:00']]);
+    }
+  });
+
+  it('extracts DOCX body-level content controls (<w:sdt>) and <wp:docPr> image alt text', async () => {
+    const docx = buildZip([
+      {
+        name: 'word/document.xml',
+        data: `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <w:body>
+            <w:sdt><w:sdtContent><w:p><w:r><w:t>Inside SDT block</w:t></w:r></w:p></w:sdtContent></w:sdt>
+            <w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="Pic1" descr="System architecture"/><a:blip r:embed="rIdImg"/></wp:inline></w:drawing></w:r></w:p>
+          </w:body>
+        </w:document>`,
+      },
+      {
+        name: 'word/_rels/document.xml.rels',
+        data: `<Relationships><Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/arch.png"/></Relationships>`,
+      },
+      { name: 'word/media/arch.png', data: TINY_PNG, store: true },
+    ]);
+    const res = await parseOfficeFile(docx, 'docx');
+    expect(res?.kind).toBe('document');
+    if (res?.kind === 'document') {
+      expect(res.blocks[0]).toEqual({ kind: 'paragraph', runs: [{ text: 'Inside SDT block' }] });
+      expect(res.blocks[1]?.kind).toBe('image');
+      if (res.blocks[1]?.kind === 'image') expect(res.blocks[1].image.alt).toBe('System architecture');
+    }
+  });
+
+  it('handles RTF \\bin binary runs, hex heading font sizes, brace-scoped \\u fallback, and deep nesting', () => {
+    // 1. \bin3 inside \pict contains `{}}` which must be skipped as binary rather than unbalancing braces.
+    const rtfWithBin = Buffer.from("{\\rtf1\\ansi{\\pict\\bin3 {}}}{\\fs36\\b \\'e9t\\'e9\\par}{\\u20013}hello\\par}", 'latin1');
+    const parsed = parseRtf(rtfWithBin);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.blocks[0]).toEqual({ kind: 'heading', level: 1, runs: [{ text: 'été', bold: true }] });
+    expect(parsed!.blocks[1]).toEqual({ kind: 'paragraph', runs: [{ text: '中hello' }] });
+
+    // 2. Deep brace nesting (>256) skips overflow content safely and resumes once braces balance back.
+    const deep = Buffer.from(`{\\rtf1\\ansi ${'{'.repeat(300)}deep${'}'.repeat(300)} after}`, 'latin1');
+    const deepParsed = parseRtf(deep);
+    expect(deepParsed?.blocks[0]).toEqual({ kind: 'paragraph', runs: [{ text: ' after' }] });
+  });
+
+  it('handles malformed ODF repeat attributes and invalid iWork Preview.pdf fallback gracefully', async () => {
+    const ods = buildZip([
+      {
+        name: 'content.xml',
+        data: `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+          <office:body><office:spreadsheet>
+            <table:table table:name="BadAttrs">
+              <table:table-row table:number-rows-repeated="abc">
+                <table:table-cell table:number-columns-repeated="nope"><text:p>Key</text:p></table:table-cell>
+                <table:table-cell><text:p>Value</text:p></table:table-cell>
+              </table:table-row>
+              <table:table-row>
+                <table:table-cell><text:p>A</text:p></table:table-cell>
+                <table:table-cell><text:p>1</text:p></table:table-cell>
+              </table:table-row>
+            </table:table>
+          </office:spreadsheet></office:body>
+        </office:document-content>`,
+      },
+    ]);
+    const odsRes = await parseOfficeFile(ods, 'ods');
+    expect(odsRes?.kind).toBe('spreadsheet');
+    if (odsRes?.kind === 'spreadsheet') {
+      expect(odsRes.sheets[0]!.table.headers).toEqual(['Key', 'Value']);
+      expect(odsRes.sheets[0]!.table.rows).toEqual([['A', '1']]);
+    }
+
+    // Corrupt QuickLook/Preview.pdf (missing %PDF- header) falls back to preview.jpg.
+    const badPdfIwork = buildZip([
+      { name: 'QuickLook/Preview.pdf', data: Buffer.from('not a pdf payload'), store: true },
+      { name: 'preview.jpg', data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), store: true },
+    ]);
+    const iworkRes = await parseOfficeFile(badPdfIwork, 'pages');
+    expect(iworkRes?.kind).toBe('embedded-image');
+  });
 });

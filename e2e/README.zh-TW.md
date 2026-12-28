@@ -60,7 +60,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 47 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
 | [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [使用說明 → 背景工作](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
-| [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 34 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
+| [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 35 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
 | [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 30 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
 | [發布應用程式](#發布應用程式) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [使用者說明 → 發布應用程式](../docs/user-guide.zh-TW.md#發布應用程式)、[架構 → 發布應用程式](../docs/architecture.zh-TW.md#發布應用程式) |
 | [工作目錄與其他資料夾](#工作目錄與其他資料夾) | [`folders.spec.ts`](specs/folders.spec.ts) | 35 | [架構 → 多個工作目錄](../docs/architecture.zh-TW.md#多個工作目錄)、[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md) |
@@ -108,7 +108,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 54 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 55 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -468,6 +468,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 在「檔案」中確認後刪除檔案與資料夾，預覽中的檔案跟著關閉 | Claude Code | **刪除 scratch.txt** 會先詢問（「刪除後無法復原」）：拒絕時檔案留著；同意後它從列表和磁碟上消失，並有狀態訊息說明。預覽中開著 `drafts/b.md` 時，**刪除 drafts** 會詢問是否刪除資料夾和裡面的所有東西，整個刪除，預覽回到 **選一個檔案，就能預覽。** |
 | 附加到訊息的資料夾以路徑交給 agent，不含 .git 與 node_modules，並可下載成 ZIP 檔 | Claude Code | 迴紋針的選單提供 **檔案…** 和 **資料夾…**（焦點在第一個，方向鍵在兩者間移動，Escape 關閉選單並把焦點放回迴紋針；在迴紋針上按向下鍵會打開選單，點選單外面會關閉）。透過 **資料夾…** 選取空資料夾時，會說明裡面沒有可以附加的檔案（WebKit 除外，Playwright 在那裡無法給資料夾選擇器空資料夾）。透過 **資料夾…** 選取一個含有 `.git` 與 `node_modules` 的資料夾，會顯示成一個寫著 2 個檔案的標籤，它的提示文字列出略過的項目；agent 的提示詞把它列成 `site/`（2 個檔案的資料夾）並附上路徑，檔案都在那裡，`.git` 不在；送出的訊息標籤寫著 2 個檔案，下載的 `site.zip` 裡有資料夾的兩個檔案。 |
 | CSV 與 TSV 檔以表格預覽，支援預覽／原始內容切換、複製原始內容、分批載入、截斷處理與無法解析回退 | Claude Code | 在「檔案」打開 `.csv`（含引號逗號、換行、跳脫引號與 CRLF）與 `.tsv`（含 Unix 未跳脫引號退回），驗證預設顯示表格與列數／欄數、預覽表格時按**複製內容**會複製原始檔、可切換**預覽**／**原始內容**、超過 100 列分批顯示並可按「再顯示」載入、超過 512 KB 的截斷 CSV 顯示警告與表格且隱藏複製與編輯、引號未閉合的損毀 CSV 回退原始內容並顯示提示。 |
+| Office、OpenDocument、RTF 與 Apple iWork 檔案可本地預覽並明確說明與原生 Office 的差異，成果卡亦顯示開頭摘要 | Claude Code | 在「檔案」開啟 `.docx`、`.xlsx`、`.pptx`、`.odt`、`.ods`、`.odp`、`.rtf` 與 `.pages`：確認每個預覽頂端皆顯示 `role="note"` 的 `.office-notice` 說明與原生 Office 差異、隱藏**編輯**／**複製內容**／**原始內容**（含 `.rtf`）、切換多工作表分頁、呈現投影片卡片與備忘稿、顯示 iWork 內嵌封面預覽圖、驗證加密與損毀檔案的回退說明與**下載**鈕，並確認成員回覆產生的 `.docx` 在成果卡顯示開頭 3 行且點擊後於「檔案」開啟。 |
 
 ## 應用程式預覽
 
@@ -1273,6 +1274,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 含長標題、路徑、表格與程式碼區塊的專案調整建議在手機與平板寬度無橫向溢位 | Claude Code | 在觸控裝置的繁體中文與英文介面下，於 320px、390px、412px、768px 與 1024px 寬度確認展開的**專案調整建議**（含長連字號專案名稱、長路徑與網址、寬 Markdown 表格與長程式碼區塊）在頁面、區段、建議清單、細節與需求規格預覽框皆完全無橫向捲動，且每顆編輯鉛筆按鈕皆留在視窗範圍內並具 ≥ 44×44px 觸控目標。 |
 | 階層式專案進度在手機與平板觸控寬度下於中英文介面皆無橫向溢位 | — | 在觸控裝置的繁體中文與英文介面下，於 320px、390px、412px、768px 與 1024px 寬度確認含多任務與部分卡片的專案不會誤顯示 100%，且 `.project-progress`、標題列、分段進度條、任務狀態與 **看板卡片** 明細皆收束於視窗內無橫向溢位。 |
 | 專案工作狀態帳本卡片於手機與平板支援搜尋、類型篩選、固定高度捲動與 ≥ 44px 觸控目標 | — | 在觸控裝置的 8 筆帳本條目專案上，驗證 `.project-ledger-scroll` 固定上限 ≤ 240px 並可垂直捲動、關鍵字搜尋正常篩選，且所有互動控制項（新增類型選單／輸入框／按鈕、搜尋欄、清除鍵、重設鍵、類型篩選膠囊與條目按鈕）在 390px 與 320px 皆達 ≥ 44px 觸控高度且零橫向溢位。 |
+| Office 與 Apple iWork 預覽於手機與平板寬度自動將寬表格卡片化、顯示原廠差異提示、維持 ≥ 44px 觸控目標且零橫向溢位 | Claude Code | 在觸控裝置的英文與繁體中文介面下，於 390px、320px 與 768px 寬度於「檔案」開啟 `.docx`、`.xlsx`、`.pptx` 與 `.pages`：確認顯示明確的 `.office-notice` 差異說明、驗證文件內寬表格自動卡片化（`table.stacked` 並帶 `data-label` 欄名）、試算表分頁鈕高度 ≥ 44px 且可正常切換，且頁面、對話框與預覽容器皆零橫向溢位。 |
 
 ## 各 CLI 一覽
 

@@ -20,7 +20,7 @@ function localName(name: string): string {
 /** Decode standard XML predefined entities and numeric character references only (never custom DOCTYPE entities). */
 export function decodeXmlEntities(text: string): string {
   if (!text.includes('&')) return text;
-  return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (match, body: string) => {
+  return text.replace(/&(#x[0-9a-fA-F]+|#X[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (match, body: string) => {
     if (body === 'amp') return '&';
     if (body === 'lt') return '<';
     if (body === 'gt') return '>';
@@ -173,6 +173,8 @@ export function parseXml(raw: string): XmlElement | null {
         i++;
       }
       const attrName = src.slice(attrStart, i);
+      // Guard against zero progress on malformed stray '/' or '=' (e.g. `<a / >` or `<a =1>`), preventing an infinite loop.
+      if (!attrName) return null;
       while (i < len && isSpace(src.charCodeAt(i))) i++;
       let attrVal = '';
       if (src[i] === '=') {
@@ -192,7 +194,7 @@ export function parseXml(raw: string): XmlElement | null {
           attrVal = decodeXmlEntities(src.slice(valStart, i));
         }
       }
-      if (attrName) attrs[attrName] = attrVal;
+      attrs[attrName] = attrVal;
     }
 
     nodes++;
@@ -270,5 +272,20 @@ export function xmlAttr(el: XmlElement, name: string): string | undefined {
     const colon = k.indexOf(':');
     if (colon >= 0 && k.slice(colon + 1) === name) return v;
   }
+  return undefined;
+}
+
+/**
+ * Look up an OOXML relationship attribute (`r:id`, `*:id`, `r:embed`, etc.), preferring namespaced
+ * attributes over unprefixed ones so `<p:sldId id="256" r:id="rId1"/>` returns `"rId1"` rather than `"256"`.
+ */
+export function xmlNamespacedAttr(el: XmlElement, local: string): string | undefined {
+  const rPrefixed = `r:${local}`;
+  if (Object.prototype.hasOwnProperty.call(el.attrs, rPrefixed)) return el.attrs[rPrefixed];
+  for (const [k, v] of Object.entries(el.attrs)) {
+    const colon = k.indexOf(':');
+    if (colon >= 0 && k.slice(colon + 1) === local) return v;
+  }
+  if (Object.prototype.hasOwnProperty.call(el.attrs, local)) return el.attrs[local];
   return undefined;
 }
