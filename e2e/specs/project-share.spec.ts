@@ -249,12 +249,28 @@ test.describe('project sharing (multi-file secret gist)', () => {
       context,
       relay,
     }) => {
-      // 1. Coarse-pointer touch phone in zh-TW: verify Share button meets 44x44px touch target with zero overflow.
+      // 1. Coarse-pointer touch phone in zh-TW: verify Share button meets 44x44px touch target, centers its icon cleanly, and has zero overflow.
       const group = await relay.api<{ id: string }>('/api/groups', { body: { name: '觸控分享驗證' } });
       await relay.api(`/api/groups/${group.id}/task`, {
         method: 'PUT',
-        body: { task: true, goal: '確認觸控裝置分享按鈕達 44×44px 且無橫向溢位。', start: 'manual', review: 'auto' },
+        body: {
+          task: true,
+          goal: '確認觸控裝置分享按鈕達 44×44px、圖示水平垂直置中，且分享頁 SVG 任務圖長中文標題以「…」省略不超出卡片框。',
+          start: 'manual',
+          review: 'auto',
+        },
       });
+      const longTask = await relay.api<{ id: string }>('/api/conversations', {
+        body: {
+          title: '區網雙人對戰流程、輸入與大廳 QR 介面整合與 E2E 驗收',
+          groupId: group.id,
+          agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'Build game UI.' }],
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only' },
+        },
+      });
+      await relay.api(`/api/conversations/${longTask.id}/messages`, { body: { text: '確認大廳介面' } });
+      await settled(relay, longTask.id);
+
       await page.goto(`${relay.base}/#/task/${group.id}`);
       const shareBtn = page.locator('.task-head-actions .task-share');
       await expect(shareBtn).toBeVisible();
@@ -262,12 +278,61 @@ test.describe('project sharing (multi-file secret gist)', () => {
       expect(box).not.toBeNull();
       expect(box!.width).toBeGreaterThanOrEqual(44);
       expect(box!.height).toBeGreaterThanOrEqual(44);
+      // Icon inside the collapsed icon-only Share button MUST be centered horizontally and vertically (not left-aligned).
+      const iconBox = await shareBtn.locator('svg').boundingBox();
+      expect(iconBox).not.toBeNull();
+      const btnCenterX = box!.x + box!.width / 2;
+      const btnCenterY = box!.y + box!.height / 2;
+      const iconCenterX = iconBox!.x + iconBox!.width / 2;
+      const iconCenterY = iconBox!.y + iconBox!.height / 2;
+      expect(Math.abs(iconCenterX - btnCenterX)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(iconCenterY - btnCenterY)).toBeLessThanOrEqual(1.5);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
       expect(overflow).toBe(false);
 
+      // Share this zh-TW project and verify long CJK SVG node labels end with `…` and stay clipped inside their node <rect>.
+      await shareBtn.click();
+      const shareDialog = page.getByRole('dialog', { name: '把這個專案分享出去' });
+      await expect(shareDialog).toBeVisible();
+      const mapCheckbox = shareDialog.getByRole('checkbox', { name: '任務依賴地圖' });
+      if (!(await mapCheckbox.isChecked())) await mapCheckbox.check();
+      const createShare = shareDialog.getByRole('button', { name: '建立分享連結' });
+      await expect(createShare).toBeEnabled({ timeout: 15_000 });
+      await createShare.click();
+      await expect(shareDialog.getByText('連結已建立。')).toBeVisible({ timeout: 30_000 });
+      const zhShareUrl = await shareDialog.getByRole('textbox', { name: '公開連結' }).inputValue();
+      const ghRoot = fakeGithub(relay);
+      const zhShared = await openShared(context, ghRoot, zhShareUrl);
+      try {
+        await expect(zhShared.frame.locator('#map svg')).toBeVisible({ timeout: 15_000 });
+        const mapCheck = await zhShared.frame.locator('#map svg').evaluate((svg) => {
+          const nodes = [...svg.querySelectorAll('a, g')].filter((el) => el.querySelector('rect') && el.querySelector('text'));
+          return nodes.map((node) => {
+            const rect = node.querySelector('rect')!.getBoundingClientRect();
+            const titleText = node.querySelector('text')!;
+            const txt = titleText.textContent ?? '';
+            const clipAttr = titleText.getAttribute('clip-path') ?? '';
+            const textRect = titleText.getBoundingClientRect();
+            return {
+              txt,
+              clipAttr,
+              fullTitle: node.querySelector('title')?.textContent ?? '',
+              overflowRight: textRect.right - rect.right,
+            };
+          });
+        });
+        expect(mapCheck.length).toBeGreaterThanOrEqual(1);
+        expect(mapCheck[0]!.txt).toMatch(/…$/);
+        expect(mapCheck[0]!.txt).not.toContain('...');
+        expect(mapCheck[0]!.clipAttr).toContain('url(#share-node-title-');
+        expect(mapCheck[0]!.fullTitle).toContain('區網雙人對戰流程');
+        expect(mapCheck[0]!.overflowRight).toBeLessThanOrEqual(0.5);
+      } finally {
+        await zhShared.page.close();
+      }
+
       // 2. Hostile gist with <base target="_top"> and SVG <a xlink:href="https://evil.example" target="_top">:
       //    viewer sanitizeLinks() MUST strip <base> and rewrite/block xlink:href so clicking NEVER navigates the viewer tab.
-      const ghRoot = fakeGithub(relay);
       const hostileId = 'deadbeefcafebabe0123456789abcdef';
       const hostileDir = join(ghRoot, 'gists', hostileId);
       mkdirSync(hostileDir, { recursive: true });

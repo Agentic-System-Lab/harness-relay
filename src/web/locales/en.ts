@@ -5743,6 +5743,8 @@ export const en: Messages = {
     wholeTeamHint: 'Whole team when none selected',
     annotatePlaceholder: 'Ask or request a change…',
     annotateDefaultPrompt: 'Please take a look at the selected region:',
+    annotationScreenshotAlt: 'Selected region screenshot',
+    annotationDetails: 'Selection details',
     sendToMember: 'Send',
     reload: 'Reload',
     download: 'Download',

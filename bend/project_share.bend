@@ -146,3 +146,17 @@ def is_ledger_active(status: LedgerEntryStatus) -> Bool:
       False{}
     case LedgerArchived{}:
       False{}
+
+# Whether `clipSvgLabel` in `src/web/projectShare.ts` appends `…` to keep a shared SVG task map label
+# within its fixed node box (visual display-width budget accounting for 2x wide CJK/emoji glyphs).
+def svg_label_uses_ellipsis(non_empty: Bool, has_budget: Bool, exceeds_visual_budget: Bool) -> Bool:
+  match non_empty:
+    case False{}:
+      False{}
+    case True{}:
+      match has_budget:
+        case False{}:
+          False{}
+        case True{}:
+          exceeds_visual_budget
+

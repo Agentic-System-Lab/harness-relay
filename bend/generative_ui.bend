@@ -114,3 +114,25 @@ def preview_auto_refresh_allowed(mode: PreviewMode, perm: P.Permission) -> Bool:
       False{}
     case _ _:
       True{}
+
+# Whether pressing Escape while Point & ask is active exits annotation mode (`annotateEscapeAction` in src/web/widget.ts).
+# Must yield to IME composition, any modal dialog above the panel (e.g. voice setup), or an active voice recording.
+def annotate_escape_exits(is_composing: Bool, dialogs_above: Bool, voice_recording: Bool) -> Bool:
+  Bool.and(Bool.not(is_composing), Bool.and(Bool.not(dialogs_above), Bool.not(voice_recording)))
+
+# Whether an untrusted screenshot payload from a Point & ask iframe/canvas is accepted (`parseAnnotationScreenshot`).
+def annotation_screenshot_valid(is_png_data_url: Bool, base64_ok: Bool, within_cap: Bool) -> Bool:
+  Bool.and(is_png_data_url, Bool.and(base64_ok, within_cap))
+
+# Whether a user-message attachment is rendered inline inside the Point & ask card rather than the generic attachment tray
+# (`splitAnnotationAttachments` in src/web/widget.ts): only the first `point-and-ask-` image on an annotation message.
+def annotation_attachment_is_inline_shot(
+  is_annotation_msg: Bool,
+  is_inline_image: Bool,
+  has_prefix: Bool,
+  already_picked: Bool
+) -> Bool:
+  Bool.and(is_annotation_msg,
+    Bool.and(is_inline_image,
+      Bool.and(has_prefix, Bool.not(already_picked))))
+

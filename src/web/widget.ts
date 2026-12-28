@@ -1,10 +1,14 @@
-import { UI_LIMITS } from '../shared/types';
+import { isInlineImage, UI_LIMITS } from '../shared/types';
+import { IFRAME_REGION_CAPTURE_JS } from '../shared/ui';
 
 /*
  * Pure helpers for sandboxed HTML interactive canvases (`relay-html` fenced blocks and embedded
  * `![…](x.html)` files). Runs inside `<iframe sandbox="allow-scripts" srcdoc="…">` (opaque origin,
  * no `allow-same-origin`, no `allow-top-navigation`, no network).
  */
+
+export const ANNOTATION_SCREENSHOT_MAX_BYTES = 1_500_000;
+export const ANNOTATION_ATTACHMENT_PREFIX = 'point-and-ask-';
 
 export interface WidgetThemeTokens {
   theme: 'light' | 'dark';
@@ -36,6 +40,8 @@ export interface WidgetRegionSelection {
   elements?: string[];
   /** Current page pathname (for multi-page or SPA app previews). */
   pathname?: string;
+  /** Validated PNG data URL of the selected region with its highlight frame. */
+  screenshot?: string;
   /** Normalized 0–100 percentages relative to the viewport or image. */
   x: number;
   y: number;
@@ -116,17 +122,19 @@ export function prepareWidgetHtml(
     `proposeAnswer:summary=>{const t=clip(summary);if(t)post({type:'relay-widget-propose',channel:CH,summary:t})}` +
     `});` +
     // Host-toggled element / region picker for tagging Relay members (never auto-sends).
-    `let annotOn=false,annotBox=null,annotDrag=null,dragStart=null,suppressClick=0;` +
+    `let annotOn=false,annotBox=null,annotDrag=null,dragStart=null,suppressClick=0,annotSeq=0;` +
+    IFRAME_REGION_CAPTURE_JS +
     `const mkOverlay=id=>{const el=document.createElement('div');el.id=id;el.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;border:2px solid var(--info,#2563eb);background:rgba(37,99,235,0.12);border-radius:4px;display:none;box-sizing:border-box';document.documentElement.appendChild(el);return el};` +
     `const boxRect=(el,r)=>{el.style.display='block';el.style.left=r.left+'px';el.style.top=r.top+'px';el.style.width=Math.max(2,r.width)+'px';el.style.height=Math.max(2,r.height)+'px'};` +
     `const cssPath=el=>{const parts=[];let cur=el;for(let d=0;cur&&cur.nodeType===1&&d<5;d++){let s=cur.tagName.toLowerCase();if(cur.id){s+='#'+cur.id.slice(0,40);parts.unshift(s);break}if(cur.classList&&cur.classList.length){s+='.'+[...cur.classList].slice(0,2).map(c=>c.slice(0,30)).join('.')}parts.unshift(s);cur=cur.parentElement}return parts.join(' > ').slice(0,200)};` +
     `const pct=(n,den)=>den>0?Math.max(0,Math.min(100,Math.round((n/den)*1000)/10)):0;` +
-    `const clearAnnot=()=>{dragStart=null;if(annotBox)annotBox.style.display='none';if(annotDrag)annotDrag.style.display='none'};` +
+    `const clearAnnot=()=>{annotSeq++;dragStart=null;if(annotBox)annotBox.style.display='none';if(annotDrag)annotDrag.style.display='none'};` +
     `const setAnnot=(on,clear)=>{annotOn=on;if(clear||!on)clearAnnot();document.documentElement.style.cursor=on?'crosshair':'';if(on){if(!annotBox||!annotBox.isConnected)annotBox=mkOverlay('__relay_annot_box');if(!annotDrag||!annotDrag.isConnected)annotDrag=mkOverlay('__relay_annot_drag')}};` +
     `const pickTarget=(x,y)=>{const el=document.elementFromPoint(x,y);if(!el||el===annotBox||el===annotDrag||el===document.documentElement)return null;return el};` +
+    `const emitSelect=(payload,l,t,w,h)=>{const seq=++annotSeq;captureRegion(l,t,w,h,shot=>{if(!annotOn||seq!==annotSeq)return;post({type:'relay-widget-select',channel:CH,selection:shot?Object.assign({},payload,{screenshot:shot}):payload})})};` +
     `window.addEventListener('pointermove',e=>{if(!annotOn)return;if(dragStart){const l=Math.min(dragStart.x,e.clientX),t=Math.min(dragStart.y,e.clientY),w=Math.abs(e.clientX-dragStart.x),h=Math.abs(e.clientY-dragStart.y);if(w>=8||h>=8){if(annotBox)annotBox.style.display='none';if(annotDrag)boxRect(annotDrag,{left:l,top:t,width:w,height:h});return}}const el=pickTarget(e.clientX,e.clientY);if(el&&annotBox)boxRect(annotBox,el.getBoundingClientRect())},true);` +
     `window.addEventListener('pointerdown',e=>{if(!annotOn||e.button!==0)return;e.preventDefault();e.stopPropagation();clearAnnot();dragStart={x:e.clientX,y:e.clientY,el:pickTarget(e.clientX,e.clientY)}},true);` +
-    `window.addEventListener('pointerup',e=>{if(!annotOn||!dragStart)return;e.preventDefault();e.stopPropagation();suppressClick=Date.now()+400;const st=dragStart;dragStart=null;const vw=Math.max(1,window.innerWidth||1),vh=Math.max(1,window.innerHeight||1);const l=Math.min(st.x,e.clientX),t=Math.min(st.y,e.clientY),w=Math.abs(e.clientX-st.x),h=Math.abs(e.clientY-st.y);if(w>=10&&h>=10){const els=[];try{for(const node of document.querySelectorAll('h1,h2,h3,h4,p,button,a,input,select,textarea,label,canvas,svg,table,section,li')){if(els.length>=5)break;const r=node.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;if(r.right>=l&&r.left<=l+w&&r.bottom>=t&&r.top<=t+h){const txt=(node.innerText||node.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,50);els.push(cssPath(node)+(txt?' ("'+txt+'")':''))}}}catch{}post({type:'relay-widget-select',channel:CH,selection:{mode:'region',x:pct(l,vw),y:pct(t,vh),width:pct(w,vw),height:pct(h,vh),viewportWidth:vw,viewportHeight:vh,elements:els}});return}const el=st.el||pickTarget(e.clientX,e.clientY);if(!el)return;const r=el.getBoundingClientRect();if(annotBox)boxRect(annotBox,r);if(annotDrag)annotDrag.style.display='none';const txt=(el.innerText||el.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,160);const snip=(el.outerHTML||'').replace(/\\s+/g,' ').trim().slice(0,300);post({type:'relay-widget-select',channel:CH,selection:{mode:'element',selector:cssPath(el),tag:el.tagName.toLowerCase(),text:txt||undefined,snippet:snip||undefined,x:pct(r.left,vw),y:pct(r.top,vh),width:pct(r.width,vw),height:pct(r.height,vh),viewportWidth:vw,viewportHeight:vh}})},true);` +
+    `window.addEventListener('pointerup',e=>{if(!annotOn||!dragStart)return;e.preventDefault();e.stopPropagation();suppressClick=Date.now()+400;const st=dragStart;dragStart=null;const vw=Math.max(1,window.innerWidth||1),vh=Math.max(1,window.innerHeight||1);const l=Math.min(st.x,e.clientX),t=Math.min(st.y,e.clientY),w=Math.abs(e.clientX-st.x),h=Math.abs(e.clientY-st.y);if(w>=10&&h>=10){const els=[];try{for(const node of document.querySelectorAll('h1,h2,h3,h4,p,button,a,input,select,textarea,label,canvas,svg,table,section,li')){if(els.length>=5)break;const r=node.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;if(r.right>=l&&r.left<=l+w&&r.bottom>=t&&r.top<=t+h){const txt=(node.innerText||node.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,50);els.push(cssPath(node)+(txt?' ("'+txt+'")':''))}}}catch{}emitSelect({mode:'region',x:pct(l,vw),y:pct(t,vh),width:pct(w,vw),height:pct(h,vh),viewportWidth:vw,viewportHeight:vh,elements:els},l,t,w,h);return}const el=st.el||pickTarget(e.clientX,e.clientY);if(!el)return;const r=el.getBoundingClientRect();if(annotBox)boxRect(annotBox,r);if(annotDrag)annotDrag.style.display='none';const txt=(el.innerText||el.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,160);const snip=(el.outerHTML||'').replace(/\\s+/g,' ').trim().slice(0,300);emitSelect({mode:'element',selector:cssPath(el),tag:el.tagName.toLowerCase(),text:txt||undefined,snippet:snip||undefined,x:pct(r.left,vw),y:pct(r.top,vh),width:pct(r.width,vw),height:pct(r.height,vh),viewportWidth:vw,viewportHeight:vh},r.left,r.top,r.width,r.height)},true);` +
     `window.addEventListener('click',e=>{if(annotOn||Date.now()<suppressClick){e.preventDefault();e.stopPropagation()}},true);` +
     `let lastH=0;const report=()=>{const h=Math.ceil(Math.max(document.documentElement?.scrollHeight||0,document.body?.scrollHeight||0));if(h>0&&Math.abs(h-lastH)>2){lastH=h;post({type:'relay-widget-height',channel:CH,height:h})}};` +
     // Bounded runtime, unhandled rejection, console.error, and CSP violation reporting (never auto-sends).
@@ -175,6 +183,22 @@ export function prepareWidgetHtml(
   return `<!doctype html><html><head>${injectedHead}</head><body>${sanitized}</body></html>`;
 }
 
+const PNG_DATA_URL_RE = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/;
+
+/** Validates a PNG data URL captured from an iframe or canvas for Point & ask (strict MIME + byte cap). */
+export function parseAnnotationScreenshot(raw: unknown, maxBytes: number = ANNOTATION_SCREENSHOT_MAX_BYTES): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  const match = PNG_DATA_URL_RE.exec(trimmed);
+  if (!match) return undefined;
+  const b64 = match[1]!;
+  if (b64.length < 16 || b64.length % 4 !== 0) return undefined;
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  const bytes = Math.floor((b64.length * 3) / 4) - padding;
+  if (bytes <= 0 || bytes > maxBytes) return undefined;
+  return trimmed;
+}
+
 /** Validates and bounds an untrusted element/region selection payload from an iframe bridge. */
 export function parseRegionSelection(raw: unknown): WidgetRegionSelection | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -211,6 +235,7 @@ export function parseRegionSelection(raw: unknown): WidgetRegionSelection | unde
   const text = strClip(s.text, 160);
   const snippet = strClip(s.snippet, 300);
   const pathname = strClip(s.pathname, 200);
+  const screenshot = parseAnnotationScreenshot(s.screenshot);
   const viewportWidth = posInt(s.viewportWidth);
   const viewportHeight = posInt(s.viewportHeight);
   return {
@@ -221,6 +246,7 @@ export function parseRegionSelection(raw: unknown): WidgetRegionSelection | unde
     ...(snippet ? { snippet } : {}),
     ...(elements?.length ? { elements } : {}),
     ...(pathname ? { pathname } : {}),
+    ...(screenshot ? { screenshot } : {}),
     x,
     y,
     width,
@@ -361,4 +387,127 @@ export function artifactFilename(title: string, ext: string): string {
     .replace(/^[.-]+|[.-]+$/g, '')
     .slice(0, 64);
   return `${base || 'interactive-view'}.${cleanExt}`;
+}
+
+/**
+ * Converts a validated Point & ask PNG data URL into a ready-to-send attachment payload.
+ * Returns `undefined` if the data URL is missing, invalid, or exceeds the size cap.
+ */
+export function annotationScreenshotUpload(
+  dataUrl: string | undefined,
+  now: Date = new Date(),
+): { name: string; mimeType: 'image/png'; data: string } | undefined {
+  const clean = parseAnnotationScreenshot(dataUrl);
+  if (!clean) return undefined;
+  const comma = clean.indexOf(',');
+  if (comma < 0) return undefined;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp =
+    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-` +
+    `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return {
+    name: `${ANNOTATION_ATTACHMENT_PREFIX}${stamp}.png`,
+    mimeType: 'image/png',
+    data: clean.slice(comma + 1),
+  };
+}
+
+/**
+ * Decides whether pressing Escape while Point & ask is active exits annotation mode (`exit`)
+ * or yields (`ignore`) to IME composition, an open dialog above the panel (e.g. voice setup),
+ * or an active voice recording (`dialogsHeld() > 0`).
+ *
+ * Mirrors `annotate_escape_exits` in `bend/generative_ui.bend`.
+ */
+export function annotateEscapeAction(o: { isComposing: boolean; dialogsAbove: boolean; voiceRecording: boolean }): 'ignore' | 'exit' {
+  return o.isComposing || o.dialogsAbove || o.voiceRecording ? 'ignore' : 'exit';
+}
+
+export interface ParsedAnnotationMessage {
+  kind: 'artifact' | 'preview';
+  question: string;
+  details: string;
+  title?: string;
+  version?: string;
+  folder?: string;
+  entry?: string;
+  page?: string;
+  target?: string;
+  area?: string;
+  elements?: string;
+  snippet?: string;
+}
+
+const unescapeXmlText = (s: string) => s.replace(/&(lt|gt|amp);/g, (_, m: string) => (m === 'lt' ? '<' : m === 'gt' ? '>' : '&'));
+
+/**
+ * Parses a submitted Point & ask user message (`artifactAnnotationDraft` or `previewAnnotationDraft`)
+ * into the user's question and structured selection metadata so the chat stream renders a clean
+ * question + selected-region screenshot card while keeping the raw message format for agents.
+ */
+export function parseAnnotationMessage(text: string): ParsedAnnotationMessage | undefined {
+  const trimmed = text.trimEnd();
+  let kind: 'artifact' | 'preview';
+  let openTag: string;
+  let closeTag: string;
+  if (trimmed.endsWith('</artifact_annotation>')) {
+    kind = 'artifact';
+    openTag = '\n<artifact_annotation>\n\n';
+    closeTag = '\n\n</artifact_annotation>';
+  } else if (trimmed.endsWith('</preview_annotation>')) {
+    kind = 'preview';
+    openTag = '\n<preview_annotation>\n\n';
+    closeTag = '\n\n</preview_annotation>';
+  } else {
+    return undefined;
+  }
+  const openIdx = trimmed.lastIndexOf(openTag);
+  const closeIdx = trimmed.length - closeTag.length;
+  if (openIdx < 0 || closeIdx < openIdx + openTag.length || trimmed.slice(closeIdx) !== closeTag) return undefined;
+  const question = trimmed.slice(0, openIdx).trim();
+  const rawBody = trimmed.slice(openIdx + openTag.length, closeIdx);
+  if (!rawBody.trim()) return undefined;
+  const lines = rawBody.split('\n').map((line) => unescapeXmlText(line.startsWith('    ') ? line.slice(4) : line));
+  const details = lines.join('\n').trim();
+  if (!details) return undefined;
+
+  const meta: Partial<ParsedAnnotationMessage> = {};
+  for (const line of lines) {
+    const colon = line.indexOf(': ');
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon);
+    const val = line.slice(colon + 2).trim();
+    if (!val) continue;
+    if (key === 'Title' && !meta.title) meta.title = val;
+    else if (key === 'Version' && !meta.version) meta.version = val;
+    else if (key === 'Folder' && !meta.folder) meta.folder = val;
+    else if (key === 'Entry' && !meta.entry) meta.entry = val;
+    else if (key === 'Page' && !meta.page) meta.page = val;
+    else if (key === 'Target' && !meta.target) meta.target = val;
+    else if (key === 'Area' && !meta.area) meta.area = val;
+    else if (key === 'Elements in region' && !meta.elements) meta.elements = val;
+    else if (key === 'Snippet' && !meta.snippet) meta.snippet = val;
+  }
+  return { kind, question, details, ...meta };
+}
+
+/**
+ * Separates a Point & ask screenshot attachment (`point-and-ask-*.png`) from other user attachments
+ * so the chat bubble renders it inline inside the Point & ask UI card without duplicating it above.
+ */
+export function splitAnnotationAttachments<T extends { id: string; name: string; mimeType: string }>(
+  attachments: readonly T[],
+  isAnnotation: boolean,
+): { screenshot?: T; rest: T[] } {
+  if (!isAnnotation) return { rest: [...attachments] };
+  let screenshot: T | undefined;
+  const rest: T[] = [];
+  for (const item of attachments) {
+    if (!screenshot && isInlineImage(item.mimeType) && item.name.toLowerCase().startsWith(ANNOTATION_ATTACHMENT_PREFIX)) {
+      screenshot = item;
+    } else {
+      rest.push(item);
+    }
+  }
+  return { ...(screenshot ? { screenshot } : {}), rest };
 }
