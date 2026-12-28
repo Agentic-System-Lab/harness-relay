@@ -43,6 +43,8 @@ import { buildSideFollowUpPrompt, formatSideFollowUpSteps } from '../src/server/
 import { Hub } from '../src/server/hub';
 import { ProviderService } from '../src/server/providers';
 import {
+  AgentRunError,
+  Orchestrator,
   Store,
   agentMessages,
   calls,
@@ -1356,6 +1358,298 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
       expect(existsSync(sideRootDir)).toBe(false);
     } finally {
       runners.grok = origGrok;
+    }
+  });
+
+  it('auto-retries transient failures with persisted notices, supports manual retry HTTP API, and auto-resumes across restart bounded by restartResumes', async () => {
+    settings.setLimits({ turnRetries: 2, modelSwitches: 1, restartResumes: 2 });
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    fake.reply = () => 'Initial team reply for recovery testing.';
+    await orchestrator.send(conv.id, 'Give me an overview');
+    await finish(conv.id);
+    const reply = agentMessages(conv)[0]!;
+    const agent = conv.agents.find((a) => reply.author.kind === 'agent' && a.id === reply.author.agentId)!;
+    const providerKey = agent.provider as keyof typeof runners;
+    const origRunner = runners[providerKey];
+    const app = createApp({ auth: null, store, orchestrator, settings, hub: new Hub(), providers: new ProviderService(settings) });
+    const HOST = { host: '127.0.0.1:8787' };
+
+    try {
+      // 1. Transient connection drop -> auto-retries, persists recovery notice, and finishes cleanly.
+      let attempts = 0;
+      runners[providerKey] = {
+        ...origRunner,
+        async run(opts) {
+          attempts++;
+          if (attempts === 1) throw new AgentRunError('ECONNRESET: connection dropped', false, undefined, 'connection');
+          opts.onEvent({ type: 'text', text: 'Side follow-up recovered automatically!' });
+          return { sessionId: 'side-rec-1' };
+        },
+      };
+      const sent = await orchestrator.sendSideFollowUp(conv.id, {
+        messageId: reply.id,
+        text: 'Explain retry handling',
+      });
+      await orchestrator.sideFollowUpsSettled();
+      const th1 = store.get(conv.id)!.sideFollowUps!.find((t) => t.id === sent.threadId)!;
+      expect(attempts).toBe(2);
+      expect(th1.messages[1]!.status).toBe('done');
+      expect(th1.messages[1]!.text).toBe('Side follow-up recovered automatically!');
+      expect(th1.messages[1]!.notices?.length).toBeGreaterThanOrEqual(1);
+
+      // 2. Permanent failure -> manual POST .../retry succeeds with a new UUID while keeping user question intact.
+      let failMode = true;
+      runners[providerKey] = {
+        ...origRunner,
+        async run(opts) {
+          if (failMode) throw new AgentRunError('503 overloaded', false, undefined, 'overloaded');
+          opts.onEvent({ type: 'text', text: 'Side follow-up manual retry succeeded!' });
+          return { sessionId: 'side-rec-2' };
+        },
+      };
+      const sent2 = await orchestrator.sendSideFollowUp(conv.id, {
+        messageId: reply.id,
+        threadId: th1.id,
+        text: 'Retry this private follow-up',
+      });
+      await orchestrator.sideFollowUpsSettled();
+      const failedTh = store.get(conv.id)!.sideFollowUps!.find((t) => t.id === th1.id)!;
+      const failedAgent = failedTh.messages.find((m) => m.id === sent2.agentMessageId)!;
+      expect(failedAgent.status).toBe('error');
+
+      const postHeaders = { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' };
+      // Refusals: done message (409), user message (409), missing message (404).
+      expect(
+        (
+          await app.request(`/api/conversations/${conv.id}/side-follow-ups/${th1.id}/messages/${th1.messages[1]!.id}/retry`, {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await app.request(`/api/conversations/${conv.id}/side-follow-ups/${th1.id}/messages/${sent2.userMessageId}/retry`, {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await app.request(`/api/conversations/${conv.id}/side-follow-ups/${th1.id}/messages/missing-side-id/retry`, {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(404);
+
+      failMode = false;
+      const retryRes = await app.request(`/api/conversations/${conv.id}/side-follow-ups/${th1.id}/messages/${failedAgent.id}/retry`, {
+        method: 'POST',
+        headers: postHeaders,
+      });
+      expect(retryRes.status).toBe(202);
+      const retryBody = (await retryRes.json()) as { agentMessageId: string };
+      expect(retryBody.agentMessageId).not.toBe(failedAgent.id);
+      await orchestrator.sideFollowUpsSettled();
+
+      const retriedMsg = store
+        .get(conv.id)!
+        .sideFollowUps!.find((t) => t.id === th1.id)!
+        .messages.find((m) => m.id === retryBody.agentMessageId)!;
+      expect(retriedMsg.status).toBe('done');
+      expect(retriedMsg.text).toBe('Side follow-up manual retry succeeded!');
+
+      // 3. Clean server shutdown preserves 'streaming', and restart resumeInterrupted() auto-continues and completes!
+      let releaseHold!: () => void;
+      let enteredHold!: () => void;
+      const holdEntered = new Promise<void>((r) => {
+        enteredHold = r;
+      });
+      runners[providerKey] = {
+        ...origRunner,
+        async run(opts) {
+          enteredHold();
+          await new Promise<void>((resolve) => {
+            releaseHold = resolve;
+            if (opts.signal.aborted) return resolve();
+            opts.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new AgentRunError('aborted', true);
+        },
+      };
+      const held = await orchestrator.sendSideFollowUp(conv.id, {
+        messageId: reply.id,
+        threadId: th1.id,
+        text: 'Continue this side follow-up after restart',
+      });
+      await holdEntered;
+      orchestrator.stopAll();
+      releaseHold?.();
+      await orchestrator.sideFollowUpsSettled();
+
+      // Still 'streaming' in SQLite!
+      const rawStatus = (
+        db.prepare('SELECT status FROM side_follow_up_messages WHERE id = ?').get(held.agentMessageId) as { status: string }
+      ).status;
+      expect(rawStatus).toBe('streaming');
+
+      runners[providerKey] = {
+        ...origRunner,
+        async run(opts) {
+          opts.onEvent({ type: 'text', text: 'Side follow-up finished after restart!' });
+          return { sessionId: 'side-rec-3' };
+        },
+      };
+      const store2 = new Store(db);
+      const orch2 = new Orchestrator(store2, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: store2.listPresets() }),
+      });
+      orch2.retryWaitMs = () => 0;
+      await orch2.resumeInterrupted();
+      await orch2.sideFollowUpsSettled();
+
+      const resumedMsg = store2
+        .get(conv.id)!
+        .sideFollowUps!.find((t) => t.id === th1.id)!
+        .messages.find((m) => m.id === held.agentMessageId)!;
+      expect(resumedMsg.status).toBe('done');
+      expect(resumedMsg.text).toBe('Side follow-up finished after restart!');
+      expect(resumedMsg.notices?.length).toBeGreaterThanOrEqual(1);
+      // Restart resume of the latest turn replaces any stale saved session with the newly created session.
+      expect(store2.getSideFollowUpSession(conv.id, th1.id)).toBe('side-rec-3');
+
+      // 4. User Stop immediately followed by server shutdown persists 'aborted' synchronously and never auto-resumes on restart.
+      let releaseStopRace!: () => void;
+      let enteredStopRace!: () => void;
+      const stopRaceEntered = new Promise<void>((r) => {
+        enteredStopRace = r;
+      });
+      runners[providerKey] = {
+        ...origRunner,
+        async run(opts) {
+          enteredStopRace();
+          await new Promise<void>((resolve) => {
+            releaseStopRace = resolve;
+            if (opts.signal.aborted) return resolve();
+            opts.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new AgentRunError('aborted', true);
+        },
+      };
+      const stoppedBeforeShutdown = await orch2.sendSideFollowUp(conv.id, {
+        messageId: reply.id,
+        threadId: th1.id,
+        text: 'Stop then immediately shut down',
+      });
+      await stopRaceEntered;
+      expect(orch2.stopSideFollowUp(conv.id, th1.id)).toBe(true);
+      orch2.stopAll();
+      releaseStopRace?.();
+      await orch2.sideFollowUpsSettled();
+      expect(
+        (
+          db.prepare('SELECT status FROM side_follow_up_messages WHERE id = ?').get(stoppedBeforeShutdown.agentMessageId) as {
+            status: string;
+          }
+        ).status,
+      ).toBe('aborted');
+
+      let unexpectedResumeCalls = 0;
+      runners[providerKey] = {
+        ...origRunner,
+        async run() {
+          unexpectedResumeCalls++;
+          return {};
+        },
+      };
+      const store3 = new Store(db);
+      const orch3 = new Orchestrator(store3, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: store3.listPresets() }),
+      });
+      await orch3.resumeInterrupted();
+      await orch3.sideFollowUpsSettled();
+      expect(unexpectedResumeCalls).toBe(0);
+
+      // 5. Pausing the member's provider while sleeping in retry backoff aborts immediately without spawning a 2nd CLI attempt.
+      let pauseBackoffCalls = 0;
+      let enteredBackoff!: () => void;
+      const backoffEntered = new Promise<void>((r) => {
+        enteredBackoff = r;
+      });
+      orch3.retryWaitMs = () => {
+        enteredBackoff();
+        return 10_000;
+      };
+      runners[providerKey] = {
+        ...origRunner,
+        async run() {
+          pauseBackoffCalls++;
+          throw new AgentRunError('ECONNRESET: transient drop', false, undefined, 'connection');
+        },
+      };
+      const pausedTurn = await orch3.sendSideFollowUp(conv.id, {
+        messageId: reply.id,
+        threadId: th1.id,
+        text: 'Pause during retry backoff',
+      });
+      await backoffEntered;
+      settings.update(providerKey, { paused: true });
+      orch3.pauseProvider(agent.provider);
+      await orch3.sideFollowUpsSettled();
+      expect(pauseBackoffCalls).toBe(1);
+      const pausedMsg = store3
+        .get(conv.id)!
+        .sideFollowUps!.find((t) => t.id === th1.id)!
+        .messages.find((m) => m.id === pausedTurn.agentMessageId)!;
+      expect(pausedMsg.status).toBe('error');
+      expect(pausedMsg.error).toBeTruthy();
+
+      // 6. User Stop followed immediately by Retry while the old CLI is still exiting never resurrects the replaced SQLite row.
+      settings.update(providerKey, { paused: false });
+      orch3.retryWaitMs = () => 0;
+      let releaseOldCli!: () => void;
+      let enteredOldCli!: () => void;
+      const oldCliEntered = new Promise<void>((r) => {
+        enteredOldCli = r;
+      });
+      let oldCliActive = true;
+      runners[providerKey] = {
+        ...origRunner,
+        async run(opts) {
+          if (oldCliActive) {
+            oldCliActive = false;
+            enteredOldCli();
+            await new Promise<void>((resolve) => {
+              releaseOldCli = resolve;
+            });
+            throw new AgentRunError('aborted', true);
+          }
+          opts.onEvent({ type: 'text', text: 'Immediate retry after stop succeeded!' });
+          return { sessionId: 'side-rec-after-stop' };
+        },
+      };
+      const stoppingTurn = await orch3.sendSideFollowUp(conv.id, {
+        messageId: reply.id,
+        threadId: th1.id,
+        text: 'Stop then immediately retry',
+      });
+      await oldCliEntered;
+      expect(orch3.stopSideFollowUp(conv.id, th1.id)).toBe(true);
+      const immediateRetry = await orch3.retrySideFollowUp(conv.id, th1.id, stoppingTurn.agentMessageId);
+      releaseOldCli();
+      await orch3.sideFollowUpsSettled();
+      expect(db.prepare('SELECT id FROM side_follow_up_messages WHERE id = ?').get(stoppingTurn.agentMessageId)).toBeUndefined();
+      const afterStopRetry = store3
+        .get(conv.id)!
+        .sideFollowUps!.find((t) => t.id === th1.id)!
+        .messages.find((m) => m.id === immediateRetry.agentMessageId)!;
+      expect(afterStopRetry.status).toBe('done');
+      expect(afterStopRetry.text).toBe('Immediate retry after stop succeeded!');
+    } finally {
+      runners[providerKey] = origRunner;
+      settings.update(providerKey, { paused: false });
     }
   });
 });

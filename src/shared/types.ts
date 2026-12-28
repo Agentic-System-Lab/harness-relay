@@ -5548,6 +5548,8 @@ export interface SideFollowUpMessage {
   createdAt: number;
   status: 'streaming' | 'done' | 'error' | 'aborted';
   error?: string;
+  /** Recovery notices recorded while retrying, switching models/accounts, or resuming after a restart. */
+  notices?: string[];
   meta?: MessageMeta;
 }
 
@@ -6326,6 +6328,8 @@ export interface ProjectAskMessage {
   attachments?: Extract<MessagePart, { type: 'attachment' }>[];
   status: ProjectAskMessageStatus;
   error?: string;
+  /** Recovery notices recorded while retrying, switching models/accounts, or resuming after a restart. */
+  notices?: string[];
   suggestedTasks?: ProjectAskSuggestedTask[];
   suggestedAdjustment?: ProjectAskSuggestedAdjustment;
   createdAt: number;
@@ -6426,6 +6430,8 @@ export interface WorkspaceAskMessage {
   attachments?: Extract<MessagePart, { type: 'attachment' }>[];
   status: WorkspaceAskMessageStatus;
   error?: string;
+  /** Recovery notices recorded while retrying, switching models/accounts, or resuming after a restart. */
+  notices?: string[];
   routes?: WorkspaceAskRoute[];
   createdAt: number;
   meta?: MessageMeta;

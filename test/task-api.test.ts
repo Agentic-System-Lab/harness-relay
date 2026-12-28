@@ -450,7 +450,9 @@ describe('task groups API', () => {
     store.setTaskPlan(plain.id, { state: 'planning', mode: 'review', at: 1 });
     const older = await taskGroup('Old launch');
     store.setTaskPlan(older.id, { state: 'starting', mode: 'auto', at: 2, threads: [{ title: 'Task', purpose: '', message: 'Read it' }] });
-    new Orchestrator(store, new Hub(), new SettingsStore(openDatabase(':memory:')));
+    const freshSettings = new SettingsStore(openDatabase(':memory:'));
+    freshSettings.setLimits({ restartResumes: 0 });
+    await new Orchestrator(store, new Hub(), freshSettings).resumeInterrupted();
     for (const { id } of [plain, older]) {
       expect(store.taskBoard(id)?.plan).toMatchObject({ state: 'failed', error: expect.any(String) });
       expect(store.taskThreads(id)).toEqual([]);

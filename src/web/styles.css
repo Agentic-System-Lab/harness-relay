@@ -16744,6 +16744,40 @@ mark.side-follow-up-mark:focus-visible {
   color: var(--muted);
 }
 
+.side-follow-up-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.side-follow-up-notices .msg-notice {
+  margin: 0;
+}
+
+.side-follow-up-retry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.side-follow-up-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .side-follow-up-retry-btn {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+}
+
 .side-follow-up-msg-foot {
   display: flex;
   align-items: center;

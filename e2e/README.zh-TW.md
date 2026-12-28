@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 78 個 spec 檔、940 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 78 個 spec 檔、942 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -82,8 +82,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 24 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts) | 67 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
-| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 23 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts) | 68 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 24 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
@@ -814,7 +814,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [尚未加入任何可用成員時，快速問首席成員顯示引導空狀態](specs/workspace-ask.spec.ts) | — | 沒有任何可用成員時，打開**問首席成員**會隱藏範例提問與輸入框，改顯示**加入第一位成員**（直達 `#/settings/overview`）與**瀏覽功能導覽**（直接開啟導覽）。 |
 | [快速問首席成員在 320px、390px、768px 與 1280px 中英文深淺色皆零橫向溢位](specs/workspace-ask.spec.ts) | Claude Code | 在繁中淺色與英文深色下點選範例提問產生回覆與導向卡，驗證 1280×800、768×1024、390×844 與 320×568 頁面與右側面板皆無橫向溢位。 |
 | [快速問首席成員支援檔案、圖片、剪貼簿貼上與資料夾上傳、預覽、下載、編輯保留與清除清理](specs/workspace-ask.spec.ts) | Claude Code | 透過 `.attach-picker` 上傳文字檔與 PNG 圖片、`webkitdirectory` 上傳多層資料夾、並在輸入框以剪貼簿貼上檔案，驗證 `.attach-tray` 預覽、使用者訊息泡泡內圖片／檔案／ZIP 標籤、`/api/workspace/ask/attachments/:id` 正常回傳 200、純附件無文字送出、重整保留、原地編輯保留原附件並允許清空文字重送且清除被截斷輪次，以及按**清除紀錄**後自磁碟清理檔案（404）。 |
-| [快速問首席成員於行動裝置維持 ≥ 44px 觸控目標，點擊導向卡自動關閉覆蓋層](specs/workspace-ask.spec.ts) | Claude Code | 於 Pixel 7 模擬裝置驗證側邊欄**問首席成員**按鈕、範例提問、附件按鈕、麥克風按鈕、送出按鈕與導向卡皆達 ≥ 44px 觸控高度且無橫向溢位，點擊導向卡會關閉全螢幕覆蓋層並導向目標頁面。 |
+| [快速問首席成員於暫時性連線失敗自動重試顯示恢復提示，並於失敗後提供單鍵重試](specs/workspace-ask.spec.ts) | Claude Code | 驗證 `e2e:askconn=once` 發生連線中斷時自動重試並顯示 `.msg-notice` 恢復提示後順利完成，且 `e2e:askfail=once` 失敗時顯示錯誤訊息與**重試**按鈕，點擊後原題重新回答成功並在 320px 維持零橫向溢位。 |
+| [快速問首席成員於行動裝置維持 ≥ 44px 觸控目標，點擊導向卡自動關閉覆蓋層](specs/workspace-ask.spec.ts) | Claude Code | 於 Pixel 7 模擬裝置驗證側邊欄**問首席成員**按鈕、範例提問、附件按鈕、麥克風按鈕、送出按鈕、**重試**按鈕與導向卡皆達 ≥ 44px 觸控高度且無橫向溢位，點擊導向卡會關閉全螢幕覆蓋層並導向目標頁面。 |
 
 ## 專案
 
@@ -851,7 +852,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [情境捷徑「請首席成員診斷卡關」與「請首席成員整理優先順序」](specs/project-ask.spec.ts) | Claude Code | 驗證無卡關的 100% 專案不顯示兩處捷徑；新增卡住卡片或待確認專案調整建議後顯示對應捷徑並將空白面板情境範例切換為卡關情境，點擊後帶入脈絡自動展開右側面板且不喚醒任務。 |
 | [頁首「問首席成員」按鈕的跨重整未讀與失敗狀態持久化](specs/project-ask.spec.ts) | Claude Code | 送出慢速問答並於串流中先關閉面板，待背景完成後驗證頁首**問首席成員**按鈕顯示未讀綠點且於整頁重新整理後仍保留，點擊開啟回答後永久清除；並驗證手動停止（aborted）不顯示未讀點，背景失敗（error）跨重整保留紅點。 |
 | [置頂工具列專案圖示與單列「問首席成員」、「檔案」、「專案設定」（桌面至手機）](specs/project-ask.spec.ts) | Claude Code | 驗證於 1280px、768px、390px、320px 在頁首與往下捲動後的頂端 `.task-band.named` 工具列中，**問首席成員**、**檔案**與**專案設定**始終排在同一列且可直接點擊，專案圖示顯示於專案名稱前方，零橫向溢位。 |
-| [詢問整個專案在手機與平板上的觸控目標與一致脈絡間距](specs/project-ask.spec.ts) | Claude Code | 在 Pixel 7 觸控裝置（412px 手機與 768×1024 平板）確認送出詢問立即開啟全螢幕回答視窗，驗證頁首**問首席成員**按鈕、**請首席成員診斷卡關**、**請首席成員整理優先順序**、收件人選單、附件按鈕、詢問送出按鈕、關閉後的專案訊息查看回答連結（含再次點擊重新開啟）、歷史問答切換膠囊、「在專案訊息中顯示」按鈕與建議任務／調整按鈕皆達 ≥ 44px 觸控高度，右側面板標題列按鈕（**刪除**、**新問題**、**關閉**）維持等高 ≤ 30px 視覺尺寸並透過互不重疊的 `::after` 達 ≥ 44×44px 觸控範圍，同時 `.side-follow-up-context` 垂直間距與桌面版保持一致且整頁與 `.side-follow-up-messages` 內部皆零橫向溢位。 |
+| [詢問整個專案於暫時性連線失敗自動重試顯示恢復提示，並於失敗後提供單鍵重試且不喚醒任務](specs/project-ask.spec.ts) | Claude Code | 驗證 `e2e:askconn=once` 發生連線中斷時自動重試並顯示 `.msg-notice` 恢復提示後順利完成，且 `e2e:askfail=once` 失敗時顯示錯誤訊息與**重試**按鈕，點擊後原題重新回答成功並在 320px 維持零橫向溢位，全程絕不喚醒任何執行任務。 |
+| [詢問整個專案在手機與平板上的觸控目標與一致脈絡間距](specs/project-ask.spec.ts) | Claude Code | 在 Pixel 7 觸控裝置（412px 手機與 768×1024 平板）確認送出詢問立即開啟全螢幕回答視窗，驗證頁首**問首席成員**按鈕、**請首席成員診斷卡關**、**請首席成員整理優先順序**、收件人選單、附件按鈕、詢問送出按鈕、關閉後的專案訊息查看回答連結（含再次點擊重新開啟）、歷史問答切換膠囊、「在專案訊息中顯示」按鈕、建議任務／調整按鈕與**重試**按鈕皆達 ≥ 44px 觸控高度，右側面板標題列按鈕（**刪除**、**新問題**、**關閉**）維持等高 ≤ 30px 視覺尺寸並透過互不重疊的 `::after` 達 ≥ 44×44px 觸控範圍，同時 `.side-follow-up-context` 垂直間距與桌面版保持一致且整頁與 `.side-follow-up-messages` 內部皆零橫向溢位。 |
 | 搜尋較早的專案訊息並查看前後文 | — | 驗證最新 100 則專案訊息預設為**最新優先**（`Follow-up 99` 在最上方、`Follow-up 0` 在最下方）且可透過**排序**選單切換為**最舊優先**與切回，在 100 則預覽之外仍能以中文字串或不分大小寫的英文搜尋，依傳送者與收件任務篩選，點選命中項目可查看相鄰訊息，返回後保留查詢。 |
 | 任務等使用者允許指令時列在待我處理，直到做出決定 | Claude Code | 專案任務的成員要求執行指令時，任務顯示 **需要你決定**，**待我處理** 數量為 1 並以任務名稱列出它；它的 **前往決定**（Review decision）連結打開對話，在那裡按 **允許** 後回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle）。 |
 | Relay 在接力上限停下的任務列在待我處理，直到使用者讓團隊繼續 | Claude Code | 專案裡一個接力模式、兩位成員、只能交棒一次的任務（`e2e:handoff=Bob`），以 Relay 的說明 *Reached the relay limit (1 hand-offs)* 結束。看板上它那一列顯示 **交還給你**（Back to you），**待我處理** 數量為 1，以任務名稱與交還原因（*Back to you: relay reached its hand-off limit; paused for you to check in.*）列出它；它的 **前往接手**（Pick it up）連結（*Pick it up: Release notes*）打開對話。在那裡按 **讓團隊繼續**（Let the team continue）、隊長再回答一次後，回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle），那一列也不再顯示 **交還給你**。 |

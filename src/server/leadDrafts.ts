@@ -9,6 +9,7 @@ import {
   isOpenProvider,
   REVISE_REQUEST_MAX,
   cwdsOf,
+  isEffortAllowed,
   resolveRunEffort,
   type Permission,
   type ChecksDraftRequest,
@@ -21,6 +22,8 @@ import {
   type ProjectAskReply,
   type ProjectBriefDraft,
   type Provider,
+  type ProviderModels,
+  type RunErrorKind,
   type ScheduleDraftRequest,
   type ScheduleRevision,
   type ScheduleUpdate,
@@ -38,6 +41,7 @@ import { CHECKS_BRIEFING, CHECKS_SCHEMA, buildChecksPrompt, decideChecks, type C
 import { questionDir } from './cliSubModel';
 import { HttpError } from './errors';
 import { ORGANIZER_BRIEFING, ORGANIZE_LIMITS, ORGANIZE_SCHEMA, buildOrganizePrompt, decideOrganize } from './grouping';
+import { TurnHeartbeat } from './heartbeat';
 import { t } from './i18n';
 import {
   TEMPLATE_BRIEFING,
@@ -49,6 +53,7 @@ import {
   teamSettings,
   type PlannerContext,
 } from './planner';
+import { withOutputActivity } from './process';
 import { RUN_TMP_PREFIXES, agentProtectedReads, patternPath, protectedReads } from './protect';
 import {
   ADJUSTMENT_BRIEFING,
@@ -98,6 +103,18 @@ import {
 import { SCHEDULE_BRIEFING, SCHEDULE_SCHEMA, buildSchedulePrompt, decideSchedule } from './scheduleDraft';
 import { DATA_DIR, type SettingsStore } from './settings';
 import type { Store } from './store';
+import {
+  RETRIED_KINDS,
+  SWITCHED_KINDS,
+  assignmentKey,
+  classifyRunError,
+  effectiveAssignment,
+  fallbackChoices,
+  recoveryStep,
+  retryDelayMs as turnRetryDelayMs,
+  type AccountModels,
+  type Assignment,
+} from './turnRecovery';
 import { serverTimeZone, validDirectories, validateAgents, validateChecks } from './validate';
 
 /*
@@ -119,6 +136,24 @@ export type DraftKind = 'template' | 'checks' | 'schedule' | 'groups' | 'project
 /** What the drafts need of the planner: what the lead may staff a team with (`PlannerSource.context`). */
 export interface DraftPlanner {
   context(cwd?: string, addDirs?: readonly string[], checkUsage?: boolean, permission?: Permission): Promise<PlannerContext>;
+}
+
+export interface LeadRecoveryDeps {
+  catalogOf?: (p: Provider, account: string) => Promise<ProviderModels | undefined>;
+  accountsOf?: (p: Provider) => Promise<string[]>;
+  placeOf?: (p: Provider, model: string | undefined) => string;
+  cooling?: (p: Provider, a: Assignment) => { until: number; kind: RunErrorKind } | undefined;
+  passOver?: (p: Provider, a: Assignment, kind: RunErrorKind) => void;
+  passedOverKeys?: () => string[];
+  retryWaitMs?: (n: number) => number;
+  withProviderAbort?: <T>(
+    p: Provider,
+    signal: AbortSignal | undefined,
+    fn: (signal: AbortSignal, pauseAbort: AbortController) => Promise<T>,
+  ) => Promise<T>;
+  onAuthExpired?: (p: Provider, account: string, detail: string) => void;
+  onAuthSucceeded?: (p: Provider, account: string) => void;
+  clock?: () => number;
 }
 
 interface DraftRun {
@@ -148,6 +183,10 @@ interface DraftRun {
   permission?: Permission;
   /** Optional incremental raw text callback invoked as the lead CLI streams output. */
   onText?: (rawSoFar: string) => void;
+  /** Called before a retry/switch attempt resets the streamed text buffer. */
+  onResetStream?: () => void;
+  /** Called when a recovery action occurs (retrying after a transient failure, or switching models/accounts). */
+  onNotice?: (text: string) => void;
   /** Whether the draft starts with a fresh agent state (defaults to `true`). */
   freshState?: boolean;
   signal?: AbortSignal;
@@ -183,6 +222,8 @@ export class LeadDrafts {
     private tmp = draftsDir(),
     /** The reasoning effort the lead agent runs at (`Orchestrator.effortFor`). */
     private effortFor?: (p: Provider, model: string | undefined, chosen?: string, account?: string) => Promise<string | undefined>,
+    /** Shared turn-recovery, cooldown, backoff, and pause-abort hooks from `Orchestrator`. */
+    private recovery?: LeadRecoveryDeps,
   ) {
     // Left by drafts a server stopped during: none runs yet.
     clearDraftDirs(this.tmp);
@@ -419,6 +460,8 @@ export class LeadDrafts {
       askId?: string;
       excludeMessageId?: string;
       onPartialAnswer?: (text: string) => void;
+      onNotice?: (text: string) => void;
+      onResetStream?: () => void;
       attachments?: readonly AttachmentPart[];
     } = {},
   ): Promise<ProjectAskReply> {
@@ -464,8 +507,13 @@ export class LeadDrafts {
       systemPrompt: PROJECT_ASK_BRIEFING,
       outputSchema: PROJECT_ASK_SCHEMA,
       signal,
+      ...(opts.onNotice ? { onNotice: opts.onNotice } : {}),
       ...(opts.onPartialAnswer
         ? {
+            onResetStream: () => {
+              lastStreamed = '';
+              opts.onResetStream?.();
+            },
             onText: (rawSoFar) => {
               const partial = extractStreamingJsonAnswer(rawSoFar, knownSecretValues, PROJECT_ASK_LIMITS.answerChars);
               if (partial && partial !== lastStreamed) {
@@ -494,6 +542,7 @@ export class LeadDrafts {
     signal?: AbortSignal,
     onPartialAnswer?: (text: string) => void,
     attachments?: readonly AttachmentPart[],
+    opts: { onNotice?: (text: string) => void; onResetStream?: () => void } = {},
   ): Promise<WorkspaceAskReply> {
     const known = input.knownSecretValues ?? [];
     const ctx = workspaceAskContext(input);
@@ -526,8 +575,13 @@ export class LeadDrafts {
       systemPrompt: policy.attachesUserUploads && uploadsAllowed ? WORKSPACE_ASK_FILES_BRIEFING : WORKSPACE_ASK_BRIEFING,
       outputSchema: WORKSPACE_ASK_SCHEMA,
       signal,
+      ...(opts.onNotice ? { onNotice: opts.onNotice } : {}),
       ...(onPartialAnswer
         ? {
+            onResetStream: () => {
+              lastStreamed = '';
+              opts.onResetStream?.();
+            },
             onText: (rawSoFar) => {
               const partial = extractStreamingJsonAnswer(rawSoFar, known);
               if (partial && partial !== lastStreamed) {
@@ -585,13 +639,22 @@ export class LeadDrafts {
     if (signal.aborted) throw stopped();
     const leadKind = d.dataOnly ? ('data-draft' as const) : d.projectGroup ? ('project-draft' as const) : ('draft' as const);
     const lead = this.settings.leadFor(leadKind);
+    const leadLabel = () => providerLabel(lead.provider, this.settings.customAcp.list());
     if (this.settings.isProviderPaused(lead.provider)) {
-      throw new HttpError(409, t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+      throw new HttpError(409, t().leadPaused(leadLabel()));
     }
     let staged: Awaited<ReturnType<typeof stageProjectRunInputs>>;
     let own: ReturnType<typeof questionDir> | undefined;
-    const started = Date.now();
+    const now = this.recovery?.clock ?? Date.now;
+    const started = now();
     let reply = '';
+    const spent: { costUsd?: number; inputTokens?: number; outputTokens?: number } = {};
+    const addDraftUsage = (u?: { costUsd?: number; inputTokens?: number; outputTokens?: number }) => {
+      if (!u) return;
+      if (u.costUsd !== undefined) spent.costUsd = (spent.costUsd ?? 0) + u.costUsd;
+      if (u.inputTokens !== undefined) spent.inputTokens = (spent.inputTokens ?? 0) + u.inputTokens;
+      if (u.outputTokens !== undefined) spent.outputTokens = (spent.outputTokens ?? 0) + u.outputTokens;
+    };
     try {
       staged = d.projectGroup ? await stageProjectRunInputs(this.store, d.projectGroup, d.projectAskUploads) : undefined;
       if (signal.aborted) throw stopped();
@@ -640,63 +703,226 @@ export class LeadDrafts {
               ...(rootDenied ?? []),
             ]
           : undefined;
-      const model = await this.modelFor(lead.provider, lead.model, lead.account);
-      const effort = this.effortFor
-        ? await this.effortFor(lead.provider, model, lead.effort, lead.account)
-        : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
       const runner = runnerFor(lead.provider, this.settings.customAcp);
       if (!runner) throw new AgentRunError(t().unknownProvider(lead.provider));
       const useToolless =
         Boolean(d.dataOnly) && projectAskToolless(isSubModelCli(lead.provider), Boolean(projectRootDir), Boolean(goal), hasUploads);
-      const result = await runner.run({
-        bin: this.settings.bin(lead.provider),
-        env: this.settings.env(lead.provider, lead.account),
-        backends: this.settings.backendsFor(lead.provider),
-        // Never load project CLAUDE.md / hooks / MCP / rules when inspecting a project folder as untrusted data.
-        ...this.settings.leadRunNative(lead, d.dataOnly ? 'data-draft' : projectRootDir ? 'project-draft' : 'draft'),
-        sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: promptText + rootPrompt + (goal?.prompt ?? ''),
-        ...(protectedPaths ? { protectedPaths } : {}),
-        ...(readDirs.length ? { readDirs } : {}),
-        ...(effectiveAttachmentsDir ? { attachmentsDir: effectiveAttachmentsDir } : {}),
-        ...(images.length ? { images } : {}),
-        systemPrompt:
-          hasFiles || (hasUploads && d.filesSystemPrompt) ? (d.filesSystemPrompt ?? PROJECT_FILES_PLAN_BRIEFING) : d.systemPrompt,
-        ...(useToolless ? { toolless: true } : { outputSchema: d.outputSchema }),
-        cwd: d.cwds?.[0] ?? projectRootDir ?? goal?.cwd ?? own!.cwd,
-        ...(d.cwds && d.cwds.length > 1 ? { addDirs: d.cwds.slice(1) } : {}),
-        ...(d.ephemeralState ? {} : { stateKey: stateKeys.draft(d.key) }),
-        // Nothing of an earlier draft is read again: each one starts from the editor as it is.
-        freshState: d.freshState ?? true,
-        permission: d.permission ?? 'read-only',
-        timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-        model,
-        effort,
-        signal,
-        onEvent: (e) => {
-          if (e.type === 'text') {
-            reply += e.text;
-            d.onText?.(reply);
-          } else if (e.type === 'text_end') {
-            reply += '\n';
-            d.onText?.(reply);
+      const limits = this.settings.limits();
+      const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+        catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+      const effectiveOf = async (a: Assignment) => {
+        const catalog = this.recovery?.catalogOf ? await this.recovery.catalogOf(lead.provider, a.account) : undefined;
+        return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+      };
+      const triedAssignments = new Set<string>();
+      const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) => {
+        if (!this.recovery?.accountsOf) return [];
+        return fallbackChoices({
+          provider: lead.provider,
+          kind,
+          current,
+          accounts: await this.recovery.accountsOf(lead.provider),
+          models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+          placeOf: (m) => this.recovery?.placeOf?.(lead.provider, m) ?? '',
+          passedOver: new Set([...triedAssignments, ...(this.recovery.passedOverKeys?.() ?? [])]),
+        });
+      };
+      const named = (a: Assignment, withAccount: boolean) =>
+        t().assignment(
+          a.model || t().defaultModelLabel,
+          withAccount ? this.settings.accountLabel(lead.provider, a.account) || t().defaultAccountLabel : undefined,
+        );
+
+      let account = this.settings.resolveAccount(lead.provider, lead.account);
+      let modelChoice: string | undefined = lead.model;
+      let effortChoice: string | undefined = lead.effort;
+      let retries = 0;
+      let switches = 0;
+
+      // If the lead's primary model/account is already cooling down, route around it right away (bounded by `modelSwitches`).
+      if (limits.modelSwitches > 0 && this.recovery?.cooling) {
+        const initialModel = await this.modelFor(lead.provider, modelChoice, account);
+        const { current, catalog } = await effectiveOf({ account, model: initialModel });
+        const cooling = this.recovery.cooling(lead.provider, current);
+        if (cooling && switches < limits.modelSwitches) {
+          const choices = await fallbacksFor(cooling.kind, current, catalog);
+          if (choices[0]) {
+            switches++;
+            const withAccount = choices[0].account !== account;
+            d.onNotice?.(t().turnPassedOver(t().runErrorKinds[cooling.kind], named(current, withAccount), named(choices[0], withAccount)));
+            account = choices[0].account;
+            modelChoice = choices[0].model;
+            const nextCatalog = withAccount && this.recovery.catalogOf ? await this.recovery.catalogOf(lead.provider, account) : catalog;
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
           }
-        },
-      });
-      if (signal.aborted) throw stopped();
-      let raw: Record<string, any>;
-      try {
-        raw = leadReply(reply, result.structured);
-      } catch (err) {
-        throw new HttpError(503, t().draftFailed((err as Error).message));
+        }
       }
+
+      let raw: Record<string, any> | undefined;
+      for (;;) {
+        if (signal.aborted) throw stopped();
+        if (this.settings.isProviderPaused(lead.provider)) {
+          throw new HttpError(409, t().leadPaused(leadLabel()));
+        }
+        const model = await this.modelFor(lead.provider, modelChoice, account);
+        const effort = this.effortFor
+          ? await this.effortFor(lead.provider, model, effortChoice, account)
+          : resolveRunEffort(undefined, model, effortChoice, this.settings.defaultEffort(lead.provider, account), lead.provider);
+        const { current: ranCurrent } = await effectiveOf({ account, model });
+        triedAssignments.add(assignmentKey(lead.provider, ranCurrent));
+        reply = '';
+        const attemptLead = { ...lead, account: account || undefined, model, effort };
+        const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
+        const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now });
+        let pausedDuringRun = false;
+        try {
+          const invoke = (runSignal: AbortSignal) =>
+            withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                runner.run({
+                  bin: this.settings.bin(lead.provider),
+                  env: this.settings.env(lead.provider, account),
+                  backends: this.settings.backendsFor(lead.provider),
+                  // Never load project CLAUDE.md / hooks / MCP / rules when inspecting a project folder as untrusted data.
+                  ...this.settings.leadRunNative(attemptLead, d.dataOnly ? 'data-draft' : projectRootDir ? 'project-draft' : 'draft'),
+                  sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+                  prompt: promptText + rootPrompt + (goal?.prompt ?? ''),
+                  ...(protectedPaths ? { protectedPaths } : {}),
+                  ...(readDirs.length ? { readDirs } : {}),
+                  ...(effectiveAttachmentsDir ? { attachmentsDir: effectiveAttachmentsDir } : {}),
+                  ...(images.length ? { images } : {}),
+                  systemPrompt:
+                    hasFiles || (hasUploads && d.filesSystemPrompt) ? (d.filesSystemPrompt ?? PROJECT_FILES_PLAN_BRIEFING) : d.systemPrompt,
+                  ...(useToolless ? { toolless: true } : { outputSchema: d.outputSchema }),
+                  cwd: d.cwds?.[0] ?? projectRootDir ?? goal?.cwd ?? own!.cwd,
+                  ...(d.cwds && d.cwds.length > 1 ? { addDirs: d.cwds.slice(1) } : {}),
+                  ...(d.ephemeralState ? {} : { stateKey: stateKeys.draft(d.key) }),
+                  // Nothing of an earlier draft is read again: each one starts from the editor as it is.
+                  freshState: d.freshState ?? true,
+                  permission: d.permission ?? 'read-only',
+                  timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+                  model,
+                  effort,
+                  signal: runSignal,
+                  onEvent: (e) => {
+                    heartbeat.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
+                    if (e.type === 'text') {
+                      reply += e.text;
+                      d.onText?.(reply);
+                    } else if (e.type === 'text_end') {
+                      reply += '\n';
+                      d.onText?.(reply);
+                    }
+                  },
+                }),
+            );
+          const result = await (this.recovery?.withProviderAbort
+            ? this.recovery.withProviderAbort(lead.provider, signal, (leadSignal, pauseAbort) => {
+                const attemptSignal = AbortSignal.any([leadSignal, heartbeat.signal]);
+                return invoke(attemptSignal).catch((err: unknown) => {
+                  if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringRun = true;
+                  throw err;
+                });
+              })
+            : invoke(AbortSignal.any([signal, heartbeat.signal])));
+          addDraftUsage(result);
+          if (heartbeat.timedOut && !signal.aborted && !pausedDuringRun) {
+            throw new AgentRunError(t().turnHeartbeatTimeout(heartbeatMin), false, undefined, 'connection');
+          }
+          if (signal.aborted) throw stopped();
+          if (pausedDuringRun || this.settings.isProviderPaused(lead.provider)) {
+            throw new HttpError(409, t().leadPaused(leadLabel()));
+          }
+          this.recovery?.onAuthSucceeded?.(lead.provider, account);
+          try {
+            raw = leadReply(reply, result.structured);
+          } catch (err) {
+            throw new HttpError(503, t().draftFailed((err as Error).message));
+          }
+          break;
+        } catch (err) {
+          if (err instanceof AgentRunError && err.usage) addDraftUsage(err.usage);
+          const timedOut = heartbeat.timedOut && !signal.aborted && !pausedDuringRun;
+          const runErr = timedOut ? new AgentRunError(t().turnHeartbeatTimeout(heartbeatMin), false, undefined, 'connection') : err;
+          if (pausedDuringRun || (this.settings.isProviderPaused(lead.provider) && !signal.aborted)) {
+            throw new HttpError(409, t().leadPaused(leadLabel()));
+          }
+          if (signal.aborted || (runErr instanceof AgentRunError && runErr.aborted) || runErr instanceof HttpError) {
+            throw runErr;
+          }
+          const kind = classifyRunError((runErr as Error).message, runErr instanceof AgentRunError ? runErr.kind : undefined);
+          const { current, catalog } = await effectiveOf({ account, model });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said: false,
+              canContinue: false,
+              retries,
+              retryLimit: limits.turnRetries,
+              switches,
+              switchLimit: limits.modelSwitches,
+              hasFallback,
+            });
+          let step = stepOf(true);
+          const choices = step === 'switch' ? await fallbacksFor(kind, current, catalog) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
+          if (step === 'fail') {
+            if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= limits.turnRetries)) {
+              this.recovery?.passOver?.(lead.provider, current, kind);
+            }
+            if (kind === 'auth') this.recovery?.onAuthExpired?.(lead.provider, account, (runErr as Error).message);
+            throw runErr;
+          }
+          const why = t().runErrorKinds[kind];
+          console.warn(
+            `[drafts] lead ${d.key} failed (${kind}), ${step === 'retry' ? 'trying again' : 'switching model'}:`,
+            (runErr as Error).message,
+          );
+          if (step === 'retry') {
+            retries++;
+            const wait = (this.recovery?.retryWaitMs ?? turnRetryDelayMs)(retries);
+            d.onResetStream?.();
+            d.onNotice?.(t().turnRetrying(why, Math.round(wait / 1000), retries, limits.turnRetries));
+            const pausedError = () => new HttpError(409, t().leadPaused(leadLabel()));
+            await (this.recovery?.withProviderAbort
+              ? this.recovery.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+                  waitOrStopDraft(
+                    wait,
+                    waitSignal,
+                    () => pauseAbort.signal.aborted || this.settings.isProviderPaused(lead.provider),
+                    pausedError,
+                  ).catch((e) => {
+                    if (pauseAbort.signal.aborted && !signal.aborted) throw pausedError();
+                    throw e;
+                  }),
+                )
+              : waitOrStopDraft(wait, signal, () => this.settings.isProviderPaused(lead.provider), pausedError));
+          } else {
+            switches++;
+            this.recovery?.passOver?.(lead.provider, current, kind);
+            const next = choices[0]!;
+            const withAccount = next.account !== account;
+            d.onResetStream?.();
+            d.onNotice?.(t().turnSwitching(why, named(current, withAccount), named(next, withAccount)));
+            account = next.account;
+            modelChoice = next.model;
+            const nextCatalog = withAccount && this.recovery?.catalogOf ? await this.recovery.catalogOf(lead.provider, account) : catalog;
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
+        } finally {
+          heartbeat.dispose();
+        }
+      }
+
       return {
-        raw,
+        raw: raw!,
         meta: {
-          durationMs: Date.now() - started,
-          costUsd: result.costUsd,
-          inputTokens: result.inputTokens,
-          outputTokens: result.outputTokens,
+          durationMs: now() - started,
+          ...(spent.costUsd !== undefined ? { costUsd: spent.costUsd } : {}),
+          ...(spent.inputTokens !== undefined ? { inputTokens: spent.inputTokens } : {}),
+          ...(spent.outputTokens !== undefined ? { outputTokens: spent.outputTokens } : {}),
         },
       };
     } catch (err) {
@@ -709,6 +935,30 @@ export class LeadDrafts {
       own?.remove();
     }
   }
+}
+
+function waitOrStopDraft(ms: number, signal: AbortSignal, isPaused: () => boolean, pausedError: () => Error): Promise<void> {
+  if (signal.aborted) return Promise.reject(new HttpError(409, t().draftStopped));
+  if (isPaused()) return Promise.reject(pausedError());
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      done();
+      reject(new HttpError(409, t().draftStopped));
+    };
+    const timer = setTimeout(() => {
+      done();
+      if (signal.aborted) reject(new HttpError(409, t().draftStopped));
+      else if (isPaused()) reject(pausedError());
+      else resolve();
+    }, ms);
+    timer.unref?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 /** Where the drafts' empty folders are made: the data folder's `drafts/`. */

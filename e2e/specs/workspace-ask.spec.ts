@@ -514,6 +514,50 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
       rmSync(folderRoot, { recursive: true, force: true });
     }
   });
+
+  test('auto-retries transient connection failures with live notices and allows one-click Retry after failure', async ({ page, relay }) => {
+    await seedRichWorkspace(relay);
+    await page.goto(relay.base);
+
+    await page.locator('.sidebar-actions .sidebar-action-lead').click();
+    const panel = page.locator('.lead-ask-panel');
+    await expect(panel).toBeVisible();
+    const input = panel.locator('.side-follow-up-composer textarea');
+
+    // 1. Transient connection failure auto-retries, renders a recovery notice, and finishes cleanly.
+    await input.fill('Check auto recovery e2e:askconn=once');
+    await panel.locator('button.primary.side-follow-up-send').click();
+    const firstAgent = panel.locator('.side-follow-up-msg.agent').first();
+    await expect(firstAgent.locator('.side-follow-up-notices .msg-notice')).toBeVisible({ timeout: TURN_MS });
+    await expect(firstAgent).toContainText('Workspace Overview', { timeout: TURN_MS });
+    await expect(firstAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+
+    // 2. Non-retryable error displays inline error + Retry button; clicking Retry re-runs and succeeds.
+    await input.fill('Break once e2e:askfail=once');
+    await panel.locator('button.primary.side-follow-up-send').click();
+    const secondAgent = panel.locator('.side-follow-up-msg.agent').nth(1);
+    await expect(secondAgent.locator('.msg-error')).toBeVisible({ timeout: TURN_MS });
+    const retryBtn = secondAgent.locator('.side-follow-up-retry-btn');
+    await expect(retryBtn).toBeVisible();
+
+    // Verify zero horizontal overflow at 320px while both notice and Retry button are visible.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const overflow = await page.evaluate(() => {
+      const msgs = document.querySelector<HTMLElement>('.lead-ask-panel .side-follow-up-messages')!;
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+      };
+    });
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.messages).toBeLessThanOrEqual(1);
+
+    await retryBtn.click();
+    await expect(secondAgent).toContainText('Workspace Overview', { timeout: TURN_MS });
+    await expect(secondAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+    await expect(secondAgent.locator('.msg-error')).toHaveCount(0);
+    await expect(panel.locator('.side-follow-up-msg.user').nth(1)).toContainText('Break once');
+  });
 });
 
 test.describe('Ask the Lead Member — touch targets (mobile)', () => {
@@ -574,6 +618,15 @@ test.describe('Ask the Lead Member — touch targets (mobile)', () => {
       expect(b.width).toBeGreaterThanOrEqual(44);
       expect(b.afterHeight).toBeGreaterThanOrEqual(44);
     }
+
+    // A failed follow-up shows a >= 44px touch Retry button that recovers on tap.
+    await panel.locator('.side-follow-up-composer textarea').fill('Mobile retry check e2e:askfail=once');
+    await panel.locator('.side-follow-up-send').click();
+    const retryBtn = panel.locator('.side-follow-up-retry-btn').first();
+    await expect(retryBtn).toBeVisible({ timeout: TURN_MS });
+    expect((await retryBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await retryBtn.click();
+    await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('Workspace Overview', { timeout: TURN_MS });
 
     // Tapping a route card on mobile closes the full-screen overlay and navigates to the destination.
     await routeCard.click();

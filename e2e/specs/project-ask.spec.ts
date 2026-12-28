@@ -884,6 +884,63 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     await expect(page.locator('.file-browser')).toBeVisible();
     await page.locator('.file-browser').getByRole('button', { name: 'Close', exact: true }).click();
   });
+
+  test('auto-retries transient connection failures with live notices and allows one-click Retry after failure without waking tasks', async ({
+    page,
+    relay,
+  }) => {
+    const { groupId, ids } = await createCompletedProject(relay);
+    const beforeCounts = new Map<string, number>();
+    for (const id of Object.values(ids)) {
+      beforeCounts.set(id, (await relay.api<Conversation>(`/api/conversations/${id}`)).messages.length);
+    }
+
+    await page.goto(`${relay.base}/#/task/${groupId}/messages`);
+    const composer = page.locator('.task-composer');
+    await expect(composer).toBeVisible();
+
+    // 1. Transient connection failure auto-retries, renders a recovery notice, and finishes cleanly.
+    await composer.getByRole('textbox').fill('Check project recovery e2e:askconn=once');
+    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    const firstAgent = panel.locator('.side-follow-up-msg.agent').first();
+    await expect(firstAgent.locator('.side-follow-up-notices .msg-notice')).toBeVisible({ timeout: TURN_MS });
+    await expect(firstAgent).toContainText('Overview for “Launch v2”', { timeout: TURN_MS });
+    await expect(firstAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+
+    // 2. Non-retryable follow-up error shows Retry button; clicking Retry succeeds without waking any task.
+    const panelInput = panel.locator('.side-follow-up-composer textarea');
+    await panelInput.fill('Break project once e2e:askfail=once');
+    await panel.locator('button.primary.side-follow-up-send').click();
+    const secondAgent = panel.locator('.side-follow-up-msg.agent').nth(1);
+    await expect(secondAgent.locator('.msg-error')).toBeVisible({ timeout: TURN_MS });
+    const retryBtn = secondAgent.locator('.side-follow-up-retry-btn');
+    await expect(retryBtn).toBeVisible();
+
+    // Zero horizontal overflow at 320px with recovery notice and Retry button visible.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const overflow = await page.evaluate(() => {
+      const msgs = document.querySelector<HTMLElement>('.project-ask-side-panel .side-follow-up-messages')!;
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+      };
+    });
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.messages).toBeLessThanOrEqual(1);
+
+    await retryBtn.click();
+    await expect(secondAgent).toContainText('Overview for “Launch v2”', { timeout: TURN_MS });
+    await expect(secondAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+    await expect(secondAgent.locator('.msg-error')).toHaveCount(0);
+
+    // No execution task was woken during auto-retry or manual Retry.
+    for (const [title, id] of Object.entries(ids)) {
+      const after = (await relay.api<Conversation>(`/api/conversations/${id}`)).messages.length;
+      expect(after, `task ${title} must stay idle`).toBe(beforeCounts.get(id));
+    }
+  });
 });
 
 test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
@@ -1064,6 +1121,14 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     await expect(adjustBtn).toBeVisible();
     const adjustBox = await adjustBtn.boundingBox();
     expect(adjustBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+    // Send a failing follow-up so the Retry button renders and verify its >= 44px mobile touch height.
+    await panel.locator('.side-follow-up-composer textarea').fill('Check mobile retry touch target e2e:askfail=once');
+    await panel.locator('button.primary.side-follow-up-send').click();
+    const retryBtn = panel.locator('.side-follow-up-retry-btn').first();
+    await expect(retryBtn).toBeVisible({ timeout: TURN_MS });
+    const retryBox = await retryBtn.boundingBox();
+    expect(retryBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
     const mobileOverflow = await page.evaluate(() => {
       const msgs = document.querySelector<HTMLElement>('.project-ask-side-panel .side-follow-up-messages')!;

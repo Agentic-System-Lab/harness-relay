@@ -1082,3 +1082,78 @@ def prompt_fits_provider_cap(has_limit: Bool, exceeds_limit: Bool, multiple_mess
           True{}
         case True{}:
           action_handles_oversized(prompt_byte_action(True{}, True{}, multiple_messages))
+
+# --- Read-only background restart resume & manual Q&A retry -------------------
+
+type BackgroundResumeStep is Data:
+  BgResume{}
+  BgExhausted{}
+  BgUnavailable{}
+
+def bg_step_by_limit(under: Bool) -> BackgroundResumeStep:
+  match under:
+    case True{}:
+      BgResume{}
+    case False{}:
+      BgExhausted{}
+
+# Mirrors backgroundResumeStep() in src/shared/durable.ts:
+# used across Sidebar Ask-the-Lead, Project Ask-the-Lead, Side Follow-Up, and read-only brief/plan synthesis.
+def background_resume_step(
+  target_valid: Bool,
+  has_input: Bool,
+  provider_paused: Bool,
+  closing: Bool,
+  resumes: Nat,
+  limit: Nat
+) -> BackgroundResumeStep:
+  match target_valid:
+    case False{}:
+      BgUnavailable{}
+    case True{}:
+      match has_input:
+        case False{}:
+          BgUnavailable{}
+        case True{}:
+          match provider_paused:
+            case True{}:
+              BgUnavailable{}
+            case False{}:
+              match closing:
+                case True{}:
+                  BgUnavailable{}
+                case False{}:
+                  bg_step_by_limit(Nat.is_lt(resumes, limit))
+
+# Mirrors askRetryAllowed() in src/shared/durable.ts:
+# shared manual retry gate for Sidebar Ask-the-Lead, Project Ask-the-Lead, and Side Follow-Up.
+def ask_retry_allowed(
+  thread_exists: Bool,
+  same_owner: Bool,
+  target_is_agent: Bool,
+  target_retryable: Bool,
+  has_question: Bool,
+  thread_streaming: Bool,
+  provider_paused: Bool,
+  closing_or_deleting: Bool
+) -> Bool:
+  Bool.and(
+    thread_exists,
+    Bool.and(
+      same_owner,
+      Bool.and(
+        target_is_agent,
+        Bool.and(
+          target_retryable,
+          Bool.and(
+            has_question,
+            Bool.and(
+              Bool.not(thread_streaming),
+              Bool.and(Bool.not(provider_paused), Bool.not(closing_or_deleting))
+            )
+          )
+        )
+      )
+    )
+  )
+

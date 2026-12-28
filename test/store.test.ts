@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 104 takes away: ask & side follow-up restart-resume and recovery-notice columns. */
+const UNDO_SCHEMA_104 =
+  'ALTER TABLE side_follow_up_messages DROP COLUMN notices_json; ALTER TABLE side_follow_up_messages DROP COLUMN lang; ALTER TABLE side_follow_up_messages DROP COLUMN resumes; ALTER TABLE project_ask_messages DROP COLUMN notices_json; ALTER TABLE project_ask_messages DROP COLUMN lang; ALTER TABLE project_ask_messages DROP COLUMN resumes; ALTER TABLE workspace_ask_messages DROP COLUMN notices_json; ALTER TABLE workspace_ask_messages DROP COLUMN lang; ALTER TABLE workspace_ask_messages DROP COLUMN resumes;';
 /** What a rewind to before schema 103 takes away: P2 Wave 5 memory kind/expires_at & background_jobs table. */
-const UNDO_SCHEMA_103 =
-  'DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs; DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;';
+const UNDO_SCHEMA_103 = `${UNDO_SCHEMA_104} DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs; DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;`;
 /** What a rewind to before schema 102 takes away: P1 Wave 4 tables (`memory_tidy_runs`, `project_ledger`, `expired_approvals`). */
 const UNDO_SCHEMA_102 = `${UNDO_SCHEMA_103} DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals; DROP INDEX IF EXISTS project_ledger_group_state; DROP TABLE IF EXISTS project_ledger; DROP INDEX IF EXISTS memory_tidy_runs_started; DROP TABLE IF EXISTS memory_tidy_runs;`;
 /** What a rewind to before schema 101 takes away: P1 Wave 3 memory scope columns & memory_embeddings table. */
@@ -5141,23 +5143,36 @@ describe('Store schedules', () => {
   });
 
   it('repairs pre-merge harness-improvements-v2 databases at schema 102 and intermediate schema 97 without duplicate column errors', () => {
-    // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing).
-    db.exec('ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;');
+    // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing, 104 not yet run).
+    db.exec(`${UNDO_SCHEMA_104} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;`);
     const repaired102 = reopen();
-    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(103);
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(104);
     const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('attachments_json');
+    expect(askCols).toContain('resumes');
+    expect(askCols).toContain('notices_json');
     const memCols = (repaired102.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
     expect(memCols).toContain('kind');
 
-    // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..103 missing).
+    // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..104 missing).
     repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
     const repaired97 = reopen();
-    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(103);
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(104);
     const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols2).toContain('attachments_json');
+    expect(askCols2).toContain('notices_json');
     const memCols2 = (repaired97.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
     expect(memCols2).toContain('kind');
+  });
+
+  it('migrates schema 103 to 104 adding resumes, lang, and notices_json columns to workspace_ask, project_ask, and side_follow_up messages', () => {
+    db.exec(`${UNDO_SCHEMA_104} PRAGMA user_version = 103;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(104);
+    for (const table of ['workspace_ask_messages', 'project_ask_messages', 'side_follow_up_messages']) {
+      const cols = (upgraded.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
+      expect(cols, table).toEqual(expect.arrayContaining(['resumes', 'lang', 'notices_json']));
+    }
   });
 
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {

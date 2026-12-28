@@ -49,7 +49,20 @@ import { openDatabase } from '../src/server/db';
 import { protectedReads, realPath } from '../src/server/protect';
 import { ProviderService } from '../src/server/providers';
 import type { SecretStore } from '../src/server/secrets';
-import { AgentRunError, Hub, calls, db, fake, orchestrator, project, runners, settings, store } from './orchestrator-harness';
+import {
+  AgentRunError,
+  Hub,
+  Orchestrator,
+  Store,
+  calls,
+  db,
+  fake,
+  orchestrator,
+  project,
+  runners,
+  settings,
+  store,
+} from './orchestrator-harness';
 
 const BASE_SETUP: WorkspaceSetupSnapshot = {
   lead: 'Claude Code',
@@ -1349,10 +1362,13 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     const tmpDb = join(project, 'v95-migrate.db');
     const migrated = openDatabase(tmpDb);
     try {
-      // Simulate a v95 database before migrations 96..103 ran.
+      // Simulate a v95 database before migrations 96..104 ran.
       migrated.exec(`
         INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
+        ALTER TABLE side_follow_up_messages DROP COLUMN notices_json; ALTER TABLE side_follow_up_messages DROP COLUMN lang; ALTER TABLE side_follow_up_messages DROP COLUMN resumes;
+        ALTER TABLE project_ask_messages DROP COLUMN notices_json; ALTER TABLE project_ask_messages DROP COLUMN lang; ALTER TABLE project_ask_messages DROP COLUMN resumes;
+        ALTER TABLE workspace_ask_messages DROP COLUMN notices_json; ALTER TABLE workspace_ask_messages DROP COLUMN lang; ALTER TABLE workspace_ask_messages DROP COLUMN resumes;
         DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs;
         DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;
         DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals;
@@ -1505,5 +1521,201 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       messages: [{ id: 'u0', seq: 1, role: 'user', text: 'Old', status: 'done', createdAt: 50 }],
     };
     expect(mergeWorkspaceAskThread(merged, stale).messages[0]!.attachments).toEqual([att]);
+  });
+
+  it('auto-retries transient server failures with persisted notices, supports model fallback, auto-resumes across restart bounded by restartResumes, and allows manual retry', async () => {
+    const app = makeApp();
+    settings.setDefaultCwd(project);
+    settings.setLimits({ turnRetries: 2, modelSwitches: 1, restartResumes: 2 });
+    const origRunner = runners.claude;
+    let attempts = 0;
+    const seenModels: (string | undefined)[] = [];
+    const seenNotices: string[][] = [];
+    const unsub = orchestrator.subscribeWorkspaceAsk((ev) => {
+      if (ev.type === 'thread') {
+        const last = ev.thread.messages.at(-1);
+        if (last?.notices?.length) seenNotices.push([...last.notices]);
+      }
+    });
+
+    try {
+      // 1. Transient connection failure -> automatically retries, resets partial stream, persists recovery notice, and succeeds.
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          attempts++;
+          seenModels.push(req.model);
+          if (attempts === 1) {
+            req.onEvent({ type: 'text', text: '{"answer":"partial' });
+            throw new AgentRunError('ECONNRESET: connection dropped', false, undefined, 'connection');
+          }
+          const body = JSON.stringify({ answer: 'Recovered automatically on attempt 2.', routes: [] });
+          req.onEvent({ type: 'text', text: body });
+          return { text: body, structured: { answer: 'Recovered automatically on attempt 2.', routes: [] } };
+        },
+      };
+
+      const res1 = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Check connection recovery' }),
+      });
+      expect(res1.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+
+      const afterAutoRetry = orchestrator.workspaceAskThread();
+      const agent1 = afterAutoRetry.messages.at(-1)!;
+      expect(attempts).toBe(2);
+      expect(agent1.status).toBe('done');
+      expect(agent1.text).toBe('Recovered automatically on attempt 2.');
+      expect(agent1.notices?.length).toBeGreaterThanOrEqual(1);
+      expect(seenNotices.length).toBeGreaterThanOrEqual(1);
+
+      // 2. Permanent failure after retries -> error message persisted; manual POST .../retry succeeds with a NEW UUID while preserving user question & attachments.
+      let failMode = true;
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          if (failMode) throw new AgentRunError('503 service unavailable', false, undefined, 'overloaded');
+          const body = JSON.stringify({ answer: 'Succeeded on manual retry.', routes: [] });
+          req.onEvent({ type: 'text', text: body });
+          return { text: body, structured: { answer: 'Succeeded on manual retry.', routes: [] } };
+        },
+      };
+      const res2 = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({
+          question: 'Retry this question',
+          attachments: [{ name: 'spec.txt', type: 'text/plain', data: Buffer.from('spec content').toString('base64') }],
+        }),
+      });
+      expect(res2.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+
+      const failedThread = orchestrator.workspaceAskThread();
+      const failedUser = failedThread.messages.at(-2)!;
+      const failedAgent = failedThread.messages.at(-1)!;
+      expect(failedAgent.status).toBe('error');
+      expect(failedUser.attachments).toHaveLength(1);
+
+      const postHeaders = { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' };
+      // Refusal gates: cannot retry a done message, user message, or nonexistent message.
+      expect((await app.request(`/api/workspace/ask/messages/${agent1.id}/retry`, { method: 'POST', headers: postHeaders })).status).toBe(
+        409,
+      );
+      expect(
+        (await app.request(`/api/workspace/ask/messages/${failedUser.id}/retry`, { method: 'POST', headers: postHeaders })).status,
+      ).toBe(409);
+      expect((await app.request('/api/workspace/ask/messages/missing-id/retry', { method: 'POST', headers: postHeaders })).status).toBe(
+        404,
+      );
+
+      // Paused lead refuses retry with 409.
+      settings.update('claude', { paused: true });
+      expect(
+        (await app.request(`/api/workspace/ask/messages/${failedAgent.id}/retry`, { method: 'POST', headers: postHeaders })).status,
+      ).toBe(409);
+      settings.update('claude', { paused: false });
+
+      // Manual retry succeeds, creates a new agent UUID at the same seq, keeps user question + attachment.
+      failMode = false;
+      const retryRes = await app.request(`/api/workspace/ask/messages/${failedAgent.id}/retry`, {
+        method: 'POST',
+        headers: postHeaders,
+      });
+      expect(retryRes.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+
+      const retriedThread = orchestrator.workspaceAskThread();
+      const retriedAgent = retriedThread.messages.at(-1)!;
+      expect(retriedAgent.id).not.toBe(failedAgent.id);
+      expect(retriedAgent.seq).toBe(failedAgent.seq);
+      expect(retriedAgent.status).toBe('done');
+      expect(retriedAgent.text).toBe('Succeeded on manual retry.');
+      expect(retriedThread.messages.at(-2)!.attachments).toHaveLength(1);
+
+      // 3. Server stop & restart auto-resume bounded by restartResumes:
+      // Start a streaming workspace ask, hold it, stopAll() cleanly -> DB stays 'streaming'.
+      let releaseHold!: () => void;
+      let enteredHold!: () => void;
+      const holdEntered = new Promise<void>((r) => {
+        enteredHold = r;
+      });
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          enteredHold();
+          await new Promise<void>((resolve) => {
+            releaseHold = resolve;
+            if (req.signal.aborted) return resolve();
+            req.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new AgentRunError('aborted', true);
+        },
+      };
+      const holdRes = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'Continue across restart' }),
+      });
+      expect(holdRes.status).toBe(200);
+      const heldAgentId = ((await holdRes.json()) as WorkspaceAskThread).messages.at(-1)!.id;
+      await holdEntered;
+      orchestrator.stopAll();
+      releaseHold?.();
+      await orchestrator.workspaceAsksSettled();
+
+      // Persisted row is STILL 'streaming' (ready for next startup to resume).
+      expect(store.workspaceAskMessageStatus(heldAgentId)).toBe('streaming');
+
+      // Simulated restart #1: new Store + new Orchestrator -> resumeInterrupted() auto-resumes and finishes!
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          const body = JSON.stringify({ answer: 'Finished after server restart!', routes: [] });
+          req.onEvent({ type: 'text', text: body });
+          return { text: body, structured: { answer: 'Finished after server restart!', routes: [] } };
+        },
+      };
+      const store2 = new Store(db);
+      const orch2 = new Orchestrator(store2, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: store2.listPresets() }),
+      });
+      orch2.retryWaitMs = () => 0;
+      await orch2.resumeInterrupted();
+      await orch2.workspaceAsksSettled();
+
+      const afterRestart = orch2.workspaceAskThread();
+      const resumedMsg = afterRestart.messages.find((m) => m.id === heldAgentId)!;
+      expect(resumedMsg.status).toBe('done');
+      expect(resumedMsg.text).toBe('Finished after server restart!');
+      expect(resumedMsg.notices?.some((n) => n.includes('automatically continuing after restart'))).toBe(true);
+
+      // 4. Exhausted restartResumes limit -> fails cleanly with actionable Retry hint instead of looping.
+      const exhaustedTurn = store2.appendWorkspaceAskTurn({
+        question: 'Exhausted restart question',
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+        lang: 'en',
+      });
+      expect(exhaustedTurn.ok).toBe(true);
+      if (exhaustedTurn.ok) {
+        db.prepare('UPDATE workspace_ask_messages SET resumes = 2 WHERE id = ?').run(exhaustedTurn.agentMessageId);
+        const store3 = new Store(db);
+        const orch3 = new Orchestrator(store3, new Hub(), settings, {
+          context: async () => ({ available: ['claude'], catalog: [], presets: store3.listPresets() }),
+        });
+        await orch3.resumeInterrupted();
+        await orch3.workspaceAsksSettled();
+        const exhaustedMsg = orch3.workspaceAskThread().messages.find((m) => m.id === exhaustedTurn.agentMessageId)!;
+        expect(exhaustedMsg.status).toBe('error');
+        expect(exhaustedMsg.error).toContain('Retry');
+      }
+    } finally {
+      unsub();
+      runners.claude = origRunner;
+      settings.update('claude', { paused: false });
+    }
   });
 });
