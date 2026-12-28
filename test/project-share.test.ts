@@ -752,8 +752,7 @@ describe('server project share routes, store persistence, and multi-page gist up
             );
           }
           if (o.args.includes('clone')) {
-            const urlArg = o.args.find((a) => a.includes('gist.github.com'));
-            if (urlArg?.includes(FILES_ID)) return res(0); // files clone succeeds -> fail later? use mock sha below
+            if (o.args.includes(`https://gist.github.com/${FILES_ID}.git`)) return res(0);
             return res(1, '', 'page clone failed');
           }
           if (o.args.includes('rev-parse')) return res(0, '1'.repeat(40));
