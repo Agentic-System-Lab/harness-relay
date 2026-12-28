@@ -246,7 +246,7 @@ function bridge(parent: string, initialError?: string): string {
     'addEventListener("click",e=>{if(annotOn||Date.now()<suppressClick){e.preventDefault();e.stopPropagation()}},true);' +
     'let count=0;' +
     'const report=value=>{if(parent!==window&&count++<50)parent.postMessage({type:"relay-preview-error",message:String(value).slice(0,2048)},relay)};' +
-    (initialError ? 'report(' + JSON.stringify(initialError).replace(/<\/script/gi, '<\\/script') + ');' : '') +
+    (initialError ? 'report(' + JSON.stringify(initialError).replace(/</g, '\\u003c') + ');' : '') +
     'const str=v=>typeof v==="string"?v:v&&typeof v.baseVal==="string"?v.baseVal:"";' +
     'const isProxyScript=(el,resolved)=>{' +
     'if(String(el.tagName||"").toLowerCase()!=="script")return false;' +
@@ -283,10 +283,63 @@ export function isDocumentNavigation(request: Request): boolean {
   return Boolean(request.headers.get('accept')?.toLowerCase().includes('text/html'));
 }
 
+const HTML_VISIBILITY_SCAN_LIMIT = 65_536;
+const NON_VISIBLE_CONTAINERS = new Set(['head', 'title', 'script', 'style', 'noscript', 'template']);
+
+/**
+ * Single-pass linear-time (`O(N)`) check for whether an HTML document contains any visible text
+ * outside `<head>`, `<title>`, `<script>`, `<style>`, `<noscript>`, `<template>`, and comments.
+ * Bounded to `HTML_VISIBILITY_SCAN_LIMIT` chars so malformed/huge responses never stall the event loop.
+ */
+function hasVisibleHtmlBody(html: string): boolean {
+  const text = html.length > HTML_VISIBILITY_SCAN_LIMIT ? html.slice(0, HTML_VISIBILITY_SCAN_LIMIT) : html;
+  const lower = text.toLowerCase();
+  const len = text.length;
+  let i = 0;
+  let skipUntilTag: string | undefined;
+  while (i < len) {
+    if (skipUntilTag) {
+      const close = lower.indexOf('</' + skipUntilTag, i);
+      if (close < 0) return false;
+      const gt = text.indexOf('>', close + 2 + skipUntilTag.length);
+      if (gt < 0) return false;
+      i = gt + 1;
+      skipUntilTag = undefined;
+      continue;
+    }
+    const ch = text[i]!;
+    if (ch === '<') {
+      if (text.startsWith('<!--', i)) {
+        const end = text.indexOf('-->', i + 4);
+        if (end < 0) return false;
+        i = end + 3;
+        continue;
+      }
+      const gt = text.indexOf('>', i + 1);
+      if (gt < 0) return false;
+      let j = i + 1;
+      while (j < gt && text[j] === ' ') j++;
+      if (text[j] !== '/' && text[j] !== '!') {
+        let k = j;
+        while (k < gt && /[a-z0-9]/i.test(text[k]!)) k++;
+        const tag = lower.slice(j, k);
+        if (NON_VISIBLE_CONTAINERS.has(tag) && text[gt - 1] !== '/') {
+          skipUntilTag = tag;
+        }
+      }
+      i = gt + 1;
+      continue;
+    }
+    if (!/\s/.test(ch)) return true;
+    i++;
+  }
+  return false;
+}
+
 /**
  * Whether an upstream HTTP error on a document navigation would otherwise render a silent blank screen
- * (empty body or non-HTML error response) and must be wrapped in Relay's diagnostic error page.
- * Mirrors `preview_error_page_needed` in `bend/security.bend`.
+ * (empty body, `<head>`/`<title>`-only HTML, or non-HTML error response) and must be wrapped in Relay's
+ * diagnostic error page. Mirrors `preview_error_page_needed` in `bend/security.bend`.
  */
 export function shouldRenderPreviewErrorPage(
   status: number,
@@ -297,12 +350,7 @@ export function shouldRenderPreviewErrorPage(
   if (status < 400 || !isDocNav) return false;
   const mime = contentType?.split(';')[0]?.trim().toLowerCase() ?? '';
   if (mime !== 'text/html') return true;
-  const visible = bodyText
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[\s\S]*?<\/style>/gi, '')
-    .replace(/<[^>]*>/g, '')
-    .trim();
-  return visible.length === 0;
+  return !hasVisibleHtmlBody(bodyText);
 }
 
 /** Cap on buffered HTML responses for preview bridge injection (prevents OOM from huge upstream HTML). */
@@ -333,7 +381,7 @@ function hasCookieToken(cookieHeader: string | undefined, expected: string): boo
 function errorPage(session: Session, status = 403, message = session.cookieMessage, detail?: string): Response {
   const headers = headersFor(session.parent, session.address);
   headers.set('content-type', 'text/html; charset=utf-8');
-  const safeJson = (v: unknown) => JSON.stringify(v).replace(/<\/script/gi, '<\\/script');
+  const safeJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
   const trimmedDetail = detail?.trim().slice(0, 1024);
   const reported = trimmedDetail ? `${message}: ${trimmedDetail.replace(/[\r\n]+/g, ' ').slice(0, 300)}` : message;
   return new Response(
@@ -343,11 +391,11 @@ function errorPage(session: Session, status = 403, message = session.cookieMessa
       escapeHtml(message) +
       '</h1>' +
       (trimmedDetail ? '<pre>' + escapeHtml(trimmedDetail) + '</pre>' : '') +
-      '</main><script>if(parent!==window)parent.postMessage({type:"relay-preview-error",message:' +
-      safeJson(reported) +
-      '},' +
+      '</main><script>(()=>{const relay=' +
       safeJson(session.parent) +
-      ')</script>',
+      ';addEventListener("message",e=>{if(e.source===parent&&e.origin===relay&&e.data==="relay-preview-reload")location.reload()});if(parent!==window)parent.postMessage({type:"relay-preview-error",message:' +
+      safeJson(reported) +
+      '},relay)})()</script>',
     { status, headers },
   );
 }
@@ -421,6 +469,7 @@ export class AppPreviews {
       const lifetime = session.controller.signal;
       onProgress?.({ stage: 'snapshot', step: 'prepare' });
       // A workspace member installs and runs from its workspace root's copy, lockfile included.
+      const workspace = target.npmRoot !== undefined ? workspaceIn(target.npmRoot, target.folder) : undefined;
       const files = await previewSnapshot(
         target.root,
         target.npmRoot ?? target.folder,
@@ -428,6 +477,7 @@ export class AppPreviews {
         lifetime,
         target.isPrivate,
         target.entry,
+        workspace ?? '',
       );
       session.digest = previewDigest(files, files.executables);
       session.partial = files.partial;
@@ -749,7 +799,16 @@ export class AppPreviews {
     if (!s.pageSeen) throw new HttpError(409, t().publish.notReady);
     s.idle = this.now() + IDLE;
     const { target } = s;
-    const files = await previewSnapshot(target.root, target.npmRoot ?? target.folder, target.mode, signal, target.isPrivate, target.entry);
+    const workspace = target.npmRoot !== undefined ? workspaceIn(target.npmRoot, target.folder) : undefined;
+    const files = await previewSnapshot(
+      target.root,
+      target.npmRoot ?? target.folder,
+      target.mode,
+      signal,
+      target.isPrivate,
+      target.entry,
+      workspace ?? '',
+    );
     if (previewDigest(files, files.executables) !== s.digest) throw new HttpError(409, t().publish.changed, PUBLISH_CHANGED);
     return {
       conversationId: conversation,
@@ -964,7 +1023,7 @@ export class AppPreviews {
       const mime = contentType?.split(';')[0]?.trim().toLowerCase();
       let body: BodyInit | null = res.body;
       if (request.method === 'HEAD' || [204, 205, 304].includes(res.status)) body = null;
-      else if (mime === 'text/html') {
+      else if (mime === 'text/html' && res.status !== 206) {
         const html = await readBoundedText(res, PREVIEW_HTML_MAX_BYTES);
         const statusText = STATUS_CODES[res.status] ?? '';
         const httpError =

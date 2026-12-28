@@ -8,6 +8,7 @@ import { looksSecret } from '../shared/share';
 import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
+import { parsePreviewPackage, serverNeedsBuild } from './previewDockerPackages';
 import { agentFolderOptions, agentFolders, appBrowserDirs, protectedReads, realPath } from './protect';
 import { DATA_DIR, type SettingsStore } from './settings';
 
@@ -26,28 +27,11 @@ const STRICT_SECRET_NAMES = [
   /secret|credential|passw(or)?d|api[-_]?key|private[-_]?key/i,
 ];
 const STYLE_TOKEN_EXTS = new Set(['.css', '.scss', '.sass', '.less']);
-const CODE_TOKEN_EXTS = new Set([
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.vue',
-  '.svelte',
-  '.astro',
-  '.py',
-  '.go',
-  '.rs',
-  '.rb',
-  '.java',
-  '.kt',
-  '.c',
-  '.h',
-  '.cpp',
-]);
+const CODE_TOKEN_EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.astro']);
+/** Exact word forms allowed when a stylesheet filename triggers `looksSecret` only on `token`. */
+const SAFE_STYLE_TOKEN_WORDS = new Set(['token', 'tokens', 'tokenizer', 'tokenize', 'tokenized', 'tokenizing']);
+/** Exact word forms allowed when a frontend code filename triggers `looksSecret` only on `token` (never bare/singular `token` or concatenated `*token`). */
+const SAFE_CODE_TOKEN_WORDS = new Set(['tokens', 'tokenizer', 'tokenize', 'tokenized', 'tokenizing']);
 const AUTH_TOKEN_QUALIFIERS = new Set([
   'auth',
   'access',
@@ -70,6 +54,17 @@ const AUTH_TOKEN_QUALIFIERS = new Set([
   'aws',
   'azure',
   'gcp',
+  'stripe',
+  'hf',
+  'huggingface',
+  'vercel',
+  'render',
+  'neon',
+  'cloudflare',
+  'supabase',
+  'firebase',
+  'twilio',
+  'sendgrid',
   'client',
   'service',
   'user',
@@ -85,6 +80,17 @@ const AUTH_TOKEN_QUALIFIERS = new Set([
   'enroll',
   'device',
   'id',
+  'private',
+  'personal',
+  'my',
+  'master',
+  'root',
+  'local',
+  'staging',
+  'dev',
+  'backup',
+  'webhook',
+  'deploy',
   'cred',
   'creds',
   'key',
@@ -103,18 +109,20 @@ const AUTH_TOKEN_QUALIFIERS = new Set([
 
 /**
  * Whether `name` looks like a secret file that must be withheld from preview snapshots.
- * Mirrors `preview_secret_file_allowed` in `bend/security.bend`:
+ * Fails closed and mirrors `preview_secret_file_allowed` in `bend/security.bend`:
  * - Dotfiles, keys/certs, SSH keys, and secret/credential/password/api-key/private-key names are ALWAYS withheld.
  * - Directories always follow `looksSecret()` strictly.
- * - Regular stylesheet/source files whose only trigger is the word `token` (e.g. `tokens.css`, `tokens.ts`,
- *   `inlineTokens.ts`, `tokenizer.ts`) are allowed unless they are a bare `token.<ext>` or carry an auth qualifier.
+ * - Non-frontend/non-stylesheet extensions (`.json`, `.txt`, `.py`, `.env`, etc.) matching `token` are ALWAYS withheld.
+ * - Concatenated words like `authtoken.ts` / `apitoken.js` and singular `token` code files (`privateToken.ts`, `token1.ts`, `token.ts`) are ALWAYS withheld.
+ * - Only stylesheets (`tokens.css`, `design-tokens.scss`) and frontend code modules whose `token`-matching words are exact plural/lexer forms (`tokens`, `tokenizer`, `tokenize`, …) with no auth/secret qualifier are allowed.
  */
 export function isPreviewSecretName(name: string, isFile = false): boolean {
   if (!looksSecret(name)) return false;
   if (!isFile || name.startsWith('.') || STRICT_SECRET_NAMES.some((re) => re.test(name))) return true;
   const ext = extname(name).toLowerCase();
-  if (STYLE_TOKEN_EXTS.has(ext)) return false;
-  if (!CODE_TOKEN_EXTS.has(ext)) return true;
+  const isStyle = STYLE_TOKEN_EXTS.has(ext);
+  const isCode = CODE_TOKEN_EXTS.has(ext);
+  if (!isStyle && !isCode) return true;
   const stem = name.slice(0, name.length - ext.length);
   const words = stem
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -122,21 +130,29 @@ export function isPreviewSecretName(name: string, isFile = false): boolean {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
-  if (words.length === 1 && words[0] === 'token') return true;
+  if (!words.length) return true;
+  const allowedWords = isStyle ? SAFE_STYLE_TOKEN_WORDS : SAFE_CODE_TOKEN_WORDS;
+  if (words.some((w) => w.includes('token') && !allowedWords.has(w))) return true;
   return words.some((w) => AUTH_TOKEN_QUALIFIERS.has(w));
 }
 
 /**
  * Whether a directory inside an npm preview snapshot (`build` or `server` mode) is a generated build output
- * folder (`dist` next to `package.json`) that must be excluded so containers build cleanly from source and
- * never pass `preview_verify` on stale host artifacts. Mirrors `preview_excludes_dist_dir` in `bend/security.bend`.
+ * folder (`dist` in the target project folder) that must be excluded so containers build cleanly from source
+ * and never pass `preview_verify` on stale host artifacts.
+ * - `build` mode always excludes the target project's `dist/`.
+ * - `server` mode excludes the target project's `dist/` only when its `package.json` declares a `build` script
+ *   (so no-build servers serving prebuilt `dist/` and sibling workspace packages are never broken).
+ * Mirrors `preview_excludes_dist_dir` in `bend/security.bend`.
  */
 export function isExcludedNpmBuildDir(
   mode: 'static' | 'build' | 'server' | 'container',
   dirName: string,
-  hasSiblingManifest: boolean,
+  isTargetFolder: boolean,
+  hasBuildScript: boolean,
 ): boolean {
-  return (mode === 'build' || mode === 'server') && dirName === 'dist' && hasSiblingManifest;
+  if (dirName !== 'dist' || !isTargetFolder) return false;
+  return mode === 'build' || (mode === 'server' && hasBuildScript);
 }
 
 function safeName(name: string, isFile = false): boolean {
@@ -407,13 +423,39 @@ export async function previewSnapshot(
   signal?: AbortSignal,
   isPrivate = previewPrivatePath(),
   entry?: string,
+  targetFolder = '',
 ): Promise<PreviewSnapshot> {
   signal?.throwIfAborted();
   const parts = previewFolderParts(folder);
+  const targetPrefix = targetFolder ? targetFolder.replace(/^\/+|\/+$/g, '') + '/' : '';
   const output = new PreviewSnapshot();
   const withheld = withheldFileKeys();
   let items = 0;
   let total = 0;
+  let targetHasBuildScript: boolean | undefined;
+  const checkTargetHasBuildScript = async (dir: string): Promise<boolean> => {
+    if (targetHasBuildScript !== undefined) return targetHasBuildScript;
+    try {
+      const manifestPath = join(dir, 'package.json');
+      const st = await lstat(manifestPath, { bigint: true });
+      if (!st.isFile() || st.nlink !== 1n || st.size > 1024 * 1024) return (targetHasBuildScript = false);
+      const fh = await open(manifestPath, readFlags);
+      try {
+        const buf = Buffer.alloc(Number(st.size));
+        let off = 0;
+        while (off < buf.length) {
+          const { bytesRead } = await fh.read(buf, off, buf.length - off, off);
+          if (!bytesRead) break;
+          off += bytesRead;
+        }
+        return (targetHasBuildScript = serverNeedsBuild(parsePreviewPackage(buf.subarray(0, off))));
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      return (targetHasBuildScript = false);
+    }
+  };
 
   const readFile = async (path: string, name: string, before: BigIntStats) => {
     if (!before.isFile() || isPrivate(path) || before.nlink !== 1n || withheld.has(fileKey(before))) return;
@@ -467,14 +509,9 @@ export async function previewSnapshot(
         const path = join(dir, item.name);
         const name = prefix + item.name;
         if (item.isDirectory()) {
-          if ((mode === 'build' || mode === 'server') && item.name === 'dist') {
-            const hasSiblingManifest =
-              level === 0 ||
-              (await lstat(join(dir, 'package.json')).then(
-                (s) => s.isFile(),
-                () => false,
-              ));
-            if (isExcludedNpmBuildDir(mode, item.name, hasSiblingManifest)) continue;
+          if ((mode === 'build' || mode === 'server') && item.name === 'dist' && prefix === targetPrefix) {
+            const hasBuild = mode === 'build' || (await checkTargetHasBuildScript(dir));
+            if (isExcludedNpmBuildDir(mode, item.name, true, hasBuild)) continue;
           }
           if (container ? !CONTAINER_SKIPPED.test(item.name) : mode !== 'static' || !privateSource.test(item.name))
             await walk(path, name + '/', level + 1, selecting);
@@ -633,14 +670,16 @@ export function parseByteRange(header: string, size: number): { start: number; e
   if (!rawStart && !rawEnd) return 'ignore';
   if (size <= 0) return 'unsatisfiable';
   if (!rawStart) {
+    if (/^0+$/.test(rawEnd)) return 'unsatisfiable';
     const suffix = Number(rawEnd);
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return 'unsatisfiable';
-    return { start: Math.max(0, size - suffix), end: size - 1 };
+    const start = Number.isSafeInteger(suffix) ? Math.max(0, size - suffix) : 0;
+    return { start, end: size - 1 };
   }
   const start = Number(rawStart);
   if (!Number.isSafeInteger(start) || start < 0 || start >= size) return 'unsatisfiable';
-  const end = rawEnd ? Math.min(size - 1, Number(rawEnd)) : size - 1;
-  if (!Number.isSafeInteger(end) || end < start) return 'unsatisfiable';
+  const parsedEnd = rawEnd ? Number(rawEnd) : size - 1;
+  const end = Number.isSafeInteger(parsedEnd) ? Math.min(size - 1, parsedEnd) : size - 1;
+  if (end < start) return 'unsatisfiable';
   return { start, end };
 }
 

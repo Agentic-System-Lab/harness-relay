@@ -1390,16 +1390,21 @@ export const api = {
     target: AppPreviewRequest,
     signal: AbortSignal,
     onProgress?: (progress: PreviewStartProgress) => void,
+    o: Sending = {},
   ): Promise<AppPreviewSession> => {
-    if (!onProgress) return request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal);
+    if (!onProgress) return request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal, o);
+    const key = readKey();
     const res = await fetch(`${filesBase(id)}/preview`, {
       method: 'POST',
-      headers: { ...headers(true, readKey()), Accept: 'text/event-stream, application/json' },
+      headers: { ...headers(true, key), Accept: 'text/event-stream, application/json' },
       body: JSON.stringify(target),
       signal,
     });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (res.status === 401 && (await signedOut(err.code, key, o))) {
+        return api.startAppPreview(id, target, signal, onProgress, { ...o, resent: true });
+      }
       throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
     }
     const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
@@ -1410,10 +1415,12 @@ export const api = {
     const decoder = new TextDecoder();
     let buffer = '';
     let session: AppPreviewSession | undefined;
+    let finished = false;
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (value) buffer += decoder.decode(value, { stream: !done });
+        else if (done) buffer += decoder.decode();
         const { messages, rest } = sseMessages(buffer);
         buffer = rest;
         for (const msg of messages) {
@@ -1423,12 +1430,16 @@ export const api = {
           else if (event.type === 'ready') session = event.session;
           else if (event.type === 'error') throw new ApiError(event.message, event.status, event.code);
         }
-        if (done) break;
+        if (done) {
+          finished = true;
+          break;
+        }
       }
     } finally {
+      if (!finished) void reader.cancel().catch(() => {});
       reader.releaseLock();
     }
-    if (!session) throw new ApiError('Preview stream ended unexpectedly.', 502);
+    if (!session) throw new ApiError(currentMessages().appPreview.stepFailed.start, 502);
     return session;
   },
   /**

@@ -5466,15 +5466,21 @@ export function createApp({
     }
     return streamSSE(c, async (stream) => {
       const ctrl = new AbortController();
-      const abort = () => ctrl.abort();
+      const queue: Array<{ data: string; isReady?: boolean }> = [];
+      let done = false;
+      let startedSession: { id: string } | undefined;
+      let readySent = false;
+      let wake: (() => void) | undefined;
+      const abort = () => {
+        ctrl.abort();
+        wake?.();
+      };
       c.req.raw.signal.addEventListener('abort', abort, { once: true });
+      if (c.req.raw.signal.aborted) abort();
       stream.onAbort(abort);
       const unsubRevoke = watchSessionRevoke(c, abort);
-      const queue: string[] = [];
-      let done = false;
-      let wake: (() => void) | undefined;
-      const push = (payload: unknown) => {
-        queue.push(JSON.stringify(payload));
+      const push = (payload: unknown, isReady = false) => {
+        queue.push({ data: JSON.stringify(payload), isReady });
         wake?.();
       };
       const running = previews
@@ -5483,7 +5489,8 @@ export function createApp({
         })
         .then(
           (session) => {
-            push({ type: 'ready', session });
+            startedSession = session;
+            push({ type: 'ready', session }, true);
           },
           (err: unknown) => {
             if (ctrl.signal.aborted) return;
@@ -5501,7 +5508,9 @@ export function createApp({
       try {
         while (!stream.aborted && !ctrl.signal.aborted) {
           while (queue.length && !stream.aborted && !ctrl.signal.aborted) {
-            await stream.writeSSE({ data: queue.shift()! });
+            const item = queue.shift()!;
+            await stream.writeSSE({ data: item.data });
+            if (item.isReady) readySent = true;
           }
           if (done || stream.aborted || ctrl.signal.aborted) break;
           await new Promise<void>((resolve) => {
@@ -5522,6 +5531,9 @@ export function createApp({
         unsubRevoke();
         c.req.raw.signal.removeEventListener('abort', abort);
         await running.catch(() => {});
+        if (startedSession && !readySent) {
+          await previews.stop(ownerId, startedSession.id).catch(() => {});
+        }
       }
     });
   });

@@ -428,3 +428,16 @@ it('runs the workspace member build script before start in server mode', async (
   expect(commands).toContainEqual(expect.arrayContaining(['start', member]));
   await runtime.stop();
 });
+
+it('aborts startup and cleans up the container when npm run build fails in server mode without invoking npm start', async () => {
+  command.mockImplementation(async (o) => {
+    if (o.args.includes('/usr/local/bin/npm') && o.args.includes('run') && o.args.includes('build')) {
+      return result('', 1, 'Build failed: syntax error');
+    }
+    return docker(o);
+  });
+  await expect(startPreviewRuntime({ ...opts(), mode: 'server' })).rejects.toThrow(/syntax error/);
+  const commands = command.mock.calls.map(([o]) => o.args);
+  expect(commands.some((a) => a.includes('/usr/local/bin/npm') && a.includes('start'))).toBe(false);
+  expect(commands.at(-1)).toEqual(expect.arrayContaining(['rm', '-f', id]));
+});

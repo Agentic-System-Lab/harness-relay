@@ -11741,21 +11741,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     // Cross-check preview_secret_file_allowed against isPreviewSecretName().
     const secretCases = [
-      ['app.ts', true, false, false, { $: 'TokenExtCode' }, false, false],
-      ['tokens.css', true, true, false, { $: 'TokenExtStyle' }, false, false],
-      ['tokens.ts', true, true, false, { $: 'TokenExtCode' }, false, false],
-      ['inlineTokens.ts', true, true, false, { $: 'TokenExtCode' }, false, false],
-      ['token.ts', true, true, false, { $: 'TokenExtCode' }, true, false],
-      ['authToken.ts', true, true, false, { $: 'TokenExtCode' }, false, true],
-      ['token.json', true, true, false, { $: 'TokenExtOther' }, true, false],
+      ['app.ts', true, false, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['tokens.css', true, true, false, { $: 'TokenExtStyle' }, true, false],
+      ['authtoken.css', true, true, false, { $: 'TokenExtStyle' }, false, false],
+      ['tokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['inlineTokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['tokenizer.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['token.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, false],
+      ['authtoken.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, false],
+      ['privateToken.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, true],
+      ['authTokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, true],
+      ['tokens.py', true, true, false, { $: 'TokenExtOther' }, true, false],
+      ['token.json', true, true, false, { $: 'TokenExtOther' }, false, false],
       ['api-token.txt', true, true, false, { $: 'TokenExtOther' }, false, true],
-      ['secretTokens.ts', true, true, true, { $: 'TokenExtCode' }, false, false],
+      ['secretTokens.ts', true, true, true, { $: 'TokenExtFrontendCode' }, true, false],
       ['.env', true, true, true, { $: 'TokenExtOther' }, false, false],
-      ['tokens', false, true, false, { $: 'TokenExtOther' }, false, false],
+      ['tokens', false, true, false, { $: 'TokenExtOther' }, true, false],
     ] as const;
-    for (const [name, isFile, looksSec, strictSec, extKind, bareTok, authQual] of secretCases) {
+    for (const [name, isFile, looksSec, strictSec, extKind, safeWords, authQual] of secretCases) {
       const allowedActual = !isPreviewSecretName(name, isFile);
-      const allowedBend = Boolean(sec.preview_secret_file_allowed!(looksSec, isFile, strictSec, extKind, bareTok, authQual));
+      const allowedBend = Boolean(sec.preview_secret_file_allowed!(looksSec, isFile, strictSec, extKind, safeWords, authQual));
       expect(allowedActual, name).toBe(allowedBend);
     }
 
@@ -11768,10 +11773,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } as const;
     for (const mode of ['static', 'build', 'server', 'container'] as const) {
       for (const dirName of ['dist', 'src'] as const) {
-        for (const hasManifest of [false, true]) {
-          const actual = isExcludedNpmBuildDir(mode, dirName, hasManifest);
-          const expected = Boolean(sec.preview_excludes_dist_dir!(modeTag[mode], dirName === 'dist', hasManifest));
-          expect(actual, `${mode}:${dirName}:${hasManifest}`).toBe(expected);
+        for (const isTarget of [false, true]) {
+          for (const hasBuild of [false, true]) {
+            const actual = isExcludedNpmBuildDir(mode, dirName, isTarget, hasBuild);
+            const expected = Boolean(sec.preview_excludes_dist_dir!(modeTag[mode], dirName === 'dist', isTarget, hasBuild));
+            expect(actual, `${mode}:${dirName}:${isTarget}:${hasBuild}`).toBe(expected);
+          }
         }
       }
     }

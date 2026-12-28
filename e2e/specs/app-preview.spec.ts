@@ -1562,49 +1562,65 @@ test('App preview streams live startup progress bar without overflow at 320px an
 
   await page.setViewportSize({ width: 320, height: 640 });
   await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
-
-  // Intercept POST /preview once to hold the SSE startup stream long enough to assert the live progress bar and stage text.
-  let releaseStream!: () => void;
-  const held = new Promise<void>((r) => (releaseStream = r));
-  let intercepted = false;
-  await page.route('**/api/conversations/*/preview', async (route) => {
-    if (route.request().method() !== 'POST' || intercepted) return route.continue();
-    intercepted = true;
-    const realRes = await route.fetch({ headers: { ...route.request().headers(), accept: 'application/json' } });
-    const session = (await realRes.json()) as Record<string, unknown>;
-    const body = [
-      `data: ${JSON.stringify({ type: 'progress', stage: 'packages', step: 'prepare', done: 12, total: 24 })}\n\n`,
-      `data: ${JSON.stringify({ type: 'progress', stage: 'build', step: 'build' })}\n\n`,
-    ].join('');
-    await held;
-    await route.fulfill({
-      status: 200,
-      headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' },
-      body: body + `data: ${JSON.stringify({ type: 'ready', session })}\n\n`,
-    });
+  // Wrap POST .../preview SSE fetch on the active page with a controllable ReadableStream
+  // that forwards the real server's SSE response while pausing between determinate progress chunks.
+  await page.evaluate(() => {
+    const origFetch = window.fetch.bind(window);
+    let finished = false;
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (!finished && method === 'POST' && /\/api\/conversations\/[^/]+\/preview$/.test(url)) {
+        const realRes = await origFetch(input, init);
+        const realSse = await realRes.text();
+        if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const enc = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              enc.encode(`data: ${JSON.stringify({ type: 'progress', stage: 'packages', step: 'prepare', done: 12, total: 24 })}\n\n`),
+            );
+            (window as unknown as Record<string, () => void>).__advancePreviewStage = () => {
+              controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'progress', stage: 'build', step: 'build' })}\n\n`));
+            };
+            (window as unknown as Record<string, () => void>).__finishPreviewStream = () => {
+              finished = true;
+              controller.enqueue(enc.encode(realSse));
+              controller.close();
+            };
+          },
+        });
+        return new Response(stream, {
+          status: realRes.status,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        });
+      }
+      return origFetch(input, init);
+    };
   });
+  await chooseChatAction(page, 'Files');
+  const files = page.getByRole('dialog', { name: 'Files' });
+  await files.getByRole('button', { name: 'progress-preview', exact: true }).click();
+  await files.getByRole('button', { name: 'Preview this folder' }).click();
 
-  try {
-    await chooseChatAction(page, 'Files');
-    const files = page.getByRole('dialog', { name: 'Files' });
-    await files.getByRole('button', { name: 'progress-preview', exact: true }).click();
-    await files.getByRole('button', { name: 'Preview this folder' }).click();
+  const previewPanel = page.getByLabel('App preview', { exact: true });
+  const bar = previewPanel.locator('.preview-progress');
+  await expect(bar).toBeVisible();
+  await expect(bar).toHaveAttribute('role', 'progressbar');
+  await expect(bar).toHaveAttribute('aria-valuenow', '34');
+  await expect(previewPanel.locator('.app-preview-status')).toContainText('Downloading packages (12/24)…');
+  // No horizontal overflow at 320px while showing the step rail, determinate progress bar, and stage label.
+  const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow320).toBeLessThanOrEqual(1);
 
-    const previewPanel = page.getByLabel('App preview', { exact: true });
-    await expect(previewPanel.locator('.preview-progress')).toBeVisible();
-    await expect(previewPanel.locator('.preview-progress')).toHaveAttribute('role', 'progressbar');
-    // No horizontal overflow at 320px while showing the step rail and progress bar.
-    const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow320).toBeLessThanOrEqual(1);
+  await page.evaluate(() => (window as unknown as Record<string, () => void>).__advancePreviewStage?.());
+  await expect(bar).toHaveAttribute('aria-valuenow', '76');
+  await expect(previewPanel.locator('.app-preview-status')).toContainText('Building app…');
 
-    releaseStream();
-    const frame = previewPanel.frameLocator('iframe');
-    await expect(frame.locator('#ok')).toHaveText('Tokens loaded');
-    // Verify styles/tokens.css was NOT stripped by secret filtering.
-    const color = await frame.locator('#ok').evaluate((el) => getComputedStyle(el).color);
-    expect(color).toBe('rgb(29, 78, 216)');
-  } finally {
-    releaseStream();
-    await page.unrouteAll({ behavior: 'ignoreErrors' });
-  }
+  await page.evaluate(() => (window as unknown as Record<string, () => void>).__finishPreviewStream?.());
+  const frame = previewPanel.frameLocator('iframe');
+  await expect(frame.locator('#ok')).toHaveText('Tokens loaded');
+  // Verify styles/tokens.css was NOT stripped by secret filtering.
+  const color = await frame.locator('#ok').evaluate((el) => getComputedStyle(el).color);
+  expect(color).toBe('rgb(29, 78, 216)');
 });

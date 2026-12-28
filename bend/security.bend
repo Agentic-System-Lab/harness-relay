@@ -635,12 +635,14 @@ def preview_forward_decision(under_active_cap: Bool, under_queue_cap: Bool) -> P
 # Returns True when a file/directory entry is ALLOWED into a preview snapshot (not withheld as secret):
 # - Non-secret names are always allowed.
 # - Directories, strict secrets (dotfiles, keys/certs, SSH keys, secret/credential/password/api-key/private-key),
-#   and non-code/non-style extensions (e.g. token.json, api-token.txt) are always withheld.
-# - Stylesheets matching only `token` (e.g. tokens.css) and source code modules matching only `token`
-#   without an auth qualifier or bare singular `token.<ext>` (e.g. tokens.ts, inlineTokens.ts) are allowed.
+#   and non-frontend/non-style extensions (e.g. token.json, api-token.txt, tokens.py) are always withheld.
+# - Any file containing an auth/secret qualifier OR a non-safe token word (concatenated like `authtoken.ts`,
+#   or singular `token` in code like `privateToken.ts`/`token1.ts`/`token.ts`) is always withheld (fail-closed).
+# - Only stylesheets (`tokens.css`) and frontend JS/TS/Vue/Svelte/Astro modules whose token-matching words
+#   are exact safe forms (`tokens`, `tokenizer`, `tokenize`, ...) with no auth qualifier are allowed.
 type PreviewTokenExtKind is Data:
   TokenExtStyle{}
-  TokenExtCode{}
+  TokenExtFrontendCode{}
   TokenExtOther{}
 
 def preview_secret_file_allowed(
@@ -648,29 +650,35 @@ def preview_secret_file_allowed(
   is_file: Bool,
   strict_secret: Bool,
   ext_kind: PreviewTokenExtKind,
-  bare_token: Bool,
+  all_token_words_safe: Bool,
   has_auth_qualifier: Bool
 ) -> Bool:
-  match looks_secret is_file strict_secret ext_kind bare_token has_auth_qualifier:
+  match looks_secret is_file strict_secret ext_kind all_token_words_safe has_auth_qualifier:
     case False{} _ _ _ _ _:
       True{}
-    case True{} True{} False{} TokenExtStyle{} _ _:
+    case True{} True{} False{} TokenExtStyle{} True{} False{}:
       True{}
-    case True{} True{} False{} TokenExtCode{} False{} False{}:
+    case True{} True{} False{} TokenExtFrontendCode{} True{} False{}:
       True{}
     case _ _ _ _ _ _:
       False{}
 
 # Exclusion of host-generated `dist/` folders from npm preview snapshots (`isExcludedNpmBuildDir()`, src/server/previewFiles.ts).
-# Only npm modes (`build`/`server`) exclude a `dist` directory next to `package.json`, preventing stale local
-# build artifacts from masking broken builds in `preview_verify`, while keeping static/container modes intact.
-def preview_excludes_dist_dir(mode: PreviewVerifyMode, is_dist_name: Bool, has_sibling_manifest: Bool) -> Bool:
-  match mode is_dist_name has_sibling_manifest:
-    case PVModeBuild{} True{} True{}:
+# Only excludes `dist/` in the target project folder when that mode will rebuild it (`build` mode always;
+# `server` mode only when the target `package.json` declares a `build` script), preventing stale host artifacts
+# from masking broken builds in `preview_verify` without breaking no-build servers or sibling workspace packages.
+def preview_excludes_dist_dir(
+  mode: PreviewVerifyMode,
+  is_dist_name: Bool,
+  is_target_folder: Bool,
+  has_build_script: Bool
+) -> Bool:
+  match mode is_dist_name is_target_folder has_build_script:
+    case PVModeBuild{} True{} True{} _:
       True{}
-    case PVModeServer{} True{} True{}:
+    case PVModeServer{} True{} True{} True{}:
       True{}
-    case _ _ _:
+    case _ _ _ _:
       False{}
 
 # Whether the npm preview runtime runs `npm run build` before serving (`startPreviewRuntime()`, src/server/previewRuntime.ts).
