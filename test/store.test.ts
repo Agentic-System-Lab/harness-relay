@@ -5574,6 +5574,43 @@ describe('Store schedules', () => {
     expect(reloaded.sharedProjectLedger('g108a').map((e) => e.text)).toEqual(['REST v2']);
   });
 
+  it('repairs early cross-project-communication DBs at user_version 107 that already have shared/project_links without sidebar pinning columns', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g_early_a', name: 'ApiEarly' });
+    store.createGroup({ id: 'g_early_b', name: 'WebEarly' });
+    store.setTaskGroup('g_early_a', true, 'API', 1000);
+    store.setTaskGroup('g_early_b', true, 'Web', 2000);
+    store.saveProjectLink({
+      id: 'plk_early',
+      fromGroupId: 'g_early_b',
+      toGroupId: 'g_early_a',
+      relation: 'depends-on',
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    // Simulate a pre-merge cross-project-communication DB at user_version = 107:
+    // drop main's 107 pinning/ordering columns and drop the newer unique index while keeping `shared`, `project_links`, `project_relays`.
+    db.exec(
+      'DROP INDEX IF EXISTS project_links_pair; ALTER TABLE conversations DROP COLUMN sort_order; ALTER TABLE conversations DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN task_position; ALTER TABLE conversation_groups DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN pinned_at; PRAGMA user_version = 107;',
+    );
+    const repaired = reopen();
+    expect(Number((repaired.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(108);
+    const groupCols = (repaired.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
+    expect(groupCols).toEqual(expect.arrayContaining(['pinned_at', 'pin_position', 'task_position']));
+    const ledgerCols = (repaired.prepare("PRAGMA table_info('project_ledger')").all() as { name: string }[]).map((c) => c.name);
+    expect(ledgerCols).toContain('shared');
+    const idx = repaired.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'project_links_pair'").get();
+    expect(idx).toBeTruthy();
+    const after = new Store(repaired);
+    expect(after.projectLinks('g_early_b')).toHaveLength(1);
+    expect(
+      after
+        .listGroups()
+        .filter((g) => g.task)
+        .map((g) => g.id),
+    ).toEqual(['g_early_b', 'g_early_a']);
+  });
+
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {
     const store = new Store(db);
     const conv = { ...sampleConversation(), id: 'c_mem_rec' };

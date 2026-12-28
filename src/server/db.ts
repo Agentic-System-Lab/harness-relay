@@ -1566,11 +1566,38 @@ function repairEarlyHarnessImprovementsNumbering(db: Database, version: number):
   return nextVersion;
 }
 
+/**
+ * On the `cross-project-communication` branch before `main`'s migration 107 (sidebar pinning and
+ * manual ordering columns) was merged in, the cross-project migration had number 107 (now 108).
+ * A data folder migrated by that earlier build is at `user_version = 107` with `project_ledger.shared`
+ * (and `project_links` / `project_relays`) already applied, without `conversation_groups.pinned_at`.
+ * Apply migration 107 (`MIGRATIONS[106]`), ensure `project_links_pair` exists, and advance to 108.
+ */
+function repairEarlyCrossProjectNumbering(db: Database, version: number): number {
+  if (version !== 107) return version;
+  const has = (sql: string) => Boolean(db.prepare(sql).get());
+  const early =
+    has("SELECT 1 FROM pragma_table_info('project_ledger') WHERE name = 'shared'") &&
+    !has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'pinned_at'");
+  if (!early) return version;
+  transaction(db, () => {
+    db.exec(MIGRATIONS[106]!);
+    db.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS project_links_pair ON project_links(MIN(from_group_id, to_group_id), MAX(from_group_id, to_group_id));',
+    );
+    db.exec('PRAGMA user_version = 108');
+  });
+  return 108;
+}
+
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairEarlyHarnessImprovementsNumbering(
+  const current = repairEarlyCrossProjectNumbering(
     db,
-    repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+    repairEarlyHarnessImprovementsNumbering(
+      db,
+      repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+    ),
   );
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
