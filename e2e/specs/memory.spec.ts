@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { MemoryView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
@@ -240,17 +241,19 @@ test.describe('long-term memory Settings UI separation and scope/kind search', (
     relay,
   }) => {
     await on(relay);
+    const backendDir = join(relay.workDir, 'backend-service');
+    const frontendDir = join(relay.workDir, 'frontend-web');
     await relay.api('/api/memory/notes', {
       method: 'POST',
       body: { text: 'Use pnpm instead of npm', kind: 'preference' },
     });
     await relay.api('/api/memory/notes', {
       method: 'POST',
-      body: { text: 'Backend listens on port 8787', cwd: '/work/backend-service', kind: 'fact' },
+      body: { text: 'Backend listens on port 8787', cwd: backendDir, kind: 'fact' },
     });
     await relay.api('/api/memory/notes', {
       method: 'POST',
-      body: { text: 'Ship release builds on Fridays', cwd: '/work/frontend-web', kind: 'decision' },
+      body: { text: 'Ship release builds on Fridays', cwd: frontendDir, kind: 'decision' },
     });
     await relay.api('/api/memory/notes', {
       method: 'POST',
@@ -287,18 +290,18 @@ test.describe('long-term memory Settings UI separation and scope/kind search', (
     await expect(browseSection.locator('.memory-row')).toHaveCount(4);
 
     // Changing Add-a-note's scope & kind NEVER alters the Search results below.
-    await addSection.getByLabel('Holds in').selectOption('/work/backend-service');
+    await addSection.getByLabel('Holds in').selectOption(backendDir);
     await addSection.getByLabel('Kind').selectOption('temporary');
     await expect(browseSection.locator('.memory-row')).toHaveCount(4);
     await expect(browseSection.getByLabel('Filter by scope')).toHaveValue('all');
     await expect(browseSection.getByLabel('Filter by kind')).toHaveValue('all');
 
     // Filtering Search by scope & kind narrows the list without touching Add-a-note's selects.
-    await browseSection.getByLabel('Filter by scope').selectOption('folder:/work/backend-service');
+    await browseSection.getByLabel('Filter by scope').selectOption(`folder:${backendDir}`);
     await expect(browseSection.locator('.memory-row')).toHaveCount(1);
     await expect(browseSection.locator('.memory-row')).toContainText('Backend listens on port 8787');
     await expect(browseSection.locator('.memory-filter-status')).toContainText('Showing 1 of 4');
-    await expect(addSection.getByLabel('Holds in')).toHaveValue('/work/backend-service');
+    await expect(addSection.getByLabel('Holds in')).toHaveValue(backendDir);
     await expect(addSection.getByLabel('Kind')).toHaveValue('temporary');
 
     // Combining scope + kind that has no match shows the no-match state and Reset filters restores all notes.
@@ -308,7 +311,7 @@ test.describe('long-term memory Settings UI separation and scope/kind search', (
     await browseSection.locator('.memory-empty-state').getByRole('button', { name: 'Reset filters' }).click();
     await expect(browseSection.locator('.memory-row')).toHaveCount(4);
     // Resetting search still keeps Add-a-note draft intact.
-    await expect(addSection.getByLabel('Holds in')).toHaveValue('/work/backend-service');
+    await expect(addSection.getByLabel('Holds in')).toHaveValue(backendDir);
     await expect(addSection.getByLabel('Kind')).toHaveValue('temporary');
 
     // Filtering by Unspecified kind matches only notes without a kind.
@@ -345,15 +348,15 @@ test.describe('long-term memory Settings UI separation and scope/kind search', (
 
     // Submitting a new note via Add-a-note while Search filters are active clears draft text/kind,
     // keeps Add-a-note scope, and leaves Search filters completely untouched.
-    await browseSection.getByLabel('Filter by scope').selectOption('folder:/work/frontend-web');
+    await browseSection.getByLabel('Filter by scope').selectOption(`folder:${frontendDir}`);
     await expect(browseSection.locator('.memory-row')).toHaveCount(1);
     await addSection.getByRole('textbox', { name: 'Add a note' }).fill('Cache responses for 60s');
     await addSection.getByRole('button', { name: 'Add a note' }).click();
     await expect(addSection.getByRole('textbox', { name: 'Add a note' })).toHaveValue('');
-    await expect(addSection.getByLabel('Holds in')).toHaveValue('/work/backend-service');
+    await expect(addSection.getByLabel('Holds in')).toHaveValue(backendDir);
     await expect(addSection.getByLabel('Kind')).toHaveValue('');
-    // Active search filter remains on /work/frontend-web (still showing 1 of 5).
-    await expect(browseSection.getByLabel('Filter by scope')).toHaveValue('folder:/work/frontend-web');
+    // Active search filter remains on frontendDir (still showing 1 of 5).
+    await expect(browseSection.getByLabel('Filter by scope')).toHaveValue(`folder:${frontendDir}`);
     await expect(browseSection.locator('.memory-filter-status')).toContainText('Showing 1 of 5');
     await browseSection.getByRole('button', { name: 'Reset filters' }).first().click();
     await expect(browseSection.locator('.memory-row')).toHaveCount(5);
@@ -371,7 +374,7 @@ test.describe('long-term memory on touch phones and tablets (zh-TW)', () => {
       method: 'POST',
       body: {
         text: '使用 pnpm 管理套件，不混用 npm',
-        cwd: '/Users/developer/workspace/super-long-project-directory-name-for-mobile-check',
+        cwd: join(relay.workDir, 'workspace', 'super-long-project-directory-name-for-mobile-check'),
         kind: 'preference',
       },
     });
