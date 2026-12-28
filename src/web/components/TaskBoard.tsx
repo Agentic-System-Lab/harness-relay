@@ -1190,7 +1190,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, share
                     aria-label={k.filesTitle(board.name)}
                     title={k.filesTitle(board.name)}
                   >
-                    <FolderIcon size={14} /> <span className="ellipsis">{k.files}</span>
+                    <FolderIcon size={14} />
+                    <span className="ellipsis">{k.files}</span>
                   </button>
                 )}
                 <button
@@ -1201,7 +1202,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, share
                   aria-label={t.share.project.button}
                   title={t.share.project.buttonTitle}
                 >
-                  <ShareIcon size={14} /> <span className="ellipsis task-share-label">{t.share.project.button}</span>
+                  <ShareIcon size={14} />
+                  <span className="ellipsis task-share-label">{t.share.project.button}</span>
                 </button>
                 {/* Its name, goal, default permission, how it starts and its task review, in a drawer as a chat's team settings. */}
                 <button
@@ -1212,7 +1214,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, share
                   aria-haspopup="dialog"
                   title={k.settings.open}
                 >
-                  <SlidersIcon size={14} /> <span className="ellipsis">{k.settings.open}</span>
+                  <SlidersIcon size={14} />
+                  <span className="ellipsis">{k.settings.open}</span>
                 </button>
               </div>
             </div>

@@ -547,7 +547,14 @@ import {
 import { MeetingService } from '../src/server/meetings';
 import { ENGINE_BUILDS, MACOS_ENGINE_BASE_URL, resolveCloudApi, selectEngineInstaller, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
-import { parseWidgetBridgeMessage } from '../src/web/widget';
+import {
+  ANNOTATION_ATTACHMENT_PREFIX,
+  annotateEscapeAction,
+  parseAnnotationScreenshot,
+  parseWidgetBridgeMessage,
+  splitAnnotationAttachments,
+} from '../src/web/widget';
+import { clipSvgLabel } from '../src/web/projectShare';
 import {
   foldsAway,
   needsYou,
@@ -3638,6 +3645,49 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const [mode, bendMode] of previewModes) {
       for (const [perm, bendPerm] of previewPerms) {
         expect(uiMod.preview_auto_refresh_allowed!(bendMode, bendPerm)).toBe(startsByItself(mode, perm));
+      }
+    }
+
+    // Point & ask Escape guard: exhaustively cross-check all 8 states against annotateEscapeAction().
+    for (const isComposing of [false, true]) {
+      for (const dialogsAbove of [false, true]) {
+        for (const voiceRecording of [false, true]) {
+          expect(uiMod.annotate_escape_exits!(isComposing, dialogsAbove, voiceRecording)).toBe(
+            annotateEscapeAction({ isComposing, dialogsAbove, voiceRecording }) === 'exit',
+          );
+        }
+      }
+    }
+
+    // Point & ask screenshot validator: exhaustively cross-check PNG/base64/cap combinations against parseAnnotationScreenshot().
+    const validB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    for (const isPng of [false, true]) {
+      for (const b64Ok of [false, true]) {
+        for (const withinCap of [false, true]) {
+          const url = `${isPng ? 'data:image/png;base64,' : 'data:image/svg+xml;base64,'}${b64Ok ? validB64 : 'bad!!!'}`;
+          const cap = withinCap ? 1024 : 8;
+          expect(Boolean(parseAnnotationScreenshot(url, cap))).toBe(uiMod.annotation_screenshot_valid!(isPng, b64Ok, withinCap));
+        }
+      }
+    }
+
+    // Point & ask inline attachment splitter: exhaustively cross-check all 16 combinations against splitAnnotationAttachments().
+    for (const isAnnotation of [false, true]) {
+      for (const isImage of [false, true]) {
+        for (const hasPrefix of [false, true]) {
+          for (const alreadyPicked of [false, true]) {
+            const existing = alreadyPicked ? [{ id: 'first', name: `${ANNOTATION_ATTACHMENT_PREFIX}0.png`, mimeType: 'image/png' }] : [];
+            const candidate = {
+              id: 'cand',
+              name: hasPrefix ? `${ANNOTATION_ATTACHMENT_PREFIX}1.png` : 'photo.png',
+              mimeType: isImage ? 'image/png' : 'text/plain',
+            };
+            const { screenshot } = splitAnnotationAttachments([...existing, candidate], isAnnotation);
+            expect(screenshot?.id === 'cand').toBe(
+              uiMod.annotation_attachment_is_inline_shot!(isAnnotation, isImage, hasPrefix, alreadyPicked),
+            );
+          }
+        }
       }
     }
   });
@@ -13231,6 +13281,24 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const hasText of [false, true]) {
         expect(projectMessageShareable(held, hasText)).toBe(Boolean(ps.project_message_shareable!(held, hasText)));
       }
+    }
+
+    // 6. SVG map label visual-width ellipsis rule across empty, zero-budget, CJK, emoji, and ASCII titles.
+    const svgLabelCases: Array<{ label: string; budget: number; nonEmpty: boolean; hasBudget: boolean; exceeds: boolean }> = [
+      { label: '', budget: 0, nonEmpty: false, hasBudget: false, exceeds: false },
+      { label: '', budget: 0, nonEmpty: false, hasBudget: false, exceeds: true },
+      { label: '', budget: 21, nonEmpty: false, hasBudget: true, exceeds: false },
+      { label: '', budget: 21, nonEmpty: false, hasBudget: true, exceeds: true },
+      { label: '核心', budget: 0, nonEmpty: true, hasBudget: false, exceeds: false },
+      { label: '加入主畫面 E2E 驗收、文件更新與 Pages 部署', budget: 0, nonEmpty: true, hasBudget: false, exceeds: true },
+      { label: 'Backend API', budget: 21, nonEmpty: true, hasBudget: true, exceeds: false },
+      { label: '核心戰鬥', budget: 21, nonEmpty: true, hasBudget: true, exceeds: false },
+      { label: '加入主畫面 E2E 驗收、文件更新與 Pages 部署', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+      { label: '區網雙人對戰流程、輸入與大廳 QR 介面整合', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+      { label: '🚀 Very long English task title that exceeds box width', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+    ];
+    for (const c of svgLabelCases) {
+      expect(clipSvgLabel(c.label, c.budget).endsWith('…')).toBe(Boolean(ps.svg_label_uses_ellipsis!(c.nonEmpty, c.hasBudget, c.exceeds)));
     }
   });
 });
