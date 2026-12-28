@@ -133,7 +133,7 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
 ## 9. adithya-s-k/manim_skill (MIT License)
 
 - **Repository**: https://github.com/adithya-s-k/manim_skill (commit `cef045011722`)
-- **Copyright**: Copyright (c) 2026 Adithya S Kolavi
+- **Copyright**: Copyright (c) 2026 Adithya S Kolavi (adithyaskolavi@gmail.com)
 - **License**: MIT License (root `LICENSE` and `skills/manimce-best-practices/LICENSE.txt`)
 - **Skills adapted**:
   - `skills/manim-composer/SKILL.md` & `skills/manimce-best-practices/SKILL.md` → `manim-math-animation`

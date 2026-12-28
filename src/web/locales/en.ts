@@ -4790,17 +4790,17 @@ export const en: Messages = {
         'product-design': {
           name: 'Product Specs & Prototyping',
           summary:
-            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, outline pitch decks, and build live prototypes.',
+            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, outline pitch decks, and build live prototypes or HyperFrames HTML launch videos.',
         },
         'marketing-research': {
           name: 'Marketing, Copy & Video',
           summary:
-            'Analyze live competitor pricing pages, write and edit conversion copy, and plan short-form or launch video storyboards and edit cut lists.',
+            'Analyze live competitor pricing pages, write and edit conversion copy, plan video storyboards and cut lists, and build Manim math animations or HyperFrames HTML videos.',
         },
         'deep-research': {
           name: 'Deep Research & Learning',
           summary:
-            'Cross-check studies with inline citations, build decision briefs and deck storylines, learn deeply via Feynman coaching, and connect note vaults.',
+            'Cross-check studies with inline citations, build decision briefs and deck storylines, learn via Feynman coaching, create Manim math explainers, and connect note vaults.',
         },
         'data-analytics': {
           name: 'Data Engineering, BI & AI',

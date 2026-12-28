@@ -4760,15 +4760,17 @@ export const zhTW = {
         },
         'product-design': {
           name: '產品規格與原型設計',
-          summary: '從客戶訪談整理 PRD、UX 設計評論、無障礙審計、簡報故事線與即時互動原型，搭配規格與文件工具。',
+          summary:
+            '從客戶訪談整理 PRD、UX 設計評論、無障礙審計、簡報故事線、即時互動原型與 HyperFrames HTML 發佈影片，搭配規格與文件工具。',
         },
         'marketing-research': {
           name: '行銷、文案與影音內容',
-          summary: '直接讀競品定價頁與定位、撰寫並精修轉換文案，同時規劃短影音／發佈片分鏡腳本與剪輯切點清單。',
+          summary:
+            '直接讀競品定價頁與定位、撰寫並精修轉換文案、規劃短影音分鏡與剪輯切點，並以 Manim 數學動畫與 HyperFrames 製作程式化影片。',
         },
         'deep-research': {
           name: '深度研究與學習',
-          summary: '多來源文獻交叉比對、決策與簡報大綱、費曼學習法拆解與測驗，並串連筆記庫與研究卡片。',
+          summary: '多來源文獻交叉比對、決策與簡報大綱、費曼學習法拆解與測驗、製作 Manim 數學解說動畫，並串連筆記庫與研究卡片。',
         },
         'data-analytics': {
           name: '資料工程、分析與 AI 建模',

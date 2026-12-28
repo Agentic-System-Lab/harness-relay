@@ -1822,7 +1822,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     binary: 'hyperframes',
     officialBy: 'HeyGen (HyperFrames)',
     docsUrl: 'https://github.com/heygen-com/hyperframes',
-    installHint: 'npm install -g @hyperframes/cli',
+    installHint: 'npm install -g hyperframes',
     sandboxNote: 'device-or-daemon',
     kits: ['marketing-research', 'product-design'],
     leadSummary:

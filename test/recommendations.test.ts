@@ -181,7 +181,15 @@ describe('curated recommendation catalog security audit', () => {
       expect(en.tools.recommendations.kits[kit.id], `missing en kit ${kit.id}`).toBeTruthy();
       expect(zhTW.tools.recommendations.kits[kit.id], `missing zh-TW kit ${kit.id}`).toBeTruthy();
       for (const id of kit.items) {
-        expect(recommendedToolById(id), `unknown item ${id} in kit ${kit.id}`).toBeTruthy();
+        const spec = recommendedToolById(id);
+        expect(spec, `unknown item ${id} in kit ${kit.id}`).toBeTruthy();
+        expect(spec!.kits, `item ${id} kits missing ${kit.id}`).toContain(kit.id);
+      }
+    }
+    for (const item of RECOMMENDED_TOOLS) {
+      for (const kitId of item.kits) {
+        const kit = SCENARIO_KITS.find((k) => k.id === kitId);
+        expect(kit?.items, `kit ${kitId} missing declared item ${item.id}`).toContain(item.id);
       }
     }
   });
@@ -1902,12 +1910,14 @@ describe('HTTP API routes for tool recommendations', () => {
     expect(manimCli).toMatchObject({
       kind: 'cli',
       binary: 'manim',
+      installHint: 'uv tool install manim',
       sandboxNote: 'sandbox-ok',
       kits: ['marketing-research', 'deep-research'],
     });
     expect(hfCli).toMatchObject({
       kind: 'cli',
       binary: 'hyperframes',
+      installHint: 'npm install -g hyperframes',
       sandboxNote: 'device-or-daemon',
       kits: ['marketing-research', 'product-design'],
     });
@@ -1916,15 +1926,17 @@ describe('HTTP API routes for tool recommendations', () => {
     expect(Object.prototype.hasOwnProperty.call(RECOMMENDED_CLI_RECIPES, 'manim')).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(RECOMMENDED_CLI_RECIPES, 'hyperframes')).toBe(false);
 
-    // Verify hardened offline SKILL.md snapshots: valid Agent Skills format, zero telemetry or npx downloads.
+    // Verify hardened offline SKILL.md snapshots: valid Agent Skills format, zero telemetry, npx downloads, or broken upstream refs.
     const manimDoc = RECOMMENDED_SKILL_CONTENTS['manim-math-animation']!;
     const hfDoc = RECOMMENDED_SKILL_CONTENTS['hyperframes-video']!;
     expect(validateSkillFormat(manimDoc)).toBeNull();
     expect(validateSkillFormat(hfDoc)).toBeNull();
     expect(manimDoc).not.toMatch(/CC BY-NC-SA/i);
+    expect(manimDoc).not.toMatch(/\b(rules|examples|templates)\//i);
     expect(hfDoc).not.toMatch(/\bnpx\b/i);
     expect(hfDoc).not.toMatch(/events\s+--skill/i);
     expect(hfDoc).not.toMatch(/plugin-cli\.mjs/i);
+    expect(hfDoc).not.toMatch(/(?:^|\s)\/(?:hyperframes-|media-use|reverse-any-video)/i);
 
     // Materialize both skills once and verify user customizations are never overwritten.
     const dataDir = mkTmp();
