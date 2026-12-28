@@ -1318,6 +1318,8 @@ export const zhTW = {
       relayPlaceholder: '輸入要詢問、通知或請求關聯專案首席配合的內容…',
       relaySend: '透過首席傳送',
       relayFollowUp: '追問',
+      relayFollowUpActive: '正在同一個跨專案討論串中追問',
+      cancelFollowUp: '取消追問',
       relayEmpty: '尚無跨專案首席通訊紀錄。',
       intents: {
         question: '唯讀查詢（自動回覆）',

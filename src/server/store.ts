@@ -1639,6 +1639,10 @@ export interface StoredAdjustmentPlan extends ProjectAdjustmentPlan {
   automatic?: boolean;
   /** True when triggered by an incoming cross-project `request`: never auto-applies even in `auto` review mode. */
   forceProposed?: boolean;
+  /** Originating cross-project relay ID when triggered by `requestCrossProject()` (keeps restart recovery in sync). */
+  crossProjectRelayId?: string;
+  /** Originating cross-project relay thread ID so follow-up `kind: 'relay'` items inherit hop & cycle tracking. */
+  crossProjectThreadId?: string;
   resumes?: number;
   lang?: Lang;
 }
@@ -4559,6 +4563,8 @@ export class Store {
       promptRequest: _pr,
       automatic: _auto,
       forceProposed: _fp,
+      crossProjectRelayId: _cpr,
+      crossProjectThreadId: _cpt,
       resumes: _res,
       lang: _lang,
       ...plan
@@ -9279,6 +9285,34 @@ export class Store {
       .prepare('SELECT * FROM project_relays WHERE thread_id = ? ORDER BY created_at ASC, rowid ASC')
       .all(threadId) as Parameters<Store['mapProjectRelayRow']>[0][];
     return rows.map((r) => this.mapProjectRelayRow(r));
+  }
+
+  /** Accurate counts of active/pending cross-project relays per project (not truncated to the display window). */
+  projectRelayPendingCounts(): Map<string, { in: number; out: number }> {
+    const counts = new Map<string, { in: number; out: number }>();
+    const rows = this.db
+      .prepare(
+        `SELECT from_group_id, to_group_id FROM project_relays
+         WHERE status IN ('pending_send', 'answering', 'handed_back', 'failed')`,
+      )
+      .all() as { from_group_id: string; to_group_id: string }[];
+    for (const r of rows) {
+      const from = counts.get(r.from_group_id) ?? { in: 0, out: 0 };
+      from.out++;
+      counts.set(r.from_group_id, from);
+      const to = counts.get(r.to_group_id) ?? { in: 0, out: 0 };
+      to.in++;
+      counts.set(r.to_group_id, to);
+    }
+    return counts;
+  }
+
+  /** Lightweight map of project ID -> latest updated timestamp (`task_updated_at ?? task_since`). */
+  projectUpdatedAtMap(): Map<string, number> {
+    const rows = this.db
+      .prepare('SELECT id, COALESCE(task_updated_at, task_since) AS updated_at FROM conversation_groups WHERE task_since IS NOT NULL')
+      .all() as { id: string; updated_at: number }[];
+    return new Map(rows.map((r) => [r.id, r.updated_at]));
   }
 
   saveProjectRelay(relay: CrossProjectRelay): void {

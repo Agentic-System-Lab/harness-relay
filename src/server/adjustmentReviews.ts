@@ -44,7 +44,12 @@ interface ProjectChats {
   /** Wakes an existing task after a user-approved `kind: 'message'` adjustment was posted to it. */
   wake?(convId: string): void;
   /** Dispatches a cross-project `kind: 'relay'` adjustment item once approved (or auto-applied for read-only intents). */
-  dispatchRelay?(groupId: string, item: Extract<ProjectAdjustment, { kind: 'relay' }>, origin: 'user' | 'lead'): void;
+  dispatchRelay?(
+    groupId: string,
+    item: Extract<ProjectAdjustment, { kind: 'relay' }>,
+    origin: 'user' | 'lead',
+    opts?: { approvedByUser?: boolean; threadId?: string },
+  ): void;
   /** Called once a review finishes with at least one suggested adjustment. */
   proposed?(proposal: ProposedProjectAdjustments): void;
   /** Current maximum dependencies per task (`projectMaxDependsOn`). */
@@ -65,6 +70,25 @@ export class AdjustmentReviews {
   private planning = new Map<string, AbortController>();
   private reviews = new Set<Promise<void>>();
   private opening = new Map<string, Promise<string[]>>();
+  private crossProjectCallbacks = new Map<
+    string,
+    {
+      version: string;
+      onDone: (outcome: { status: 'proposed' | 'delivered' | 'failed'; version?: string; error?: string }) => void;
+    }
+  >();
+
+  private settleCrossProjectCallback(
+    id: string,
+    outcome: { status: 'proposed' | 'delivered' | 'failed'; version?: string; error?: string },
+    onlyVersion?: string,
+  ): void {
+    const entry = this.crossProjectCallbacks.get(id);
+    if (!entry) return;
+    if (onlyVersion && entry.version !== onlyVersion) return;
+    this.crossProjectCallbacks.delete(id);
+    entry.onDone(outcome);
+  }
 
   constructor(
     private store: Store,
@@ -159,7 +183,12 @@ export class AdjustmentReviews {
     relay: CrossProjectRelay,
     onDone?: (outcome: { status: 'proposed' | 'delivered' | 'failed'; version?: string; error?: string }) => void,
   ): boolean {
-    if (this.chats.unavailable(id) || this.chats.clarificationPending?.(id)) {
+    const unavailable = this.chats.unavailable(id);
+    if (unavailable) {
+      onDone?.({ status: 'failed', error: unavailable.message });
+      return false;
+    }
+    if (this.chats.clarificationPending?.(id)) {
       onDone?.({ status: 'failed', error: t().projectClarificationNeedsAnswer });
       return false;
     }
@@ -168,9 +197,15 @@ export class AdjustmentReviews {
       onDone?.({ status: 'failed', error: t().projectPlanStarting });
       return false;
     }
+    if (current && !current.launch?.complete && current.state === 'proposed' && (current.items?.length ?? 0) > 0) {
+      onDone?.({ status: 'failed', error: t().projectRelayTargetPending });
+      return false;
+    }
     try {
       this.startReview(id, buildCrossProjectRequestPrompt(relay), true, false, '', {
         forceProposed: true,
+        crossProjectRelayId: relay.id,
+        crossProjectThreadId: relay.threadId,
         onCrossProjectDone: onDone,
       });
       return true;
@@ -189,6 +224,8 @@ export class AdjustmentReviews {
       resumes: nextResumes,
       lang: existing.lang,
       forceProposed: Boolean(existing.forceProposed),
+      ...(existing.crossProjectRelayId ? { crossProjectRelayId: existing.crossProjectRelayId } : {}),
+      ...(existing.crossProjectThreadId ? { crossProjectThreadId: existing.crossProjectThreadId } : {}),
     });
   }
 
@@ -255,7 +292,11 @@ export class AdjustmentReviews {
       leadPerm,
     );
     for (const item of messages) this.chats.wake?.(item.threadId);
-    for (const item of relays) this.chats.dispatchRelay?.(id, item, 'lead');
+    for (const item of relays) {
+      this.chats.dispatchRelay?.(id, item, 'lead', {
+        ...(proposed.crossProjectThreadId ? { threadId: proposed.crossProjectThreadId } : {}),
+      });
+    }
     this.store.readNotifications({ groupId: id });
     const launch = plan.launch!;
     const work = Promise.resolve().then(async () => {
@@ -325,6 +366,8 @@ export class AdjustmentReviews {
       resumes?: number;
       lang?: Lang;
       forceProposed?: boolean;
+      crossProjectRelayId?: string;
+      crossProjectThreadId?: string;
       onCrossProjectDone?: (outcome: { status: 'proposed' | 'delivered' | 'failed'; version?: string; error?: string }) => void;
     },
   ): void {
@@ -334,6 +377,7 @@ export class AdjustmentReviews {
     if (!board) throw new HttpError(404, t().groupNotFound);
     const current = this.store.storedAdjustments(id);
     if (this.active(id) || (current?.launch && !current.launch.complete)) throw new HttpError(409, t().projectPlanStarting);
+    this.settleCrossProjectCallback(id, { status: 'failed', error: t().projectRelayCancelled });
     this.planning.get(id)?.abort();
     const controller = new AbortController();
     this.planning.set(id, controller);
@@ -348,9 +392,14 @@ export class AdjustmentReviews {
       ...(request ? { promptRequest: request } : {}),
       ...(automatic ? { automatic: true } : {}),
       ...(resumeOpts?.forceProposed ? { forceProposed: true } : {}),
+      ...(resumeOpts?.crossProjectRelayId ? { crossProjectRelayId: resumeOpts.crossProjectRelayId } : {}),
+      ...(resumeOpts?.crossProjectThreadId ? { crossProjectThreadId: resumeOpts.crossProjectThreadId } : {}),
       resumes: resumeOpts?.resumes ?? 0,
       lang,
     };
+    if (resumeOpts?.onCrossProjectDone) {
+      this.crossProjectCallbacks.set(id, { version: plan.version, onDone: resumeOpts.onCrossProjectDone });
+    }
     this.store.setAdjustments(id, plan, true);
     this.store.readNotifications({ groupId: id });
     const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;
@@ -359,7 +408,7 @@ export class AdjustmentReviews {
         const errMsg = withLang(lang, () => t().projectAdjustmentTimeout);
         this.store.setAdjustments(id, { ...plan, state: 'failed', error: errMsg });
         this.planning.delete(id);
-        resumeOpts?.onCrossProjectDone?.({ status: 'failed', error: errMsg });
+        this.settleCrossProjectCallback(id, { status: 'failed', error: errMsg }, plan.version);
       }
       controller.abort();
     }, adjustmentReviewTimeoutMs(this.chats.timeoutMs?.()));
@@ -368,19 +417,25 @@ export class AdjustmentReviews {
       this.drafts
         .adjustments(board, request, controller.signal, initial)
         .then((items) => {
-          if (!mine()) return;
+          if (!mine()) {
+            this.settleCrossProjectCallback(id, { status: 'failed', error: t().projectRelayCancelled }, plan.version);
+            return;
+          }
           // Review completed: disarm the review timeout and release the planning slot before opening any added chats
           // so a slow `autoApply()` opening can never be overwritten as a review timeout.
           clearTimeout(timer);
           if (this.planning.get(id) === controller) this.planning.delete(id);
           const group = this.store.getGroup(id);
-          if (!group?.task) return;
+          if (!group?.task) {
+            this.settleCrossProjectCallback(id, { status: 'failed', error: t().groupNotFound }, plan.version);
+            return;
+          }
           const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
           const proposed: StoredAdjustmentPlan = { ...plan, state: 'proposed', items, targets };
           this.store.setAdjustments(id, automatic && !items.length ? null : proposed);
           if (!items.length) {
             this.store.readNotifications({ groupId: id });
-            resumeOpts?.onCrossProjectDone?.({ status: 'delivered' });
+            this.settleCrossProjectCallback(id, { status: 'delivered' }, plan.version);
             return;
           }
           const allowAuto =
@@ -401,12 +456,14 @@ export class AdjustmentReviews {
             }
           }
           this.notifyProposed(id, group.name, plan.version, items);
-          resumeOpts?.onCrossProjectDone?.({ status: 'proposed', version: plan.version });
+          this.settleCrossProjectCallback(id, { status: 'proposed', version: plan.version }, plan.version);
         })
         .catch((err: Error) => {
           if (mine() && !controller.signal.aborted) {
             this.store.setAdjustments(id, { ...plan, state: 'failed', error: err.message });
-            resumeOpts?.onCrossProjectDone?.({ status: 'failed', error: err.message });
+            this.settleCrossProjectCallback(id, { status: 'failed', error: err.message }, plan.version);
+          } else {
+            this.settleCrossProjectCallback(id, { status: 'failed', error: t().projectRelayCancelled }, plan.version);
           }
         })
         .finally(() => {
@@ -421,11 +478,13 @@ export class AdjustmentReviews {
   stopAll(): void {
     for (const c of this.planning.values()) c.abort();
     this.planning.clear();
+    this.crossProjectCallbacks.clear();
   }
 
   cancel(id: string): void {
     this.planning.get(id)?.abort();
     this.planning.delete(id);
+    this.settleCrossProjectCallback(id, { status: 'failed', error: t().projectRelayCancelled });
   }
 
   dismiss(id: string, version: string): void {
@@ -508,7 +567,12 @@ export class AdjustmentReviews {
     if (current.launch) this.store.setAdjustments(id, plan);
     if (freshReserve) {
       for (const item of messages) this.chats.wake?.(item.threadId);
-      for (const item of relays) this.chats.dispatchRelay?.(id, item, 'user');
+      for (const item of relays) {
+        this.chats.dispatchRelay?.(id, item, 'lead', {
+          approvedByUser: true,
+          ...(current.crossProjectThreadId ? { threadId: current.crossProjectThreadId } : {}),
+        });
+      }
     }
     this.store.readNotifications({ groupId: id });
     const launch = plan.launch!;

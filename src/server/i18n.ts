@@ -1859,6 +1859,9 @@ const zhTW = {
   projectRelayNotAllowed: '這條專案關聯的方向與類型不允許這個通訊意圖。',
   projectRelayBusy: '這則跨專案訊息正在由對方首席處理中。',
   projectRelayInterrupted: '伺服器在對方首席處理跨專案訊息時停止。請按重試再試一次。',
+  projectRelayTargetPending: '目標專案已有待確認的調整建議，請先到目標專案審核後再重試。',
+  projectRelayCancelled: '目標專案的調整檢視已取消或被新檢視取代。請按重試再試一次。',
+  projectRelayTaskSkipped: (project: string, reason: string) => `[跨專案轉發略過 · ${project}] ${reason}`,
   projectRelayLedgerSharedNotice: (project: string, text: string) => `關聯專案「${project}」更新了對外共享的工作狀態：${text}`,
   projectRelayMilestoneNotice: (project: string, done: number, total: number) =>
     `上游專案「${project}」已完成目前所有執行任務（${done}/${total}）。`,
@@ -4094,6 +4097,9 @@ const en: ServerMessages = {
   projectRelayNotAllowed: 'This project link does not allow that relay intent in this direction.',
   projectRelayBusy: 'The target project lead is currently processing this relay.',
   projectRelayInterrupted: 'The server stopped while the target lead was handling this cross-project relay. Click Retry to try again.',
+  projectRelayTargetPending: 'The target project already has pending adjustments waiting for review. Review them first, then click Retry.',
+  projectRelayCancelled: 'The target project adjustment review was cancelled or superseded. Click Retry to try again.',
+  projectRelayTaskSkipped: (project: string, reason: string) => `[Cross-project relay skipped · ${project}] ${reason}`,
   projectRelayLedgerSharedNotice: (project: string, text: string) =>
     `Linked project “${project}” updated a shared working-state entry: ${text}`,
   projectRelayMilestoneNotice: (project: string, done: number, total: number) =>

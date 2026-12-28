@@ -290,7 +290,14 @@ export function CrossProjectPanel({ groupId, groups, linkedProjects, relays, onR
             <div className="xp-form-row">
               <label className="xp-field">
                 <span>{c.relayTargetLabel}</span>
-                <select value={relayTargetId} onChange={(e) => setRelayTargetId(e.target.value)} disabled={busy}>
+                <select
+                  value={relayTargetId}
+                  onChange={(e) => {
+                    setRelayTargetId(e.target.value);
+                    setRelayThreadId(undefined);
+                  }}
+                  disabled={busy}
+                >
                   {linkedProjects.map((lp) => (
                     <option key={lp.projectId} value={lp.projectId}>
                       {lp.name}
@@ -309,6 +316,14 @@ export function CrossProjectPanel({ groupId, groups, linkedProjects, relays, onR
                 </select>
               </label>
             </div>
+            {relayThreadId && (
+              <div className="xp-followup-chip">
+                <span className="muted small">{c.relayFollowUpActive}</span>
+                <button type="button" className="ghost small-button" disabled={busy} onClick={() => setRelayThreadId(undefined)}>
+                  {c.cancelFollowUp}
+                </button>
+              </div>
+            )}
             <label className="xp-field">
               <span>{c.relayTextLabel}</span>
               <textarea

@@ -2659,6 +2659,7 @@ export function createApp({
     const chats = c.req.query('chats');
     if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
     const threads = store.getGroup(id)?.task ? store.taskThreads(id).map((thread) => thread.id) : [];
+    const linkedPartnerIds = store.getGroup(id)?.task ? store.linkedProjectSummaries(id).map((lp) => lp.projectId) : [];
     await orchestrator.withProjectDeletion(id, async () => {
       if (chats === 'delete') {
         // Stop and delete every chat together so a slow cleanup does not leave the other chats running.
@@ -2676,6 +2677,10 @@ export function createApp({
       store.deleteGroup(id);
       orchestrator.removeProjectAskFiles(id);
     });
+    const now = Date.now();
+    for (const partnerId of linkedPartnerIds) {
+      hub.emitGlobal({ type: 'board_changed', groupId: partnerId, at: now });
+    }
     // The chats it kept: a review they waited for is settled.
     orchestrator.leftProject(id, threads);
     return c.json({ ok: true });
@@ -2922,6 +2927,7 @@ export function createApp({
       await previews.stop(projectPreviewOwner(group.id));
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
+    const linkedPartnerIds = !b.task ? store.linkedProjectSummaries(group.id).map((lp) => lp.projectId) : [];
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
     const reviewBefore = group.task?.review ?? 'auto';
     const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
@@ -2955,6 +2961,10 @@ export function createApp({
       orchestrator.removeProjectAskFiles(group.id);
       await previews.stop(projectPreviewOwner(group.id));
       orchestrator.leftProject(group.id, threads);
+      const now = Date.now();
+      for (const partnerId of linkedPartnerIds) {
+        hub.emitGlobal({ type: 'board_changed', groupId: partnerId, at: now });
+      }
     }
     if (b.task && (goal !== undefined || brief !== undefined)) {
       orchestrator.clearProjectBriefSyntheses(group.id, { includeRunning: false });

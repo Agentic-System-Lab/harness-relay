@@ -15,7 +15,7 @@ import {
 } from '../src/shared/crossProject';
 import { ledgerEntryExternallyVisible, splitLedgerBlocks } from '../src/shared/projectLedger';
 import { filterProjectsMapNodes, projectsMapLayers } from '../src/web/projectsMap';
-import { canAutoApplyAdjustmentItem, decideAdjustments, type AdjustmentBoard } from '../src/server/projectAdjustments';
+import { adjustmentTarget, canAutoApplyAdjustmentItem, decideAdjustments, type AdjustmentBoard } from '../src/server/projectAdjustments';
 import { buildCrossProjectAnswerPrompt, decideCrossProjectAnswer } from '../src/server/crossProject';
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
@@ -589,5 +589,351 @@ describe('cross-project store, orchestrator, and HTTP API integration', () => {
         board,
       ),
     ).toThrow(/Invalid cross-project relay target/);
+  });
+
+  it('always redacts secrets on user-approved Lead relay adjustments and direct user relays', async () => {
+    const pA = mkProject('Source App', 'App');
+    const pB = mkProject('Target API', 'API');
+    h.orchestrator.createProjectLink(pA, pB, 'peer');
+
+    // Direct user relay redacts formatted keys too
+    const direct = await h.orchestrator.sendCrossProjectRelay({
+      fromGroupId: pA,
+      toGroupId: pB,
+      intent: 'notice',
+      text: 'Do not leak ghp_1234567890abcdefghijklmnopqrstuvwx please',
+      origin: 'user',
+    });
+    expect(direct?.text).not.toContain('ghp_1234567890abcdefghijklmnopqrstuvwx');
+    expect(direct?.hidden).toBeGreaterThanOrEqual(1);
+
+    // Lead-proposed `kind: 'relay'` approved via `POST .../adjustments/apply` still redacts secrets and keeps origin: 'lead'
+    const relayItem = {
+      id: 'adj_relay_1',
+      kind: 'relay' as const,
+      title: 'Notify Target API',
+      targetGroupId: pB,
+      targetGroupName: 'Target API',
+      intent: 'notice' as const,
+      message: 'Bearer token sk-1234567890abcdefghijklmnop leaked from file',
+      reason: 'Sync auth format',
+    };
+    const boardA = h.store.adjustmentBoard(pA)!;
+    h.store.setAdjustments(pA, {
+      version: 'v-relay-sec',
+      state: 'proposed',
+      at: Date.now(),
+      items: [relayItem],
+      targets: { adj_relay_1: adjustmentTarget(boardA, relayItem) },
+    });
+    const applyRes = await h.app.request(`/api/groups/${pA}/task/adjustments/apply`, {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({ version: 'v-relay-sec', ids: ['adj_relay_1'] }),
+    });
+    expect(applyRes.status).toBe(200);
+    await h.orchestrator.settled(2000);
+
+    const relays = h.store.projectRelays(pA);
+    const leadRelay = relays.find((r) => r.origin === 'lead');
+    expect(leadRelay).toBeDefined();
+    expect(leadRelay?.text).not.toContain('sk-1234567890abcdefghijklmnop');
+    expect(leadRelay?.hidden).toBeGreaterThanOrEqual(1);
+    expect(leadRelay?.status).toBe('delivered');
+  });
+
+  it('refuses incoming cross-project request when target project already has pending proposed adjustments', async () => {
+    const pA = mkProject('Frontend', 'Web');
+    const pB = mkProject('Backend', 'API');
+    h.orchestrator.createProjectLink(pA, pB, 'depends-on');
+
+    // Target already has an unreviewed user-requested adjustment proposal
+    h.store.setAdjustments(pB, {
+      version: 'v-existing',
+      state: 'proposed',
+      at: Date.now(),
+      items: [
+        {
+          id: 'adj_keep',
+          kind: 'add',
+          title: 'Existing user proposal',
+          purpose: 'Must not be overwritten',
+          message: 'Start work',
+          reason: 'User asked earlier',
+        },
+      ],
+      targets: { adj_keep: 'add:existing user proposal' },
+    });
+
+    const relay = await h.orchestrator.sendCrossProjectRelay({
+      fromGroupId: pA,
+      toGroupId: pB,
+      intent: 'request',
+      text: 'Please add pagination',
+      origin: 'user',
+    });
+    await h.orchestrator.settled(2000);
+
+    // Existing proposal on pB is untouched, and relay cleanly fails with explanation
+    expect(h.store.adjustmentPlan(pB)?.version).toBe('v-existing');
+    expect(h.store.adjustmentPlan(pB)?.items?.[0]?.title).toBe('Existing user proposal');
+    const finalRelay = h.store.projectRelay(relay!.id);
+    expect(finalRelay?.status).toBe('failed');
+    expect(finalRelay?.error).toBeTruthy();
+  });
+
+  it('settles answering request relay to failed when cancelled and supports restart recovery + retry', async () => {
+    const pA = mkProject('Client', 'Client');
+    const pB = mkProject('Server', 'Server');
+    h.orchestrator.createProjectLink(pA, pB, 'peer');
+
+    let resolveReview!: (val: string) => void;
+    h.setReply(
+      () =>
+        new Promise<string>((res) => {
+          resolveReview = res;
+        }) as unknown as string,
+    );
+    // Simulate a blocked runner by replacing runners.claude.run temporarily
+    const prevRun = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      const text = await new Promise<string>((res, rej) => {
+        resolveReview = res;
+        opts.signal?.addEventListener('abort', () => rej(new Error('aborted')));
+      });
+      opts.onEvent({ type: 'text', text });
+      return { sessionId: 's', text };
+    };
+    try {
+      const relay = await h.orchestrator.sendCrossProjectRelay({
+        fromGroupId: pA,
+        toGroupId: pB,
+        intent: 'request',
+        text: 'Add health check endpoint',
+        origin: 'user',
+      });
+      expect(h.store.projectRelay(relay!.id)?.status).toBe('answering');
+
+      // Dismissing the pending planning adjustment on pB must immediately settle the relay to `failed` (not stuck `answering`)
+      const planVersion = h.store.storedAdjustments(pB)!.version;
+      const dismissAdj = await h.app.request(`/api/groups/${pB}/task/adjustments?version=${encodeURIComponent(planVersion)}`, {
+        method: 'DELETE',
+        headers: authHeader,
+      });
+      expect(dismissAdj.status).toBe(200);
+      await h.orchestrator.settled(2000);
+      expect(h.store.projectRelay(relay!.id)?.status).toBe('failed');
+
+      // Retry via HTTP API succeeds cleanly once target runner responds
+      runners.claude.run = prevRun;
+      h.setReply(() => JSON.stringify({ items: [] }));
+      const retryRes = await h.app.request(`/api/groups/${pA}/task/relays/${relay!.id}/retry`, {
+        method: 'POST',
+        headers: authHeader,
+      });
+      expect(retryRes.status).toBe(200);
+      await h.orchestrator.settled(2000);
+      expect(h.store.projectRelay(relay!.id)?.status).toBe('delivered');
+    } finally {
+      runners.claude.run = prevRun;
+      resolveReview?.(JSON.stringify({ items: [] }));
+    }
+
+    // Restart recovery: interrupted `answering` relay + paired `planning` adjustment both mark `failed` in sync
+    const now = Date.now();
+    h.store.saveProjectRelay({
+      id: 'xpr_interrupted',
+      threadId: 'xpt_int',
+      fromGroupId: pA,
+      fromGroupName: 'Client',
+      toGroupId: pB,
+      toGroupName: 'Server',
+      intent: 'request',
+      origin: 'user',
+      fromPermission: 'edit',
+      hop: 0,
+      chain: [pA],
+      text: 'Interrupted request',
+      status: 'answering',
+      createdAt: now,
+      updatedAt: now,
+    });
+    h.store.setAdjustments(pB, {
+      version: 'v-int',
+      state: 'planning',
+      at: now,
+      automatic: true,
+      forceProposed: true,
+      crossProjectRelayId: 'xpr_interrupted',
+      crossProjectThreadId: 'xpt_int',
+      resumes: 0,
+      lang: 'en',
+    });
+    h.orchestrator.resumeInterrupted();
+    await h.orchestrator.settled(2000);
+    expect(h.store.projectRelay('xpr_interrupted')?.status).toBe('failed');
+    expect(h.store.adjustmentPlan(pB)?.state).toBe('failed');
+  });
+
+  it('propagates autonomous threadId to enforce cycle detection and hop-cap hand-backs', async () => {
+    const pA = mkProject('Project A', 'A');
+    const pB = mkProject('Project B', 'B');
+    const pC = mkProject('Project C', 'C');
+    h.orchestrator.createProjectLink(pA, pB, 'peer');
+    h.orchestrator.createProjectLink(pB, pC, 'peer');
+
+    // Step 1: A -> B (hop 0, chain [A])
+    const r1 = await h.orchestrator.sendCrossProjectRelay({
+      fromGroupId: pA,
+      toGroupId: pB,
+      intent: 'notice',
+      text: 'Initial ping',
+      origin: 'lead',
+    });
+    expect(r1?.status).toBe('delivered');
+
+    // Step 2: Autonomous B -> A on the same thread closes cycle -> handed_back with reason 'cycle'
+    const cycleRelay = await h.orchestrator.sendCrossProjectRelay({
+      fromGroupId: pB,
+      toGroupId: pA,
+      intent: 'notice',
+      text: 'Echo back to A',
+      origin: 'lead',
+      threadId: r1!.threadId,
+    });
+    expect(cycleRelay?.status).toBe('handed_back');
+    expect(cycleRelay?.handBackReason).toBe('cycle');
+
+    // Step 3: Hop cap (maxHops = 3) hands back autonomous chain once hop reaches 3
+    const pD = mkProject('Project D', 'D');
+    const pE = mkProject('Project E', 'E');
+    h.orchestrator.createProjectLink(pC, pD, 'peer');
+    h.orchestrator.createProjectLink(pD, pE, 'peer');
+    const h0 = await h.orchestrator.sendCrossProjectRelay({
+      fromGroupId: pA,
+      toGroupId: pB,
+      intent: 'notice',
+      text: 'Hop 0',
+      origin: 'lead',
+    });
+    const h1 = await h.orchestrator.sendCrossProjectRelay({
+      fromGroupId: pB,
+      toGroupId: pC,
+      intent: 'notice',
+      text: 'Hop 1',
+      origin: 'lead',
+      threadId: h0!.threadId,
+    });
+    const h2 = await h.orchestrator.sendCrossProjectRelay({
+      fromGroupId: pC,
+      toGroupId: pD,
+      intent: 'notice',
+      text: 'Hop 2',
+      origin: 'lead',
+      threadId: h0!.threadId,
+    });
+    const h3 = await h.orchestrator.sendCrossProjectRelay({
+      fromGroupId: pD,
+      toGroupId: pE,
+      intent: 'notice',
+      text: 'Hop 3 exceeds maxHops',
+      origin: 'lead',
+      threadId: h0!.threadId,
+    });
+    expect(h1?.status).toBe('delivered');
+    expect(h2?.status).toBe('delivered');
+    expect(h3?.status).toBe('handed_back');
+    expect(h3?.handBackReason).toBe('hop-cap');
+  });
+
+  it('supports PATCH /task/links/:linkId with cycle check & note validation, milestone notices, and manual->auto shared ledger notices', async () => {
+    const pUp = mkProject('Core Lib', 'Core', { review: 'manual' });
+    const pDown = mkProject('Web App', 'App', { review: 'auto' });
+    const pMid = mkProject('Mid SDK', 'SDK', { review: 'auto' });
+
+    // Create link note length validation (400 past noteChars = 300)
+    const tooLongRes = await h.app.request(`/api/groups/${pDown}/task/links`, {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({ targetGroupId: pUp, relation: 'peer', note: 'x'.repeat(301) }),
+    });
+    expect(tooLongRes.status).toBe(400);
+
+    const { link } = h.orchestrator.createProjectLink(pDown, pUp, 'peer', 'Initial note');
+    h.orchestrator.createProjectLink(pUp, pMid, 'depends-on');
+    h.orchestrator.createProjectLink(pMid, pDown, 'depends-on');
+
+    // PATCH peer -> depends-on (pDown -> pUp) would close pDown -> pUp -> pMid -> pDown cycle -> 409
+    const cyclePatch = await h.app.request(`/api/groups/${pDown}/task/links/${link.id}`, {
+      method: 'PATCH',
+      headers: authHeader,
+      body: JSON.stringify({ relation: 'depends-on' }),
+    });
+    expect(cyclePatch.status).toBe(409);
+
+    // Valid PATCH updates note
+    const okPatch = await h.app.request(`/api/groups/${pDown}/task/links/${link.id}`, {
+      method: 'PATCH',
+      headers: authHeader,
+      body: JSON.stringify({ note: 'Updated contract note' }),
+    });
+    expect(okPatch.status).toBe(200);
+    expect(((await okPatch.json()) as { link: { note?: string } }).link.note).toBe('Updated contract note');
+
+    // Pending shared ledger entry promoted when switching manual -> auto notifies linked peer project
+    const now = Date.now();
+    h.store.saveProjectLedgerEntry({
+      id: 'pl_pend_shared',
+      groupId: pUp,
+      category: 'decision',
+      text: 'v3 export format stabilized',
+      state: 'pending',
+      shared: true,
+      author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+      createdAt: now,
+      updatedAt: now,
+    });
+    const switchRes = await h.app.request(`/api/groups/${pUp}/task`, {
+      method: 'PUT',
+      headers: authHeader,
+      body: JSON.stringify({ task: true, review: 'auto' }),
+    });
+    expect(switchRes.status).toBe(200);
+    await h.orchestrator.settled(2000);
+    expect(h.store.projectRelays(pDown).some((r) => r.origin === 'system' && r.text.includes('v3 export format stabilized'))).toBe(true);
+
+    // Milestone notice when upstream project's execution tasks are all done
+    const pUp2 = mkProject('Upstream M', 'M');
+    const pDown2 = mkProject('Downstream M', 'D');
+    h.orchestrator.createProjectLink(pDown2, pUp2, 'depends-on');
+    const convRes = await h.app.request('/api/conversations', {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({
+        title: 'Core task',
+        groupId: pUp2,
+        agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Dev' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 2, permission: 'read-only', cwd: '.' },
+      }),
+    });
+    expect(convRes.ok).toBe(true);
+    const createdConv = (await convRes.json()) as { id: string };
+    const cardRes = await h.app.request(`/api/groups/${pUp2}/task/cards`, {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({ title: 'Ship core', status: 'done', threadId: createdConv.id }),
+    });
+    expect(cardRes.ok).toBe(true);
+    h.setReply(() => 'Core work completed.');
+    const msgRes = await h.app.request(`/api/conversations/${createdConv.id}/messages`, {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({ text: 'Finish core' }),
+    });
+    expect(msgRes.ok).toBe(true);
+    await h.orchestrator.settled(2000);
+    await h.orchestrator.notifyLinkedProjectsOfMilestone(pUp2);
+    await h.orchestrator.settled(2000);
+    expect(h.store.projectRelays(pDown2).some((r) => r.origin === 'system' && r.fromGroupId === pUp2)).toBe(true);
   });
 });

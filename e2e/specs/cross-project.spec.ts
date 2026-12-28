@@ -59,6 +59,20 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
     await expect(page.locator('.xp-map-node').filter({ hasText: 'Web App' })).toBeVisible();
     await expect(page.locator('.xp-relay-item').filter({ hasText: 'Web App switched to /v2/token endpoint.' })).toBeVisible();
 
+    // Send a manual notice directly from the Global Cross-Project Map composer.
+    const mapComposer = page.locator('.xp-map-page .xp-relay-composer');
+    await expect(mapComposer).toBeVisible();
+    await mapComposer.locator('select').nth(2).selectOption('notice');
+    await mapComposer.locator('textarea').fill('Coordinated release window confirmed from global map.');
+    await mapComposer.locator('button[type="submit"]').click();
+    await expect(page.locator('.xp-relay-item').filter({ hasText: 'Coordinated release window confirmed from global map.' })).toBeVisible({
+      timeout: TURN_MS,
+    });
+
+    // Toggle Linked filter on the map and verify both linked projects stay visible.
+    await page.locator('.xp-map-header .segmented button').nth(1).click();
+    await expect(page.locator('.xp-map-node')).toHaveCount(2);
+
     // Check responsive zero horizontal overflow across desktop, tablet (820px), mobile (390px), and mini-mobile (320px).
     for (const vp of [
       { width: 1280, height: 900 },

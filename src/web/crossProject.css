@@ -244,9 +244,21 @@
   min-width: 0;
 }
 
-.xp-relay-item-pending,
+.xp-relay-item-pending_send,
 .xp-relay-item-handed_back {
   border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--border));
+}
+
+.xp-followup-chip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
 }
 
 .xp-relay-item-failed {
@@ -488,7 +500,13 @@
   .xp-section-actions button,
   .xp-section-actions a,
   .xp-relay-actions button,
+  .xp-relay-actions a,
   .xp-link-footer button,
+  .xp-link-footer a,
+  .xp-map-link-row button,
+  .xp-field select,
+  .xp-field input,
+  .xp-followup-chip button,
   .xp-sidebar-map-btn {
     min-height: 44px;
   }

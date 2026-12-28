@@ -1423,6 +1423,7 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS project_links_from ON project_links(from_group_id);
   CREATE INDEX IF NOT EXISTS project_links_to ON project_links(to_group_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS project_links_pair ON project_links(MIN(from_group_id, to_group_id), MAX(from_group_id, to_group_id));
   CREATE TABLE IF NOT EXISTS project_relays (
     id                  TEXT PRIMARY KEY,
     thread_id           TEXT NOT NULL,

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CROSS_PROJECT_LIMITS, PROJECT_LINK_RELATIONS, type ProjectLinkRelation, type ProjectsMapPayload } from '../../shared/types';
+import {
+  CROSS_PROJECT_INTENTS,
+  CROSS_PROJECT_LIMITS,
+  PROJECT_LINK_RELATIONS,
+  type CrossProjectIntent,
+  type ProjectLinkRelation,
+  type ProjectsMapPayload,
+} from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { filterProjectsMapNodes, projectsMapLayers, type ProjectsMapFilter } from '../projectsMap';
@@ -25,6 +32,10 @@ export function ProjectsMapView({ onChanged }: Props) {
   const [toId, setToId] = useState('');
   const [relation, setRelation] = useState<ProjectLinkRelation>('depends-on');
   const [note, setNote] = useState('');
+  const [relayFromId, setRelayFromId] = useState('');
+  const [relayToId, setRelayToId] = useState('');
+  const [relayIntent, setRelayIntent] = useState<CrossProjectIntent>('question');
+  const [relayText, setRelayText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -32,6 +43,7 @@ export function ProjectsMapView({ onChanged }: Props) {
     try {
       const next = await api.projectsMap();
       setData(next);
+      setError('');
     } catch (err) {
       setError((err as Error).message);
     }
@@ -39,11 +51,61 @@ export function ProjectsMapView({ onChanged }: Props) {
 
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), 4000);
-    return () => clearInterval(timer);
+    let es: EventSource | undefined;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource(api.globalEventsUrl());
+        const onEvent = () => void load();
+        es.addEventListener('board_changed', onEvent);
+        es.addEventListener('group_changed', onEvent);
+        es.onmessage = onEvent;
+      } catch {
+        es = undefined;
+      }
+    }
+    return () => {
+      es?.close();
+    };
   }, [load]);
 
   const projectsById = useMemo(() => new Map((data?.projects ?? []).map((p) => [p.id, p])), [data?.projects]);
+  const linkedTargetsByFrom = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const l of data?.links ?? []) {
+      const a = map.get(l.fromGroupId) ?? [];
+      if (!a.includes(l.toGroupId)) a.push(l.toGroupId);
+      map.set(l.fromGroupId, a);
+      const b = map.get(l.toGroupId) ?? [];
+      if (!b.includes(l.fromGroupId)) b.push(l.fromGroupId);
+      map.set(l.toGroupId, b);
+    }
+    return map;
+  }, [data?.links]);
+  const relaySourceProjects = useMemo(
+    () => (data?.projects ?? []).filter((p) => (linkedTargetsByFrom.get(p.id)?.length ?? 0) > 0),
+    [data?.projects, linkedTargetsByFrom],
+  );
+  const relayTargetProjects = useMemo(() => {
+    const ids = linkedTargetsByFrom.get(relayFromId) ?? [];
+    return ids.map((id) => projectsById.get(id)).filter((p): p is NonNullable<typeof p> => Boolean(p));
+  }, [linkedTargetsByFrom, relayFromId, projectsById]);
+
+  useEffect(() => {
+    if (selectedId && linkedTargetsByFrom.has(selectedId)) {
+      setRelayFromId(selectedId);
+      return;
+    }
+    if (!relayFromId || !linkedTargetsByFrom.has(relayFromId)) {
+      setRelayFromId(relaySourceProjects[0]?.id ?? '');
+    }
+  }, [selectedId, linkedTargetsByFrom, relayFromId, relaySourceProjects]);
+
+  useEffect(() => {
+    const allowed = linkedTargetsByFrom.get(relayFromId) ?? [];
+    if (!allowed.includes(relayToId)) {
+      setRelayToId(allowed[0] ?? '');
+    }
+  }, [linkedTargetsByFrom, relayFromId, relayToId]);
   const visibleProjects = useMemo(() => (data ? filterProjectsMapNodes(data.projects, data.links, filter) : []), [data, filter]);
   const layers = useMemo(() => projectsMapLayers(visibleProjects, data?.links ?? []), [visibleProjects, data?.links]);
 
@@ -76,7 +138,22 @@ export function ProjectsMapView({ onChanged }: Props) {
   if (!data) {
     return (
       <main className="xp-map-page">
-        <Loading />
+        <div className="xp-map-inner">
+          {error ? (
+            <div className="xp-section">
+              <p className="group-error" role="alert">
+                {error}
+              </p>
+              <div className="xp-relay-actions">
+                <button type="button" className="primary small-button" onClick={() => void load()}>
+                  {c.retry}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <Loading />
+          )}
+        </div>
       </main>
     );
   }
@@ -92,6 +169,9 @@ export function ProjectsMapView({ onChanged }: Props) {
             </p>
           </div>
           <div className="xp-section-actions">
+            <a className="ghost small-button" href="#/">
+              {m.backToProjects}
+            </a>
             <div className="segmented" role="group" aria-label={m.title}>
               <button type="button" className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
                 {m.filterAll}
@@ -294,6 +374,71 @@ export function ProjectsMapView({ onChanged }: Props) {
 
         <section className="xp-section" aria-label={m.recentRelays}>
           <h2 style={{ margin: 0, fontSize: '1.05rem' }}>{m.recentRelays}</h2>
+          {relaySourceProjects.length > 0 && (
+            <form
+              className="xp-relay-composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!relayFromId || !relayToId || !relayText.trim()) return;
+                void run(async () => {
+                  await api.sendProjectRelay(relayFromId, {
+                    targetGroupId: relayToId,
+                    intent: relayIntent,
+                    text: relayText.trim(),
+                  });
+                  setRelayText('');
+                });
+              }}
+            >
+              <div className="xp-form-row">
+                <label className="xp-field">
+                  <span>{m.fromProject}</span>
+                  <select value={relayFromId} onChange={(e) => setRelayFromId(e.target.value)} disabled={busy}>
+                    {relaySourceProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="xp-field">
+                  <span>{m.toProject}</span>
+                  <select value={relayToId} onChange={(e) => setRelayToId(e.target.value)} disabled={busy}>
+                    {relayTargetProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="xp-field">
+                  <span>{c.relayIntentLabel}</span>
+                  <select value={relayIntent} onChange={(e) => setRelayIntent(e.target.value as CrossProjectIntent)} disabled={busy}>
+                    {CROSS_PROJECT_INTENTS.map((intent) => (
+                      <option key={intent} value={intent}>
+                        {c.intents[intent]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="xp-field">
+                <span>{c.relayTextLabel}</span>
+                <textarea
+                  value={relayText}
+                  maxLength={CROSS_PROJECT_LIMITS.messageChars}
+                  placeholder={c.relayPlaceholder}
+                  disabled={busy}
+                  onChange={(e) => setRelayText(e.target.value)}
+                />
+              </label>
+              <div className="xp-relay-actions">
+                <button type="submit" className="primary small-button" disabled={busy || !relayFromId || !relayToId || !relayText.trim()}>
+                  {c.relaySend}
+                </button>
+              </div>
+            </form>
+          )}
           {visibleRelays.length === 0 ? (
             <p className="muted small" style={{ margin: 0 }}>
               {c.relayEmpty}
@@ -327,9 +472,19 @@ export function ProjectsMapView({ onChanged }: Props) {
                       </div>
                     </div>
                     <p className="xp-relay-body">{r.text}</p>
+                    {r.hidden ? (
+                      <p className="muted small" style={{ margin: 0 }}>
+                        {c.redactedNote(r.hidden)}
+                      </p>
+                    ) : null}
                     {r.handBackReason && (
                       <p className="muted small" style={{ margin: 0 }}>
                         {c.handBackReasons[r.handBackReason]}
+                      </p>
+                    )}
+                    {r.error && (
+                      <p className="group-error small" role="alert" style={{ margin: 0 }}>
+                        {r.error}
                       </p>
                     )}
                     {r.replyText && (
@@ -363,6 +518,16 @@ export function ProjectsMapView({ onChanged }: Props) {
                         <a className="ghost small-button" href={`#/task/${encodeURIComponent(r.toGroupId)}/adjustments`}>
                           {c.viewTargetAdjustments}
                         </a>
+                      )}
+                      {(r.status === 'pending_send' || r.status === 'handed_back' || r.status === 'failed') && (
+                        <button
+                          type="button"
+                          className="ghost small-button"
+                          disabled={busy}
+                          onClick={() => void run(() => api.dismissProjectRelay(r.fromGroupId, r.id))}
+                        >
+                          {c.dismiss}
+                        </button>
                       )}
                     </div>
                   </li>

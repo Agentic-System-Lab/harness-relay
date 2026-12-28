@@ -25,7 +25,7 @@ import {
   isProjectLinkRelation,
   splitRelayBlocks,
 } from '../shared/crossProject';
-import { redactCrossProjectText } from './crossProject';
+import { cutSafeText, redactCrossProjectText } from './crossProject';
 import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
 import {
@@ -2443,8 +2443,10 @@ export class Orchestrator {
   private projectAsks = new Map<string, { groupId: string; messageId: string; abort: AbortController; streamingText: string }>();
   private projectAskJobs = new Set<Promise<void>>();
   private projectAskListeners = new Map<string, Set<{ onEvent: (ev: ProjectAskStreamEvent) => void; onClose?: () => void }>>();
-  private crossProjectRelays = new Map<string, AbortController>();
+  private crossProjectRelays = new Map<string, { fromGroupId: string; toGroupId: string; abort: AbortController }>();
   private crossProjectJobs = new Set<Promise<void>>();
+  /** Tracks the most recent cross-project relay thread delivered to a task conversation so follow-up `<task-relay>` inherits hop/cycle tracking. */
+  private lastCrossProjectThreadByConv = new Map<string, string>();
   /** In-flight background global Ask-the-Lead run (single-flight), with live partial answer buffer. */
   private workspaceAskRun?: { messageId: string; abort: AbortController; streamingText: string };
   private workspaceAskJobs = new Set<Promise<void>>();
@@ -2513,13 +2515,15 @@ export class Orchestrator {
       wake: (convId) => {
         this.wakeThread(convId);
       },
-      dispatchRelay: (groupId, item, origin) => {
+      dispatchRelay: (groupId, item, origin, opts) => {
         void this.sendCrossProjectRelay({
           fromGroupId: groupId,
           toGroupId: item.targetGroupId,
           intent: item.intent,
           text: item.message,
           origin,
+          ...(opts?.approvedByUser ? { approvedByUser: true } : {}),
+          ...(opts?.threadId ? { threadId: opts.threadId } : {}),
         }).catch(() => undefined);
       },
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
@@ -4401,21 +4405,38 @@ export class Orchestrator {
         const linked = this.store.linkedProjectSummaries(taskGroup.id);
         const known = await getKnownSecrets();
         const senderPerm = provenance?.permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission);
+        const inheritedThreadId = this.lastCrossProjectThreadByConv.get(conv.id);
+        const skipNotes: string[] = [];
         for (const rop of relayOps) {
           const target = findLinkedProject(linked, rop.project);
-          if (!target) continue;
-          void this.sendCrossProjectRelay({
-            fromGroupId: taskGroup.id,
-            toGroupId: target.projectId,
-            intent: rop.intent,
-            text: rop.text,
-            origin: 'task',
-            sourceThreadId: conv.id,
-            sourceThreadTitle: conv.title,
-            sourceAgentName: agent.name,
-            fromPermission: senderPerm,
-            knownSecrets: known,
-          }).catch(() => undefined);
+          if (!target) {
+            skipNotes.push(t().projectRelayTaskSkipped(rop.project, t().projectRelayUnlinked));
+            continue;
+          }
+          const preRedacted = redactCrossProjectText(rop.text, known);
+          const boundedText = cutSafeText(preRedacted.text.trim(), CROSS_PROJECT_LIMITS.messageChars);
+          if (!boundedText) continue;
+          try {
+            await this.sendCrossProjectRelay({
+              fromGroupId: taskGroup.id,
+              toGroupId: target.projectId,
+              intent: rop.intent,
+              text: boundedText,
+              origin: 'task',
+              ...(inheritedThreadId ? { threadId: inheritedThreadId } : {}),
+              sourceThreadId: conv.id,
+              sourceThreadTitle: conv.title,
+              sourceAgentName: agent.name,
+              fromPermission: senderPerm,
+              knownSecrets: known,
+              preRedactedHidden: preRedacted.hidden,
+            });
+          } catch (err) {
+            skipNotes.push(t().projectRelayTaskSkipped(target.name, (err as Error).message));
+          }
+        }
+        if (skipNotes.length) {
+          msg.parts.push({ type: 'text', text: skipNotes.join('\n') });
         }
       }
     }
@@ -7196,6 +7217,17 @@ export class Orchestrator {
     this.adjustments.cancel(id);
     this.clearProjectBriefSyntheses(id, { includeRunning: true });
     this.cancelProjectAsks(id);
+    this.cancelCrossProjectRelays(id);
+  }
+
+  /** Aborts any in-flight cross-project Q&A runs involving `groupId` (as sender or target). */
+  private cancelCrossProjectRelays(groupId: string): void {
+    for (const [relayId, entry] of [...this.crossProjectRelays.entries()]) {
+      if (entry.fromGroupId === groupId || entry.toGroupId === groupId) {
+        entry.abort.abort();
+        this.crossProjectRelays.delete(relayId);
+      }
+    }
   }
 
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
@@ -9398,6 +9430,10 @@ export class Orchestrator {
     // for them. A run a restart carries on is no new start: one the user stopped is never carried on (`recoveryStep()`'s
     // `stopped`, from its own record).
     if (!opts.restart) {
+      // A fresh user turn in this task resets any inherited autonomous cross-project relay thread chain.
+      if (!opts.taskWake && !opts.scheduled && !opts.unattended && !opts.scheduleSource) {
+        this.lastCrossProjectThreadByConv.delete(conv.id);
+      }
       // The user's own act, which a Stop they pressed while it was on its way calls off, held or not.
       this.refuseOutdated(conv.id, opts.act);
       if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, opts.act)).starts)
@@ -10544,8 +10580,9 @@ export class Orchestrator {
     this.adjustments.stopAll();
     for (const a of this.projectAsks.values()) a.abort.abort();
     this.projectAsks.clear();
-    for (const c of this.crossProjectRelays.values()) c.abort();
+    for (const c of this.crossProjectRelays.values()) c.abort.abort();
     this.crossProjectRelays.clear();
+    this.lastCrossProjectThreadByConv.clear();
     this.workspaceAskRun?.abort.abort();
     this.workspaceAskRun = undefined;
     this.clearWakeTimers();
@@ -12786,7 +12823,9 @@ export class Orchestrator {
     ) {
       throw new HttpError(400, t().invalidField('relation'));
     }
-    const trimmedNote = typeof note === 'string' ? note.replace(/\s+/g, ' ').trim().slice(0, CROSS_PROJECT_LIMITS.noteChars) : '';
+    if (note !== undefined && typeof note !== 'string') throw new HttpError(400, t().invalidField('note'));
+    const trimmedNote = typeof note === 'string' ? note.replace(/\s+/g, ' ').trim() : '';
+    if (trimmedNote.length > CROSS_PROJECT_LIMITS.noteChars) throw new HttpError(400, t().taskTooLong(CROSS_PROJECT_LIMITS.noteChars));
     const now = this.clock();
     const link: ProjectLink = {
       id: `plk_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
@@ -12866,12 +12905,14 @@ export class Orchestrator {
     intent: CrossProjectIntent;
     text: string;
     origin: CrossProjectOrigin;
+    approvedByUser?: boolean;
     threadId?: string;
     sourceThreadId?: string;
     sourceThreadTitle?: string;
     sourceAgentName?: string;
     fromPermission?: Permission;
     knownSecrets?: readonly string[];
+    preRedactedHidden?: number;
   }): Promise<CrossProjectRelay | undefined> {
     if (!isCrossProjectIntent(opts.intent)) throw new HttpError(400, t().invalidField('intent'));
     const rawText = opts.text.trim();
@@ -12885,7 +12926,9 @@ export class Orchestrator {
     if (!link) throw new HttpError(409, t().projectRelayUnlinked);
     const direction: 'outgoing' | 'incoming' | 'peer' =
       link.relation === 'peer' ? 'peer' : link.fromGroupId === opts.fromGroupId ? 'outgoing' : 'incoming';
-    const intentAllowed = crossProjectLinkAllowsIntent(link.relation, direction, opts.intent, opts.origin);
+    const userApproved = opts.origin === 'user' || opts.approvedByUser === true;
+    const gateOrigin: CrossProjectOrigin = userApproved ? 'user' : opts.origin;
+    const intentAllowed = crossProjectLinkAllowsIntent(link.relation, direction, opts.intent, gateOrigin);
     if (!intentAllowed) throw new HttpError(409, t().projectRelayNotAllowed);
 
     const threadId = opts.threadId?.trim() || `xpt_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
@@ -12893,11 +12936,11 @@ export class Orchestrator {
     const lastPrior = prior[prior.length - 1];
     const hop = lastPrior ? lastPrior.hop + 1 : 0;
     const prevChain = lastPrior ? lastPrior.chain : [];
-    const closesCycle = opts.origin !== 'user' && crossProjectRelayClosesCycle(prevChain, opts.toGroupId);
-    const hopExceeded = opts.origin !== 'user' && hop >= CROSS_PROJECT_LIMITS.maxHops;
+    const closesCycle = !userApproved && crossProjectRelayClosesCycle(prevChain, opts.toGroupId);
+    const hopExceeded = !userApproved && hop >= CROSS_PROJECT_LIMITS.maxHops;
     const fromPermission = opts.fromPermission ?? this.effectiveProjectPermission(opts.fromGroupId);
     const targetPermission = this.effectiveProjectPermission(opts.toGroupId);
-    const permissionBlocked = opts.origin !== 'user' && crossProjectPermissionBlocked(opts.intent, fromPermission, targetPermission);
+    const permissionBlocked = !userApproved && crossProjectPermissionBlocked(opts.intent, fromPermission, targetPermission);
     const now = this.clock();
     const lastSysAt = opts.origin === 'system' ? this.store.lastSystemRelayAt(opts.fromGroupId, opts.toGroupId) : undefined;
     const inCooldown = lastSysAt !== undefined && now - lastSysAt < CROSS_PROJECT_LIMITS.cooldownMs;
@@ -12905,7 +12948,7 @@ export class Orchestrator {
     const disposition = crossProjectSendDisposition({
       hasLink: true,
       intentAllowed,
-      origin: opts.origin,
+      origin: gateOrigin,
       intent: opts.intent,
       senderReview: from.task.review ?? 'auto',
       hopExceeded,
@@ -12916,8 +12959,11 @@ export class Orchestrator {
     if (disposition === 'reject') throw new HttpError(409, t().projectRelayNotAllowed);
     if (disposition === 'skip') return undefined;
 
+    // Always secret-redact outgoing cross-project relays (including Lead-proposed and user-approved items)
+    // so source project credentials can never leak across project boundaries.
     const known = opts.knownSecrets ?? (await this.projectKnownSecrets(opts.fromGroupId));
-    const redacted = opts.origin === 'user' ? { text: rawText, hidden: 0 } : redactCrossProjectText(rawText, known);
+    const redacted = redactCrossProjectText(rawText, known);
+    const totalHidden = (opts.preRedactedHidden ?? 0) + redacted.hidden;
     const chain = prevChain.includes(opts.fromGroupId) ? [...prevChain] : [...prevChain, opts.fromGroupId];
     let status: CrossProjectRelay['status'] = 'delivered';
     let handBackReason: CrossProjectHandBackReason | undefined;
@@ -12949,7 +12995,7 @@ export class Orchestrator {
       text: redacted.text,
       status,
       ...(handBackReason ? { handBackReason } : {}),
-      ...(redacted.hidden ? { hidden: redacted.hidden } : {}),
+      ...(totalHidden ? { hidden: totalHidden } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -12957,7 +13003,7 @@ export class Orchestrator {
     this.emitCrossProjectChange(relay);
 
     if (disposition === 'send') {
-      this.dispatchCrossProjectRelay(relay, opts.origin === 'user');
+      this.dispatchCrossProjectRelay(relay, userApproved);
     }
     return this.store.projectRelay(relay.id) ?? relay;
   }
@@ -13021,8 +13067,9 @@ export class Orchestrator {
       throw new HttpError(404, t().projectRelayNotFound);
     }
     if (relay.status === 'answering') {
-      this.crossProjectRelays.get(relay.id)?.abort();
+      this.crossProjectRelays.get(relay.id)?.abort.abort();
       this.crossProjectRelays.delete(relay.id);
+      if (relay.intent === 'request') this.adjustments.cancel(relay.toGroupId);
     }
     const next: CrossProjectRelay = {
       ...relay,
@@ -13092,7 +13139,7 @@ export class Orchestrator {
     }
     // `action === 'auto_answer'`: strictly read-only Lead Q&A against the target project only.
     const controller = new AbortController();
-    this.crossProjectRelays.set(relay.id, controller);
+    this.crossProjectRelays.set(relay.id, { fromGroupId: relay.fromGroupId, toGroupId: relay.toGroupId, abort: controller });
     const lang = currentLang();
     const job = withLang(lang, async () => {
       try {
@@ -13124,17 +13171,19 @@ export class Orchestrator {
         };
         this.store.saveProjectRelay(updated);
         // If a specific task thread in the source project initiated this question, deliver the redacted answer
-        // back to that task as a read-only Lead-mediated project message (never waking higher-permission tasks unsafely).
+        // back to that task as a read-only Lead-mediated project message (never waking higher-permission tasks unsafely),
+        // and remember `threadId` so autonomous follow-up `<task-relay>` blocks inherit hop & cycle tracking.
         if (updated.sourceThreadId && this.store.taskGroupOf(updated.sourceThreadId)?.id === updated.fromGroupId) {
           const srcThread = this.store.get(updated.sourceThreadId);
           if (srcThread && srcThread.taskRole !== 'discovery') {
+            this.lastCrossProjectThreadByConv.set(srcThread.id, updated.threadId);
             this.store.addTaskMessage(
               updated.fromGroupId,
               {
                 from: { threadId: ADJUSTMENT_LEAD_SENDER, title: 'Lead member', name: 'Lead' },
                 fromPermission: 'read-only',
                 to: { threadId: srcThread.id, title: srcThread.title },
-                text: t().projectRelayAnswerNote(updated.toGroupName, reply.answer).slice(0, TASK_LIMITS.messageChars),
+                text: cutSafeText(t().projectRelayAnswerNote(updated.toGroupName, reply.answer), TASK_LIMITS.messageChars),
               },
               now,
             );
@@ -13155,7 +13204,7 @@ export class Orchestrator {
         this.store.saveProjectRelay(updated);
         this.emitCrossProjectChange(updated);
       } finally {
-        if (this.crossProjectRelays.get(relay.id) === controller) this.crossProjectRelays.delete(relay.id);
+        if (this.crossProjectRelays.get(relay.id)?.abort === controller) this.crossProjectRelays.delete(relay.id);
       }
     });
     this.crossProjectJobs.add(job);
@@ -13214,28 +13263,28 @@ export class Orchestrator {
     const groups = this.listGroups().filter((g) => Boolean(g.task));
     const links = this.store.projectLinks();
     const relays = this.store.projectRelays(undefined, CROSS_PROJECT_LIMITS.relaysShown);
-    const activeStatuses = new Set<CrossProjectRelay['status']>(['pending_send', 'answering', 'handed_back', 'failed']);
+    const pendingCounts = this.store.projectRelayPendingCounts();
+    const updatedAtByProject = this.store.projectUpdatedAtMap();
     const projects: ProjectsMapNode[] = groups.map((g) => {
       const threads = this.store.taskThreads(g.id).filter((th) => th.role !== 'discovery');
       const sharedLedgerCount = this.store.sharedProjectLedger(g.id).length;
       const adj = this.store.adjustmentPlan(g.id);
       const pendingAdjustments = adj?.state === 'proposed' ? (adj.items?.length ?? 0) : 0;
-      const pendingRelaysIn = relays.filter((r) => r.toGroupId === g.id && activeStatuses.has(r.status)).length;
-      const pendingRelaysOut = relays.filter((r) => r.fromGroupId === g.id && activeStatuses.has(r.status)).length;
+      const counts = pendingCounts.get(g.id);
       return {
         id: g.id,
         name: g.name,
         goal: g.task!.goal,
         since: g.task!.since,
-        updatedAt: this.store.taskBoard(g.id)?.updatedAt ?? g.task!.since,
+        updatedAt: updatedAtByProject.get(g.id) ?? g.task!.since,
         ...(g.task!.progress ? { progress: g.task!.progress } : {}),
         ...(g.task!.permission ? { permission: g.task!.permission } : {}),
         ...(g.task!.review ? { review: g.task!.review } : {}),
         taskCount: threads.length,
         sharedLedgerCount,
         pendingAdjustments,
-        pendingRelaysIn,
-        pendingRelaysOut,
+        pendingRelaysIn: counts?.in ?? 0,
+        pendingRelaysOut: counts?.out ?? 0,
       };
     });
     return { projects, links, relays };
@@ -14589,8 +14638,12 @@ export class Orchestrator {
       if (conv && !this.isRunning(conv.id) && this.approvedNote(conv)) approved.push(conv.id);
     }
     const now = Date.now();
+    const promotedShared = this.store.projectLedger(groupId).filter((e) => e.state === 'pending' && Boolean(e.shared));
     if (this.store.approvePendingProjectLedger(groupId, now) > 0) {
       this.hub.emitGlobal({ type: 'board_changed', groupId, at: now });
+      for (const entry of promotedShared) {
+        void this.notifyLinkedProjectsOfSharedLedger(groupId, entry.text).catch(() => undefined);
+      }
     }
     this.goOn(groupId, approved);
     this.adjustments.autoApplyPending(groupId);
@@ -16698,7 +16751,7 @@ export class Orchestrator {
       });
     }
 
-    // 3. Interrupted Cross-Project Relays (mark failed so user can one-click Retry).
+    // 3a. Interrupted Cross-Project Relays (mark failed so user can one-click Retry).
     for (const relay of this.store.interruptedCrossProjectRelays()) {
       const updated: CrossProjectRelay = {
         ...relay,
@@ -16710,7 +16763,7 @@ export class Orchestrator {
       this.emitCrossProjectChange(updated);
     }
 
-    // 3. Private Side Follow-Up
+    // 3b. Private Side Follow-Up
     for (const sf of this.store.interruptedSideFollowUps()) {
       const lang: Lang = sf.lang === 'en' ? 'en' : 'zh-TW';
       const conv = this.deleting.has(sf.conversationId) ? undefined : this.store.get(sf.conversationId);
@@ -16848,6 +16901,14 @@ export class Orchestrator {
     for (const { groupId, plan } of this.store.interruptedAdjustmentReviews()) {
       if (this.adjustments.active(groupId)) continue;
       const lang: Lang = plan.lang === 'en' ? 'en' : 'zh-TW';
+      // Cross-project `request` reviews are paired with a relay already marked `failed` above: do not resume
+      // them detached from their relay callback (clicking Retry on the relay starts a fresh review cleanly).
+      if (plan.crossProjectRelayId) {
+        withLang(lang, () => {
+          this.store.setAdjustments(groupId, { ...plan, state: 'failed', error: t().projectRelayInterrupted });
+        });
+        continue;
+      }
       const group = this.store.getGroup(groupId);
       const targetValid = Boolean(
         group?.task &&

@@ -1,5 +1,12 @@
 import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { PROJECT_BRIEF_LIMITS, PROJECT_PLAN_LIMITS, TASK_LIMITS, type ProjectAdjustment, type TaskThread } from '../../shared/types';
+import {
+  CROSS_PROJECT_LIMITS,
+  PROJECT_BRIEF_LIMITS,
+  PROJECT_PLAN_LIMITS,
+  TASK_LIMITS,
+  type ProjectAdjustment,
+  type TaskThread,
+} from '../../shared/types';
 import { applyBriefFormat, type BriefFormatKind } from '../briefFormat';
 import { useI18n } from '../i18n';
 import {
@@ -297,7 +304,7 @@ export function AdjustmentItemEditor({
             autoFocus
             rows={6}
             value={message}
-            maxLength={item.kind === 'relay' ? 2000 : TASK_LIMITS.messageChars}
+            maxLength={item.kind === 'relay' ? CROSS_PROJECT_LIMITS.messageChars : TASK_LIMITS.messageChars}
             disabled={busy}
             onChange={(e) => setMessage(e.target.value)}
           />

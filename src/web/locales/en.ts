@@ -1267,6 +1267,8 @@ export const en: Messages = {
       relayPlaceholder: 'Ask the linked project’s lead, send an update, or request a coordinated change…',
       relaySend: 'Send via lead',
       relayFollowUp: 'Follow up',
+      relayFollowUpActive: 'Following up in the same cross-project thread',
+      cancelFollowUp: 'Cancel follow-up',
       relayEmpty: 'No cross-project lead relays yet.',
       intents: {
         question: 'Read-only question (auto-answer)',

@@ -38,7 +38,7 @@ export const CROSS_PROJECT_ANSWER_SCHEMA: OutputSchema = strictObject({
 
 const RELAY_TAGS = ['target_project', 'relay_history', 'incoming_question'];
 
-function cut(s: string, max: number): string {
+export function cutSafeText(s: string, max: number): string {
   if (s.length <= max) return s;
   let out = '';
   for (const ch of s) {
@@ -46,6 +46,10 @@ function cut(s: string, max: number): string {
     out += ch;
   }
   return out;
+}
+
+function cut(s: string, max: number): string {
+  return cutSafeText(s, max);
 }
 
 function cleanText(text: string, knownSecretValues: readonly string[] = []): string {
