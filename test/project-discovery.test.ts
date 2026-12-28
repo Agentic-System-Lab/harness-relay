@@ -1429,16 +1429,21 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
     );
     expect(agentAttempt?.actions[0]).toMatchObject({ kind: 'message', status: 'skipped', reason: 'unknown-thread' });
 
-    // Even if a legacy database already contains a directed row to a discovery chat, waiting/delivery/wakes and readTaskMessages all exclude it.
+    // Even if a legacy database already contains a directed row (including expect-reply) to a discovery chat,
+    // waiting/delivery/wakes, open reply expectations/graph, and readTaskMessages all exclude it.
     store.addTaskMessage(group.id, {
       from: { threadId: execId, title: 'Implement game', name: 'Claude' },
       to: { threadId: discId, title: 'Clarify requirements' },
       text: 'Legacy direct row',
+      expectReply: true,
     });
     expect(store.taskWaiting(group.id)[discId]).toBeUndefined();
     expect(store.taskMessagesFor(group.id, discId, 0, 50)).toEqual({ messages: [], total: 0 });
     expect(store.pendingTaskWake(discId)).toBeUndefined();
     expect(store.pendingTaskWakeThreads().some((th) => th.id === discId)).toBe(false);
+    expect(store.openReplyExpectations(group.id).some((e) => e.to === discId)).toBe(false);
+    expect(store.openReplyExpectations().some((e) => e.to === discId)).toBe(false);
+    expect(store.openReplyWaitGraph(group.id, true).get(execId) ?? []).not.toContain(discId);
     const readRes = await send('POST', `/api/conversations/${discId}/task-read`, { groupId: group.id });
     expect(readRes.status).toBe(409);
 

@@ -14,6 +14,7 @@ import {
   arrowPath,
   clampZoom,
   classifyMapTask,
+  classifyMapThread,
   countMapFilters,
   defaultMapDensity,
   effectiveMapCompact,
@@ -643,5 +644,166 @@ describe('status quick filters and isolation precedence', () => {
     expect([...filterMapTaskIds(mixed, 'all')]).toEqual(['disc', 'exec-done', 'exec-work']);
     expect([...filterMapTaskIds(mixed, 'active')]).toEqual(['exec-work']);
     expect([...filterMapTaskIds(mixed, 'attention')]).toEqual(['exec-work']);
+  });
+
+  it('kills single-signal mutations in classifyMapTask for doneByThread and every attention input', () => {
+    const clean = {
+      completedDiscovery: false,
+      doneCards: false,
+      doneByThread: false,
+      held: false,
+      openingError: false,
+      stalled: false,
+      unshared: false,
+      hasDecision: false,
+      lastError: false,
+      hasBlockedCard: false,
+      hasActionableWaiting: false,
+      discoveryBriefNeedsUser: false,
+    };
+    expect(classifyMapTask(clean)).toEqual({ finished: false, attention: false });
+    // doneByThread alone (without doneCards) marks an execution task finished when unblocked.
+    expect(classifyMapTask({ ...clean, doneByThread: true })).toEqual({ finished: true, attention: false });
+    expect(classifyMapTask({ ...clean, doneByThread: true, held: true })).toEqual({ finished: false, attention: false });
+    // Each attention signal on its own triggers attention when not a completed discovery chat,
+    // and is suppressed when completedDiscovery is true.
+    for (const key of [
+      'hasDecision',
+      'lastError',
+      'openingError',
+      'stalled',
+      'unshared',
+      'hasBlockedCard',
+      'hasActionableWaiting',
+      'discoveryBriefNeedsUser',
+    ] as const) {
+      expect(classifyMapTask({ ...clean, [key]: true }).attention, `${key} active`).toBe(true);
+      expect(classifyMapTask({ ...clean, completedDiscovery: true, [key]: true }), `${key} completed discovery`).toEqual({
+        finished: true,
+        attention: false,
+      });
+    }
+  });
+
+  it('classifies project threads via classifyMapThread with ChatView parity across stale flags, active turns, synthesis, and plans', () => {
+    const baseConv = (id: string, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
+      id,
+      title: id,
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ name: 'Lead', provider: 'claude' }],
+      running: false,
+      ...over,
+    });
+
+    // Completed discovery chat: finished & no attention even with stale handedBack, blocked, asking, lastStatus: 'error', or legacy waiting.
+    for (const stale of [
+      {},
+      { handedBack: true, handBackReason: 'budget' as const },
+      { blocked: true },
+      { asking: true },
+      { lastStatus: 'error' as const },
+    ]) {
+      expect(
+        classifyMapThread({
+          conv: baseConv('disc', { taskRole: 'discovery', ...stale }),
+          meta: { role: 'discovery' },
+          seenAt: 1,
+          cards: [],
+          waitingCount: 34,
+          hasExecutionTasks: true,
+        }),
+        JSON.stringify(stale),
+      ).toEqual({ id: 'disc', finished: true, attention: false });
+    }
+
+    // Live activity (running / waiting approval / queued) keeps a 'with-tasks' discovery chat active.
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery', running: true }),
+        meta: { role: 'discovery' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: false });
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery', waiting: true }),
+        meta: { role: 'discovery' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: true });
+
+    // Active brief synthesis or pending initial plan keeps discovery out of completed state (matching ChatView).
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery' }),
+        meta: { role: 'discovery', briefSynthesisState: 'synthesizing' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: false });
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery' }),
+        meta: { role: 'discovery', briefSynthesisState: 'ready' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: true });
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery' }),
+        meta: { role: 'discovery', briefSynthesisState: 'failed' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: true });
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery' }),
+        meta: { role: 'discovery' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+        planState: 'proposed',
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: false });
+
+    // Pre-execution discovery chat awaiting the user's answer stays in both Active and Needs attention.
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery', asking: true }),
+        meta: { role: 'discovery' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: false,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: true });
+
+    // Cardless execution task finished by server `meta.finished` is finished (not Active, not Attention).
+    expect(
+      classifyMapThread({
+        conv: baseConv('exec', { lastStatus: 'done' }),
+        meta: { finished: true },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'exec', finished: true, attention: false });
   });
 });
