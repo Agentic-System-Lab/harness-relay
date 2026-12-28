@@ -497,7 +497,7 @@ test.describe('the notification inbox', () => {
     const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Ledger Project' } });
     await relay.api(`/api/groups/${group.id}/task`, {
       method: 'PUT',
-      body: { task: true, goal: 'Ship static site via GitHub Pages', start: 'manual' },
+      body: { task: true, goal: 'Ship static site via GitHub Pages', start: 'manual', review: 'manual' },
     });
     const conv = await relay.api<{ id: string }>('/api/conversations', {
       body: {
@@ -557,7 +557,7 @@ test.describe('the notification inbox', () => {
     const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Bell Sum Project' } });
     await relay.api(`/api/groups/${group.id}/task`, {
       method: 'PUT',
-      body: { task: true, goal: 'Verify bell badge sums all three inbox tabs', start: 'manual' },
+      body: { task: true, goal: 'Verify bell badge sums all three inbox tabs', start: 'manual', review: 'manual' },
     });
     const conv = await relay.api<{ id: string }>('/api/conversations', {
       body: {
@@ -574,6 +574,8 @@ test.describe('the notification inbox', () => {
     await send(page, 'Keep CI green on every PR e2e:ledger=decision');
     await finishedReply(page, 'Claude');
     await settled(relay, conv.id);
+    // Settle the task-review hand-back so only the pending ledger entry remains in Needs attention (1 item).
+    await relay.api(`/api/conversations/${conv.id}/task-review`, { method: 'POST', body: {} });
 
     // Trigger 1 suggestion from the answered chat.
     await relay.api('/api/suggestions/settings', { method: 'PUT', body: { enabled: true } });

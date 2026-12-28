@@ -8974,6 +8974,18 @@ export class Store {
     return Number(this.db.prepare('DELETE FROM project_ledger WHERE id = ?').run(id).changes) > 0;
   }
 
+  /**
+   * Promote every `pending` project working state ledger entry for `groupId` to `active` (leaving `active`
+   * timestamps and `archived` entries untouched). Used when a project switches to `auto` task review.
+   */
+  approvePendingProjectLedger(groupId: string, now = Date.now()): number {
+    return Number(
+      this.db
+        .prepare("UPDATE project_ledger SET state = 'active', updated_at = ? WHERE group_id = ? AND state = 'pending'")
+        .run(now, groupId).changes,
+    );
+  }
+
   // --- Restart-surviving expired approvals (P1 B11) ---------------------------------------------
 
   expiredApprovals(convIds?: readonly string[]): ExpiredApprovalRecord[] {

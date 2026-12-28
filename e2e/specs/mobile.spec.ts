@@ -732,13 +732,16 @@ test.describe('on a phone', () => {
     const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Mobile Ops' } });
     await relay.api(`/api/groups/${group.id}/task`, {
       method: 'PUT',
-      body: { task: true, goal: 'Track mobile inbox', start: 'manual', review: 'auto' },
+      body: { task: true, goal: 'Track mobile inbox', start: 'manual', review: 'manual' },
     });
     const convId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Mobile Ledger');
     await relay.api(`/api/conversations/${convId}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
     await composer(page).fill('Track mobile dot tone e2e:ledger=decision');
     await page.getByRole('button', { name: 'Send' }).tap();
     await finishedReply(page, 'Claude');
+    // Settle the manual task-review hand-back so deciding === 0 while the pending ledger entry stays in Needs attention.
+    await expect(page.locator('.msg-system').last()).toContainText('This task is done and waits for your review.', { timeout: TURN_MS });
+    await relay.api(`/api/conversations/${convId}/task-review`, { method: 'POST', body: {} });
     await page.goto(`${relay.base}/#/`);
     await expect.poll(async () => (await relay.api<unknown[]>('/api/notifications')).length, { timeout: 10_000 }).toBeGreaterThan(0);
     await relay.api('/api/notifications/read', { method: 'POST', body: { all: true } });
@@ -3009,6 +3012,66 @@ test.describe('on a phone', () => {
           return issues;
         });
         expect(bad, `${lang} ${width}px`).toEqual([]);
+      }
+    }
+  });
+
+  test('project working state ledger card supports search, category filters, fixed-height scrolling, and >= 44px touch targets on phones and tablets', async ({
+    page,
+    relay,
+  }) => {
+    const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Mobile Ledger UX' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Verify mobile ledger search and scroll', start: 'manual', review: 'auto' },
+    });
+    const labels = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel'];
+    for (let i = 1; i <= 8; i++) {
+      await relay.api(`/api/groups/${group.id}/task/ledger`, {
+        method: 'POST',
+        body: {
+          category: i % 4 === 1 ? 'constraint' : i % 4 === 2 ? 'decision' : i % 4 === 3 ? 'open_question' : 'correction',
+          text: `Mobile ledger ${labels[i - 1]}: keep touch targets comfortable and avoid overflow.`,
+        },
+      });
+    }
+
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    const section = page.locator('.project-ledger-section');
+    await section.scrollIntoViewIfNeeded();
+    await expect(section.locator('.project-ledger-item')).toHaveCount(8);
+
+    // Scroll container is capped on mobile (<= 240px) and scrolls vertically.
+    const scrollBox = section.locator('.project-ledger-scroll');
+    const metrics = await scrollBox.evaluate((el) => ({
+      clientHeight: el.clientHeight,
+      scrollHeight: el.scrollHeight,
+    }));
+    expect(metrics.clientHeight).toBeLessThanOrEqual(242);
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight + 40);
+
+    // Search + category filter touch targets are >= 44px on coarse pointer with zero horizontal overflow at 320px & 390px.
+    const searchInput = section.locator('.project-ledger-search');
+    await searchInput.fill('bravo');
+    await expect(section.locator('.project-ledger-item')).toHaveCount(1);
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await section.scrollIntoViewIfNeeded();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `overflow at ${width}px`).toBeLessThanOrEqual(1);
+      for (const sel of [
+        '.project-ledger-add select',
+        '.project-ledger-add input',
+        '.project-ledger-add button',
+        '.project-ledger-search-box',
+        '.project-ledger-search-clear',
+        '.project-ledger-filter-reset',
+        '.segmented.project-ledger-category-filter button',
+        '.project-ledger-item button',
+      ]) {
+        const box = await section.locator(sel).first().boundingBox();
+        expect(box?.height ?? 0, `${sel} height at ${width}px`).toBeGreaterThanOrEqual(44);
       }
     }
   });

@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
-import { projectLedgerNeedsReview, splitLedgerBlocks } from '../shared/projectLedger';
+import { projectLedgerNeedsReview, splitLedgerBlocks, truncateRedactedLedgerText } from '../shared/projectLedger';
 import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
 import {
@@ -4263,32 +4263,50 @@ export class Orchestrator {
     const none = { shares: [], undone: [] };
     const taskGroup = this.store.taskGroupOf(conv.id);
     if (!taskGroup) return none;
-    // P1 B1: extract `<ledger category="...">` blocks from finished agent replies; ALWAYS enters `pending` (A6).
-    if (finished) {
+    let cachedKnownSecrets: string[] | undefined;
+    const getKnownSecrets = async (): Promise<string[]> => {
+      if (!cachedKnownSecrets) cachedKnownSecrets = await this.threadSecrets(conv, agent);
+      return cachedKnownSecrets;
+    };
+    // P1 B1: always strip `<ledger category="...">` blocks from reply text so raw tags never leak on failed,
+    // stopped, or discovery turns; persist only from finished non-discovery replies (redacting full text BEFORE
+    // truncating so secrets straddling `LEDGER_LIMITS.maxEntryChars` are never leaked).
+    {
+      const canPersistLedger = finished && conv.taskRole !== 'discovery';
       const ledgerNow = Date.now();
-      let remainingLedgerRoom = Math.max(0, LEDGER_LIMITS.maxEntriesPerProject - this.store.projectLedger(taskGroup.id).length);
+      const taskReview = taskGroup.task?.review ?? 'auto';
+      const entryState = projectLedgerNeedsReview('agent', taskReview) ? 'pending' : 'active';
+      let remainingLedgerRoom = canPersistLedger
+        ? Math.max(0, LEDGER_LIMITS.maxEntriesPerProject - this.store.projectLedger(taskGroup.id).length)
+        : 0;
       let insertedLedger = 0;
       for (let i = from; i < msg.parts.length; i++) {
         const part = msg.parts[i]!;
         if (part.type !== 'text') continue;
         const lSplit = splitLedgerBlocks(part.text);
         if (!lSplit.ops.length) continue;
-        for (const lop of lSplit.ops) {
-          if (remainingLedgerRoom <= 0) break;
-          this.store.saveProjectLedgerEntry({
-            id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
-            groupId: taskGroup.id,
-            category: lop.category,
-            text: lop.text,
-            state: projectLedgerNeedsReview('agent') ? 'pending' : 'active',
-            author: { kind: 'agent', name: agent.name, provider: agent.provider },
-            conversationId: conv.id,
-            messageId: msg.id,
-            createdAt: ledgerNow,
-            updatedAt: ledgerNow,
-          });
-          remainingLedgerRoom--;
-          insertedLedger++;
+        if (canPersistLedger && remainingLedgerRoom > 0) {
+          const known = await getKnownSecrets();
+          for (const lop of lSplit.ops) {
+            if (remainingLedgerRoom <= 0) break;
+            const redacted = redactValues(redactKeyFormats(lop.text).text, known).text;
+            const cleanText = truncateRedactedLedgerText(redacted, LEDGER_LIMITS.maxEntryChars);
+            if (!cleanText) continue;
+            this.store.saveProjectLedgerEntry({
+              id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+              groupId: taskGroup.id,
+              category: lop.category,
+              text: cleanText,
+              state: entryState,
+              author: { kind: 'agent', name: agent.name, provider: agent.provider },
+              conversationId: conv.id,
+              messageId: msg.id,
+              createdAt: ledgerNow,
+              updatedAt: ledgerNow,
+            });
+            remainingLedgerRoom--;
+            insertedLedger++;
+          }
         }
         if (lSplit.text) part.text = lSplit.text;
         else {
@@ -4313,7 +4331,7 @@ export class Orchestrator {
     if (!ops.length) return none;
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
     const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
-    const known = await this.threadSecrets(conv, agent);
+    const known = await getKnownSecrets();
     const done = applyTaskOps(
       this.store,
       conv,
@@ -13527,8 +13545,9 @@ export class Orchestrator {
 
   /**
    * A project's review choice changed (`PUT /api/groups/:id/task` with `review`): when its tasks no longer wait for the
-   * user's review (`auto`), every review hand-back is settled as approved, everything held goes on (`goOn()`), and any
-   * pending automatic project adjustment proposal auto-applies its eligible task adjustments (`autoApplyPending()`).
+   * user's review (`auto`), every review hand-back is settled as approved, pending project working state ledger entries
+   * are promoted to active before tasks resume, everything held goes on (`goOn()`), and any pending automatic project
+   * adjustment proposal auto-applies its eligible task adjustments (`autoApplyPending()`).
    */
   taskReviewChanged(groupId: string): void {
     const group = this.store.getGroup(groupId);
@@ -13537,6 +13556,10 @@ export class Orchestrator {
     for (const thread of this.store.taskThreads(groupId)) {
       const conv = this.store.get(thread.id);
       if (conv && !this.isRunning(conv.id) && this.approvedNote(conv)) approved.push(conv.id);
+    }
+    const now = Date.now();
+    if (this.store.approvePendingProjectLedger(groupId, now) > 0) {
+      this.hub.emitGlobal({ type: 'board_changed', groupId, at: now });
     }
     this.goOn(groupId, approved);
     this.adjustments.autoApplyPending(groupId);

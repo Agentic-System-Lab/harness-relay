@@ -53,6 +53,7 @@ import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
+import { projectLedgerNeedsReview } from '../shared/projectLedger';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
@@ -2885,7 +2886,7 @@ export function createApp({
     return res;
   });
 
-  // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes enter pending).
+  // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes follow task review).
   app.get('/api/groups/:id/task/ledger', (c) => {
     const group = getTaskGroup(c.req.param('id'));
     const includeArchived = c.req.query('archived') === '1';
@@ -2909,7 +2910,7 @@ export function createApp({
       groupId: group.id,
       category: b.category as LedgerCategory,
       text,
-      state: 'active',
+      state: projectLedgerNeedsReview('user', group.task?.review ?? 'auto') ? 'pending' : 'active',
       author: { kind: 'user' },
       createdAt: now,
       updatedAt: now,
