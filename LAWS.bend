@@ -6843,6 +6843,15 @@ law self_project_message_never_visible_to_tasks:
   for targets_thread: Bool
   {Proj.task_message_visible_to_thread(to_user, to_lead, held, True{}, is_broadcast, targets_thread) == False{} : Bool}
 
+law discovery_never_receives_task_message:
+  for to_user: Bool
+  for to_lead: Bool
+  for held: Bool
+  for is_self: Bool
+  for is_broadcast: Bool
+  for targets_thread: Bool
+  {Proj.task_message_visible_to_recipient(True{}, to_user, to_lead, held, is_self, is_broadcast, targets_thread) == False{} : Bool}
+
 law project_ask_stale_run_never_commits:
   for not_closing: Bool
   for is_project: Bool
@@ -8283,6 +8292,15 @@ law discovery_composer_shown_while_plan_proposed:
   for active: Bool
   {Proj.discovery_shows_composer(True{}, Proj.BarPlanProposed{}, active) == True{} : Bool}
 
+# Completed discovery classification is the exact dual of composer visibility: a discovery chat is
+# considered completed iff it is in `BarWithTasks` mode (execution tasks exist, no active synthesis or
+# pending initial plan) and idle (`active == False`).
+law discovery_completed_dual_of_composer:
+  for is_discovery: Bool
+  for mode: Proj.DiscoveryBarMode
+  for active: Bool
+  {Proj.discovery_is_completed(is_discovery, mode, active) == Bool.not(Proj.discovery_shows_composer(is_discovery, mode, active)) : Bool}
+
 # Turn recalled-memory disclosure: never leaks when memory is off, never repeats pinned notes on resumed sessions,
 # and includes both budgeted pinned notes and turn-recalled notes on fresh sessions.
 law turn_recalled_disabled_never_leaks:
@@ -9194,3 +9212,68 @@ law ask_retry_refused_when_closing:
 
 law ask_retry_allows_valid:
   {Dur.ask_retry_allowed(True{}, True{}, True{}, True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
+
+# Completed requirements-clarification (`discovery`) chats are always finished and never need attention,
+# so they are hidden under both the Active ("未完成") and Needs attention ("需注意") quick filters while
+# remaining visible under All ("全部"). Incomplete discovery chats stay visible under Active.
+law task_map_completed_discovery_always_finished:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  {TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared) == True{} : Bool}
+
+law task_map_completed_discovery_never_attention:
+  for has_attention_signal: Bool
+  {TaskMap.task_needs_attention(True{}, has_attention_signal) == False{} : Bool}
+
+law task_map_completed_discovery_hidden_in_active_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterActive{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == False{} : Bool}
+
+law task_map_completed_discovery_hidden_in_attention_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterAttention{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == False{} : Bool}
+
+law task_map_completed_discovery_visible_in_all_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterAll{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == True{} : Bool}
+
+law task_map_incomplete_discovery_visible_in_active_filter:
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterActive{},
+    TaskMap.task_is_finished(False{}, False{}, held, stalled, unshared),
+    TaskMap.task_needs_attention(False{}, has_attention_signal)
+  ) == True{} : Bool}

@@ -3323,7 +3323,9 @@ export function createApp({
     if (b.toLead !== undefined && b.toLead !== false) throw new HttpError(400, t().invalidField('toLead'));
     const text = taskText(b.text, 'text', TASK_LIMITS.messageChars, true);
     const to = threadOf(store, group.id, b.to, 'to');
-    const title = to ? store.taskThreads(group.id).find((th) => th.id === to)!.title : undefined;
+    const target = to ? store.taskThreads(group.id).find((th) => th.id === to) : undefined;
+    if (target?.role === 'discovery') throw new HttpError(400, t().invalidField('to'));
+    const title = target?.title;
     const sent = store.addTaskMessage(group.id, {
       text,
       ...(to ? { to: { threadId: to, title: title! } } : {}),

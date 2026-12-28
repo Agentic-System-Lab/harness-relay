@@ -2216,7 +2216,7 @@ describe('Store (SQLite)', () => {
     expect(store.list(() => false).find((c) => c.id === 'disc-1')?.asking).toBe(true);
     expect(new Store(db).list(() => false).find((c) => c.id === 'disc-1')?.asking).toBe(true);
 
-    // Once an execution task exists in the project, an idle discovery chat no longer reports asking: true.
+    // Once an execution task exists in the project, an idle discovery chat no longer reports stale asking, blocked, or handedBack.
     const execTask: Conversation = {
       ...sampleConversation(),
       id: 'exec-1',
@@ -2225,6 +2225,45 @@ describe('Store (SQLite)', () => {
     store.moveToGroup('exec-1', 'disc-proj');
     expect(store.list(() => false).find((c) => c.id === 'disc-1')?.asking).toBeUndefined();
     expect(new Store(db).list(() => false).find((c) => c.id === 'disc-1')?.asking).toBeUndefined();
+
+    // Also suppress stale handedBack / blocked once completed, but preserve them while a brief synthesis draft is still active.
+    const blkMsg: ChatMessage = {
+      id: 'blk-1',
+      author: { kind: 'agent', agentId: 'a1' },
+      parts: [{ type: 'progress', status: 'blocked', text: 'Wait' }],
+      status: 'done',
+      createdAt: 2,
+    };
+    const hbMsg: ChatMessage = {
+      id: 'hb-1',
+      author: { kind: 'system' },
+      parts: [{ type: 'text', text: 'Handed back', handBack: 'budget' }],
+      status: 'done',
+      createdAt: 3,
+    };
+    disc.messages.push(blkMsg, hbMsg);
+    store.saveMessage('disc-1', blkMsg, true);
+    store.saveMessage('disc-1', hbMsg, true);
+    for (const s of [store, new Store(db)]) {
+      const summary = s.list(() => false).find((c) => c.id === 'disc-1')!;
+      expect(summary.asking).toBeUndefined();
+      expect(summary.handedBack).toBeUndefined();
+      expect(summary.blocked).toBeUndefined();
+    }
+    store.setBriefSynthesis('disc-1', {
+      version: 'v1',
+      groupId: 'disc-proj',
+      conversationId: 'disc-1',
+      state: 'ready',
+      at: 4,
+      draft: { goal: 'G', brief: 'B', summary: 'S' },
+    });
+    expect(store.list(() => false).find((c) => c.id === 'disc-1')).toMatchObject({
+      asking: true,
+      handedBack: true,
+      blocked: true,
+    });
+    store.setBriefSynthesis('disc-1', null);
 
     // If the discovery chat is still running or waiting, asking remains visible.
     expect(store.list((id) => id === 'disc-1').find((c) => c.id === 'disc-1')?.asking).toBe(true);

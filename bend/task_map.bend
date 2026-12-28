@@ -130,6 +130,41 @@ def node_dimmed(role: LineageRole) -> Bool:
     case RoleUnrelated{}:
       True{}
 
+# Per-task finished & attention classification for the Task Map's status quick filters (`src/web/taskMap.ts`).
+# A completed requirements-clarification (`discovery`) chat (`completed_discovery == True`, matching
+# `Proj.discovery_is_completed` and `ChatView`'s "Requirements clarified" banner) is ALWAYS finished and
+# NEVER needs attention, so it is excluded from both the Active ("未完成") and Needs attention ("需注意")
+# filters and counts. Any other task requires `done_signal` with no blocker (`!held && !stalled && !unshared`)
+# to count as finished, and surfaces under Needs attention iff `has_attention_signal` is true.
+def task_is_finished(
+  completed_discovery: Bool,
+  done_signal: Bool,
+  held: Bool,
+  stalled: Bool,
+  unshared: Bool
+) -> Bool:
+  match completed_discovery:
+    case True{}:
+      True{}
+    case False{}:
+      match done_signal held stalled unshared:
+        case True{} False{} False{} False{}:
+          True{}
+        case _ _ _ _:
+          False{}
+
+def task_needs_attention(
+  completed_discovery: Bool,
+  has_attention_signal: Bool
+) -> Bool:
+  match completed_discovery has_attention_signal:
+    case True{} _:
+      False{}
+    case False{} True{}:
+      True{}
+    case False{} False{}:
+      False{}
+
 # Task visibility under lineage isolation and status quick filters:
 # Isolation takes strict precedence over status filters so the entire upstream/downstream chain stays intact.
 def task_visible(iso: IsoState, filt: MapFilter, finished: Bool, attention: Bool) -> Bool:

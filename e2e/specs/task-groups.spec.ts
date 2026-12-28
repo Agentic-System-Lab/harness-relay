@@ -2029,6 +2029,89 @@ test.describe('projects', () => {
     await expect(fs).toHaveCount(0);
   });
 
+  test('completed requirements-clarification chat is excluded from Active and Needs attention filters and never accumulates waiting broadcast counts', async ({
+    page,
+    relay,
+  }) => {
+    const project = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Game' } });
+    await relay.api(`/api/groups/${project.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Ship LAN multiplayer', start: 'clarify' },
+    });
+    const clarify = await relay.api<{ conversationId: string }>(`/api/groups/${project.id}/task/clarify`, { method: 'POST', body: {} });
+    const discId = clarify.conversationId;
+    await page.goto(`${relay.base}/#/c/${discId}`);
+    await finishedReply(page, 'Lead member');
+
+    // Create two linked execution tasks: Spec (all cards done => finished) -> LAN E2E (blocked card => needs attention).
+    const makeTask = async (title: string) => {
+      const created = await relay.api<Conversation>('/api/conversations', {
+        body: {
+          title,
+          groupId: project.id,
+          agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+        },
+      });
+      return created.id;
+    };
+    const specId = await makeTask('Spec');
+    const e2eId = await makeTask('LAN E2E');
+    await relay.api(`/api/conversations/${e2eId}/task-depends`, { method: 'PUT', body: { dependsOn: [specId] } });
+    await relay.api(`/api/groups/${project.id}/task/cards`, {
+      method: 'POST',
+      body: { title: 'Spec card', status: 'done', threadId: specId },
+    });
+    await relay.api(`/api/groups/${project.id}/task/cards`, {
+      method: 'POST',
+      body: { title: 'E2E check', status: 'blocked', threadId: e2eId },
+    });
+
+    // Send broadcast project messages: they must never accumulate on the discovery chat.
+    for (let i = 1; i <= 3; i++) {
+      await relay.api(`/api/groups/${project.id}/task/messages`, { body: { text: `Broadcast update ${i}` } });
+    }
+
+    // Confirm inside the discovery chat that requirements clarification shows completed and hides the composer.
+    await page.goto(`${relay.base}/#/c/${discId}`);
+    await expect(page.locator('.discovery-bar-heading')).toContainText('Requirements clarified');
+    await expect(page.locator('.composer')).toHaveCount(0);
+
+    // Open the project Task Map on desktop and mobile widths: completed discovery appears under All (with zero
+    // waiting-message badge), and is excluded from both Active and Needs attention filters & counts.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const filterGroup = page.getByRole('radiogroup', { name: 'Filter tasks by status' });
+    await expect(filterGroup.getByRole('radio', { name: /Active/ })).toContainText('1');
+    await expect(filterGroup.getByRole('radio', { name: /Needs attention/ })).toContainText('1');
+
+    // All shows Clarify requirements as an unlinked completed node with no waiting mail badge.
+    const discNode = page.locator('.task-map-unlinked .task-map-node').filter({ hasText: 'Clarify requirements' });
+    await expect(discNode).toHaveCount(1);
+    await expect(discNode.locator('.task-map-waiting')).toHaveCount(0);
+
+    // Active hides both finished Spec and completed Clarify requirements, showing only LAN E2E.
+    await filterGroup.getByRole('radio', { name: /Active/ }).click();
+    await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['LAN E2E']);
+
+    // Needs attention hides completed Clarify requirements too, showing only LAN E2E.
+    await filterGroup.getByRole('radio', { name: /Needs attention/ }).click();
+    await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['LAN E2E']);
+
+    // Mobile width (390px) keeps the same clean filter counts and layout without horizontal overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['LAN E2E']);
+    expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+    // List view & MessageComposer: discovery row shows no waiting messages, and composer omits discovery from recipients.
+    await showTaskList(page);
+    const discRow = page.locator('.task-thread').filter({ hasText: 'Clarify requirements' });
+    await expect(discRow).toHaveCount(1);
+    await expect(discRow.locator('.task-waiting-count')).toHaveCount(0);
+    const toSelect = page.locator('.task-composer-to select');
+    await expect(toSelect.locator('option', { hasText: 'Clarify requirements' })).toHaveCount(0);
+  });
+
   test.describe('on a phone, by touch', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });

@@ -10,6 +10,7 @@ import type { TaskBoardView } from '../shared/taskWake';
 import type { AlertDedupe } from '../shared/notify';
 import type { SilentReason } from '../shared/types';
 import { projectAskHasContent } from '../shared/projectAsk';
+import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
@@ -2163,9 +2164,27 @@ export class Store {
       list.push({ name: a.name, provider: a.provider });
       byConv.set(a.conversation_id, list);
     }
-    const taskGroupIds = new Set(
-      (this.db.prepare('SELECT id FROM conversation_groups WHERE task_since IS NOT NULL').all() as { id: string }[]).map((g) => g.id),
-    );
+    const taskGroupRows = this.db.prepare('SELECT id, task_plan FROM conversation_groups WHERE task_since IS NOT NULL').all() as {
+      id: string;
+      task_plan: string | null;
+    }[];
+    const taskGroupIds = new Set(taskGroupRows.map((g) => g.id));
+    const planStateByGroup = new Map<string, ProjectPlan['state']>();
+    for (const g of taskGroupRows) {
+      if (!g.task_plan) continue;
+      const plan = parseJson<ProjectPlan | undefined>(g.task_plan, undefined);
+      if (plan?.state) planStateByGroup.set(g.id, plan.state);
+    }
+    const briefStateByConv = new Map<string, ProjectBriefSynthesis['state']>();
+    for (const b of this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses').all() as {
+      conversation_id: string;
+      data: string;
+    }[]) {
+      const parsed = parseJson<ProjectBriefSynthesis | undefined>(b.data, undefined);
+      if (parsed?.state === 'synthesizing' || parsed?.state === 'ready' || parsed?.state === 'failed') {
+        briefStateByConv.set(b.conversation_id, parsed.state);
+      }
+    }
     const groupsWithExecTasks = new Set<string>();
     for (const r of rows) {
       if (r.group_id && taskGroupIds.has(r.group_id) && parseTaskRole(r.task_role) !== 'discovery') {
@@ -2189,8 +2208,16 @@ export class Store {
         const isWaiting = waiting(r.id);
         const hasQueued = Boolean(live ? live.queue?.length : r.queued);
         const taskRole = parseTaskRole(r.task_role);
-        const completedDiscovery =
-          taskRole === 'discovery' && Boolean(r.group_id && groupsWithExecTasks.has(r.group_id)) && !isRunning && !isWaiting && !hasQueued;
+        const isDiscovery = taskRole === 'discovery';
+        const discMode = isDiscovery
+          ? discoveryBarMode({
+              synthState: briefStateByConv.get(r.id),
+              planState: r.group_id ? planStateByGroup.get(r.group_id) : undefined,
+              hasExecutionTasks: Boolean(r.group_id && groupsWithExecTasks.has(r.group_id)),
+            })
+          : 'initial';
+        const completedDiscovery = discoveryIsCompleted(isDiscovery, discMode, isRunning || isWaiting || hasQueued);
+        const { blocked: rawBlocked, ...restStatus } = statusOf(live, lastStatus.get(r.id));
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -2202,10 +2229,11 @@ export class Store {
           ...(isWaiting ? { waiting: true } : {}),
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...(!completedDiscovery && (live ? live.pause : r.asking) ? { asking: true } : {}),
-          ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
-          ...(reviewUndone ? { reviewUndone } : {}),
-          ...(reviewUnshared ? { reviewUnshared: true } : {}),
-          ...statusOf(live, lastStatus.get(r.id)),
+          ...(!completedDiscovery && backReason ? { handedBack: true, handBackReason: backReason } : {}),
+          ...(!completedDiscovery && reviewUndone ? { reviewUndone } : {}),
+          ...(!completedDiscovery && reviewUnshared ? { reviewUnshared: true } : {}),
+          ...restStatus,
+          ...(!completedDiscovery && rawBlocked ? { blocked: true } : {}),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
           ...(taskRole ? { taskRole } : {}),
@@ -4769,6 +4797,16 @@ export class Store {
       groupId,
       kept.map((r) => r.id),
     );
+    const briefs = new Map<string, ProjectBriefSynthesis['state']>();
+    for (const b of this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses WHERE group_id = ?').all(groupId) as {
+      conversation_id: string;
+      data: string;
+    }[]) {
+      const parsed = parseJson<ProjectBriefSynthesis | undefined>(b.data, undefined);
+      if (parsed?.state === 'synthesizing' || parsed?.state === 'ready' || parsed?.state === 'failed') {
+        briefs.set(b.conversation_id, parsed.state);
+      }
+    }
     return kept.map((r) => ({
       id: r.id,
       title: this.cache.get(r.id)?.title ?? r.title,
@@ -4776,6 +4814,7 @@ export class Store {
         ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
         : {}),
       ...(parseTaskRole(r.task_role) ? { role: parseTaskRole(r.task_role) } : {}),
+      ...(briefs.has(r.id) ? { briefSynthesisState: briefs.get(r.id) } : {}),
       ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
         ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
         : {}),
@@ -5444,22 +5483,26 @@ export class Store {
       groupId
         ? this.db
             .prepare(
-              `SELECT group_id, seq, from_conversation_id, from_title, to_conversation_id, to_title, created_at
-               FROM task_messages
-               WHERE group_id = ? AND expect_reply = 1 AND reply_cycle = 0 AND held IS NULL
-                 AND reply_resolved_at IS NULL AND reply_timed_out_at IS NULL
-                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
-               ORDER BY seq ASC`,
+              `SELECT m.group_id, m.seq, m.from_conversation_id, m.from_title, m.to_conversation_id, m.to_title, m.created_at
+               FROM task_messages m
+               JOIN conversations t ON t.id = m.to_conversation_id AND t.group_id = m.group_id
+               WHERE m.group_id = ? AND m.expect_reply = 1 AND m.reply_cycle = 0 AND m.held IS NULL
+                 AND m.reply_resolved_at IS NULL AND m.reply_timed_out_at IS NULL
+                 AND m.from_conversation_id IS NOT NULL AND m.to_conversation_id IS NOT NULL
+                 AND (t.task_role IS NULL OR t.task_role != 'discovery')
+               ORDER BY m.seq ASC`,
             )
             .all(groupId)
         : this.db
             .prepare(
-              `SELECT group_id, seq, from_conversation_id, from_title, to_conversation_id, to_title, created_at
-               FROM task_messages
-               WHERE expect_reply = 1 AND reply_cycle = 0 AND held IS NULL
-                 AND reply_resolved_at IS NULL AND reply_timed_out_at IS NULL
-                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
-               ORDER BY seq ASC`,
+              `SELECT m.group_id, m.seq, m.from_conversation_id, m.from_title, m.to_conversation_id, m.to_title, m.created_at
+               FROM task_messages m
+               JOIN conversations t ON t.id = m.to_conversation_id AND t.group_id = m.group_id
+               WHERE m.expect_reply = 1 AND m.reply_cycle = 0 AND m.held IS NULL
+                 AND m.reply_resolved_at IS NULL AND m.reply_timed_out_at IS NULL
+                 AND m.from_conversation_id IS NOT NULL AND m.to_conversation_id IS NOT NULL
+                 AND (t.task_role IS NULL OR t.task_role != 'discovery')
+               ORDER BY m.seq ASC`,
             )
             .all()
     ) as {
@@ -5736,6 +5779,7 @@ export class Store {
            AND m.reply_resolved_at IS NULL
            AND m.seq > COALESCE(f.task_joined_seq, 0)
            AND m.seq > COALESCE(t.task_joined_seq, 0)
+           AND (t.task_role IS NULL OR t.task_role != 'discovery')
            AND ${heldClause}`,
       )
       .all(groupId) as { sender: string; target: string }[];
@@ -7123,9 +7167,13 @@ export class Store {
 
   /**
    * The messages for a thread after `after` (its own and those to every thread, not those it sent), the
-   * newest `limit` of them, oldest first; and how many there were in all.
+   * newest `limit` of them, oldest first; and how many there were in all. Requirements-clarification
+   * (`discovery`) chats are not execution tasks and never receive project messages.
    */
   taskMessagesFor(groupId: string, convId: string, after: number, limit: number): { messages: TaskMessage[]; total: number } {
+    const roleRow = this.db.prepare('SELECT task_role FROM conversations WHERE id = ?').get(convId) as
+      { task_role: string | null } | undefined;
+    if (parseTaskRole(roleRow?.task_role) === 'discovery') return { messages: [], total: 0 };
     const where = `group_id = ? AND to_user = 0 AND to_lead = 0 AND held IS NULL AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
                    AND (from_conversation_id IS NULL OR from_conversation_id != ?)`;
     const { n } = this.db.prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE ${where}`).get(groupId, after, convId, convId) as {
@@ -7167,7 +7215,7 @@ export class Store {
     this.db.prepare('UPDATE conversations SET task_read_seq = MAX(COALESCE(task_read_seq, 0), ?) WHERE id = ?').run(seq, convId);
   }
 
-  /** How many messages wait for each thread of a task (by its id): those for it since its agents last took theirs. */
+  /** How many messages wait for each execution thread of a task (by its id): those for it since its agents last took theirs. */
   taskWaiting(groupId: string): Record<string, number> {
     const rows = this.db
       .prepare(
@@ -7175,7 +7223,7 @@ export class Store {
                   AND m.seq > COALESCE(c.task_read_seq, 0)
                   AND (m.to_conversation_id IS NULL OR m.to_conversation_id = c.id)
                   AND (m.from_conversation_id IS NULL OR m.from_conversation_id != c.id)) AS n
-         FROM conversations c WHERE c.group_id = ?`,
+         FROM conversations c WHERE c.group_id = ? AND (c.task_role IS NULL OR c.task_role != 'discovery')`,
       )
       .all(groupId) as { id: string; n: number }[];
     return Object.fromEntries(rows.filter((r) => r.n > 0 && !this.deleted.has(r.id)).map((r) => [r.id, r.n]));
@@ -7210,7 +7258,8 @@ export class Store {
                 m.reply_cycle AS replyCycle
        FROM task_messages m
        JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-       WHERE m.to_conversation_id = c.id AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
+       WHERE (c.task_role IS NULL OR c.task_role != 'discovery')
+         AND m.to_conversation_id = c.id AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
        ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
       .all(convId) as {
@@ -7279,7 +7328,8 @@ export class Store {
                   AND m2.to_conversation_id = c.id AND m2.to_lead = 0 AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
                   ORDER BY m2.seq DESC LIMIT 1) AS from_id
          FROM conversations c
-         WHERE EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
+         WHERE (c.task_role IS NULL OR c.task_role != 'discovery')
+           AND EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
                   AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
       )
       .all() as { id: string; from_id: string | null }[];

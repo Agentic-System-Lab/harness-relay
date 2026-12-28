@@ -177,6 +177,24 @@ export function taskMessageVisibleToThread(
 }
 
 /**
+ * Whether a `task_messages` row is visible to (delivered to, waking, or counted as waiting for) a specific
+ * project thread (`task_message_visible_to_recipient` in `bend/projects.bend`). Requirements-clarification
+ * (`discovery`) chats are not execution tasks and NEVER receive project messages.
+ */
+export function taskMessageVisibleToRecipient(
+  recipientIsDiscovery: boolean,
+  toUser: boolean,
+  toLead: boolean,
+  held: boolean,
+  isSelf: boolean,
+  isBroadcast: boolean,
+  targetsThread: boolean,
+): boolean {
+  if (recipientIsDiscovery) return false;
+  return taskMessageVisibleToThread(toUser, toLead, held, isSelf, isBroadcast, targetsThread);
+}
+
+/**
  * Whether a background Ask-the-Project run may commit its answer or error into SQLite
  * (`project_ask_commit_allowed` in `bend/projects.bend`).
  */

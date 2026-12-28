@@ -43,9 +43,11 @@ import {
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
   resolveAutoOpenProjectAsk,
+  taskMessageVisibleToRecipient,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
 import {
+  classifyMapTask,
   defaultMapDensity,
   effectiveMapCompact,
   filterMapTaskIds,
@@ -55,6 +57,8 @@ import {
   mapFocusTarget,
   mapFullscreenEscapeAction,
   mapNodeDimmed,
+  mapTaskFinished,
+  mapTaskNeedsAttention,
   mapTaskVisible,
   resolveMapDensity,
   resolveMapFocus,
@@ -376,6 +380,7 @@ import {
   discoveryBarMode,
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
+  discoveryIsCompleted,
   discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasUserAnsweredDiscoveryLead,
@@ -6483,7 +6488,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 4b. discovery_shows_composer across all 2 x 8 x 2 = 32 combinations.
+    // 4b. discovery_shows_composer and discovery_is_completed across all 2 x 8 x 2 = 32 combinations.
     const modePairs = [
       ['synthesizing', { $: 'BarSynthesizing' }],
       ['ready', { $: 'BarReady' }],
@@ -6499,6 +6504,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const active of bools) {
           expect(discoveryShowsComposer(isDiscovery, tsMode, active), JSON.stringify({ isDiscovery, tsMode, active })).toBe(
             projects.discovery_shows_composer!(isDiscovery, bendMode, active),
+          );
+          expect(discoveryIsCompleted(isDiscovery, tsMode, active), JSON.stringify({ isDiscovery, tsMode, active })).toBe(
+            projects.discovery_is_completed!(isDiscovery, bendMode, active),
           );
         }
       }
@@ -9795,6 +9803,21 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 expect(taskMessageVisibleToThread(toUser, toLead, held, isSelf, isBroadcast, targetsThread)).toBe(
                   projMod.task_message_visible_to_thread!(toUser, toLead, held, isSelf, isBroadcast, targetsThread),
                 );
+                for (const recipientIsDiscovery of bools) {
+                  expect(
+                    taskMessageVisibleToRecipient(recipientIsDiscovery, toUser, toLead, held, isSelf, isBroadcast, targetsThread),
+                  ).toBe(
+                    projMod.task_message_visible_to_recipient!(
+                      recipientIsDiscovery,
+                      toUser,
+                      toLead,
+                      held,
+                      isSelf,
+                      isBroadcast,
+                      targetsThread,
+                    ),
+                  );
+                }
               }
             }
           }
@@ -9969,6 +9992,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(s.taskWaiting('p-ask')).toEqual({});
       expect(s.pendingTaskWake('c-exec')).toBeUndefined();
       expect(projMod.task_message_visible_to_thread!(false, true, false, false, true, true)).toBe(false);
+
+      // Cross-check real Store SQL isolation for `discovery` threads against `task_message_visible_to_recipient`:
+      // broadcast and directed project messages never accumulate in `taskWaiting`, `taskMessagesFor`,
+      // `pendingTaskWake`, or `pendingTaskWakeThreads` for a discovery chat, while execution threads still see them.
+      s.create({
+        id: 'c-disc',
+        title: 'Clarify',
+        createdAt: 0,
+        updatedAt: 0,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: '/tmp' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        taskRole: 'discovery',
+      });
+      s.moveToGroup('c-disc', 'p-ask');
+      s.setTaskRole('c-disc', 'discovery');
+      s.addTaskMessage('p-ask', { text: 'Broadcast progress update' });
+      s.addTaskMessage('p-ask', { text: 'Direct to discovery', to: { threadId: 'c-disc', title: 'Clarify' } });
+      expect(s.taskMessagesFor('p-ask', 'c-disc', 0, 50)).toEqual({ messages: [], total: 0 });
+      expect(s.taskWaiting('p-ask')['c-disc']).toBeUndefined();
+      expect(s.taskWaiting('p-ask')['c-exec']).toBe(1);
+      expect(s.pendingTaskWake('c-disc')).toBeUndefined();
+      expect(s.pendingTaskWakeThreads().some((th) => th.id === 'c-disc')).toBe(false);
+      expect(projMod.task_message_visible_to_recipient!(true, false, false, false, false, true, true)).toBe(false);
+      expect(projMod.task_message_visible_to_recipient!(false, false, false, false, false, true, false)).toBe(true);
 
       // Cross-check Ask-the-Project upload, edit-and-resend, and toolless Bend invariants exhaustively.
       for (const hasText of bools) {
@@ -12257,7 +12307,47 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(mapNodeDimmed(n.role), n.role).toBe(tm.node_dimmed!({ $: n.tag }));
     }
 
-    // 3. Exhaustive isolation + status quick filter visibility matrix (both mapTaskVisible and production filterMapTaskIds).
+    // 3. Exhaustive task_is_finished, task_needs_attention, and isolation + status quick filter visibility matrix.
+    for (const completedDiscovery of [false, true]) {
+      for (const doneSignal of [false, true]) {
+        for (const held of [false, true]) {
+          for (const stalled of [false, true]) {
+            for (const unshared of [false, true]) {
+              const bendFin = tm.task_is_finished!(completedDiscovery, doneSignal, held, stalled, unshared);
+              expect(
+                mapTaskFinished(completedDiscovery, doneSignal, held, stalled, unshared),
+                `fin ${completedDiscovery}/${doneSignal}/${held}/${stalled}/${unshared}`,
+              ).toBe(bendFin);
+              for (const hasAttentionSignal of [false, true]) {
+                const bendAttn = tm.task_needs_attention!(completedDiscovery, hasAttentionSignal);
+                expect(
+                  mapTaskNeedsAttention(completedDiscovery, hasAttentionSignal),
+                  `attn ${completedDiscovery}/${hasAttentionSignal}`,
+                ).toBe(bendAttn);
+                const classified = classifyMapTask({
+                  completedDiscovery,
+                  doneCards: doneSignal,
+                  doneByThread: false,
+                  held,
+                  openingError: false,
+                  stalled,
+                  unshared,
+                  hasDecision: hasAttentionSignal,
+                  lastError: false,
+                  hasBlockedCard: false,
+                  hasActionableWaiting: false,
+                });
+                expect(classified).toEqual({
+                  finished: bendFin,
+                  attention: mapTaskNeedsAttention(completedDiscovery, hasAttentionSignal || stalled || unshared),
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
     const isoCases: { iso: 'off' | 'in-chain' | 'outside-chain'; tag: string }[] = [
       { iso: 'off', tag: 'IsoOff' },
       { iso: 'in-chain', tag: 'IsoInChain' },

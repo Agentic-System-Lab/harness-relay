@@ -1,5 +1,8 @@
+import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import type { DependsGraph } from '../shared/taskDepends';
-import type { ConversationSummary, TaskCard, TaskLink, TaskThread } from '../shared/types';
+import type { ConversationSummary, ProjectPlan, TaskCard, TaskLink, TaskThread } from '../shared/types';
+import { taskDecision, taskFinished } from './taskGroups';
+import { convStatus } from './util';
 
 /*
  * The project board's map of tasks (`components/TaskMap.tsx`, design 10.8): how a project's tasks reach each
@@ -323,6 +326,135 @@ export function mapEdgeVisual(role: MapEdgeRole): MapEdgeVisual {
 /** Whether a node should dim when a task is focused (`bend/task_map.bend`). */
 export function mapNodeDimmed(role: MapLineageRole): boolean {
   return role === 'unrelated';
+}
+
+/**
+ * Whether a task counts as finished for the map's status quick filters (`task_is_finished` in `bend/task_map.bend`).
+ * A completed requirements-clarification (`discovery`) chat is always classified as finished so it is excluded from
+ * the Active ("未完成") filter; any other task requires `doneSignal` (`doneCards || doneByThread`) and no active
+ * blocker (`!held && !stalled && !unshared`).
+ */
+export function mapTaskFinished(
+  completedDiscovery: boolean,
+  doneSignal: boolean,
+  held: boolean,
+  stalled: boolean,
+  unshared: boolean,
+): boolean {
+  if (completedDiscovery) return true;
+  return doneSignal && !held && !stalled && !unshared;
+}
+
+/**
+ * Whether a task counts as needing attention for the map's status quick filters (`task_needs_attention` in
+ * `bend/task_map.bend`). A completed requirements-clarification (`discovery`) chat never needs attention so it is
+ * excluded from the Needs attention ("需注意") filter.
+ */
+export function mapTaskNeedsAttention(completedDiscovery: boolean, hasAttentionSignal: boolean): boolean {
+  return !completedDiscovery && hasAttentionSignal;
+}
+
+/** Inputs to classify a single project thread for the Task Map's status quick filters. */
+export interface MapTaskClassifyInput {
+  completedDiscovery: boolean;
+  doneCards: boolean;
+  doneByThread: boolean;
+  held: boolean;
+  openingError: boolean;
+  stalled: boolean;
+  unshared: boolean;
+  hasDecision: boolean;
+  lastError: boolean;
+  hasBlockedCard: boolean;
+  hasActionableWaiting: boolean;
+  /** True when a discovery chat has a ready or failed brief synthesis awaiting the user's review. */
+  discoveryBriefNeedsUser?: boolean;
+}
+
+/** Classifies one task into `{ finished, attention }` using the Bend-verified Task Map classification rules. */
+export function classifyMapTask(input: MapTaskClassifyInput): { finished: boolean; attention: boolean } {
+  const finished = mapTaskFinished(
+    input.completedDiscovery,
+    input.doneCards || input.doneByThread,
+    input.held,
+    input.stalled,
+    input.unshared,
+  );
+  const hasAttentionSignal = Boolean(
+    input.hasDecision ||
+    input.lastError ||
+    input.openingError ||
+    input.stalled ||
+    input.unshared ||
+    input.hasBlockedCard ||
+    input.hasActionableWaiting ||
+    input.discoveryBriefNeedsUser,
+  );
+  const attention = mapTaskNeedsAttention(input.completedDiscovery, hasAttentionSignal);
+  return { finished, attention };
+}
+
+/**
+ * Classifies one project thread for the Task Map's status quick filters (`Active` / `Needs attention`),
+ * keeping discovery completion strictly aligned with `ChatView`'s `discoveryBarMode()` + `discoveryIsCompleted()`:
+ * only live `running`, `waiting` approval, `hasQueuedMessages`, held/stalled/unshared, or unfinished assigned cards
+ * keep a `'with-tasks'` discovery chat active; stale `asking` / `blocked` / `handedBack` / `lastStatus: 'error'` never do.
+ */
+export function classifyMapThread(o: {
+  conv: ConversationSummary;
+  meta?: Pick<TaskThread, 'role' | 'briefSynthesisState' | 'finished' | 'held' | 'openingError' | 'stalled' | 'folder' | 'unshared'>;
+  seenAt: number | undefined;
+  cards: readonly Pick<TaskCard, 'status'>[];
+  waitingCount: number;
+  hasExecutionTasks: boolean;
+  planState?: ProjectPlan['state'];
+}): MapTaskState {
+  const { conv, meta, seenAt, cards, waitingCount, hasExecutionTasks, planState } = o;
+  const isDiscovery = (meta?.role ?? conv.taskRole) === 'discovery';
+  const status = convStatus(conv, seenAt);
+  const decision = taskDecision(status);
+  const waiting = isDiscovery ? 0 : waitingCount;
+  const held = Boolean(meta?.held);
+  const openingError = Boolean(meta?.held && meta?.openingError);
+  const stalled = Boolean(meta?.stalled);
+  const unshared = hasUnshared(meta);
+  const discMode = isDiscovery
+    ? discoveryBarMode({
+        synthState: meta?.briefSynthesisState,
+        planState,
+        hasExecutionTasks,
+      })
+    : 'initial';
+  const discActive = Boolean(
+    conv.running || conv.waiting || conv.hasQueuedMessages || held || stalled || unshared || cards.some((card) => card.status !== 'done'),
+  );
+  const completedDiscovery = discoveryIsCompleted(isDiscovery, discMode, discActive);
+  const doneCards = taskFinished(conv, cards, decision);
+  const later = waiting > 0 && doneCards;
+  // Align with Project progress: also recognize server-reported `TaskThread.finished` for completed tasks without cards.
+  const doneByThread = Boolean(
+    meta?.finished &&
+    cards.every((card) => card.status === 'done') &&
+    !conv.running &&
+    !conv.hasQueuedMessages &&
+    conv.lastStatus !== 'error' &&
+    !decision,
+  );
+  const { finished, attention } = classifyMapTask({
+    completedDiscovery,
+    doneCards,
+    doneByThread,
+    held,
+    openingError,
+    stalled,
+    unshared,
+    hasDecision: Boolean(decision),
+    lastError: conv.lastStatus === 'error',
+    hasBlockedCard: cards.some((card) => card.status === 'blocked'),
+    hasActionableWaiting: waiting > 0 && !later,
+    discoveryBriefNeedsUser: isDiscovery && (discMode === 'ready' || discMode === 'failed'),
+  });
+  return { id: conv.id, finished, attention };
 }
 
 /** Whether a task is visible under lineage isolation and status quick filtering (`bend/task_map.bend`). */
