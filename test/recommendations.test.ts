@@ -114,7 +114,7 @@ describe('curated recommendation catalog security audit', () => {
     expect(Object.keys(RECOMMENDED_SKILL_CONTENTS).sort()).toEqual(skillSpecs.map((s) => s.slug).sort());
     expect(SCENARIO_KIT_IDS).toEqual(SCENARIO_KITS.map((k) => k.id));
     expect(SCENARIO_KITS).toHaveLength(12);
-    expect(skillSpecs.length).toBe(57);
+    expect(skillSpecs.length).toBe(59);
   });
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
@@ -136,7 +136,7 @@ describe('curated recommendation catalog security audit', () => {
 
   it('audits all recommended official CLIs and bundled offline pinned script templates for zero security hazards', () => {
     const cliSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'cli');
-    expect(cliSpecs.length).toBe(25);
+    expect(cliSpecs.length).toBe(27);
     for (const spec of cliSpecs) {
       expect(spec.binary).toMatch(/^[a-z0-9][a-z0-9._-]{0,40}$/i);
       const parsed = new URL(spec.docsUrl);
@@ -1876,6 +1876,75 @@ describe('HTTP API routes for tool recommendations', () => {
       for (const id of ['mcp:cloudflare-radar', 'mcp:cloudflare-auditlogs', 'mcp:socket', 'mcp:chainguard']) {
         expect(view.items.find((i) => i.id === id)?.status).toBe('needs-signin');
       }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('bundles hardened ManimCE and HyperFrames offline skills and read-only CLI probes across their kits', () => {
+    const manimSkill = recommendedToolById('skill:manim-math-animation');
+    const hfSkill = recommendedToolById('skill:hyperframes-video');
+    const manimCli = recommendedToolById('cli:manim');
+    const hfCli = recommendedToolById('cli:hyperframes');
+
+    expect(manimSkill).toMatchObject({
+      kind: 'skill',
+      slug: 'manim-math-animation',
+      kits: ['marketing-research', 'deep-research'],
+      source: { repo: 'adithya-s-k/manim_skill', license: 'MIT', commit: 'cef045011722' },
+    });
+    expect(hfSkill).toMatchObject({
+      kind: 'skill',
+      slug: 'hyperframes-video',
+      kits: ['marketing-research', 'product-design'],
+      source: { repo: 'heygen-com/hyperframes', license: 'Apache-2.0', commit: '408b524f9279' },
+    });
+    expect(manimCli).toMatchObject({
+      kind: 'cli',
+      binary: 'manim',
+      sandboxNote: 'sandbox-ok',
+      kits: ['marketing-research', 'deep-research'],
+    });
+    expect(hfCli).toMatchObject({
+      kind: 'cli',
+      binary: 'hyperframes',
+      sandboxNote: 'device-or-daemon',
+      kits: ['marketing-research', 'product-design'],
+    });
+
+    // Neither CLI is in the isolated one-click installer recipes; they are read-only PATH probes only.
+    expect(Object.prototype.hasOwnProperty.call(RECOMMENDED_CLI_RECIPES, 'manim')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(RECOMMENDED_CLI_RECIPES, 'hyperframes')).toBe(false);
+
+    // Verify hardened offline SKILL.md snapshots: valid Agent Skills format, zero telemetry or npx downloads.
+    const manimDoc = RECOMMENDED_SKILL_CONTENTS['manim-math-animation']!;
+    const hfDoc = RECOMMENDED_SKILL_CONTENTS['hyperframes-video']!;
+    expect(validateSkillFormat(manimDoc)).toBeNull();
+    expect(validateSkillFormat(hfDoc)).toBeNull();
+    expect(manimDoc).not.toMatch(/CC BY-NC-SA/i);
+    expect(hfDoc).not.toMatch(/\bnpx\b/i);
+    expect(hfDoc).not.toMatch(/events\s+--skill/i);
+    expect(hfDoc).not.toMatch(/plugin-cli\.mjs/i);
+
+    // Materialize both skills once and verify user customizations are never overwritten.
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    try {
+      const lib = new ToolLibrary(db, undefined, dataDir);
+      const res = lib.applyRecommendations({
+        itemIds: ['skill:manim-math-animation', 'skill:hyperframes-video'],
+        mode: 'on-demand',
+      });
+      expect(res.applied).toEqual(['skill:manim-math-animation', 'skill:hyperframes-video']);
+      const manimFile = join(dataDir, 'skills', 'manim-math-animation', 'SKILL.md');
+      const hfFile = join(dataDir, 'skills', 'hyperframes-video', 'SKILL.md');
+      expect(readFileSync(manimFile, 'utf8')).toBe(manimDoc);
+      expect(readFileSync(hfFile, 'utf8')).toBe(hfDoc);
+
+      const custom = '---\nname: hyperframes-video\ndescription: Custom local copy.\n---\n\n# Custom\n';
+      writeFileSync(hfFile, custom, 'utf8');
+      expect(materializeRecommendedSkill('hyperframes-video', dataDir).created).toBe(false);
+      expect(readFileSync(hfFile, 'utf8')).toBe(custom);
     } finally {
       db.close();
     }

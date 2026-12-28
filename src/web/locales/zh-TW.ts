@@ -4916,6 +4916,16 @@ export const zhTW = {
           name: '剪輯切點與字幕規格檢核（video-cut-review）',
           description: '產出帶時間碼的粗剪清單（EDL）、靜默刪減、B-roll 提示，並檢查 16:9／9:16 字幕安全區與輸出規格。',
         },
+        'skill:manim-math-animation': {
+          name: '數學與技術解說動畫（manim-math-animation）',
+          description:
+            '規劃 3Blue1Brown 風格的 scenes.md 分鏡與敘事結構，並以 Manim Community（MathTex、Axes、ThreeDScene、ValueTracker）撰寫與本機渲染。',
+        },
+        'skill:hyperframes-video': {
+          name: 'HTML 程式化影片製作（hyperframes-video）',
+          description:
+            '以 HyperFrames CLI 撰寫、檢查、預覽並渲染確定性 HTML／CSS／GSAP 影片（產品發佈片、解說動畫、動態字卡、圖表與 16:9／9:16 短影音）。',
+        },
         'skill:deck-outline': {
           name: '簡報大綱與故事線（deck-outline）',
           description: '以 SCQA／金字塔原理把研究或提案轉成逐頁結論標題、視覺版型建議、證據標註與講者備忘錄。',
@@ -5376,6 +5386,15 @@ export const zhTW = {
         'cli:ffmpeg': {
           name: 'FFmpeg CLI（ffmpeg）',
           description: 'FFmpeg 官方影音處理工具，支援離線剪輯、轉檔、音量正規化與影格擷取。',
+        },
+        'cli:manim': {
+          name: 'Manim Community CLI（manim）',
+          description: 'Manim Community 官方命令列工具，離線渲染 2D／3D 數學與技術解說動畫（使用 MathTex 時需搭配本機 FFmpeg 與 LaTeX）。',
+        },
+        'cli:hyperframes': {
+          name: 'HyperFrames CLI（hyperframes）',
+          description:
+            'HeyGen 開源 HyperFrames 官方命令列工具，於本機驗證、截圖、即時預覽並將 HTML／CSS／GSAP 合成渲染為 MP4（需本機 Chromium 與 FFmpeg）。',
         },
         'cli:blender': {
           name: 'Blender CLI（blender）',

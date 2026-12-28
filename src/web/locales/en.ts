@@ -4973,6 +4973,16 @@ export const en: Messages = {
           description:
             'Create a time-coded edit decision list (EDL) with dead-air trims, B-roll cues, caption safe-zone QA, and 16:9 / 9:16 delivery specs.',
         },
+        'skill:manim-math-animation': {
+          name: 'Math & technical animation (manim-math-animation)',
+          description:
+            'Plan 3Blue1Brown-style explainer storyboards (scenes.md) and build/render animations locally with Manim Community (MathTex, Axes, ThreeDScene, ValueTracker).',
+        },
+        'skill:hyperframes-video': {
+          name: 'HTML programmatic video (hyperframes-video)',
+          description:
+            'Author, lint, preview, and render deterministic HTML/CSS/GSAP videos (product launches, explainers, kinetic type, charts, and 16:9 / 9:16 clips) locally with HyperFrames.',
+        },
         'skill:deck-outline': {
           name: 'Presentation deck outline (deck-outline)',
           description:
@@ -5502,6 +5512,16 @@ export const en: Messages = {
         'cli:ffmpeg': {
           name: 'FFmpeg CLI (ffmpeg)',
           description: 'Official media toolkit for offline video cutting, transcoding, audio normalization, and frame grabs.',
+        },
+        'cli:manim': {
+          name: 'Manim Community CLI (manim)',
+          description:
+            'Official Manim Community CLI for rendering 2D/3D math and technical explainer animations locally (requires FFmpeg and LaTeX for MathTex).',
+        },
+        'cli:hyperframes': {
+          name: 'HyperFrames CLI (hyperframes)',
+          description:
+            'Official open-source HyperFrames CLI for checking, snapshotting, previewing, and rendering HTML/CSS/GSAP compositions to MP4 locally (uses local Chromium and FFmpeg).',
         },
         'cli:blender': {
           name: 'Blender CLI (blender)',

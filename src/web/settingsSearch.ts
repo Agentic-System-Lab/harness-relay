@@ -276,7 +276,27 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
         if ('officialBy' in spec && spec.officialBy) out.push(spec.officialBy);
       }
     }
-    if (kit.id === 'game-dev') {
+    if (kit.id === 'product-design') {
+      out.push('HyperFrames', 'GSAP', 'HTML video', 'Motion graphics', 'Product launch video', '產品發佈片', '動態影片');
+    } else if (kit.id === 'marketing-research') {
+      out.push(
+        'Manim',
+        'ManimCE',
+        '3Blue1Brown',
+        '3b1b',
+        'LaTeX',
+        'MathTex',
+        'HyperFrames',
+        'GSAP',
+        'HTML video',
+        'Motion graphics',
+        '數學動畫',
+        '解說動畫',
+        '程式化影片',
+      );
+    } else if (kit.id === 'deep-research') {
+      out.push('Manim', 'ManimCE', '3Blue1Brown', '3b1b', 'LaTeX', 'MathTex', '數學動畫', '教學動畫', '視覺化解釋');
+    } else if (kit.id === 'game-dev') {
       out.push('Unity', 'Unreal', 'Godot', 'Blender', 'Roblox', 'Three.js', 'WebGL', 'GLSL', 'HLSL', 'WGSL', 'glTF', 'FBX', 'PBR', '3D');
     } else if (kit.id === 'data-analytics') {
       out.push(
